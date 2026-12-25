@@ -50,7 +50,7 @@ pub(super) fn save_key(root: &SplatRoot, window: &Window, cx: &App) -> bool {
     let here = root.app.campaigns.active_id() == Some(editor.campaign)
         && editor.handle.focused(window, cx);
     if here {
-        let texts = root.app.world_notes.texts();
+        let texts = &root.app.world_notes;
         texts.save_now(editor.campaign, editor.file.id());
     }
     here
@@ -67,7 +67,7 @@ pub(super) fn preview(
         return div().into_any_element();
     };
     let item = &index.items[at];
-    let texts = root.app.world_notes.texts();
+    let texts = &root.app.world_notes;
     let held = texts.held_view(&campaign, &NoteFile::of(&item.entry));
     let held = held.as_ref();
     let words = card_words(item, held);
@@ -104,7 +104,7 @@ pub(super) fn fitted(root: &SplatRoot, item: &Item, window: &Window) -> i32 {
     let Some((campaign, index)) = world::world(root) else {
         return viewport::CARD_HEIGHT;
     };
-    let held = root.app.world_notes.texts();
+    let held = &root.app.world_notes;
     let held = held.held_view(&campaign, &NoteFile::of(&item.entry));
     let above = viewport::card_frame() + super::properties::height(root, item, &index);
     let inset = (theme::S + theme::FOCUS_WIDTH) * 2.;
@@ -185,7 +185,7 @@ pub(super) fn render(
     };
     let item = &index.items[at];
     let file = NoteFile::of(&item.entry);
-    let texts = root.app.world_notes.texts();
+    let texts = &root.app.world_notes;
     if !crate::world::edit::editable_text(item, &index) {
         return kit::secondary_text("Open World to check this note.").into_any_element();
     }
@@ -201,7 +201,7 @@ pub(super) fn render(
     let warning = warning(campaign, &file, &view, cx);
     let handle = editor(root, campaign, card, item, &index, &view, window, cx);
     if handle.focused(window, cx) {
-        root.app.world_notes.texts().writing(campaign, id);
+        root.app.world_notes.writing(campaign, id);
     }
     // The last edit on a blur belongs to this note, even when another card has the keyboard.
     let (write, step) = (cx.weak_entity(), cx.weak_entity());

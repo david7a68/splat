@@ -399,10 +399,10 @@ pub struct WorldPage {
 }
 
 impl WorldPage {
-    pub fn with_world_notes(notes: &world::texts::WorldNotes) -> Self {
+    pub fn with_world_notes(notes: &world::texts::Texts) -> Self {
         Self {
             reader: notes.reader(),
-            files: Files::new(notes.texts().clone()),
+            files: Files::new(notes.clone()),
             ..Default::default()
         }
     }

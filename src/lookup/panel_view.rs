@@ -304,7 +304,7 @@ impl Lookup {
 
 /// The index: read in the background, and again when a file changed.
 impl Lookup {
-    pub fn with_world_notes(notes: &world::texts::WorldNotes) -> Self {
+    pub fn with_world_notes(notes: &world::texts::Texts) -> Self {
         Self {
             reader: notes.reader(),
             ..Self::default()

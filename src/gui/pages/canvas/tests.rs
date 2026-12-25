@@ -73,8 +73,7 @@ fn read(shell: &mut Shell, file: &str) -> String {
 
 fn write(shell: &mut Shell, file: &str, words: &str) {
     let path = shell.campaign().path.join(file);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    outside::write(path, words).unwrap();
+    outside::create(path, words).unwrap();
 }
 
 fn board(shell: &mut Shell) -> Board {
@@ -1497,7 +1496,7 @@ fn a_card_whose_file_moved_is_reconnected() {
     shell.expect_target("Choose in Lookup", "the card offers the choice");
     let mut shell = shell.reopen("world-canvas-reconnect");
     let campaign = shell.campaign().id;
-    let kept = shell.read_app(|app| app.world_notes.texts().words(campaign, stable_id(MARA)));
+    let kept = shell.read_app(|app| app.world_notes.words(campaign, stable_id(MARA)));
     assert!(kept.is_some_and(|words| words.ends_with(" Local. Still local.")));
     assert_eq!(read(&mut shell, "Notes/Copy.md"), outside);
     shell.click_through(&["World", "Canvases"]);

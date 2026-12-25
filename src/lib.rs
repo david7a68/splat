@@ -125,7 +125,7 @@ struct Splat {
     sessions: sessions::page::Sessions,
     timeline: timeline::Book,
     timeline_page: timeline::page::TimelinePage,
-    world_notes: world::texts::WorldNotes,
+    world_notes: world::texts::Texts,
     world_page: world::page::WorldPage,
     processing: processing::settings::ProcessingSettings,
     /// Where Close fight goes.
@@ -165,7 +165,7 @@ impl library::Desk for Splat {
 
 impl Default for Splat {
     fn default() -> Self {
-        let world_notes = world::texts::WorldNotes::default();
+        let world_notes = world::texts::Texts::default();
         Self {
             page: Default::default(),
             campaign_tabs: Default::default(),
@@ -646,7 +646,7 @@ impl Splat {
         ] {
             refresh.add(std::mem::take(changed));
         }
-        let texts = self.world_notes.texts();
+        let texts = &self.world_notes;
         refresh.add(texts.poll(std::time::Instant::now()));
         if texts.timer_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
@@ -979,7 +979,7 @@ impl Splat {
         self.world_page
             .files
             .follow(campaign, index.as_ref(), written);
-        self.world_notes.texts().begin_draw();
+        self.world_notes.begin_draw();
     }
 
     fn around_library(&self) -> library::SeenAround {

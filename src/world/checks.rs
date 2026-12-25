@@ -502,6 +502,7 @@ mod tests {
     )]
     use super::*;
     use crate::persistence::Campaign;
+    use splat_campaign::file_batch::outside;
     use uuid::Uuid;
 
     fn entry_note(name: &str, fields: &str, body: &str) -> String {
@@ -573,8 +574,7 @@ mod tests {
         ];
         for (path, text) in &notes {
             let path = dir.path().join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
+            outside::create(path, text).unwrap();
         }
         let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
@@ -733,12 +733,11 @@ mod tests {
 
         let file = "Sessions/Session 1.md";
         let path = dir.path().join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let session = format!(
             "---\nsession_id: {}\nsession_title: Crossing\nsession_date: 2026-01-01\nsession_number: 1\n---\n\n## What happened\n\n- [ ] Ask [[../Places/Old Ford#^ford|the keeper]].\n",
             Uuid::new_v4()
         );
-        std::fs::write(&path, &session).unwrap();
+        outside::create(&path, &session).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let checks = &index.world_checks;
         let name = "Places/Old Ford";

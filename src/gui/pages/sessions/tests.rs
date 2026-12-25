@@ -4740,8 +4740,7 @@ fn interrupted_entry_names() {
     shell.click("id:rail-saved-drafts-trigger");
     shell.click_starting("Location name · The Three Crows · ");
     let location = dir.join("Locations/The Three Crows.md");
-    std::fs::create_dir_all(location.parent().unwrap()).unwrap();
-    std::fs::write(&location, "Outside").unwrap();
+    outside::create(&location, "Outside").unwrap();
     shell.press("enter");
     shell.expect_contains("already exists");
     shell.replace_in("Location name", "Four crows");

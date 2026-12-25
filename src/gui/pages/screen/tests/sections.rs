@@ -831,13 +831,12 @@ fn three_notes(name: &str) -> (Shell, std::path::PathBuf) {
     playing(&mut shell);
     new_session(&mut shell);
     let ferry = shell.campaign().path.join(FERRY);
-    fs::create_dir_all(ferry.parent().unwrap()).unwrap();
     let words = format!(
         "---\nsplat_schema: 2\nsplat_id: {FERRYMAN}\nsplat_kind: world\nsplat_name: Ferryman\n\
          splat_world: {{type: npc, status: alive}}\n---\n\n# Ferryman\n\n## Crossings\n\n\
          The ferry runs at dawn.\n\n## Tolls\n\nTwo coppers a head.\n"
     );
-    fs::write(&ferry, words).unwrap();
+    splat_campaign::file_batch::outside::create(&ferry, words).unwrap();
     shell.reload_index(Some(FERRYMAN));
     let tiles = [
         ("happened", 0, 0, 4, 5, tonight("What happened")),
@@ -884,7 +883,7 @@ fn sections_of_two_notes_keep_their_own_steps_and_rolls() {
     assert_eq!(results().len(), 1);
     shell.click(Query::under("screen-tile-notes-trips-2-box", "Roll 1d20"));
     assert_eq!(results().len(), 2);
-    shell.update_app(|app| app.world_notes.texts().save_pending());
+    shell.update_app(|app| app.world_notes.save_pending());
     assert_eq!(fs::read(&gate).unwrap(), before);
     shell.capture("screen-section-notes__01-two-rolls__1920x1080");
 
@@ -893,7 +892,7 @@ fn sections_of_two_notes_keep_their_own_steps_and_rolls() {
         let words = fs::read_to_string(file).unwrap();
         fs::write(file, format!("{words}\n\n## {heading}\n\nAnother place.\n")).unwrap();
     }
-    shell.update_app(|app| app.world_notes.texts().check_next_poll());
+    shell.update_app(|app| app.world_notes.check_next_poll());
     shell.reload_index(Some(FERRYMAN));
     shell.click("Show file: NPCs/Ferryman.md");
     let trips = Query::under(
@@ -910,7 +909,7 @@ fn sections_of_two_notes_keep_their_own_steps_and_rolls() {
 fn a_world_section_keeps_words_that_are_not_saved() {
     let (mut shell, ferry) = three_notes("screen-section-world");
     let campaign = shell.campaign();
-    let texts = shell.read_app(|app| app.world_notes.texts().clone());
+    let texts = shell.read_app(|app| app.world_notes.clone());
     shell.press("alt-2 enter");
     shell.type_text("Beacon.");
     texts.fail_writes(campaign.id, FERRYMAN, Some(28));
@@ -971,7 +970,7 @@ fn a_plain_section_follows_the_draft_in_lookup() {
     write_screen(&mut shell, &sections_file(&tiles));
     let campaign = shell.campaign();
     let path = campaign.path.join(GATE);
-    let texts = shell.read_app(|app| app.world_notes.texts().clone());
+    let texts = shell.read_app(|app| app.world_notes.clone());
     let index = shell.read_app(|app| app.lookup.index().unwrap());
     let gate = &index.items[index.at_path(GATE).unwrap()];
     let id = gate.entry.id;

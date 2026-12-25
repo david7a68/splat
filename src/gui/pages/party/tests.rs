@@ -1379,7 +1379,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
         shell.update(|root, _, _| {
             crate::gui::pages::world::protect(root);
             let campaign = root.app.campaigns.active_id().unwrap();
-            root.app.world_notes.texts().waits(campaign, &note)
+            root.app.world_notes.waits(campaign, &note)
         })
     };
     assert!(waits(shell));

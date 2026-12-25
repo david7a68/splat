@@ -16,8 +16,7 @@ fn new_campaign(name: &str) -> Shell {
 
 fn write(shell: &mut Shell, path: &str, words: &str) {
     let path = shell.campaign().path.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, words).unwrap();
+    splat_campaign::file_batch::outside::create(path, words).unwrap();
 }
 
 /// The steps never hide what the DM has, or a fault. Each state is on the disk before Splat starts.

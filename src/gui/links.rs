@@ -619,7 +619,7 @@ fn unmake(
             "“{name}” has unsaved changes, so it stays."
         )));
     }
-    crate::world::unmake(campaign, made, app.world_notes.texts())?;
+    crate::world::unmake(campaign, made, &app.world_notes)?;
     note_written(root, campaign.id, &made.relative);
     root.pages.world.made.changed(made.id);
     let went = &mut root.app.world_page.files.went;
@@ -636,7 +636,7 @@ fn unmake_linked(
     [link, replaced]: &[String; 2],
 ) -> Result<(), String> {
     let index = root.app.lookup.index().ok_or(LOADING)?;
-    let texts = root.app.world_notes.texts().clone();
+    let texts = root.app.world_notes.clone();
     let mut linked = None;
     if let Some(at) = index.position(host) {
         let entry = &index.items[at].entry;
@@ -975,7 +975,7 @@ impl CampaignLinks {
             Host::World(id) => {
                 let campaign = root.app.campaigns.active_id();
                 let campaign = campaign.ok_or_else(UnmakeError::host_changed)?;
-                root.app.world_notes.texts().check_link(campaign, *id, base)
+                root.app.world_notes.check_link(campaign, *id, base)
             }
         }
     }
@@ -1488,9 +1488,9 @@ mod tests {
         ];
         for file in files {
             let path = dir.join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let name = path.file_stem().unwrap().to_string_lossy();
-            std::fs::write(&path, format!("# {name}\n\nWords.\n")).unwrap();
+            splat_campaign::file_batch::outside::create(&path, format!("# {name}\n\nWords.\n"))
+                .unwrap();
         }
         shell.reload_index(None);
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));

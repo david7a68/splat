@@ -239,9 +239,9 @@ fn entry_file(note: &Note) -> Option<EntryFile> {
 }
 
 impl Library {
-    pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
+    pub fn with_world_notes(notes: &crate::world::texts::Texts) -> Self {
         Self {
-            texts: notes.texts().clone(),
+            texts: notes.clone(),
             ..Self::default()
         }
     }

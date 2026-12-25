@@ -1676,8 +1676,7 @@ mod tests {
                 (vault.join(inner).join("Campaign.md"), &*text),
                 (note, words),
             ] {
-                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                std::fs::write(file, words).unwrap();
+                splat_campaign::file_batch::outside::create(file, words).unwrap();
             }
             let followed = campaigns.follow_folder(north.id, &vault);
             let vault = vault.canonicalize().unwrap();

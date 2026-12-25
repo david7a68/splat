@@ -797,8 +797,7 @@ fn a_paragraph_that_is_only_an_embed_draws_the_note() {
         ("Self.md", "# Self\n\n![[Self]]\n"),
     ] {
         let file = temp.path().join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, words).unwrap();
+        splat_campaign::file_batch::outside::create(file, words).unwrap();
     }
     let id = uuid::Uuid::new_v4();
     let campaign = crate::persistence::Campaign::local(id, "Test", temp.path());

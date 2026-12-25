@@ -44,7 +44,7 @@ fn each_window_has_one_world_store() {
     texts.edited(campaign.id, harbour, Place::Lookup, "From Lookup");
     let shown = |app: &Splat| {
         let hosts = [
-            app.world_notes.texts(),
+            &app.world_notes,
             app.world_page.reader.texts(),
             app.lookup.reader.texts(),
             app.encounters.world_texts(),
@@ -61,7 +61,7 @@ fn each_window_has_one_world_store() {
         app.route(&ctx);
         app.world_page.follow_campaign(campaign.id);
         app.begin_draw();
-        let texts = app.world_notes.texts();
+        let texts = &app.world_notes;
         texts.view(&campaign, item(harbour), Place::World).unwrap();
     }
     let mut other = window.app();
@@ -78,7 +78,7 @@ fn each_window_has_one_world_store() {
 
     // A full disk stopped three notes. One still fails, another changed outside Splat.
     let [broken, changed, retry, pending] = ids;
-    let texts = other.world_notes.texts().clone();
+    let texts = other.world_notes.clone();
     for id in ids {
         texts.view(&campaign, item(id), Place::World).unwrap();
         if id != pending {
@@ -112,6 +112,6 @@ fn each_window_has_one_world_store() {
         let kept = texts.words(campaign.id, id);
         assert_eq!(kept.as_deref(), Some("High water"));
     }
-    let disk = texts.disk(campaign.id, changed);
-    assert_eq!(disk.as_deref(), Some("# Beacon\nOutside"));
+    let (_, _, disk) = texts.comparison(campaign.id, changed).unwrap();
+    assert_eq!(&*disk, "Outside");
 }

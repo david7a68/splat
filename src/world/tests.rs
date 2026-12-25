@@ -7,8 +7,9 @@
 use super::*;
 use crate::lookup::{NoteFile, RelativeLink};
 use crate::world::files::{Files, Note, Rename, Went};
-use crate::world::texts::{DraftUse, Place, WorldNotes};
+use crate::world::texts::{DraftUse, Place, Texts};
 use splat::content::uses;
+use splat_campaign::file_batch::outside;
 use splat_content::recovery::{Drafts, Kind};
 
 const HOB: &str = "NPCs/Hob.md";
@@ -42,15 +43,14 @@ impl Desk {
         let dir = tempfile::tempdir().unwrap();
         for (path, text) in notes {
             let path = dir.path().join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
+            outside::create(path, text).unwrap();
         }
         let campaign = Campaign::local(Uuid::from_u128(77), "Sample", dir.path());
-        let texts = WorldNotes::default();
+        let texts = Texts::default();
         let mut desk = Self {
             index: Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap()),
             reader: texts.reader(),
-            files: Files::new(texts.texts().clone()),
+            files: Files::new(texts.clone()),
             dir,
         };
         desk.load();
@@ -107,8 +107,7 @@ impl Desk {
 
     fn put(&self, path: &str, words: &str) {
         let path = self.dir.path().join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, words).unwrap();
+        outside::create(path, words).unwrap();
     }
 
     fn exists(&self, path: &str) -> bool {
@@ -231,9 +230,9 @@ impl Desk {
             drafts.finish();
         }
         drafts.restart();
-        let notes = WorldNotes::default();
+        let notes = Texts::default();
         self.reader = notes.reader();
-        self.files = Files::new(notes.texts().clone());
+        self.files = Files::new(notes.clone());
         self.reader
             .recover(&mut drafts, Kind::WORLD_READER, campaign.id);
         self.reader.texts().recover(&mut drafts, &campaign);

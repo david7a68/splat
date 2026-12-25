@@ -303,6 +303,7 @@ mod tests {
     use crate::gui::harness::Shell;
     use crate::gui::pages::library::tests::package_folder;
     use crate::gui::pages::sessions::tests::{new_session_on_page, set_note};
+    use splat_campaign::file_batch::outside;
 
     /// The table of the rule: the words, the rows in their order, and the row that Enter takes.
     #[test]
@@ -333,8 +334,7 @@ mod tests {
         .chain(towers)
         {
             let path = dir.join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, words).unwrap();
+            outside::create(path, words).unwrap();
         }
         let book = package_folder(&mut shell);
         const NORTH: &str = "Creatures/City Watch/Northern District";
@@ -398,8 +398,7 @@ mod tests {
             let words = words.unwrap_or_default().to_owned() + "\n";
             let words = splat::content::formats::fixture(&file, &fields, &words);
             let path = book.join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, words.unwrap()).unwrap();
+            outside::create(path, words.unwrap()).unwrap();
         }
         shell.reload_index(None);
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));

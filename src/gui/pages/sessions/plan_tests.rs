@@ -1459,8 +1459,7 @@ fn write_fights(shell: &mut Shell, files: &[FightFile<'_>]) {
     let words = fs::read_to_string(folder.join("Bridge Ambush.md")).unwrap();
     for (name, make) in files {
         let path = folder.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, make(&words)).unwrap();
+        splat_campaign::file_batch::outside::create(path, make(&words)).unwrap();
     }
 }
 

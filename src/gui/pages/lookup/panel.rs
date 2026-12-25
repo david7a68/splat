@@ -463,11 +463,7 @@ fn open_page(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     if let Some(found) = state.jump.find.current_match() {
         if let Some(campaign) = root.app.campaigns.active_id()
             && let Some(bytes) = found.source.clone()
-            && let Some(snapshot) = root
-                .app
-                .world_notes
-                .texts()
-                .snapshot(campaign, open.file.id)
+            && let Some(snapshot) = root.app.world_notes.snapshot(campaign, open.file.id)
         {
             open.passage = crate::world::Passage::found(&snapshot.words, bytes);
         }

@@ -2566,8 +2566,7 @@ fn linked(name: &str, width: f32, height: f32) -> Bench {
         ("Places/Dust Hollow.md", "# Dust Hollow\n"),
         ("Canvases/Low water.canvas", "{}"),
     ] {
-        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
-        std::fs::write(root.join(path), words).unwrap();
+        splat_campaign::file_batch::outside::create(root.join(path), words).unwrap();
     }
     shell.reload_index(None);
     Bench::over(shell)

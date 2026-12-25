@@ -36,10 +36,7 @@ impl NoteDraft {
         match self {
             _ if !self.open(root) => None,
             Self::Session(_) => root.app.sessions.gv_note_snapshot(),
-            Self::World { campaign, id } => {
-                let (words, _) = root.app.world_notes.texts().headings(campaign, id)?;
-                Some(words)
-            }
+            Self::World { campaign, id } => root.app.world_notes.snapshot(campaign, id),
         }
     }
 
@@ -75,7 +72,7 @@ impl NoteDraft {
     }
 
     fn own(self, root: &mut SplatRoot, words: String, caret: usize) {
-        let texts = root.app.world_notes.texts();
+        let texts = &root.app.world_notes;
         match self {
             _ if !self.open(root) => {}
             Self::Session(_) => root.app.sessions.gv_note_own(words, caret),
@@ -87,7 +84,7 @@ impl NoteDraft {
         match self {
             _ if !self.open(root) => {}
             Self::Session(_) => root.app.sessions.gv_save_note(),
-            Self::World { campaign, id } => root.app.world_notes.texts().save_now(campaign, id),
+            Self::World { campaign, id } => root.app.world_notes.save_now(campaign, id),
         }
     }
 }
@@ -362,7 +359,7 @@ fn source(
     };
     let item = &index.items[at];
     let name = item.entry.name.clone();
-    let texts = root.app.world_notes.texts();
+    let texts = &root.app.world_notes;
     let editable = crate::world::edit::editable(item, &index);
     let file = NoteFile::of(&item.entry);
     let view = if editable {
@@ -866,7 +863,7 @@ fn editing(
     let (host, document, file) = match draft {
         NoteDraft::World { campaign, id } => {
             if handle.focused(room.window, room.cx) {
-                app.world_notes.texts().writing(campaign, id);
+                app.world_notes.writing(campaign, id);
             }
             let index = app.lookup.index();
             let document = index.and_then(|index| {
@@ -1034,17 +1031,13 @@ fn stopped(room: &mut Room, stop: Stop) -> View {
 fn copy_draft(room: &mut Room, path: String) -> Option<gpui::Div> {
     let app = &room.root.app;
     let campaign = app.campaigns.active_id()?;
-    let revision = app
-        .world_notes
-        .texts()
-        .waiting_at(campaign, &path)?
-        .revision;
+    let revision = app.world_notes.waiting_at(campaign, &path)?.revision;
     let copied = room.state().kind.section.copied.as_ref();
     let copied = copied.and_then(kit::Copied::owner) == Some(&revision);
     let button = kit::Button::quiet(room.id("copy-draft"), "Copy draft text").copied(copied);
     let tab = room.key.clone();
     let copy = button.on_click(room.on(move |root, _, window, cx| {
-        if let Some(held) = root.app.world_notes.texts().waiting_at(campaign, &path) {
+        if let Some(held) = root.app.world_notes.waiting_at(campaign, &path) {
             let copied = kit::Copied::write(held.revision, held.words.to_string(), window, cx);
             root.pages.screen.tab(&tab, cx).kind.section.copied = Some(copied);
         }
@@ -1312,7 +1305,7 @@ pub(crate) fn check_pin(root: &mut SplatRoot, section: &Section) -> Result<(), S
     let body = body.map_or(note.as_str(), |(_, body)| body);
     let unsaved = match source(root, &section.target, None).map(|source| source.note) {
         Ok(NoteId::Draft(NoteDraft::Session(_))) => root.app.sessions.has_unsaved_words(),
-        _ => (root.app.world_notes.texts().waiting_at(campaign.id, path)).is_some(),
+        _ => (root.app.world_notes.waiting_at(campaign.id, path)).is_some(),
     };
     if unique_section(&crate::sessions::headings(body), &section.heading)?.is_none() && !unsaved {
         return Err(GONE.into());

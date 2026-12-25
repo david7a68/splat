@@ -54,7 +54,7 @@ fn difference(wanted: &Bytes, now: &Bytes) -> Option<String> {
 pub(super) fn autosave(root: &mut SplatRoot) {
     root.app.sessions.save_pending();
     root.app.timeline.save_pending();
-    root.app.world_notes.texts().save_pending();
+    root.app.world_notes.save_pending();
 }
 
 /// `now` after an Undo, against the bytes from before the act. A roll and an outcome of a fight

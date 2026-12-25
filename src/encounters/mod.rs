@@ -171,9 +171,9 @@ pub struct Encounters {
 }
 
 impl Encounters {
-    pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
+    pub fn with_world_notes(notes: &crate::world::texts::Texts) -> Self {
         Self {
-            world_texts: notes.texts().clone(),
+            world_texts: notes.clone(),
             ..Self::default()
         }
     }

@@ -17,6 +17,7 @@ use crate::{
     },
 };
 use gpui::{Bounds, Pixels, px, size};
+use splat_campaign::file_batch::outside;
 use std::path::Path;
 use uuid::Uuid;
 
@@ -72,7 +73,6 @@ impl Shell {
         let name = note_name(path);
         let id = splat::character::stable_id(path);
         let path = dir.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let text = splat::content::formats::fixture(
             "World.md",
             &format!(
@@ -81,7 +81,7 @@ impl Shell {
             &format!("\n# {name}\n\nA note for tonight.\n"),
         )
         .unwrap();
-        std::fs::write(path, text).unwrap();
+        outside::create(path, text).unwrap();
         id
     }
 
@@ -106,8 +106,7 @@ impl Shell {
 fn flat_entry(shell: &mut Shell, path: &str, name: &str, fields: &str, body: &str) -> Uuid {
     let id = splat::character::stable_id(path);
     let file = shell.campaign().path.join(path);
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(
+    outside::create(
         file,
         format!(
             "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: {name}\n{fields}\n---\n\n# {name}\n\n{body}"
@@ -224,7 +223,7 @@ fn ctrl_z_in_a_note_takes_the_act_before_its_first_edit() {
         named(shell, "Arin", &format!("press {press} after an edit"));
     }
     let words = |shell: &mut Shell| {
-        let texts = shell.read_app(|app| app.world_notes.texts().clone());
+        let texts = shell.read_app(|app| app.world_notes.clone());
         texts.snapshot(campaign.id, id).unwrap().words
     };
     assert!(
@@ -963,8 +962,7 @@ fn a_vault_starts_with_its_folders() {
         ("House rules.md", "No flanking.\n"),
     ] {
         let path = campaign.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, words).unwrap();
+        outside::create(path, words).unwrap();
     }
     shell.reload_index(None);
     shell.show_page(Page::World);
@@ -2544,7 +2542,7 @@ fn world_text_is_written_where_it_is_read() {
         shell.read_app(move |app| app.world_page.reader.texts().words(campaign, id))
     };
     let unsaved = move |shell: &mut Shell| {
-        shell.read_app(move |app| !app.world_page.reader.texts().unsaved(campaign).is_empty())
+        shell.read_app(move |app| app.world_page.reader.texts().unsaved(campaign) > 0)
     };
     let writing = |shell: &mut Shell| {
         shell.update(|root, window, cx| root.pages.world.jump.writing(window, cx).is_some())
@@ -2599,7 +2597,7 @@ fn world_text_is_written_where_it_is_read() {
         read_note(&path).contains("Owes Wren."),
         "3: Edit in Obsidian saves the text first"
     );
-    let texts = shell.read_app(|app| app.world_notes.texts().clone());
+    let texts = shell.read_app(|app| app.world_notes.clone());
     let saved = read_note(&path);
     let edit = ["More actions for Iselle", "Edit in Obsidian"];
     shell.click("Text");
@@ -2745,9 +2743,8 @@ fn world_text_is_written_where_it_is_read() {
 fn world_broken_note_repair() {
     let mut shell = world("world-broken-note", default_size());
     let path = shell.campaign().path.join("NPCs/Broken.md");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let id = splat::character::stable_id("NPCs/Broken.md");
-    std::fs::write(
+    outside::create(
         &path,
         format!("---\nsplat_id: {id}\nsplat_kind: world\nsplat_name: [Broken\n---\n\n# Broken\n"),
     )
@@ -2813,8 +2810,7 @@ fn world_broken_note_repair() {
     let draft = |path: &str| format!("---\nsplat_kind: [\n---\nDraft in {path}.\n");
     for path in ["North/Road.md", "South/Road.md"] {
         let file = campaign.path.join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, "---\nsplat_kind: [\n---\n").unwrap();
+        outside::create(file, "---\nsplat_kind: [\n---\n").unwrap();
         shell.update_app(|app| {
             app.world_page.press_repair(&campaign, path);
             app.world_page.edit_repair(&draft(path));
@@ -2844,8 +2840,7 @@ fn world_broken_note_repair() {
     });
     // A file that is gone cannot open: what is open stays, and the keyboard goes to its row.
     let gone = campaign.path.join("West/Ford.md");
-    std::fs::create_dir_all(gone.parent().unwrap()).unwrap();
-    std::fs::write(&gone, "---\nsplat_kind: [\n---\n").unwrap();
+    outside::create(&gone, "---\nsplat_kind: [\n---\n").unwrap();
     shell.reload_index(None);
     shell.click("Clear world search");
     std::fs::remove_file(&gone).unwrap();
@@ -3474,8 +3469,7 @@ fn world_note_renamed_takes_the_file_name() {
     // An entry with a link to the note has a draft in Library: the rename would change its file.
     let lantern = root_path.join("Items/Lantern.md");
     let saved = crate::library::note_text("Lantern", "item", None) + "\nOf [[Rook Vale]].\n";
-    std::fs::create_dir_all(lantern.parent().unwrap()).unwrap();
-    std::fs::write(&lantern, &saved).unwrap();
+    outside::create(&lantern, &saved).unwrap();
     shell.reload_index(None);
     shell.click("Library");
     shell.wait_until("the Library is read", |root| root.app.library.settled());
@@ -3809,24 +3803,11 @@ fn world_entry_rolls_and_links_to_a_heading() {
 
 fn links_to_a_heading() {
     let mut shell = world("world-entry-links", default_size());
-    let warden = splat::character::stable_id("NPCs/Gate Warden.md");
-    let file = shell.campaign().path.join("NPCs/Gate Warden.md");
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(
-        &file,
-        splat::content::formats::fixture(
-            "World.md",
-            &format!(
-                "splat_id: {warden}\nsplat_kind: world\nsplat_name: Gate Warden\nsplat_world:\n  type: npc\n"
-            ),
-            &format!(
-                "\n# Gate Warden\n\n[[Night Watch#Later that night|Night roster]] is hers to keep.\n\n{}",
-                "She walks the wall at night.\n\n".repeat(60)
-            ),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let body = format!(
+        "[[Night Watch#Later that night|Night roster]] is hers to keep.\n\n{}",
+        "She walks the wall at night.\n\n".repeat(60)
+    );
+    let warden = shell.flat_note("NPCs/Gate Warden.md", "splat_world:\n  type: npc", &body);
     std::fs::write(
         shell.campaign().path.join("Night Watch.md"),
         format!(
@@ -3956,8 +3937,7 @@ fn plain_note_folds_and_embeds() {
         ),
     ] {
         let file = shell.campaign().path.join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, words).unwrap();
+        outside::create(file, words).unwrap();
     }
     let vault = crate::world::note_id("Vault.md");
     shell.reload_index(Some(vault));
@@ -4692,7 +4672,7 @@ fn world_note_deleted() {
     shell.reload_index(Some(gate));
     let campaign = shell.campaign().id;
     let unsaved = move |shell: &mut Shell| {
-        shell.read_app(move |app| app.world_page.reader.texts().unsaved(campaign).len())
+        shell.read_app(move |app| app.world_page.reader.texts().unsaved(campaign))
     };
     let type_in = |shell: &mut Shell, id: Uuid, words: &str| {
         shell.show_note(id);
@@ -5417,13 +5397,8 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
         shell.settle();
         assert_eq!(shell.selected_world_note(), Some(id));
         let campaign = shell.campaign().id;
-        let (offset, caret) = shell.update(|root, _, cx| {
-            let reader = &mut root.pages.world.jump;
-            (
-                reader.scroll(id).offset().y,
-                reader.editor(campaign, id).caret(cx),
-            )
-        });
+        let offset = shell.world_offset(id);
+        let caret = shell.world_caret(campaign, id);
         assert_eq!(caret, expected, "Lookup {lookup}: second occurrence");
         assert!(
             offset < px(-500.),
@@ -5524,8 +5499,7 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
     shell.click("id:world-play-0");
     shell.settle();
     assert_eq!(shell.selected_world_note(), Some(source));
-    let scroll = shell.update(|root, _, _| root.pages.world.jump.scroll(source));
-    let landed = scroll.offset().y;
+    let landed = shell.world_offset(source);
     assert!(
         landed < px(-500.) && shell.shows_text("A vesperbell rang."),
         "Recent play opened the second link at {landed:?}"
@@ -5825,7 +5799,7 @@ fn a_stopped_save_is_in_view_at_each_line() {
         writes_above(shell);
         shell.press("ctrl-home");
         let room = writes_above(shell);
-        let above = shell.update(|root, _, _| root.pages.world.jump.scroll(id).offset().y);
+        let above = shell.world_offset(id);
         assert_eq!(above, px(0.), "the first line brings the title");
         shell.capture_layout(&format!("{name}__01-stopped"));
         compare_stopped_save(shell);
@@ -5991,11 +5965,7 @@ fn world_continuity() {
     );
     shell.show_page(Page::World);
     shell.reload_index(Some(hall));
-    let show = |shell: &mut Shell, id| {
-        shell.update_and_notify(|root| root.app.world_page.press_note(id));
-        shell.settle();
-    };
-    show(&mut shell, hall);
+    shell.show_note(hall);
     shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
         let facts = crate::world::related::related_facts(
@@ -6016,7 +5986,7 @@ fn world_continuity() {
     assert_eq!(shell.selected_world_note(), Some(pilot));
     shell.click_starting("Bellhaven · ");
     assert_eq!(shell.selected_world_note(), Some(town));
-    show(&mut shell, town);
+    shell.show_note(town);
     shell.update_and_notify(|root| {
         let mut places = Filter::default();
         places.toggle(Facet::WorldType, "Location");
@@ -6031,7 +6001,7 @@ fn world_continuity() {
     shell.click("Show only this place");
     assert!(row_shown(&mut shell, "Ira") && !row_shown(&mut shell, "Esen"));
     shell.expect_no_target("Clear world search", "a place shows all its notes");
-    show(&mut shell, pilot);
+    shell.show_note(pilot);
     shell.expect_bounds("Show in list", "the apprentice is in a nested place");
     shell.click("Show in list");
     assert!(row_shown(&mut shell, "Esen"));
@@ -6044,7 +6014,7 @@ fn world_continuity() {
     shell.click("Include nested places");
     assert!(row_shown(&mut shell, "Esen"));
     shell.click("Show all places");
-    show(&mut shell, hall);
+    shell.show_note(hall);
     for (words, why) in [
         ("nightjar", "Alias · Nightjar"),
         ("pilots/", "File · Pilots/Ira.md"),
@@ -6083,7 +6053,7 @@ fn world_continuity() {
     shell.update_app(|app| app.sessions.open(session));
     assert!(shell.update_app(|app| app.sessions.play_shown(session, &app.timeline).is_ok()));
     shell.show_page(Page::World);
-    show(&mut shell, hall);
+    shell.show_note(hall);
     let kept = |shell: &mut Shell, why: &str| {
         shell.read_app(|app| {
             assert_eq!(new_fields(app), ("Esen", ""), "{why}");
@@ -6092,7 +6062,7 @@ fn world_continuity() {
     };
     shell.click_starting("Unsaved note");
     kept(&mut shell, "after a restart");
-    show(&mut shell, hall);
+    shell.show_note(hall);
     shell.click_through(&["New ▾", "Location…"]);
     kept(&mut shell, "New opens the form that waits");
     shell.expect_words("Create or discard this note to start another.");
@@ -6100,7 +6070,7 @@ fn world_continuity() {
     shell.click("Undo discard of Esen");
     kept(&mut shell, "Undo");
     shell.click("Discard");
-    show(&mut shell, pilot);
+    shell.show_note(pilot);
     let complete = "Complete Ira promised Esen a chart.";
     shell.expect_bounds(complete, "the carried task on the recipient");
     shell.update_app(|app| {
@@ -6127,22 +6097,22 @@ fn world_continuity() {
         "Undo keeps unrelated typing"
     );
     shell.click(complete);
-    show(&mut shell, keeper);
+    shell.show_note(keeper);
     shell.click("Add thread…");
     shell.replace_in("Thread", "[[Ira]] will take [[Esen]] to the beacon.");
     shell.press("ctrl-s");
     let added = "Complete Ira will take Esen to the beacon.";
-    show(&mut shell, pilot);
+    shell.show_note(pilot);
     shell.expect_bounds(added, "a new thread appears on both entries");
-    show(&mut shell, keeper);
+    shell.show_note(keeper);
     shell.click_starting("Undo add thread");
     shell.settle();
     shell.expect_no_target(added, "the addition was undone");
     assert_eq!(read_note(&fourth), saved);
-    show(&mut shell, pilot);
+    shell.show_note(pilot);
     shell.replace_in("Search the world", "es");
-    show(&mut shell, hall);
-    show(&mut shell, pilot);
+    shell.show_note(hall);
+    shell.show_note(pilot);
     shell.replace_in("Search the world", "esen");
     assert!(shell.read_app(|app| app.world_page.at.search == "esen"));
     shell.click("Timeline");
@@ -6156,7 +6126,7 @@ fn world_continuity() {
         "the older World visit restores its own search"
     );
     shell.click("Clear world search");
-    show(&mut shell, pilot);
+    shell.show_note(pilot);
     let outside = format!("{saved}\nA bell rang.\n");
     shell.update_app(|app| {
         let (_, body) = crate::sessions::split_note(&saved).unwrap();
@@ -6362,7 +6332,7 @@ fn world_file_commands() {
     assert_eq!(writes, Some((campaign, id)), "the keyboard is in the text");
     // F2 saves the words just typed. When the save fails, they stay and nothing moves.
     let path = shell.campaign().path.join("NPCs/Aryn.md");
-    let texts = shell.read_app(|app| app.world_notes.texts().clone());
+    let texts = shell.read_app(|app| app.world_notes.clone());
     texts.fail_writes(campaign, id, Some(28));
     shell.type_text("Waits at the gate. ");
     shell.press("f2");

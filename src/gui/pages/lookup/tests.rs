@@ -10,6 +10,7 @@ use crate::gui::theme::{ICON_SLOT, MIN_TARGET, S, SCROLL_BAR_WIDTH};
 use crate::history::Step;
 use crate::lookup::panel_view::{ResultRow, Showing};
 use crate::lookup::{EntryFile, Lookup, SEARCH_NAME};
+use splat_campaign::file_batch::outside;
 
 fn rows(lookup: &Lookup) -> Vec<ResultRow> {
     let rows = 0..lookup.result_count();
@@ -684,8 +685,7 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     assert_eq!(held(&mut shell), made);
     // The card names only a template of the campaign.
     let template = shell.campaign().path.join("Sessions/Templates/NPC.md");
-    std::fs::create_dir_all(template.parent().unwrap()).unwrap();
-    std::fs::write(template, "## Rumour\n").unwrap();
+    outside::create(template, "## Rumour\n").unwrap();
     shell.reload_index(None);
     shell.expect_words("Template · NPC.md");
     shell.click("Reroll look");
@@ -1034,8 +1034,7 @@ fn npc_in_lookup() {
     shell.world_entry("NPCs/Tam Rook.md", "npc", "");
     // A package's entry at the same path is another note.
     let twin = shell.read_app(|app| app.campaigns.modules()[0].path.join("NPCs/Rook Ambry.md"));
-    std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
-    std::fs::write(&twin, crate::library::note_text("Pack Rook", "rule", None)).unwrap();
+    outside::create(&twin, crate::library::note_text("Pack Rook", "rule", None)).unwrap();
     shell.world_entry("NPCs/Mill Warden.md", "npc", "");
     shell.reload_index(None);
     // A fight starts from the words of the note only where it has a stat block to fight with.
@@ -1260,7 +1259,7 @@ fn npc_in_lookup() {
     );
     let campaign = shell.campaign().id;
     let texts = shell.read_app(|app| app.world_page.reader.texts().clone());
-    assert!(!texts.unsaved(campaign).is_empty());
+    assert!(texts.unsaved(campaign) > 0);
 }
 
 /// The form of a new fighter keeps its stat block and initiative when the note or the run
@@ -1468,8 +1467,7 @@ fn an_action_keeps_the_links_and_the_number_of_its_note() {
         let body = format!("\n# {name}\n\n{body}");
         let note = splat::content::formats::fixture(file, &fields, &body).unwrap();
         let path = shell.campaign().path.join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        splat_campaign::file_batch::outside::write(&path, note.as_bytes()).unwrap();
+        outside::create(&path, note.as_bytes()).unwrap();
     }
     shell.show_page(Page::Sessions);
     shell.press("ctrl-k");
