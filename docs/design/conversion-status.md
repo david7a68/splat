@@ -7,7 +7,7 @@ for the source inventory and current results.
 
 ## Conversion metadata
 
-`splat_conversion` is a closed in-memory mapping. Generated catalogue notes
+`splat_conversion` is an in-memory mapping. Generated catalogue notes
 store these fields once in `coverage.json`; catalogue loading attaches them
 for verification:
 
@@ -15,24 +15,22 @@ for verification:
 | --- | --- |
 | `status` | `partial`, `specified`, or `informational`; none grants execution |
 | `category` | Source definition category |
-| `source_path`, `source_sha256` | Exact pinned source file |
-| `pages` | Nonempty SRD page list, 1–364 |
+| `pages` | SRD page list, 1–364 |
 | `conversion_gaps` | Unresolved clause keys or extraction diagnostics |
 | `engine_gaps` | Required registered mechanic names. `content::adapters` lists the ones that the character check reads |
 | `parent_name` | Optional original heading context |
-| `line_span` / `line_spans` | One extraction address or an ordered list of disjoint addresses: `first`, `count`. Mutually exclusive |
-| `research_path` | Authored source-research record |
+| `line_span` | Extraction address of a definition with one block of lines: `first`, `count` |
 | `specification_sha256` | Fingerprint of typed fields, excluding identity/status/interface metadata |
 
 `partial` requires a conversion gap. `specified` requires no conversion gaps,
-at least one required engine contract, a research path and a specification
-fingerprint. `informational` permits no rule gaps, actions or
-required implementations. It is reserved for headings, vocabulary and advice
-without mechanical behavior. The engine-gap set equals
-`splat_requires_mechanics`.
+at least one required engine contract and a specification fingerprint.
+`informational` permits no rule gaps, actions or required implementations. It is
+reserved for headings, vocabulary and advice without mechanical behavior. The
+engine-gap set equals `splat_requires_mechanics`.
 
-The source excerpt appears once in the body. The inventory binds its file hash
-to the pinned source. Typed fields define the behavior.
+The source excerpt appears once in the body. The specification pins the hash of its source, and
+`convert_srd_definitions.py --check` compares every generated file. Typed fields define the
+behavior.
 
 ## Typed rule interfaces
 

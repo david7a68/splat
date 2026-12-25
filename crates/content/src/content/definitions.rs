@@ -1,12 +1,12 @@
 //! Whole-SRD catalogue. Structural validity and execution readiness are separate.
 use super::{Entry, builtin, resource_key};
 use rayon::prelude::*;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::OnceLock;
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Partial,
@@ -14,32 +14,13 @@ pub enum Status {
     Informational,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct LineSpan {
-    first: usize,
-    count: usize,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+/// The parts of a conversion report that decide something. `conversion_heading` reads the others.
+#[derive(Debug, Clone, Deserialize)]
 pub struct Conversion {
     pub status: Status,
-    pub category: String,
-    pub source_sha256: String,
-    pub source_path: String,
     pub pages: Vec<u16>,
     pub engine_gaps: Vec<String>,
     pub conversion_gaps: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parent_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub line_span: Option<LineSpan>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub line_spans: Option<Vec<LineSpan>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub research_path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub specification_sha256: Option<String>,
 }
 
@@ -48,31 +29,6 @@ pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
         return Ok(None);
     };
     let meta = Conversion::deserialize(value).map_err(|e| e.to_string())?;
-    if meta.pages.is_empty() || meta.pages.iter().any(|p| !(1..=364).contains(p)) {
-        return Err("Conversion has invalid SRD pages".into());
-    }
-    if meta.source_sha256.len() != 64 || !meta.source_sha256.bytes().all(|b| b.is_ascii_hexdigit())
-    {
-        return Err("Conversion requires SHA256 provenance".into());
-    }
-    if meta.source_path.is_empty() || meta.category.is_empty() {
-        return Err("Conversion requires source and category".into());
-    }
-    if meta.line_span.is_some() && meta.line_spans.is_some() {
-        return Err("Conversion must use line_span or line_spans, not both".into());
-    }
-    if let Some(spans) = &meta.line_spans
-        && (spans.is_empty()
-            || spans.iter().any(|s| s.count == 0)
-            || spans.windows(2).any(|pair| {
-                pair[0]
-                    .first
-                    .checked_add(pair[0].count)
-                    .is_none_or(|end| end > pair[1].first)
-            }))
-    {
-        return Err("Invalid disjoint source line spans".into());
-    }
     match meta.status {
         Status::Partial if meta.conversion_gaps.is_empty() => {
             return Err("Partial conversion requires a conversion gap".into());
@@ -80,7 +36,6 @@ pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
         Status::Specified
             if !meta.conversion_gaps.is_empty()
                 || meta.engine_gaps.is_empty()
-                || meta.research_path.is_none()
                 || meta.specification_sha256.is_none() =>
         {
             return Err(
@@ -178,11 +133,8 @@ fn parse_entries() -> Result<Vec<Entry>, String> {
                 .as_deref()
                 .and_then(|key| records_by_key.get(key))
                 .ok_or("Definition missing coverage record")?;
-            if record["id"] != entry.id.to_string() {
-                return Err("Report identity mismatch".into());
-            }
             let mut metadata = record.as_object().ok_or("Invalid coverage record")?.clone();
-            for key in ["key", "id", "path", "source", "sha256"] {
+            for key in ["key", "sha256"] {
                 metadata.remove(key);
             }
             // In the same order in every build, whatever order the report file and serde_json's

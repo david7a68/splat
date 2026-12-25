@@ -138,5 +138,5 @@ def read_research():
                     raise ValueError('Implementation must be a required mechanic: '+key)
             elif record.get('requires') or record.get('contract'):
                 raise ValueError('Informational note cannot claim a required engine implementation: '+key)
-            definitions[key] = {**record, 'research_path': str(path)}
+            definitions[key] = record
     return definitions

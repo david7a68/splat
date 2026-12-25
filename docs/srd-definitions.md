@@ -20,10 +20,10 @@ the other 1,935 are data that the readers show.
 | Other rule sections | 522 |
 
 The [coverage inventory](../builtin/dnd2024-definitions/coverage.json) records
-source hashes, definition identities, status and source adjudications. The specifications live once in
-the note bodies. The authored interface of each rule (its inputs, outputs, events and engine capabilities)
-stays in the `contract` block of its [reviewed specification](../scripts/srd_inputs/specifications/). Splat
-ships no generated registry of these interfaces.
+definition keys, source pages, status, engine gaps and note hashes. The specifications live once in the
+note bodies. The authored interface of each rule (its inputs, outputs, events and engine capabilities)
+stays in the `contract` block of its [reviewed specification](../scripts/srd_inputs/specifications/).
+Splat ships no generated registry of these interfaces.
 
 ## What was converted
 
@@ -123,8 +123,8 @@ invented defaults or generic manual-resolution fallbacks:
 - Ioun Stone: absorption of a spell larger than the remaining lifetime budget.
 - Land vehicles: differing travel-pace statements on pages 12 and 192.
 
-These cases appear in the coverage report's `adjudications` list. Normal source-authorized GM
-choices, such as Wish's Reshape Reality mode, remain explicit choices.
+[`scripts/srd_inputs/adjudications.yaml`](../scripts/srd_inputs/adjudications.yaml) lists these cases.
+Normal source-authorized GM choices, such as Wish's Reshape Reality mode, remain explicit choices.
 The truncated Telekinesis example adds no guessed rule.
 
 ## Reproduce and verify

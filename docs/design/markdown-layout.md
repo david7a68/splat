@@ -259,15 +259,15 @@ reference and section columns interpret links.
 
 ## Generated reports and source text
 
-The SRD catalogue stores conversion status, provenance hashes, adjudications
-engine gaps and specification fingerprints in `coverage.json`. The note body holds the full
-specification.
+The SRD catalogue stores conversion status, note hashes, engine gaps and specification
+fingerprints in `coverage.json`. The note body holds the full specification.
 
 Catalogue loading attaches this report in memory and validates the resolved
 fields. A standalone note can be read without a report; its rule implementation
 still identifies an unavailable adapter.
 Directory validation is structural; use `verify-content` with no arguments for the
-embedded catalogue's strict report, provenance and fingerprint checks.
+embedded catalogue's report and fingerprint checks. `convert_srd_definitions.py --check`
+checks the source data.
 
 The source excerpt appears once in the body under Source text. The excerpt and
 the pinned PDF remain available for review. The generator reads the research

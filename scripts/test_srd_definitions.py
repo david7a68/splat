@@ -112,8 +112,7 @@ class DefinitionTests(unittest.TestCase):
         report=json.loads((OUTPUT/'coverage.json').read_text())
         records=report['entries']
         self.assertEqual(len({r['key'] for r in records}),len(records))
-        self.assertEqual(len({r['id'] for r in records}),len(records))
-        represented={r['source'] for r in records}
+        represented={load_note(path)[0]['splat_origin']['key'] for path in OUTPUT.rglob('*.md')}
         for category in ['creature','spell','magic_item','glossary']:
             for path in (SOURCE/category).glob('*.md'):
                 meta,_=load_note(path)
@@ -207,7 +206,7 @@ class MarkdownLayoutTests(unittest.TestCase):
         from markdown_content import IDENTITY, REPORT_FIELDS
         report = json.loads((OUTPUT/'coverage.json').read_text())
         for record in report['entries']:
-            front, body = (OUTPUT/record['path']).read_text().split('\n---\n', 1)
+            front, body = (OUTPUT/(record['key'].removeprefix('dnd2024:')+'.md')).read_text().split('\n---\n', 1)
             meta = yaml.safe_load(front)
             self.assertLessEqual(meta.keys(), IDENTITY)
             self.assertFalse(meta.keys() & REPORT_FIELDS)
