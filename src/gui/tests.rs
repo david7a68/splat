@@ -3131,6 +3131,13 @@ fn the_last_letters_say_what_ctrl_z_takes() {
         Act,
     }
     use Takes::*;
+    /// `the next act`: from another field, after the key took one act.
+    const PLACES: [&str; 4] = [
+        "the same place",
+        "another field",
+        "no field",
+        "the next act",
+    ];
     const FIELDS: [&str; 4] = ["One line", "Several lines", "Note", "Search"];
     let words: Rc<RefCell<[String; 4]>> = Rc::default();
     let note: Rc<RefCell<NoteBody>> = Rc::default();
@@ -3183,11 +3190,11 @@ fn the_last_letters_say_what_ctrl_z_takes() {
     let mut table = Vec::new();
     for (at, name) in FIELDS.into_iter().take(3).enumerate() {
         for (saved, undone) in [(false, false), (true, false), (false, true), (true, true)] {
-            let row = ["the same place", "another field", "no field"].map(|keyboard| {
+            let row = PLACES.map(|keyboard| {
                 shell.click(name);
                 // A key that can act, so the DM made this act before the letters.
                 shell.press("f15");
-                let mut acts = vec![act(&mut shell)];
+                let mut acts = vec![act(&mut shell), act(&mut shell)];
                 let before = read(at);
                 shell.type_text("a");
                 assert_ne!(read(at), before, "{} takes the letter", name);
@@ -3200,13 +3207,19 @@ fn the_last_letters_say_what_ctrl_z_takes() {
                     assert_eq!(read(at), before, "{} takes it back", name);
                 }
                 match keyboard {
-                    "another field" => shell.click(FIELDS[3]),
+                    "another field" | "the next act" => shell.click(FIELDS[3]),
                     "no field" => shell.update(|_, window, cx| window.blur(cx)),
                     _ => {}
                 }
-                let left = read(at);
+                let gone = || acts.iter().filter(|back| back.get()).count();
+                for _ in 0..2 {
+                    if keyboard == "the next act" && gone() == 0 {
+                        shell.press("ctrl-z");
+                    }
+                }
+                let (left, before) = (read(at), gone());
                 shell.press("ctrl-z");
-                let taken = acts.iter().any(|back| back.get());
+                let taken = gone() > before;
                 let asks = shell.read_root_window(|root, _, _| root.undo.notice.is_some());
                 let takes = match (read(at) != left, taken, asks) {
                     (true, false, false) => Letters,
@@ -3228,24 +3241,25 @@ fn the_last_letters_say_what_ctrl_z_takes() {
         }
     }
     // Where the field took its letters back, `One line` knows that none are left. The others keep
-    // the place of the first ones, and ask once more than they must.
+    // the place of the first ones, and ask once more than they must. After the answer the key asks
+    // no more for these letters.
     assert_eq!(
         table,
         [
-            ("One line", false, false, [Letters, Question, Act]),
-            ("One line", true, false, [Letters, Act, Act]),
-            ("One line", false, true, [Nothing, Act, Act]),
-            ("One line", true, true, [Nothing, Act, Act]),
-            ("Several lines", false, false, [Letters, Question, Act]),
-            ("Several lines", true, false, [Letters, Act, Act]),
-            ("Several lines", false, true, [Nothing, Question, Act]),
-            ("Several lines", true, true, [Nothing, Act, Act]),
-            ("Note", false, false, [Letters, Question, Act]),
-            ("Note", true, false, [Letters, Act, Act]),
-            ("Note", false, true, [Nothing, Question, Act]),
-            ("Note", true, true, [Nothing, Act, Act]),
+            ("One line", false, false, [Letters, Question, Act, Act]),
+            ("One line", true, false, [Letters, Act, Act, Question]),
+            ("One line", false, true, [Nothing, Act, Act, Act]),
+            ("One line", true, true, [Nothing, Act, Act, Act]),
+            ("Several lines", false, false, [Letters, Question, Act, Act]),
+            ("Several lines", true, false, [Letters, Act, Act, Question]),
+            ("Several lines", false, true, [Nothing, Question, Act, Act]),
+            ("Several lines", true, true, [Nothing, Act, Act, Question]),
+            ("Note", false, false, [Letters, Question, Act, Act]),
+            ("Note", true, false, [Letters, Act, Act, Question]),
+            ("Note", false, true, [Nothing, Question, Act, Act]),
+            ("Note", true, true, [Nothing, Act, Act, Question]),
         ],
-        "(where, saved, taken back, [the same place, another field, no field])"
+        "(where, saved, taken back, [the same place, another field, no field, the next act])"
     );
     // An Undo in one field leaves the letters of another one the newest.
     shell.click(FIELDS[0]);

@@ -1208,7 +1208,7 @@ left the note says nothing. Beside a running fight it keeps both keys always. A 
 last, the last edit of the field or an act after it (`SplatRoot::edit_is_newer`). An act that Splat makes by itself
 while the DM types, such as the reply of a sync, has its place before the last letter (`ResultOrder::letter`), also
 after the wheel or a move of the caret (`ResultOrder::input`). A file that the DM drops is an act of the DM. After
-newer letters in another field or in a note, the first press names the act and asks. An act that came after those
+newer letters in another field or in a note, the first press names the act and asks, one time for the same letters. An act that came after those
 letters, such as their save, goes at once. An Undo in a field makes no new letters. The words and the keyboard
 stay in the field when the key takes the act. Each edit has a place among the acts (`Edits` in `kit::field`).
 An arrow key that steps a date is an edit (`TextField::keys_edit`). After its edits are stepped back, the field still keeps the key from older acts. When Enter or leaving the field puts its value in the shared

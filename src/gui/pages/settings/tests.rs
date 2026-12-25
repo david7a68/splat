@@ -398,6 +398,20 @@ fn remove_campaign_and_undo() {
     });
     assert_eq!(words.as_deref(), Some("Boats"), "only the last letters go");
     shell.press("ctrl-z escape");
+    // The check of the lock can save words. The act of that save answers no question about the
+    // letters in another field.
+    shell.press("ctrl-k");
+    shell.type_text("z");
+    shell.update_app(|app| {
+        let reader = &mut app.world_page.reader;
+        reader.press_change("occupation");
+        reader.focus_field = None;
+        reader.set_field_text(crate::world::InlineField::Occupation, "Boatman");
+    });
+    shell.click("Search the world");
+    shell.press("ctrl-z");
+    shell.expect_contains("Press again to undo.");
+    shell.press("ctrl-z");
     shell.show_page(Page::Run);
     shell.click_through(&["Fight menu", "Pause fight"]);
     shell.show_page(Page::Settings);
