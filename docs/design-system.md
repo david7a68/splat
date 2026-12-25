@@ -3438,7 +3438,8 @@ words do not fit. The steps last until the run closes, at most 100.
 - Each step holds only what its act changed (`src/encounter_run/step.rs`). A value that something else changed
   later stays.
 - No creature leaves the fight with unsent words. While its note or its effect field holds some, Remove, Undo of its
-  arrival and Redo of its removal refuse, and the reason names the creature (`Run::still_waits`).
+  arrival and Redo of its removal refuse, and the reason names the creature (`Run::still_waits`). While
+  the reason is true, the message has a button that opens the place, such as `Show the note` (`Fix::Show`).
 - With nothing to undo, `Undo` keeps its place and has no frame.
 - A new step or roll ends Redo. Undo of an ending has no Redo. The header gives shortcuts only for
   steps the fight keys can take.
@@ -5140,7 +5141,11 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   the sheet's (`2 of 4 left`). Of the slot levels it names each one that the choice settles: another count, or a
   count that the DM set against another limit. The list of unsent changes does the same, and names every level
   after an Undo, until the next read. Only the choice sets the count against the new limit. When Splat itself wrote
-  the new maximum HP, it asks nothing: the HP that are gone stay gone, as on the sheet (29 of 30 is 34 of 35). A value that D&D
+  the new maximum HP, it asks nothing. The HP that are gone stay gone, as on the sheet (29 of 30 is 34 of 35), also
+  through a lower maximum that goes away again (12 of 30 is 0 of 10, then 12 of 30). A character at 0 stays at 0 and
+  keeps the death saves (0 of 30 is 0 of 35), unless the lower maximum alone took the HP to 0. A heal
+  on D&D Beyond itself counts. A maximum that changes on
+  D&D Beyond itself does what the sheet says (`CombatSync::follow_own_maximum`). A value that D&D
   Beyond sends in a wrong form has no control and is named.
 - `Short rest…`, `Long rest…` and, at 0 HP, `Restore to life…` open one dialog. It names the character and says
   that D&D Beyond cannot undo it. `Cancel` comes first. A short rest offers Hit Dice; a restore has one button

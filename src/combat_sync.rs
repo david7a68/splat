@@ -29,6 +29,8 @@ pub(crate) const UNREAD: &str =
     "Splat cannot read this on D&D Beyond, so you cannot change it here.";
 const WAIT_FOR_READ: &str = "Wait for the current sheet read.";
 const MAX_HP_BONUS: i64 = 999;
+/// The HP that are gone, in the group `hp`.
+const GONE: &str = "removedHitPoints";
 const SESSION_LOST: &str = "The D&D Beyond sign-in ended, so this sync stopped. Changes since then are kept in Splat and have not been sent. Connect in Settings. Combat sync then starts again if it was on. Splat reads the sheet first, and asks before it replaces a value you changed.";
 const CHANGED_WHILE_OFF: &str =
     "Splat and D&D Beyond differ, and you changed this while sync was off. Choose which to keep.";
@@ -169,6 +171,9 @@ pub struct CombatSync {
     desired: Groups,
     /// The unsent counts as they were set. `desired` has what they come to on the last read.
     counts: Counts,
+    /// The HP of the DM, after a lower maximum of Splat took them to 0 or below. The sheet has 0, and
+    /// a higher maximum brings them back.
+    sunk: Option<Count>,
     blocked: BTreeMap<String, String>,
     pending: Option<Pending>,
     next: Option<Instant>,
@@ -478,7 +483,7 @@ impl CombatSync {
         let unread = Remote::default();
         let sheet = self.remote.as_ref().unwrap_or(&unread);
         let set = sheet.counts(key, &value, self.desired.get(key));
-        self.counts.entry(key.into()).or_default().extend(set);
+        self.set_counts(key, set);
         self.desired.insert(key.into(), value);
     }
 
@@ -694,21 +699,16 @@ impl CombatSync {
         let (old, new) = (self.remote.take().unwrap_or_default(), &outcome.remote);
         let sent = if first { &old.groups } else { sent };
         let editable_again = !first && !old.can_edit && new.can_edit;
-        let keys: BTreeSet<_> = self.desired.keys().chain(new.groups.keys()).collect();
-        // Splat wrote another maximum HP, and nobody else changed it. The sheet keeps the HP that
-        // are gone, and so does the count of the DM: 29 of 30 is 34 of 35 then.
+        // Splat wrote another maximum HP, and nobody else changed it.
         let bonus = |groups: &Groups| groups.get("hp_bonus")?["bonusHitPoints"].as_i64();
         let grew = bonus(&new.groups).zip(bonus(&old.groups));
         let grew = grew.map_or(0, |(now, then)| now - then);
         let written = !first && grew != 0 && bonus(sent) == bonus(&new.groups);
-        if written
-            && new.max_hp - old.max_hp == grew
-            && let Some(counts) = self.counts.get_mut("hp")
-        {
-            let own = counts.values_mut();
-            own.filter(|count| count.most == Some(old.max_hp))
-                .for_each(|count| *count = Count::of(count.spent(None), Some(new.max_hp)));
+        if written && new.max_hp - old.max_hp == grew {
+            let same = sent.get("hp") == new.groups.get("hp");
+            self.follow_own_maximum(old.max_hp, new, same);
         }
+        let keys: BTreeSet<_> = self.desired.keys().chain(new.groups.keys()).collect();
         for key in keys.into_iter().cloned().collect::<Vec<_>>() {
             let moved = new.moved_limit(&key, &self.counts);
             let (local, before) = (self.desired.get(&key), old.groups.get(&key));
@@ -762,6 +762,49 @@ impl CombatSync {
         self.fresh = true;
         self.error = None;
         self.updated = true;
+    }
+
+    /// Splat's own maximum is on the sheet, in place of `was`. The sheet keeps the HP that are gone,
+    /// and so does the count of the DM: 29 of 30 is 34 of 35 then. A creature at 0 stays at 0.
+    /// `same`: the sheet has the HP that Splat knows.
+    fn follow_own_maximum(&mut self, was: i64, new: &Remote, same: bool) {
+        let own = self.counts.get("hp").and_then(|counts| counts.get(GONE));
+        let on_sheet = new.groups.get("hp").filter(|_| same);
+        let on_sheet = on_sheet.and_then(|hp| hp[GONE].as_i64()).map(|gone| Count {
+            number: was - gone,
+            most: Some(was),
+        });
+        let unsent = own.is_some();
+        let count = own.copied().or(on_sheet);
+        let Some(count) = count.filter(|count| count.most == Some(was)) else {
+            return;
+        };
+        let zero = count.number == 0;
+        let sunk = self.sunk.take();
+        let sunk = sunk.filter(|sunk| zero && sunk.most == Some(was));
+        let down = zero && sunk.is_none();
+        let next = sunk.unwrap_or(count).under(new.max_hp, down);
+        self.sunk = Some(next).filter(|next| next.number <= 0 && !down);
+        // Else the sheet did it itself.
+        if (unsent || zero)
+            && let Some(hp) = self.desired.get_mut("hp")
+        {
+            let number = next.number.max(0);
+            let next = Count { number, ..next };
+            hp[GONE] = next.spent(None).into();
+            self.keep_counts("hp", [(GONE.to_owned(), next)]);
+        }
+    }
+
+    fn keep_counts(&mut self, key: &str, counts: impl IntoIterator<Item = (String, Count)>) {
+        self.counts.entry(key.into()).or_default().extend(counts);
+    }
+
+    /// The counts that the DM sets.
+    fn set_counts(&mut self, key: &str, counts: BTreeMap<String, Count>) {
+        self.sunk
+            .take_if(|_| counts.contains_key(GONE) && key == "hp");
+        self.keep_counts(key, counts);
     }
 
     pub fn conflict_rows(&self) -> Vec<ConflictRow> {
