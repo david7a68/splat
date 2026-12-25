@@ -773,6 +773,7 @@ impl CampaignContent {
         if same.is_none_or(|open| open.id != active.id || open.path != active.path) {
             (self.snapshot, self.module, self.old) = (None, None, Old::None);
             self.search.clear();
+            self.kind = Section::All;
             self.reload(ctx, campaigns);
         } else if self.refresh_pending || self.modules != campaigns.modules() {
             self.reload(ctx, campaigns);
