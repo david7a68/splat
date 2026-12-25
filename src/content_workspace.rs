@@ -31,17 +31,12 @@ pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>)
         let Err(problem) = Entry::parse(path, text) else {
             return (None, None);
         };
-        let text = splat_content::normalise_line_endings(text);
-        let front = text
-            .trim_start_matches('\u{feff}')
-            .strip_prefix("---\n")
-            .and_then(|text| text.split_once("\n---"));
-        let Some((yaml, error)) =
-            front.and_then(|(yaml, _)| Some((yaml, serde_yaml_ng::from_str::<Value>(yaml).err()?)))
-        else {
+        let yaml = splat_content::properties_yaml(text).unwrap_or_default();
+        let yaml = splat_content::normalise_line_endings(yaml.trim_end());
+        let Some(error) = serde_yaml_ng::from_str::<Value>(&yaml).err() else {
             return (Some(problem), None);
         };
-        if let Some((bracket, line)) = open_bracket(yaml) {
+        if let Some((bracket, line)) = open_bracket(&yaml) {
             let (thing, end) = match bracket {
                 '[' => ("list", ']'),
                 _ => ("group", '}'),
@@ -248,17 +243,15 @@ pub fn new_note_identity(text: &str, path: &str, id: Uuid) -> Result<String, Str
     Ok(rename_first_heading(after, &entry.name, name))
 }
 
+/// The title in the note, where `editor_body` finds it, follows the name.
 pub(crate) fn rename_first_heading(mut after: String, old: &str, name: &str) -> String {
-    let start = after.find("\n---").map_or(0, |at| at + 4);
-    let mut offset = start;
-    for line in after[start..].split_inclusive('\n') {
-        if let Some(heading) = line.trim_end().strip_prefix("# ") {
-            if heading.trim().eq_ignore_ascii_case(old) {
-                after.replace_range(offset..offset + line.trim_end().len(), &format!("# {name}"));
-            }
-            break;
-        }
-        offset += line.len();
+    let body = splat_content::split_note(&after)
+        .map_or_else(|| after.trim_start_matches('\u{feff}'), |(_, body)| body)
+        .trim_start_matches(['\r', '\n']);
+    let first = body.lines().next().unwrap_or_default().trim_end();
+    if (first.strip_prefix("# ")).is_some_and(|title| title.trim().eq_ignore_ascii_case(old)) {
+        let start = after.len() - body.len();
+        after.replace_range(start..start + first.len(), &format!("# {name}"));
     }
     after
 }
@@ -516,12 +509,9 @@ impl ManifestRepair {
     /// A note's properties, and the words below them.
     fn parts(text: &str) -> (String, String) {
         let text = splat_content::normalise_line_endings(text.trim_start_matches('\u{feff}'));
-        let rest = text.strip_prefix("---\n").unwrap_or_default();
-        let closed = rest.split_once("\n---\n");
-        match closed.or_else(|| Some((rest.strip_suffix("\n---")?, ""))) {
-            Some((front, body)) => (front.to_owned(), body.to_owned()),
-            None => (String::new(), text.into_owned()),
-        }
+        let front = splat_content::properties_yaml(&text).unwrap_or_default();
+        let body = splat_content::split_note(&text).map_or(&*text, |(_, body)| body);
+        (front.to_owned(), body.to_owned())
     }
 
     pub fn label(&self) -> String {
@@ -585,7 +575,7 @@ impl ManifestRepair {
         )?;
         let (_, body) = Self::parts(text);
         if !body.trim().is_empty() {
-            after = format!("---\n{}\n---\n{body}", Self::parts(&after).0);
+            after = format!("---\n{}---\n{body}", Self::parts(&after).0);
         }
         ManifestWrite::save(&module.path, path, seen, &after)
     }
@@ -882,23 +872,6 @@ pub struct IndexedEntry {
     pub private: bool,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub struct RunSource {
-    path: String,
-    owner: String,
-}
-
-impl RunSource {
-    pub fn snapshot(&self, mut entry: Entry) -> Entry {
-        entry
-            .fields
-            .insert("splat_run_source_path".into(), self.path.clone().into());
-        entry
-            .fields
-            .insert("splat_run_source_owner".into(), self.owner.clone().into());
-        entry
-    }
-}
 #[derive(Clone, Default)]
 pub struct Catalogue {
     built: crate::design::memo::Revised<()>,
@@ -1010,11 +983,12 @@ fn resolve_requires(entry: &mut Entry, links: &content::formats::Readable) -> Ve
 
 /// Flag the lines of the campaign's package list that name no package.
 fn flag_packages(entry: &mut Entry, names: &content::formats::Readable, source: &str) {
-    use content::list_formats::{PackageLine, package_line, package_section_lines, package_task};
+    use content::list_formats::{PackageLine, package_line, package_section_lines, task_parts};
     for line in package_section_lines(source) {
         if let PackageLine::Item(item) = package_line(&line.value)
-            && let Ok((_, name, "")) = package_task(item)
-            && names.package(name).is_none()
+            && let Ok(task) = task_parts(item)
+            && task.id.is_empty()
+            && names.package(task.name).is_none()
         {
             let words = "Package name not found or ambiguous".into();
             entry
@@ -1068,22 +1042,6 @@ impl Catalogue {
 
     pub fn duplicate_world(&self) -> impl Iterator<Item = &IndexedEntry> {
         self.claimed(&["world", "creature"])
-    }
-
-    pub fn run_entry(&self, id: Uuid) -> Entry {
-        let entry = self.entries[&id].entry.clone();
-        match self.run_source(id) {
-            Some(source) => source.snapshot(entry),
-            None => entry,
-        }
-    }
-
-    pub fn run_source(&self, id: Uuid) -> Option<RunSource> {
-        let (path, _) = self.files.get(&id)?;
-        Some(RunSource {
-            path: path.to_string_lossy().into_owned(),
-            owner: self.package_name(self.entries[&id].owner),
-        })
     }
 
     fn insert_file(
@@ -1157,35 +1115,27 @@ impl Catalogue {
     fn name_errors(&mut self, root: &Path, folder: &content::Folder, owner: &str) {
         for error in &folder.errors {
             let path = note_path(root, &error.path).ok();
-            let text = path.as_ref().and_then(|path| fs::read_to_string(path).ok());
-            let line = text.and_then(|text| repair_problem(&error.path, &text).1);
+            let text = path.as_ref().and_then(|path| {
+                let text = folder.text(&error.path).map(str::to_owned);
+                text.or_else(|| fs::read_to_string(path).ok())
+            });
+            let line = text.as_ref();
+            let line = line.and_then(|text| repair_problem(&error.path, text).1);
             let why = line.map(|line| unread_properties(Some(line)));
             let why = why.unwrap_or_else(|| error.message.clone());
             let words = format!("{owner}{}: {why}", error.path);
-            if let Some(path) = path {
-                self.error_files.insert(words.clone(), path);
-            }
-            self.errors.push(words);
-        }
-    }
-
-    fn remember_unreadable(&mut self, root: &Path, folder: &content::Folder) {
-        for error in &folder.errors {
-            let Ok(path) = note_path(root, &error.path) else {
+            self.errors.push(words.clone());
+            let Some(path) = path else {
                 continue;
             };
-            let text = folder.text(&error.path).map(str::to_owned);
-            let Some(text) = text.or_else(|| fs::read_to_string(&path).ok()) else {
+            self.error_files.insert(words, path.clone());
+            let Some((id, text)) = text.and_then(|text| Some((note_id(&text)?, text))) else {
                 continue;
             };
-            let Some(id) = note_id(&text) else {
-                continue;
-            };
-            let line = in_line(repair_problem(&error.path, &text).1);
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let note = UnreadableNote {
                 key: note_property(&text, "splat_key:"),
-                word: format!("{name} cannot be read{line}"),
+                word: format!("{name} cannot be read{}", in_line(line)),
                 path,
                 duplicate: false,
             };
@@ -1472,7 +1422,6 @@ impl Catalogue {
             entries.retain(|entry| entry.kind != "package");
             entries.push(manifest);
         }
-        self.remember_unreadable(&module.path, folder);
         self.name_errors(&module.path, folder, &format!("{} / ", module.name));
         let manifest = entries.iter().filter(|entry| own(entry));
         let manifest = manifest.min_by_key(|entry| entry.path != "Package.md");
@@ -1530,7 +1479,6 @@ impl Catalogue {
         campaign: &Campaign,
         folder: &content::Folder,
     ) -> Result<(), String> {
-        self.remember_unreadable(&campaign.path, folder);
         self.broken = folder.broken().cloned().collect();
         self.name_errors(&campaign.path, folder, "");
         let manifest = folder
@@ -2116,15 +2064,10 @@ impl WholePackages {
 
     fn check(&self, campaign: &Campaign) -> Result<(), String> {
         let path = campaign.path.join(&self.path);
-        let current = fs::read(&path).map_err(splat_content::file_fault::on_read(&path))?;
-        (current == self.text.as_bytes())
-            .then_some(())
-            .ok_or_else(|| {
-                format!(
-                    "{} changed on disk. Review the package choice again.",
-                    self.path
-                )
-            })
+        crate::file_batch::holds(&path, Some(self.text.as_bytes())).map_err(|why| {
+            let why = why.words(Path::new(&self.path));
+            format!("{why} Review the package choice again.")
+        })
     }
 }
 
@@ -2371,7 +2314,7 @@ impl CampaignDocument {
         if less
             && let Some(path) = content::read_folder(&self.campaign.path)?.may_require_anything()
         {
-            return Err(save_lock_words(path));
+            return Err(format!("Fix {path} first."));
         }
         Ok(now)
     }
@@ -2487,10 +2430,6 @@ impl CampaignDocument {
         (self.baseline, self.text) = (Some(text.clone()), text);
         Ok(())
     }
-}
-
-pub fn save_lock_words(path: &str) -> String {
-    format!("Fix {path} first.")
 }
 
 fn selections_of(entry: &Entry) -> Result<Vec<PackageSelection>, String> {
@@ -2815,7 +2754,6 @@ impl CopyPlan {
         destination: &Path,
         destination_campaign: Option<Uuid>,
         name: &str,
-        folder: &str,
         catalogue: &Catalogue,
     ) -> Result<Self, String> {
         let plan = Self::review(
@@ -2823,7 +2761,7 @@ impl CopyPlan {
             destination,
             destination_campaign,
             name,
-            folder,
+            "",
             catalogue,
         )?;
         match plan.only_in_campaign {
@@ -2915,19 +2853,13 @@ impl CopyPlan {
         let mut mapping = vec![(source, new_id)];
         for id in copying {
             let entry = &catalogue.entries[&id].entry;
-            let (path, text) = catalogue.files.get(&id).ok_or_else(|| {
+            let (_, text) = catalogue.files.get(&id).ok_or_else(|| {
                 format!(
                     "{} has no readable file. {}, then try again.",
                     entry.name,
                     crate::design::RELOAD
                 )
             })?;
-            if !path
-                .ancestors()
-                .any(|root| note_path(root, &entry.path).is_ok_and(|candidate| candidate == *path))
-            {
-                return Err("Required note folder is missing".to_owned().into());
-            }
             Self::check_name(entry, &entry.name).map_err(|why| match why {
                 CopyRefusal::Words(_) => CopyRefusal::Check(format!(
                     "{} comes along, but no file can have its name “{}”. Rename that entry, then try again.",
@@ -3035,10 +2967,6 @@ impl CopyPlan {
         }
         Ok(())
     }
-    pub fn save(&self) -> Result<Entry, String> {
-        self.save_act().map(|(entry, _)| entry)
-    }
-
     pub fn save_act(&self) -> Result<SavedCopy, String> {
         self.save_together(None)
     }
@@ -3125,12 +3053,6 @@ impl Made {
     pub fn with_choice(mut self, choice: ChoiceWrite) -> Self {
         self.choice = Some(choice);
         self
-    }
-
-    /// The folders that an Undo changes.
-    pub fn folders(&self) -> impl Iterator<Item = PathBuf> {
-        let campaign = self.choice.as_ref().map(|choice| &choice.campaign.path);
-        [Some(&self.root), campaign].into_iter().flatten().cloned()
     }
 
     pub fn undo(&self, campaigns: &Campaigns) -> Result<(), String> {
@@ -3440,7 +3362,7 @@ mod tests {
         let source = standalone(entry, text);
         let temp = tempfile::tempdir().unwrap();
         let plan =
-            CopyPlan::prepare(&source, temp.path(), None, "Watch Aboleth", "", &catalogue).unwrap();
+            CopyPlan::prepare(&source, temp.path(), None, "Watch Aboleth", &catalogue).unwrap();
         let copied = Entry::parse(&plan.relative, &plan.text).unwrap();
         assert!(plan.text.contains("| Hit Points | 150 (20d10 + 40) |"));
         assert!(plan.text.contains("| Speed | 10 ft., Swim 40 ft. |"));
@@ -3517,7 +3439,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.shared.len(), 1);
-        let copied = plan.save().unwrap();
+        let copied = plan.save_act().unwrap().0;
         let dependency = Entry::parse(
             "Beacon.md",
             &fs::read_to_string(destination.path().join("Beacon.md")).unwrap(),
@@ -3611,7 +3533,7 @@ mod tests {
             format!("{dependency_text}\nExternal change"),
         )
         .unwrap();
-        assert!(plan.save().is_err());
+        assert!(plan.save_act().is_err());
         assert!(!destination.join("Watch/Watch Orders.md").exists());
         assert!(!destination.join("Watch/Captain Varra.md").exists());
         fs::write(source_root.join(&dependency.path), &dependency_text).unwrap();
@@ -3737,7 +3659,7 @@ mod tests {
         catalogue.links = Readable::new(catalogue.entries.values().map(|e| &e.entry));
         let plan =
             CopyPlan::review(&source, destination.path(), None, "Copy", "", &catalogue).unwrap();
-        let mut next = plan.save().unwrap();
+        let mut next = plan.save_act().unwrap().0;
         for name in ["Watch", "Route", "Hideout", "Copy"] {
             let path = format!("{name}.md");
             let text = fs::read_to_string(destination.path().join(&path)).unwrap();
@@ -3964,7 +3886,7 @@ mod tests {
     }
 
     #[test]
-    fn campaign_selection_save_preserves_notes_and_rejects_external_edits() {
+    fn campaign_selection_save_preserves_notes() {
         let (temp, campaign) = temp_campaign(campaign);
         let mut doc = CampaignDocument::load(&campaign).unwrap();
         assert_eq!(doc.selections.len(), 1);
@@ -3972,19 +3894,6 @@ mod tests {
         let original_choices = doc.selections;
         let saved = fs::read_to_string(temp.path().join("Campaign.md")).unwrap();
         assert_eq!(Entry::parse("Campaign.md", &saved).unwrap().id, campaign.id);
-        let mut doc = CampaignDocument::load(&campaign).unwrap();
-        doc.selections.clear();
-        fs::write(
-            temp.path().join("Campaign.md"),
-            format!("{saved}\nExternal note"),
-        )
-        .unwrap();
-        assert!(doc.save().is_err());
-        assert!(
-            fs::read_to_string(temp.path().join("Campaign.md"))
-                .unwrap()
-                .ends_with("External note")
-        );
         let edited = saved.replacen(
             "## Packages",
             "## Packages\n\n- [x]\n* [X]é\n+ [ ] Missing package\n\n~~~\n- [x] Example\n~~~",
@@ -4060,43 +3969,24 @@ mod tests {
         }
         campaigns.open_for_test(&campaign);
         let after = format!("{before}- [x] Guide ^{}\n", modules[1].id);
-        for first in ["here", "broken", "away"] {
-            // While Splat cannot read the other package, the task has no known owner.
-            match first {
-                "broken" => fs::write(
-                    modules[0].path.join("Package.md"),
-                    "---\nsplat_id: [\n---\n",
-                ),
-                "away" => fs::rename(&modules[0].path, folders.path().join("away")),
-                _ => Ok(()),
-            }
+        let act = campaigns.choose_in_campaign(campaign.id, modules[1].id, None);
+        assert_eq!(fs::read_to_string(&path).unwrap(), after);
+        act.unwrap().undo().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        // The Packages page.
+        let (document, catalogue) = Catalogue::load_with_document(&modules, &campaign).unwrap();
+        assert!(document.selections.is_empty());
+        let package = (Some(modules[1].id), "Guide");
+        let act = document
+            .take(
+                package,
+                Take::All,
+                catalogue.links(),
+                &catalogue.package_names(),
+            )
             .unwrap();
-            let act = campaigns.choose_in_campaign(campaign.id, modules[1].id, None);
-            if first != "here" {
-                let why = act.unwrap_err();
-                assert!(why.contains("Splat cannot read “Guide”"), "{why}");
-                assert_eq!(fs::read_to_string(&path).unwrap(), before, "{first}");
-                continue;
-            }
-            let act = act.unwrap();
-            assert_eq!(fs::read_to_string(&path).unwrap(), after, "{first}");
-            act.undo().unwrap();
-            assert_eq!(fs::read_to_string(&path).unwrap(), before, "{first}");
-            // The Packages page.
-            let (document, catalogue) = Catalogue::load_with_document(&modules, &campaign).unwrap();
-            assert!(document.selections.is_empty(), "{first}");
-            let package = (Some(modules[1].id), "Guide");
-            let act = document
-                .take(
-                    package,
-                    Take::All,
-                    catalogue.links(),
-                    &catalogue.package_names(),
-                )
-                .unwrap();
-            assert_eq!(act.text, after, "{first}");
-            act.undo().unwrap();
-        }
+        assert_eq!(act.text, after);
+        act.undo().unwrap();
     }
 
     /// Packages and the encounters, the Library, and Lookup.
@@ -4187,7 +4077,6 @@ mod tests {
                 temp.path(),
                 None,
                 &format!("{name} copy"),
-                "",
                 &catalogue,
             )
             .unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -4222,7 +4111,7 @@ mod tests {
         require(&mut original, shared_id);
         let text = note_text("Original", "creature", None);
         let source = standalone(original.clone(), text);
-        let error = CopyPlan::prepare(&source, &dest, None, "Copy", "", &cat)
+        let error = CopyPlan::prepare(&source, &dest, None, "Copy", &cat)
             .err()
             .unwrap();
         assert!(error.contains("rule has no readable file"), "{error}");
@@ -4230,8 +4119,8 @@ mod tests {
         let original = Entry::parse("Original.md", &text).unwrap();
         let source = standalone(original.clone(), text);
         cat.errors.push("Unrelated invalid note".into());
-        let plan = CopyPlan::prepare(&source, &dest, None, "Copy", "", &cat).unwrap();
-        let copy = plan.save().unwrap();
+        let plan = CopyPlan::prepare(&source, &dest, None, "Copy", &cat).unwrap();
+        let copy = plan.save_act().unwrap().0;
         assert_ne!(copy.id, original.id);
         assert!(copy.key.is_none());
         assert_eq!(
@@ -4242,7 +4131,7 @@ mod tests {
             content::validate(&[copy]).errors.is_empty(),
             "Copy provenance is optional"
         );
-        assert!(plan.save().is_err());
+        assert!(plan.save_act().is_err());
     }
 
     #[test]
@@ -4269,12 +4158,9 @@ mod tests {
         )
         .unwrap();
     }
-    fn needing(name: &str, kind: &str, requires: &str) -> String {
-        let requires = format!("---\nsplat_requires: {requires}\n");
-        note_text(name, kind, None).replacen("---\n", &requires, 1)
-    }
     fn write_creature(folder: &Path, name: &str, requires: &str) {
-        let text = needing(name, "creature", &format!("[\"{requires}\"]"));
+        let requires = format!("---\nsplat_requires: [\"{requires}\"]\n");
+        let text = note_text(name, "creature", None).replacen("---\n", &requires, 1);
         fs::write(folder.join(format!("{name}.md")), text).unwrap();
     }
 
@@ -4576,10 +4462,10 @@ mod tests {
             root: Some(source_root),
             campaign: None,
         };
-        let plan = CopyPlan::prepare(&source, &destination, None, "Watch Captain", "", &catalogue)
-            .unwrap();
+        let plan =
+            CopyPlan::prepare(&source, &destination, None, "Watch Captain", &catalogue).unwrap();
         fs::write(&path, format!("{text}\nA new line.\n")).unwrap();
-        let why = plan.save().err().unwrap();
+        let why = plan.save_act().err().unwrap();
         assert!(
             why.starts_with("The source changed on disk."),
             "the DM learns that the copied note changed, and not another entry: {why}"

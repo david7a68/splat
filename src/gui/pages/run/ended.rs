@@ -319,7 +319,7 @@ pub(crate) fn reward_row(
     };
     let differs = expected.as_ref().is_some_and(differs);
     let pending = expected.as_ref().map_or(0, |rewards| rewards.not_rolled);
-    let note = shown.note();
+    let note = shown.offer.note();
     let scope = kit::PaneStop::new("run-rewards");
     let review = shown.offer.review();
     let recorded = shown.recorded.as_deref().map(|record| {

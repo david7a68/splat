@@ -2,9 +2,9 @@
 use super::commands::{Command, previews, table_command};
 use super::links::{Open, Stage};
 use super::state::NoteState;
-use crate::gui::kit::{self, Button, Message, TextField, Tone, npc_card};
+use crate::gui::kit::{self, Button, Message, TextField, Tone, child, npc_card};
 use crate::gui::links::{offers::BEST, unread};
-use crate::gui::theme::{self, S, Type, XS, colors};
+use crate::gui::theme::{self, S, XS, colors};
 use crate::lookup::IndexRead;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, Pixels, Window, div, prelude::*, px,
@@ -14,14 +14,6 @@ use splat_content_ui::npc_generator::Reroll;
 use splat_note_editor::table::Size;
 
 const WIDTH: Pixels = px(320.0);
-
-fn child(id: &ElementId, part: &str) -> ElementId {
-    ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into())
-}
-
-fn note(words: impl Into<gpui::SharedString>) -> Div {
-    kit::text(Type::Small, colors().muted, words)
-}
 
 pub(super) fn layer(
     state: &Entity<NoteState>,
@@ -57,7 +49,9 @@ pub(super) fn layer(
     }
     let selection = matches!(open.stage, Stage::Selection { .. });
     if selection {
-        column = column.child(note("Ctrl+K again searches everything in Lookup."));
+        column = column.child(kit::secondary_text(
+            "Ctrl+K again searches everything in Lookup.",
+        ));
     }
     match open.stage.clone() {
         Stage::Npc(Ok(npc)) => {
@@ -223,7 +217,7 @@ fn hints(open: &Open, id: &ElementId, cx: &mut App) -> Vec<AnyElement> {
             (Stage::Types(_), ..) => crate::design::no_matches("types"),
             _ => crate::design::no_matches("notes"),
         };
-        return vec![note(words).into_any_element()];
+        return vec![kit::secondary_text(words).into_any_element()];
     }
     let mut hints = Vec::new();
     if let Some(Command::Table(Ok(size))) = table
@@ -234,7 +228,7 @@ fn hints(open: &Open, id: &ElementId, cx: &mut App) -> Vec<AnyElement> {
     }
     if view.more.get() {
         let words = format!("The best {BEST} show. Type more words to narrow them.");
-        hints.push(note(words).into_any_element());
+        hints.push(kit::secondary_text(words).into_any_element());
     }
     hints
 }
@@ -250,7 +244,7 @@ fn grid(size: Size) -> Div {
     let words = format!("{} rows × {} columns", size.rows(), size.columns());
     let grid = kit::flex_row().gap(S);
     grid.child(rows.children((0..size.rows()).map(row)))
-        .child(note(words))
+        .child(kit::secondary_text(words))
 }
 
 fn npc_fields(

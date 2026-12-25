@@ -1,7 +1,7 @@
 //! Campaign encounters and groups: the list, the open drafts, and the fights they start.
 
 use crate::content_workspace::{Catalogue, EntryRef, note_id};
-use crate::design::memo::{Changed, Memo, Revised, Revision};
+use crate::design::memo::{Changed, Kept, Memo, Revised, Revision, kept};
 use crate::design::{self, Acts, Tone, colors, icons};
 use crate::encounter_run::{Carry, FaultKind, RunGroup};
 use crate::library::note_path;
@@ -25,8 +25,6 @@ use splat_content_ui::note_draft::NoteBody;
 use splat_content_ui::requests::Ask;
 use splat_session_records::encounters::{PlannedIn, Template, Templates};
 pub use splat_session_records::saved_runs::SavedRuns;
-#[cfg(any(test, feature = "test-support"))]
-pub use splat_session_records::walks::rows_walked;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -242,7 +240,7 @@ impl Encounters {
         }
     }
 
-    pub fn refresh_content(&mut self, _: &StateContext, campaigns: &Campaigns, _: &Path) {
+    pub fn refresh_content(&mut self, campaigns: &Campaigns) {
         let active = campaigns.active_campaign();
         let same = |own: &Campaign| {
             active

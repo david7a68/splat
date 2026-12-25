@@ -122,9 +122,7 @@ const FOCUS_ENDS: &str = ", concentration ends";
 
 fn said(label: impl Into<StepWords>, detail: &str) -> Did {
     let label = label.into();
-    let mut letters = label.whole.chars();
-    let first = letters.next().map(|c| c.to_uppercase().to_string());
-    let mut line = format!("{}{}{detail}", first.unwrap_or_default(), letters.as_str());
+    let mut line = splat::content::stat_blocks::capital(&label.whole) + detail;
     if !line.ends_with(['.', '!', '?']) {
         line.push('.');
     }

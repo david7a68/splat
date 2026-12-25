@@ -1,7 +1,7 @@
 //! The finder: creatures, saved groups and the party, and the drop of a creature on the rows.
 
 use super::*;
-use crate::design::memo::Revision;
+use crate::design::memo::{Revision, kept};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::screen::placement;
 use crate::gui::theme::{Density, READER_MEASURE, TypeExt, TypeFace as _};
@@ -465,7 +465,7 @@ fn result(
             .gap(XS)
             .max_h(Type::Small.line_px() * 2.0)
             .overflow_hidden()
-            .child(small_icon(icons::WARN, c.result.warning))
+            .child(kit::icon(icons::WARN, Type::Small, c.result.warning))
             .child(
                 kit::text(Type::Small, c.result.warning, why.clone())
                     .flex_1()
@@ -678,10 +678,7 @@ pub(super) fn row_link(
 const READER: &str = "CreatureReader";
 
 fn reader_has_focus(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|key| key.contains(READER))
+    kit::field::in_context(READER, window)
 }
 
 fn back_to_results(root: &mut SplatRoot) {
@@ -774,7 +771,6 @@ pub(super) fn reader(
             .child(view)
             .child(kit::markdown::select::end());
         kit::Pane::new(key("finder-reader"))
-            .flush()
             .scroll_ruled(scroll.read(cx))
             .child(body)
             .into_any_element()
@@ -945,15 +941,9 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
 fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div {
     let words = root.pages.encounters.finder.words.clone();
     let key = (root.app.encounters.plan_revision(), words.clone());
-    let kept = &mut root.pages.encounters.finder.groups;
-    let (key, found) = kept
-        .take()
-        .filter(|(old, _)| *old == key)
-        .unwrap_or_else(|| {
-            let found = root.app.encounters.find_groups(&words);
-            (key, Arc::new(found))
-        });
-    *kept = Some((key, Arc::clone(&found)));
+    let app = &mut root.app.encounters;
+    let find = |(_, words): &GroupKey| Arc::new(app.find_groups(words));
+    let found = kept(&mut root.pages.encounters.finder.groups, key, find).clone();
     let picked = Arc::clone(&found);
     let count = found.len();
     let id = |group: &Arc<RunGroup>| Some(SharedString::from(group.id.to_string()));

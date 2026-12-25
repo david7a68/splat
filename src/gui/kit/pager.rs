@@ -10,7 +10,6 @@ pub struct Pager<K> {
     previous: Option<K>,
     next: Option<K>,
     count: Option<SharedString>,
-    name: Option<SharedString>,
     density: Density,
 }
 
@@ -21,14 +20,12 @@ impl<K: 'static> Pager<K> {
             previous,
             next,
             count: None,
-            name: None,
             density: Density::Scan,
         }
     }
 
     properties! {
         count(text),
-        name(text),
         density(Density),
     }
 
@@ -57,13 +54,9 @@ impl<K: 'static> Pager<K> {
     }
 
     pub fn on_turn(mut self, turn: impl Fn(&K, &mut Window, &mut App) + 'static) -> Div {
-        let (density, name) = (self.density, self.name.take());
+        let density = self.density;
         let turns = self.turns(turn, |id, label, _| {
-            let name = match &name {
-                Some(name) => format!("{label} · {name}"),
-                None => label.to_owned(),
-            };
-            Button::quiet(id, label).density(density).name(name)
+            Button::quiet(id, label).density(density)
         });
         self.line(button::line(turns))
     }

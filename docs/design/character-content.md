@@ -218,8 +218,7 @@ Splat writes the destinations, then `Package.md`, then the sheets. Each write ch
 file it replaces. A failure can leave some of those changes in place. The result names the
 failure and any archive made before a removal stopped. Undo covers the files that Apply
 actually changed. After an interruption, review the package again to see which changes
-remain. Splat does not resume a move automatically. Finish any moves recorded in
-`splat_import_moves` with the version that started them before updating the package.
+remain. Splat does not resume a move automatically.
 
 A campaign route identifies its note by both path and ID. If a different file has that ID
 or a different note occupies the path, Splat blocks the move and names the file.

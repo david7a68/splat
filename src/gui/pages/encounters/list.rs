@@ -541,7 +541,7 @@ pub(super) fn render(
     });
     let mut lines = results("encounters-list-footer", root, cx);
     lines.extend(folder);
-    let pane = kit::Pane::form("encounters-list")
+    let pane = kit::Pane::new("encounters-list")
         .child(content)
         .messages(lines);
     let pane = if fixed { pane.fixed() } else { pane };
@@ -979,7 +979,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
         return div().into_any_element();
     };
     let ledger = Arc::clone(&column.ledger);
-    let terms = crate::matching::search_terms(&column.words, false);
+    let terms = crate::matching::search_terms(&column.words);
     let place = match column.lines.get(at) {
         None => return div().into_any_element(),
         Some(Line::Issues) => return issues(&ledger.issues, root, cx).into_any_element(),
@@ -1138,7 +1138,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             let warning = warning.map(|words| {
                 kit::h_flex()
                     .gap(XS)
-                    .child(small_icon(icons::WARN, c.result.warning))
+                    .child(kit::icon(icons::WARN, Type::Small, c.result.warning))
                     .child(kit::text(Type::Small, c.result.warning, words))
             });
             let facts = facts.child(small(&row.creatures)).children(warning);

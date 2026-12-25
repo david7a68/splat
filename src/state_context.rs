@@ -1,8 +1,8 @@
 //! What the app's state methods need from the frame, and nothing that draws: typed slots for a
-//! request or a kept value, the pass count with the frame clock, and the repaint requests.
+//! request or a kept value, the frame clock, and the repaint requests.
 use std::{
     any::Any,
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::HashMap,
     hash::{Hash, Hasher},
     marker::PhantomData,
@@ -113,7 +113,6 @@ pub struct StateContext(Rc<Inner>);
 struct Inner {
     slots: RefCell<HashMap<Key, Box<dyn Any>>>,
     waker: Waker,
-    pass: Cell<u64>,
     started: Instant,
 }
 
@@ -122,7 +121,6 @@ impl Default for StateContext {
         Self(Rc::new(Inner {
             slots: RefCell::default(),
             waker: Waker::default(),
-            pass: Cell::new(0),
             started: Instant::now(),
         }))
     }
@@ -133,18 +131,9 @@ impl StateContext {
         Self::default()
     }
 
-    pub fn begin_pass(&self) {
-        self.tick_clock();
-        self.0.pass.set(self.0.pass.get() + 1);
-    }
-
     /// Move the frame clock to now: an input can come long after the last frame.
     pub fn tick_clock(&self) {
         crate::frame_clock::tick(self.0.started.elapsed().as_secs_f64());
-    }
-
-    pub fn pass(&self) -> u64 {
-        self.0.pass.get()
     }
 
     pub fn waker(&self) -> Waker {

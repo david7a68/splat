@@ -126,10 +126,7 @@ pub(crate) fn note_keyboard(root: &mut SplatRoot, window: &Window, cx: &mut Cont
 
 fn keyboard_at(root: &SplatRoot, window: &Window, cx: &gpui::App) -> KeyboardAt {
     // The first frame of the app has no contexts yet, and it is never the page of a fight.
-    let within = |name| {
-        let stack = window.context_stack();
-        stack.iter().any(|context| context.contains(name))
-    };
+    let within = |name| kit::field::in_context(name, window);
     let mut grid = root.pages.run.conditions_focus.iter();
     // A press of the mouse on a condition is a press on a button.
     let by_key = window.last_input_was_keyboard();
@@ -167,11 +164,10 @@ fn take_key(
     if beside && root.app.page != crate::Page::Run {
         return;
     }
-    let stack = window.context_stack();
-    if beside && stack.iter().any(|context| context.contains("RunPage")) {
+    if beside && kit::field::in_context("RunPage", window) {
         return;
     }
-    let within = |name| stack.iter().any(|context| context.contains(name));
+    let within = |name| kit::field::in_context(name, window);
     let typing = kit::field::typing(window);
     let place = if within("RunAmount") {
         Place::Amount
@@ -239,6 +235,7 @@ fn take_key(
     }
     let on_row = !matches!(place, Place::Other { .. }) && !run.ended();
     let on_row = on_row && matches!(action, RunKey::RowMenu | RunKey::Remove);
+    let stack = window.context_stack();
     let mut setup_rows = stack.iter().rev();
     let setup_row = setup_rows.find_map(|context| context.get(super::setup::ROW_KEY));
     if let Some(row) = setup_row.filter(|_| on_row) {

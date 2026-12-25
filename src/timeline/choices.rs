@@ -1,8 +1,6 @@
 //! The sessions and the events that the pickers list.
 use super::{Book, Event, Kind};
-pub use splat_content::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found};
-#[cfg(any(test, feature = "test-support"))]
-pub use splat_content::matching::choices::{ROWS_GIVEN, SEARCHES};
+pub use splat_content::matching::choices::ChoiceList;
 use std::path::Path;
 use uuid::Uuid;
 

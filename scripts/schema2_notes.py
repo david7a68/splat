@@ -30,5 +30,5 @@ def write(fields, body, path='generated.md'):
 
 
 def read(text, path='note.md'):
-    """Read a schema-2 note into its model: fields (without the schema), id, key, name and kind."""
+    """Read a schema-2 note into its model: its fields, without the schema."""
     return json.loads(_ask({'read': {'path': str(path), 'text': text}}, path))

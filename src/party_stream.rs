@@ -85,15 +85,11 @@ fn listen(
     let (request, user) = crate::auth::stream_request(session, campaign)?;
     let (mut socket, _) = tungstenite::client_tls_with_config(request, tcp, Some(config), None)
         .map_err(|error| error.to_string())?;
-    let tcp = match socket.get_mut() {
-        MaybeTlsStream::Plain(tcp) => tcp,
-        MaybeTlsStream::Rustls(tls) => &mut tls.sock,
-        _ => return Err("Not a stream that Splat can read.".into()),
+    let MaybeTlsStream::Rustls(tls) = socket.get_mut() else {
+        return Err("Not a stream that Splat can read.".into());
     };
-    tcp.set_read_timeout(Some(Duration::from_secs(1)))?;
-    if !stop.load(Ordering::Relaxed) {
-        tell(Event::Open)?;
-    }
+    tls.sock.set_read_timeout(Some(Duration::from_secs(1)))?;
+    tell(Event::Open)?;
     let mut heartbeat = Instant::now();
     let mut received = Instant::now();
     let mut seen = VecDeque::new();

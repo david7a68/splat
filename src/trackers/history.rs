@@ -87,8 +87,7 @@ pub(super) fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, Strin
     let marks = rules.day_marks.iter();
     let marks = marks.filter_map(|m| Some((m.note, &m.key, m.def.as_ref().err()?)));
     for (note, key, error) in trackers.chain(marks) {
-        let member = rules.member_names.get(&(note, key.clone()));
-        let name = member.map_or(key, |(name, _)| name);
+        let name = rules.member_names.get(&(note, key.clone())).unwrap_or(key);
         out.push((Some(note), format!("{name}: {error}")));
     }
     for ((key, line), entries) in &state.missing_lines {
@@ -103,12 +102,6 @@ pub(super) fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, Strin
             count(*entries, "entry", "entries"),
         );
         out.push((owner.map(|tracker| tracker.note), words));
-    }
-    for id in &state.overflowed {
-        let words = format!(
-            "The change {id} in {file} would put the value out of range. Splat did not count it."
-        );
-        out.push((None, words));
     }
     for (key, entries) in &state.unknown {
         let words = format!(

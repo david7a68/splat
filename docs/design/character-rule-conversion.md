@@ -155,9 +155,9 @@ devenv shell -- cargo run --locked --bin verify-content -- --check-characters CA
 ```
 
 [`character::build`](../../crates/character/src/character/build.rs) knows only the catalogue. It gives
-the features, capacities, class values, spell slots and choices for a class, a level
-and a subclass. Multiclass characters use their total level for the proficiency bonus
-and the Multiclass Spellcaster table for slots. Pact Magic stays separate.
+the features, capacities, spell slots and choices for a class, a level and a subclass.
+Multiclass characters use their total level for the proficiency bonus. Their spell slots
+are not compared. Pact Magic stays separate.
 
 [`character::check`](../../crates/character/src/character/check.rs) compares that result with the sheet:
 

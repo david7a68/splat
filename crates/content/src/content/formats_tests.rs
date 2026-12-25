@@ -619,6 +619,9 @@ fn visible_links_win_and_ambiguous_links_fail() {
             remove_first(&note(Some(&another), &named)),
             note(None, &named)
         );
+        let write = |text: &str, entry: &Entry| {
+            list_formats::write_resolved(text, &formats::Readable::new([entry])).unwrap()
+        };
         let id = format!(" %% splat id={} %%", goblin.id);
         let mut warden = goblin.clone();
         warden.name = "Frost Warden".into();
@@ -627,29 +630,20 @@ fn visible_links_win_and_ambiguous_links_fail() {
         let alias = note(None, &format!("[[Frost Warden{bar}warden]]"));
         let lower = note(None, &format!("[frost warden](splat:{key})"));
         assert_eq!(
-            list_formats::write_references(&lower, [&warden]).unwrap(),
+            write(&lower, &warden),
             note(None, &format!("[Frost Warden](splat:{key})"))
         );
-        let saved = list_formats::write_references(&alias, [&warden]).unwrap();
+        let saved = write(&alias, &warden);
         assert_eq!(saved, note(None, &format!("[warden](splat:{key}){id}")));
-        assert_eq!(
-            list_formats::write_references(&saved, [&warden]).unwrap(),
-            saved
-        );
-        assert_eq!(
-            list_formats::write_references(&wiki, [&warden]).unwrap(),
-            note(None, &format!("{named}{id}"))
-        );
+        assert_eq!(write(&saved, &warden), saved);
+        assert_eq!(write(&wiki, &warden), note(None, &format!("{named}{id}")));
         // The group editor resolves the link before it edits the member.
         if kind == "encounter_group" {
             let mut group = parse(&wiki);
             list_formats::resolve(&mut group, &formats::Readable::new([&warden]), &wiki);
             let updated =
                 formats::patch_model(&wiki, &[(field, Some(group.fields[field].clone()))]).unwrap();
-            assert_eq!(
-                list_formats::write_references(&updated, [&warden]).unwrap(),
-                note(None, &named)
-            );
+            assert_eq!(write(&updated, &warden), note(None, &named));
         }
         for (stem, name, alias, custom) in [
             ("Guard", "Guard", None, None),
@@ -678,12 +672,9 @@ fn visible_links_win_and_ambiguous_links_fail() {
                     format!("[[{to}{bar}{label}]]{id}")
                 };
                 for text in [note(None, &old), remove_first(&note(Some(&first), &old))] {
-                    let written = list_formats::write_references(&text, [&target]).unwrap();
+                    let written = write(&text, &target);
                     assert_eq!(written, note(None, &new), "{kind} {old} to {to}");
-                    assert_eq!(
-                        list_formats::write_references(&written, [&target]).unwrap(),
-                        written
-                    );
+                    assert_eq!(write(&written, &target), written);
                 }
             }
         }

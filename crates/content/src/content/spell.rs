@@ -1,4 +1,3 @@
-use super::Yaml;
 use super::{Entry, layout::Document, stat_blocks};
 use crate::markdown_events::offset_events;
 use pulldown_cmark::{HeadingLevel, Options};
@@ -11,7 +10,6 @@ pub fn is_description(title: &str) -> bool {
 }
 
 pub struct Spell<'a> {
-    entry: &'a Entry,
     pub casting: &'a Value,
     pub description: &'a str,
 }
@@ -19,7 +17,6 @@ pub struct Spell<'a> {
 impl Entry {
     pub fn spell(&self) -> Option<Spell<'_>> {
         (self.kind == "spell").then(|| Spell {
-            entry: self,
             casting: self.fields.get("splat_spell").unwrap_or(&Value::Null),
             description: description(&self.body).unwrap_or_default(),
         })
@@ -33,31 +30,6 @@ impl<'a> Spell<'a> {
 
     pub fn concentration(&self) -> bool {
         self.casting["concentration"].as_bool() == Some(true)
-    }
-
-    pub fn rule(&self) -> Option<&'a Value> {
-        self.entry.fields.get("splat_rule")
-    }
-
-    pub fn sources(&self) -> &'a [Value] {
-        self.entry
-            .fields
-            .field("splat_sources")
-            .as_sequence()
-            .map_or(&[], Vec::as_slice)
-    }
-
-    pub fn origin(&self) -> Option<&'a str> {
-        let origin = self.entry.fields.get("splat_origin")?;
-        origin.get("key").or_else(|| origin.get("id"))?.as_str()
-    }
-
-    pub fn facts(&self) -> Vec<(&'static str, String)> {
-        casting_rows(self.casting)
-    }
-
-    pub fn scaling(&self) -> Scaling<'a> {
-        Scaling::of(self.description)
     }
 }
 
@@ -137,27 +109,18 @@ mod tests {
                 "{}",
                 entry.name
             );
-            assert!(!spell.sources().is_empty());
-            assert!(
-                spell
-                    .origin()
-                    .unwrap()
-                    .starts_with("dnd2024:reference/spell/")
-            );
-            assert!(spell.rule().is_some());
-            let scaling = spell.scaling();
+            let fields = &entry.fields;
+            assert!(!fields["splat_sources"].as_sequence().unwrap().is_empty());
+            let origin = fields["splat_origin"]["key"].as_str().unwrap();
+            assert!(origin.starts_with("dnd2024:reference/spell/"));
+            let rule = fields.get("splat_rule").unwrap();
+            let scaling = super::Scaling::of(spell.description);
             count.0 += 1;
             count.1 += usize::from(scaling.higher_slot.is_some());
             count.2 += usize::from(scaling.cantrip_upgrade.is_some());
             if entry.name == "Prestidigitation" {
                 assert_eq!(spell.level(), Some(0));
-                assert_eq!(
-                    spell.rule().unwrap()["parameters"]["modes"]
-                        .as_mapping()
-                        .unwrap()
-                        .len(),
-                    6
-                );
+                assert_eq!(rule["parameters"]["modes"].as_mapping().unwrap().len(), 6);
                 assert_eq!(spell.description.matches("Minor Creation.").count(), 1);
             }
         }

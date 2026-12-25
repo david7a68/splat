@@ -53,6 +53,14 @@ impl Failed {
     }
 }
 
+/// What a read gave, or nothing when there is no file.
+pub fn if_there<T>(read: io::Result<T>) -> io::Result<Option<T>> {
+    match read {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        read => read.map(Some),
+    }
+}
+
 pub fn shown(path: impl AsRef<Path>) -> String {
     let path = path.as_ref();
     if path.has_root() {
@@ -263,9 +271,8 @@ pub fn system_said(system: &str) -> Option<String> {
     if words.is_empty() {
         return None;
     }
-    let mut chars = words.chars();
-    let first: String = chars.next()?.to_uppercase().collect();
-    Some(format!("(The system said: {first}{}.)", chars.as_str()))
+    let words = crate::content::stat_blocks::capital(words);
+    Some(format!("(The system said: {words}.)"))
 }
 
 fn strip_error_number(words: &str) -> Cow<'_, str> {

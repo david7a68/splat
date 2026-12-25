@@ -100,16 +100,16 @@ fn section_tabs_keep_their_carets_and_a_composition() {
         { "id": "note", "col": 0, "row": 0, "cols": 6, "rows": 6, "tabs": [
           { "id": "happened", "kind": "section", "heading": "What happened" } ] } ] } ] }"#;
     let mut shell = plain_session_screen("tile-tabs-compose", SIZES[0]);
-    load_session(&mut shell, WORDS);
+    load_note(&mut shell, WORDS);
     write_screen(&mut shell, FILE);
     let file = shell.screen_file();
     // A heading that stands twice stops the tile, and no picker can choose it.
     let twice = format!("{WORDS}\n### What   *HAPPENED*\n\nThe tower.\n\n### Open threads\n");
-    load_session(&mut shell, &twice);
+    load_note(&mut shell, &twice);
     shell.expect_tile_text("note", "occurs more than once", "the tile stops");
     shell.press("alt-1 enter");
     shell.type_text("x");
-    shell.expect_session_words(&twice, "nothing is typed into the first match");
+    shell.expect_note(&twice, "nothing is typed into the first match");
     shell.click_through(&["Add tab", "Section"]);
     shell.click("id:screen-section-heading-choice-Open threads");
     shell.expect_unclipped("Headings");
@@ -120,26 +120,24 @@ fn section_tabs_keep_their_carets_and_a_composition() {
     shell.expect_unclipped("id:screen-section-heading");
     shell.click("Cancel");
     file.expect_bytes(FILE.as_bytes(), "nothing is written");
-    load_session(&mut shell, WORDS);
+    load_note(&mut shell, WORDS);
 
     shell.click_through(&["Add tab", "Section"]);
     shell.capture("screen-section-picker__01-add__960x1080");
     // A sync puts a heading above the chosen one: Enter still takes the chosen one.
     shell.press("down");
-    load_session(&mut shell, &format!("## Rumours\n\nTwo.\n\n{WORDS}"));
+    load_note(&mut shell, &format!("## Rumours\n\nTwo.\n\n{WORDS}"));
     shell.press("enter");
     shell.expect_tab_of("note", "Open threads", "the new tab");
     shell.click("tab What happened");
     shell.press("alt-1 enter");
     shell.type_text("Rain");
     let note = editor(&mut shell, "note").expect("the editor");
-    let handle = note.clone();
-    shell.update(move |_, window, cx| handle.compose("か", window, cx));
+    super::sections::compose(&mut shell, "note", "か");
     shell.press("ctrl-tab");
     shell.expect_tab_of("note", "What happened", "a composition keeps its tab");
-    let handle = note.clone();
-    shell.update(move |_, window, cx| handle.commit("楓", window, cx));
-    assert!(session_words(&mut shell).contains("Rain楓"));
+    super::sections::commit(&mut shell, "note", "楓");
+    assert!(note_words(&mut shell).contains("Rain楓"));
     let caret = shell.inspect(|cx| note.caret(cx));
     shell.press("ctrl-tab enter");
     shell.expect_tab_of("note", "Open threads", "then the key works");

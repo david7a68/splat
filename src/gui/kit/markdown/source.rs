@@ -287,8 +287,6 @@ pub(super) struct Placement {
     pub top: Pixels,
     pub bottom: Pixels,
     pub built: Vec<Range<Pixels>>,
-    /// The next frame puts the rows at the same places.
-    pub settled: bool,
     pub layout: Rc<Layout>,
     pub rows: Rc<Vec<Row>>,
     pub heights: Rc<RefCell<Heights>>,
@@ -475,11 +473,6 @@ impl Presses {
 
     pub fn place(&self, placement: Placement) {
         *self.placement.borrow_mut() = Some(placement);
-    }
-
-    pub fn settled(&self) -> bool {
-        let placement = self.placement.borrow();
-        placement.as_ref().is_none_or(|placement| placement.settled)
     }
 
     /// The top of the row that holds a byte, also of a row that is not built.

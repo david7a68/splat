@@ -243,7 +243,7 @@ impl Shelf {
             self.facts.filter_candidates(filter),
             self.facts.term_candidates(&asked.facts),
         ];
-        let found = Postings::narrowest(lists, |_| None)?;
+        let found = Postings::narrowest(lists)?;
         Some(found.iter().map(|&at| (Rank::typed(0), at)).collect())
     }
 

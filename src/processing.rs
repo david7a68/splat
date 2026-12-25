@@ -355,15 +355,12 @@ pub const NO_CHECK_WARNING: &str =
     "The check returned nothing, so the clean transcript was not checked.";
 
 fn read_file(path: &Path) -> Result<Option<(Vec<u8>, String)>, String> {
-    match fs::read(path) {
-        Ok(bytes) => {
-            let text = String::from_utf8_lossy(&bytes);
-            let text = splat_content_ui::note_editor::normalise_line_endings(&text).into_owned();
-            Ok(Some((bytes, text)))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(file_fault::on_read(path)(error)),
-    }
+    let bytes = file_fault::if_there(fs::read(path)).map_err(file_fault::on_read(path))?;
+    Ok(bytes.map(|bytes| {
+        let text = String::from_utf8_lossy(&bytes);
+        let text = splat_content_ui::note_editor::normalise_line_endings(&text).into_owned();
+        (bytes, text)
+    }))
 }
 
 #[derive(Clone, Debug)]
@@ -1098,7 +1095,7 @@ pub struct Job {
     cancel: Arc<AtomicBool>,
     messages: mpsc::Receiver<Message>,
     #[cfg(any(test, feature = "test-support"))]
-    held: Option<mpsc::Sender<Message>>,
+    _held: Option<mpsc::Sender<Message>>,
 }
 
 impl Drop for Job {
@@ -1116,7 +1113,7 @@ impl Job {
             cancel: Arc::default(),
             messages,
             #[cfg(any(test, feature = "test-support"))]
-            held: None,
+            _held: None,
         };
         (job, tx)
     }
@@ -1182,12 +1179,8 @@ mod simulated {
         pub fn held(recording: PathBuf, progress: Progress) -> Self {
             let (mut job, tx) = Self::new(recording);
             job.progress = progress;
-            job.held = Some(tx);
+            job._held = Some(tx);
             job
-        }
-
-        pub fn is_held(&self) -> bool {
-            self.held.is_some()
         }
     }
 

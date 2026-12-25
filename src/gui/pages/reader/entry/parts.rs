@@ -1,19 +1,15 @@
 //! The Reader's typographic parts: rules, an identity line and labelled detail rows.
 use crate::design::reader::human_label;
 use crate::gui::kit;
+pub(crate) use crate::gui::kit::child;
 use crate::gui::theme::{LINE_GAP, S, Type, TypeExt, XL, XS, colors};
 use gpui::{
-    AnyElement, Div, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, Window,
-    div, px,
+    AnyElement, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div, px,
 };
 
 const LABEL_WIDTH: Pixels = px(112.0);
 const DETAIL_MEASURE: Pixels = px(330.0);
 pub const VALUE_LEAST: Pixels = px(160.0);
-
-pub fn child(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
-    ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.into())
-}
 
 pub fn item(content: impl IntoElement) -> Div {
     kit::v_flex().pb(LINE_GAP).child(content)

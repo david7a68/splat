@@ -1,16 +1,14 @@
 use super::{EntitySnapshot, Source, VERSION};
-use image::{DynamicImage, ImageFormat, ImageReader, Limits, imageops::FilterType};
+use image::{ImageFormat, imageops::FilterType};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{Cursor, Read, Write},
+    io::{Cursor, Write},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
-const MAX_CACHE: u64 = 32 * 1024 * 1024;
 const PORTRAIT_SIZE: u32 = 512;
-const MAX_PORTRAIT_SIDE: u32 = 8192;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cached<S> {
@@ -41,7 +39,6 @@ impl Cache {
             .join(format!("{character}.json")))
     }
     pub fn save(&self, campaign: Uuid, record: &EntitySnapshot) -> Result<PathBuf, String> {
-        record.validate()?;
         let source = &record.source;
         let path = self.path(campaign, &source.campaign_id, &source.character_id)?;
         let bytes = serde_json::to_vec_pretty(&Cached {
@@ -49,9 +46,6 @@ impl Cache {
             source,
         })
         .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > MAX_CACHE {
-            return Err("The character cache record is too large.".into());
-        }
         store(&path, &bytes)?;
         Ok(path)
     }
@@ -112,7 +106,8 @@ impl Cache {
         let path = self.portrait_path(campaign, remote, character, url)?;
         let parent = path.parent().ok_or("Invalid portrait cache path.")?;
         let mut encoded = Vec::new();
-        decode_portrait(bytes)?
+        image::load_from_memory(bytes)
+            .map_err(|_| "The portrait is not a usable image.")?
             .resize_to_fill(PORTRAIT_SIZE, PORTRAIT_SIZE, FilterType::Lanczos3)
             .write_to(&mut Cursor::new(&mut encoded), ImageFormat::Png)
             .map_err(|_| "Could not encode the portrait.")?;
@@ -140,9 +135,6 @@ impl Cache {
         let index = dir.join("roster-index");
         let ids: Option<std::collections::BTreeSet<String>> = if index.exists() {
             let bytes = fs::read(index).map_err(|_| "Could not read roster cache.")?;
-            if bytes.len() > 65536 {
-                return Err("Roster cache is too large.".into());
-            }
             Some(serde_json::from_slice(&bytes).map_err(|_| "Invalid roster cache.")?)
         } else {
             None
@@ -192,19 +184,6 @@ fn valid_id(id: &str) -> Result<(), String> {
         Ok(())
     }
 }
-fn decode_portrait(bytes: &[u8]) -> Result<DynamicImage, String> {
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_PORTRAIT_SIDE);
-    limits.max_image_height = Some(MAX_PORTRAIT_SIDE);
-    limits.max_alloc = Some(MAX_CACHE * 8);
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_| "Could not read the portrait.")?;
-    reader.limits(limits);
-    reader
-        .decode()
-        .map_err(|_| "The portrait is not a usable image.".into())
-}
 fn read(path: &Path, remote: &str, id: &str) -> Result<EntitySnapshot, String> {
     let record = Cache::read_file(path)?;
     if record.source.campaign_id != remote || record.source.character_id != id {
@@ -218,13 +197,7 @@ fn read(path: &Path, remote: &str, id: &str) -> Result<EntitySnapshot, String> {
 impl Cache {
     pub fn read_file(path: &Path) -> Result<EntitySnapshot, String> {
         let kept = |error: &str| format!("{error} Kept {}.", path.display());
-        let mut bytes = Vec::new();
-        fs::File::open(path)
-            .and_then(|file| file.take(MAX_CACHE + 1).read_to_end(&mut bytes))
-            .map_err(|_| kept("Could not read a cached character."))?;
-        if bytes.len() as u64 > MAX_CACHE {
-            return Err(kept("The cached character is too large."));
-        }
+        let bytes = fs::read(path).map_err(|_| kept("Could not read a cached character."))?;
         let cached: Cached<Source> = serde_json::from_slice(&bytes)
             .map_err(|_| kept("Invalid or unsupported character cache."))?;
         if cached.version != VERSION {
@@ -236,6 +209,7 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::DynamicImage;
     const CHARACTER: &str = "171105273";
     const REMOTE: &str = "8112390";
     fn png(width: u32, height: u32) -> Vec<u8> {

@@ -121,6 +121,15 @@ impl Bench {
         assert_eq!(self.library.selected(), Some(at));
     }
 
+    /// Change a name in the Markdown of an entry, and save.
+    fn rename(&mut self, path: &str, old: &str, new: &str) {
+        self.open(path);
+        self.library.set_source(true);
+        let renamed = self.library.draft_text().replace(old, new);
+        self.library.edit_draft(&renamed);
+        self.library.save();
+    }
+
     /// Type words at the end of an entry.
     fn draft(&mut self, path: &str, words: &str) -> String {
         self.open(path);
@@ -1030,11 +1039,7 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
         bench.write(name, bench.read(name) + "See [[Watch#Gate|the gate]].\n");
     }
     bench.watch();
-    bench.open("Watch.md");
-    bench.library.set_source(true);
-    let renamed = bench.library.draft_text().replace("Watch", "Ward");
-    bench.library.edit_draft(&renamed);
-    bench.library.save();
+    bench.rename("Watch.md", "Watch", "Ward");
     let offer = |bench: &Bench| {
         let act = bench.library.acts.newest_first().next().unwrap();
         act.offers.first().map(|(label, _)| label.clone())
@@ -1087,11 +1092,7 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     bench.library.acts.dismiss(refusal);
 
     // A draft of a note whose link gets no other words is in the way of neither the act nor its Undo.
-    let post = format!(
-        "See [[{}|the post]].
-",
-        note_id(&ward).unwrap()
-    );
+    let post = format!("See [[{}|the post]].\n", note_id(&ward).unwrap());
     bench.write("Ash.md", bench.read("Ash.md") + &post);
     bench.watch();
     let ash = bench.read("Ash.md");
@@ -1205,25 +1206,13 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     fs::write(&own, rule("Their own")).unwrap();
     let theirs = rule("By path") + &format!("See [Röt]({coded}).\n");
     fs::write(&sub, &theirs).unwrap();
-    let links = links.map(|(path, words)| {
-        (
-            path,
-            rule(path)
-                + &words
-                + "
-",
-        )
-    });
+    let links = links.map(|(path, words)| (path, rule(path) + &words + "\n"));
     for (path, text) in &links {
         bench.write(path, text);
     }
     bench.library.reload(&bench.ctx, &bench.campaigns);
     bench.frame();
-    bench.open(file);
-    bench.library.set_source(true);
-    let renamed = bench.library.draft_text().replace("Röt", "Red Wyrm");
-    bench.library.edit_draft(&renamed);
-    bench.library.save();
+    bench.rename(file, "Röt", "Red Wyrm");
     bench.frame();
     bench.press_offer();
     for (path, text) in &links {
@@ -1264,11 +1253,7 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     let (glade, by_id) = fight("Glade", 3, &format!("[[{id}\\|@]]"), &see);
     bench.library.reload(&bench.ctx, &bench.campaigns);
     bench.frame();
-    bench.open("Den/Grim.md");
-    bench.library.set_source(true);
-    let renamed = bench.library.draft_text().replace("Wolf", "Hound");
-    bench.library.edit_draft(&renamed);
-    bench.library.save();
+    bench.rename("Den/Grim.md", "Wolf", "Hound");
     bench.frame();
     bench.press_offer();
     let read = |path: &Path| fs::read_to_string(path).unwrap();
@@ -1296,11 +1281,7 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
             bench.write(&format!("Den/{path}"), rule("Another"));
         }
         bench.watch();
-        bench.open(&path);
-        bench.library.set_source(true);
-        let renamed = bench.library.draft_text().replace(old, "Vine");
-        bench.library.edit_draft(&renamed);
-        bench.library.save();
+        bench.rename(&path, old, "Vine");
         let offer = format!("Change links from “{old}” to “Vine”.");
         let mut acts = bench.library.acts.newest_first();
         assert_eq!(acts.any(|act| act.words == offer), !other, "{path}");
@@ -1331,7 +1312,9 @@ fn two_files_with_one_id_become_two_entries() {
 
     bench.open("Den/Wolf.md");
     let repairs = bench.library.repairs();
-    let repair = &repairs[bench_repair(&repairs, "Den/Wolf.md")];
+    let ours =
+        |repair: &&Repair| repair.copies.len() == 1 && repair.copies[0].0.path() == "Den/Wolf.md";
+    let repair = repairs.iter().find(ours).unwrap();
     let newer = copy.clone() + "Outside.\n";
     bench.write("Den/Wolf.md", &newer);
     bench.library.separate(repair, &bench.campaigns);
@@ -1653,13 +1636,6 @@ fn the_caret_finds_the_row_of_what_is_missing() {
     }
 }
 
-fn bench_repair(repairs: &[Repair], path: &str) -> usize {
-    let at = repairs
-        .iter()
-        .position(|repair| repair.copies.len() == 1 && repair.copies[0].0.path() == path);
-    at.expect("a repair for the file")
-}
-
 #[test]
 fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     let mut bench = Bench::new(&["Ash"]);
@@ -1763,11 +1739,7 @@ fn a_file_with_a_fault_stops_only_itself() {
     ] {
         let mut rows = issues.rows.iter();
         let named = |row: &&Issue| row.words.contains(path) && row.words.contains(words);
-        assert!(
-            rows.any(|row| named(&row)),
-            "{path}: {:?}",
-            rows_of(&issues)
-        );
+        assert!(rows.any(|row| named(&row)), "{path}: {:?}", issues.rows);
         if path != "Art Index.md" {
             bench.open(path);
             assert_eq!(bench.library.open_file(), Some(bench.file(path)));
@@ -1806,7 +1778,7 @@ fn a_file_with_a_fault_stops_only_itself() {
         row.words
             .contains("Marches: The folder is now a symbolic link.")
     };
-    assert!(issues.rows.iter().any(linked), "{:?}", rows_of(&issues));
+    assert!(issues.rows.iter().any(linked), "{:?}", issues.rows);
     bench.open("Ash.md");
 }
 
@@ -1930,10 +1902,6 @@ fn a_note_gets_back_the_property_lines_that_it_lost() {
     bench.library.add_lost_lines();
     assert!(bench.refusal().unwrap().contains(ASH));
     assert_eq!(bench.read("Rules/Ash (conflict).md"), torn);
-}
-
-fn rows_of(issues: &Issues) -> Vec<&str> {
-    issues.rows.iter().map(|row| row.words.as_str()).collect()
 }
 
 /// Close Splat with a draft, change the files, and start again.

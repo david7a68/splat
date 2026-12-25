@@ -1378,15 +1378,8 @@ fn file_name(path: &str) -> &str {
 
 fn retitled(text: &str, item: &Item, name: &str, to: &str) -> Result<String, String> {
     let old = &item.entry.name;
-    let mut after = splat_content::normalise_line_endings(text).into_owned();
-    let body = sessions::split_note(&after)
-        .map_or_else(|| after.trim_start_matches('\u{feff}'), |(_, body)| body)
-        .trim_start_matches('\n');
-    let first = body.lines().next().unwrap_or_default().trim_end();
-    if (first.strip_prefix("# ")).is_some_and(|title| title.trim().eq_ignore_ascii_case(old)) {
-        let start = after.len() - body.len();
-        after.replace_range(start..start + first.len(), &format!("# {name}"));
-    }
+    let after = splat_content::normalise_line_endings(text).into_owned();
+    let mut after = crate::content_workspace::rename_first_heading(after, old, name);
     if !item.is_note() {
         after = patch_fields(&after, &[("splat_name", Some(name.to_owned().into()))])?;
         let changed = Entry::parse(to, &after)?;

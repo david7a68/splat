@@ -1151,12 +1151,7 @@ fn a_notice_from_its_mark_to_done() {
     shell.expect_unclipped("Roll Rival Track");
     shell.expect_no_target("id:trackers-show-due", "the Bell is in view");
     let menu = "More actions for Seals";
-    for _ in 0..30 {
-        shell.press("tab");
-        if crate::gui::kit::probe::focused().map(|(bounds, _)| bounds) == shell.bounds(menu) {
-            break;
-        }
-    }
+    shell.tab_into(menu, 30);
     shell.expect_focus(menu);
     shell.expect_unclipped("id:trackers-show-due");
     shell.press("ctrl-t ctrl-t");
@@ -1209,13 +1204,7 @@ fn a_notice_from_its_mark_to_done() {
     shell.click("Cancel");
     shell.click("Find a tracker");
     for name in ["Enter room", "Cistern or Sands"] {
-        for _ in 0..20 {
-            shell.press("tab");
-            let focused = crate::gui::kit::probe::focused().map(|(bounds, _)| bounds);
-            if focused == shell.bounds(name) {
-                break;
-            }
-        }
+        shell.tab_into(name, 20);
         shell.expect_focus(name);
     }
     shell.scroll_into_view("Roll Rival Track");

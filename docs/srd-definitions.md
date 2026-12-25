@@ -20,10 +20,10 @@ the other 1,935 are data that the readers show.
 | Other rule sections | 522 |
 
 The [coverage inventory](../builtin/dnd2024-definitions/coverage.json) records
-source hashes, definition identities, status and source adjudications. The [contract registry](../builtin/dnd2024-definitions/contracts.json)
-records typed interfaces, closed parameter shapes, specification fingerprints,
-references, citations and missing engine capabilities. The specifications live
-once in the note bodies.
+definition keys, source pages, status, engine gaps and note hashes. The specifications live once in the
+note bodies. The authored interface of each rule (its inputs, outputs, events and engine capabilities)
+stays in the `contract` block of its [reviewed specification](../scripts/srd_inputs/specifications/).
+Splat ships no generated registry of these interfaces.
 
 ## What was converted
 
@@ -123,8 +123,8 @@ invented defaults or generic manual-resolution fallbacks:
 - Ioun Stone: absorption of a spell larger than the remaining lifetime budget.
 - Land vehicles: differing travel-pace statements on pages 12 and 192.
 
-These cases appear in the coverage report's `adjudications` list. Normal source-authorized GM
-choices, such as Wish's Reshape Reality mode, remain explicit choices.
+[`scripts/srd_inputs/adjudications.yaml`](../scripts/srd_inputs/adjudications.yaml) lists these cases.
+Normal source-authorized GM choices, such as Wish's Reshape Reality mode, remain explicit choices.
 The truncated Telekinesis example adds no guessed rule.
 
 ## Reproduce and verify
@@ -138,10 +138,9 @@ devenv shell -- python3 -m unittest discover -s scripts -p 'test_*.py'
 devenv shell -- cargo run --locked --bin verify-content
 ```
 
-The conversion command requires a research specification for every entry.
-`--allow-partial` is a development option that cannot pass the final conversion
-gate. Omit `--check` to regenerate. Regeneration refuses to overwrite edited
-notes or remove unknown files. It does not write campaign data.
+The conversion command requires a research specification for every entry. Omit `--check` to
+regenerate. Regeneration refuses to overwrite edited notes or remove unknown files. It does not
+write campaign data.
 
 Mapped tables keep variants, pack contents, spell references and their usage
 limits, and simple roll results together. Stable row keys attach complex details.

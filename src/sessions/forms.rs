@@ -522,7 +522,7 @@ impl Sessions {
                 others.insert(id, words);
                 if self.gv_note_of(id).is_some() {
                     self.select(Some(id));
-                    self.agenda = Agenda::Open;
+                    self.agenda = true;
                 }
             }
             self.scene_drafts.restore(others, self.selected);
@@ -748,7 +748,7 @@ impl Sessions {
                 // A note that waits for the DM keeps its place, and says why.
                 if self.selected == Some(id) {
                     self.uncover_note();
-                    self.agenda = Agenda::Open;
+                    self.agenda = true;
                     self.open_scene_field();
                 }
             }

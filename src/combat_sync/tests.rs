@@ -1,7 +1,3 @@
-#![allow(
-    clippy::field_reassign_with_default,
-    reason = "a test sets the few private fields that its case is about"
-)]
 use super::*;
 use reqwest::Method;
 use serde_json::json;
@@ -557,8 +553,7 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
     assert_eq!(sent.blocked.keys().collect::<Vec<_>>(), ["limited/21/20"]);
     assert_eq!(fake.writes.len(), 2);
 
-    // The DM sets what is left, and the sheet can get another limit before the value goes. A
-    // draft from before this version knows only what is spent.
+    // The DM sets what is left, and the sheet can get another limit before the value goes.
     let key = "limited/21/20";
     let of = |most: Option<i64>| {
         let mut read = r.clone();
@@ -609,14 +604,6 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
             Some(("1 left", "4 of 4 left")),
             Some(3),
         ),
-        (
-            Some(3),
-            Some(4),
-            1,
-            "old draft",
-            Some(("2 spent", "4 of 4 left")),
-            Some(2),
-        ),
     ] {
         for refresh in [false, true] {
             let case = format!("{chosen}: {before:?}, {after:?}, {restart}, refresh {refresh}");
@@ -625,10 +612,7 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
             let mut steps = sections.iter().flat_map(|section| &section.things[0].1);
             sync.step(steps.find(|step| step.key == key).unwrap(), chosen);
             if !restart.is_empty() {
-                let mut draft = serde_json::to_value(sync.sheet_edits()).unwrap();
-                if restart == "old draft" {
-                    draft.as_object_mut().unwrap().remove("counts").unwrap();
-                }
+                let draft = serde_json::to_value(sync.sheet_edits()).unwrap();
                 sync = CombatSync::default();
                 sync.start();
                 sync.restore_edits(serde_json::from_value(draft).unwrap());
@@ -780,8 +764,7 @@ fn null_counters_are_zero_but_missing_or_invalid_values_are_not_invented() {
 fn a_restarted_sheet_owns_only_its_new_reply() {
     for late in [false, true] {
         let ctx = StateContext::new();
-        let mut sync = CombatSync::default();
-        sync.keeps_all_unsent = true;
+        let mut sync = CombatSync::for_party();
         sync.start();
         let session = Session::for_test(INTERVAL, INTERVAL);
         let tick = |sync: &mut CombatSync| sync.tick(&ctx, Some(session.clone()), "7", "123");
@@ -904,13 +887,7 @@ fn refresh_preserves_unsent_edits_and_blocks_external_conflicts() {
     let sent = sync.desired.clone();
     for (damage, conflict) in [(5, false), (12, true)] {
         read.groups.get_mut("hp").unwrap()["removedHitPoints"] = damage.into();
-        sync.accept(
-            Outcome {
-                remote: read.clone(),
-                ..Outcome::default()
-            },
-            &sent,
-        );
+        sync.accept_read(read.clone());
         assert_eq!(sync.desired, sent);
         assert_eq!(sync.blocked.contains_key("hp"), conflict);
     }

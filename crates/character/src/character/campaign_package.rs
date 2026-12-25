@@ -390,11 +390,6 @@ impl Manifest {
                 .map_err(|e| format!("Invalid campaign package routes: {e}"))?,
             None => BTreeMap::new(),
         };
-        if entry.fields.contains_key("splat_import_moves") {
-            return Err(format!(
-                "{MANIFEST} has unfinished moves. Finish them in the version that started them before updating the package."
-            ));
-        }
         Ok(Self {
             previous: Some(previous),
             routes,
@@ -1263,13 +1258,7 @@ fn check_with(
         if dest.is_empty() {
             continue;
         }
-        let mut p = Proposal::new(
-            key,
-            &first.name,
-            &first.kind,
-            Move::Unknown,
-            unreadable.clone(),
-        );
+        let mut p = Proposal::new(key, &first.name, &first.kind, Move::Unknown, None);
         for k in keys {
             let r = &manifest.routes[k];
             taken.insert(k.clone());

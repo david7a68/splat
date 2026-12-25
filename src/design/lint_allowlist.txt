@@ -3,7 +3,7 @@
 # Each suppression of a ban gives its reason in the code: the files of `file_batch`, the writers
 # outside every campaign folder, one parse of Markdown, one writer of YAML, one loader of pictures,
 # and the owners of an open draft or a new note.
-crates/campaign/src/file_batch.rs ban-allow 4
+crates/campaign/src/file_batch.rs ban-allow 3
 crates/campaign/src/file_batch/owned.rs ban-allow 2
 crates/campaign/src/file_batch/trash.rs ban-allow 1
 crates/campaign/src/file_batch/wav.rs ban-allow 1
@@ -26,7 +26,7 @@ src/sessions.rs ban-allow 3
 src/ui_state.rs ban-allow 2
 src/world.rs ban-allow 1
 src/world/texts.rs ban-allow 1
-crates/campaign/src/file_batch.rs raw-write 7
+crates/campaign/src/file_batch.rs raw-write 6
 crates/campaign/src/file_batch/owned.rs raw-write 2
 crates/campaign/src/file_batch/trash.rs raw-write 1
 crates/campaign/src/file_batch/wav.rs raw-write 1

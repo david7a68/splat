@@ -61,6 +61,15 @@ fn parse(bytes: &[u8]) -> Result<Vec<Remote>, String> {
     Ok(campaigns)
 }
 
+pub fn client() -> Result<Client, String> {
+    Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(Policy::none())
+        .user_agent("Splat/0.1")
+        .build()
+        .map_err(|_| "Could not start the D&D Beyond client.".into())
+}
+
 fn fetch(session: Session) -> Result<Vec<Remote>, String> {
     if cfg!(any(test, feature = "test-support")) {
         let remote = |id: &str, name: &str, players| Remote {
@@ -75,15 +84,9 @@ fn fetch(session: Session) -> Result<Vec<Remote>, String> {
             remote("9002", "Salt Road", 4),
         ]);
     }
-    let client = Client::builder()
-        .timeout(Duration::from_secs(20))
-        .redirect(Policy::none())
-        .user_agent("Splat/0.1")
-        .build()
-        .map_err(|_| "Could not start the campaign request.")?;
     let response = crate::auth::website_request(
         &session,
-        client.get(URL).header("Accept", "application/json"),
+        client()?.get(URL).header("Accept", "application/json"),
     )?
     .send()
     .map_err(|_| "Could not reach D&D Beyond. Check your connection.")?;

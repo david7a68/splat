@@ -15,37 +15,20 @@ pub(super) fn took(count: usize) {
 #[derive(Clone, Default)]
 pub struct Postings<'a> {
     lists: Vec<&'a [u32]>,
-    unordered: bool,
 }
 
 impl<'a> Postings<'a> {
     pub fn new(lists: Vec<&'a [u32]>) -> Self {
-        Self {
-            lists,
-            unordered: false,
-        }
+        Self { lists }
     }
 
     pub fn one(list: &'a [u32]) -> Self {
         Self::new(vec![list])
     }
 
-    pub fn unordered(list: &'a [u32]) -> Self {
-        Self {
-            lists: vec![list],
-            unordered: true,
-        }
-    }
-
-    pub fn narrowest(
-        filters: impl IntoIterator<Item = Option<Self>>,
-        search: impl FnOnce(usize) -> Option<Vec<u32>>,
-    ) -> Option<Cow<'a, [u32]>> {
+    pub fn narrowest(filters: impl IntoIterator<Item = Option<Self>>) -> Option<Cow<'a, [u32]>> {
         let filter = filters.into_iter().flatten().min_by_key(Self::bound);
-        let limit = filter.as_ref().map_or(usize::MAX, Self::bound);
-        search(limit)
-            .map(Cow::Owned)
-            .or_else(|| filter.map(|p| p.read()))
+        filter.map(|p| p.read())
     }
 
     pub fn bound(&self) -> usize {
@@ -56,7 +39,7 @@ impl<'a> Postings<'a> {
         took(self.bound());
         match self.lists.as_slice() {
             [] => Cow::Borrowed(&[]),
-            [list] if !self.unordered => Cow::Borrowed(list),
+            [list] => Cow::Borrowed(list),
             lists => {
                 let mut all: Vec<u32> = lists.concat();
                 all.sort_unstable();

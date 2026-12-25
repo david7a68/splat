@@ -120,7 +120,7 @@ fn each_way_to_a_section_gives_one_answer() {
             .iter()
             .flat_map(|(note, ways)| ways.iter().map(move |way| (note, way)));
         for (note, &(at, before, after)) in ways {
-            if session_words(shell) != *note {
+            if note_words(shell) != *note {
                 take(shell, "slim", "Pier");
                 set_note(shell, note);
             }
@@ -179,7 +179,7 @@ fn each_way_to_a_section_gives_one_answer() {
     take(shell, "slim", "Tower");
     click_in(shell, "wide", "Sections");
     shell.press("down");
-    load_session(
+    load_note(
         shell,
         &NOTE.replace("## Pier", "## Quay\n\n## Crane\n\n## Pier"),
     );
@@ -278,19 +278,19 @@ fn a_step_shows_its_tile_and_enter_opens_the_note() {
         click_in(shell, "pins", "Open note");
         assert_eq!(shell.page(), Page::Sessions, "{tab}");
         shell.type_text("Fog.");
-        assert_eq!(session_words(shell), written, "{tab}");
+        assert_eq!(note_words(shell), written, "{tab}");
     }
     // The same after Write here, before a word is typed.
     shell.click("Return to play");
     set_note(shell, next.0);
     shell.click("tab Open threads");
     click_in(shell, "pins", "Write here");
-    let before = session_words(shell);
+    let before = note_words(shell);
     click_in(shell, "pins", "Open note");
     shell.type_text("Fog.");
-    assert_eq!(session_words(shell), next.1, "the first word");
+    assert_eq!(note_words(shell), next.1, "the first word");
     shell.press("ctrl-z");
-    assert_eq!(session_words(shell), before, "Undo takes only the word");
+    assert_eq!(note_words(shell), before, "Undo takes only the word");
     set_note(shell, NOTE);
 
     // Behind another tab the band has the way to it, and Show in play brings it in front.
@@ -313,7 +313,7 @@ fn a_step_shows_its_tile_and_enter_opens_the_note() {
     // A sync takes the section behind the other tab. The band still has the way to the list.
     take(shell, "pins", "Tower");
     shell.click("tab Open threads");
-    load_session(shell, &NOTE.replace("## Tower\n\nWatch the hill.\n\n", ""));
+    load_note(shell, &NOTE.replace("## Tower\n\nWatch the hill.\n\n", ""));
     assert_eq!(section(shell), None);
     shell.click(show);
     click_in(shell, "pins", "Choose section");

@@ -6725,7 +6725,7 @@ name = "splat-campaign"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "libc",
+ "jiff 1.0.2",
  "pulldown-cmark",
  "rustix",
  "serde",

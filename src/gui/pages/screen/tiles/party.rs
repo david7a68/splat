@@ -559,7 +559,7 @@ pub(crate) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<
     // Two tiles that say the same show it once.
     let mut lines: Vec<(String, AnyElement)> = Vec::new();
     for key in party_tiles(root) {
-        let more = party::rest_lines(root, &asked_in(&key), &tile::scope(&key), cx);
+        let more = party::rest_lines(root, &asked_in(&key), &tile::scope_of(&key.tile), cx);
         let new = more.into_iter().filter(|(words, _)| {
             let known = |(other, _): &(String, AnyElement)| other == words;
             !lines.iter().any(known)

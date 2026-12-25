@@ -66,18 +66,10 @@ pub struct CreatureDraft {
 const FOLDER: &str = "Creatures";
 
 fn with_body(text: &str, body: &str) -> String {
-    let front = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let skipped = text.len() - front.len();
-    let ends = |rest: &str| rest.is_empty() || rest.starts_with(['\n', '\r']);
-    let end = front.strip_prefix("---").and_then(|rest| {
-        let mut lines = rest.match_indices("\n---");
-        let (at, _) = lines.find(|(at, _)| ends(&rest[at + 4..]))?;
-        Some(skipped + 3 + at + 4)
-    });
-    end.map_or_else(
-        || text.to_owned(),
-        |end| format!("{}\n\n{}\n", &text[..end], body.trim_end()),
-    )
+    let Some((front, _)) = splat_content::split_note(text) else {
+        return text.to_owned();
+    };
+    format!("{}\n\n{}\n", front.trim_end(), body.trim_end())
 }
 
 fn initiative_of(typed: &str) -> Result<i64, String> {
@@ -389,7 +381,7 @@ impl Encounters {
             campaign: None,
         };
         let catalogue = &snapshot.catalogue;
-        let plan = CopyPlan::prepare(&source, &active.path, Some(active.id), &name, "", catalogue)?;
+        let plan = CopyPlan::prepare(&source, &active.path, Some(active.id), &name, catalogue)?;
         let mut form = CreatureDraft::of(&plan.relative, plan.text, focus)?;
         form.copy = Some(Copy {
             to: CopyTo::Row(key.to_owned()),

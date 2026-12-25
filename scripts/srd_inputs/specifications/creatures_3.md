@@ -193,30 +193,6 @@ definitions:
             requires_actions_available: true
             excluded_conditions:
             - incapacitated
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_adult_blue_dragon
       inputs:
@@ -515,30 +491,6 @@ definitions:
             requires_actions_available: true
             excluded_conditions:
             - incapacitated
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_adult_copper_dragon
       inputs:
@@ -767,30 +719,6 @@ definitions:
             requires_actions_available: true
             excluded_conditions:
             - incapacitated
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_adult_red_dragon
       inputs:
@@ -943,21 +871,6 @@ definitions:
               sequence:
               - count: 2
                 feature: thunderous_slam
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_air_elemental
       inputs:
@@ -1193,30 +1106,6 @@ definitions:
             requires_actions_available: true
             excluded_conditions:
             - incapacitated
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_ancient_blue_dragon
       inputs:
@@ -1520,30 +1409,6 @@ definitions:
             requires_actions_available: true
             excluded_conditions:
             - incapacitated
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_ancient_copper_dragon
       inputs:
@@ -1781,30 +1646,6 @@ definitions:
             requires_actions_available: true
             excluded_conditions:
             - incapacitated
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_ancient_red_dragon
       inputs:
@@ -1902,21 +1743,6 @@ definitions:
               sequence:
               - count: 2
                 feature: slam
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_animated_armor
       inputs:
@@ -2034,21 +1860,6 @@ definitions:
                 incoming_damage_multiplier: 0.5
                 round: down
                 grappled_target_takes_same_damage: true
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_animated_rug_of_smothering
       inputs:
@@ -2162,21 +1973,6 @@ definitions:
               sequence:
               - count: 2
                 feature: fist
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_ape
       inputs:
@@ -2332,21 +2128,6 @@ definitions:
                 - shortsword
                 - light_crossbow
                 combination: any
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_assassin
       inputs:
@@ -2425,21 +2206,6 @@ definitions:
                       sides: 6
                     add: 4
                   average: 14
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_awakened_tree
       inputs:
@@ -2521,21 +2287,6 @@ definitions:
                       sides: 4
                     add: -1
                   average: 1
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_baboon
       inputs:
@@ -2638,21 +2389,6 @@ definitions:
                       sides: 8
                     add: 1
                   average: 5
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_bandit
       inputs:
@@ -2772,21 +2508,6 @@ definitions:
                 also_recovers_after:
                 - short_rest
                 - long_rest
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_basilisk
       inputs:
@@ -2995,21 +2716,6 @@ definitions:
                 count: 1
               - feature: constrict
                 count: 1
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_behir
       inputs:
@@ -3156,21 +2862,6 @@ definitions:
               sequence:
               - count: 2
                 feature: rend
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_black_dragon_wyrmling
       inputs:
@@ -3269,21 +2960,6 @@ definitions:
                         sides: 8
                       add: 2
                     average: 6
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_blood_hawk
       inputs:
@@ -3435,30 +3111,6 @@ definitions:
                 feature: claw
               - count: 1
                 feature: infernal_sting
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_bone_devil
       inputs:
@@ -3568,21 +3220,6 @@ definitions:
                 feature: bite
               - count: 1
                 feature: claw
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_brown_bear
       inputs:
@@ -3708,21 +3345,6 @@ definitions:
               sequence:
               - count: 2
                 feature: bite
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_bulette
       inputs:
@@ -3878,21 +3500,6 @@ definitions:
                 - pike
                 - longbow
                 combination: any
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_centaur_trooper
       inputs:
@@ -4033,30 +3640,6 @@ definitions:
                 count: 2
               - feature: paralyzing_tentacles
                 count: 1
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_chuul
       inputs:
@@ -4232,30 +3815,6 @@ definitions:
                   spell:
                     key: dnd2024:spells/fog_cloud
                   profile: spellcasting
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_cloud_giant
       inputs:
@@ -4359,21 +3918,6 @@ definitions:
               - op: grapple
                 escape_dc: 12
               success: []
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_constrictor_snake
       inputs:
@@ -4453,21 +3997,6 @@ definitions:
                   amount:
                     constant: 1
                   average: 1
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_crab
       inputs:
@@ -4597,30 +4126,6 @@ definitions:
               uses:
                 count: 2
                 recovery: long_rest
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_cultist_fanatic
       inputs:
@@ -4705,21 +4210,6 @@ definitions:
                       sides: 4
                     add: 0
                   average: 2
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_deer
       inputs:
@@ -4994,30 +4484,6 @@ definitions:
                 - storm_blade
                 - storm_bolt
                 combination: any
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_djinni
       inputs:
@@ -5096,21 +4562,6 @@ definitions:
                       sides: 4
                     add: 4
                   average: 6
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_draft_horse
       inputs:
@@ -5268,30 +4719,6 @@ definitions:
                 - foreleg
                 - poison_burst
                 combination: any
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_drider
       inputs:
@@ -5457,30 +4884,6 @@ definitions:
               uses:
                 count: 1
                 recovery: long_rest
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_dust_mephit
       inputs:
@@ -5692,30 +5095,6 @@ definitions:
                 - heated_blade
                 - hurl_flame
                 combination: any
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_efreeti
       inputs:
@@ -5905,30 +5284,6 @@ definitions:
               - feature: entangling_rope
                 count: 1
                 optional: true
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_erinyes
       inputs:
@@ -6104,21 +5459,6 @@ definitions:
               sequence:
               - count: 2
                 feature: burn
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_fire_elemental
       inputs:
@@ -6205,21 +5545,6 @@ definitions:
                       sides: 4
                     add: 0
                   average: 5
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_flying_snake
       inputs:
@@ -6317,21 +5642,6 @@ definitions:
               sequence:
               - count: 2
                 feature: claw
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_gargoyle
       inputs:
@@ -6566,30 +5876,6 @@ definitions:
               sequence:
               - count: 2
                 feature: withering_touch
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_ghost
       inputs:
@@ -6673,21 +5959,6 @@ definitions:
                       sides: 4
                     add: 1
                   average: 6
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_giant_badger
       inputs:
@@ -6765,21 +6036,6 @@ definitions:
                 condition: poisoned
                 duration:
                   until: actor.next_turn_start
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_giant_centipede
       inputs:
@@ -6903,21 +6159,6 @@ definitions:
                 feature: bite
               - count: 1
                 feature: tail
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_giant_crocodile
       inputs:
@@ -6995,21 +6236,6 @@ definitions:
                   amount:
                     constant: 1
                   average: 1
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_giant_fire_beetle
       inputs:
@@ -7103,21 +6329,6 @@ definitions:
                     average: 5
                 - op: condition.apply
                   condition: prone
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_giant_goat
       inputs:
@@ -7197,21 +6408,6 @@ definitions:
                       sides: 8
                     add: 2
                   average: 6
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_giant_lizard
       inputs:
@@ -7297,21 +6493,6 @@ definitions:
                       sides: 4
                     add: 3
                   average: 5
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_giant_rat
       inputs:
@@ -7401,21 +6582,6 @@ definitions:
               sequence:
               - count: 2
                 feature: bite
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_giant_shark
       inputs:
@@ -7498,21 +6664,6 @@ definitions:
                       sides: 8
                     add: 0
                   average: 4
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_giant_venomous_snake
       inputs:
@@ -7590,21 +6741,6 @@ definitions:
                       sides: 4
                     add: 3
                   average: 5
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_giant_weasel
       inputs:
@@ -7792,30 +6928,6 @@ definitions:
                 - pummel
                 - spellcasting
                 count: 1
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_glabrezu
       inputs:
@@ -7905,21 +7017,6 @@ definitions:
                         sides: 4
                       add: 0
                     average: 2
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_goat
       inputs:
@@ -8060,21 +7157,6 @@ definitions:
               choices:
               - disengage
               - hide
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_goblin_warrior
       inputs:
@@ -8210,30 +7292,6 @@ definitions:
                 duration:
                   amount: 1
                   unit: round
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_gray_ooze
       inputs:
@@ -8347,21 +7405,6 @@ definitions:
                 feature: beak
               - count: 1
                 feature: tentacles
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_grick
       inputs:
@@ -8447,21 +7490,6 @@ definitions:
                       sides: 6
                     add: 1
                   average: 4
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_guard
       inputs:
@@ -8617,21 +7645,6 @@ definitions:
               sequence:
               - count: 2
                 feature: claw
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_half_dragon
       inputs:
@@ -8775,21 +7788,6 @@ definitions:
               sequence:
               - count: 2
                 feature: bite
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_hell_hound
       inputs:
@@ -8879,21 +7877,6 @@ definitions:
               sequence:
               - count: 2
                 feature: rend
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_hippogriff
       inputs:
@@ -9018,21 +8001,6 @@ definitions:
                       sides: 4
                     add: 0
                   average: 7
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_hobgoblin_warrior
       inputs:
@@ -9116,21 +8084,6 @@ definitions:
                   average: 14
               advantage_when:
                 target_hp_below_maximum: true
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_hunter_shark
       inputs:
@@ -9331,30 +8284,6 @@ definitions:
                 choices:
                 - op: feature.use
                   feature: tail
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_ice_devil
       inputs:
@@ -9545,30 +8474,6 @@ definitions:
               sequence:
               - count: 2
                 feature: restless_touch
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_incubus
       inputs:
@@ -9652,21 +8557,6 @@ definitions:
                       sides: 4
                     add: -1
                   average: 1
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_jackal
       inputs:
@@ -9767,21 +8657,6 @@ definitions:
                       sides: 4
                     add: 2
                   average: 4
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_kobold_warrior
       inputs:
@@ -9884,30 +8759,6 @@ definitions:
               - killer_has_spell:
                   key: dnd2024:spells/bless
               - remains_sprinkled_with: holy_water
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_lemure
       inputs:
@@ -9985,21 +8836,6 @@ definitions:
                   amount:
                     constant: 1
                   average: 1
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_lizard
       inputs:
@@ -10123,21 +8959,6 @@ definitions:
               while_true:
                 bright_radius_ft: 10
                 dim_additional_ft: 10
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_magmin
       inputs:
@@ -10322,30 +9143,6 @@ definitions:
                 count: 6
               - feature: constrict
                 count: 1
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_marilith
       inputs:
@@ -10455,21 +9252,6 @@ definitions:
                 op: item.return
                 destination: actor_hand
                 magical: true
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_merfolk_skirmisher
       inputs:
@@ -10603,21 +9385,6 @@ definitions:
                 also_recovers_after:
                 - short_rest
                 - long_rest
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_minotaur_of_baphomet
       inputs:
@@ -10767,21 +9534,6 @@ definitions:
                 count: 2
               - feature: dreadful_glare
                 count: 1
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_mummy
       inputs:
@@ -11019,30 +9771,6 @@ definitions:
               sequence:
               - count: 2
                 feature: claw
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_night_hag
       inputs:
@@ -11168,21 +9896,6 @@ definitions:
                   - actor_stat: hp
                   - 2
                   round: down
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_ochre_jelly
       inputs:
@@ -11277,21 +9990,6 @@ definitions:
                       sides: 8
                     add: 4
                   average: 13
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_ogre_zombie
       inputs:
@@ -11452,21 +10150,6 @@ definitions:
                 feature: bite
               - count: 2
                 feature: tentacle
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_otyugh
       inputs:
@@ -11550,21 +10233,6 @@ definitions:
               choices:
               - disengage
               - hide
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_panther
       inputs:
@@ -11643,21 +10311,6 @@ definitions:
                   average: 1
               advantage_when:
                 target_hp_below_maximum: true
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_piranha
       inputs:
@@ -11928,30 +10581,6 @@ definitions:
                 feature: devilish_claw
               - count: 1
                 feature: fiery_mace
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_pit_fiend
       inputs:
@@ -12045,21 +10674,6 @@ definitions:
               sequence:
               - count: 2
                 feature: rend
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_polar_bear
       inputs:
@@ -12212,30 +10826,6 @@ definitions:
               uses:
                 count: 1
                 recovery: long_rest
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_priest_acolyte
       inputs:
@@ -12405,21 +10995,6 @@ definitions:
                 feature: bite
               - count: 1
                 feature: tail_stinger
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_purple_worm
       inputs:
@@ -12503,21 +11078,6 @@ definitions:
                   amount:
                     constant: 1
                   average: 1
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_rat
       inputs:
@@ -12610,21 +11170,6 @@ definitions:
                       sides: 4
                     add: 2
                   average: 7
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_reef_shark
       inputs:
@@ -12696,21 +11241,6 @@ definitions:
                       sides: 8
                     add: 3
                   average: 7
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_riding_horse
       inputs:
@@ -12846,30 +11376,6 @@ definitions:
                 count: 1
               - feature: antennae
                 count: 2
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_rust_monster
       inputs:
@@ -13036,21 +11542,6 @@ definitions:
                 choices:
                 - op: feature.use
                   feature: constrict
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_salamander
       inputs:
@@ -13170,21 +11661,6 @@ definitions:
                 - shortsword
                 - longbow
                 combination: any
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_scout
       inputs:
@@ -13320,21 +11796,6 @@ definitions:
                 lighting:
                 - dim_light
                 - darkness
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_shadow
       inputs:
@@ -13410,21 +11871,6 @@ definitions:
                 - creature
                 - bright_light_source
                 distance_to_actor_ft_at_most: 30
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_shrieker_fungus
       inputs:
@@ -13729,30 +12175,6 @@ definitions:
             requires_actions_available: true
             excluded_conditions:
             - incapacitated
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_solar
       inputs:
@@ -14048,30 +12470,6 @@ definitions:
             requires_actions_available: true
             excluded_conditions:
             - incapacitated
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_sphinx_of_valor
       inputs:
@@ -14260,30 +12658,6 @@ definitions:
                 - bite
                 - necrotic_ray
                 combination: any
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_spirit_naga
       inputs:
@@ -14459,21 +12833,6 @@ definitions:
                 also_recovers_after:
                 - short_rest
                 - long_rest
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_steam_mephit
       inputs:
@@ -14638,30 +12997,6 @@ definitions:
                 - slam
                 - force_bolt
                 combination: any
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spellcasting_defaults:
-            cast_level: lowest_possible_unless_overridden
-            upcast_allowed: only_explicit_cast_level_overrides
-            required_material_components_available: true
-            casting_time_at_least_1_minute:
-              uses_normal_time: true
-              magic_action_each_turn: true
-              concentration_required: true
-            other_components: spell_definition_unless_waived
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_stone_golem
       inputs:
@@ -14774,21 +13109,6 @@ definitions:
                         sides: 4
                       add: 0
                     average: 2
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_swarm_of_bats
       inputs:
@@ -14904,21 +13224,6 @@ definitions:
                     average: 5
               advantage_when:
                 target_hp_below_maximum: true
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_swarm_of_piranhas
       inputs:
@@ -15040,21 +13345,6 @@ definitions:
                         sides: 6
                       add: 0
                     average: 10
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_swarm_of_venomous_snakes
       inputs:
@@ -15166,21 +13456,6 @@ definitions:
                       sides: 10
                     add: 1
                   average: 6
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_tough
       inputs:
@@ -15275,21 +13550,6 @@ definitions:
               sequence:
               - count: 2
                 feature: gore
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_triceratops
       inputs:
@@ -15407,21 +13667,6 @@ definitions:
                 feature: bite
               - count: 1
                 feature: tail
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_tyrannosaurus_rex
       inputs:
@@ -15552,21 +13797,6 @@ definitions:
               sequence:
               - count: 2
                 feature: umbral_dagger
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_vampire_familiar
       inputs:
@@ -15652,21 +13882,6 @@ definitions:
               sequence:
               - count: 2
                 feature: rotting_touch
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_violet_fungus
       inputs:
@@ -15756,21 +13971,6 @@ definitions:
                     average: 5
                 - op: condition.apply
                   condition: prone
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_warhorse
       inputs:
@@ -15893,21 +14093,6 @@ definitions:
                 count: 2
               - feature: heavy_crossbow
                 count: 2
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_warrior_veteran
       inputs:
@@ -16099,21 +14284,6 @@ definitions:
               speed_ft: 40
               climb_speed_ft: 30
               can_speak: false
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_werebear
       inputs:
@@ -16317,21 +14487,6 @@ definitions:
             tiger:
               speed_ft: 40
               can_speak: false
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_weretiger
       inputs:
@@ -16515,21 +14670,6 @@ definitions:
                 choices:
                 - op: feature.use
                   feature: life_drain
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_wight
       inputs:
@@ -16623,21 +14763,6 @@ definitions:
                 when:
                   target_kind: creature
                   target_maximum_size: medium
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_wolf
       inputs:
@@ -16752,21 +14877,6 @@ definitions:
                 feature: bite
               - count: 1
                 feature: sting
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_wyvern
       inputs:
@@ -16901,21 +15011,6 @@ definitions:
               sequence:
               - count: 3
                 feature: rend
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_young_blue_dragon
       inputs:
@@ -17077,21 +15172,6 @@ definitions:
                 choices:
                 - op: feature.use
                   feature: slowing_breath
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_young_copper_dragon
       inputs:
@@ -17229,21 +15309,6 @@ definitions:
               sequence:
               - count: 3
                 feature: rend
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_young_red_dragon
       inputs:
@@ -17342,21 +15407,6 @@ definitions:
                       sides: 8
                     add: 1
                   average: 5
-          damage_resolution:
-            choice:
-            - printed_average
-            - roll_expression
-            chooser: controller
-            exclusive: true
-          spatial_resolution:
-            provider: caller
-            required_facts:
-            - distance
-            - area_membership
-            - visibility
-            - occupancy
-            - movement_path
-            validate_against_typed_constraints: true
     contract:
       id: dnd2024:creature_zombie
       inputs:
@@ -17405,7 +15455,7 @@ Each definition cites its named official SRD source and carries the verified SHA
 
 ## Contract conventions
 
-- `actor` is the creature that owns the block. `target` is the current affected creature; nested saves do not change ownership of the feature. `next_turn_start` and `next_turn_end` refer to the named actor or target. A duration without an expiry remains until the normal rules remove the effect. Printed damage averages and dice expressions are alternative resolution choices, as p. 257 specifies.
+- `actor` is the creature that owns the block. `target` is the current affected creature; nested saves do not change ownership of the feature. `next_turn_start` and `next_turn_end` refer to the named actor or target. A duration without an expiry remains until the normal rules remove the effect. Printed damage averages and dice expressions are alternatives, as p. 257 specifies, and the creature's controller chooses one.
 - Feature names are local symbols. `feature.use` invokes that feature's complete rules within the enclosing action; it does not add a second action cost. Limited uses, form restrictions, and target restrictions still apply. Multiattack replacement permits at most one replacement where the source says one. Spell casts reference the complete spell definition plus the explicit stat-block overrides.
 - X/Day uses recover on a Long Rest. Recharge has capacity one, rolls at the owner's turn start, and also recovers after a Short or Long Rest. Legendary actions share their stated budget, occur immediately after another creature's turn, and cannot be used while Incapacitated or otherwise unable to act. These defaults come from SRD p. 257.
 - Spellcasting uses the lowest possible spell level unless the block supplies an override. Required materials are available. Casts of 1 minute or longer keep the full casting process, including a Magic action each turn and Concentration; a spellcasting action does not shorten them. These defaults also come from p. 257.

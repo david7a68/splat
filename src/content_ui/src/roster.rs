@@ -1,4 +1,5 @@
 //! An encounter's groups with their members, and the words that describe them.
+pub use crate::design::grouped_number;
 use crate::design::{self, Tone};
 use splat::content::{
     Entry,
@@ -63,24 +64,6 @@ impl MemberFault {
     pub fn new(kind: FaultKind, text: String) -> Self {
         Self { kind, text }
     }
-
-    pub fn tone(&self) -> Tone {
-        self.kind.tone()
-    }
-}
-
-impl std::ops::Deref for MemberFault {
-    type Target = str;
-    fn deref(&self) -> &str {
-        &self.text
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl From<&str> for MemberFault {
-    fn from(text: &str) -> Self {
-        Self::new(FaultKind::CannotJoin, text.to_owned())
-    }
 }
 
 impl RunGroup {
@@ -99,7 +82,7 @@ impl RunGroup {
     }
 
     pub fn own_problems(&self) -> Vec<&str> {
-        let members = self.warnings.iter().map(|fault| fault.lines().count());
+        let members = self.warnings.iter().map(|fault| fault.text.lines().count());
         let problem = self.problem.as_deref().unwrap_or_default();
         problem.lines().skip(members.sum()).collect()
     }
@@ -111,16 +94,10 @@ impl RunGroup {
     }
 
     pub fn facts(&self, worth: bool) -> String {
-        FightAfter {
-            side: &design::reader::human_label(&self.side),
-            members: &self.count_label(),
-            worth: &if worth {
-                self.xp_label()
-            } else {
-                String::new()
-            },
-        }
-        .facts()
+        let mut facts = vec![design::reader::human_label(&self.side), self.count_label()];
+        facts.extend(worth.then(|| self.xp_label()));
+        facts.retain(|words| !words.is_empty());
+        facts.join(" · ")
     }
 
     pub fn changed(&self) -> bool {
@@ -194,33 +171,6 @@ impl RunGroup {
             none if none.is_empty() => "Will add: none".to_owned(),
             members => format!("Will add: {members}"),
         }
-    }
-}
-
-pub fn grouped_number(number: impl ToString) -> String {
-    let text = number.to_string();
-    let digits = text.trim_start_matches('-');
-    let mut out = String::from(if digits.len() < text.len() { "−" } else { "" });
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-pub struct FightAfter<'a> {
-    pub side: &'a str,
-    pub members: &'a str,
-    pub worth: &'a str,
-}
-
-impl FightAfter<'_> {
-    pub fn facts(&self) -> String {
-        let mut facts = vec![self.side, self.members, self.worth];
-        facts.retain(|words| !words.is_empty());
-        facts.join(" · ")
     }
 }
 

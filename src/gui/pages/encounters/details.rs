@@ -45,7 +45,7 @@ pub(super) fn pane(
         state.scroll = gpui::ScrollHandle::new();
     }
     let scroll = state.scroll.clone();
-    let pane = kit::Pane::new("encounter-details").flush().scroll(&scroll);
+    let pane = kit::Pane::new("encounter-details").scroll(&scroll);
     let past = matches!(
         row,
         Some(ListRow {

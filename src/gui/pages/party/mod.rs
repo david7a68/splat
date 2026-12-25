@@ -107,8 +107,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 
 /// Escape closes the spell on the page, except from the inventory, which closes itself first.
 pub(crate) fn escape_spell(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
-    let contexts = window.context_stack();
-    let in_bag = contexts.iter().any(|at| at.contains(inventory::PANE));
+    let in_bag = kit::field::in_context(inventory::PANE, window);
     if root.app.page != crate::Page::Party || in_bag || !root.focus.contains_focused(window, cx) {
         return false;
     }
@@ -210,8 +209,7 @@ fn connect(id: &'static str, cx: &Context<SplatRoot>) -> Link {
 /// `Combat sync`, when the party has members on D&D Beyond.
 fn sync_switch(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::Switch> {
     let party = &root.app.party;
-    let campaign = root.app.campaigns.active_campaign()?;
-    if campaign.dndbeyond_campaign_id.is_none() || party.reader.members.is_empty() {
+    if !linked(root) || party.reader.members.is_empty() {
         return None;
     }
     let live = party.combat_sync();

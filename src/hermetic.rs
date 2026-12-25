@@ -65,32 +65,24 @@ mod open {
     }
 
     /// Local time, because a session's date is the DM's date.
-    fn local(format: &std::ffi::CStr) -> String {
-        let seconds = now() as libc::time_t;
-        let mut text = [0u8; 32];
-        // SAFETY: each pointer is valid for its call, and `strftime` writes at most `text.len()`.
-        let len = unsafe {
-            let mut time: libc::tm = std::mem::zeroed();
-            libc::localtime_r(&seconds, &mut time);
-            libc::strftime(text.as_mut_ptr().cast(), text.len(), format.as_ptr(), &time)
-        };
-        String::from_utf8_lossy(&text[..len]).into_owned()
+    fn local(format: &str) -> String {
+        jiff::ZonedDateTime::now().strftime(format).to_string()
     }
 
     pub fn today() -> String {
-        local(c"%Y-%m-%d")
+        local("%Y-%m-%d")
     }
 
     pub fn local_clock() -> String {
-        local(c"%H:%M:%S")
+        local("%H:%M:%S")
     }
 
     pub fn local_stamp() -> String {
-        local(c"%Y-%m-%d %H-%M")
+        local("%Y-%m-%d %H-%M")
     }
 
     pub fn image_stamp() -> String {
-        local(c"%Y%m%d%H%M%S")
+        local("%Y%m%d%H%M%S")
     }
 
     /// This computer's lasting identity and its name. The identity is outside the vault, so each

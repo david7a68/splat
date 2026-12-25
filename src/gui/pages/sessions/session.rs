@@ -219,7 +219,6 @@ pub(super) fn render(
         .child(writing)
         .child(note_tools(root, NoteView::Page, window, cx));
     let draft = kit::Pane::new("session-draft")
-        .flush()
         .fixed()
         .child(draft)
         .note_column();
@@ -264,7 +263,7 @@ fn left_editor(
     column.child(note).children(tools).into_any_element()
 }
 
-fn source_word(editor: &kit::NoteHandle, cx: &gpui::App) -> &'static str {
+pub(super) fn source_word(editor: &kit::NoteHandle, cx: &gpui::App) -> &'static str {
     match editor.is_source(cx) {
         true => "Formatted",
         false => "Markdown",

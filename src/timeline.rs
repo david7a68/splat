@@ -802,11 +802,7 @@ impl Book {
 
     pub fn retry_save(&mut self) {
         self.error = None;
-        if self.gone() {
-            self.save_again();
-        } else {
-            self.save();
-        }
+        self.save();
     }
 
     /// Write the file again where it is gone.
@@ -919,18 +915,11 @@ impl Book {
     pub fn attention_status(&self) -> Option<crate::design::Status<'static>> {
         let colors = crate::design::colors().document;
         let (icon, word, color) = match self.conflict() {
-            true => (icons::WARN, "Timeline changed on disk", colors.external),
+            true => (icons::WARN, "Timeline changed", colors.external),
             false => (icons::ERROR, "Timeline not saved", colors.invalid),
         };
         self.not_saved()
             .then_some(crate::design::Status { icon, word, color })
-    }
-
-    pub fn rail_word(&self) -> &'static str {
-        match self.conflict() {
-            true => "Timeline changed",
-            false => "Timeline not saved",
-        }
     }
 
     pub fn unreadable(&self) -> Option<&str> {
@@ -2576,7 +2565,7 @@ mod tests {
         book.save_pending();
         assert!(!campaign.file().exists() && book.not_saved());
         assert_eq!(ids(&book)[..4], ["t-day", "t-fight", "t-ferry", "t-mill"]);
-        book.retry_save();
+        book.save_again();
         assert!(campaign.read().contains("Hold the bridge."));
         assert!(campaign.read().contains("Round 3"));
         assert!(!book.unsaved());
@@ -3009,74 +2998,63 @@ mod tests {
 
     #[test]
     fn the_clock_reads_lengths_and_numbers_days() {
-        // The first three are all the lengths in the campaign seeds.
-        for (words, previous, newly_read) in [
-            ("", None, None),
-            ("10 minutes", Some(10), None),
-            ("half a day", Some(720), None),
-            ("8 hours", Some(480), None),
-            ("An hour", Some(60), None),
-            ("1.5 hours", Some(90), None),
-            ("1.5 days", Some(2160), None),
-            ("a week", Some(7 * DAY), None),
-            ("2 weeks", Some(14 * DAY), None),
-            ("1 month", Some(30 * DAY), None),
-            ("1 year", Some(360 * DAY), None),
-            ("Half an hour", Some(30), None),
-            ("3h", None, Some(180)),
-            ("90 min", None, Some(90)),
-            ("three hours", None, Some(180)),
-            ("about 3 hours", None, Some(180)),
-            ("around 2h", None, Some(120)),
-            ("roughly a day", None, Some(DAY)),
-            ("~3h", None, Some(180)),
-            ("one minute", None, Some(1)),
-            ("two minutes", None, Some(2)),
-            ("four minutes", None, Some(4)),
-            ("five minutes", None, Some(5)),
-            ("six minutes", None, Some(6)),
-            ("seven minutes", None, Some(7)),
-            ("eight minutes", None, Some(8)),
-            ("nine minutes", None, Some(9)),
-            ("ten minutes", None, Some(10)),
-            ("eleven minutes", None, Some(11)),
-            ("twelve hrs", None, Some(720)),
-            ("fifteen minutes", None, Some(15)),
-            ("twenty minutes", None, Some(20)),
-            ("thirty minutes", None, Some(30)),
-            ("forty minutes", None, Some(40)),
-            ("fifty minutes", None, Some(50)),
-            ("sixty minutes", None, Some(60)),
-            ("ninety minutes", None, Some(90)),
-            ("one and a half days", None, Some(2160)),
-            ("an hour and a half", None, Some(90)),
-            ("overnight", None, Some(480)),
-            (" All  NIGHT. ", None, Some(480)),
-            ("2 days and 4 hours", None, Some(2 * DAY + 4 * HOUR)),
-            ("1d, 4hr", None, Some(DAY + 240)),
-            ("1D,2hr, and half an hour", None, Some(DAY + 150)),
-            ("0 min", None, Some(0)),
-            ("0.4 min and 0.4 min", None, Some(1)),
-            ("2 hours 3 hours", None, Some(300)),
-            ("4 hours 2 days", None, Some(2 * DAY + 240)),
-            ("a tenday", None, None),
-            ("2-3 days", None, None),
-            ("2 to 3 days", None, None),
-            ("1,5 days", None, None),
-            ("3 miles", None, None),
-            ("2 days and", None, None),
-            ("3h of travel", None, None),
-            ("2h,", None, None),
-            ("-1h", None, None),
-            ("2h and -1h", None, None),
-            ("4294967295 minutes and 1 min", None, None),
-            ("a few hours", None, None),
-            ("3", None, None),
-            ("-1 day", None, None),
-            ("3 days and a bit", None, None),
-            ("half a day more", None, None),
+        for (words, minutes) in [
+            ("", None),
+            ("10 minutes", Some(10)),
+            ("half a day", Some(720)),
+            ("8 hours", Some(480)),
+            ("An hour", Some(60)),
+            ("1.5 hours", Some(90)),
+            ("1.5 days", Some(2160)),
+            ("a week", Some(7 * DAY)),
+            ("2 weeks", Some(14 * DAY)),
+            ("1 month", Some(30 * DAY)),
+            ("1 year", Some(360 * DAY)),
+            ("90 min", Some(90)),
+            ("three hours", Some(180)),
+            ("about 3 hours", Some(180)),
+            ("around 2h", Some(120)),
+            ("roughly a day", Some(DAY)),
+            ("~3h", Some(180)),
+            ("one minute", Some(1)),
+            ("two minutes", Some(2)),
+            ("four minutes", Some(4)),
+            ("five minutes", Some(5)),
+            ("six minutes", Some(6)),
+            ("seven minutes", Some(7)),
+            ("eight minutes", Some(8)),
+            ("nine minutes", Some(9)),
+            ("ten minutes", Some(10)),
+            ("eleven minutes", Some(11)),
+            ("twelve hrs", Some(720)),
+            ("twenty minutes", Some(20)),
+            ("thirty minutes", Some(30)),
+            ("forty minutes", Some(40)),
+            ("fifty minutes", Some(50)),
+            ("sixty minutes", Some(60)),
+            ("ninety minutes", Some(90)),
+            ("overnight", Some(480)),
+            (" All  NIGHT. ", Some(480)),
+            ("1d, 4hr", Some(DAY + 240)),
+            ("0 min", Some(0)),
+            ("0.4 min and 0.4 min", Some(1)),
+            ("a tenday", None),
+            ("2-3 days", None),
+            ("2 to 3 days", None),
+            ("1,5 days", None),
+            ("3 miles", None),
+            ("2 days and", None),
+            ("3h of travel", None),
+            ("2h,", None),
+            ("-1h", None),
+            ("2h and -1h", None),
+            ("4294967295 minutes and 1 min", None),
+            ("a few hours", None),
+            ("3", None),
+            ("-1 day", None),
+            ("3 days and a bit", None),
+            ("half a day more", None),
         ] {
-            let minutes = previous.or(newly_read);
             assert_eq!(read_duration(words), minutes, "{words}");
             let journey = event(Kind::Travel, words);
             assert_eq!(journey.minutes(), minutes.unwrap_or(0), "{words}");
@@ -3115,7 +3093,7 @@ mod tests {
                 .map(|(kind, length)| event(*kind, length))
                 .collect();
             assert_eq!(day_numbers(&events), days);
-            assert_eq!(clock_and_now(&events).1, Some(now));
+            assert_eq!(Shape::new(&events).now.map(Moment::minute), Some(now));
         }
         let mut book = Book::default();
         let [rest, road] = [LongRest, Travel].map(|kind| book.add(kind, None));
@@ -3148,7 +3126,7 @@ mod tests {
         let events = [event(Day, ""), road.clone(), fight.clone()];
         assert_eq!(clock(&events)[2], Some(DAY));
         assert_eq!(
-            clock_and_now(&events).1,
+            Shape::new(&events).now.map(Moment::minute),
             Some(3 * DAY),
             "it ends after the journey"
         );

@@ -429,17 +429,8 @@ pub fn moments(events: &[Event]) -> impl Iterator<Item = (Option<Moment>, Option
 }
 
 pub fn clock(events: &[Event]) -> Vec<Option<u64>> {
-    clock_and_now(events).0
-}
-
-pub fn clock_and_now(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
-    let mut starts = Vec::with_capacity(events.len());
-    let mut now = None;
-    for (start, current) in moments(events) {
-        starts.push(start.map(Moment::minute));
-        now = current.map(Moment::minute);
-    }
-    (starts, now)
+    let starts = moments(events);
+    starts.map(|(start, _)| start.map(Moment::minute)).collect()
 }
 
 pub fn covers(journey: &Event, at: u64) -> bool {
@@ -675,11 +666,9 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
 }
 
 pub fn check_version(text: &str) -> Result<(), String> {
-    let (front, _) = crate::note::split_note(text).ok_or("Missing timeline properties.")?;
-    let fences = |c: char| matches!(c, '\u{feff}' | '-') || c.is_whitespace();
-    let front = front.trim_matches(fences);
+    let yaml = splat_content::properties_yaml(text).ok_or("Missing timeline properties.")?;
     let fields: serde_yaml_ng::Value =
-        serde_yaml_ng::from_str(front).map_err(|e| format!("Invalid YAML: {e}"))?;
+        serde_yaml_ng::from_str(yaml).map_err(|e| format!("Invalid YAML: {e}"))?;
     let version = fields.get("timeline_version");
     if version.and_then(serde_yaml_ng::Value::as_u64) != Some(VERSION) {
         return Err(format!(

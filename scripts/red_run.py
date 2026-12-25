@@ -158,48 +158,12 @@ def prove(root, copy, head, patch, args, command, log, launcher):
     return name
 
 
-def summary_of(patch_text):
-    """The patch's first changed file and line, and its first removed and added lines."""
-    path, line, removed, added = "?", "?", None, None
-    new_line = None
-    for raw in patch_text.splitlines():
-        if raw.startswith("+++ "):
-            path = raw[4:].removeprefix("b/")
-        elif raw.startswith("@@"):
-            match = re.search(r"\+(\d+)", raw)
-            new_line = int(match.group(1)) if match else None
-        elif new_line is None or raw.startswith("---"):
-            continue
-        elif raw.startswith("-"):
-            if removed is None:
-                removed = raw[1:].strip()
-                line = str(new_line) if line == "?" else line
-        elif raw.startswith("+"):
-            if added is None:
-                added = raw[1:].strip()
-                line = str(new_line) if line == "?" else line
-            new_line += 1
-        else:
-            new_line += 1
-    words = f"{path}:{line}"
-    if removed is not None:
-        words += f": `{removed[:60]}`"
-    if added is not None:
-        words += f" → `{added[:60]}`"
-    return words
-
-
-def cell(text):
-    return text.replace("|", "\\|").replace("\n", " ")
-
-
 def main():
     parser = argparse.ArgumentParser(add_help=True)
     parser.add_argument("--patch", required=True)
     parser.add_argument("--expect", required=True)
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--label")
-    parser.add_argument("--summary")
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     parser.add_argument("--test", help="full Rust test name (optional when the filter selects just one)")
@@ -241,8 +205,7 @@ def main():
         if log_path is not None:
             print(f"Log: {log_path}", file=sys.stderr)
         return 1
-    summary = args.summary or summary_of(patch)
-    print(f"| {cell(summary)} | `{cell(shlex.join(command))}` | {cell(name)}: {cell(args.expect)} | `{log_path}` |")
+    print(f"PROVED {name} fails with: {args.expect}. Patch: {patch_path}. Log: {log_path}")
     return 0
 
 

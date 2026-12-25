@@ -361,10 +361,7 @@ impl<'a> Sheet<'a> {
                 });
             }
             let numbers = tile.plain_detail();
-            let parts = [numbers.as_str(), &facts]
-                .into_iter()
-                .filter(|part| !part.is_empty());
-            view.detail = parts.collect::<Vec<_>>().join(" · ");
+            view.detail = crate::design::joined([numbers.as_str(), &facts]);
             view.label = format!("{name} · {}", view.detail);
             if let plain::Rules::Spell { numbers: roll, .. } = &mut view.rules {
                 *roll = Some(numbers);

@@ -149,10 +149,10 @@ pub(crate) fn render_account(
         .child(account)
         .child(this_computer(root, window, cx))
         .child(about(root, cx));
-    let pane = kit::Pane::form("settings-campaigns").scroll(&root.pages.settings.scroll);
+    let pane = kit::Pane::new("settings-campaigns").scroll(&root.pages.settings.scroll);
     let body = if split {
         let half = || div().flex_1().min_w_0().h_full();
-        let side = kit::Pane::form("settings-account").child(account);
+        let side = kit::Pane::new("settings-account").child(account);
         kit::flex_row()
             .size_full()
             .pt(L)

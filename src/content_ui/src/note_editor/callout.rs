@@ -29,9 +29,7 @@ impl Callout {
         let kind = quote[self.kind.clone()]
             .replace(['-', '_'], " ")
             .to_lowercase();
-        let mut letters = kind.chars();
-        let first = letters.next().into_iter().flat_map(char::to_uppercase);
-        first.chain(letters).collect()
+        splat::content::stat_blocks::capital(&kind)
     }
 }
 

@@ -51,7 +51,6 @@ fn reads_all_seventeen_design_notes_together() {
     assert_eq!(entries.len(), 17);
     let report = validate(&entries);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
-    assert_eq!(report.executable_entries, 0);
     let warden = entries.iter().find(|e| e.name == "Test Warden").unwrap();
     assert_eq!(warden.inventory.len(), 7);
     let setup = entries.iter().find(|e| e.name == "Supply Pack").unwrap();

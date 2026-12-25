@@ -178,8 +178,6 @@ pub(super) fn link_name(link: &str) -> Option<String> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
     pub sides: Mapping,
-    pub assumptions: Value,
-    pub completion: Value,
     pub limits: Value,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub combat_sync: bool,
@@ -201,13 +199,7 @@ impl Default for Plan {
     fn default() -> Self {
         Self {
             sides: list_formats::default_sides(),
-            assumptions: Value::Sequence(Vec::new()),
-            completion: Mapping::from_iter([("mode".into(), "manual".into())]).into(),
-            limits: Mapping::from_iter([
-                ("rounds".into(), 20.into()),
-                ("resolution_events".into(), 10000.into()),
-            ])
-            .into(),
+            limits: Mapping::from_iter([("rounds".into(), 20.into())]).into(),
             combat_sync: true,
             repeatable: false,
         }

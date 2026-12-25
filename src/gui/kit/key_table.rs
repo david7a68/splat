@@ -33,12 +33,7 @@ fn key_words(key: &str) -> String {
     match key {
         "pagedown" => "PageDown".to_owned(),
         "pageup" => "PageUp".to_owned(),
-        key => {
-            let mut chars = key.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(chars).collect()
-            })
-        }
+        key => splat::content::stat_blocks::capital(key),
     }
 }
 

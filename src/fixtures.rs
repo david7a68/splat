@@ -141,7 +141,7 @@ fn write(root: &Path, relative: &str, bytes: impl AsRef<[u8]>) {
 /// The text must read as a note.
 fn write_note(root: &Path, relative: &str, text: &str) {
     write(root, relative, text);
-    Entry::parse_generated(relative, text).unwrap();
+    Entry::parse(relative, text).unwrap();
 }
 
 fn note_text(path: &str, id: Uuid, kind: &str, name: &str, fields: &str, body: &str) -> String {
@@ -163,7 +163,7 @@ fn yaml(text: &str) -> Mapping {
 /// `roster` is YAML: the encounter's slots.
 fn write_encounter(root: &Path, name: &str, roster: &str, body: &str) {
     let fields = format!(
-        "splat_encounter:\n  roster:{roster}\n  sides:\n    party: {{hostile_to: [enemies]}}\n    enemies: {{hostile_to: [party]}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: 20, resolution_events: 10000}}\n"
+        "splat_encounter:\n  roster:{roster}\n  sides:\n    party: {{hostile_to: [enemies]}}\n    enemies: {{hostile_to: [party]}}\n  limits: {{rounds: 20}}\n"
     );
     let path = format!("Encounters/{name}.md");
     let body = format!("\n{body}\n");
@@ -677,7 +677,7 @@ struct Fights<'a> {
 impl Fights<'_> {
     fn creature(&self, file: &str) -> Entry {
         let text = fs::read_to_string(self.module.join(file)).unwrap();
-        Entry::parse_generated(file, &text).unwrap()
+        Entry::parse(file, &text).unwrap()
     }
 
     fn runs(&self) -> PathBuf {
@@ -712,14 +712,7 @@ impl Fights<'_> {
     fn start_against(&self, name: &str, enemies: &[(usize, i64)]) {
         let mut foes = Vec::new();
         for (kind, (&(count, total), file)) in enemies.iter().zip([WOLF, CULTIST]).enumerate() {
-            let mut entry = self.creature(file);
-            let path = self.module.join(file).to_string_lossy().to_string();
-            for (field, value) in [
-                ("splat_run_source_path", path.as_str()),
-                ("splat_run_source_owner", MODULE),
-            ] {
-                entry.fields.insert(field.into(), value.into());
-            }
+            let entry = self.creature(file);
             foes.extend((0..count).map(|index| {
                 let key = format!("actor_enemy_{kind}_{index}");
                 (foe(&key, &entry, "{}", "{}"), total)

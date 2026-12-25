@@ -57,10 +57,6 @@ fn load(campaign: &Campaign) -> ContentIndex {
     ContentIndex::load(&[], Some(campaign)).unwrap()
 }
 
-fn follow(index: &ContentIndex, path: &str) -> ContentIndex {
-    index.followed(&BTreeSet::from([path.to_owned()])).unwrap()
-}
-
 fn package() -> (tempfile::TempDir, Vec<Module>) {
     let dir = tempfile::tempdir().unwrap();
     let id = Uuid::new_v4();
@@ -1087,17 +1083,12 @@ fn a_link_leads_to_the_one_note_that_it_names() {
         let mut lookup = lookup_in(index.clone(), &campaign);
         let opened = lookup.open_destination(&index.note_link(words, Some(&from)));
         let path = lookup.reading_file().map(|file| file.path);
-        let whole = expected.split('#').next().unwrap();
-        let one = expected
-            .contains(".md")
-            .then(|| match *words == *"Room #3" {
-                true => "Room #3.md",
-                false => whole,
-            });
+        let one = expected.split_once(".md");
+        let one = one.map(|(name, _)| format!("{name}.md"));
         if !words.starts_with('#') {
             assert_eq!(
                 (path.as_deref(), opened),
-                (one, !expected.starts_with("no")),
+                (one.as_deref(), !expected.starts_with("no")),
                 "{words}"
             );
         }
@@ -1341,7 +1332,8 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
     );
     // The heading goes. The note stays open, and the next press names the note alone.
     put(dir.path(), "Gate.md", "# Gate\n\nThe floodgate rusts.\n");
-    let next = follow(lookup.index.as_ref().unwrap(), "Gate.md");
+    let changed = BTreeSet::from(["Gate.md".to_owned()]);
+    let next = lookup.index.as_ref().unwrap().followed(&changed).unwrap();
     lookup.take_index(next);
     lookup.refresh_matches();
     assert_eq!((lookup.match_count(), lookup.here.highlight), (1, None));
@@ -1373,14 +1365,10 @@ fn places_groups_and_events_connect_from_both_ends() {
     let rook = "  type: NPC\n  occupation: Lamplighter\n  relationships: ['Mentor of [[Zarel]]', 'Guards [[Guild]]']";
     let ixdoash = "  type: location\n  aliases: [Old Port, Dock]";
     let arena = "  type: location\n  in: '[[Ixdoash]]'\n  aliases: [Dock]";
-    let loops = ["Ring", "Rung"].map(|name| {
-        let other = ["Ring", "Rung"]
-            .into_iter()
-            .find(|other| *other != name)
-            .unwrap();
+    let loops = [("Ring", "Rung"), ("Rung", "Ring")].map(|(name, other)| {
         new_world(name, &format!("  type: location\n  in: '[[{other}]]'"), "")
     });
-    let (dir, campaign) = campaign_with(&[
+    let (_dir, campaign) = campaign_with(&[
         ("NPCs/Zarel.md", &zarel),
         (
             "NPCs/Rook.md",
@@ -1533,12 +1521,7 @@ fn places_groups_and_events_connect_from_both_ends() {
     };
     assert_eq!(listed(0, "NPCs"), [("Rook", 0), ("Zarel", 0)]);
     let places = [("Ixdoash", 0), ("The Arena", 1), ("Ring", 0), ("Rung", 0)];
-    let mut found = listed(1, "Locations");
-    found.sort_by_key(|(name, _)| places.iter().position(|(other, _)| other == name));
-    assert_eq!(
-        found.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
-        places.map(|(name, _)| name)
-    );
+    assert_eq!(listed(1, "Locations"), places);
     assert_eq!(
         listed(2, "City guards"),
         [("Bell Watch", 0), ("Night Watch", 0)]
@@ -1604,7 +1587,6 @@ fn places_groups_and_events_connect_from_both_ends() {
         lookup.set_query(words);
         assert_eq!(lookup.new_name().as_deref(), name, "{words}");
     }
-    drop(dir);
 }
 
 fn written(at: u128, title: &str, text: &str) -> Written {

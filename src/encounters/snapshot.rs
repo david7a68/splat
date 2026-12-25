@@ -68,7 +68,6 @@ impl Creature {
         Arc::new(RunCreature {
             entry: Arc::new(entry(self.id)),
             npc_stat: self.stat.map(entry),
-            source: catalogue.run_source(self.stat.unwrap_or(self.id)),
             lower: self.lower.clone(),
             detail: crate::library::presentation::list_subtitle(
                 &self.detail,
@@ -553,7 +552,7 @@ impl Snapshot {
     }
 
     pub fn run_entry(&self, id: Uuid, name: Option<&str>) -> Entry {
-        let entry = self.catalogue.run_entry(id);
+        let entry = self.catalogue.entries[&id].entry.clone();
         match self.npc_name(id, name) {
             Some(npc) => crate::world::npc_definition(entry, npc),
             None => entry,

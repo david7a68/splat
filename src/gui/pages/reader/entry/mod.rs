@@ -900,12 +900,7 @@ pub(crate) fn lookup_subtitle(item: &Item, member: Option<String>) -> AnyElement
     let read = external.and_then(|sheet| sheet.get("fetched_at")?.as_u64());
     let read = read.map(|read| crate::hermetic::now().saturating_sub(read));
     let read = read.map(|age| format!("Character · Sheet read {}", fetch_age(age)));
-    let spell = item.entry.fields.get("splat_spell");
-    let mut subtitle = crate::library::rule_kind(
-        &item.subtitle,
-        spell.and_then(crate::library::spell_kind),
-        item.is_builtin(),
-    );
+    let mut subtitle = crate::library::rule_kind(&item.subtitle, item.is_builtin());
     if !item.is_builtin() && !item.owner.is_empty() {
         subtitle.push_str(&format!(" · {}", item.owner));
     }
@@ -996,7 +991,7 @@ pub(crate) fn quiet_frame(
     };
     Err(format!(
         "{host}: a frame where nothing changed did work over an entry's words, in two frames: \
-         {first:?} and {second:?} ([parse, reading, text, resolve, compare])"
+         {first:?} and {second:?} ([parse, reading, text, compare, scope, rank, closure, user])"
     ))
 }
 

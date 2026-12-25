@@ -9,18 +9,11 @@ use uuid::Uuid;
 
 pub const FILE: &str = "Trackers.md";
 
-fn version() -> u32 {
-    1
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ledger {
-    #[serde(default = "version")]
     pub trackers_version: u32,
     #[serde(default)]
     pub changes: Vec<Entry>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub notes: BTreeMap<String, String>,
     /// Keys this version does not know stay in the file.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
@@ -29,9 +22,8 @@ pub struct Ledger {
 impl Default for Ledger {
     fn default() -> Self {
         Self {
-            trackers_version: version(),
+            trackers_version: 1,
             changes: Vec::new(),
-            notes: BTreeMap::new(),
             extra: BTreeMap::new(),
         }
     }
@@ -47,8 +39,6 @@ pub struct Entry {
     pub press: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<Uuid>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub event: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -93,10 +83,10 @@ pub enum Delta {
 }
 
 impl Delta {
-    pub(super) fn value_after(self, before: i64) -> Option<i64> {
+    pub(super) fn value_after(self, before: i64) -> i64 {
         match self {
-            Self::Add { add } => before.checked_add(i64::from(add)),
-            Self::Set { set, .. } => Some(i64::from(set)),
+            Self::Add { add } => before.saturating_add(i64::from(add)),
+            Self::Set { set, .. } => i64::from(set),
         }
     }
 }
@@ -140,7 +130,6 @@ struct Fields {
     #[serde(default)]
     dismissed: bool,
     session: Option<Uuid>,
-    event: Option<String>,
     #[serde(flatten)]
     extra: BTreeMap<String, Value>,
 }
@@ -193,7 +182,6 @@ impl TryFrom<Fields> for Entry {
             action,
             press: f.press,
             session: f.session,
-            event: f.event,
             extra: f.extra,
         })
     }
@@ -302,7 +290,6 @@ impl From<Action> for Entry {
             action,
             press: None,
             session: None,
-            event: None,
             extra: BTreeMap::new(),
         }
     }
@@ -323,10 +310,10 @@ impl Ledger {
         if text.trim().is_empty() {
             return Ok(Self::default());
         }
-        let (front, _) = crate::note::split_note(text)
+        let yaml = splat_content::properties_yaml(text)
             .ok_or("Trackers.md has no properties block at its top.")?;
         let ledger: Self =
-            serde_yaml_ng::from_value(properties(front)?).map_err(|error| error.to_string())?;
+            serde_yaml_ng::from_value(properties(yaml)?).map_err(|error| error.to_string())?;
         let mut seen = HashSet::new();
         let mut entries = ledger.changes.iter();
         match entries.find(|entry| !seen.insert(entry.id.as_str())) {
@@ -338,8 +325,9 @@ impl Ledger {
     /// The file with these entries. Each comment in its properties stays, or nothing comes back.
     pub fn render(&self, old: &str) -> Result<String, String> {
         use splat_content::content::yaml;
-        let (front, body) = crate::note::split_note(old).unwrap_or_default();
-        let front = splat_content::normalise_line_endings(yaml_of(front));
+        let (_, body) = crate::note::split_note(old).unwrap_or_default();
+        let front = splat_content::properties_yaml(old).unwrap_or_default();
+        let front = splat_content::normalise_line_endings(front);
         let new = serde_yaml_ng::to_value(self).map_err(|error| error.to_string())?;
         let yaml = match yaml::edit("The property block", &front, &new)? {
             Some(lines) => yaml::text(&front, &lines),
@@ -396,18 +384,10 @@ impl Ledger {
     }
 }
 
-fn yaml_of(front: &str) -> &str {
-    let inner = front.trim_start_matches('\u{feff}');
-    let inner = inner.strip_prefix("---").unwrap_or(front);
-    let yaml = inner.rsplit_once("---").map_or(inner, |(yaml, _)| yaml);
-    yaml.trim_start_matches(['\r', '\n'])
-}
-
 /// A ledger's properties have `trackers_version`. A note of the DM's with this name is no ledger,
 /// and is never written over.
-fn properties(front: &str) -> Result<Value, String> {
-    let value: Value =
-        serde_yaml_ng::from_str(yaml_of(front)).map_err(|error| error.to_string())?;
+fn properties(yaml: &str) -> Result<Value, String> {
+    let value: Value = serde_yaml_ng::from_str(yaml).map_err(|error| error.to_string())?;
     match value.get("trackers_version") {
         Some(_) => Ok(value),
         None => Err(
@@ -417,7 +397,8 @@ fn properties(front: &str) -> Result<Value, String> {
 }
 
 pub fn is_ledger(file_name: &str, front: Option<&str>) -> bool {
-    file_name.eq_ignore_ascii_case(FILE) && front.is_some_and(|front| properties(front).is_ok())
+    let yaml = front.and_then(splat_content::properties_yaml);
+    file_name.eq_ignore_ascii_case(FILE) && yaml.is_some_and(|yaml| properties(yaml).is_ok())
 }
 
 pub fn path(campaign_root: &Path) -> PathBuf {
@@ -425,11 +406,8 @@ pub fn path(campaign_root: &Path) -> PathBuf {
 }
 
 pub fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(splat_content::file_fault::on_read(path)(error)),
-    }
+    use splat_content::file_fault::{if_there, on_read};
+    if_there(std::fs::read(path)).map_err(on_read(path))
 }
 
 pub fn parse_bytes(bytes: Option<&[u8]>) -> Result<Ledger, String> {

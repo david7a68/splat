@@ -212,21 +212,12 @@ fn cookie_header(cookie: &str) -> Result<header::HeaderValue, String> {
     Ok(value)
 }
 
-#[cfg(not(any(test, feature = "test-support")))]
-pub fn connect(cookie: Zeroizing<String>) -> Result<Credentials, String> {
-    exchange(AUTH_URL, cookie)
-}
-
 // Every D&D Beyond request needs a Session. Test builds cannot sign in, so they
 // cannot reach the network, and the UI shows its ordinary connection failure.
-#[cfg(any(test, feature = "test-support"))]
-pub fn connect(_: Zeroizing<String>) -> Result<Credentials, String> {
-    Err("Could not reach D&D Beyond. Check your connection.".into())
-}
-
-/// The live party example links the test-support version of this crate.
-#[cfg(any(test, feature = "test-support"))]
-pub fn connect_live(cookie: Zeroizing<String>) -> Result<Credentials, String> {
+pub fn connect(cookie: Zeroizing<String>) -> Result<Credentials, String> {
+    if cfg!(any(test, feature = "test-support")) {
+        return Err("Could not reach D&D Beyond. Check your connection.".into());
+    }
     exchange(AUTH_URL, cookie)
 }
 

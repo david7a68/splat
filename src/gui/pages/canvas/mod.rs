@@ -1213,7 +1213,7 @@ fn jump(root: &mut SplatRoot, from: Option<&str>, to: &str) {
     {
         let source = card_visit(root, tab, from);
         let destination = card_visit(root, tab, Some(to));
-        root.places.visit_card(Some(source), destination);
+        root.places.visit_card(source, destination);
     }
     go_to(root, to);
 }

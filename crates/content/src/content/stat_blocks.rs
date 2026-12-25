@@ -93,7 +93,7 @@ pub(super) fn form_rows(kind: &str) -> Vec<&'static str> {
 pub fn owns(kind: &str, character: bool) -> bool {
     !character && ["creature", "spell", "item"].contains(&kind)
 }
-fn roots(kind: &str) -> &'static [&'static str] {
+pub fn roots(kind: &str) -> &'static [&'static str] {
     match kind {
         "creature" => &["splat_creature", "splat_stats"],
         "spell" => &["splat_spell"],
@@ -117,9 +117,6 @@ pub(super) fn headers(kind: &str) -> &'static [&'static str] {
 }
 fn stat_section<'a>(source: &'a str, kind: &str) -> Option<Section<'a>> {
     Document::new(source).section_at_level(section(kind), Some(HeadingLevel::H2))
-}
-fn stat_table(source: &str, kind: &str, head: &[&str]) -> Option<Table> {
-    stat_section(source, kind)?.table(head)
 }
 
 fn stat(map: &mut Mapping, key: &str, value: i64) {
@@ -189,7 +186,7 @@ fn text(map: &mut Mapping, key: &str, value: Option<String>) {
         map.insert(key.into(), v.into());
     }
 }
-fn signed(n: i64) -> String {
+pub(super) fn signed(n: i64) -> String {
     format!("{n:+}")
 }
 fn val<'a>(fields: &'a Mapping, root: &str, key: &str) -> Option<&'a Value> {
@@ -906,17 +903,17 @@ fn owned_keys(root: &str) -> Vec<&'static str> {
     }
 }
 
-fn printed_identity(value: String) -> String {
-    let mut chars = value.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
+/// The words with the first letter in capitals.
+pub fn capital(words: &str) -> String {
+    let mut chars = words.chars();
+    let first = chars.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(chars).collect()
 }
 
-fn title_words(raw: String) -> String {
+pub fn title_words(raw: &str) -> String {
     raw.replace('_', " ")
         .split_whitespace()
-        .map(|word| printed_identity(word.into()))
+        .map(capital)
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -939,9 +936,9 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
                     n.to_string()
                 }
             }),
-            "school" => title_words(word("school")),
+            "school" => title_words(&word("school")),
             "classes" => list("classes")
-                .map(|value| title_words(value.into()))
+                .map(title_words)
                 .collect::<Vec<_>>()
                 .join(", "),
             "casting_time" => {
@@ -967,7 +964,7 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
                     text.to_owned()
                 } else {
                     let mode = range["mode"].as_str();
-                    printed_identity(mode.unwrap_or_default().to_owned())
+                    capital(mode.unwrap_or_default())
                 }
             }
             "components" => {
@@ -1019,7 +1016,7 @@ pub fn render(fields: &Mapping, kind: &str) -> Result<String, String> {
                 let mut value = c[format!("{key}_options_text").as_str()]
                     .as_str()
                     .map(str::to_owned)
-                    .unwrap_or_else(|| printed_identity(string(fields, "splat_creature", key)));
+                    .unwrap_or_else(|| capital(&string(fields, "splat_creature", key)));
                 if key == "type" {
                     if literal_type(fields) {
                         value = string(fields, "splat_creature", key)
@@ -1090,7 +1087,7 @@ pub fn render(fields: &Mapping, kind: &str) -> Result<String, String> {
                     }
                     .into()
                 } else {
-                    title_words(string(fields, "splat_item", key))
+                    title_words(&string(fields, "splat_item", key))
                 };
                 rows.push((name, value));
             }
@@ -1366,10 +1363,6 @@ fn reject_owned(extra: &mut Mapping, root: &str, flags: &mut Vec<Flag>) {
     }
 }
 
-pub fn data_roots(kind: &str) -> &'static [&'static str] {
-    roots(kind)
-}
-
 pub(super) fn insert_section(text: &str, body: &str, kind: &str) -> String {
     let at = offset_events(text, Options::empty())
         .find_map(|(event, range)| {
@@ -1603,7 +1596,7 @@ pub fn invalid_vital(entry: &Entry, key: &str) -> Option<String> {
 }
 
 fn raw_cell(entry: &Entry, names: &[&str]) -> Option<String> {
-    let table = stat_table(&entry.body, "creature", headers("creature"))?;
+    let table = stat_section(&entry.body, "creature")?.table(headers("creature"))?;
     let row = table.row_any(names)?;
     row.get(1)
         .map(|cell| cell.value.replace("\\|", "|"))
@@ -1626,15 +1619,7 @@ fn without_printed_record(body: &str) -> String {
 }
 
 pub fn comparison_body(entry: &Entry) -> String {
-    let mut body = entry.body.to_string();
-    for root in roots(&entry.kind) {
-        body = body.replace(&format!("path={root}_extras "), &format!("path={root} "));
-    }
-    body = without_marked_stats(&body, &entry.kind);
-    if entry.kind == "creature" {
-        body = fold_printed_stats(&body);
-    }
-    reading_body(entry, &body)
+    reading_body(entry, &entry.body)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

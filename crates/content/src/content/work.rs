@@ -5,7 +5,6 @@ pub enum EntryWork {
     Parse,
     Reading,
     Text,
-    Resolve,
     Compare,
     /// Whether a note is in the scope of a list.
     Scope,
@@ -18,7 +17,7 @@ pub enum EntryWork {
 }
 
 thread_local! {
-    static DONE: Cell<[usize; 9]> = const { Cell::new([0; 9]) };
+    static DONE: Cell<[usize; 8]> = const { Cell::new([0; 8]) };
     static FOLDERS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -38,6 +37,6 @@ pub fn entry_work(work: EntryWork) {
     });
 }
 
-pub fn entry_work_done() -> [usize; 9] {
+pub fn entry_work_done() -> [usize; 8] {
     DONE.with(Cell::get)
 }

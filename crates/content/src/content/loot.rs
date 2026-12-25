@@ -1,4 +1,4 @@
-use super::written::Fenced;
+use super::written::{Fenced, bullet};
 
 pub const HEADING: &str = "Loot";
 
@@ -51,14 +51,6 @@ fn times_of(word: &str) -> Option<u32> {
         .or_else(|| word.strip_suffix(['x', 'X']))?
         .parse()
         .ok()
-}
-
-pub fn split(text: &str) -> Vec<Loot> {
-    text.split(SEPARATOR)
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(Loot::parse)
-        .collect()
 }
 
 pub fn parts(text: &str) -> Vec<String> {
@@ -140,11 +132,7 @@ fn section(body: &str) -> Option<(std::ops::Range<usize>, usize)> {
 }
 
 fn item(text: &str) -> Option<&str> {
-    let trimmed = text.trim_start();
-    ["- ", "* ", "+ "]
-        .iter()
-        .find_map(|bullet| trimmed.strip_prefix(bullet))
-        .map(str::trim)
+    bullet(text.trim_start()).map(str::trim)
 }
 
 pub fn items(body: &str) -> Vec<String> {
@@ -282,14 +270,8 @@ mod tests {
         assert_eq!(split_changes("HP +5, Prone"), ("HP +5, Prone", None));
         assert_eq!(split_changes("Lootless"), ("Lootless", None));
         assert_eq!(
-            split("Iron key, rusty; Roll gems; "),
-            vec![
-                Loot::Text("Iron key, rusty".into()),
-                Loot::Roll {
-                    times: 1,
-                    key: "gems".into()
-                }
-            ]
+            parts("Iron key, rusty; Roll gems; "),
+            ["Iron key, rusty", "Roll gems"]
         );
     }
 

@@ -456,7 +456,6 @@ fn body(
         };
         let owner = root.pages.encounters.editor.unwrap_or_default();
         let pane = kit::Pane::new((id, owner.as_u128() as u64))
-            .flush()
             .scroll(&root.pages.encounters.roster_scroll)
             .child(column.0);
         let pane = match column.1 {

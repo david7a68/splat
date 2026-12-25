@@ -31,7 +31,7 @@ fn empty_encounter(shell: &mut Shell, path: &str) -> uuid::Uuid {
     let id = shell.update(|_, _, _| crate::hermetic::new_uuid());
     let name = std::path::Path::new(path).file_stem().unwrap().display();
     let fields = format!(
-        "splat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\nsplat_encounter:\n  roster: []\n  sides: {{}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: 1, resolution_events: 1}}\n"
+        "splat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\nsplat_encounter:\n  roster: []\n  sides: {{}}\n  limits: {{rounds: 1}}\n"
     );
     let text = splat::content::formats::fixture(path, &fields, "").unwrap();
     let folder = shell.campaign().path;

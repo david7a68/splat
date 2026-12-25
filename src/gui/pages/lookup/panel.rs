@@ -22,10 +22,7 @@ const RESULT_ROW: gpui::Pixels = gpui::px(40.0);
 const GENERATED: &str = "LookupGeneratedNpc";
 
 pub(crate) fn generated_focused(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|context| context.contains(GENERATED))
+    kit::field::in_context(GENERATED, window)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -247,7 +244,6 @@ pub(crate) fn view(
             });
             let generate = starts.then(|| generate(root, cx)).flatten();
             kit::Pane::new("lookup-nothing")
-                .flush()
                 .children(choices)
                 .children(help)
                 .children(generate.map(|act| kit::button::flush_line([act]).pt(S)))
@@ -552,9 +548,8 @@ fn results(
                 root.pages.lookup.creating = !creating;
             }))
     });
-    let form = create.is_some() && creating;
     let line = result_line(all, kinds, create, width, window, cx);
-    let form = form.then(|| creation(root, window, cx)).flatten();
+    let form = creating.then(|| creation(root, window, cx)).flatten();
     kit::v_flex()
         .child(list)
         .child(line)
@@ -593,8 +588,7 @@ fn result_line(
         });
         let button = Button::quiet(id.clone(), words.clone())
             .hint("Show only these")
-            .density(Density::Read)
-            .on_click(show);
+            .density(Density::Read);
         room -= button.width(window);
         // The last kind needs no room for the menu.
         let kept = if at + 1 == kinds.len() {
@@ -603,12 +597,9 @@ fn result_line(
             more(true).width(window)
         };
         if menu.is_none() && room >= kept {
-            acts.push(button);
+            acts.push(button.on_click(show));
             continue;
         }
-        let show = kit::clicked(cx, move |root: &mut SplatRoot| {
-            root.app.lookup.show_kind(kind)
-        });
         let rest = menu.unwrap_or_else(|| kit::MenuButton::new("lookup-kinds", more(at > 0)));
         menu = Some(rest.item(kit::MenuItem::keyed(id, words).on_click(show)));
     }
@@ -1242,7 +1233,6 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
         .compact();
     let column = column.child(text).pr(S).child(kit::markdown::select::end());
     kit::Pane::new(("lookup-written", at))
-        .flush()
         .scroll_ruled(&view.scroll)
         .find_in_header(&find)
         .header(name)

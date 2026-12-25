@@ -349,7 +349,8 @@ pub(super) fn action_text(
 fn armed(out: &Out<'_>, id: &gpui::ElementId, chips: &[&Chip]) -> Option<gpui::Div> {
     let ctx = out.ctx.as_ref()?;
     let view = plain::armed_under(ctx, chips)?;
-    Some(kit::roll_link::armed_line(
+    let hint = kit::roll_link::armed_hint(&view);
+    let actions = kit::roll_link::armed_actions(
         &view,
         |words| parts::child(id, format!("armed-{words}")),
         |button, action| {
@@ -359,7 +360,8 @@ fn armed(out: &Out<'_>, id: &gpui::ElementId, chips: &[&Chip]) -> Option<gpui::D
                 window.refresh();
             })
         },
-    ))
+    );
+    Some(kit::v_flex().gap(XS).child(hint).child(actions))
 }
 
 fn spell_tiles(out: &mut Out<'_>, tiles: &[SpellTile]) {

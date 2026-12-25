@@ -22,33 +22,17 @@ fn act(root: &mut SplatRoot, act: impl FnOnce(&mut CopyDialog, &mut SplatRoot)) 
     }
 }
 
-pub(super) fn render(
+pub(crate) fn dialog(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let Some(mut dialog) = root.app.copy_dialog.take() else {
-        return div().into_any_element();
-    };
+) -> Option<AnyElement> {
+    let mut dialog = root.app.copy_dialog.take()?;
     let title = format!("Copy “{}” to…", dialog.source.entry.name);
     let frame = kit::Dialog::new("copy-entry", title).on_escape(kit::on_act(cx, close));
     let frame = review(root, &mut dialog, frame, window, cx);
     root.app.copy_dialog = Some(dialog);
-    frame.present(window, cx)
-}
-
-fn field(
-    id: &'static str,
-    value: String,
-    name: &'static str,
-    set: impl Fn(&mut CopyDialog, &str) + 'static,
-    cx: &mut Context<SplatRoot>,
-) -> kit::TextField {
-    kit::TextField::new(id, value)
-        .name(name)
-        .on_change(kit::on_edit(cx, move |root, words: &str| {
-            act(root, |dialog, _| dialog.edit(|dialog| set(dialog, words)));
-        }))
+    Some(frame.present(window, cx))
 }
 
 /// The questions of a copy, and the review of what it writes.
@@ -79,8 +63,13 @@ fn review(
     let focus = std::mem::take(&mut dialog.focus_name);
     let choose = choose.focus(focus && dialog.destination.is_none());
     let create = |root: &mut SplatRoot| root.app.make_copy();
-    let set_name = |dialog: &mut CopyDialog, words: &str| words.clone_into(&mut dialog.name);
-    let name = field("copy-name", dialog.name.clone(), "Copy name", set_name, cx)
+    let name = kit::TextField::new("copy-name", dialog.name.clone())
+        .name("Copy name")
+        .on_change(kit::on_edit(cx, |root, words: &str| {
+            act(root, |dialog, _| {
+                dialog.edit(|dialog| words.clone_into(&mut dialog.name));
+            });
+        }))
         .focus_selected(focus && dialog.destination.is_some())
         .on_enter(kit::on_act(cx, create));
     frame = frame

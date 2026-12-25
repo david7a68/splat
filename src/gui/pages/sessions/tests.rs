@@ -1,5 +1,4 @@
-//! Screenshots and interaction tests of the Session page. Captures pair with the references
-//! by name (`<scenario>__<step>__<w>x<h>`).
+//! Screenshots and interaction tests of the Session page.
 #![allow(
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"
@@ -8,6 +7,7 @@ use crate::Page;
 use crate::encounter_run::Run;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
+use crate::gui::pages::timeline::tests::events as timeline_events;
 use crate::gui::theme::TypeFace;
 use crate::recording::Health;
 use crate::sessions::page::Sessions;
@@ -48,6 +48,15 @@ impl Shell {
         self.update_app(|app| app.sessions.gv_explicit_play())
     }
 
+    #[track_caller]
+    pub(crate) fn play_shown(&mut self, id: uuid::Uuid) {
+        let mut played = Ok(());
+        self.update_and_notify(|root| {
+            played = root.app.sessions.play_shown(id, &root.app.timeline);
+        });
+        assert_eq!(played, Ok(()));
+    }
+
     pub(crate) fn event_count(&mut self) -> usize {
         self.read_app(|app| app.timeline.events().len())
     }
@@ -82,7 +91,7 @@ impl Shell {
     }
 
     #[track_caller]
-    fn expect_note(&mut self, expected: &str, reason: &str) {
+    pub(crate) fn expect_note(&mut self, expected: &str, reason: &str) {
         assert_eq!(note_words(self), expected, "{reason}");
     }
 
@@ -107,23 +116,6 @@ impl Shell {
         let words = self.texts().into_iter();
         let words = words.filter(|(_, at)| title.contains(&at.center()));
         words.map(|(words, _)| words).collect()
-    }
-
-    #[track_caller]
-    fn expect_note_end(&mut self, end: &str, reason: &str) {
-        let note = note_words(self);
-        assert!(note.ends_with(end), "{reason}: {end:?} ends {note:?}");
-    }
-
-    // At minimum width, exercise keyboard access for the same action.
-    #[track_caller]
-    fn play_action(&mut self, width: u32, target: &str) {
-        if width == 960 {
-            tab_to(self, target);
-            self.press("enter");
-        } else {
-            self.click(target);
-        }
     }
 }
 
@@ -156,7 +148,7 @@ fn create_session(shell: &mut Shell, title: &str, enter: fn(&mut Shell, &str)) {
 }
 
 pub(crate) fn create_default_session(app: &mut crate::Splat) {
-    app.sessions.gv_start_new_session();
+    app.sessions.gv_start_new_session().unwrap();
     app.sessions.gv_form_create(&app.timeline);
 }
 
@@ -237,20 +229,13 @@ pub(crate) fn change_note_outside(
 }
 
 /// Replace the saved body by an outside edit, keeping the rest of the file.
-pub(crate) fn load_note_from_disk(
-    shell: &mut Shell,
-    words: &str,
-    read_words: fn(&mut Shell) -> String,
-) {
+#[track_caller]
+pub(crate) fn load_note(shell: &mut Shell, words: &str) {
     change_note_outside(shell, |shell, file| {
-        let body = read_words(shell);
+        let body = note_words(shell);
         let prefix = file.strip_suffix(body.as_str());
         format!("{}{words}", prefix.expect("the file holds the saved words"))
     });
-}
-
-fn load_note(shell: &mut Shell, words: &str) {
-    load_note_from_disk(shell, words, note_words);
     shell.expect_note(words, "the disk check loaded the words");
 }
 
@@ -776,16 +761,6 @@ fn expect_draft_picker(shell: &mut Shell) -> gpui::Size<gpui::Pixels> {
     let beside = picker.left() >= room.left() && picker.right() <= right;
     assert!(beside, "{picker:?} over the side of {room:?}");
     picker.size
-}
-
-fn event_of(root: &crate::gui::SplatRoot, id: &str) -> crate::timeline::Event {
-    let mut events = root.app.timeline.events().iter();
-    let event = events.find(|event| event.id == id).cloned();
-    event.expect("the event")
-}
-
-fn timeline_events(shell: &mut Shell) -> Vec<crate::timeline::Event> {
-    shell.read_app(|app| app.timeline.events().to_vec())
 }
 
 /// The NPC card and the command menu in a split draft; a discarded NPC and its Undo.
@@ -1742,9 +1717,10 @@ fn typed_words_reach_the_file() {
     shell.expect_unclipped("Try to save again");
     shell.press("ctrl-\\");
     let row = shell.target_starting(&format!("Session 1: {TITLE} · "));
-    assert!(row.ends_with(super::SWITCH_BLOCKED));
+    let why = "Other sessions wait until you choose what to keep.";
+    assert!(row.ends_with(why));
     let dim = shell.expect_unclipped(&row).center();
-    shell.hint_at(dim, super::SWITCH_BLOCKED);
+    shell.hint_at(dim, why);
     shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
     assert_eq!(read(), saved);
     shell.press("ctrl-s");
@@ -3389,7 +3365,7 @@ fn the_notes_of_a_vault_become_sessions() {
     std::fs::remove_file(&other).unwrap();
     assert_eq!(undo_use(&mut shell, |_| ()), None);
     assert_eq!(std::fs::read_to_string(&mill).unwrap(), outside);
-    assert_eq!(draft_words(&mut shell), "Night and rain.");
+    assert_eq!(note_words(&mut shell), "Night and rain.");
 }
 
 /// Templates: a built-in one customized, a new one, delete with Undo, and one Undo history each.
@@ -3531,9 +3507,7 @@ fn templates_keep_their_words() {
         }
         shell.click(&row(pressed));
         shell.press("shift-tab tab");
-        let ring = shell.expect_bounds("Keyboard row", "the list has the keyboard");
-        let open = shell.expect_bounds(&row("Downtime"), "the open template");
-        assert!(open.contains(&ring.center()), "{key} {pressed}: {ring:?}");
+        expect_active_template(&mut shell, "Downtime");
         shell.press("delete");
         assert!(path.with_file_name("Travel.md").exists(), "{key} {pressed}");
         shell.expect_contains("“Downtime” has words that are not saved.");
@@ -3549,9 +3523,7 @@ fn templates_keep_their_words() {
     std::fs::write(&path, "A third version.\n").unwrap();
     shell.click(&row("Travel"));
     shell.press("shift-tab tab");
-    let ring = shell.expect_bounds("Keyboard row", "the list has the keyboard");
-    let open = shell.expect_bounds(&row("Downtime"), "the open template");
-    assert!(open.contains(&ring.center()), "{ring:?} on {open:?}");
+    expect_active_template(&mut shell, "Downtime");
     shell.click(crate::design::OVERWRITE_DRAFT);
     let name = shell.read_app(|app| app.sessions.gv_new_template_name().map(str::to_owned));
     assert_eq!(name.as_deref(), Some("Siege"));
@@ -3578,7 +3550,8 @@ fn templates_keep_their_words() {
     shell.click("Try again");
     shell.expect_contains("In the market");
     shell.type_in("Create session", "Light the lamps.");
-    shell.expect_note_end("## In the market\n\nLight the lamps.", "the first prompt");
+    let note = note_words(&mut shell);
+    assert!(note.ends_with("## In the market\n\nLight the lamps."));
 }
 
 /// The text of the open template has the keyboard.
@@ -3664,7 +3637,8 @@ fn the_notes_panel_shows_one_part_of_the_note() {
     shell.press("ctrl-s ctrl-j");
     change_note_outside(&mut shell, |_, file| format!("{file}Outside words.\n"));
     let loaded = note_words(&mut shell);
-    assert!(shell.update_app(|app| app.sessions.simulate_add_to_note("A summary.")));
+    let name = "Recording summary".to_owned();
+    assert!(shell.update_app(|app| app.sessions.add_to_note("A summary.", name)));
     shell.press("ctrl-j");
     shell.press("ctrl-z ctrl-z ctrl-z");
     shell.expect_note(&loaded, "Undo stops at the load");
@@ -4154,7 +4128,7 @@ fn a_live_recording_survives_outside_changes() {
     std::fs::remove_file(&file).unwrap();
     shell.update_and_notify(|root| {
         root.app.sessions.flush();
-        root.app.sessions.scan_folder_now();
+        root.app.sessions.check_files();
     });
     shell.click("Stop recording");
     assert!(!is_recording(&mut shell));
@@ -5603,7 +5577,7 @@ fn many_notes_of_a_vault_become_sessions() {
     assert_eq!(undo_use(&mut shell, types), None);
     idle(&mut shell);
     assert_eq!(sessions(&mut shell), 0);
-    assert_eq!(draft_words(&mut shell), "The DM types on.");
+    assert_eq!(note_words(&mut shell), "The DM types on.");
 
     // The window closes when all is written, and stays when a note was left out.
     for left_out in [false, true] {
@@ -5660,13 +5634,6 @@ fn undo_use(shell: &mut Shell, then: impl FnOnce(&mut Sessions)) -> Option<Strin
     });
     shell.settle();
     why
-}
-
-fn draft_words(shell: &mut Shell) -> String {
-    shell.read_app(|app| {
-        let draft = app.sessions.editor_draft(false);
-        draft.map_or_else(String::new, |draft| draft.body.as_str().to_owned())
-    })
 }
 
 /// A note written by hand can have no date. Its row starts with the first fact that it has.

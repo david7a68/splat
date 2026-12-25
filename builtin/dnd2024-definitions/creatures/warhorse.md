@@ -155,23 +155,3 @@ hit:
   - op: condition.apply
     condition: prone
 ```
-
-#### Damage resolution
-
-<!-- splat:values path=splat_rule/parameters/damage_resolution -->
-
-| Field | Value |
-| --- | --- |
-| ` choice ` | ` ["printed_average", "roll_expression"] ` |
-| ` chooser ` | ` controller ` |
-| ` exclusive ` | ` true ` |
-
-#### Spatial resolution
-
-<!-- splat:values path=splat_rule/parameters/spatial_resolution -->
-
-| Field | Value |
-| --- | --- |
-| ` provider ` | ` caller ` |
-| ` required_facts ` | ` ["distance", "area_membership", "visibility", "occupancy", "movement_path"] ` |
-| ` validate_against_typed_constraints ` | ` true ` |

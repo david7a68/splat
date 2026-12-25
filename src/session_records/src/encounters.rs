@@ -507,10 +507,6 @@ impl Templates {
         Held(found.into_iter().copied().collect())
     }
 
-    pub fn place_of(&self, id: Uuid) -> Option<usize> {
-        self.by_id.get(&id).copied()
-    }
-
     pub fn named_count(&self, name: &str) -> usize {
         self.name_counts.get(name).copied().unwrap_or(0)
     }
@@ -536,7 +532,7 @@ impl Templates {
     }
 
     pub fn first_with_id(&self, id: Uuid) -> Option<&Template> {
-        Some(&self.rows[self.place_of(id)?])
+        Some(&self.rows[*self.by_id.get(&id)?])
     }
 }
 

@@ -149,7 +149,7 @@ pub fn init(cx: &mut App) {
     keys::bind(cx);
     cx.bind_keys(kit::markdown_source::bindings());
     cx.bind_keys(kit::find::bindings(cx));
-    cx.on_window_closed(|cx, window| kit::window_closed(window, cx))
+    cx.on_window_closed(|cx, window| kit::layer::forget(window, cx))
         .detach();
 }
 
@@ -410,7 +410,7 @@ impl SplatRoot {
 
     pub fn frame_logic(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Self { app, ctx, .. } = self;
-        ctx.begin_pass();
+        ctx.tick_clock();
         let applied = app.campaign_content.tick(ctx, &app.campaigns);
         let activated = ctx.get(requests::WINDOW_ACTIVATED).is_some();
         app.poll_background(ctx);
@@ -421,7 +421,7 @@ impl SplatRoot {
         pages::canvas::poll(self, activated);
         pages::poll(self, window, cx);
         let Self { app, ctx, .. } = self;
-        ctx.begin_pass();
+        ctx.tick_clock();
         if app.notes_gave_way && !app.lookup.open {
             app.notes_gave_way = false;
             app.sessions.notes_come_back();
@@ -627,7 +627,7 @@ impl SplatRoot {
         // Lookup can be open. Escape there comes back to where the DM is now.
         kit::pane_step::returns_here(window, cx);
         if !pages::screen::lookup_take_keyboard(self, window, cx) {
-            self.place_lookup(window, cx);
+            self.place_lookup();
             self.app.search_lookup();
         }
         cx.notify();
@@ -644,8 +644,8 @@ impl SplatRoot {
         }
     }
 
-    fn place_lookup(&mut self, window: &Window, cx: &App) {
-        let host = pages::screen::lookup_host(self, window, cx);
+    fn place_lookup(&mut self) {
+        let host = pages::screen::lookup_host(self);
         self.app.lookup.host = host;
     }
 
@@ -699,7 +699,7 @@ impl SplatRoot {
 
     fn trackers_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.modal_open(window, cx) {
-            self.place_lookup(window, cx);
+            self.place_lookup();
             pages::trackers::toggle(self);
             cx.notify();
         }
@@ -1171,7 +1171,6 @@ impl SplatRoot {
     }
 
     fn dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let copy = self.app.copy_dialog.is_some();
         let dialogs = [
             pages::trackers::form::dialog(self, window, cx),
             pages::trackers::history::dialog(self, window, cx),
@@ -1179,7 +1178,7 @@ impl SplatRoot {
             pages::encounters::add_to::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
             self.review_dialog(window, cx),
-            copy.then(|| pages::library::render_copy_dialog(self, window, cx)),
+            pages::library::copy_dialog(self, window, cx),
             match self.app.close_state {
                 CloseState::AfterApply(_) => Some(close::waiting_for_files(self, window, cx)),
                 CloseState::AfterKeys(_) => Some(close::waiting_for_keys(window, cx)),
@@ -1230,7 +1229,7 @@ impl Render for SplatRoot {
         if let Some(notice) = self.app.trackers.wants_notice.take() {
             pages::trackers::show(self, Some(notice));
         }
-        self.place_lookup(window, cx);
+        self.place_lookup();
         places::keyboard(self, window, cx);
         kit::focus::note_focus(window, cx);
         #[cfg(test)]
@@ -1307,7 +1306,7 @@ impl Render for SplatRoot {
             .children(strip)
             .child(row.child(page).children(side).child(results))
             .children(party_bar)
-            .children(pages::screen::pin_footer(self, window, cx))
+            .children(pages::screen::pin_footer(self, cx))
             .children(self.file_notice(cx))
             .children(pages::sessions::render_banner(self, window, cx));
         places::observe(self, window, cx);
@@ -1424,10 +1423,9 @@ impl SplatRoot {
             // a field beside a panel gives the keyboard to the page, so that the next Escape can
             // close the panel.
             .on_key_down(cx.listener(|root, event, window, cx| {
-                let note = |ctx: &gpui::KeyContext| ctx.contains("NoteEditor");
                 if !keys::is(keys::AppKey::Escape, event, cx)
                     || root.modal_open(window, cx)
-                    || window.context_stack().iter().any(note)
+                    || kit::field::in_context("NoteEditor", window)
                 {
                     return;
                 }

@@ -259,7 +259,7 @@ fn closing_a_fight_reads_only_new_or_changed_files() {
     // A file that now holds another run's identity is found before an action on it.
     saved.id = Uuid::from_u128(1999);
     write("2000.json", &saved);
-    assert!(listed.runs.recheck(directory, campaign, saved.id).is_err());
+    assert!(super::check_run(directory, campaign, saved.id, &listed.runs).is_err());
     let mut files = run.run_index.files();
     files.refresh(directory, campaign, later).unwrap();
     files.folder(directory);

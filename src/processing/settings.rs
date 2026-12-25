@@ -14,7 +14,7 @@ use crate::{
 };
 use serde_json::{Map, Value};
 use splat_campaign::file_batch;
-use splat_content::recovery;
+use splat_content::{content::stat_blocks::capital, recovery};
 use std::{collections::HashMap, fs, path::PathBuf, sync::mpsc, time::Duration, time::Instant};
 use zeroize::Zeroizing;
 
@@ -105,11 +105,6 @@ fn key_name(slot: KeySlot, provider: Provider, address: &str) -> String {
         KeySlot::Llm => "transcript and summary",
     };
     format!("{task} key ({})", service_name(slot, provider, address))
-}
-
-fn capital(words: &str) -> String {
-    let (first, rest) = words.split_at(1);
-    first.to_uppercase() + rest
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -391,20 +386,8 @@ pub enum ServiceEdit {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct SettingsLink {
-    words: String,
+    pub words: String,
     key: Option<KeyService>,
-}
-
-impl SettingsLink {
-    pub fn words(&self) -> &str {
-        &self.words
-    }
-}
-
-impl std::fmt::Debug for SettingsLink {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SettingsLink")
-    }
 }
 
 pub enum RecordingDestination {
@@ -980,7 +963,7 @@ impl ProcessingSettings {
         }
     }
 
-    pub fn comparison(&self) -> Option<(String, [String; 2])> {
+    pub fn comparison(&self) -> Option<[String; 2]> {
         if self.file != FileState::Conflict {
             return None;
         }
@@ -997,7 +980,7 @@ impl ProcessingSettings {
             });
             words.collect::<Vec<_>>().join("\n\n")
         });
-        Some(("Recording settings".into(), sides))
+        Some(sides)
     }
 
     pub fn notes(&self) -> Vec<Note> {
@@ -1537,7 +1520,7 @@ mod tests {
             form.recover(&mut drafts);
             form.save_settings();
             assert_eq!(form.on_disk()["speech_model"], "theirs");
-            assert_eq!(form.comparison().unwrap().1, ["mine again", "theirs"]);
+            assert_eq!(form.comparison().unwrap(), ["mine again", "theirs"]);
             assert_eq!(form.setting(SpeechModel), "mine again");
         }
         form.file_choice(Press::KeepMine);

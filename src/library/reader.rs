@@ -351,7 +351,7 @@ pub fn blank(value: &Value) -> bool {
 
 /// `Level 2 Evocation`, or the part of it that the note has.
 pub fn spell_identity(casting: &Value) -> String {
-    if let Some((_, kind)) = super::spell_kind(casting) {
+    if let Some(kind) = super::spell_kind(casting) {
         return kind;
     }
     let rows = splat::content::spell::casting_rows(casting).into_iter();

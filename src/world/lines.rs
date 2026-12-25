@@ -1,7 +1,7 @@
 //! A note as lines: one list item, one paragraph or one table row each. A line that links to
 use super::each_link;
 use crate::note_draft::headings::{block_id_start, heading_of};
-use splat::content::written::{self, Fenced};
+use splat::content::written::{self, Fenced, bullet};
 use std::collections::HashMap;
 
 pub const LOG: &str = "Log";
@@ -155,10 +155,6 @@ pub struct Line {
 }
 
 impl Line {
-    pub fn links_to(&self, keys: &[String]) -> bool {
-        self.links.iter().any(|link| keys.contains(link))
-    }
-
     pub fn names(&self, lower_name: &str) -> bool {
         crate::matching::names_lower_word(&self.lower, lower_name)
     }
@@ -273,11 +269,6 @@ impl Line {
         let at = crate::matching::first_found(&words, &names).map_or(0, |found| found.start);
         crate::matching::cut_around(&words, at, width)
     }
-}
-
-fn bullet(line: &str) -> Option<&str> {
-    let markers = ["- ", "* ", "+ "];
-    markers.iter().find_map(|marker| line.strip_prefix(marker))
 }
 
 fn list_marker(line: &str) -> Option<&str> {
@@ -845,12 +836,12 @@ mod tests {
         assert_eq!(summary(&found), words[0]);
         let look = &found[1];
         assert_eq!(look.label.as_deref(), Some("Look"));
-        assert!(look.links_to(&["horn rings".into()]));
+        assert!(look.links.contains(&"horn rings".into()));
         assert!(look.names("verrash"));
         assert!(!look.names("verr"));
         assert_eq!(found[4].kind, Kind::Row);
         assert_eq!(found[4].heading.as_deref(), Some("Ties"));
-        assert!(found[4].links_to(&["the ledger".into()]));
+        assert!(found[4].links.contains(&"the ledger".into()));
         assert!(found[5].bare && found[3].bare && !found[1].bare);
         assert!(found[7].in_log() && !found[5].in_log());
         assert_eq!(found[8].task, Some(false));
@@ -907,7 +898,7 @@ mod tests {
             named[7].words(),
             "Session 1: The Crossing, Day 1: Met the party."
         );
-        assert!(named[7].links_to(&["session 1".into()]));
+        assert!(named[7].links.contains(&"session 1".into()));
         assert_eq!(named[1].words(), words[1]);
         // A session's lines have their places in the text that the reader shows.
         let note = crate::world::PlainNote {

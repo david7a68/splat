@@ -289,18 +289,9 @@ pub(crate) fn menu_bounds() -> Option<Bounds<Pixels>> {
 
 pub(crate) fn menu(id: &gpui::ElementId, bounds: Bounds<Pixels>, room: Bounds<Pixels>) {
     MENU.set(Some(bounds));
-    REVIEW.with_borrow_mut(|review| {
-        if let Some(issues) = review
-            && overflow(bounds, room).into_iter().any(|n| n > 1.)
-        {
-            issues.push(Finding {
-                kind: "menu",
-                name: format!("{id:?}"),
-                bounds: rect(bounds),
-                room: rect(room),
-            });
-        }
-    });
+    if overflow(bounds, room).into_iter().any(|n| n > 1.) {
+        note("menu", &format!("{id:?}"), bounds, room);
+    }
 }
 
 pub(crate) fn label(layout: &TextLayout, window: &Window) {
@@ -311,39 +302,31 @@ pub(crate) fn label(layout: &TextLayout, window: &Window) {
             words.push((read.into(), layout.bounds()));
         }
     });
-    REVIEW.with_borrow_mut(|review| {
-        let Some(issues) = review else { return };
-        let room = window.content_mask().bounds;
-        let mut bounds = layout.bounds();
-        if !bounds.intersects(&room) {
-            return;
-        }
-        let lines = layout.line_layouts();
-        let [line] = &lines[..] else { return };
-        if !line.wrap_boundaries.is_empty() {
-            return;
-        }
-        let width = line.unwrapped_layout.width;
-        let spare = bounds.size.width - width;
-        bounds.origin.x += match window.text_style().text_align {
-            TextAlign::Left => px(0.),
-            TextAlign::Center => spare / 2.,
-            TextAlign::Right => spare,
-        };
-        bounds.size.width = width;
-        let [left, _, right, _] = overflow(bounds, room);
-        if bounds.intersects(&room) && left.max(right) > 1. {
-            issues.push(Finding {
-                kind: "label",
-                name: super::as_read(layout.text().into())
-                    .chars()
-                    .take(80)
-                    .collect(),
-                bounds: rect(bounds),
-                room: rect(room),
-            });
-        }
-    });
+    if REVIEW.with_borrow(Option::is_none) {
+        return;
+    }
+    let room = window.content_mask().bounds;
+    let mut bounds = layout.bounds();
+    if !bounds.intersects(&room) {
+        return;
+    }
+    let lines = layout.line_layouts();
+    let [line] = &lines[..] else { return };
+    if !line.wrap_boundaries.is_empty() {
+        return;
+    }
+    let width = line.unwrapped_layout.width;
+    let spare = bounds.size.width - width;
+    bounds.origin.x += match window.text_style().text_align {
+        TextAlign::Left => px(0.),
+        TextAlign::Center => spare / 2.,
+        TextAlign::Right => spare,
+    };
+    bounds.size.width = width;
+    let [left, _, right, _] = overflow(bounds, room);
+    if bounds.intersects(&room) && left.max(right) > 1. {
+        note("label", &super::as_read(layout.text().into()), bounds, room);
+    }
 }
 
 #[cfg(test)]

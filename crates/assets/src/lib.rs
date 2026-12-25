@@ -1,7 +1,7 @@
 //! The files that the app carries, apart from the code that reads them.
 use include_dir::{Dir, include_dir};
 
-// The built-in folders, without the files the app never reads (`APP_FOLDERS` in build.rs).
+// The built-in folders, without the files the app never reads (`FOLDERS` in build.rs).
 pub static SRD: Dir<'_> = include_dir!("$OUT_DIR/srd-5.2.1");
 pub static DEFINITIONS: Dir<'_> = include_dir!("$OUT_DIR/dnd2024-definitions");
 
@@ -11,14 +11,9 @@ macro_rules! file {
     };
 }
 
-/// Only the source checks read these, so the app’s executable does not hold them.
-pub static SRD_CHECK_FILES: [(&str, &[u8]); 2] = [
-    ("source.txt", file!("builtin/srd-5.2.1/source.txt")),
-    (
-        "transcription_patches.json",
-        file!("builtin/srd-5.2.1/transcription_patches.json"),
-    ),
-];
+/// Only the source checks read this, so the app’s executable does not hold it.
+pub static SRD_CHECK_FILES: [(&str, &[u8]); 1] =
+    [("source.txt", file!("builtin/srd-5.2.1/source.txt"))];
 
 pub static FONTS: [&[u8]; 15] = [
     file!("assets/fonts/IBMPlexSans-Regular.ttf"),
@@ -50,8 +45,4 @@ fn report(bytes: &[u8]) -> String {
 
 pub fn coverage() -> String {
     report(include_bytes!(concat!(env!("OUT_DIR"), "/coverage.json")))
-}
-
-pub fn contracts() -> String {
-    report(include_bytes!(concat!(env!("OUT_DIR"), "/contracts.json")))
 }

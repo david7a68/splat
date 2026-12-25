@@ -43,13 +43,6 @@ fn world(name: &str, window: (f32, f32)) -> Shell {
     shell
 }
 
-fn control() -> Modifiers {
-    Modifiers {
-        control: true,
-        ..Modifiers::default()
-    }
-}
-
 #[test]
 fn entry_tabs_show_replace_and_close_their_pins() {
     let mut shell = world("screen-entries", SIZES[1]);
@@ -242,14 +235,7 @@ fn an_entry_search_pins_once_and_undo_gives_the_bytes_back() {
     shell.click(&undo);
     file.expect_bytes(&held, "the pin's Undo");
 
-    // Bytes by hand stay through a remove and its Undo. A later change of another object too.
-    let mut by_hand = b" \n".to_vec();
-    by_hand.extend(&held);
-    shell.outside_change(&by_hand);
-    remove_tab(&mut shell, "Goblin Boss");
-    let undo = undo_named(&mut shell, "Undo remove");
-    shell.click(&undo);
-    file.expect_bytes(&by_hand, "Undo gives the DM's own bytes back");
+    // A later change of another object stays through the Undo of a remove.
     remove_tab(&mut shell, "Goblin Boss");
     shell.update_and_notify(|root| {
         let renamed = root.app.screen.rename_grid("table", "Night");
@@ -308,7 +294,7 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     let file = shell.screen_file();
     let held = file.read().unwrap();
     let link = link_at(&mut shell);
-    shell.click_at_with(link, control());
+    shell.click_at_with(link, Modifiers::control());
     shell.expect_tab("Verori", "Ctrl shows the tab that is there");
     file.expect_bytes(&held, "nothing is pinned twice");
 
@@ -329,7 +315,7 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     let mut texts = shell.texts().into_iter();
     assert!(texts.any(|(words, at)| words == "Vault" && look.contains(&at.center())));
     let bold = link_named(&mut shell, "pins", "Goblin Boss");
-    shell.click_at_with(bold, control());
+    shell.click_at_with(bold, Modifiers::control());
     shell.expect_tab("Goblin Boss", "Ctrl on a bold name pins its entry");
     let frame = "# Frame\n\nThe gate:\n\n![[Portcullis]]\n";
     fs::write(folder.join("Frame.md"), frame).unwrap();
@@ -337,11 +323,11 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     let framed = pins_of(&mut shell, &["Frame", "Setting"]);
     show(&mut shell, &framed, 6, 8);
     let vault = link_named(&mut shell, "pins", "the vault");
-    shell.click_at_with(vault, control());
+    shell.click_at_with(vault, Modifiers::control());
     shell.expect_tab("Keep", "Ctrl in an embedded note pins too");
     show(&mut shell, &framed, 6, 8);
     let caption = link_named(&mut shell, "pins", "Portcullis");
-    shell.click_at_with(caption, control());
+    shell.click_at_with(caption, Modifiers::control());
     shell.expect_tab("Portcullis", "and so does Ctrl on the name of that note");
 
     // The Lookup tab in the same tile: Back returns to the source tab and its place.

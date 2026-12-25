@@ -1,7 +1,7 @@
 use crate::content::ROLLS_MARKER;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use splat_content::{
-    content::links::Inside,
+    content::uses::plain_links,
     dice::{Dice, Random},
 };
 
@@ -73,12 +73,6 @@ pub enum Per {
     NotRead(String),
 }
 
-pub fn per_not_read(word: &str) -> String {
-    format!(
-        "Splat cannot read how often to check (“per {word}”). It rolls one check each day. Use day, watch or hours such as 4h."
-    )
-}
-
 impl Per {
     pub fn read(word: &str) -> Self {
         match word {
@@ -96,7 +90,9 @@ impl Per {
 
     pub fn warning(&self) -> Option<String> {
         match self {
-            Self::NotRead(word) => Some(per_not_read(word)),
+            Self::NotRead(word) => Some(format!(
+                "Splat cannot read how often to check (“per {word}”). It rolls one check each day. Use day, watch or hours such as 4h."
+            )),
             _ => None,
         }
     }
@@ -291,7 +287,8 @@ pub fn marked_tables(body: &str) -> Vec<MarkedTable> {
             }
             Event::End(TagEnd::Table) => {
                 if let (Some(marker), Some(markup)) = (marker.take(), table.take()) {
-                    let row = |row: &Vec<String>| row.iter().map(|cell| plain(cell)).collect();
+                    let row =
+                        |row: &Vec<String>| row.iter().map(|cell| plain_links(cell)).collect();
                     found.push(MarkedTable {
                         heading: heading.clone(),
                         marker,
@@ -307,19 +304,13 @@ pub fn marked_tables(body: &str) -> Vec<MarkedTable> {
     found
 }
 
-/// The words of a cell, with each link as its label.
-fn plain(cell: &str) -> String {
-    let label = |link| Inside::of(link).label.unwrap_or(Inside::of(link).target);
-    splat_content::content::uses::map_link_words(cell, label)
-}
-
 pub fn fault_count(body: &str) -> usize {
     marked_tables(body)
         .into_iter()
         .map(|table| match table.marker {
             Err(_) => 1,
             Ok(marker) => {
-                usize::from(table_rows(&marker.dice, &table.rows).is_err())
+                usize::from(table_rows_at(&marker.dice, &table.rows).is_err())
                     + usize::from(marker.per.warning().is_some())
             }
         })
@@ -360,7 +351,7 @@ pub fn implied_marker(rows: &[Vec<String>]) -> Option<Marker> {
             format!("1d{high}")
         }
     };
-    table_rows(&dice, rows).ok()?;
+    table_rows_at(&dice, rows).ok()?;
     Some(Marker {
         key: implied_key(rows),
         dice,
@@ -399,13 +390,6 @@ fn parse_range(cell: &str) -> Option<(i64, i64)> {
     }
     let (min, max) = cell.split_once(['–', '—', '-'])?;
     Some((min.trim().parse().ok()?, max.trim().parse().ok()?))
-}
-
-pub fn table_rows(dice: &str, rows: &[Vec<String>]) -> Result<Vec<RollRow>, String> {
-    Ok(table_rows_at(dice, rows)?
-        .into_iter()
-        .map(|(_, row)| row)
-        .collect())
 }
 
 pub fn table_rows_at(dice: &str, rows: &[Vec<String>]) -> Result<Vec<(usize, RollRow)>, String> {

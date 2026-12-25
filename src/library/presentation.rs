@@ -118,14 +118,7 @@ pub(crate) fn category(entry: &Entry) -> &str {
         .unwrap_or_else(|| entry.category())
 }
 
-pub fn book_case(value: &str) -> String {
-    value
-        .replace('_', " ")
-        .split_whitespace()
-        .map(crate::design::reader::human_label)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
+pub use splat::content::stat_blocks::title_words as book_case;
 
 /// What an entry is: `NPC`, `Creature`, `Magic item`.
 pub fn kind_label(entry: &Entry) -> String {
@@ -242,12 +235,8 @@ fn list_fact(entry: &Entry) -> Option<String> {
 }
 
 pub fn spell_subtitle_fact(entry: &Entry) -> Option<String> {
-    let spell = entry
-        .fields
-        .get("splat_spell")
-        .filter(|_| entry.kind == "spell")?;
-    let kind = super::spell_kind(spell).map(|(_, reader)| reader);
-    kind.or_else(|| list_fact(entry))
+    let spell = entry.kind == "spell" && entry.fields.get("splat_spell").is_some();
+    spell.then(|| list_fact(entry))?
 }
 
 pub fn class_level(entry: &Entry) -> Option<String> {

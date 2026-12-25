@@ -687,7 +687,7 @@ impl LibraryIndex {
                 self.shelf.facts.filter_candidates(filter),
                 self.shelf.facts.term_candidates(&facts),
             ];
-            let shortest = Postings::narrowest(lists, |_| None);
+            let shortest = Postings::narrowest(lists);
             shortest.expect("the list is a source").into_owned()
         };
         let candidates_of = |scope| {

@@ -164,7 +164,7 @@ impl Shell {
                 .unwrap_or_else(|error| panic!("{name}: could not save capture: {error}"));
             self.profile.write_us += profile::micros(started);
         }
-        let layer = self.with_window(|window, cx| crate::gui::kit::layer_open(window, cx));
+        let layer = self.with_window(|window, cx| crate::gui::kit::layer::open(window, cx));
         record(name, layer);
         image
     }

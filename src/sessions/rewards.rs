@@ -2,7 +2,7 @@
 use super::Sessions;
 use crate::{
     design,
-    encounter_run::{FindRunFault, RunTarget},
+    encounter_run::{FindRunFault, RunTarget, check_run},
     saved_runs::SavedRuns,
     sessions::{
         ActFault, Draft, ListedLoot, Note, RecordedRewards, RewardsBlock, listed_loot,
@@ -98,12 +98,6 @@ pub enum RewardStatus {
     Available,
     InDraft,
     InNotes,
-}
-
-impl RunRewards {
-    pub fn note(&self) -> Uuid {
-        self.offer.note()
-    }
 }
 
 type SessionLabels = Arc<[(Uuid, String)]>;
@@ -231,7 +225,8 @@ impl Sessions {
         }
         let text = draft.map(|draft| draft.body.as_str());
         let text = text.or_else(|| self.folder_read.body_of(note));
-        let usual = rewards_with_xp([text], &|id| book.is_played_fight(id))
+        let usual = text
+            .and_then(|text| rewards_with_xp(text, &|id| book.is_played_fight(id)))
             .or_else(|| self.folder_read.prior_xp(note, book))
             .unwrap_or(true);
         self.rewards.usual_xp = Some((key, usual));
@@ -412,7 +407,7 @@ impl Sessions {
         let fail = |why: &str| format!("Rewards for “{fight}” not added. {why}");
         let campaign = self.campaign_id();
         let (directory, campaign) = directory.zip(campaign).ok_or_else(|| fail(NOT_READ))?;
-        let path = saved.recheck(directory, campaign, offer.run);
+        let path = check_run(directory, campaign, offer.run, saved);
         let path = path.map_err(|fault| match fault {
             FindRunFault::Folder(folder) => fail(&folder.message()),
             FindRunFault::File(why) => fail(&format!("{NOT_READ} {why}")),

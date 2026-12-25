@@ -35,13 +35,8 @@ pub fn stat(entry: &Entry, key: &str) -> Option<i64> {
 pub fn saves(entry: &Entry) -> Vec<String> {
     let save = |ability: &&str| {
         let bonus = stat(entry, &format!("save_{ability}"))?;
-        let mut letters = ability[..3].chars();
-        let first = letters.next()?.to_ascii_uppercase();
-        Some(format!(
-            "{first}{} {}",
-            letters.as_str(),
-            design::signed(bonus)
-        ))
+        let name = reader_style::human_label(&ability[..3]);
+        Some(format!("{name} {}", design::signed(bonus)))
     };
     ABILITIES.iter().filter_map(save).collect()
 }
@@ -320,15 +315,7 @@ pub fn detail(entry: &Entry, key: &str) -> Option<String> {
 }
 
 pub fn stat_identity(entry: &Entry) -> String {
-    let title = |word: &str| {
-        let mut letters = word.chars();
-        let first = letters
-            .next()
-            .into_iter()
-            .flat_map(char::to_uppercase)
-            .collect::<String>();
-        first + letters.as_str()
-    };
+    let title = reader_style::human_label;
     let kind = field(entry, "type_options_text").or_else(|| field(entry, "type"));
     let kind = kind.map(|kind| match field(entry, "tags_text") {
         Some(tags) => format!("{} {tags}", title(kind)),

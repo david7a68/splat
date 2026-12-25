@@ -43,10 +43,6 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<Div> {
-    #[cfg(test)]
-    if root.pages.reader.isolated {
-        return div().id("rail").size_full();
-    }
     let c = colors();
     let shown = match root.app.page {
         Page::Run => Page::Encounters,
@@ -317,7 +313,7 @@ fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<impl IntoEle
             .problem()
             .unwrap_or("Open Campaigns and account."),
     };
-    let updating = app.party.connected() && app.party.busy();
+    let updating = app.party.connected() && app.party.reader.loading();
     let word = if updating { "Updating" } else { state.word };
     let line = status_link(
         "rail-account",

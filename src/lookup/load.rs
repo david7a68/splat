@@ -2,7 +2,8 @@
 use super::*;
 use crate::library::{FileId, OwnerKey};
 use crate::matching::shelf::RoaringBitmap;
-use splat::content::{Requirements, links, required_references};
+use splat::content::links::{self, LinkIndex as _};
+use splat::content::{Requirements, required_references};
 
 type NameOrder = (Vec<(String, u64)>, String, Uuid);
 

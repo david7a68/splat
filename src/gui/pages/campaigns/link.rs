@@ -81,13 +81,11 @@ pub(crate) fn render(
         .child(dndbeyond(root, &campaign, lock, cx))
         .child(kit::gap(S))
         .child(folder(root, &campaign, None, lock, cx));
-    root.app
-        .encounters
-        .run_settings_prepare(&root.ctx, &root.app.campaigns);
+    root.app.encounters.poll(&root.ctx, &root.app.campaigns);
     let folders = CombatFolder::ALL.map(|kind| folder(root, &campaign, Some(kind), lock, cx));
     let folders = kit::v_flex().children(folders);
     let groups = kit::FormLayout::new(root.page_width(window, cx)).groups(overview, folders);
-    Pane::form("campaign-link")
+    Pane::new("campaign-link")
         .children(lock.map(kit::secondary_text))
         .child(groups)
         .child(kit::gap(S))

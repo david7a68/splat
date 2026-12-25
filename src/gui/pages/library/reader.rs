@@ -29,14 +29,6 @@ const WHOLE_PACKAGE: &str = "The campaign then uses every entry here, also the o
 
 type Index<'a> = Option<&'a Arc<ContentIndex>>;
 
-pub(super) fn measure() -> Pixels {
-    LibraryWidth::pair()
-}
-
-fn named(words: impl Into<SharedString>) -> ElementId {
-    ElementId::Name(words.into())
-}
-
 pub(super) fn pane(
     root: &mut SplatRoot,
     index: Index,
@@ -69,10 +61,10 @@ pub(super) fn pane(
         let empty = kit::empty_state(icons::LIBRARY, "No entry open", words, next);
         ("library-empty-reader", empty.into_any_element())
     };
-    let pane = kit::Pane::form(id).child(body).messages(results(root, cx));
+    let pane = kit::Pane::new(id).child(body).messages(results(root, cx));
     div()
         .size_full()
-        .max_w(measure())
+        .max_w(LibraryWidth::pair())
         .child(pane)
         .into_any_element()
 }
@@ -81,7 +73,7 @@ pub(super) fn pane(
 fn more_id(library: &Library) -> Option<ElementId> {
     let note = library.open_note()?;
     let (file, id) = (note.file(), note.entry.as_ref().map(|entry| entry.id));
-    Some(named(format!("library-more-{file:?}-{id:?}")))
+    Some(ElementId::from(format!("library-more-{file:?}-{id:?}")))
 }
 
 pub(crate) fn dismiss_more(root: &SplatRoot, window: &mut Window, cx: &mut gpui::App) {
@@ -127,7 +119,7 @@ fn tool(
         .blocked(offer.blocked.clone())
         .on_click(move |event, window, cx| click(event, window, cx));
     let item = offer.icon.into_iter().fold(item, kit::MenuItem::icon);
-    let id = named(format!("library-act-{act:?}"));
+    let id = format!("library-act-{act:?}");
     let button = kit::Button::quiet(id, offer.label).density(Density::Read);
     let button = offer.icon.into_iter().fold(button, kit::Button::icon);
     let width = button.width(window) + S;
@@ -258,7 +250,7 @@ fn file_line(
     let library = &root.app.library;
     let note = library.open_note()?;
     let (icon, words, color) = library.status(&root.app.campaigns);
-    let link = |text| kit::text::width(window, Type::Body, text) + S;
+    let link = |text| kit::measure::exact_width(window, Type::Body, text) + S;
     let gone = note.manifest_gone
         || matches!(
             library.disk,
@@ -268,7 +260,8 @@ fn file_line(
         && note.fault.is_none()
         && !gone
         && !matches!(library.disk, Some(DiskChange::Unreadable(_)));
-    let mut needed = kit::text::width(window, Type::Small, &words) + Density::Read.control() + L;
+    let mut needed =
+        kit::measure::exact_width(window, Type::Small, &words) + Density::Read.control() + L;
     needed += link("Show file");
     if obsidian {
         needed += link("Edit in Obsidian");
@@ -324,13 +317,13 @@ fn file_line(
 }
 
 fn quiet_choice(
-    id: impl Into<SharedString>,
+    id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     blocked: Option<&'static str>,
     press: impl Fn(&mut SplatRoot) + 'static,
     cx: &mut Context<SplatRoot>,
 ) -> kit::Button {
-    kit::Button::secondary(named(id), label)
+    kit::Button::secondary(id, label)
         .density(Density::Read)
         .blocked(blocked)
         .on_click(kit::clicked(cx, press))
@@ -442,7 +435,7 @@ fn duplicates(
     let locked = root.app.library.open_locked();
     let words = "These two files claim to be the same entry.";
     let mut section = kit::QuietSection::new(
-        named(format!("library-duplicate-{file:?}")),
+        format!("library-duplicate-{file:?}"),
         "Repair duplicate entry",
     )
     .open(true)
@@ -473,10 +466,7 @@ fn link_choices(
     let mut line = kit::flex_row().flex_wrap().gap(S);
     for (words, target) in &choices.rows {
         let to = index.map(|index| index.entry_link(target.id, &target.file.1));
-        let (id, target) = (
-            named(format!("library-link-choice-{words}")),
-            target.clone(),
-        );
+        let (id, target) = (format!("library-link-choice-{words}"), target.clone());
         let press = kit::clicked(cx, move |root| {
             if let Some((id, heading)) = root.app.library.choose_link(&target) {
                 land_link(root, id, heading);
@@ -600,8 +590,8 @@ fn entry(
             cx.listener(|root, _, _, _| root.app.library.use_reader()),
         )
         .child(body);
-    let id = named(format!("library-reader-{:?}-{}", file.0, file.1));
-    let mut pane = kit::Pane::form(id)
+    let id = format!("library-reader-{:?}-{}", file.0, file.1);
+    let mut pane = kit::Pane::new(id)
         .header(head)
         .children(link_choices(&root.app.library, index, cx))
         .child(body);
@@ -640,7 +630,7 @@ pub(super) fn editor_handle(
     });
     let returning = kept.is_some();
     let ((_, of), handle) =
-        kept.unwrap_or_else(|| ((String::new(), id), kit::EditorHandle::new("", window, cx)));
+        kept.unwrap_or_else(|| ((String::new(), id), kit::EditorHandle::new(window, cx)));
     state.editor = Some(((key.to_owned(), id.or(of)), handle.clone()));
     (handle, returning)
 }
@@ -667,7 +657,7 @@ fn editor(
             handle.set_caret(at, cx);
         }
     }
-    let id = named(format!("library-editor-{key}"));
+    let id = ElementId::from(format!("library-editor-{key}"));
     let revision = library.draft.revision();
     let find = &root.pages.library.find;
     find.search_editor(&id, &draft, revision, &handle, window, cx);
@@ -726,7 +716,7 @@ fn read_body(
         owner: note.owner.label(),
         folder: Some(crate::lookup::Folder::from(&file.0)),
     };
-    let owner = named(format!("library-body-{}", library.selected().unwrap_or(0)));
+    let owner = ElementId::from(format!("library-body-{}", library.selected().unwrap_or(0)));
     let (name, words) = (note.name().to_owned(), Arc::clone(&parsed));
     let state = &root.pages.library;
     let revision = parsed.revision;
@@ -800,7 +790,7 @@ fn disk_body(library: &Library, file: &FileId, cx: &mut Context<SplatRoot>) -> A
     let c = theme::colors();
     match (disk, disk.text()) {
         (_, Some(text)) => {
-            let id = named(format!("library-comparison-{file:?}"));
+            let id = format!("library-comparison-{file:?}");
             let comparison = kit::DraftComparison::new(id, draft, text.clone()).source();
             let comparison = div().flex_1().min_h_0().child(comparison);
             body.size_full()

@@ -601,11 +601,11 @@ pub(super) fn tick_scene(
     let Some((now, _)) = now else {
         return Ok(());
     };
-    let edit = Edit::task(act.at(), !act.done());
+    let edit = Edit::task(act.at, !act.done);
     let answer = NoteDraft::Session(session).edited(root, now.revision, edit, cx);
     if let Some(answer) = answer.filter(|answer| answer.now.revision != now.revision) {
         let sessions = &mut root.app.sessions;
-        sessions.ticked_scene(session, act.at(), &now, &answer.now);
+        sessions.ticked_scene(session, act.at, &now, &answer.now);
     }
     Ok(())
 }
@@ -945,7 +945,7 @@ fn editor(
     if let Some((_, handle)) = kept.as_ref().filter(|(now, _)| *now == of) {
         return handle.clone();
     }
-    let handle = kit::NoteHandle::part("", window_of(heading.to_owned()), window, cx);
+    let handle = kit::NoteHandle::part(window_of(heading.to_owned()), window, cx);
     *kept = Some((of, handle.clone()));
     handle
 }
@@ -994,13 +994,8 @@ fn show_file(room: &Room, target: &Target) -> Option<AnyElement> {
 }
 
 fn change_section(room: &Room) -> Option<AnyElement> {
-    let field = settings::Field::tab(&room.key, SettingsKind::Section);
-    let link = room.link(
-        "change-section",
-        "Change section…",
-        move |root, window, cx| {
-            settings::open(root, field.clone(), true, window, cx);
-        },
+    let link = kit::Link::new(room.id("change-section"), "Change section…").on_click(
+        settings::on_settings(&room.key, SettingsKind::Section, room.cx),
     );
     (!room.root.app.screen.temporary()).then(|| link.into_any_element())
 }
@@ -1383,9 +1378,8 @@ fn matching_notes(root: &SplatRoot, target: &Target) -> Vec<String> {
     if query.trim().is_empty() || index.at_path(query).is_some() {
         return Vec::new();
     }
-    let mut seen = std::collections::HashSet::new();
     let best = index.search_best(query, 32).into_iter();
-    best.filter(|&at| seen.insert(at) && index.items[at].folder == crate::lookup::Folder::Campaign)
+    best.filter(|&at| index.items[at].folder == crate::lookup::Folder::Campaign)
         .filter(|&at| index.at_path(&index.items[at].entry.path) == Some(at))
         .map(|at| index.items[at].entry.path.clone())
         .take(4)
