@@ -981,7 +981,7 @@ impl Book {
         if self.last_check.is_none_or(due) {
             self.last_check = Some(now);
             self.check_copies();
-            if !self.unsaved() {
+            if !self.unsaved() || self.conflict() {
                 self.follow(Some(SystemTime::now()));
             }
         }
