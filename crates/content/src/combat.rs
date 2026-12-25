@@ -20,8 +20,9 @@ pub const CONDITIONS: [(u64, &str); 15] = [
     (15, "Unconscious"),
 ];
 
-/// The level after the word `Exhaustion`, as in `(2)`, `level 2` or `: 2`, and the words after it.
-/// A number that is no level is one of the words, as in `Exhaustion 10 minutes`.
+/// The level after the word `Exhaustion`, as in `(2)`, `level 2` or `: 2`, and the words after its
+/// number. A number of rounds or of another unit of time is one of the words, as in
+/// `Exhaustion 5 minutes`.
 fn exhaustion_parts(condition: &str) -> Option<(Option<u8>, &str)> {
     let (name, words) = condition.trim().split_at_checked("Exhaustion".len())?;
     if !name.eq_ignore_ascii_case("Exhaustion") {
@@ -29,13 +30,23 @@ fn exhaustion_parts(condition: &str) -> Option<(Option<u8>, &str)> {
     }
     let marks = [' ', '\t', '(', ':'];
     let rest = words.trim_start_matches(marks);
-    let level = rest.split_at_checked("level".len());
-    let level = level.filter(|(word, _)| word.eq_ignore_ascii_case("level"));
-    let rest = level.map_or(rest, |(_, rest)| rest.trim_start_matches(marks));
+    let named = rest.split_at_checked("level".len());
+    let named = named.filter(|(word, _)| word.eq_ignore_ascii_case("level"));
+    let rest = named.map_or(rest, |(_, rest)| rest.trim_start_matches(marks));
     let end = rest.find(|c: char| !c.is_ascii_digit());
     let (number, after) = rest.split_at(end.unwrap_or(rest.len()));
+    let next = after
+        .trim_start()
+        .split(|c: char| !c.is_alphabetic())
+        .next();
+    let next = next.unwrap_or("").to_ascii_lowercase();
+    let units = ["round", "turn", "minute", "hour", "day", "week"];
+    let time = named.is_none() && units.contains(&next.strip_suffix('s').unwrap_or(&next));
+    if number.is_empty() || time {
+        return Some((None, words));
+    }
     let level = number.parse().ok().filter(|level| (1..=6).contains(level));
-    Some((level, if level.is_some() { after } else { words }))
+    Some((level, after))
 }
 
 /// The level of exhaustion that a condition's name says. Without a level it is 1.
@@ -47,6 +58,18 @@ pub fn exhaustion(condition: &str) -> Option<u8> {
 pub fn exhaustion_says_more(condition: &str) -> bool {
     let more = |words: &str| !words.trim_matches([' ', '(', ')']).is_empty();
     exhaustion_parts(condition).is_some_and(|(_, words)| more(words))
+}
+
+/// The level that the name gives, when it says nothing more.
+pub fn exhaustion_alone(condition: &str) -> Option<u8> {
+    let (level, _) = exhaustion_parts(condition)?;
+    level.filter(|_| !exhaustion_says_more(condition))
+}
+
+/// Whether the name has a number that is no level, as `Exhaustion 7` and `Exhaustion 2 days` do.
+pub fn exhaustion_misses(condition: &str) -> bool {
+    let number = condition.contains(|c: char| c.is_ascii_digit());
+    number && exhaustion_parts(condition).is_some_and(|(level, _)| level.is_none())
 }
 
 pub const ABILITIES: [&str; 6] = [

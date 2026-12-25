@@ -627,8 +627,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 - The challenge has one button for each rating. One press chooses that rating, a second one the range between
   the two, and a third one starts again. It is open when the menu has the facts of creatures alone.
 - A page whose counts are not for its current matches says so under the open values (`counts_help`).
-- A click inside keeps the menu open. A click outside it closes it. Escape closes the last opened
-  row first, one per press, and the menu when none is open. The rows open again as the DM left them.
+- A click inside keeps the menu open. A click outside it or Escape closes it, also with rows open. The rows
+  open again as the DM left them.
 
 **Drop-downs**
 

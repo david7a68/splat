@@ -292,9 +292,10 @@ impl Header {
                 false => Default::default(),
             };
             let line = kit::status(&Status { word, ..news }).id("page-news");
+            // The hint answers on all of the room that is left, also when the mark stands alone.
             let line = match shown.news_words {
                 true => line.flex_1().truncate(),
-                false => line.flex_none(),
+                false => line.flex_grow_1().flex_shrink_0(),
             };
             let line = line.with_tooltip(words.clone());
             kit::named_target(line, gpui::Role::Status, words)
@@ -315,7 +316,7 @@ impl Header {
             // Marks alone keep their size, and the menu of the scope gives way.
             .map(|facts| match (shown.held, shown.news_words) {
                 (Some(Held::Whole | Held::Cut), _) | (_, true) => facts.flex_1().min_w_0(),
-                _ => facts.flex_none(),
+                _ => facts.flex_grow_1().flex_shrink_0(),
             })
             .items_center()
             .gap(S)
