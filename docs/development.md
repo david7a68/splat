@@ -697,7 +697,7 @@ Each capture also checks its frame, in a fast run too. The test fails at the fir
 | `result` | The result bar lies over a control that cannot scroll clear of it | Put `kit::results::keep_clear` on the control |
 
 `src/gui/harness/layout_known.txt` holds the cases that are right as they are, one line for each capture,
-with the reason above it. One group there is a small fault that waits for its repair. The list can only get shorter: a line whose case is gone fails the test until you
+with the reason above it. The list can only get shorter: a line whose case is gone fails the test until you
 take it out. Add a line only when a repair would make the page worse, and say so in the PR.
 
 After each step of a page test, and not only at a capture, the harness also looks for a link or a button
