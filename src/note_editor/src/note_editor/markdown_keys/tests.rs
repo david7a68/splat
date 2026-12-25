@@ -15,7 +15,7 @@ proptest! {
         prop_assert!(words.get(grown.clone()).is_some());
         prop_assert_eq!(select_drawn(&words, grown.clone(), &[]), grown);
         for key in [Enter, Strong, Emphasis, Nest, Unnest] {
-            if let Some(made) = markdown_key(key, &words, range.clone(), false) {
+            if let Some(made) = propose(key, &words, Selection::of(range.clone(), false), None) {
                 let mut new = words.clone();
                 new.replace_range(made.edit.range, &made.edit.text);
                 prop_assert!(new.get(made.edit.after.range()).is_some());

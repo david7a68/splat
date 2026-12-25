@@ -1032,7 +1032,7 @@ impl NoteModel {
             selection = Selection::caret(seat.start.0 + map.caret(at));
         }
         if let Some(line) = self.fresh_line() {
-            let mut proposal = markdown_keys::markdown_key(key, "", 0..0, false)
+            let mut proposal = markdown_keys::propose(key, "", Selection::caret(0), None)
                 .filter(|proposal| reader::accepts("", proposal))
                 .ok_or(Refused::Words)?;
             let edit = &mut proposal.edit;
@@ -1133,9 +1133,9 @@ impl NoteModel {
             self.since = Since::Nested;
             return Ok(None);
         }
-        let range = self.selection().ok_or(Refused::Words)?.range();
+        let selection = self.selection().ok_or(Refused::Words)?;
         let stays = matches!(key, Nest | Unnest)
-            && markdown_keys::markdown_key(key, &self.source, range, false).is_none();
+            && markdown_keys::propose(key, &self.source, selection, None).is_none();
         stays.then_some(None).ok_or(refused)
     }
 

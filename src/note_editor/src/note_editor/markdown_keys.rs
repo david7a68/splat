@@ -82,16 +82,6 @@ pub struct Proposal {
     pub declared: Declared,
 }
 
-pub fn markdown_key(
-    key: MarkdownKey,
-    words: &str,
-    selection: Range<usize>,
-    reversed: bool,
-) -> Option<Proposal> {
-    let selection = Selection::of(selection, reversed).clipped(words);
-    propose(key, words, selection, None)
-}
-
 pub(super) fn propose(
     key: MarkdownKey,
     words: &str,
