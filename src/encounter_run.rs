@@ -2035,7 +2035,10 @@ mod tests {
         let both = [Command::Damage(0, 1), Command::Heal(1, 2)];
         run.play(Command::Several(both.into()));
         assert_eq!(run.undo_short(), ["2 changes", ""]);
-        (0..3).for_each(|_| run.undo());
+        let both = [0, 1].map(|row| Command::Condition(row, "Vulnerable to fire".into()));
+        run.play(Command::Several(both.into()));
+        assert_eq!(run.undo_short()[0], "add effect Vulnerable to fire");
+        (0..4).for_each(|_| run.undo());
         assert_eq!(
             run.row(0).conditions,
             vec!["Poisoned 2", "Wreathed in cinders", "Exhaustion (2)"]
@@ -6285,8 +6288,8 @@ mod tests {
         let saved = serde_json::to_value(&plain).unwrap();
         assert!(saved.get("changes").is_none() && saved.get("added_from").is_none());
         let p = slot(
-            "{name: Rook the Guard, max_hp: {add: 10}, armor_class: {set: 18}, initiative_bonus: {add: 3}, attack_bonus: {add: 1}, damage_bonus: {add: 1}, speed: {set: 40}, side: rivals, conditions: [Prone], note: Sealed}",
-            "{}",
+            "{name: Rook the Guard, max_hp: {add: 10}, armor_class: {set: 18}, initiative_bonus: {add: 3}, attack_bonus: {add: 1}, damage_bonus: {add: 1}, speed: {set: 40}, side: rivals, conditions: [Prone, Exhaustion], note: Sealed}",
+            "{conditions: [Poisoned, Exhaustion (2)]}",
         )
         .unwrap();
         let three = started().info(PathBuf::new(), None, true).creatures;
@@ -6311,7 +6314,7 @@ mod tests {
                 (Some(30), Some(30), Some(18))
             );
             assert_eq!((p.initiative_bonus, p.started.hp), (Some(5), Some(30)));
-            assert_eq!(p.conditions, ["Poisoned", "Prone"]);
+            assert_eq!(p.conditions, ["Poisoned", "Exhaustion (2)", "Prone"]);
             let Changes { base, overrides } = p.changes.as_ref().unwrap();
             assert_eq!((base.max_hp, base.side.as_str()), (Some(20), "enemies"));
             let bonuses = overrides.table_bonuses(base);

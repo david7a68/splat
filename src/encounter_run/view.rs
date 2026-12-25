@@ -18,12 +18,7 @@ pub fn condition_toggle<'a>(
     index: usize,
     name: &str,
 ) -> (Option<&'a super::Condition>, Command) {
-    match p
-        .conditions
-        .iter()
-        .enumerate()
-        .find(|(_, c)| c.named(name) || (name == "Exhaustion" && exhaustion(c.name()).is_some()))
-    {
+    match p.conditions.iter().enumerate().find(|(_, c)| c.named(name)) {
         Some((at, condition)) => (Some(condition), Command::RemoveCondition(index, at)),
         None => (None, Command::Condition(index, name.to_owned())),
     }
@@ -1034,6 +1029,14 @@ mod tests {
             assert_eq!(exhaustion(name), Some(level), "{name}");
             let says_more = splat_content::combat::exhaustion_says_more(name);
             assert_eq!(says_more, more, "{name}");
+        }
+        for (name, sent) in [
+            ("Exhaustion 3", Some(3)),
+            ("Exhaustion (2) from the march", None),
+            ("Exhaustion (9)", None),
+        ] {
+            let sent = sent.map(|level: u8| (4, level.into()));
+            assert_eq!(super::super::recognized_condition(name), sent, "{name}");
         }
         // A level alone is written as D&D Beyond reads it. A number that is no level stays as typed.
         let key = run.row(0).key.clone();
