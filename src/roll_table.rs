@@ -167,7 +167,7 @@ mod tests {
             let found = implied_marker(&table(text)).map(|marker| marker.dice);
             assert_eq!(found.as_deref(), dice, "{text}");
         }
-        let bad = table_rows("1d6", &table("d6,Gift;2 to 5,a"));
+        let bad = table_rows_at("1d6", &table("d6,Gift;2 to 5,a"));
         assert!(bad.unwrap_err().contains("not “2 to 5”"));
     }
 

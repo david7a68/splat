@@ -9,18 +9,11 @@ use uuid::Uuid;
 
 pub const FILE: &str = "Trackers.md";
 
-fn version() -> u32 {
-    1
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ledger {
-    #[serde(default = "version")]
     pub trackers_version: u32,
     #[serde(default)]
     pub changes: Vec<Entry>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub notes: BTreeMap<String, String>,
     /// Keys this version does not know stay in the file.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
@@ -29,9 +22,8 @@ pub struct Ledger {
 impl Default for Ledger {
     fn default() -> Self {
         Self {
-            trackers_version: version(),
+            trackers_version: 1,
             changes: Vec::new(),
-            notes: BTreeMap::new(),
             extra: BTreeMap::new(),
         }
     }
@@ -47,8 +39,6 @@ pub struct Entry {
     pub press: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<Uuid>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub event: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -93,10 +83,10 @@ pub enum Delta {
 }
 
 impl Delta {
-    pub(super) fn value_after(self, before: i64) -> Option<i64> {
+    pub(super) fn value_after(self, before: i64) -> i64 {
         match self {
-            Self::Add { add } => before.checked_add(i64::from(add)),
-            Self::Set { set, .. } => Some(i64::from(set)),
+            Self::Add { add } => before.saturating_add(i64::from(add)),
+            Self::Set { set, .. } => i64::from(set),
         }
     }
 }
@@ -140,7 +130,6 @@ struct Fields {
     #[serde(default)]
     dismissed: bool,
     session: Option<Uuid>,
-    event: Option<String>,
     #[serde(flatten)]
     extra: BTreeMap<String, Value>,
 }
@@ -193,7 +182,6 @@ impl TryFrom<Fields> for Entry {
             action,
             press: f.press,
             session: f.session,
-            event: f.event,
             extra: f.extra,
         })
     }
@@ -302,7 +290,6 @@ impl From<Action> for Entry {
             action,
             press: None,
             session: None,
-            event: None,
             extra: BTreeMap::new(),
         }
     }
