@@ -740,17 +740,9 @@ impl Story {
             }
         }
         edits.sort_by_key(|(range, _)| (range.start, range.end));
-        let mut words = String::with_capacity(old.words.len());
-        let mut copied = 0;
-        for (range, lines) in edits {
-            words.push_str(&old.words[copied..range.start]);
-            words.push_str(&lines);
-            copied = range.end;
-        }
-        words.push_str(&old.words[copied..]);
         self.pieces[at] = Piece {
             event: event.clone(),
-            words: words.into(),
+            words: with_edits(&old.words, &edits).into(),
         };
         true
     }
