@@ -1951,7 +1951,8 @@ impl Book {
     fn record_update(&mut self, update: RunUpdate) {
         let alone = !self.unsaved() || self.run.is_some();
         self.run = None;
-        if self.unreadable().is_none() {
+        // The events of a file that is gone stay, and `save_again` writes them.
+        if self.unreadable().is_none() || self.gone() {
             self.apply_run(update.clone());
         }
         if alone && (self.unsaved() || self.unreadable().is_some()) {
@@ -3579,5 +3580,36 @@ mod tests {
         let mut found = names.find("rest");
         found.sort_unstable();
         assert_eq!(found, [((0, 4), places[0]), ((1, 18), places[1])]);
+    }
+
+    #[test]
+    fn typed_words_keep_a_fight_that_ends_while_the_file_is_gone() {
+        for typed_first in [false, true] {
+            let campaign = Campaign::new(Some(STORY));
+            let mut book = campaign.book();
+            fs::remove_file(campaign.file()).unwrap();
+            book.reload();
+            assert!(book.gone());
+            let types = |book: &mut Book| {
+                assert!(book.edit_event("t-mill", |event| {
+                    event.notes = "The wheel turns.".into();
+                }));
+            };
+            if typed_first {
+                types(&mut book);
+            }
+            let ended = fact(RunState::Ended("Party won".into()));
+            book.record_run(&ended, None, true);
+            if !typed_first {
+                types(&mut book);
+            }
+            book.save_again();
+            let saved = campaign.read();
+            assert!(saved.contains("The wheel turns."), "{saved}");
+            assert!(
+                saved.contains("Party won"),
+                "typed first: {typed_first}. The saved timeline has the result of the fight: {saved}"
+            );
+        }
     }
 }
