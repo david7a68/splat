@@ -748,7 +748,7 @@ pub(crate) fn render(
             (area, Some(band))
         }
     };
-    let mut results = tracker_results(root, cx);
+    let mut results = super::trackers::results(root, cx);
     if let Some(session) = root.app.sessions.gv_explicit_play() {
         results.extend(kit::acts(
             "scene-task",
@@ -780,7 +780,7 @@ pub(crate) fn render(
             None => message,
         }
     });
-    page_scope()
+    kit::PaneStop::new("screen-page")
         .surface_in(div().id("screen-page"), "DmScreen")
         .flex()
         .flex_col()
@@ -992,10 +992,6 @@ fn folder_link(root: &SplatRoot) -> Option<kit::Link> {
     Some(kit::OpenFile::Folder(folder).link(OPEN_FOLDER))
 }
 
-fn page_scope() -> kit::PaneStop {
-    kit::PaneStop::new("screen-page")
-}
-
 pub(crate) fn begin_results(root: &mut SplatRoot) {
     root.pages.screen.embedded.clear();
 }
@@ -1007,10 +1003,6 @@ pub(crate) fn embed(root: &mut SplatRoot, results: Vec<AnyElement>) {
 /// The result of a group that joined the fight from its tile.
 fn encounter_result(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     super::run::added(root, "screen-encounter-result", "plan", cx)
-}
-
-fn tracker_results(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
-    super::trackers::results(root, cx)
 }
 
 fn screen_acts(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {

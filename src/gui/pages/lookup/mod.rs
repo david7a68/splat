@@ -39,10 +39,6 @@ pub struct State {
     pub(crate) room: gpui::Pixels,
 }
 
-fn panel_scope() -> kit::PaneStop {
-    kit::PaneStop::new("lookup-panel")
-}
-
 /// The open session note or event: its scroll position, and the lines that the search finds.
 pub(crate) struct WrittenView {
     key: (WrittenIn, u64, Revision, String, bool),
@@ -282,7 +278,7 @@ fn frame(
         panel = panel.track_focus(focus);
     }
     if !in_tile {
-        panel = takes_input(panel, &panel_scope(), cx);
+        panel = takes_input(panel, &kit::PaneStop::new("lookup-panel"), cx);
     }
     panel.child(body).into_any_element()
 }

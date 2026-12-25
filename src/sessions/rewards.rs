@@ -2,7 +2,7 @@
 use super::Sessions;
 use crate::{
     design,
-    encounter_run::{FindRunFault, RunTarget},
+    encounter_run::{FindRunFault, RunTarget, check_run},
     saved_runs::SavedRuns,
     sessions::{
         ActFault, Draft, ListedLoot, Note, RecordedRewards, RewardsBlock, listed_loot,
@@ -412,7 +412,7 @@ impl Sessions {
         let fail = |why: &str| format!("Rewards for “{fight}” not added. {why}");
         let campaign = self.campaign_id();
         let (directory, campaign) = directory.zip(campaign).ok_or_else(|| fail(NOT_READ))?;
-        let path = saved.recheck(directory, campaign, offer.run);
+        let path = check_run(directory, campaign, offer.run, saved);
         let path = path.map_err(|fault| match fault {
             FindRunFault::Folder(folder) => fail(&folder.message()),
             FindRunFault::File(why) => fail(&format!("{NOT_READ} {why}")),

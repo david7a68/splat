@@ -595,13 +595,9 @@ pub(super) fn title_words(title: &str, color: gpui::Hsla) -> gpui::Div {
     kit::text::one_line(Type::Group, color, title.to_owned())
 }
 
-fn scope_of(key: &TileKey) -> kit::PaneStop {
+pub(super) fn scope_of(key: &TileKey) -> kit::PaneStop {
     let name = format!("screen-tile-{}-{}-pane", key.grid, key.tile);
     kit::PaneStop::new(ElementId::Name(name.into()))
-}
-
-pub(crate) fn scope(key: &TabKey) -> kit::PaneStop {
-    scope_of(&key.tile)
 }
 
 pub(super) type RowAct = Rc<dyn Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>)>;

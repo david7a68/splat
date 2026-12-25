@@ -27,7 +27,7 @@ impl FindRunFault {
     }
 }
 
-pub(crate) fn check_run(
+pub fn check_run(
     directory: &Path,
     campaign: Uuid,
     id: Uuid,
@@ -229,7 +229,7 @@ impl RunTarget {
         let id = self.id.ok_or_else(changed)?;
         let directory = directory.ok_or_else(changed)?;
         let bytes = read_saved_bytes(&self.path)?;
-        let path = runs.recheck(directory, campaign, id);
+        let path = check_run(directory, campaign, id, runs);
         let path = path.map_err(FindRunFault::message)?;
         let row = runs.at(&self.path).ok_or_else(changed)?;
         if row.target() != *self

@@ -877,10 +877,6 @@ impl Sessions {
         }
     }
 
-    pub fn gv_event_open(&self) -> bool {
-        self.scenes.open.is_some()
-    }
-
     pub fn tonight_groups(
         &mut self,
         files: design::memo::Revision,
@@ -937,10 +933,6 @@ impl Sessions {
 
 #[cfg(any(test, feature = "test-support"))]
 impl Sessions {
-    pub fn busy(&self) -> bool {
-        self.job.as_ref().is_some_and(|(job, _)| !job.is_held())
-    }
-
     pub fn simulate_job(&mut self, progress: processing::Progress) {
         let session = self.selected.expect("an open session");
         let path = self.recordings[0].path.clone();
@@ -972,12 +964,6 @@ impl Sessions {
             .own(|body| body.push_str("\nTyped before the outside edit.\n"));
         draft.edited();
         draft.save();
-    }
-
-    pub fn just_saved(&self) -> bool {
-        self.notices
-            .iter()
-            .any(|notice| notice.clip == super::Clip::Saved)
     }
 
     pub fn simulated_recording_input(&self) -> Option<&str> {

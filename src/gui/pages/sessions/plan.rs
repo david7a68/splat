@@ -54,10 +54,6 @@ fn id(words: impl std::fmt::Display) -> ElementId {
     ElementId::Name(SharedString::from(words.to_string()))
 }
 
-fn plan_scope() -> kit::PaneStop {
-    kit::PaneStop::new("session-plan")
-}
-
 type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 fn go(cx: &Context<SplatRoot>, to: PlanAct) -> Press {
@@ -172,9 +168,9 @@ pub(super) fn head(
 ) -> Div {
     let strip = add_strip(root, width >= ICONS_FROM, window, cx);
     let played = root.app.plan_in_play();
-    let rests = played.map(|id| {
-        crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &plan_scope(), cx)
-    });
+    let scope = kit::PaneStop::new("session-plan");
+    let rests =
+        played.map(|id| crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &scope, cx));
     let rests = rests.into_iter().flatten().map(|(_, line)| line);
     let rests: Vec<_> = rests.collect();
     let rests = (!rests.is_empty()).then(|| {
