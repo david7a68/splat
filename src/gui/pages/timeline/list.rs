@@ -244,14 +244,20 @@ pub(crate) fn render(
     let place = place_line(root, &rows, (first > 0).then_some(named));
     let marks = Marks::of(root);
     let (open, book) = (&root.app.timeline_page.selected, &root.app.timeline);
-    let warned = &mut root.pages.timeline.warned;
     // The first frame of a window has no key context to ask.
     let drawn = window.focused(cx).is_some_and(|at| at.is_rendered(window));
-    let typing = drawn && kit::field::typing(window);
-    if !typing || warned.as_ref().map(|(id, _)| id) != open.as_ref() {
-        let at = open.as_ref().and_then(|id| Some((id, book.position(id)?)));
-        *warned = at.map(|(id, at)| (id.clone(), time_warning(&book.events()[at]).is_some()));
-    }
+    let typing = drawn && kit::field::in_context(super::detail::LENGTH, window);
+    let holds = typing || root.ctx.get(crate::gui::PRESSED).is_some();
+    let warned = &mut root.pages.timeline.warned;
+    let had = warned.take_if(|(id, _)| Some(&*id) == open.as_ref());
+    let at = open.as_ref().and_then(|id| Some((id, book.position(id)?)));
+    let now = at.map(|(id, at)| (id.clone(), time_warning(&book.events()[at]).is_some()));
+    // The line comes, and a row that the DM sees whole stays whole.
+    let grows = !holds && matches!((&had, &now), (Some((_, false)), Some((_, true))));
+    *warned = if holds { had.or(now) } else { now };
+    let grown = at.filter(|_| grows);
+    let grown = grown.and_then(|(_, at)| rows.binary_search(&at).ok());
+    let target = target.or(grown.filter(|&row| shows_whole(&scroll, row) == Some(true)));
     let keys = keys(root);
     if keys.active(root).is_none() && open_row(root).is_none() {
         keys.suggest(root, Some(first), false);
@@ -272,10 +278,9 @@ pub(crate) fn render(
             kit::refresh_next_frame(window);
         }
         if let Some(row) = target {
-            let viewport = scroll.viewport_bounds();
-            match scroll.bounds_for_item(row) {
-                Some(b) if b.top() >= viewport.top() && b.bottom() <= viewport.bottom() => {}
-                Some(_) => {
+            match shows_whole(&scroll, row) {
+                Some(true) => {}
+                Some(false) => {
                     scroll.scroll_to_reveal_item(row);
                     kit::refresh_next_frame(window);
                 }
@@ -310,6 +315,12 @@ pub(crate) fn render(
         .child(place)
         .child(list)
         .into_any_element()
+}
+
+/// None: the row is not laid out.
+fn shows_whole(scroll: &ListState, row: usize) -> Option<bool> {
+    let (row, view) = (scroll.bounds_for_item(row)?, scroll.viewport_bounds());
+    Some(row.top() >= view.top() && row.bottom() <= view.bottom())
 }
 
 /// The day and session of a row, on a line of their own: a row that gets to the top of the list

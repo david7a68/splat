@@ -7118,8 +7118,7 @@ fn a_relationship_and_a_portrait_are_chosen() {
     let drop_on_title = |shell: &mut Shell, picture: &std::path::Path| {
         let title = shell.unique_text(|words, at| words == "Varra" && at.left() > px(400.));
         let title = title.expect("the title").1.center();
-        // The pointer moves on its way to the other program.
-        shell.pointer_batch(vec![crate::gui::harness::pointer::hover(title)]);
+        // No move of the pointer comes between the last key and the drop.
         shell.drop_files(title, &[picture.to_str().unwrap()]);
     };
     drop_on_title(&mut shell, &copy);
