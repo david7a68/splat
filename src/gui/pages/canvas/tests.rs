@@ -2278,7 +2278,14 @@ fn pasted_text_survives_sync_and_restart() {
         if later {
             shell.click_through(&["Keep draft", "Review text"]);
         }
+        shell.choose_menu("More actions for Low water", "Remove canvas");
+        shell.expect_words(super::text::CHOOSE_FIRST);
+        if later {
+            shell.capture("canvas-review-first");
+        }
         shell.click(crate::design::OVERWRITE_DRAFT);
+        let told = shell.shows_text(super::text::CHOOSE_FIRST);
+        assert!(!told, "the reason ends with the review");
         shell.type_text("High road");
         shell.press("escape");
         let roads = board(&mut shell);
@@ -3188,11 +3195,12 @@ fn a_failed_canvas_search_needs_an_explicit_create() {
     shell.expect_contains("Press Enter to create");
     let original = read(&mut shell, BOARD);
     let campaign = shell.campaign();
+    // Another campaign's file in the place of this one stops the whole read.
     let manifest = read(&mut shell, "Campaign.md").replace(
         &campaign.id.to_string(),
         &stable_id("Adventure/Campaign.md").to_string(),
     );
-    write(&mut shell, "Adventure/Campaign.md", &manifest);
+    write(&mut shell, "Campaign.md", &manifest);
     let other = "Adventure/Notes/Beacon.md";
     let note = format!(
         "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Beacon\n---\n",

@@ -1016,3 +1016,25 @@ fn a_broken_rule_keeps_the_unrelated_notices() {
     let t = &race.trackers;
     assert!(!t.in_play() && t.due() == 0 && t.unreadable.is_none());
 }
+
+#[test]
+fn a_result_says_the_total_of_dice_with_a_modifier() {
+    let mut race = race();
+    for dice in ["2d6+3", "2d20kh1"] {
+        race.edit_note(|note| {
+            let at = note.find("label: Crowd loves it\n").unwrap();
+            let add = at + note[at..].find("add: ").unwrap() + "add: ".len();
+            let end = add + note[add..].find('\n').unwrap();
+            format!("{}{dice}{}", &note[..add], &note[end..])
+        });
+        let t = &mut race.trackers;
+        let before = value(t, "favor", None);
+        press(t, "favor", None, "Crowd loves it");
+        let total = value(t, "favor", None) - before;
+        let words = said(t);
+        assert!(
+            words.contains(&format!("Rolled {total} on {dice}")),
+            "{words}"
+        );
+    }
+}

@@ -1760,6 +1760,14 @@ fn undo_puts_back_only_what_its_act_left() {
         assert_eq!(desk.draft().rows, before, "{made_by}");
         assert_eq!(desk.page.open.row_acts.newest_first().count(), 1);
     }
+    let groups = desk.draft().groups.len();
+    desk.page.new_owned_group();
+    assert_eq!(back(&mut desk), None);
+    assert_eq!(desk.draft().rows, before, "only the new group goes");
+    assert_eq!(
+        (desk.draft().groups.len(), desk.draft().add_to),
+        (groups, None)
+    );
     let made = desk.page.change_one(&scout).unwrap();
     desk.page.move_row(&made, &RowMove::Down);
     desk.page.set_count(&made, &Ok(2));
@@ -2597,6 +2605,54 @@ fn a_removed_note_comes_back_and_never_over_another() {
     }
     assert_eq!(desk.undo("Undo delete group Patrol"), None);
     assert_eq!(desk.text(path), synced);
+
+    // Splat makes another note at the path and takes it back before the Undo.
+    for (mut desk, noun, source, copy) in [
+        (
+            Desk::patrol(),
+            "group",
+            "Encounter Groups/Patrol.md",
+            "Encounter Groups/Patrol copy.md",
+        ),
+        (
+            Desk::arena(),
+            "encounter",
+            ARENA,
+            "Encounters/Arena copy.md",
+        ),
+    ] {
+        let active = desk.active.clone();
+        let shown = |desk: &mut Desk, path: &str| {
+            let ledger = desk.ledger();
+            let at = ledger.row_of(&format!("{noun}:{path}")).unwrap();
+            match &ledger.rows[at].kind {
+                RowKind::Group { note, .. } | RowKind::Ready { note, .. } => note.clone(),
+                _ => panic!("a note"),
+            }
+        };
+        let duplicate = |desk: &mut Desk| {
+            let note = shown(desk, source);
+            desk.page.list_act(ListAction::Duplicate(note), &active);
+            assert!(desk.holds(copy));
+            desk.page.back();
+            desk.read();
+        };
+        desk.page.back();
+        duplicate(&mut desk);
+        let words = desk.text(copy) + "\nThe captain limps.\n";
+        desk.write(copy, &words);
+        desk.read();
+        let first = shown(&mut desk, copy);
+        desk.page.list_act(ListAction::Remove(first), &active);
+        assert!(!desk.holds(copy));
+        desk.read();
+        duplicate(&mut desk);
+        let name = Path::new(copy).file_stem().unwrap().to_str().unwrap();
+        assert_eq!(desk.undo(&format!("Undo copy {noun} {name}")), None);
+        assert!(!desk.holds(copy));
+        assert_eq!(desk.undo(&format!("Undo delete {noun} {name}")), None);
+        assert_eq!(desk.text(copy), words);
+    }
 }
 
 #[test]
@@ -2710,7 +2766,9 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     desk.page.creature_mut().unwrap().fields.hp = "21".into();
     desk.page.save_creature();
     let view = desk.page.creature_disk().unwrap();
-    assert!(view.differences.is_err() && view.draft.ends_with(&mine.body));
+    assert!(view.differences.is_ok() && view.draft.contains(&mine.body));
+    let draft = Entry::parse("Scout.md", &view.draft).unwrap();
+    assert_eq!(draft.stat("max_hp"), Some(21), "the new body had no table");
     assert_eq!(desk.text("Scout.md"), outside);
     desk.page.close_creature();
     desk.write("Scout.md", &saved);
@@ -2812,6 +2870,11 @@ fn a_comparison_names_what_differs_in_the_dms_words() {
     ];
     assert_eq!(lines, expected);
     assert!(disk::differences(&draft, &draft).is_empty());
+    // The closing fence can end the file.
+    let short = "---\nsplat_schema: 2\nsplat_name: Bridge Ambush\n---";
+    let lines = disk::differences(short, disk).into_iter();
+    let lines: Vec<_> = lines.map(|(of, _)| of).collect();
+    assert_eq!(lines, ["Name", "Notes", "Roster"]);
     // Another target under the same identity, and a value in another cell, are changes.
     let other = draft.replace("Characters/Bran", "Characters/Ada");
     assert_eq!(DiskView::compare([&draft, &other]).changed, 1);

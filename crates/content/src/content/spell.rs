@@ -1,7 +1,7 @@
 use super::Yaml;
 use super::{Entry, layout::Document, stat_blocks};
 use crate::markdown_events::offset_events;
-use pulldown_cmark::{Event, HeadingLevel, Options, Tag};
+use pulldown_cmark::{HeadingLevel, Options};
 use serde_yaml_ng::Value;
 
 pub const DESCRIPTION: &str = "Description";
@@ -83,14 +83,7 @@ pub fn description(body: &str) -> Option<&str> {
     let words = &body[section.range()];
     let end = offset_events(words, Options::empty())
         .find_map(|(event, range)| {
-            let data = match event {
-                Event::Start(Tag::BlockQuote(_)) => {
-                    words[range.clone()].starts_with("> [!note]- Splat data")
-                }
-                Event::Html(html) => html.starts_with(super::generated::MARKER.trim_start()),
-                _ => false,
-            };
-            data.then_some(range.start)
+            super::generated::starts_data(&event, &words[range.clone()]).then_some(range.start)
         })
         .unwrap_or(words.len());
     Some(words[..end].trim_matches(['\r', '\n']))

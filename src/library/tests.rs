@@ -960,6 +960,22 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     assert_eq!(fs::read_to_string(&file).unwrap(), crlf);
     assert_eq!(bench.library.open_name(), Some("Oath"));
 
+    // Another entry at the path comes and goes before the Undo.
+    assert_eq!(bench.library.delete(bench.at("House/Oath.md")), Ok(()));
+    bench.frame();
+    create(&mut bench, "Oath");
+    assert_eq!(bench.undo("Undo create Oath"), None);
+    assert!(!file.exists());
+    let next = bench.library.acts.next(false).expect("the delete").id;
+    let why = design::acts::undo(
+        &mut bench as &mut World,
+        |desk| &mut desk.library().0.acts,
+        next,
+    );
+    assert_eq!(why, None);
+    bench.frame();
+    assert_eq!(fs::read_to_string(&file).unwrap(), crlf);
+
     // The file as the DM saw it, or no delete.
     fs::write(&file, crlf + "Outside.").unwrap();
     assert!(bench.library.delete(bench.at("House/Oath.md")).is_err());
@@ -999,6 +1015,15 @@ fn an_entry_of_a_package_is_deleted_and_comes_back() {
     assert_eq!(bench.undo("Undo delete Ash"), None);
     assert_eq!(bench.files(), before);
     assert_eq!(bench.library.open_name(), Some("Ash"));
+
+    // Another entry of the name takes the links.
+    fs::write(bench.campaign.path.join("Own ash.md"), rule("Ash")).unwrap();
+    bench.library.reload(&bench.ctx, &bench.campaigns);
+    bench.frame();
+    assert_eq!(bench.library.delete(bench.at("Ash.md")), Ok(()));
+    let words = words.replace(" Links to it in Birch now lead nowhere.", "");
+    let newest = bench.library.acts.newest_first().next();
+    assert_eq!(newest.map(|act| act.words.clone()), Some(words));
 }
 
 #[test]
@@ -1769,6 +1794,23 @@ fn a_file_with_a_fault_stops_only_itself() {
     bench.frame();
     assert_eq!(bench.library.open_name(), Some("Torn"));
     assert_eq!(fs::read(bench.file("Bad.md")).unwrap(), NOT_TEXT);
+
+    // The DM moves the campaign folder and leaves a link in its place.
+    let folder = bench.campaign.path.clone();
+    fs::write(folder.join("Oath.md"), rule("Oath")).unwrap();
+    let moved = bench.dir.path().join("synced");
+    fs::rename(&folder, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &folder).unwrap();
+    bench.library.reload(&bench.ctx, &bench.campaigns);
+    bench.frame();
+    assert_eq!(bench.library.load_error, None);
+    let issues = bench.library.loaded.as_ref().unwrap().issues(None);
+    let linked = |row: &Issue| {
+        row.words
+            .contains("Marches: The folder is now a symbolic link.")
+    };
+    assert!(issues.rows.iter().any(linked), "{:?}", rows_of(&issues));
+    bench.open("Ash.md");
 }
 
 #[test]

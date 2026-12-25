@@ -288,3 +288,46 @@ fn two_files_of_one_session_stop_play_until_the_dm_chooses() {
     shell.click_through(&["DM screen", "Play session"]);
     assert_eq!(shell.explicit_play(), session);
 }
+
+/// Each way to a new session says why it waits while a note does, and opens no form.
+#[test]
+fn a_new_session_says_why_it_waits() {
+    let mut shell = at("screen-waits-played", SIZES[0]);
+    shell.click_through(&["DM screen", "New session"]);
+    shell.type_in("Session title", "Harbor raid");
+    shell.replace_in("Date", "2025-12-24");
+    shell.click("Create session");
+    shell.update_app(|app| app.sessions.flush());
+    shell.click_through(&["DM screen", "Play session", "End play"]);
+    shell.update_app(|app| app.sessions.gv_note_set("The bell rang.\n"));
+    edit_on_disk_then_flush(&mut shell);
+    assert!(
+        shell.read_app(|app| app.sessions.gv_locked()),
+        "the note waits"
+    );
+    shell.click_through(&["DM screen", "Play session"]);
+    shell.expect_contains("Its date is 2025-12-24.");
+    let new = shell.expect_unclipped("id:play-question-new").center();
+    // The DM gets the reason, as on the other New session buttons. The key says it too.
+    let why = "Other sessions wait until you choose what to keep.";
+    shell.hint_at(new, why);
+    shell.press("escape ctrl-n");
+    assert_eq!(shell.page(), Page::Screen);
+    shell.expect_words(why);
+    shell.click("Session");
+    shell.press("ctrl-n");
+    shell.expect_words(why);
+    shell.click("Prepare the next session");
+    // With its only file gone, the Timeline has no session to offer.
+    let file = session_file(&mut shell);
+    fs::remove_file(file).unwrap();
+    shell.update_app(|app| app.sessions.check_files());
+    shell.click("Timeline");
+    let new = shell
+        .expect_unclipped("id:timeline-create-session")
+        .center();
+    shell.hint_at(new, why);
+    shell.click_at(new);
+    assert_eq!(shell.page(), Page::Timeline);
+    assert!(shell.read_app(|app| app.sessions.form.is_none()));
+}

@@ -3,7 +3,7 @@ use super::State;
 use serde::{Deserialize, Serialize};
 pub use splat_content::combat::CONDITIONS;
 use splat_content::content::dice_text;
-use splat_content::content::overrides::same_condition;
+use splat_content::content::overrides::{one_condition, same_condition};
 use splat_content::content::spell_list;
 use splat_content::dice::Random;
 
@@ -228,10 +228,8 @@ impl Condition {
         !matches!(self, Self::Effect(Effect { from: Some(_), .. })) && self.same(words)
     }
 
-    /// `poisoned` and `Poisoned` are one condition, and so are two levels of Exhaustion.
     pub fn same(&self, other: &str) -> bool {
-        let exhaustion = |name: &str| name.trim().to_lowercase().starts_with("exhaustion");
-        (exhaustion(self.name()) && exhaustion(other)) || same_condition(self.name(), other)
+        one_condition(self.name(), other)
     }
 
     pub fn renamed(self, name: String) -> Self {

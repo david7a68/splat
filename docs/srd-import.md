@@ -33,7 +33,8 @@ provide the layout reference. The importer does not interpret prose as mechanics
 or execute embedded text.
 
 To change the importer, run [`scripts/regenerate_srd.sh`](../scripts/regenerate_srd.sh) in
-`devenv shell`. It regenerates the SRD and the definitions in place, then moves the `source_sha256`
+`devenv shell`. Stage your edits to `scripts/srd_inputs` first: the script restores that folder from
+the index, and it stops when the folder has an edit that is not staged. It regenerates the SRD and the definitions in place, then moves the `source_sha256`
 pins in the reviewed specs from the committed notes to the new ones. It stops if the ordered source
 text changes; review such changes against the PDF. Commit the specs and the notes together.
 

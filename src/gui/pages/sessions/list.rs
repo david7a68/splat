@@ -166,38 +166,40 @@ fn row(
     let (file, excerpt) = sessions.list_facts(model, at);
     let status = sessions.list_status(id);
     let small = |words| kit::text::one_line(Type::Small, c.muted, words).min_w_0();
-    let mut spoken = note.date.clone();
     // The date stays in each row, also in one that shows a match.
-    let mut detail = kit::flex_row()
-        .items_baseline()
-        .gap_x(XS)
-        .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .child(small(note.date.clone()).flex_none());
-    let dot = || kit::text(Type::Small, c.muted, "·").flex_none();
+    let mut facts = Vec::new();
+    if !note.date.is_empty() {
+        facts.push((note.date.clone(), small(note.date.clone()).flex_none()));
+    }
     if let Some(clip) = status {
         let look = super::clip_status(clip);
-        detail = detail
-            .child(dot())
-            .child(div().flex_none().child(kit::status(&look)));
-        spoken.push_str(&format!(" · {}", clip.status().word));
+        let word = clip.status().word.to_owned();
+        facts.push((word, div().flex_none().child(kit::status(&look))));
     }
     if let Some(stage) = stage {
         let word = match stage {
             Stage::InPlay => format!("{} {}", icons::RUN, stage.word()),
             _ => stage.word().to_owned(),
         };
-        detail = detail.child(dot()).child(small(word).flex_none());
-        spoken.push_str(&format!(" · {}", stage.word()));
+        facts.push((stage.word().to_owned(), small(word).flex_none()));
     }
     let terms = crate::matching::search_terms(&sessions.list_search, false);
     for words in [file, excerpt].into_iter().flatten() {
-        spoken.push_str(&format!(" · {words}"));
-        let words = kit::marked(Type::Small, c.muted, words, &terms).min_w_0();
-        detail = detail.child(dot()).child(words);
+        let shown = kit::marked(Type::Small, c.muted, words.clone(), &terms).min_w_0();
+        facts.push((words, shown));
     }
-    let mut name = format!("{} · {spoken}", note.label());
+    let mut name = note.label();
+    let mut detail = kit::flex_row()
+        .items_baseline()
+        .gap_x(XS)
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap();
+    for (at, (words, shown)) in facts.into_iter().enumerate() {
+        name.push_str(&format!(" · {words}"));
+        let dot = (at > 0).then(|| kit::text(Type::Small, c.muted, "·").flex_none());
+        detail = detail.children(dot).child(shown);
+    }
     if let Some(why) = locked {
         name.push_str(&format!(" · {why}"));
     }

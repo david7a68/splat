@@ -18,12 +18,7 @@ pub fn condition_toggle<'a>(
     index: usize,
     name: &str,
 ) -> (Option<&'a super::Condition>, Command) {
-    match p
-        .conditions
-        .iter()
-        .enumerate()
-        .find(|(_, c)| c.named(name) || (name == "Exhaustion" && exhaustion(c.name()).is_some()))
-    {
+    match p.conditions.iter().enumerate().find(|(_, c)| c.named(name)) {
         Some((at, condition)) => (Some(condition), Command::RemoveCondition(index, at)),
         None => (None, Command::Condition(index, name.to_owned())),
     }
@@ -1035,6 +1030,14 @@ mod tests {
             let says_more = splat_content::combat::exhaustion_says_more(name);
             assert_eq!(says_more, more, "{name}");
         }
+        for (name, sent) in [
+            ("Exhaustion 3", Some(3)),
+            ("Exhaustion (2) from the march", None),
+            ("Exhaustion (9)", None),
+        ] {
+            let sent = sent.map(|level: u8| (4, level.into()));
+            assert_eq!(super::super::recognized_condition(name), sent, "{name}");
+        }
         // A level alone is written as D&D Beyond reads it. A number that is no level stays as typed.
         let key = run.row(0).key.clone();
         for (typed, kept, sent) in [
@@ -1171,8 +1174,17 @@ mod tests {
             assert_eq!(total(text), Ok(read), "{text}");
         }
         assert!(total("1.5").is_err() && total("3\u{2212}5").is_err());
-        for (base, changed, by_hand, in_rolls, words) in [
+        for (label, base, changed, by_hand, in_rolls, words) in [
             (
+                "Note",
+                "None",
+                "Half-orc in room 1204",
+                false,
+                false,
+                "None → Half-orc in room 1204",
+            ),
+            (
+                "Speed",
                 "30 ft.",
                 "40 ft",
                 true,
@@ -1180,16 +1192,24 @@ mod tests {
                 "30 ft → 40 ft · add by hand",
             ),
             (
+                "Damage bonus",
                 "As printed",
                 "+1 on each hit",
                 false,
                 true,
                 "As printed → +1 on each hit · in Splat’s rolls",
             ),
-            ("1000000", "-28", false, false, "1,000,000 → −28"),
-            ("21", "21", false, false, "Fixed at 21"),
+            (
+                "Maximum HP",
+                "1000000",
+                "-28",
+                false,
+                false,
+                "1,000,000 → −28",
+            ),
+            ("AC", "21", "21", false, false, "Fixed at 21"),
         ] {
-            let (label, base, changed) = ("Speed", base.into(), changed.into());
+            let (base, changed) = (base.into(), changed.into());
             assert_eq!(
                 change_preview(&Row {
                     label,

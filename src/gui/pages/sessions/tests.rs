@@ -156,7 +156,7 @@ fn create_session(shell: &mut Shell, title: &str, enter: fn(&mut Shell, &str)) {
 }
 
 pub(crate) fn create_default_session(app: &mut crate::Splat) {
-    app.sessions.gv_start_new_session();
+    app.sessions.gv_start_new_session().unwrap();
     app.sessions.gv_form_create(&app.timeline);
 }
 
@@ -1742,9 +1742,10 @@ fn typed_words_reach_the_file() {
     shell.expect_unclipped("Try to save again");
     shell.press("ctrl-\\");
     let row = shell.target_starting(&format!("Session 1: {TITLE} · "));
-    assert!(row.ends_with(super::SWITCH_BLOCKED));
+    let why = "Other sessions wait until you choose what to keep.";
+    assert!(row.ends_with(why));
     let dim = shell.expect_unclipped(&row).center();
-    shell.hint_at(dim, super::SWITCH_BLOCKED);
+    shell.hint_at(dim, why);
     shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
     assert_eq!(read(), saved);
     shell.press("ctrl-s");
@@ -3108,6 +3109,20 @@ fn session_delete_and_undo() {
     });
     shell.expect_contains("No session notes yet");
     std::fs::remove_file(ford.path.with_file_name("Taken")).unwrap();
+    // One file that Splat cannot read holds the change, and the reason names it.
+    let bad = ford.path.with_file_name("Bad.md");
+    std::fs::write(&bad, [0xff, 0xfe, b'\n']).unwrap();
+    shell.update_and_notify(|root| {
+        let sessions = &mut root.app.sessions;
+        sessions.set_folder_text("Other");
+        sessions.folder_act(&root.app.timeline, crate::sessions::page::FolderAct::Move);
+        let why = sessions.folder_problem().unwrap();
+        assert!(
+            why.starts_with("Not changed. Splat cannot read Bad.md as text."),
+            "{why}"
+        );
+    });
+    std::fs::remove_file(&bad).unwrap();
     shell.update_app(|app| app.sessions.discard_folder());
     // Notes can stand in a folder that Splat cannot list.
     let shut = ford.path.with_file_name("Shut");
@@ -3479,6 +3494,16 @@ fn templates_keep_their_words() {
     assert_eq!(read(&path), "Another computer’s template.");
     std::fs::remove_file(&path).unwrap();
     shell.click("Undo delete Downtime");
+    assert_eq!(read(&path), synced);
+    // Another template with the name comes and goes before the Undo.
+    shell.click("id:template-delete");
+    new_template(&mut shell);
+    shell.type_text("Downtime");
+    shell.press("enter");
+    std::fs::remove_file(&path).unwrap();
+    shell.refresh_sessions();
+    shell.click(&row("Travel"));
+    shell.press("ctrl-z");
     assert_eq!(read(&path), synced);
     // A name made by hand keeps its path, and the row menu deletes its own row.
     let hand = path.with_file_name("Town  notes.md");
@@ -4468,9 +4493,9 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
     shell.click_starting("Continue processing:");
     assert_eq!(read(), own);
+    shell.expect_contains("It replaces the summary");
     // The question about its results approves nothing for another button.
     shell.click_through(&[&menu, "Process again…"]);
-    shell.expect_contains("It replaces the summary");
     shell.click_starting("Continue processing:");
     assert_eq!(read(), own);
 
@@ -5657,4 +5682,32 @@ fn draft_words(shell: &mut Shell) -> String {
         let draft = app.sessions.editor_draft(false);
         draft.map_or_else(String::new, |draft| draft.body.as_str().to_owned())
     })
+}
+
+/// A note written by hand can have no date. Its row starts with the first fact that it has.
+#[test]
+fn a_session_with_no_date_has_no_lone_dot_in_the_list() {
+    let mut shell = Shell::new("session-list-no-date", Seed::Campaign);
+    let folder = crate::sessions::folder(&shell.campaign()).expect("the sessions folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    let id = uuid::Uuid::from_u128(4);
+    let text =
+        format!("---\nsession_id: {id}\nsession_number: 4\nsession_title: Mill\n---\n\nGulls.\n");
+    std::fs::write(folder.join("Session 4.md"), text).unwrap();
+    shell.refresh_sessions();
+    shell.show_page(Page::Sessions);
+    shell.open_session(Some(id));
+    shell.press("ctrl-\\");
+    shell.expect_unclipped(&format!("id:session-row-{id}"));
+    let names = crate::gui::kit::probe::names();
+    let names: Vec<_> = names
+        .iter()
+        .filter(|name| name.starts_with("Session 4: Mill ·"))
+        .collect();
+    assert!(
+        names
+            .iter()
+            .any(|name| *name == "Session 4: Mill · Planned"),
+        "the row says the session and its state, with one dot between them: {names:?}"
+    );
 }

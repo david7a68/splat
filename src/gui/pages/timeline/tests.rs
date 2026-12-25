@@ -2550,3 +2550,29 @@ fn the_timeline_at_each_window_size() {
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.tall.1);
     assert!(views.full_4k.0 > views.compact.0);
 }
+
+/// The DM or a sync moves Timeline.md while the page asks which version to keep.
+#[test]
+fn a_conflict_whose_file_goes_offers_to_save_it_again() {
+    let mut shell = Shell::new("slop-timeline-conflict-gone", Seed::Campaign);
+    shell.click_through(&["Timeline", "Start Day 1", "Add long rest to Timeline"]);
+    shell.type_text("Rest at the mill");
+    shell.press("ctrl-s");
+    let path = file(&mut shell);
+    let saved = fs::read_to_string(&path).unwrap();
+    shell.replace_in("Title", "Rest at the old mill");
+    let river = saved.replace("Rest at the mill", "Rest by the river");
+    fs::write(&path, river).unwrap();
+    shell.press("ctrl-s");
+    assert!(shell.read_app(|app| app.timeline.conflict()));
+    shell.expect_unclipped("Use disk version");
+    fs::remove_file(&path).unwrap();
+    // Longer than the time between two checks of the file.
+    shell.advance_clock(Duration::from_secs(5));
+    shell.update_and_notify(|_| ());
+    shell.settle();
+    shell.expect_target(
+        "Save this timeline there again",
+        "the DM can save the events where the file is gone",
+    );
+}

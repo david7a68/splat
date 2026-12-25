@@ -1449,7 +1449,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     shell.click("Undo delete Ana Brightwater");
     assert!(!ana.exists(), "no second note with A's id");
     shell.expect_contains("Another note now holds Ana Brightwater.");
-    shell.capture("party__22-undo-refused__1200x800");
+    shell.capture("party__22-undo-refused__960x640");
 }
 
 /// The selected member's sheet is read, and a signed-in Party page's sync has started.
@@ -3095,7 +3095,7 @@ fn nim_and_sessions(name: &str) -> (Shell, uuid::Uuid, [uuid::Uuid; 3]) {
     let nim = shell.read_app(|app| app.party.by_hand.members()[0].id);
     let sessions = ["2025-12-30", "2026-01-01", "2026-02-01"].map(|date| {
         let session = shell.update_app(|app| {
-            app.sessions.gv_start_new_session();
+            app.sessions.gv_start_new_session().unwrap();
             app.sessions.gv_form_set(FormField::Date, date);
             app.sessions.gv_form_create(&app.timeline);
             app.sessions.gv_selected().unwrap()
@@ -5417,4 +5417,63 @@ fn shared_inventory_container_actions() {
     shell.expect_no_target("id:inventory-row-203", "the empty pouch was removed");
     shell.type_in("Filter party inventory", "absent");
     shell.expect_words("No items match “absent”.");
+}
+
+#[test]
+fn play_from_the_rest_menu_goes_on_at_the_saved_section() {
+    use crate::gui::pages::sessions::tests::{play_new_session, set_note};
+    let name = "party-rest-saved-section";
+    let mut shell = Shell::new(name, Seed::Campaign);
+    shell.update_app(play_new_session);
+    set_note(
+        &mut shell,
+        "## Wharf\n\nThe anchor.\n\n## Ferry\n\nThe boat.\n",
+    );
+    shell.click("DM screen");
+    shell.choose_menu("Sections", "Ferry");
+    let mut shell = shell.reopen(name);
+    let waits = shell.read_app(|app| {
+        let place = app.sessions.resume_offer()?;
+        Some(place.section.as_ref()?.words.clone())
+    });
+    assert_eq!(waits.as_deref(), Some("Ferry"), "play waits there");
+    shell.click("Party");
+    shell.wait_until("the party", |root| root.app.party.has_members());
+    shell.click("Rest party");
+    shell.click("Play Session 1");
+    let plays = shell.read_app(|app| {
+        let place = app.sessions.live_place()?;
+        Some(place.section.as_ref()?.words.clone())
+    });
+    assert_eq!(
+        plays.as_deref(),
+        Some("Ferry"),
+        "play goes on at the section where the DM stopped"
+    );
+}
+
+/// While the inventory cannot change, Enter in the catalog opens no other item.
+#[test]
+fn a_blocked_catalog_opens_no_other_stack() {
+    let mut shell = Shell::new("party-blocked-catalog", Seed::Campaign);
+    shared_inventory(&mut shell);
+    shell.click("Add item");
+    shell.type_in("Search D&D Beyond items", "scroll 7");
+    shell.press("down down");
+    let fail = shell.update_app(|app| app.party.reader.inventory.hold_refresh());
+    fail();
+    shell.settle();
+    shell.expect_contains("Lost connection.");
+    shell.expect_unclipped("Back to inventory");
+    shell.press("enter");
+    let opened = shell.read_app(|app| {
+        let question = app.party.reader.inventory.question();
+        question.map(|review| review.change.name().to_owned())
+    });
+    assert!(
+        opened
+            .as_deref()
+            .is_none_or(|name| name == "Spell scroll 70"),
+        "the DM chose Spell scroll 70, so no other item opens: {opened:?}"
+    );
 }

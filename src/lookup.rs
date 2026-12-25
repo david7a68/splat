@@ -451,7 +451,7 @@ impl Item {
                     reading.is_none() && crate::library::creature::supports(entry, &sections);
                 sections.iter().find_map(|section| {
                     let source = section.title == "Source text";
-                    let hidden = section.body.contains("<!-- splat:")
+                    let hidden = splat::content::has_data_marker(section.body)
                         || source && reading.is_some()
                         || crate::library::reader::represented_item_source(entry, section.body);
                     let prose = if styled {
@@ -1117,6 +1117,11 @@ impl ContentIndex {
         })
     }
 
+    /// The stamp that a file of the campaign or a package had at this read.
+    pub fn stamp_of(&self, file: &std::path::Path) -> Option<world::Stamp> {
+        self.files_seen.get(file).copied()
+    }
+
     fn link_words(&self) -> &matching::LiteralIndex {
         self.link_words.get_or_init(|| {
             matching::LiteralIndex::new(self.items.len(), |at, add| {
@@ -1209,14 +1214,8 @@ impl ContentIndex {
     }
 
     pub fn condition_rule(&self, condition: &str) -> Option<usize> {
-        let name = condition.split(" (").next()?.trim().to_lowercase();
-        if !splat_content::combat::CONDITIONS
-            .iter()
-            .any(|(_, official)| official.eq_ignore_ascii_case(&name))
-        {
-            return None;
-        }
-        let wanted = format!("{name} [condition]");
+        let name = splat_content::combat::official_condition(condition)?;
+        let wanted = format!("{} [condition]", name.to_lowercase());
         self.titled(&wanted).next()
     }
 
@@ -1227,7 +1226,7 @@ impl ContentIndex {
         let sections = presentation::entry_sections(Some(entry), &body, &entry.name);
         // The values that Splat reads are no words of the rule.
         let sections = sections.iter();
-        let sections = sections.filter(|section| !section.body.contains("<!-- splat:"));
+        let sections = sections.filter(|section| !splat::content::has_data_marker(section.body));
         let texts = sections.map(|section| {
             let text = presentation::overview_markdown(section.body);
             match ["Source text", "Overview", entry.name.as_str()].contains(&&*section.title) {

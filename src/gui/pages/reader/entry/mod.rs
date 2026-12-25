@@ -21,7 +21,7 @@ use crate::lookup::{ContentIndex, Folder, Item, NoteFile, card::Destination};
 use crate::markdown_view::LinkTarget;
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, IntoElement, ObjectFit, ParentElement, Pixels,
-    RenderOnce, ScrollHandle, SharedString, Styled, StyledImage, Window, div, img, prelude::*,
+    RenderOnce, ScrollHandle, SharedString, Styled, Window, div, prelude::*,
 };
 use splat::content::{Entry, Reference};
 use splat_party::party::fetch_age;
@@ -929,7 +929,7 @@ pub(crate) fn title_width(title: &str, entry: &Entry, window: &Window, cx: &App)
 /// The picture of an entry, for the end of its first lines.
 pub(crate) fn art_beside(entry: &Entry, cx: &App) -> Option<AnyElement> {
     let (path, size) = art(entry, cx)?;
-    let art = img(path).size(size).object_fit(ObjectFit::Contain);
+    let art = kit::markdown::picture(path, ObjectFit::Contain);
     let art = div().size(size).mr(S).flex_none().child(art);
     Some(kit::target(art, entry.name.clone()).into_any_element())
 }

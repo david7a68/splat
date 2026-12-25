@@ -1547,7 +1547,7 @@ fn fight_layouts() {
         for (name, states) in [
             ("Cinder Wolf 3", &[long][..]),
             ("Cinder Wolf 4", &["Prone", "Exhaustion (3)"]),
-            ("Cinder Wolf 5", &["Exhaustion (3)"]),
+            ("Cinder Wolf 5", &["Exhaustion 3"]),
             ("Cinder Wolf 6", &["Hunter’s Mark 1 round"]),
             ("Cinder Wolf 7", &["Poisoned"]),
             ("Cinder Wolf 8", &["Restrained", "Poisoned"]),
@@ -1566,6 +1566,10 @@ fn fight_layouts() {
             play(shell, Command::Damage(row, amount));
         }
         select(shell, "Cinder Wolf 4");
+        if shell.size().width > px(960.0) {
+            let why = "a level with no brackets has the rule and one number";
+            shell.expect_bounds("Rule: Exhaustion 3", why);
+        }
         let still = shell.expect_unclipped("id:run-undo");
         assert_eq!(still, undo, "no notice and no step moves Undo");
         shell.expect_hp_on_one_line("/62");

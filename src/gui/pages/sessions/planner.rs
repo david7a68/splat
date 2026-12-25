@@ -618,7 +618,9 @@ fn question(
         }
         PlayQuestion::PlayedOn(date) => {
             let words = format!("This session was played. Its date is {date}.");
-            let new = kit::Button::secondary("play-question-new", "New session").opens_form();
+            let new = kit::Button::secondary("play-question-new", "New session")
+                .opens_form()
+                .blocked(super::locked(root));
             let new = new.on_click(close(|root, _, _| start_new_session(root)));
             (words, new, "Play again")
         }
@@ -1263,24 +1265,22 @@ pub(crate) fn show_session(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 }
 
 fn new_session(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
-    let locked = root.app.sessions.gv_locked();
     kit::Button::secondary("screen-new-session", "New session")
         .opens_form()
         .icon(icons::ADD)
         .hint(kit::new_key::hint("New session"))
         .density(Density::Read)
-        .blocked(locked.then_some(OTHERS_WAIT))
+        .blocked(super::locked(root))
         .on_click(kit::clicked(cx, start_new_session))
 }
 
 /// The form is on the Session page, and the way out of it comes back.
+/// Only the key of the DM screen gets here while a note waits: the buttons are blocked.
 pub(crate) fn start_new_session(root: &mut SplatRoot) {
-    if !root.app.sessions.gv_locked() {
-        root.app.sessions.gv_start_new_session();
+    if let Err(why) = root.app.sessions.gv_start_new_session() {
+        root.app.screen.acts.refuse(why);
     }
 }
-
-const OTHERS_WAIT: &str = "Other sessions wait until you choose what to keep.";
 
 /// What the bar has no room for, or what the DM needs less.
 fn more_menu(
@@ -1291,8 +1291,7 @@ fn more_menu(
 ) -> Option<kit::MenuButton> {
     let mut items = Vec::new();
     if !playing {
-        let locked = root.app.sessions.gv_locked().then_some(OTHERS_WAIT);
-        let new = kit::MenuItem::new("New session…").blocked(locked);
+        let new = kit::MenuItem::new("New session…").blocked(super::locked(root));
         let new = new.icon(icons::ADD).key(kit::new_key::CHORD.words());
         items.push(new.on_click(kit::clicked(cx, start_new_session)));
     }

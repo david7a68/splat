@@ -466,7 +466,7 @@ fn a_rename_waits_for_a_file_that_cannot_be_read() {
         shell.type_text(words);
         shell.update(|root, window, cx| {
             Shell::unread_screen_change(root, broken);
-            super::super::settings::save(root, None, window, cx);
+            super::super::settings::save(root, window, cx);
         });
         assert_eq!(renamed_to(shell).as_deref(), Some(words), "the form waits");
     };

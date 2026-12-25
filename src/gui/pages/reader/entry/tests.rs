@@ -741,3 +741,52 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
     }
     assert!(damage > 500, "{damage}");
 }
+
+/// A section with a roll table and the words below the data that Splat wrote are part of the note.
+#[test]
+fn the_words_of_the_dm_show_for_each_kind() {
+    let mut shell = Shell::new("reader-words-below", Seed::Empty);
+    shell.expect_index();
+    let data = "> [!note]- Splat data (edit in Splat)\n> <!-- splat:yaml path=splat_parameters -->\n> \n> ```yaml\n> cast_level:\n>   type: integer\n> ```\n";
+    let generated = "<!-- splat-generated-sha256:0 -->\n";
+    let loot = "## Loot\n\nRoll at dusk.\n\n<!-- splat:rolls key=gems dice=1d2 -->\n\n| d2 | Gem |\n| --- | --- |\n| 1 | Pearl |\n| 2 | Ruby |";
+    let described = "## Description\n\nThe air glows red.";
+    let sourced = "## Source text\n\nThe air glows red.";
+    let ruled = format!(
+        "{sourced}\n\n## Rule\n\n<!-- splat:values path=splat_rule -->\n\n| Field | Value |\n| --- | --- |\n| ` mechanic ` | ` test:ember ` |"
+    );
+    let spell = format!(
+        "## Spell\n\n| Field | Value |\n| --- | --- |\n| Level | 1 |\n| School | Evocation |\n\n{described}"
+    );
+    let creature =
+        format!("## Creature\n\n| Field | Value |\n| --- | --- |\n| AC | 12 |\n\n{sourced}");
+    for (kind, body, below) in [
+        ("spell", &*spell, data),
+        ("spell", &spell, generated),
+        ("spell", &ruled, data),
+        ("item", &ruled, data),
+        ("creature", &creature, data),
+        ("rule", &ruled, data),
+    ] {
+        let id = uuid::Uuid::new_v4();
+        let written = format!(
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: {kind}\nsplat_name: Ember\n---\n\n# Ember\n\n{loot}\n\n{body}\n\n{below}\nBest from above.\n"
+        );
+        let entry = Entry::parse("Ember.md", &written).unwrap();
+        show(&mut shell, READER, vec![entry]);
+        let words: Vec<_> = shell.visible_words().collect();
+        for kept in [
+            "Loot",
+            "Roll at dusk.",
+            "Pearl",
+            "The air glows red.",
+            "Best from above.",
+        ] {
+            let count = words.iter().filter(|words| **words == *kept).count();
+            assert_eq!(count, 1, "{kind}: {kept}: {words:?}");
+        }
+        if kind == "item" {
+            shell.capture("reader-own-words");
+        }
+    }
+}

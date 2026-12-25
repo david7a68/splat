@@ -353,7 +353,9 @@ fn turn_row(
             .into_any_element()
     } else {
         let stops = run.state().no_turns();
-        kit::body_text(stops.unwrap_or("Choose Next turn to go on.")).into_any_element()
+        kit::body_text(stops.unwrap_or("Choose Next turn to go on."))
+            .min_w_0()
+            .into_any_element()
     };
     let next = next.map(|words| {
         let line = kit::text::one_line(next_ty, next_ink(run), words).text_size(next_size);

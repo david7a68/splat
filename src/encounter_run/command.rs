@@ -426,6 +426,7 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
     // Two hits on one row are not two participants.
     let rows: HashSet<_> = commands.iter().filter_map(Command::row).collect();
     let many = rows.len() > 1 && rows.len() == commands.len() && commands.windows(2).all(same);
+    let sets_hp = matches!(commands.first(), Some(Command::Health(..)));
     let mut labels: Vec<StepWords> = Vec::new();
     let mut most = (0, 0);
     for command in commands {
@@ -450,7 +451,7 @@ fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, 
         labels.remove(0)
     } else if many && !who.is_empty() {
         // `HP set to 5/9` has the number of one row.
-        let act = act.split(" to ").next().unwrap_or(act);
+        let act = if sets_hp { "HP set" } else { act };
         let mut label = StepWords::on(act, format!(" for {count} participants"));
         if labels.iter().any(|label| label.whole.ends_with(FOCUS_ENDS)) {
             label.whole.push_str(FOCUS_ENDS);

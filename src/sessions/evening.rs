@@ -242,7 +242,11 @@ impl Sessions {
                 .offer(WRITE, move |sessions| sessions.write_what_happened(session));
         }
         if self.place_of(session) == Some(0) {
-            self.acts.offer(NEXT, Self::gv_start_new_session);
+            self.acts.offer(NEXT, |sessions| {
+                if let Err(why) = sessions.gv_start_new_session() {
+                    sessions.acts.refuse(why);
+                }
+            });
         }
         self.acts.ask_next();
     }

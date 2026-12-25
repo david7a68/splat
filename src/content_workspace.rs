@@ -31,7 +31,9 @@ pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>)
         let Err(problem) = Entry::parse(path, text) else {
             return (None, None);
         };
+        let text = splat_content::normalise_line_endings(text);
         let front = text
+            .trim_start_matches('\u{feff}')
             .strip_prefix("---\n")
             .and_then(|text| text.split_once("\n---"));
         let Some((yaml, error)) =
@@ -251,7 +253,7 @@ pub(crate) fn rename_first_heading(mut after: String, old: &str, name: &str) -> 
     let mut offset = start;
     for line in after[start..].split_inclusive('\n') {
         if let Some(heading) = line.trim_end().strip_prefix("# ") {
-            if heading.trim() == old {
+            if heading.trim().eq_ignore_ascii_case(old) {
                 after.replace_range(offset..offset + line.trim_end().len(), &format!("# {name}"));
             }
             break;
@@ -715,17 +717,16 @@ fn registered(modules: &[Module]) -> Vec<Registered> {
     registered.collect()
 }
 
-pub fn destinations(root: &Path, modules: &[Module]) -> campaign_package::Destinations {
-    let document = CampaignDocument::discover(root)
-        .ok()
-        .flatten()
-        .and_then(|campaign| CampaignDocument::load(&campaign).ok());
-    let Some(document) = document else {
-        return Default::default();
+/// Where the definitions of an import go. A fault of the campaign’s own file stops the import.
+pub fn destinations(
+    root: &Path,
+    campaign: Uuid,
+    modules: &[Module],
+) -> Result<campaign_package::Destinations, String> {
+    let Some(entry) = campaign_manifest(root, Some(campaign))? else {
+        return Ok(Default::default());
     };
-    if modules.is_empty() {
-        return campaign_package::Destinations::new(document.campaign.id, Vec::new());
-    }
+    let document = CampaignDocument::load(&campaign_metadata(&entry, root)?)?;
     let whole = |choice: &PackageSelection| {
         choice.selection == Selection::All && choice.package.id.is_some()
     };
@@ -745,12 +746,13 @@ pub fn destinations(root: &Path, modules: &[Module]) -> campaign_package::Destin
             .map(|id| Reference::Id(*id))
             .collect()
     });
+    let here = |id: Uuid| modules.iter().find(|m| m.id == id);
+    let away = selections.iter().filter_map(|chosen| chosen.package.id);
+    let away: Vec<_> = away.filter(|id| here(*id).is_none()).collect();
     let packages = selections
         .iter()
         .filter_map(|selection| {
-            let module = modules
-                .iter()
-                .find(|m| Some(m.id) == selection.package.id)?;
+            let module = here(selection.package.id?)?;
             let only = match &selection.selection {
                 Selection::All => None,
                 Selection::Selected { entries } => Some(enabled.clone().unwrap_or_else(|| {
@@ -768,7 +770,7 @@ pub fn destinations(root: &Path, modules: &[Module]) -> campaign_package::Destin
             })
         })
         .collect();
-    campaign_package::Destinations::new(document.campaign.id, packages)
+    Ok(campaign_package::Destinations::new(document.campaign.id, packages).and_away(away))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1541,9 +1543,30 @@ impl Catalogue {
             entries: Vec::new(),
             private: true,
         });
+        let others = other_campaigns(folder, campaign.id);
         for entry in folder.entries.iter().cloned() {
-            if entry.kind == "package" && !campaign_package::is_manifest(&entry) {
-                return Err(package_inside(&entry, true));
+            let shared = entry.kind == "package" && !campaign_package::is_manifest(&entry);
+            if shared && of_another(&others, &entry) {
+                continue;
+            }
+            if shared || others.iter().any(|other| other.path == entry.path) {
+                let what = if shared {
+                    "a package"
+                } else {
+                    "another campaign"
+                };
+                let file = Path::new(&entry.path);
+                let beside = file.parent() == Some(Path::new(""));
+                let beside = beside || campaign_package::in_folder(&entry.path);
+                let it = if beside { "it" } else { "its folder" };
+                let words = format!(
+                    "{} is the file of {what}. Move {it} out of this campaign folder.",
+                    entry.path
+                );
+                self.error_files
+                    .insert(words.clone(), campaign.path.join(file));
+                self.errors.push(words);
+                continue;
             }
             if entry.kind == "campaign" {
                 if entry.id != campaign.id {
@@ -1857,6 +1880,22 @@ fn campaign_manifest(root: &Path, expected: Option<Uuid>) -> Result<Option<Entry
     campaign_manifest_in(&*content::read_folder(root)?, expected)
 }
 
+/// The files of other campaigns below the campaign with this ID. They stop only themselves.
+fn other_campaigns(folder: &content::Folder, own: Uuid) -> Vec<&Entry> {
+    let campaigns = || folder.entries.iter().filter(|e| e.kind == "campaign");
+    if !campaigns().any(|e| e.id == own) {
+        return Vec::new();
+    }
+    campaigns().filter(|e| e.id != own).collect()
+}
+
+/// Whether the package is in the folder of one of these campaigns, as its Campaign Package is.
+fn of_another(others: &[&Entry], package: &Entry) -> bool {
+    let folders = others.iter().filter_map(|e| Path::new(&e.path).parent());
+    let mut folders = folders.filter(|folder| !folder.as_os_str().is_empty());
+    folders.any(|folder| Path::new(&package.path).starts_with(folder))
+}
+
 fn campaign_manifest_in(
     folder: &content::Folder,
     expected: Option<Uuid>,
@@ -1866,31 +1905,22 @@ fn campaign_manifest_in(
         let errors = folder_faults(folder).map(|(path, why)| format!("{path}: {why}"));
         return Err(errors.collect::<Vec<_>>().join("\n"));
     }
-    let shared = |e: &&Entry| e.kind == "package" && !campaign_package::is_manifest(e);
-    if let Some(package) = entries.iter().find(shared) {
-        let campaign = entries.iter().any(|e| e.kind == "campaign");
-        return Err(package_inside(package, campaign));
-    }
     let manifests: Vec<_> = entries.iter().filter(|e| e.kind == "campaign").collect();
     let mut own = manifests.iter().filter(|entry| Some(entry.id) == expected);
     match (&manifests[..], own.next(), own.next()) {
-        ([], ..) => Ok(None),
+        ([], ..) => {
+            let shared = |e: &&Entry| e.kind == "package" && !campaign_package::is_manifest(e);
+            match entries.iter().find(shared) {
+                Some(package) if expected.is_none() => Err(format!(
+                    "This folder has a package: {}. Choose another folder for the campaign.",
+                    package.path
+                )),
+                _ => Ok(None),
+            }
+        }
         ([only], ..) => Ok(Some((*only).clone())),
         (_, Some(own), None) => Ok(Some((*own).clone())),
         (all, ..) => Err(more_than_one("campaign", all)),
-    }
-}
-
-/// `campaign`: the folder has a campaign too.
-fn package_inside(package: &Entry, campaign: bool) -> String {
-    let path = &package.path;
-    match campaign {
-        true => format!(
-            "This campaign folder also has a package: {path}. Keep each package in a folder of its own."
-        ),
-        false => {
-            format!("This folder has a package: {path}. Choose another folder for the campaign.")
-        }
     }
 }
 
@@ -2480,7 +2510,8 @@ pub fn check_destination(root: &Path, id: Uuid, private: bool) -> Result<(), Str
     };
     let owner = |entry: &Entry| {
         entry.id == id
-            || (matches!(entry.kind.as_str(), "campaign" | "package")
+            || (!private
+                && matches!(entry.kind.as_str(), "campaign" | "package")
                 && !campaign_package::is_manifest(entry))
     };
     for error in &folder.errors {
@@ -2842,6 +2873,7 @@ impl CopyPlan {
             text: file.text,
             dependency_files: seen
                 .iter()
+                .filter(|id| **id != source.entry.id)
                 .filter_map(|id| catalogue.files.get(id).cloned())
                 .collect(),
             dependencies: dependencies.into_iter().collect(),
@@ -4357,7 +4389,8 @@ mod tests {
         let (campaign_root, folder) = (root.path().join("campaign"), root.path().join("package"));
         fs::create_dir_all(&campaign_root).unwrap();
         fs::create_dir_all(&folder).unwrap();
-        let (package, chosen, needed, other) = (
+        let (campaign, package, chosen, needed, other) = (
+            Uuid::new_v4(),
             Uuid::new_v4(),
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -4386,7 +4419,7 @@ mod tests {
         item(other, "Other", "splat_dndbeyond_ids:\n- item:other\n");
         fs::write(
             campaign_root.join("Campaign.md"),
-            fixture(&format!("splat_id: {}\nsplat_kind: campaign\nsplat_name: C\nsplat_namespace: c\nsplat_packages:\n- package:\n    id: {package}\n  selection:\n    mode: selected\n    entries:\n    - id: {chosen}\n", Uuid::new_v4())),
+            fixture(&format!("splat_id: {campaign}\nsplat_kind: campaign\nsplat_name: C\nsplat_namespace: c\nsplat_packages:\n- package:\n    id: {package}\n  selection:\n    mode: selected\n    entries:\n    - id: {chosen}\n")),
         )
         .unwrap();
         let modules = [Module {
@@ -4394,7 +4427,7 @@ mod tests {
             name: "P".into(),
             path: folder,
         }];
-        let destinations = destinations(&campaign_root, &modules);
+        let destinations = destinations(&campaign_root, campaign, &modules).unwrap();
         assert!(destinations.lists("item:needed"));
         assert!(!destinations.lists("item:other"));
     }
@@ -4459,5 +4492,97 @@ mod tests {
             .closure(&[selection], Uuid::nil())
             .errors;
         assert!(errors.iter().all(|error| !error.contains(&id.to_string())));
+    }
+
+    #[test]
+    fn a_campaign_or_a_package_inside_the_campaign_stops_only_itself() {
+        let (temp, campaign) = temp_campaign(campaign);
+        for (path, name, kind) in [
+            ("Old/Campaign.md", "Old table", "campaign"),
+            ("Old/Campaign Package/Package.md", "Old package", "package"),
+            ("Campaign Package/Package.md", "Own package", "package"),
+            (
+                "Campaign Package/Package (conflict).md",
+                "Own package",
+                "package",
+            ),
+            ("Shared/Package.md", "Shared rules", "package"),
+        ] {
+            let path = temp.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, note_text(name, kind, Some("other"))).unwrap();
+        }
+        let document = CampaignDocument::load(&campaign).unwrap();
+        assert_eq!(document.campaign.id, campaign.id);
+        let found = CampaignDocument::discover(temp.path());
+        let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
+        assert!(catalogue.entries.contains_key(&campaign.id));
+        let mut errors = catalogue.errors.clone();
+        errors.sort();
+        assert_eq!(
+            errors,
+            [
+                "Campaign Package/Package (conflict).md is the file of a package. Move it out of this campaign folder.",
+                "Old/Campaign.md is the file of another campaign. Move its folder out of this campaign folder.",
+                "Shared/Package.md is the file of a package. Move its folder out of this campaign folder.",
+            ]
+        );
+        assert_eq!(check_destination(temp.path(), campaign.id, true), Ok(()));
+        // The same folder opens again on another computer when it holds one campaign.
+        assert!(found.is_err(), "two campaigns: the DM chooses the folder");
+        fs::remove_dir_all(temp.path().join("Old")).unwrap();
+        let found = CampaignDocument::discover(temp.path()).unwrap();
+        assert_eq!(found.map(|found| found.id), Some(campaign.id));
+    }
+
+    #[test]
+    fn the_repair_words_do_not_depend_on_the_line_ends() {
+        let text = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
+        let expected = repair_problem("Rook.md", text);
+        assert_eq!(expected.1, Some(3));
+        for (editor, other) in [
+            ("line ends of Windows", text.replace('\n', "\r\n")),
+            ("a byte order mark", format!("\u{feff}{text}")),
+        ] {
+            assert_eq!(
+                repair_problem("Rook.md", &other),
+                expected,
+                "{editor}: the DM reads which line to correct, and how"
+            );
+        }
+    }
+
+    #[test]
+    fn a_copy_says_that_its_own_source_changed() {
+        let temp = tempfile::tempdir().unwrap();
+        let source_root = temp.path().join("campaign");
+        let destination = temp.path().join("package");
+        fs::create_dir_all(&source_root).unwrap();
+        fs::create_dir_all(&destination).unwrap();
+        let text = note_text("Watch Captain", "creature", None);
+        let entry = Entry::parse("Watch Captain.md", &text).unwrap();
+        let path = source_root.join(&entry.path);
+        fs::write(&path, &text).unwrap();
+        let mut catalogue = Catalogue::default();
+        catalogue
+            .files
+            .insert(entry.id, (path.clone(), text.as_str().into()));
+        catalogue
+            .insert(entry.clone(), Uuid::new_v4(), false)
+            .unwrap();
+        let source = CopySource {
+            entry,
+            text: text.clone(),
+            root: Some(source_root),
+            campaign: None,
+        };
+        let plan = CopyPlan::prepare(&source, &destination, None, "Watch Captain", "", &catalogue)
+            .unwrap();
+        fs::write(&path, format!("{text}\nA new line.\n")).unwrap();
+        let why = plan.save().err().unwrap();
+        assert!(
+            why.starts_with("The source changed on disk."),
+            "the DM learns that the copied note changed, and not another entry: {why}"
+        );
     }
 }
