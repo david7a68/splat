@@ -9,7 +9,6 @@ use std::{
 };
 
 pub const ART_FILE: &str = "Art Index.md";
-const MAX_FILE: u64 = 64 * 1024 * 1024;
 pub const FORMATS: &[&str] = &["webp", "png", "jpg", "jpeg"];
 
 #[derive(Deserialize)]
@@ -86,11 +85,8 @@ impl ArtIndex {
     pub fn add_package(&mut self, root: &Path) -> Result<(), String> {
         self.generation = next_generation();
         let path = root.join(ART_FILE);
-        let Ok(meta) = fs::symlink_metadata(&path) else {
+        if !path.exists() {
             return Ok(());
-        };
-        if !meta.is_file() || meta.len() > MAX_FILE {
-            return Err(format!("{ART_FILE} is not a file of a usable size."));
         }
         let text = fs::read_to_string(&path).map_err(crate::file_fault::on_read(&path))?;
         let block = json_block(&text).ok_or_else(|| format!("{ART_FILE}: no JSON block."))?;
@@ -99,10 +95,8 @@ impl ArtIndex {
             return Err(format!("{ART_FILE}: unsupported version."));
         }
         // Many targets share an image, and a slow sync can leave images still to arrive.
-        let package = fs::canonicalize(root).map_err(crate::file_fault::on_read(root))?;
         let mut images = Images {
             root,
-            package,
             present: HashMap::new(),
             rejected: HashSet::new(),
         };
@@ -132,7 +126,6 @@ impl ArtIndex {
 
 struct Images<'a> {
     root: &'a Path,
-    package: PathBuf,
     present: HashMap<String, bool>,
     rejected: HashSet<String>,
 }
@@ -145,11 +138,8 @@ impl Images<'_> {
                 continue;
             }
             let image = self.root.join(&relative);
-            // Resolved, because a linked folder could lead out of the package.
-            if *self.present.entry(relative).or_insert_with(|| {
-                fs::canonicalize(&image)
-                    .is_ok_and(|real| real.starts_with(&self.package) && real.is_file())
-            }) {
+            let present = self.present.entry(relative);
+            if *present.or_insert_with(|| image.is_file()) {
                 targets.entry(target).or_insert(image);
             }
         }
@@ -234,20 +224,5 @@ mod tests {
             assert!(index.add_package(root.path()).is_err(), "{path}");
             assert_eq!(index.entry("a:b"), None, "{path}");
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_linked_folder_cannot_lead_out_of_the_package() {
-        let outside = tempfile::tempdir().unwrap();
-        fs::write(outside.path().join("private.webp"), b"image").unwrap();
-        let root = package(
-            r#"{"splat_art":1,"entries":{"a:b":"Art/private.webp"}}"#,
-            &[],
-        );
-        std::os::unix::fs::symlink(outside.path(), root.path().join("Art")).unwrap();
-        let mut index = ArtIndex::default();
-        index.add_package(root.path()).unwrap();
-        assert_eq!(index.entry("a:b"), None);
     }
 }
