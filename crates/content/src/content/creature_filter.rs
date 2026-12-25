@@ -192,22 +192,6 @@ pub(super) const DAMAGE_TYPES: [&str; 13] = [
     "Slashing",
     "Thunder",
 ];
-const CONDITIONS: [&str; 14] = [
-    "Blinded",
-    "Charmed",
-    "Deafened",
-    "Exhaustion",
-    "Frightened",
-    "Grappled",
-    "Incapacitated",
-    "Invisible",
-    "Paralyzed",
-    "Petrified",
-    "Poisoned",
-    "Prone",
-    "Restrained",
-    "Stunned",
-];
 
 pub(super) const RARITIES: [&str; 8] = [
     "Common",
@@ -462,7 +446,8 @@ fn creature_defences(creature: Option<&Value>) -> Vec<Defence> {
                 .map(|(_, rest)| rest.clone())
                 .unwrap_or_default();
             for (word, rest) in &pieces {
-                let known = DAMAGE_TYPES.into_iter().chain(CONDITIONS).find(|known| {
+                let conditions = crate::combat::CONDITIONS.map(|(_, name)| name);
+                let known = DAMAGE_TYPES.into_iter().chain(conditions).find(|known| {
                     word.split(|c: char| !c.is_alphanumeric())
                         .any(|part| part == known.to_lowercase())
                 });
@@ -1015,7 +1000,7 @@ mod tests {
 
     fn aboleth() -> Facets {
         creature(
-            "| Size | Large |\n| Type | Aberration |\n| Alignment | Lawful Evil |\n| Speed | 10 ft., Swim 40 ft. |\n| Challenge | 10 (XP 5,900, or 7,200 in lair; PB +4) |\n| Senses | Darkvision 120 ft.; Passive Perception 20 |\n| Languages | Deep Speech; telepathy 120 ft. |\n| Habitat | Underdark, Underwater |",
+            "| Size | Large |\n| Type | Aberration |\n| Alignment | Lawful Evil |\n| Speed | 10 ft., Swim 40 ft. |\n| Challenge | 10 (XP 5,900, or 7,200 in lair; PB +4) |\n| Senses | Darkvision 120 ft.; Passive Perception 20 |\n| Immunities | Poison; Unconscious |\n| Languages | Deep Speech; telepathy 120 ft. |\n| Habitat | Underdark, Underwater |",
         )
     }
 
@@ -1029,6 +1014,7 @@ mod tests {
         assert_eq!(values(Facet::Challenge), ["10"]);
         assert_eq!(values(Facet::Movement), ["Swim"]);
         assert_eq!(values(Facet::Senses), ["Darkvision"]);
+        assert_eq!(values(Facet::Immunities), ["Poison", "Unconscious"]);
         assert_eq!(values(Facet::Languages), ["Deep Speech", "Telepathy"]);
         assert_eq!(values(Facet::Habitat), ["Underdark", "Underwater"]);
     }
@@ -1086,6 +1072,7 @@ mod tests {
             ("habitat:desert", false),
             ("cr:11+", false),
             ("immune:fire", false),
+            ("immune:unconscious", true),
             ("language:\"deep speech\"", true),
         ] {
             assert_eq!(
