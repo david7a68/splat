@@ -133,12 +133,10 @@ fn section_tabs_keep_their_carets_and_a_composition() {
     shell.press("alt-1 enter");
     shell.type_text("Rain");
     let note = editor(&mut shell, "note").expect("the editor");
-    let handle = note.clone();
-    shell.update(move |_, window, cx| handle.compose("か", window, cx));
+    super::sections::compose(&mut shell, "note", "か");
     shell.press("ctrl-tab");
     shell.expect_tab_of("note", "What happened", "a composition keeps its tab");
-    let handle = note.clone();
-    shell.update(move |_, window, cx| handle.commit("楓", window, cx));
+    super::sections::commit(&mut shell, "note", "楓");
     assert!(note_words(&mut shell).contains("Rain楓"));
     let caret = shell.inspect(|cx| note.caret(cx));
     shell.press("ctrl-tab enter");

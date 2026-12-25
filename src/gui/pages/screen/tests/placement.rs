@@ -24,10 +24,6 @@ fn market(shell: &mut Shell) {
     open(shell, Target::ThisSession, "Market");
 }
 
-fn says(shell: &mut Shell, start: &str) -> bool {
-    shell.has_text(|text| text.starts_with(start))
-}
-
 #[test]
 fn the_map_adds_a_tab_a_tile_or_a_split() {
     let mut shell = playing_screen("map", crate::gui::WINDOW_MIN_SIZE, FILE);
@@ -52,7 +48,7 @@ fn the_map_adds_a_tab_a_tile_or_a_split() {
     file.expect_bytes(FILE.as_bytes(), "both tiles go back");
     market(&mut shell);
     shell.click("Add tab to Due +1");
-    assert!(says(&mut shell, "New tab in Due"));
+    assert!(shell.has_text(|text| text.starts_with("New tab in Due")));
     shell.press("enter");
     let pinned = file.read().unwrap();
     market(&mut shell);

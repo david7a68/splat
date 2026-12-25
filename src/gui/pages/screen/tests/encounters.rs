@@ -13,8 +13,7 @@ const OUTCOME: &str = "The cult fled through the crypt with the bell and two cap
 /// fight played once to its end.
 pub(super) fn tonight(name: &str, window: (f32, f32)) -> Shell {
     let mut shell = Shell::sized(name, Seed::Groups, window.0, window.1);
-    shell.click("Session");
-    crate::gui::pages::sessions::tests::new_session(&mut shell, "Ash on the Road");
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "Ash on the Road");
     add_to_plan(
         &mut shell,
         &[RUN, RUN, SHRINE, SHRINE, GROUP_GOBLINS, GROUP_RIVALS],
@@ -50,7 +49,9 @@ fn begin(run: &mut Run) {
 fn add_to_plan(shell: &mut Shell, names: &[&str]) {
     shell.update_and_notify(|root| {
         for &name in names {
-            root.app.sessions.add_to_plan(name);
+            root.app
+                .sessions
+                .add_saved_to_plan(Ok(format!("[[{name}]]")));
         }
     });
 }
@@ -224,8 +225,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
 #[test]
 fn the_open_fight_stands_over_a_newer_paused_one() {
     let mut shell = Shell::sized("screen-open-first", Seed::Groups, 1200., 800.);
-    shell.click("Session");
-    crate::gui::pages::sessions::tests::new_session(&mut shell, "Ash on the Road");
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "Ash on the Road");
     let fight = |shell: &mut Shell| {
         crate::gui::pages::run::tests_open::start(shell, "Encounters/Shrine of Cinders.md");
         shell.update_and_notify(|root| begin(root.app.encounters.run_mut().unwrap()));
@@ -302,8 +302,7 @@ fn pause(shell: &mut Shell) {
 #[test]
 fn the_log_goes_on_from_the_notes_of_a_fight() {
     let logs = crate::gui::harness::layouts("screen-log-after-fight", Seed::Groups, |shell| {
-        shell.click("Session");
-        crate::gui::pages::sessions::tests::new_session(shell, "Ash on the Road");
+        crate::gui::pages::sessions::tests::new_session_on_page(shell, "Ash on the Road");
         load_note(shell, "## What happened\n\nThe ropes were cut.\n");
         add_to_plan(shell, &[SHRINE]);
         shell.click("DM screen");

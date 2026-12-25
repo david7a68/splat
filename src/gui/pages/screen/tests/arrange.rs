@@ -392,14 +392,13 @@ fn one_history_leads_back_to_the_layout_at_the_start() {
             assert_eq!(places(&mut shell), *layout, "forward");
         }
 
-        let size = format!("{width}x{height}");
         shell.expect_unclipped(BACK);
-        shell.capture(&format!("screen-arrange-history__01-changed__{size}"));
+        shell.capture_step("screen-arrange-history__01-changed");
         shell.click(BACK);
         file.expect_bytes(PLACES.as_bytes(), "all at once");
         assert!(focused_tile(&mut shell).is_some(), "the arrows still act");
         shell.expect_unclipped("Undo put back the layout");
-        shell.capture(&format!("screen-arrange-history__02-put-back__{size}"));
+        shell.capture_step("screen-arrange-history__02-put-back");
         shell.press("ctrl-z");
         assert_eq!(places(&mut shell), layouts[4], "the changes are back");
 
@@ -755,11 +754,8 @@ fn a_tile_goes_to_another_grid() {
     for (width, height) in [crate::gui::WINDOW_SIZE, (960., 640.)] {
         let mut shell = playing_screen("screen-send", (width, height), PLACES);
         let file = shell.screen_file();
-        let picture = |shell: &mut Shell, step: &str| {
-            shell.capture(&format!("screen-send__{step}__{width}x{height}"));
-        };
         shell.right_click("grid “Table”");
-        picture(&mut shell, "01-one-grid");
+        shell.capture_step("screen-send__01-one-grid");
         shell.click(Query::menu("Duplicate grid"));
         shell.expect_grid("Table copy", "a copy made in play shows");
         let after_menu = shell.expect_unclipped("Window results").bottom();
@@ -773,12 +769,12 @@ fn a_tile_goes_to_another_grid() {
         shell.expect_grid("Table", "the first grid");
         let before = file.read().unwrap();
         shell.click("Tile actions for “Party”");
-        picture(&mut shell, "02-tile-menu");
+        shell.capture_step("screen-send__02-tile-menu");
         shell.click(Query::menu("Move to grid “Table copy”"));
         shell.expect_painted("Moved “Party” to Table copy, column 1, row 1.", "the words");
         shell.expect_grid("Table", "the page stays");
         shell.expect_tile_focus("fight", "the next tile has the keyboard");
-        picture(&mut shell, "03-moved");
+        shell.capture_step("screen-send__03-moved");
         shell.click("Show");
         shell.expect_grid("Table copy", "Show goes to the tile");
         shell.expect_tile_focus("party", "with the keyboard");

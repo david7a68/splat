@@ -284,11 +284,6 @@ fn words_in(shell: &mut Shell, id: &str) -> String {
     words_in_box(shell, tile)
 }
 
-fn painted_in(shell: &mut Shell, title: &str) -> String {
-    let tile = tile(shell, title);
-    words_in_box(shell, tile)
-}
-
 /// The session in play and the one that waits, also when their files are gone.
 fn play_places(shell: &mut Shell) -> [Option<Resume>; 2] {
     shell.read_app(|app| {

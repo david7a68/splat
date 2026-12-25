@@ -778,7 +778,10 @@ fn starter_grid_layout() {
         };
         let title = "The long night at the harbour of the Burning Shrine";
         planned_harbour(shell, title, "At the pier below the old lighthouse");
-        shell.update_app(|app| app.sessions.add_to_plan("Shrine of Cinders"));
+        shell.update_app(|app| {
+            app.sessions
+                .add_saved_to_plan(Ok("[[Shrine of Cinders]]".into()))
+        });
         shell.click("DM screen");
         for name in ["Prep", "Play session", "More actions for this session"] {
             shell.expect_unclipped(name);

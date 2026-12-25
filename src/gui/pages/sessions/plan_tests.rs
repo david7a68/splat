@@ -542,8 +542,7 @@ fn plan_add_reveals_its_row() {
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(1)));
     shell.click("Back to session");
     shell.expect_words("XP 400 · Low · 2 × Ember Cultist");
-    let page = note_handle(&mut shell);
-    let page = shell.inspect(|cx| page.scroll(cx).bounds());
+    let page = shell.note_view();
     let rules = probe::find_all("Plan row rule");
     assert!(!rules.is_empty() && rules.iter().all(|rule| rule.right() == page.right()));
     // The Scene field is whole under the full list.
@@ -713,7 +712,7 @@ fn a_saved_run_is_deleted_from_its_row() {
     let mine = shell.selected_session();
     new_session(&mut shell, "The Ford");
     shell.expect_no_target(&undo, "the result of another session");
-    shell.update_and_notify(move |root| root.app.sessions.select(mine));
+    shell.open_session(mine);
     shell.click_through(&["Recent actions", &undo]);
     assert_eq!(fs::read(&path).unwrap(), original);
     shell.expect_unclipped("Resume fight: Bridge Ambush");
@@ -831,9 +830,6 @@ fn plan_rows_change_their_order() {
     shell.press("alt-up");
     assert_eq!(read(), order([GOBLINS, DAWN, DUSK, BRIDGE]));
     assert!(shell.update(move |_, window, _| handle.is_focused(window)));
-    let jump = |shell: &mut Shell, session| {
-        shell.update_and_notify(move |root| root.app.sessions.select(Some(session)));
-    };
     new_session(shell, "The Ford");
     let second = shell.selected_session().unwrap();
     set_plan_text(shell, "- [[Goblin Wave]]\n- [[Rival Team]]\n");
@@ -844,7 +840,7 @@ fn plan_rows_change_their_order() {
     let other = saved(shell);
     assert!(other.contains("- [[Rival Team]]\n- [[Goblin Wave]]\n"));
     let other_path = session_file(shell);
-    jump(shell, first);
+    shell.open_session(Some(first));
     shell.click_through(&["Recent actions", MOVE_DUSK]);
     assert_eq!(
         (read(), fs::read_to_string(other_path).unwrap()),
@@ -932,8 +928,8 @@ fn plan_rows_change_their_order() {
         fail_writes(shell, false);
         match later {
             "switch" => {
-                jump(shell, second);
-                jump(shell, first);
+                shell.open_session(Some(second));
+                shell.open_session(Some(first));
             }
             "retry" => shell.click("Try to save again"),
             _ => {
@@ -1220,7 +1216,7 @@ fn plan_scene_field() {
     shell.type_in("Add a scene", "The bridge");
     new_session(shell, "The Ford");
     shell.type_in("Add a scene", "The bridge");
-    shell.update_and_notify(move |root| root.app.sessions.select(Some(first)));
+    shell.open_session(Some(first));
     shell.click(SCENE_FIELD);
     shell.press("ctrl-z");
     let words = |shell: &mut Shell| {
@@ -1243,9 +1239,7 @@ fn plan_scene_field() {
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     shell.expect_no_target("Save and close", "a save does not add the scene");
     shell.click_through(&["id:close-stay", field]);
-    let note = shell.expect_unclipped("Note text");
-    let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(4000.)));
-    shell.scroll(note.center(), up, Default::default());
+    shell.wheel_page(4000.);
     let bottom = shell.expect_unclipped("Note text").bottom();
     let end = shell.bounds("Open task: Short rest");
     assert!(
@@ -1457,7 +1451,7 @@ fn read_fights(shell: &mut Shell) {
     });
 }
 
-/// `Fight 1` to `Fight {last}`. From 9 fights the Fight menu has a search.
+/// `Fight 1` to `Fight {last}`.
 fn more_fights(shell: &mut Shell, last: usize) {
     for at in 1..=last {
         let name = format!("Fight {at}");
@@ -1471,11 +1465,10 @@ fn more_fights(shell: &mut Shell, last: usize) {
 /// bar, and the note does not move.
 #[test]
 fn plan_add_menu_layout() {
-    let clear = |shell: &mut Shell, view, item: gpui::Bounds<gpui::Pixels>| {
+    let clear = |shell: &mut Shell, item: gpui::Bounds<gpui::Pixels>| {
         let frame = probe::layout::menu_bounds().expect("the open menu");
         assert!(frame.contains(&item.center()), "{item:?} in {frame:?}");
-        let handle = shell.read(|root| super::super::note::handle(root, view).unwrap());
-        let column = shell.inspect(|cx| handle.scroll(cx).bounds());
+        let column = shell.note_view();
         let lane = column.right() - crate::gui::theme::SCROLL_BAR_WIDTH;
         assert!(frame.right() <= lane, "{frame:?} over {column:?}");
         frame
@@ -1492,13 +1485,12 @@ fn plan_add_menu_layout() {
         },
         |shell| {
             let size = shell.size();
-            let dims = format!("{}x{}", f32::from(size.width), f32::from(size.height));
             let note = shell.expect_unclipped("Note text");
             shell.expect_unclipped("Find or name a fight");
             // The last row in view is whole.
             let name = shell.target_starting("Fight 5 · ");
             let row = shell.expect_unclipped(&name);
-            let menu = clear(shell, super::super::NoteView::Page, row);
+            let menu = clear(shell, row);
             let add = shell.expect_unclipped("Add a fight");
             if size.width >= px(1920.) {
                 assert!(menu.right() < note.left() && add.right() < note.left());
@@ -1511,7 +1503,7 @@ fn plan_add_menu_layout() {
             let side = crate::gui::theme::Density::Read.control();
             for trigger in ["More to add", "More actions for Bridge Ambush"] {
                 let shown = shell.expect_unclipped(trigger).size;
-                assert_eq!(shown, gpui::size(side, side), "{trigger} at {dims}");
+                assert_eq!(shown, gpui::size(side, side), "{trigger} at {size:?}");
             }
             shell.click("Rest");
             shell.expect_unclipped("Rest party (long, full HP)");
@@ -1519,18 +1511,18 @@ fn plan_add_menu_layout() {
             // Two editors: the plan and its menus stay in the draft's column.
             shell.choose_menu("Left panel view", "Editor");
             shell.click("Add a fight");
-            shell.capture(&format!("session-plan-add-menu__paired__{dims}"));
+            shell.capture_step("session-plan-add-menu__paired");
             let split = shell.expect_unclipped("Resize sessions column");
             let row = shell.expect_unclipped(&name);
             assert!(row.left() > split.right());
-            clear(shell, super::super::NoteView::Page, row);
+            clear(shell, row);
             shell.press("escape");
             shell.click("More actions for Bridge Ambush");
             let remove = shell.expect_unclipped("Remove from plan");
             assert!(shell.expect_unclipped("Edit encounter").bottom() <= remove.top());
-            let frame = clear(shell, super::super::NoteView::Page, remove);
+            let frame = clear(shell, remove);
             assert!(frame.left() > split.right(), "{frame:?} over {split:?}");
-            shell.capture(&format!("session-plan-add-menu__fight-actions__{dims}"));
+            shell.capture_step("session-plan-add-menu__fight-actions");
             let main = shell.expect_unclipped("Note text");
             shell.click("Remove from plan");
             let undo = shell.expect_unclipped("Undo remove Bridge Ambush");
@@ -1554,7 +1546,7 @@ fn plan_add_menu_layout() {
     assert!(views.full_4k.width >= views.tall.width);
 }
 
-/// The Fight menu: a search from nine fights on, one Tab stop, and a pick that names its file.
+/// The Fight menu: a search, one Tab stop, and a pick that names its file.
 #[test]
 fn plan_fight_picker_search() {
     use splat_content::matching::choices::{ROWS_GIVEN, SEARCHES};
@@ -1770,7 +1762,7 @@ fn plan_group_assembly() {
     shell.expect_contains("not in the plan: its session is not open");
     shell.show_page(Page::Sessions);
     assert!(!note_words(shell).contains("New group"));
-    shell.update_and_notify(move |root| root.app.sessions.select(mine));
+    shell.open_session(mine);
 
     // The group of the plan takes the keyboard in the fight, and joins only at Enter there.
     let group = crate::fixtures::GROUP_GOBLINS;
@@ -2232,7 +2224,6 @@ fn planner_moves_through_the_sections() {
     for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {
         let mut shell = Shell::sized("planner", Seed::Campaign, width, height);
         let shell = &mut shell;
-        let dims = format!("{width}x{height}");
         new_session_on_page(shell, "The ferry");
         // The first letter in a prompt opens its line and keeps its place.
         for (words, heading, typed) in [
@@ -2256,10 +2247,10 @@ fn planner_moves_through_the_sections() {
         shell.click("What happened");
         let editor = note_handle(shell);
         assert_eq!(shell.inspect(|cx| editor.caret(cx)), SECTIONS.len());
-        shell.capture(&format!("planner__00-empty-heading__{dims}"));
+        shell.capture_step("planner__00-empty-heading");
         shell.click("Tower");
         shell.choose_menu("Sections", "Crossing");
-        shell.capture(&format!("planner__01-outline__{dims}"));
+        shell.capture_step("planner__01-outline");
         shell.click("id:outline-pin");
         shell.press("enter");
         shell.click("Undo pin “Crossing”");
@@ -2285,7 +2276,7 @@ fn planner_moves_through_the_sections() {
             up.center().y,
             shell.expect_unclipped("Move section down").center().y
         );
-        shell.capture(&format!("planner__04-lookup__{dims}"));
+        shell.capture_step("planner__04-lookup");
         shell.click_through(&["Close Lookup", "Crossing"]);
         assert!(!shell.lookup_open());
 
@@ -2320,7 +2311,6 @@ fn planner_and_play_keep_different_places() {
     for (width, height) in [(960., 1080.), (1920., 2160.)] {
         let mut shell = Shell::sized("planner-play", Seed::Campaign, width, height);
         let shell = &mut shell;
-        let dims = format!("{width}x{height}");
         let _outside = (width == 960.).then(|| external_sessions(shell));
         saved_grid_without_scene(shell);
         new_session_on_page(shell, "The ferry");
@@ -2329,7 +2319,7 @@ fn planner_and_play_keep_different_places() {
         shell.click_through(&["Tower", "Crossing", "Play session"]);
         assert_eq!(shell.page(), Page::Screen);
         shell.expect_no_target("tile Current section", "Play leaves the layout alone");
-        shell.capture(&format!("planner__02-play__{dims}"));
+        shell.capture_step("planner__02-play");
         let place = |shell: &mut Shell| {
             shell.read_app(|app| {
                 let tiles = &app.screen.screen().unwrap().grids[0].tiles;
@@ -2350,7 +2340,7 @@ fn planner_and_play_keep_different_places() {
         let resized = place(shell).unwrap();
         assert_eq!(resized.row, added.row + 1);
         assert_eq!(resized.span.rows, added.span.rows + 1);
-        shell.capture(&format!("planner__05-resized__{dims}"));
+        shell.capture_step("planner__05-resized");
         shell.click("Arrange");
         shell.press("alt-5 delete enter");
         assert!(place(shell).is_none());
@@ -2378,7 +2368,7 @@ fn planner_and_play_keep_different_places() {
         }
         shell.click("Sections");
         shell.expect_bounds("Tower · 1 of 2 (checked)", "the live section is marked");
-        shell.capture(&format!("planner__06-headings__{dims}"));
+        shell.capture_step("planner__06-headings");
         shell.press("down enter");
         shell.settle();
         assert!(shell.has_text(|line| line.contains("The other hill.")));
@@ -2396,7 +2386,7 @@ fn planner_and_play_keep_different_places() {
         shell.choose_menu("Left panel view", "Compare");
         assert!(shell.shows_text("Read only"));
         shell.expect_unclipped("Comparison session");
-        shell.capture(&format!("planner__03-previous__{dims}"));
+        shell.capture_step("planner__03-previous");
         shell.click("Return to play");
         assert_eq!(shell.selected_session(), live);
         shell.click("Sections");
@@ -2445,7 +2435,6 @@ fn storylines_from_a_session_task_and_at_the_table() {
     for (width, height) in [(960., 640.), (960., 1080.), (1920., 1080.)] {
         let mut shell = Shell::sized("story-prep", Seed::Campaign, width, height);
         let shell = &mut shell;
-        let dims = format!("{width}x{height}");
         shell.world_entry("Places/Court.md", "location", "");
         let resolved = "  status: resolved\n";
         let story = shell.world_entry("Storylines/The seal.md", "storyline", resolved);
@@ -2459,7 +2448,7 @@ fn storylines_from_a_session_task_and_at_the_table() {
         set_note(shell, original);
         start_storyline_from_outline(shell, original, "lantern");
         shell.type_text("A lantern");
-        shell.capture(&format!("story-prep__01-title__{dims}"));
+        shell.capture_step("story-prep__01-title");
         expect_draft_picker(shell);
         shell.expect_unclipped("Storyline title");
         let create = shell.target_starting("Create storyline “A lantern”");
@@ -2479,7 +2468,7 @@ fn storylines_from_a_session_task_and_at_the_table() {
 
         shell.click_through(&["Garden", "Play session"]);
         shell.settle();
-        shell.capture(&format!("story-prep__02-live__{dims}"));
+        shell.capture_step("story-prep__02-live");
         let next = shell.expect_unclipped("Next · 1 of 2");
         shell.click("Next · 1 of 2");
         assert_eq!(shell.expect_unclipped("Next · 2 of 2").origin, next.origin);
@@ -2496,7 +2485,7 @@ fn storylines_from_a_session_task_and_at_the_table() {
         shell.expect_bounds("Log and clear", "the Log in Lookup");
         shell.insert_text("The seal is intact.");
         assert_eq!(shell.section_title(), "Garden", "beside Lookup");
-        shell.capture(&format!("story-prep__03-lookup__{dims}"));
+        shell.capture_step("story-prep__03-lookup");
         shell.press("escape");
         shell.expect_unclipped("Discard Log line");
         shell.press("escape");

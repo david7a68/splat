@@ -72,7 +72,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
     // Arrange shows the entry only. The shortcuts offer a way back to Play.
     shell.click("Arrange");
     shell.expect_lookup(Place::Arranged, "a preview");
-    assert!(painted_in(&mut shell, "Lookup").contains("Ashfall"));
+    shell.expect_tile_text("lookup", "Ashfall", "the preview");
     shell.expect_no_target("id:lookup-tile-back", "the preview has no Back");
     shell.press("ctrl-k");
     shell.expect_unclipped("Done and open Lookup");
