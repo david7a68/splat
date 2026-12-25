@@ -23,6 +23,8 @@ struct Events<'a, 'i> {
     inputs: &'i Inputs<'i>,
     comments: &'i [Range<usize>],
     out: Vec<Read<'a>>,
+    /// The row of the table that is read now.
+    row: Range<usize>,
 }
 
 pub(super) fn events<'a>(
@@ -35,6 +37,7 @@ pub(super) fn events<'a>(
         inputs,
         comments,
         out: Vec::new(),
+        row: 0..0,
     };
     let mut destinations = Vec::new();
     let mut wiki: Option<(Range<usize>, Wiki)> = None;
@@ -101,6 +104,10 @@ impl<'a> Events<'a, '_> {
     }
 
     fn push(&mut self, event: Event<'a>, range: Range<usize>) {
+        if let Event::Start(Tag::TableHead | Tag::TableRow) = event {
+            let words = self.note[range.clone()].trim_end().len();
+            self.row = range.start..range.start + words;
+        }
         let first = self
             .comments
             .partition_point(|comment| comment.end <= range.start);
@@ -111,8 +118,14 @@ impl<'a> Events<'a, '_> {
         if touching.is_empty() {
             return self.out.push((event, range));
         }
+        // A hidden cell keeps its column. It goes only with its whole row.
+        let part = match event {
+            Event::Start(Tag::TableRow | Tag::TableCell)
+            | Event::End(TagEnd::TableRow | TagEnd::TableCell) => &self.row,
+            _ => &range,
+        };
         let holds =
-            |comment: &&Range<usize>| comment.start <= range.start && range.end <= comment.end;
+            |comment: &&Range<usize>| comment.start <= part.start && part.end <= comment.end;
         let (whole, written) = (touching.iter().any(holds), self.inputs.source.written());
         match event {
             Event::Text(_) => {

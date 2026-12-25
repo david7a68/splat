@@ -276,6 +276,14 @@ fn blocks_keep_headings_lists_quotes_tables_and_links() {
             "| A | B |\n|---|---|\n| 1 | 2 | 3 | | x \\| y\n| 7 |\n| 8 | 9 | %% dusk %% |\n",
             &["A|B/1|2|3||x | y/7|/8|9|"],
         ),
+        // A hidden cell stays empty, so the cells after it keep their columns. A hidden row goes.
+        (
+            Mode::Reader,
+            tracked,
+            "|Room|DC|Treasure|\n|---|---|---|\n|Hall|%%15%%|Gold|\n| Well %%| 12 |%% Silver |\n\
+             %%|Vault|20|Gems|%%\n|Attic|5|Moths|\n",
+            &["Room|DC|Treasure/Hall||Gold/Well || Silver/Attic|5|Moths"],
+        ),
     ] {
         let read = read(
             words,
