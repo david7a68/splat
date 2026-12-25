@@ -674,6 +674,12 @@ impl Sessions {
         self.draft.as_ref().is_some_and(Draft::locks)
     }
 
+    /// Why no other session can open now.
+    pub fn others_wait(&self) -> Option<&'static str> {
+        let words = "Other sessions wait until you choose what to keep.";
+        self.gv_locked().then_some(words)
+    }
+
     pub fn gv_conflict(&self) -> bool {
         self.draft
             .as_ref()
@@ -796,10 +802,15 @@ impl Sessions {
         self.on_page = on_page;
     }
 
-    pub fn gv_start_new_session(&mut self) {
+    /// Every way to a new session from outside its page. An error says why it waits.
+    pub fn gv_start_new_session(&mut self) -> Result<(), &'static str> {
+        if let Some(why) = self.others_wait() {
+            return Err(why);
+        }
         self.view = View::Notes;
         self.gv_open_form();
         self.asks.push(Ask::SessionForm);
+        Ok(())
     }
 
     pub fn events_go_elsewhere(&mut self) -> Option<String> {

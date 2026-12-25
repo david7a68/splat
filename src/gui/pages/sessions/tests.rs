@@ -156,7 +156,7 @@ fn create_session(shell: &mut Shell, title: &str, enter: fn(&mut Shell, &str)) {
 }
 
 pub(crate) fn create_default_session(app: &mut crate::Splat) {
-    app.sessions.gv_start_new_session();
+    app.sessions.gv_start_new_session().unwrap();
     app.sessions.gv_form_create(&app.timeline);
 }
 
@@ -1742,9 +1742,10 @@ fn typed_words_reach_the_file() {
     shell.expect_unclipped("Try to save again");
     shell.press("ctrl-\\");
     let row = shell.target_starting(&format!("Session 1: {TITLE} · "));
-    assert!(row.ends_with(super::SWITCH_BLOCKED));
+    let why = "Other sessions wait until you choose what to keep.";
+    assert!(row.ends_with(why));
     let dim = shell.expect_unclipped(&row).center();
-    shell.hint_at(dim, super::SWITCH_BLOCKED);
+    shell.hint_at(dim, why);
     shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
     assert_eq!(read(), saved);
     shell.press("ctrl-s");

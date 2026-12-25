@@ -1,4 +1,5 @@
 //! The pickers of a session and of an event.
+use crate::gui::pages::sessions;
 use crate::gui::{SplatRoot, kit};
 use crate::timeline::page::Session;
 use gpui::{Context, ElementId};
@@ -36,12 +37,15 @@ pub(super) fn session(
         })
 }
 
-pub(super) fn new_session(id: impl Into<ElementId>, cx: &Context<SplatRoot>) -> kit::Link {
+pub(super) fn new_session(
+    id: impl Into<ElementId>,
+    root: &SplatRoot,
+    cx: &Context<SplatRoot>,
+) -> kit::Link {
     kit::Link::new(id, "New session…")
         .name("New session")
-        .on_click(kit::clicked(cx, |root| {
-            root.app.sessions.gv_start_new_session()
-        }))
+        .blocked(sessions::locked(root))
+        .on_click(kit::clicked(cx, sessions::planner::start_new_session))
 }
 
 pub(super) fn session_words(root: &SplatRoot, id: Uuid) -> Option<String> {

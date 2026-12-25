@@ -1277,9 +1277,8 @@ fn new_session(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
 /// The form is on the Session page, and the way out of it comes back.
 /// Only the key of the DM screen gets here while a note waits: the buttons are blocked.
 pub(crate) fn start_new_session(root: &mut SplatRoot) {
-    match super::locked(root) {
-        Some(why) => root.app.screen.acts.refuse(why),
-        None => root.app.sessions.gv_start_new_session(),
+    if let Err(why) = root.app.sessions.gv_start_new_session() {
+        root.app.screen.acts.refuse(why);
     }
 }
 

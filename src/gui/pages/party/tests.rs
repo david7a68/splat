@@ -3095,7 +3095,7 @@ fn nim_and_sessions(name: &str) -> (Shell, uuid::Uuid, [uuid::Uuid; 3]) {
     let nim = shell.read_app(|app| app.party.by_hand.members()[0].id);
     let sessions = ["2025-12-30", "2026-01-01", "2026-02-01"].map(|date| {
         let session = shell.update_app(|app| {
-            app.sessions.gv_start_new_session();
+            app.sessions.gv_start_new_session().unwrap();
             app.sessions.gv_form_set(FormField::Date, date);
             app.sessions.gv_form_create(&app.timeline);
             app.sessions.gv_selected().unwrap()
