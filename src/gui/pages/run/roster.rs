@@ -1187,17 +1187,16 @@ fn condition_parts(p: &Participant, condition: &Condition, rolled: bool) -> Vec<
         Some(Time::Recharge { spent: false, .. }) if rolled => Some("recharged".to_owned()),
         _ => condition.count(),
     };
-    let base = name.split(" (").next().unwrap_or(&name).trim();
+    let official = splat_content::combat::official_condition(&name);
     // The name can be cut. The level of Exhaustion never is.
     let level = name.strip_prefix("Exhaustion ").map(str::to_owned);
     let words = match (&count, &level) {
         (Some(_), _) => name.clone(),
-        (None, Some(_)) => base.to_owned(),
+        (None, Some(_)) => "Exhaustion".to_owned(),
         (None, None) => condition.words(),
     };
-    let mut official = crate::encounter_run::effect::CONDITIONS.iter();
     let title = part(words.clone(), color);
-    let title = if official.any(|(_, official)| official.eq_ignore_ascii_case(base)) {
+    let title = if let Some(base) = official {
         let rule = name.clone();
         let card = named(format!("run-rule-{}-{base}", p.key));
         let at = card.clone();

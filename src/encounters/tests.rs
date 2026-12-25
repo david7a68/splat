@@ -1760,6 +1760,14 @@ fn undo_puts_back_only_what_its_act_left() {
         assert_eq!(desk.draft().rows, before, "{made_by}");
         assert_eq!(desk.page.open.row_acts.newest_first().count(), 1);
     }
+    let groups = desk.draft().groups.len();
+    desk.page.new_owned_group();
+    assert_eq!(back(&mut desk), None);
+    assert_eq!(desk.draft().rows, before, "only the new group goes");
+    assert_eq!(
+        (desk.draft().groups.len(), desk.draft().add_to),
+        (groups, None)
+    );
     let made = desk.page.change_one(&scout).unwrap();
     desk.page.move_row(&made, &RowMove::Down);
     desk.page.set_count(&made, &Ok(2));
@@ -2862,6 +2870,11 @@ fn a_comparison_names_what_differs_in_the_dms_words() {
     ];
     assert_eq!(lines, expected);
     assert!(disk::differences(&draft, &draft).is_empty());
+    // The closing fence can end the file.
+    let short = "---\nsplat_schema: 2\nsplat_name: Bridge Ambush\n---";
+    let lines = disk::differences(short, disk).into_iter();
+    let lines: Vec<_> = lines.map(|(of, _)| of).collect();
+    assert_eq!(lines, ["Name", "Notes", "Roster"]);
     // Another target under the same identity, and a value in another cell, are changes.
     let other = draft.replace("Characters/Bran", "Characters/Ada");
     assert_eq!(DiskView::compare([&draft, &other]).changed, 1);

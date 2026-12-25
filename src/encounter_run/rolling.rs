@@ -595,8 +595,16 @@ impl Run {
 
     pub(super) fn keep_kinds(&mut self, outcome: &Outcome) {
         if let Some(armed) = &mut self.dock.armed {
-            let kinds = outcome.damage.as_ref().map(|damage| damage.by_kind.clone());
-            armed.kinds = kinds.unwrap_or_default();
+            // A defence halves all the damage of one type together.
+            armed.kinds.clear();
+            for (amount, kind) in outcome.damage.iter().flat_map(|damage| &damage.by_kind) {
+                let lower = |kind: &Option<String>| kind.as_ref().map(|kind| kind.to_lowercase());
+                let mut kinds = armed.kinds.iter_mut();
+                match kinds.find(|(_, other)| lower(other) == lower(kind)) {
+                    Some((sum, _)) => *sum += amount,
+                    None => armed.kinds.push((*amount, kind.clone())),
+                }
+            }
         }
     }
 
@@ -1153,6 +1161,11 @@ impl Run {
             {
                 *roll = first.clone();
                 self.natural = Natural::of(Some(first)).map(|natural| (natural, false));
+            }
+            if let Some(save) = &mut self.dying
+                && Some(&save.rolled) == old
+            {
+                save.rolled = first.clone();
             }
             self.badge(kept.actor, first.headline());
         }
@@ -2596,6 +2609,20 @@ mod tests {
         assert_eq!(run.badge_of(ACTOR), "19 Strength check");
         assert!(!run.has_inspiration(ACTOR) && !run.rerolls(ACTOR));
 
+        // A death save has the answer of the new die, and Enter marks that one.
+        let mut run = inspired(Inspiration::Reroll);
+        let rule = run.initiative().clone();
+        run.fixture_row(ACTOR).follow_rule(&rule);
+        run.fixture_row(ACTOR).set_hp(Some(0));
+        run.play(Command::DeathSaves(ACTOR, 1, 1));
+        run.select(ACTOR);
+        run.faces([5, 17]);
+        run.use_link(RollLink::d20(D20::DeathSave, 0, ""));
+        run.choose(ACTOR, "5 on the d20");
+        run.enter();
+        let hero = run.row(ACTOR);
+        assert_eq!((hero.successes, hero.failures), (2, 1));
+
         // A die of a player's attack. The DM's ruling stays with the d20 that it is about.
         for (die, face, amount) in [
             ("1 on 1d6 fire", 6, "15"),
@@ -3361,6 +3388,17 @@ mod tests {
         assert!(run.strike().is_none() && run.amount() == "4");
         run.enter();
         assert_eq!(run.hp_change(2), Some(-4));
+
+        // Two parts of one type are halved together.
+        let mut link = spear();
+        if let RollLink::D20 { damage, .. } = &mut link {
+            *damage = vec![part("1d6 + 2", "Piercing"), part("1d4", "piercing")];
+        }
+        run.use_link(link);
+        run.faces([16, 3, 3]);
+        run.target(1, None);
+        assert_eq!(run.amount(), "8");
+        assert!(run.choice(1, "Use 4 in Amount: it holds").is_some());
     }
 
     /// Ctrl+click aims with disadvantage, and adds a target when nothing is aimed.

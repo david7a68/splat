@@ -5,7 +5,8 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
 use splat_content::combat::{CONDITIONS, exhaustion};
-use splat_party::members::{Draft, Field, Form, OnDisk, SAVE_OR_DISCARD, is_condition};
+use splat_content::content::overrides::one_condition;
+use splat_party::members::{Draft, Field, Form, OnDisk, SAVE_OR_DISCARD};
 
 pub(super) fn add(root: &mut SplatRoot) {
     super::uncover(root);
@@ -176,12 +177,12 @@ fn conditions(
     let known = || CONDITIONS.iter().map(|(_, name)| *name);
     let mut names: Vec<_> = known().map(str::to_owned).collect();
     for name in saved.iter().chain(held) {
-        if !names.iter().any(|known| is_condition(name, known)) {
+        if !names.iter().any(|known| one_condition(name, known)) {
             names.push(name.clone());
         }
     }
     let boxes = names.into_iter().map(|name| {
-        let is = |held: &&String| is_condition(held, &name);
+        let is = |held: &&String| one_condition(held, &name);
         let on = held.iter().any(|held| is(&held));
         // Off and on again gives the words of the note, with the level of Exhaustion.
         let words = saved.iter().find(is).unwrap_or(&name).clone();

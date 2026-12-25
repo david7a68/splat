@@ -8,7 +8,7 @@ pub use splat_campaign::party_hp::{Carry, Given, Health, Mark};
 use splat_content::content::{
     Entry,
     inspiration::Inspiration,
-    overrides::{Base, Overrides, condition_names, same_condition},
+    overrides::{Base, Overrides, condition_names, one_condition},
     sides::Sides,
 };
 use splat_content::dice::Random;
@@ -331,7 +331,7 @@ impl Participant {
             .unwrap_or_default();
         base.conditions = conditions.clone();
         for condition in &overrides.conditions {
-            if !conditions.iter().any(|c| same_condition(c, condition)) {
+            if !conditions.iter().any(|c| one_condition(c, condition)) {
                 conditions.push(condition.clone());
             }
         }

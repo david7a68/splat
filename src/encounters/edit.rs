@@ -804,29 +804,29 @@ impl Encounters {
         draft.add_to = source.is_none().then_some(id);
         let made = group.clone();
         draft.groups.push(group);
-        if source.is_some() {
-            let words = format!("Copied “{name}” for later.");
-            let label = format!("Undo copy {name}");
-            let object = format!("group:{id}");
-            self.row_done(
-                Owner::Rows(Table::Group(id)),
-                &object,
-                words,
-                label,
-                move |world| {
-                    let groups = &mut world.open.draft.as_mut()?.groups;
-                    let same = |group: &Doc<Team>| {
-                        group.id == id
-                            && group.typed.is_empty()
-                            && **group == *made
-                            && group.notes.as_str() == made.notes.as_str()
-                    };
-                    let at = groups.iter().position(same)?;
-                    groups.remove(at);
-                    Some(())
-                },
-            );
-        }
+        let (words, label) = match source {
+            Some(_) => (format!("Copied “{name}” for later."), "Undo copy"),
+            None => (format!("Added “{name}” for later."), "Undo add"),
+        };
+        self.row_done(
+            Owner::Rows(Table::Group(id)),
+            &format!("group:{id}"),
+            words,
+            format!("{label} {name}"),
+            move |world| {
+                let draft = world.open.draft.as_mut()?;
+                let same = |group: &Doc<Team>| {
+                    group.id == id
+                        && group.typed.is_empty()
+                        && **group == *made
+                        && group.notes.as_str() == made.notes.as_str()
+                };
+                let at = draft.groups.iter().position(same)?;
+                draft.groups.remove(at);
+                draft.add_to.take_if(|target| *target == id);
+                Some(())
+            },
+        );
         self.focus_group = Some(id);
         self.pane = NarrowPane::Roster;
     }
