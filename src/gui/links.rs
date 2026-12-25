@@ -7,7 +7,7 @@ use crate::lookup::{Changed, ContentIndex, EntryFile, IndexRead, NoteFile, card:
 use crate::persistence::Campaign;
 use crate::sessions::StoryTask;
 use crate::timeline::EventNames;
-use crate::world::{SuggestedPlace, UnmakeError, WorldType, attach, world_type};
+use crate::world::{SuggestedPlace, UnmakeError, WorldType, attach, indexed_path, world_type};
 use crate::{Page, Splat};
 use gpui::{App, Context, WeakEntity, Window};
 use kit::note_editor::{EntryName, NamePlace, NpcAction, NpcCard};
@@ -666,10 +666,6 @@ fn unmake_linked(
     Ok(())
 }
 
-fn slashed(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
-}
-
 /// Save `image` where the campaign keeps the images of `note`, and name that folder. An image that
 /// is in the campaign gives its link only. The first bytes give its kind.
 pub(crate) fn attach(
@@ -717,7 +713,7 @@ pub(crate) fn attach(
     } else if folder == campaign {
         "the campaign folder".to_owned()
     } else {
-        slashed(folder.strip_prefix(campaign).unwrap_or(&folder))
+        indexed_path(campaign, &folder)
     };
     Ok((made.embed.clone(), Some((made, words))))
 }
@@ -1149,8 +1145,7 @@ impl CampaignLinks {
         let Some((made, folder)) = made else {
             return Ok(kit::Attached { embed, made: None });
         };
-        let inside = made.path.strip_prefix(&campaign.path);
-        let written = Changed::note(campaign.id, &inside.map(slashed).unwrap_or_default());
+        let written = Changed::note(campaign.id, &indexed_path(&campaign.path, &made.path));
         let _ = self.in_root(cx, |root| {
             root.app.lookup.files_written(written.clone());
             Ok(())

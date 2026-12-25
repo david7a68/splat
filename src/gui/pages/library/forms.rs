@@ -221,7 +221,7 @@ pub(super) fn folder_combo(
     let main = [("Main folder", "")].into_iter();
     let choices = main.chain(folders.map(|folder| (folder.as_str(), folder.as_str())));
     let suggestions = choices.fold(
-        kit::MenuButton::icon(menu, button),
+        kit::MenuButton::new(menu, button),
         |menu, (label, folder)| {
             let (set, chosen) = (set.clone(), folder.to_owned());
             menu.item(

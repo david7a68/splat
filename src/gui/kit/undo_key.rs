@@ -644,15 +644,7 @@ pub(crate) fn press(root: &mut SplatRoot, id: ResultOrder) {
 impl SplatRoot {
     /// The step that the key takes next on a page without a running fight.
     pub(crate) fn next_step(&mut self, redo: bool) -> Option<(ResultOrder, String)> {
-        let steps = STORES.iter().filter_map(|(_, visit)| {
-            let mut command = Command::Find(redo, None);
-            visit(self, &mut command);
-            match command {
-                Command::Find(_, step) => step,
-                _ => None,
-            }
-        });
-        let step = steps.max_by_key(|step| (step.order, step.id))?;
+        let (step, ..) = self.newest(redo, false)?;
         Some((step.id, step.label))
     }
 

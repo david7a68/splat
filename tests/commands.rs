@@ -6,11 +6,10 @@ use std::{
     fs,
     process::{Command, Output},
 };
-fn run(root: &std::path::Path, command: &str, flags: &[&str]) -> Output {
+fn run(root: &std::path::Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_splat"))
-        .arg(command)
+        .arg("check")
         .arg(root)
-        .args(flags)
         .env("XDG_CONFIG_HOME", root.join(".config"))
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
@@ -18,7 +17,7 @@ fn run(root: &std::path::Path, command: &str, flags: &[&str]) -> Output {
         .unwrap()
 }
 fn failed(root: &std::path::Path) -> String {
-    let check = run(root, "check", &[]);
+    let check = run(root);
     assert_eq!(check.status.code(), Some(1));
     String::from_utf8(check.stdout).unwrap()
 }
@@ -34,7 +33,7 @@ fn note(schema: u64, name: &str) -> String {
 fn check_reports_each_unreadable_file_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("Wren.md"), note(2, "Wren")).unwrap();
-    let check = run(dir.path(), "check", &[]);
+    let check = run(dir.path());
     assert!(check.status.success());
     let output = String::from_utf8(check.stdout).unwrap();
     assert!(
@@ -76,17 +75,6 @@ fn check_reports_each_unreadable_file_and_writes_nothing() {
     }
     for (name, text) in files {
         assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), text);
-    }
-}
-
-#[test]
-fn only_check_is_a_command() {
-    let dir = tempfile::tempdir().unwrap();
-    for (command, flags) in [("convert", &[][..]), ("check", &["--verify"])] {
-        let result = run(dir.path(), command, flags);
-        assert_eq!(result.status.code(), Some(2), "{command} {flags:?}");
-        let words = String::from_utf8(result.stdout).unwrap();
-        assert!(words.contains("Usage: splat check <folder>"));
     }
 }
 

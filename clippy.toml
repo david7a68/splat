@@ -20,7 +20,7 @@ disallowed-methods = [
     # campaign folder (the config and cache folders, a test's fixtures) allows it with its reason.
     { path = "std::fs::write", reason = "write a campaign file through `splat_campaign::file_batch::write` with the bytes Splat read, or a Splat-owned file through `file_batch::owned`" },
     { path = "std::fs::rename", reason = "move a campaign file through `splat_campaign::file_batch::move_new` (it never replaces a file); replace one through `file_batch::write`" },
-    { path = "std::fs::remove_file", reason = "remove a campaign file through `splat_campaign::file_batch` (`remove_read` or `remove_seen` for an act with Undo: its `Removed` keeps the bytes, or names Splat’s own file with `forget_own`; `trash_seen` or `discard`, to the system Trash), or a Splat-owned file through `file_batch::owned`" },
+    { path = "std::fs::remove_file", reason = "remove a campaign file through `splat_campaign::file_batch` (`remove_read` or `remove_seen` for an act with Undo: each returns the removed bytes; `trash_seen` or `discard`, to the system Trash), or a Splat-owned file through `file_batch::owned`" },
     { path = "std::fs::remove_dir_all", reason = "remove campaign files one by one through `splat_campaign::file_batch`, each against what Splat read" },
     { path = "std::fs::copy", reason = "write the copy through `splat_campaign::file_batch::write` with `None` as expected (a new file)" },
     { path = "std::fs::hard_link", reason = "Splat makes no second name for a campaign file" },

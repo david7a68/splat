@@ -79,7 +79,6 @@ pub enum Mark {
 pub fn target<E, T>(
     element: Stateful<E>,
     accepts: impl Fn(&T, &App) -> bool + 'static,
-    mark: impl Fn(&T) -> Mark + 'static,
     on_drop: impl Fn(&T, &mut Window, &mut App) + 'static,
 ) -> Stateful<E>
 where
@@ -90,7 +89,7 @@ where
         drag.downcast_ref::<T>()
             .is_some_and(|drag| accepts(drag, cx))
     });
-    target_with_feedback(target, move |drag, _| Some(mark(drag)), on_drop)
+    target_with_feedback(target, |_, _| Some(Mark::Into), on_drop)
 }
 
 pub fn target_with_feedback<E, T>(
@@ -113,8 +112,4 @@ where
             Some(Mark::After) => style.border_b(line).mb(-line).border_color(c.accent),
         })
         .on_drop(move |drag: &T, window, cx| on_drop(drag, window, cx))
-}
-
-pub fn escape(window: &mut Window, cx: &mut App) -> bool {
-    cx.stop_active_drag(window)
 }

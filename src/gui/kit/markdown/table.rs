@@ -2,7 +2,7 @@
 //! not fit scrolls sideways beside its fixed first column. In the editor its cells are open.
 use super::parse::{Cell as Words, Table};
 use super::source::{BlockSource, Editable, Look, Recorder, control};
-use super::{draw::dotted, draw::runs, select, words};
+use super::{draw::dotted, draw::runs, select};
 use crate::gui::icons;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::{self, flex_row, menu, v_flex};
@@ -20,6 +20,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
+#[derive(Clone, Copy)]
 pub(crate) enum Action {
     Insert(Insert),
     Delete(Delete),
@@ -57,13 +58,12 @@ pub(crate) fn cell_menu(
     rectangular: bool,
     columns: usize,
 ) -> menu::LayerMenu {
-    let item = |label: &'static str, action: fn(Insert, Delete) -> Action, how, delete| {
+    let item = |label: &'static str, action: Action| {
         let act = editor.act.clone();
-        menu::MenuItem::new(label)
-            .on_click(move |_, window, cx| act(cell, action(how, delete), window, cx))
+        menu::MenuItem::new(label).on_click(move |_, window, cx| act(cell, action, window, cx))
     };
     for (how, key, label) in INSERTIONS {
-        let item = item(label, |how, _| Action::Insert(how), how, Delete::Row)
+        let item = item(label, Action::Insert(how))
             .key(kit::Chord::CtrlAlt(key).words())
             .blocked(how.blocked(cell, rectangular));
         layer = layer.item(match how == Insert::Above {
@@ -76,9 +76,8 @@ pub(crate) fn cell_menu(
         false => Some("Edit uneven rows as Markdown."),
         true => (columns == 1).then_some("Keep at least one column."),
     };
-    let delete = |label, delete| item(label, |_, how| Action::Delete(how), Insert::Above, delete);
-    let source = |_, _| Action::Source;
-    let source = item("Edit table as Markdown", source, Insert::Above, Delete::Row);
+    let delete = |label, how| item(label, Action::Delete(how));
+    let source = item("Edit table as Markdown", Action::Source);
     layer
         .item(delete("Delete row", Delete::Row).rule_before().blocked(row))
         .item(delete("Delete column", Delete::Column).blocked(column))

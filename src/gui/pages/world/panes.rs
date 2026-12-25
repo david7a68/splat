@@ -440,7 +440,7 @@ fn repair(
         let label = format!("Go to line {number}");
         kit::button::line([kit::Button::quiet("world-repair-line", label).on_click(
             move |_, window, cx| {
-                let words = handle.shown_words(cx);
+                let words = handle.words(cx);
                 let lines = words.split_inclusive('\n').take(number.saturating_sub(1));
                 handle.set_caret(lines.map(str::len).sum(), cx);
                 handle.focus(window, cx);

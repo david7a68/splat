@@ -13,7 +13,7 @@ pub(crate) fn button(
     let count = crate::design::components::grouped_number(words);
     let trigger = IconButton::new(trigger, crate::gui::icons::OUTLINE, "Sections");
     let trigger = trigger.hint("Sections and word count");
-    MenuButton::icon(id, trigger).heading(format!("{count} {noun}"))
+    MenuButton::new(id, trigger).heading(format!("{count} {noun}"))
 }
 
 /// Build on demand. The caller validates the note and its revision on activation.

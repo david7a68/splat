@@ -7,10 +7,9 @@ mod file;
 pub(crate) mod gallery;
 #[cfg(test)]
 pub(crate) mod harness;
-#[allow(dead_code, reason = "a set of icons, not all in use")]
 pub mod icons;
 pub(crate) mod keys;
-#[allow(dead_code, unused_imports, reason = "the gallery shows every part")]
+#[allow(dead_code, reason = "the gallery shows every part")]
 pub mod kit;
 mod links;
 mod live_rolls;
@@ -24,7 +23,6 @@ mod recovery;
 mod recovery_tests;
 #[cfg(test)]
 mod tests;
-#[allow(dead_code, reason = "the whole token set, not all in use")]
 pub mod theme;
 mod touchpad;
 
@@ -299,7 +297,7 @@ impl SplatRoot {
             // A drag ends first, then a link's card. A find bar and a link picker take their own.
             let took = kit::link_card::page_key(key, window, cx)
                 || escape
-                    && (kit::drag::escape(window, cx)
+                    && (cx.stop_active_drag(window)
                         || kit::link_card::escape(window, cx)
                         || !kit::field::clears_on_escape(window)
                             && !kit::find::bar_has_keyboard(window)
@@ -1200,7 +1198,6 @@ fn begin_kit_frame(window: &mut Window, cx: &mut App) {
 }
 
 fn window_surface() -> gpui::Div {
-    let normal = (gpui::FontWeight::NORMAL, gpui::FontStyle::Normal);
     div()
         .capture_any_mouse_down(kit::pane_step::before_press)
         .capture_any_mouse_up(kit::pane_step::before_release)
@@ -1210,7 +1207,7 @@ fn window_surface() -> gpui::Div {
         .size_full()
         .bg(colors().page)
         .text_color(colors().text)
-        .font(theme::font(theme::family::UI, normal.0, normal.1))
+        .font(theme::Type::Body.font())
         .text_size(theme::Type::Body.size_px())
 }
 

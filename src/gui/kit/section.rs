@@ -4,7 +4,7 @@ use crate::gui::kit::v_flex;
 use crate::gui::theme::{ICON_SLOT, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
-    Window, div, prelude::*, px,
+    Window, prelude::*, px,
 };
 use std::rc::Rc;
 

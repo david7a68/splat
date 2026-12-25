@@ -1,7 +1,7 @@
 //! What Find searches in a document: the words it shows, each match kept where it is drawn.
 use super::parse::{Block, Words};
 use super::select::word_ground;
-use super::source::{BlockSource, Map};
+use super::source::BlockSource;
 use crate::gui::kit::{field::AreaLines, find::Needle};
 use gpui::{App, Bounds, Entity, Hsla, Pixels, Window};
 use gpui_component::input::TextareaState;

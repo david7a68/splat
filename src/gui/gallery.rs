@@ -269,7 +269,12 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
             .more(kit::MenuItem::new("Rare act").on_click(press(cx, "Rare act")));
     } else {
         let kind = root.gallery().kind.or(Some(KINDS[0]));
-        let scope = kit::Dropdown::new("g-scope", "What the page shows", KINDS, kind);
+        let scope = kit::Dropdown::keyed(
+            "g-scope",
+            "What the page shows",
+            KINDS.map(|kind| (kind, kind)),
+            kind,
+        );
         let scope = scope
             .small()
             .on_select(kit::on_edit(cx, |root, kind: &&str| {
@@ -362,11 +367,16 @@ fn controls<V: Host>(
         .on_change(kit::on_edit(cx, |root, words: &str| {
             words.clone_into(&mut root.gallery_mut().name)
         }));
-    let kind = kit::Dropdown::new("g-kind", "Kind", KINDS, gallery.kind)
-        .placeholder("Choose a kind")
-        .on_select(kit::on_edit(cx, |root, kind: &&str| {
-            root.gallery_mut().kind = Some(*kind)
-        }));
+    let kind = kit::Dropdown::keyed(
+        "g-kind",
+        "Kind",
+        KINDS.map(|kind| (kind, kind)),
+        gallery.kind,
+    )
+    .placeholder("Choose a kind")
+    .on_select(kit::on_edit(cx, |root, kind: &&str| {
+        root.gallery_mut().kind = Some(*kind)
+    }));
     let fights = kit::Picker::new("g-picker", "Fight", Fights, cx)
         .chosen(
             gallery

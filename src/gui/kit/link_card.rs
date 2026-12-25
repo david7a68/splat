@@ -14,7 +14,7 @@ const FACE: Pixels = gpui::px(32.0);
 
 pub const WAIT: Duration = Duration::from_millis(500);
 
-/// Two hints wide: a condition's rule is a few short paragraphs.
+/// Wider than a hint: a condition's rule is a few short paragraphs.
 const RULE_WIDTH: Pixels = gpui::px(420.0);
 
 /// What a card describes.

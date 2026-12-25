@@ -54,7 +54,7 @@ fn value(
     let input = input.name(label).warning(warning.clone());
     let words = format!("Suggestions for {label}");
     let button = kit::IconButton::new(format!("{id}-suggest"), icons::DOWN, words);
-    let menu = kit::MenuButton::icon(format!("{id}-menu"), button);
+    let menu = kit::MenuButton::new(format!("{id}-menu"), button);
     let menu = field.choices.iter().fold(menu, |menu, choice| {
         let set = kit::clicked(cx, |root: &mut SplatRoot| {
             root.app.library.set_field(label, choice);

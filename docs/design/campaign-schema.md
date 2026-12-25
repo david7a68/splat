@@ -2,7 +2,6 @@
 
 > Character storage update: the [implemented character cache](character-cache.md)
 > supersedes earlier memory-only restrictions for D&D Beyond character records.
-> Encounter run state and encounter integration remain separate future work.
 
 Status: completed candidate field contract for the note model, for the agreed scope.
 Documentation only; existing settings, credentials and campaign folders are

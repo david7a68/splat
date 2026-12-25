@@ -454,7 +454,7 @@ pub(crate) fn parted(
     Label::new(words, text, None)
 }
 
-/// Gives the words that have their own ground to what `Placed` paints first.
+/// Gives the words that have their own ground to what `PlacedRows` paints first.
 pub(super) fn ground(layout: &gpui::TextLayout, (fills, grounds): &Fills, window: &Window) {
     if fills.is_empty() {
         return;

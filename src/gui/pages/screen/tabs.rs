@@ -234,7 +234,7 @@ pub(super) fn tab_actions(
         menu
     } else {
         let button = kit::IconButton::overflow(trigger, label).hint("Tab actions");
-        kit::MenuButton::icon(menu_id, button)
+        kit::MenuButton::new(menu_id, button)
     };
     if tile.tabs.len() > 1 {
         if compact
@@ -272,7 +272,7 @@ pub(super) fn add_menu(
     let menu = if !arranging && tile.tabs.is_empty() {
         kit::MenuButton::link(menu_id, kit::Link::new(add, "Add tab"))
     } else {
-        kit::MenuButton::icon(menu_id, kit::IconButton::new(add, icons::ADD, "Add tab"))
+        kit::MenuButton::new(menu_id, kit::IconButton::new(add, icons::ADD, "Add tab"))
     };
     let dest = Destination::Tile(key.clone(), arranging);
     catalog(menu, dest, Some(tile), grid, cx).into_any_element()

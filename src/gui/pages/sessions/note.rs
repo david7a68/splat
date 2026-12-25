@@ -1,5 +1,5 @@
 //! The session's note saves a moment after the DM stops and at Ctrl+S. If the file
-//! changes on disk, show the draft beside the file (`grouped_draft_comparison`).
+//! changes on disk, show the draft beside the file (`with_comparison`).
 use super::NoteView;
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::{SplatRoot, icons, kit, theme, theme::TypeFace as _};

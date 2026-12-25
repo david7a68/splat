@@ -1,8 +1,8 @@
-use super::{OnClick, button::Press, target, target_as};
+use super::{button::Press, target, target_as};
 use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XL, XS, colors};
 use gpui::{
     App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    Styled, Window, div, prelude::*,
 };
 
 /// Outside running text. Links in a note are blue with a line (`markdown`).
@@ -28,10 +28,6 @@ enum Fit {
     Whole,
     Wrap,
     Cut,
-}
-
-pub fn link(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Link {
-    Link::new(id, words)
 }
 
 impl Link {

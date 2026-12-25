@@ -1,4 +1,4 @@
-//! The Notes panel beside another page (`Sessions::notes_panel`, Ctrl+J): the note of the session
+//! The Notes panel beside another page (Ctrl+J): the note of the session
 //! being played, from its `## What happened` on, with its title, date, state and close icon.
 use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::NotesPanel;

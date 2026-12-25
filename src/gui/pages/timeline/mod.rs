@@ -247,7 +247,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .size_full()
         .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
             let key = &event.keystroke;
-            if key.key == "escape" && kit::drag::escape(window, cx) {
+            if key.key == "escape" && cx.stop_active_drag(window) {
                 cx.stop_propagation();
                 cx.notify();
                 return;
@@ -600,13 +600,13 @@ fn clock_repair(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::D
     let order = book.shape();
     let link = if let Some(at) = first {
         let id = book.events()[at].id.clone();
-        kit::link("timeline-move-clock", "Move day 1 before the first event").on_click(
+        kit::Link::new("timeline-move-clock", "Move day 1 before the first event").on_click(
             kit::clicked(cx, move |root| {
                 place(root, &id, None, &order);
             }),
         )
     } else {
-        kit::link("timeline-start-clock", "Add day 1 before the first event").on_click(
+        kit::Link::new("timeline-start-clock", "Add day 1 before the first event").on_click(
             kit::clicked(cx, move |root| {
                 insert(root, Insertion::FirstDay(None), Some((&order, None)))
             }),
@@ -811,7 +811,7 @@ fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
     .width(DESTINATION_WIDTH)
     .chosen(name(current), current.map(Session::Named));
     let back = (current != playing).then(|| {
-        kit::link("timeline-return-to-play", format!("Use {}", name(playing))).on_click(
+        kit::Link::new("timeline-return-to-play", format!("Use {}", name(playing))).on_click(
             kit::clicked(cx, |root| root.app.sessions.follow_play_for_events()),
         )
     });

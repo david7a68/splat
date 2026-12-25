@@ -144,10 +144,10 @@ pub use find::{FindBar, FindHandle};
 pub use fold::FoldHeading;
 pub use key_list::{KeptIndex, KeyList, Keys, ROW_KEYS, RowAction, RowCommand, RowIds, RowIndex};
 pub use key_table::{Chord, Held, KeyRow};
-pub use link::{Link, link};
-pub use list::{Listed, Row, selected_look, selected_mark, two_line_row, unsaved_mark};
+pub use link::Link;
+pub use list::{Row, selected_look, selected_mark, two_line_row, unsaved_mark};
 pub use list_input::ListCommand;
-pub use list_place::{ListPlace, ListPlaces, PlaceKey, RowKey};
+pub use list_place::{ListPlaces, PlaceKey, RowKey};
 pub use markdown::{Markdown, markdown};
 pub(crate) use markdown::{ProseSize, TileProse};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, raised};
@@ -535,9 +535,7 @@ pub(crate) mod probe {
     }
 
     pub(crate) fn text_bounds(matches: impl Fn(&str) -> bool) -> Option<Bounds<Pixels>> {
-        PAINTED.with_borrow(|parts| {
-            query::unique(parts, |part| matches(&part.name)).map(|part| part.bounds)
-        })
+        unique_text(|name, _| matches(name)).map(|(_, bounds)| bounds)
     }
 
     #[derive(PartialEq, Debug)]
@@ -634,13 +632,7 @@ pub(crate) mod probe {
     }
 
     pub(crate) fn find_all(name: &str) -> Vec<Bounds<Pixels>> {
-        TARGETS.with_borrow(|targets| {
-            targets
-                .iter()
-                .filter(|target| target.name.as_ref() == name)
-                .map(|target| target.bounds)
-                .collect()
-        })
+        seen(name).into_iter().map(|(bounds, _)| bounds).collect()
     }
 
     pub(crate) fn unique_name(mut matches: impl FnMut(&str) -> bool) -> Option<String> {

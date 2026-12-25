@@ -4,7 +4,7 @@ use super::button::element_name;
 use super::field::{self, Links};
 use super::markdown::{Landing, Markdown, Previews, ProseSize, TaskEnd, View, Visual};
 use super::{Chord, KeyRow, find, target};
-use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, NOTE_MEASURE, PANEL_MIN_WIDTH, S, Type};
+use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, NOTE_MEASURE, S, Type};
 use crate::gui::theme::{TypeExt as _, TypeFace as _, XS, colors};
 use crate::lookup::{NoteFile, card::Destination};
 use gpui::{

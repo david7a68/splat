@@ -313,10 +313,7 @@ impl Hero {
         let inventory: Value = inventory.collect();
         let conditions = self.conditions.iter().map(|name| json!({"name": name}));
         let conditions: Value = conditions.collect();
-        let id: u64 = self
-            .id
-            .parse()
-            .map_err(|e: std::num::ParseIntError| e.to_string())?;
+        let id: u64 = self.id.parse().unwrap();
         let campaign: u64 = REMOTE_CAMPAIGN.parse().unwrap();
         // One hero has no portrait, as many D&D Beyond characters have none.
         let portrait = (self.name != "Oren Thistlewick")

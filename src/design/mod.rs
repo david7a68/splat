@@ -21,5 +21,4 @@ pub use comparison::{Aligned, aligned};
 pub use components::*;
 pub use layout::{ACTION_GAP, Unsaved};
 pub use save::{CHANGED_ON_DISK, NO_CHANGES, Save, SaveWord, discarded_draft};
-pub use splat_campaign::and_list;
 pub use tokens::*;

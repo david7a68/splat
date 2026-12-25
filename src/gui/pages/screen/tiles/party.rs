@@ -422,7 +422,7 @@ pub(super) fn view(room: &mut Room) -> View {
     let mut left = room.actions - S;
     if rest && room.actions >= kit::IconButton::SIZE {
         let button = kit::IconButton::new(room.id("party-rest"), icons::LONG_REST, "Rest party");
-        let menu = kit::MenuButton::icon(room.id("party-rest-menu"), button);
+        let menu = kit::MenuButton::new(room.id("party-rest-menu"), button);
         let menu = rest_menu(menu, room.root, &room.key, room.window, room.cx);
         actions.push(menu.into_any_element());
         left -= kit::IconButton::SIZE + XS;

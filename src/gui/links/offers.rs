@@ -407,19 +407,6 @@ mod tests {
             let at = index.at_path(path).expect(path);
             note_key(&index, at)
         };
-        // `|` stands for the label. The number is the row that Enter takes.
-        let offers = |near: &[NoteKey], words: &str| {
-            let offers = Offers::new(&index, None, &[], near, None, words);
-            let mut rows: Vec<_> = offers
-                .rows
-                .iter()
-                .map(|row| row.words.to_string())
-                .collect();
-            if let Some((at, label)) = offers.second_part {
-                rows.insert(at, format!("| {label}"));
-            }
-            (rows, offers.enter(true), offers.more)
-        };
         let reeds: Vec<_> = reeds.iter().map(String::as_str).collect();
         // The words, the rows, the row that Enter takes, and whether more rows match.
         let table = [
@@ -500,8 +487,17 @@ mod tests {
             ("ash tower of glass", &[], 0, false),
         ];
         let found = table.map(|(words, ..)| {
-            let (rows, enter, more) = offers(&[], words);
-            (words, rows, enter, more)
+            let offers = Offers::new(&index, None, &[], &[], None, words);
+            let mut rows: Vec<_> = offers
+                .rows
+                .iter()
+                .map(|row| row.words.to_string())
+                .collect();
+            // `|` stands for the label. The number is the row that Enter takes.
+            if let Some((at, label)) = offers.second_part {
+                rows.insert(at, format!("| {label}"));
+            }
+            (words, rows, offers.enter(true), offers.more)
         });
         let expected = table.map(|(words, rows, enter, more)| {
             let rows: Vec<_> = rows.iter().map(|row| row.to_string()).collect();

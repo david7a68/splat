@@ -1,7 +1,7 @@
 //! Splat's tokens (`design::tokens`, `docs/design-system.md`) as GPUI values. Pages and kit parts
 //! take every colour, size and font from here.
 use crate::design::tokens;
-use gpui::{App, FontStyle, FontWeight, Hsla, Pixels, SharedString, Styled, TextAlign, px};
+use gpui::{App, FontStyle, FontWeight, Hsla, Pixels, SharedString, Styled, px};
 use std::{borrow::Cow, sync::LazyLock};
 
 #[derive(Clone, Copy, Debug)]
@@ -174,10 +174,6 @@ pub trait TypeFace: Sized {
     fn icons() -> gpui::Font {
         self::font(family::ICONS, FontWeight::NORMAL, FontStyle::Normal)
     }
-
-    fn capitals(self) -> bool {
-        self.role() == Type::Label
-    }
 }
 
 impl TypeFace for Type {
@@ -203,11 +199,6 @@ pub trait TypeExt: Styled + Sized {
     fn ty_at(self, ty: Type, size: f32) -> Self {
         let line = ty.line_px() * (size / ty.size());
         self.ty(ty).text_size(px(size)).line_height(line)
-    }
-
-    fn number_align(mut self) -> Self {
-        self.text_style().text_align = Some(TextAlign::Right);
-        self
     }
 }
 

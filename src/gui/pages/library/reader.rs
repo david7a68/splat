@@ -777,7 +777,7 @@ fn disk_body(library: &Library, file: &FileId, cx: &mut Context<SplatRoot>) -> A
     });
     let (tone, risk) = match disk {
         DiskChange::Unreadable(_) => (kit::Tone::Error, kit::message::DraftRisk::Undo),
-        DiskChange::Missing => (kit::Tone::Warning, kit::message::DraftRisk::Missing),
+        DiskChange::Missing => (kit::Tone::Warning, kit::message::DraftRisk::Undo),
         _ => (kit::Tone::Warning, kit::message::DraftRisk::Write),
     };
     let mut message =

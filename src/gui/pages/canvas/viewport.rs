@@ -1129,7 +1129,7 @@ fn begin(
         // The name of a group is a part of the board. Shift draws a box there, and an arrow over it
         // takes the press. The drag starts after this call.
         return window.defer(cx, |window, cx| {
-            kit::drag::escape(window, cx);
+            cx.stop_active_drag(window);
         });
     }
     let revision = drag.revision;

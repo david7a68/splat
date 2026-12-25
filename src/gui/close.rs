@@ -1,7 +1,7 @@
 //! The close prompt: what closing would lose, by name, and the ways on.
 use super::{SplatRoot, kit, theme};
+use crate::CloseState;
 use crate::unsaved::{Kind, Work};
-use crate::{CloseState, Page};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Window, div};
 use std::rc::Rc;
 
@@ -246,19 +246,13 @@ fn save_run_and_close(
     if root.app.writes_campaign() {
         return;
     }
-    match root.app.with_run_file(|run| run.save_as_new_run()) {
-        Some(Ok(())) => {
-            // The copy has a new id and file: remember both before the window goes.
-            root.checkpoint();
-            root.remember(cx);
-            if !root.app.recovery.failed() && root.should_close(window, cx) {
-                window.remove_window();
-            }
-        }
-        Some(Err(_)) => {}
-        None => {
-            root.app.close_state = CloseState::Open;
-            root.app.page = Page::Run;
+    // The dialog shows why a copy failed.
+    if let Some(Ok(())) = root.app.with_run_file(|run| run.save_as_new_run()) {
+        // The copy has a new id and file: remember both before the window goes.
+        root.checkpoint();
+        root.remember(cx);
+        if !root.app.recovery.failed() && root.should_close(window, cx) {
+            window.remove_window();
         }
     }
 }

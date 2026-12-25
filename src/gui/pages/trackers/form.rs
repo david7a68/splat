@@ -118,7 +118,7 @@ pub(super) fn menu(
             }
         })
     };
-    let menu = kit::MenuButton::icon(name_id(format!("tracker-menu-{key}")), button)
+    let menu = kit::MenuButton::new(name_id(format!("tracker-menu-{key}")), button)
         .item(kit::MenuItem::new("Edit tracker…").on_click(action(false)))
         .item(
             kit::MenuItem::new("Open note")

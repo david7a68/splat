@@ -7,7 +7,7 @@ use crate::gui::kit::markdown::{
     HeadingFolds, LinkTarget, ProseSize, SourceProbe, found, heading_type, link_index_of, table,
 };
 use crate::gui::kit::markdown_source;
-use crate::gui::theme::{S, Type, TypeFace as _, XS, colors};
+use crate::gui::theme::{S, Type, TypeFace as _, XS};
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, EntityInputHandler as _,
     FocusHandle, Focusable as _, Pixels, Point, ScrollHandle, SharedString, Subscription, Window,
@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, TextDecoration, TextareaState, WrappingIndent};
 use splat_content_ui::note_editor::history::{
-    self, BodyRevision, Change, Edit, Joining, Placement, Snapshot,
+    self, BodyRevision, Change, Edit, Placement, Snapshot,
 };
 use splat_note_editor::table::Cell;
 use splat_note_editor::{

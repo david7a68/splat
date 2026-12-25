@@ -67,7 +67,7 @@ impl Marks {
     fn links(&self, root: &SplatRoot, at: usize, cx: &Context<SplatRoot>) -> Vec<kit::Link> {
         let trackers = &root.app.trackers;
         let link = |key, words: String, notice: NoticeRef| {
-            kit::link(key, words)
+            kit::Link::new(key, words)
                 .small()
                 .wrap()
                 .on_click(kit::clicked(cx, move |root| {
@@ -373,7 +373,7 @@ pub(super) fn follow_drag(root: &mut SplatRoot, window: &mut Window, cx: &mut Co
         return;
     };
     if !root.pages.timeline.shown {
-        kit::drag::escape(window, cx);
+        cx.stop_active_drag(window);
         root.app.timeline.acts.refuse("Move cancelled.");
         state.drag = None;
     } else if !cx.has_active_drag() {

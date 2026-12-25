@@ -1140,7 +1140,7 @@ pub(super) fn tile_actions(
         let id = element("swap", key);
         let button = format!("Tile actions for “{title}”");
         let button = kit::IconButton::overflow(element("swap-button", key), button);
-        let mut menu = kit::MenuButton::icon(id, button).items_when_open({
+        let mut menu = kit::MenuButton::new(id, button).items_when_open({
             let (shown, titles) = (shown.clone(), titles.clone());
             let (source, entity) = (key.tile.clone(), cx.entity().downgrade());
             move || swaps(&shown, &titles, &source, &entity)
