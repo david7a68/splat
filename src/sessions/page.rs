@@ -68,7 +68,7 @@ mod rewards;
 #[path = "threads.rs"]
 pub mod threads;
 pub use files::{DraftAct, FolderAct, NewTemplate, SessionRemoval};
-pub use forms::{CloseWork, Form, FormField};
+pub use forms::{CloseWork, Form, FormField, FormFocus};
 pub use journey::{RoadFight, road_key};
 pub use links::{LinkOffer, WrittenRead, event_key};
 pub use list::ListModel;
@@ -237,7 +237,7 @@ pub struct Sessions {
 
     pub form: Option<Form>,
     pub other_forms: Vec<Form>,
-    pub focus_form: Option<FormField>,
+    pub focus_form: Option<FormFocus>,
 
     pub templates: Vec<Template>,
     pub template: Option<String>,

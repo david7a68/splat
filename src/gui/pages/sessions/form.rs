@@ -1,7 +1,7 @@
 //! Create a note or edit its header in place. Enter submits the fields. Escape keeps a new session
 //! as a draft, and discards an edit of the header, with Undo.
 use crate::gui::{SplatRoot, kit, theme};
-use crate::sessions::page::FormField;
+use crate::sessions::page::{FormField, FormFocus};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder};
 use splat_content_ui::note_template::Date;
 use theme::{Density, FORM_WIDTH, L, M, S, Type, XS};
@@ -75,7 +75,6 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let of_world: Vec<_> = of_world.map(|template| template.name.clone()).collect();
     let sessions = &mut root.app.sessions;
     let wanted = sessions.focus_form.take();
-    let title_focus = wanted == Some(FormField::Title);
     let ready = sessions.form_ready();
     let details = sessions.gv_editing_details();
     let Some(form) = &sessions.form else {
@@ -83,18 +82,19 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     };
     let old = form.editing.is_some();
     // Typing replaces the old title, but never words that the DM typed.
-    let whole = old && !form.changed();
+    let whole = wanted == Some(FormFocus::Title) && old && !form.changed();
+    let goes_on = matches!(wanted, Some(FormFocus::Title | FormFocus::TitleEnd)) && !whole;
     let owner = form.owner();
     let key = owner.map_or_else(|| "new".to_owned(), |id| id.to_string());
     let number = input(&key, FormField::Number, "Number", form.number.clone(), cx);
     let words = form.title.clone();
     let title = input(&key, FormField::Title, "Session title", words, cx)
         .text_type(Type::Heading)
-        .focus_selected(title_focus && whole)
-        .focus(title_focus && !whole);
+        .focus_selected(whole)
+        .focus(goes_on);
     let date = input(&key, FormField::Date, "Date", form.date.clone(), cx)
         .placeholder("3 January")
-        .focus_selected(wanted == Some(FormField::Date));
+        .focus_selected(wanted == Some(FormFocus::Date));
     let discards = !old && form.changed();
     let cancel = if discards { "Discard" } else { "Cancel" };
     let cancel = kit::Button::quiet("session-cancel", cancel)

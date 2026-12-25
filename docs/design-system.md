@@ -4035,18 +4035,19 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
 
 **The next letter goes in where the DM looks.**
 
-- Session opens with the caret in the note: from the rail, its key, Back, a link and a new start of Splat.
+- Session opens with the caret in the note: from the rail, its key, Back and a new start of Splat.
   The caret stands where the DM left it, and at the end of words that they selected, so the letters replace
   nothing. In a note with no caret yet it stands on the line for its first words: under the first empty heading,
   `Plan for tonight` first, else at the first words or at the end of the note. With that line out of view it stands
   at the first paragraph, item or quote that starts in view, if there is one. It never stands in a heading, a table
-  or a callout that the DM did not choose. Opening the page moves no line and writes nothing: the caret stands in
-  the space under the heading, and its line is there from the first letter.
+  or a callout that the DM did not choose. A callout inside a quote is the exception. Opening the page moves no line
+  and writes nothing: the caret stands in the space under the heading, and its line is there from the first letter.
   A field, or a control of the canvas, that had the keyboard gets it back. An open form comes before the note, but
-  not when the DM was writing in the note.
+  not when the DM was writing in the note. In the form, the caret stands at the end of the title, and nothing is
+  selected.
   No panel beside the note takes the keyboard when the page opens. A dialog in front keeps it, and the note has it
-  next. With no session selected, the list has the page to itself and the keyboard. Tab, Backspace, Delete and
-  Ctrl+0 act on the note from the start, as in any text; F6 leaves it.
+  next. When the campaign has sessions and none is selected, the list has the page to itself and the keyboard.
+  Tab, Backspace, Delete and Ctrl+0 act on the note from the start, as in any text; F6 leaves it.
 - A press beside a row goes to the row at its height: left of it to its start, right of it to its end, beside a
   table to the nearest cell. That counts in the frame of the editor and in the margin of the page left of it. A press below
   the last line goes to the end of the note. A control that is drawn in the note keeps its own press.

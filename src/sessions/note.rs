@@ -113,7 +113,7 @@ impl Sessions {
     /// The open form takes the keyboard, else the note.
     pub fn gv_focus_words(&mut self) {
         match self.form {
-            Some(_) => self.focus_form = Some(FormField::Title),
+            Some(_) => self.focus_form = Some(FormFocus::TitleEnd),
             None => self.refocus_note = true,
         }
     }
