@@ -242,12 +242,8 @@ fn list_fact(entry: &Entry) -> Option<String> {
 }
 
 pub fn spell_subtitle_fact(entry: &Entry) -> Option<String> {
-    let spell = entry
-        .fields
-        .get("splat_spell")
-        .filter(|_| entry.kind == "spell")?;
-    let kind = super::spell_kind(spell).map(|(_, reader)| reader);
-    kind.or_else(|| list_fact(entry))
+    let spell = entry.kind == "spell" && entry.fields.get("splat_spell").is_some();
+    spell.then(|| list_fact(entry))?
 }
 
 pub fn class_level(entry: &Entry) -> Option<String> {

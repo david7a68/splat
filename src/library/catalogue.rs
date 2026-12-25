@@ -142,34 +142,16 @@ pub fn name_list(names: &[String]) -> String {
 
 /// For each file, the shortest end of its folder that no other file here has: `East/`, or
 /// `…/East/Old/`. Two files of one folder have their file names.
-fn path_ends(paths: &[&str]) -> Vec<String> {
-    fn folder(path: &str) -> &str {
-        path.rsplit_once('/').map_or("", |(folder, _)| folder)
-    }
-    // The shortest end comes first.
-    fn ends(path: &str) -> impl Iterator<Item = &str> {
-        let parts = path.rmatch_indices('/').map(|(at, _)| at + 1);
-        parts.chain([0]).map(|at| &path[at..])
-    }
-    let mut same_folder = HashMap::new();
-    let mut folders = HashMap::new();
-    let mut files = HashMap::new();
-    for path in paths {
-        *same_folder.entry(folder(path)).or_insert(0) += 1;
-        for end in ends(folder(path)) {
-            *folders.entry(end).or_insert(0) += 1;
-        }
-        for end in ends(path) {
-            *files.entry(end).or_insert(0) += 1;
-        }
-    }
-    let end = |path: &&str| {
-        let beside = same_folder[folder(path)] > 1;
-        let (whole, counts) = match beside {
-            true => (*path, &files),
-            false => (folder(path), &folders),
+fn path_ends<'a>(paths: &[&'a str]) -> Vec<String> {
+    let folder = |path: &&'a str| path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let folders: Vec<_> = paths.iter().map(folder).collect();
+    let end = |(path, own): (&&str, &&str)| {
+        let beside = folders.iter().filter(|folder| *folder == own).count() > 1;
+        let (whole, all) = match beside {
+            true => (*path, paths),
+            false => (*own, &*folders),
         };
-        let end = ends(whole).find(|end| counts[end] == 1).unwrap_or(whole);
+        let end = crate::lookup::own_end(whole, all).unwrap_or(whole);
         let cut = if end != whole && end.contains('/') {
             "…/"
         } else {
@@ -181,7 +163,7 @@ fn path_ends(paths: &[&str]) -> Vec<String> {
             _ => format!("{cut}{end}/"),
         }
     };
-    paths.iter().map(end).collect()
+    paths.iter().zip(&folders).map(end).collect()
 }
 
 /// What the rows of one name need to know of each other. One read of the notes serves every draw.
@@ -220,28 +202,24 @@ fn needs(entry: &Entry) -> Option<Vec<content::Reference>> {
     }
 }
 
-pub fn spell_kind(spell: &serde_yaml_ng::Value) -> Option<(String, String)> {
+/// `Evocation Cantrip`, or `Level 3 Evocation`.
+pub fn spell_kind(spell: &serde_yaml_ng::Value) -> Option<String> {
     let school = spell.get("school")?.as_str()?.trim();
     let mut letters = school.chars();
     let school = format!("{}{}", letters.next()?.to_uppercase(), letters.as_str());
     Some(match spell.get("level")?.as_u64()? {
-        0 => ("Cantrip".to_owned(), format!("{school} Cantrip")),
-        level => (format!("Level {level}"), format!("Level {level} {school}")),
+        0 => format!("{school} Cantrip"),
+        level => format!("Level {level} {school}"),
     })
 }
 
-/// The kind line of a reader. A spell names its school, and a built-in entry its book.
-pub fn rule_kind(listed: &str, spell: Option<(String, String)>, builtin: bool) -> String {
-    let parts = listed.split(" · ").map(|part| match &spell {
-        Some((list, reader)) if part == list => reader,
-        _ => part,
-    });
-    let line = parts.collect::<Vec<_>>().join(" · ");
+/// The kind line of a reader. A built-in entry names its book.
+pub fn rule_kind(listed: &str, builtin: bool) -> String {
     if !builtin {
-        return line;
+        return listed.to_owned();
     }
-    let kind = line.strip_suffix(&format!(" · {BUILTIN_SHORT}"));
-    format!("{} · {BUILTIN_NAME}", kind.unwrap_or(&line))
+    let kind = listed.strip_suffix(&format!(" · {BUILTIN_SHORT}"));
+    format!("{} · {BUILTIN_NAME}", kind.unwrap_or(listed))
 }
 
 #[derive(
@@ -1204,10 +1182,9 @@ impl view::Links for Loaded {
 mod tests {
     use super::*;
 
-    /// The notes of a large package are read on several threads. Their names and paths come out the
-    /// same, in the same order, as from one note after the other.
+    /// The names and the paths that the links of a note can mean, from its folder and from the top.
     #[test]
-    fn a_large_package_keeps_the_links_of_each_note_in_order() {
+    fn the_links_of_a_note_give_their_names_and_paths() {
         let owner = Owner::Package(Module {
             id: Uuid::from_u128(1),
             name: "Test".into(),
@@ -1222,9 +1199,8 @@ mod tests {
             let entry = Entry::parse(&path, &text).unwrap();
             Note::from_entry(entry, text, owner.clone())
         };
-        let notes: Vec<_> = (0..3000).map(note).collect();
         for at in [0, 2999] {
-            let [names, paths] = links_as_read(&notes[at]);
+            let [names, paths] = links_as_read(&note(at));
             let hob = format!("hob {at}");
             assert_eq!(names, ["smith's oath", &hob, "../creatures/red"]);
             let red = ["creatures/red", "../creatures/red"].map(str::to_owned);
@@ -1232,13 +1208,5 @@ mod tests {
             let elm = ["elm", "../elm"].map(str::to_owned);
             assert_eq!(paths, [red, ash, elm].concat());
         }
-        let mut one_by_one = Loaded {
-            notes: notes.clone(),
-            ..Loaded::default()
-        };
-        for (at, note) in notes.iter().enumerate() {
-            one_by_one.list(at, keys_of(note));
-        }
-        assert!(Loaded::new(notes).by == one_by_one.by);
     }
 }

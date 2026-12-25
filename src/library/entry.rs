@@ -1237,9 +1237,8 @@ impl Library {
             }
             Some(level) => format!("Class feature · {level}"),
             None => {
-                let spell = entry.and_then(|entry| spell_kind(entry.fields.get("splat_spell")?));
                 let builtin = note.owner == Owner::Builtin;
-                rule_kind(&loaded.subtitle(at, scope), spell, builtin)
+                rule_kind(&loaded.subtitle(at, scope), builtin)
             }
         };
         match line.is_empty() {

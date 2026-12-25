@@ -5685,7 +5685,7 @@ fn package_to_table() {
     );
     let range = ["Range", "60 feet"].map(|part| shell.expect_text(part.into()));
     assert!(range[0].right() <= range[1].left() && range[0].center().y == range[1].center().y);
-    assert!(!shell.shows_text("Spell · Level 1 Evocation"));
+    assert!(!shell.shows_text("Spell · Level 1"));
     shell.click("id:nav-Encounters");
     shell.replace_in("Encounter name", "Copper Coast patrol");
     shell.click("Save and start");
