@@ -13030,8 +13030,8 @@
         "dnd2024:item_wand_of_fireballs"
       ],
       "conversion_gaps": [],
-      "specification_sha256": "a7061ff17e62b49a06835f98f1f1b7b697f2b0ba192c59b233e8d66c52ef17b5",
-      "sha256": "9cc516d0ea061302907bb83f9da4640449339fa6f0ba3ce42a9f4a45e14fcc5d"
+      "specification_sha256": "4d6f962546d42c4d5b1343b848a255f5e1616b6f383a73b074bd123f51a944d8",
+      "sha256": "b67fed6dab0660e19c5d286085dc7a69c347e247b4224b562a562044805d30e1"
     },
     {
       "key": "dnd2024:items/wand_of_lightning_bolts",

@@ -16309,7 +16309,7 @@ The parameters use typed records. Lowercase symbols are enums, property selector
 
 A multiattack pays its own action cost once. Calls to nested attacks and features do not pay that feature's normal action or Bonus Action cost again, but still consume its limited resource. Spellcasting uses the printed ability and component exceptions. Unspecified spell levels use the lowest possible level. A spell with a casting time of at least 1 minute still uses its normal extended casting procedure. Per-day resources recover on a Long Rest, as required by the SRD stat block conventions on page 257.
 
-Hydra reaction capacity is recomputed only at the start of its turn. A change in head count changes the next refresh; it does not grant new reactions immediately. Regrowth heals 20 Hit Points per event, not per head. This preserves the user's reviewed ruling and the existing `scripts/srd_inputs/contracts.yaml` Hydra contract.
+Hydra reaction capacity is recomputed only at the start of its turn. A change in head count changes the next refresh; it does not grant new reactions immediately. Regrowth heals 20 Hit Points per event, not per head. This preserves the user's reviewed ruling.
 
 The Giant Fly source file includes unrelated Figurines of Wondrous Power text after the creature's CR line. The actual Giant Fly block has no traits or actions. These item paragraphs are source extraction spillover and are excluded from the creature contract. They remain the responsibility of the named magic item conversion. This is a resolved source boundary issue, not an omitted creature rule.
 

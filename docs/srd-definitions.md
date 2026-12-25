@@ -138,10 +138,9 @@ devenv shell -- python3 -m unittest discover -s scripts -p 'test_*.py'
 devenv shell -- cargo run --locked --bin verify-content
 ```
 
-The conversion command requires a research specification for every entry.
-`--allow-partial` is a development option that cannot pass the final conversion
-gate. Omit `--check` to regenerate. Regeneration refuses to overwrite edited
-notes or remove unknown files. It does not write campaign data.
+The conversion command requires a research specification for every entry. Omit `--check` to
+regenerate. Regeneration refuses to overwrite edited notes or remove unknown files. It does not
+write campaign data.
 
 Mapped tables keep variants, pack contents, spell references and their usage
 limits, and simple roll results together. Stable row keys attach complex details.

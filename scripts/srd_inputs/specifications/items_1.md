@@ -218,6 +218,15 @@ definitions:
     source_sha256: 93acdb2a253ffbdd7007ed9c4a58304a52f910309586d572b63981a2f5326201
     disposition: specified
     fields:
+      splat_item:
+        mass: {value: 5, unit: lb}
+        stackable: false
+        equipment: {allowed: [carried]}
+        containment:
+          capacity:
+            mass: {value: 500, unit: lb}
+            volume: {value: 64, unit: ft3}
+          carried_mass: {value: 5, unit: lb}
       splat_rule:
         mechanic: dnd2024:items/bag_of_holding
         implementation: dnd2024:item_bag_of_holding

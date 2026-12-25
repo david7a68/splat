@@ -119,11 +119,7 @@ last_charge:
 > <!-- splat:yaml path=splat_item_extras -->
 > 
 > ```yaml
-> stackable: false
 > equipment:
->   allowed:
->   - carried
->   - wielded
 >   attunement_requirement_text: a Spellcaster
 > ```
 
