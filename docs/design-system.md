@@ -1963,7 +1963,8 @@ World note with a link to the campaign's creature, and opens it in World.
 row menu of the Library and Lookup, and in World for an NPC with a stat block. While an encounter is open in
 the editor, the act of the reader in Lookup and World is **Add to <name>**, which adds with one press. The
 Library and the row menus have both. The dialog asks how many and shows up to six encounters: the open one,
-the planned ones, the drafts, then the others in Ready. A draft of a planned one keeps its place. The first
+the planned ones, the drafts, then the others in Ready. A draft of a planned one keeps its place. New drafts are
+in the order of their names, and the others keep the order of the list, here and in Encounters. The first
 one has the keyboard. The search finds the rest. **New encounter** opens the editor with the party and the
 creature, and the keyboard is in the name. The creature goes in the draft of the encounter as a click in the
 search of the editor adds it: it counts up the last row when that row is this creature with no changes, else it

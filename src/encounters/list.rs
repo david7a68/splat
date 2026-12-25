@@ -1216,25 +1216,33 @@ impl Snapshot {
         let waiting = &page.waiting;
         if !waiting.is_empty() {
             let owned: HashSet<_> = waiting.values().flat_map(Open::owned_edits).collect();
-            let plans = rows.iter().filter_map(|row| match &row.kind {
-                RowKind::Ready { note, .. } if waiting.contains_key(&note.id) => {
-                    Some((note.id, row.sessions.clone()))
+            let saved = rows.iter().enumerate();
+            let saved = saved.filter_map(|(at, row)| match &row.kind {
+                RowKind::Ready { note, .. } | RowKind::Group { note, .. } => {
+                    Some((note.id, (at, row.sessions.clone())))
                 }
                 _ => None,
             });
-            let plans: HashMap<_, _> = plans.collect();
+            let saved: HashMap<_, _> = saved.collect();
             rows.retain(|row| match &row.kind {
                 RowKind::Ready { note, .. } | RowKind::Group { note, .. } => {
                     !waiting.contains_key(&note.id) && !owned.contains(&note.id)
                 }
                 _ => true,
             });
-            let drafts = waiting.iter().map(|(&id, open)| ListRow {
-                creatures: self.creatures_of(id),
-                sessions: plans.get(&id).cloned().unwrap_or_default(),
-                ..open.list_row(id, page.start_of(open, runs))
+            let drafts = waiting.iter().map(|(&id, open)| {
+                let (place, sessions) = saved.get(&id).cloned().unzip();
+                let row = ListRow {
+                    creatures: self.creatures_of(id),
+                    sessions: sessions.unwrap_or_default(),
+                    ..open.list_row(id, page.start_of(open, runs))
+                };
+                (place, row)
             });
-            rows.splice(0..0, drafts);
+            let mut drafts: Vec<_> = drafts.collect();
+            // New drafts by name, then the others in the order of their saved rows.
+            drafts.sort_by_cached_key(|(place, row)| (*place, row.name.to_lowercase()));
+            rows.splice(0..0, drafts.into_iter().map(|(_, row)| row));
         }
         let mut past: Vec<_> = ended
             .into_iter()

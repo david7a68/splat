@@ -1595,7 +1595,7 @@ fn a_draft_keeps_its_place_in_the_plan() {
     desk.page.back();
     let text = desk.text(ARENA);
     let id = note_id(&text).unwrap();
-    let other = text.replace(&id.to_string(), &Uuid::new_v4().to_string());
+    let other = text.replace(&id.to_string(), &Uuid::from_u128(1).to_string());
     let other = other.replace("splat_name: Arena", "splat_name: Bridge");
     assert!(other.contains("splat_name: Bridge"), "{other}");
     desk.write("Encounters/Bridge.md", &other);
@@ -1626,6 +1626,22 @@ fn a_draft_keeps_its_place_in_the_plan() {
 
     let bridge = note_id(&other).unwrap();
     desk.page.add_to_encounter(Some(bridge), scout, 1).unwrap();
+    // The ids of the drafts never order them.
+    for _ in 0..2 {
+        desk.page.new_encounter();
+        desk.page.add_creature(Roster::Encounter, scout, true);
+        desk.page.back();
+    }
+    let waiting = desk.page.waiting.values_mut();
+    let drafts = waiting.filter_map(|open| open.draft.as_mut());
+    let new = drafts.filter(|draft| draft.baseline.is_none());
+    for (draft, name) in new.zip(["Vale", "Moor"]) {
+        draft.name = name.into();
+    }
+    desk.read();
+    let plan = plan.map(|plan| format!("{plan} · Draft"));
+    let new = ["Moor · Draft", "Vale · Draft"].map(str::to_owned);
+    assert_eq!(places(&mut desk), [plan, new].concat());
     desk.page.new_from_plan(Some(session));
     desk.draft().name = "Ford".into();
     let (ford, ford_key) = (desk.draft().id, desk.draft().key.to_string());
