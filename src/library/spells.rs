@@ -74,8 +74,14 @@ fn dc_in(words: &str) -> Option<i64> {
         .ok()
 }
 
+/// The title of a paragraph, which can be bold.
+fn title_of(paragraph: &str) -> Option<String> {
+    let plain = paragraph.replace(crate::rolls::STYLE, "");
+    crate::design::reader::run_in_title(&plain).map(str::to_owned)
+}
+
 pub fn spellcasting(paragraph: &str) -> bool {
-    let named = crate::design::reader::run_in_title(paragraph).is_some_and(|title| {
+    let named = title_of(paragraph).is_some_and(|title| {
         title
             .split(" (")
             .next()
@@ -282,11 +288,11 @@ pub fn cast_names(paragraph: &str) -> Option<Vec<&str>> {
     named_cast(paragraph).map(|(_, names)| names)
 }
 
-fn named_cast(paragraph: &str) -> Option<(&str, Vec<&str>)> {
+fn named_cast(paragraph: &str) -> Option<(String, Vec<&str>)> {
     if spellcasting(paragraph) {
         return None;
     }
-    let title = crate::design::reader::run_in_title(paragraph)?;
+    let title = title_of(paragraph)?;
     let (_, rest) = paragraph.split_once(" casts ")?;
     let end = [
         ", using",
@@ -339,7 +345,7 @@ pub fn cast_line(
     links: &dyn Links,
 ) -> Option<SpellLine> {
     let (title, names) = named_cast(paragraph)?;
-    let sequence = super::creature::sequence_references(entry, title);
+    let sequence = super::creature::sequence_references(entry, &title);
     let local: Vec<_> = sequence
         .iter()
         .filter_map(|r| links.find_spell(r).ok())
@@ -621,14 +627,20 @@ mod tests {
         use splat_combat::encounter_run::{Participant, effect::Condition};
         let index = crate::lookup::ContentIndex::load(&[], None).unwrap();
         let path = "Mage.md";
-        for (open, close) in [("%%", "%%"), ("<!--", "-->")] {
+        for (open, close, mark) in [("%%", "%%", ""), ("<!--", "-->", "***")] {
             let body = format!(
-                "\n# Mage\n\n{open}\n\nSpellcasting. CR 13 (PB +5). It casts the following spells (spell save DC 19):\n{close}\n\nSpellcasting. The mage casts these spells (spell save DC 13):\n\n2/Day Each: Fly\n\n1/Day Each: Shield\n\nEcho. The mage casts Fireball, using the same spellcasting ability as Spellcasting.\n\nCR 5 (PB +3)\n"
+                "\n# Mage\n\n{open}\n\nSpellcasting. CR 13 (PB +5). It casts the following spells (spell save DC 19):\n{close}\n\n{mark}Spellcasting.{mark} The mage casts these spells (spell save DC 13, +5 to hit with spell attacks):\n\n2/Day Each: Fly\n\n1/Day Each: Shield\n\n{mark}Echo.{mark} The mage casts Fireball, using the same spellcasting ability as Spellcasting.\n\nCR 5 (PB +3)\n"
             );
             let fields = "splat_id: 5b0e2f38-6a7c-4d1e-9a52-0c3f1e2d4b68\nsplat_kind: creature\nsplat_name: Mage\nsplat_creature: {size: medium, type: humanoid}\nsplat_stats: {max_hp: {value: 22}}\n";
             let note = splat::content::formats::fixture(path, fields, &body).unwrap();
             let mage = Entry::parse(path, &note).unwrap();
             let spells = resolve(&mage, &index);
+            let names = spells.rolls.iter().map(|chip| &*chip.label);
+            assert_eq!(
+                names.collect::<Vec<_>>(),
+                ["Fireball DC 13"],
+                "{mark}: tiles only"
+            );
             let row = Participant::new(
                 "mage".into(),
                 "enemies".into(),

@@ -666,15 +666,17 @@ fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
     let text = &*splat::content::written::shown(text);
     let mut chips: Vec<(usize, Chip)> = Vec::new();
     for (at, (.., paragraph)) in dice_text::paragraphs(text).enumerate() {
-        if paragraph.starts_with(['>', '|', '#', '<'])
-            || paragraph.starts_with("Spellcasting")
-            || crate::library::spells::spellcasting(paragraph)
-        {
+        if paragraph.starts_with(['>', '|', '#', '<']) {
             continue;
         }
         let Some(read) = Reading::of(numbered(paragraph).1) else {
             continue;
         };
+        if read.plain.starts_with("Spellcasting")
+            || crate::library::spells::spellcasting(&read.plain)
+        {
+            continue;
+        }
         let rank = |link: &RollLink| match link {
             RollLink::D20 {
                 what: D20::Attack, ..
