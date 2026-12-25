@@ -2163,12 +2163,11 @@ pub(super) fn render(
                 .p(theme::L)
                 .child(kit::body_text(start))
         }));
-    let is_group = |card: &&Card| card.is_group();
     for groups in [true, false] {
         if !groups {
             plane = plane.children(arrows.take());
         }
-        for card in cards.iter().filter(|c| is_group(c) == groups) {
+        for card in cards.iter().filter(|c| c.is_group() == groups) {
             if matches!(&root.pages.canvas.mode,Mode::Text(v) if v.card.id==card.id) {
                 continue;
             }

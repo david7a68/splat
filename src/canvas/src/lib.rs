@@ -803,10 +803,6 @@ impl Board {
         })
     }
 
-    pub fn remove_card(&mut self, id: &str) -> Result<usize, String> {
-        self.remove_cards(&HashSet::from([id.to_owned()]))
-    }
-
     pub fn remove_cards(&mut self, ids: &HashSet<String>) -> Result<usize, String> {
         for id in ids {
             self.require(id)?;
@@ -1051,7 +1047,7 @@ mod tests {
                 "reconnect" => board.reconnect("a", "Quay.md", None).unwrap(),
                 "rename" => rename(),
                 _ => {
-                    board.remove_card("a").unwrap();
+                    board.remove_cards(&["a".to_owned()].into()).unwrap();
                     let undo = board.wrote.take().unwrap().act;
                     if act == "remove and rename" {
                         rename();
@@ -1157,7 +1153,7 @@ mod tests {
         assert!(board.reconnect("map", "Other.md", None).is_err());
         board.move_card("map", -6, 10).unwrap();
         board.connect("map", "a", "Here").unwrap();
-        assert_eq!(board.remove_card("map").unwrap(), 1);
+        assert_eq!(board.remove_cards(&["map".to_owned()].into()).unwrap(), 1);
         board.wrote.take().unwrap().act.undo().unwrap();
         board.refresh().unwrap();
         assert_eq!(board.card("map").unwrap().x, -6);

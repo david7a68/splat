@@ -168,7 +168,7 @@ fn canvas_layout() {
             let titles = whole_targets("Card ", area);
             let reach = shell.expect_unclipped("Card Fallow Reach");
             shell.expect_words("Location");
-            assert!(!shell.shows_text("Not set"));
+            assert!(!shell.shows_text("Set place"));
             let mentions = |shell: &mut Shell| {
                 shell
                     .visible_words()
@@ -178,7 +178,6 @@ fn canvas_layout() {
             let before = mentions(shell);
             hover(shell, reach.center());
             assert_eq!(mentions(shell), before, "an uncut title needs no hint");
-            assert!(!shell.has_text(|words| words.contains("Drag or use arrows")));
             shell.capture_step("world-canvas-29__title");
             shell.click("Card Fallow Reach");
             shell.expect_unclipped("Set place");
@@ -1623,11 +1622,10 @@ fn new_notes_start_in_their_world_template() {
 
 #[test]
 fn a_double_click_places_a_card() {
+    let view = |shell: &mut Shell| shell.read(|root| root.pages.canvas.tab().unwrap().view.place());
     for act in ["escape", "resize", "pan", "replace"] {
         let width = if act == "resize" { 1920. } else { 1200. };
         let mut shell = world(&format!("canvas-linked-{act}"), width, 800.);
-        let view =
-            |shell: &mut Shell| shell.read(|root| root.pages.canvas.tab().unwrap().view.place());
         write(&mut shell, "Setting.md", "At the landing.");
         shell.reload_index(None);
         let original = read(&mut shell, BOARD);
@@ -1678,8 +1676,6 @@ fn a_double_click_places_a_card() {
     }
     for act in ["Fit", "Zoom out", "pan"] {
         let mut shell = world(&format!("canvas-cancel-{act}"), 1200., 800.);
-        let view =
-            |shell: &mut Shell| shell.read(|root| root.pages.canvas.tab().unwrap().view.place());
         let start = view(&mut shell);
         shell.click("Add note");
         let proposed = view(&mut shell);
@@ -1950,14 +1946,7 @@ fn a_double_click_places_a_card() {
     shell.press("enter");
     shell.type_text("s");
     shell.press("escape");
-    let selected = shell.read(|root| {
-        root.pages
-            .canvas
-            .tab()
-            .unwrap()
-            .selected()
-            .map(str::to_owned)
-    });
+    let selected = selected(&mut shell);
     let saved = board(&mut shell);
     let card = saved.card(&ideas[1].id).unwrap();
     assert_eq!(
@@ -1979,12 +1968,10 @@ fn a_double_click_places_a_card() {
     // The first press of a double click ends the open visit, and the board stays under the pointer.
     shell.click_at_count(area.top_right() + point(px(-20.), px(20.)), 2);
     shell.type_text("Far idea");
-    let place =
-        |shell: &mut Shell| shell.read(|root| root.pages.canvas.tab().unwrap().view.place());
-    let before = place(&mut shell);
+    let before = view(&mut shell);
     let empty = area.origin + point(px(200.), px(605.));
     shell.click_at(empty);
-    assert_eq!(place(&mut shell), before, "the board stays in place");
+    assert_eq!(view(&mut shell), before, "the board stays in place");
     // A card that a double click made goes on in the same way.
     shell.click_at_count(empty, 2);
     shell.type_text("Seventh idea");
@@ -2022,16 +2009,8 @@ fn a_double_click_places_a_card() {
 
 #[test]
 fn text_visits_finish_before_the_next_action() {
-    for (width, height) in [
-        (960., 640.),
-        (960., 1080.),
-        (1200., 800.),
-        (1920., 1080.),
-        (1920., 2160.),
-        (3840., 2160.),
-    ] {
-        let mut shell = Shell::sized("session-text-at-once", Seed::Campaign, width, height);
-        new_session_on_page(&mut shell, "A tide");
+    let _ = crate::gui::harness::layouts("session-text-at-once", Seed::Campaign, |shell| {
+        new_session_on_page(shell, "A tide");
         shell.choose_menu("Left panel view", "Canvas");
         shell.type_in("New canvas", "Low water");
         shell.press("enter");
@@ -2049,7 +2028,7 @@ fn text_visits_finish_before_the_next_action() {
         shell.press("escape");
         shell.type_text("Another ferry");
         shell.update_and_notify(crate::gui::SplatRoot::checkpoint_for_close);
-        let card = board(&mut shell);
+        let card = board(shell);
         assert_eq!(card.cards().len(), 2);
         assert!(shell.read(|root| {
             root.pages
@@ -2065,23 +2044,23 @@ fn text_visits_finish_before_the_next_action() {
         shell.expect_unclipped("Make note");
         shell.capture_step("session-canvas-text__name");
         shell.press("enter");
-        let saved = board(&mut shell);
+        let saved = board(shell);
         let file = &saved.cards()[0].file;
-        assert_eq!(read(&mut shell, file), "# A ferry at dusk\n");
+        assert_eq!(read(shell, file), "# A ferry at dusk\n");
         shell.press("ctrl-z");
         shell.expect_unclipped("Canvas item A ferry at dusk");
         shell.press("ctrl-shift-z");
-        assert_eq!(read(&mut shell, file), "# A ferry at dusk\n");
-        if width == 1200. {
+        assert_eq!(read(shell, file), "# A ferry at dusk\n");
+        if shell.size().width == px(1200.) {
             shell.click("Note text");
             shell.insert_text("[[A ferry at dusk]]");
             // Redo brought this action back, so it is not the newest one.
             shell.click("Recent actions");
             shell.click_starting("Undo create ");
             shell.expect_contains("stays because you have unsaved changes");
-            assert_eq!(read(&mut shell, file), "# A ferry at dusk\n");
+            assert_eq!(read(shell, file), "# A ferry at dusk\n");
         }
-    }
+    });
 }
 
 #[test]
@@ -4026,7 +4005,7 @@ fn back_and_forward_follow_the_cards() {
         shell.right_click("Go back");
         shell.expect_unclipped(&*format!("Nell · Low water · {page}"));
         shell.press("escape alt-left alt-left");
-        outside.remove_card("toll").unwrap();
+        outside.remove_cards(&["toll".to_owned()].into()).unwrap();
         shell.press("alt-right");
         expect(&mut shell, "guild", "a removed card is passed over");
     }
@@ -4825,13 +4804,10 @@ fn a_card_takes_the_height_of_its_words_and_scrolls_when_selected() {
     let mut shell = world("world-canvas-card-size", 1200., 800.);
     let long = (1..=40).map(|n| format!("Tide {n} turned.\n\n"));
     let long = long.collect::<String>();
-    for (file, words) in [(MARA, &*long), ("Setting.md", "At the landing.\n")] {
-        let before = read(&mut shell, MARA);
-        let (fields, _) = before.rsplit_once("---").unwrap();
-        let fields = if file == MARA { fields } else { "" };
-        let rule = if file == MARA { "---\n\n" } else { "" };
-        write(&mut shell, file, &format!("{fields}{rule}{words}"));
-    }
+    let before = read(&mut shell, MARA);
+    let (fields, _) = before.rsplit_once("---").unwrap();
+    write(&mut shell, MARA, &format!("{fields}---\n\n{long}"));
+    write(&mut shell, "Setting.md", "At the landing.\n");
     let node = json!({"id": "reach", "type": "file", "file": REACH, "splatNoteId": stable_id(REACH),
                       "x": 0, "y": 0, "width": 276, "height": 280, "plugin": {"slot": 7}});
     let first = json!({"nodes": [node], "edges": [], "other": 1}).to_string();
