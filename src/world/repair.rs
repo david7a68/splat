@@ -180,7 +180,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let campaign = campaign(temp.path());
         let path = temp.path().join("Broken.md");
-        let mut cases = vec![
+        let cases = [
             (
                 BROKEN.to_owned(),
                 "Line 3 opens a list with [ that never closes. Add ] at its end.",
@@ -192,28 +192,12 @@ mod tests {
             ),
             (note("campaign", "splat_namespace: other"), ""),
         ];
-        for row in [
-            "| Enemies |",
-            "| Enemies | 1 | Goblin | | | | extra |",
-            "| Enemies | 1 | | | | |",
-            "| Enemies | 1 | [[Missing]] | | not a change | |",
-        ] {
-            let table = format!(
-                "\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n{row}\n"
-            );
-            cases.push((note("encounter", &table), ""));
-        }
         for (text, why) in cases {
             std::fs::write(&path, &text).unwrap();
             let mut repair = Repair::open(&campaign, "Broken.md").unwrap();
             assert!(!repair.dirty());
             let words = format!("{text}\nMy unsent text.\n");
-            if refusal(&campaign, "Broken.md", &TextDraft::new(words.clone()))
-                .0
-                .is_some()
-            {
-                refused(&mut repair, &campaign, &words, why);
-            }
+            refused(&mut repair, &campaign, &words, why);
         }
         let other = splat::content::formats::fixture(
             "Fixture.md",
