@@ -86,6 +86,15 @@ struct Drag {
     id: String,
 }
 
+impl Drag {
+    fn of(layout: &geometry::Layout, card: &Card) -> Self {
+        Self {
+            revision: layout.revision,
+            id: card.id.clone(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Pull {
     source: Drag,
@@ -520,10 +529,7 @@ fn grips(
     let id = super::selected(root)?;
     let board = super::board(root)?;
     let card = board.card(id)?;
-    if !card.editable()
-        || super::editing(root, id)
-        || !matches!(root.pages.canvas.mode, Mode::Browse)
-    {
+    if !card.editable() || !root.pages.canvas.free() {
         return None;
     }
     let rect = layout.rect(card);
@@ -569,8 +575,8 @@ fn grips(
             if axes != (true, true)
                 && let Some(line) = arrows::hit(&lines, state.point(event.position))
             {
-                let act = arrows::Action::press(event);
-                return arrows::act(root, revision, lines[line].index(), act, cx);
+                let arrow = lines[line].seen(revision);
+                return arrow.act(root, arrows::Action::press(event), cx);
             }
             state.hand.set(Some(Hand::Resize(Grip {
                 revision,
@@ -752,11 +758,7 @@ fn card_key_down(
         _ if !group && !super::chosen(root, id) && !matches!(action, CardKey::Neighbour) => {
             return true;
         }
-        CardKey::Arrow
-            if root.pages.canvas.editor().is_some()
-                || !matches!(root.pages.canvas.mode, Mode::Browse)
-                || kit::field::typing(window) =>
-        {
+        CardKey::Arrow if !root.pages.canvas.free() || kit::field::typing(window) => {
             return true;
         }
         CardKey::Arrow | CardKey::Remove | CardKey::Duplicate if event.is_held => return true,
@@ -917,6 +919,27 @@ fn card_click(
     })
 }
 
+/// The part of a card that has its keyboard focus.
+fn handle_id(card: &Card) -> ElementId {
+    named(if card.editable() { "header" } else { "import" }, &card.id)
+}
+
+/// The focus of a card. It takes the keyboard when an act asked for this card.
+fn handle_focus(
+    root: &mut SplatRoot,
+    card: &Card,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::FocusHandle {
+    let focus = kit::focus::own_stop(&handle_id(card), window, cx);
+    let asked = |at: &mut Focus| matches!(at, Focus::Card(id) if *id == card.id);
+    let keyboard = &mut root.pages.canvas.viewport().keyboard;
+    if keyboard.take_if(asked).is_some() {
+        window.focus(&focus, cx);
+    }
+    focus
+}
+
 fn header(
     root: &mut SplatRoot,
     drawn: &Drawn<'_>,
@@ -927,14 +950,9 @@ fn header(
     let (id, title) = (&drawn.card.id, &drawn.title);
     let revision = layout.revision;
     let c = colors();
-    let target = named("header", id);
-    let focus = kit::focus::own_stop(&target, window, cx);
+    let focus = handle_focus(root, drawn.card, window, cx);
     let connecting = super::connect_mode(root);
     let state = root.pages.canvas.viewport();
-    let asked = |focus: &mut Focus| matches!(focus, Focus::Card(card) if card == id);
-    if state.keyboard.take_if(asked).is_some() {
-        window.focus(&focus, cx);
-    }
     let moving = state.motion.as_ref().filter(|motion| motion.drag.id == *id);
     let still = moving.is_some() || state.quiet.as_ref() == Some(id);
     let track = moving
@@ -954,10 +972,6 @@ fn header(
         false => title.clone(),
     };
     let pressed = focus.clone();
-    let drag = Drag {
-        revision,
-        id: id.clone(),
-    };
     let press = cx.listener(move |_, _: &gpui::MouseDownEvent, window, cx| {
         window.focus(&pressed, cx);
     });
@@ -974,7 +988,7 @@ fn header(
         false => kit::text::one_line(ty, c.text, words),
     };
     let handle = kit::h_flex()
-        .id(target)
+        .id(handle_id(drawn.card))
         .flex_1()
         .min_w_0()
         .relative()
@@ -989,7 +1003,7 @@ fn header(
         .child(line.min_w_0().flex_1())
         .on_mouse_down(MouseButton::Left, press)
         .on_click(click)
-        .on_key_down(card_keys(drag.clone(), cx))
+        .on_key_down(card_keys(Drag::of(layout, drawn.card), cx))
         .children(track)
         .on_hover(hover);
     let handle = if connecting {
@@ -1095,17 +1109,13 @@ fn draggable(
     cx: &Context<SplatRoot>,
 ) -> Stateful<Div> {
     let at = layout.rect(card).origin;
-    let drag = Drag {
-        revision: layout.revision,
-        id: card.id.clone(),
-    };
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, _| {
         let state = root.pages.canvas.viewport();
         state.grab = Some(state.point(event.position) - at);
     });
     kit::drag::in_place(
         frame.on_mouse_down(MouseButton::Left, press).cursor_grab(),
-        drag,
+        Drag::of(layout, card),
         cx.listener(|root, drag, window, cx| begin(root, drag, None, window, cx)),
     )
 }
@@ -1291,8 +1301,7 @@ fn with_menu(
     let keys = pointer.clone();
     let target = id.clone();
     let editable = drawn.card.editable();
-    let handle = if editable { "header" } else { "import" };
-    let focus = kit::focus::own_stop(&named(handle, id), window, cx);
+    let focus = kit::focus::own_stop(&handle_id(drawn.card), window, cx);
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
         let state = root.pages.canvas.viewport();
         let at = state.point(event.position);
@@ -1370,10 +1379,7 @@ fn with_menu(
         .max_by_key(|(room, _)| *room)
         .unwrap();
         let pull = Pull {
-            source: Drag {
-                revision,
-                id: id.clone(),
-            },
+            source: Drag::of(layout, drawn.card),
             side,
         };
         let linked =
@@ -1425,7 +1431,7 @@ fn with_menu(
                 } else {
                     format!("{words}, arrow {count}")
                 };
-                arrows::items(revision, index, &edge.id, Some(words), cx)
+                arrows::items(arrows::Seen { revision, index }, &edge.id, Some(words), cx)
             });
         super::controls::card_menu(
             root,
@@ -1539,21 +1545,8 @@ fn imported(
             card.caption().to_owned(),
         )),
     };
-    let key = Drag {
-        revision: layout.revision,
-        id: id.clone(),
-    };
-    let frame = frame.on_key_down(card_keys(key, cx));
-    let handle = named(if card.editable() { "header" } else { "import" }, id);
-    let focus = kit::focus::own_stop(&handle, window, cx);
-    let state = root.pages.canvas.viewport();
-    if state
-        .keyboard
-        .take_if(|at| matches!(at, Focus::Card(card) if card == id))
-        .is_some()
-    {
-        window.focus(&focus, cx);
-    }
+    let frame = frame.on_key_down(card_keys(Drag::of(layout, card), cx));
+    let focus = handle_focus(root, card, window, cx);
     let frame = if choosing {
         let to = id.clone();
         let press = cx.listener(move |root, _, window, cx| {
@@ -1738,6 +1731,11 @@ fn render_card(
 
 const ADD_MENU: &str = "canvas-add-here";
 
+fn copied_words(cx: &gpui::App) -> Option<String> {
+    let words = cx.read_from_clipboard()?.text()?;
+    (!words.is_empty()).then_some(words)
+}
+
 fn background(
     root: &SplatRoot,
     window: &Window,
@@ -1751,7 +1749,7 @@ fn background(
         if !matches!(root.pages.canvas.mode, Mode::Browse) {
             return None;
         }
-        arrows::hit(&lines, root.pages.canvas.viewport().point(at)).map(|i| lines[i].index())
+        arrows::hit(&lines, root.pages.canvas.viewport().point(at)).map(|i| lines[i].seen(revision))
     };
     let menu = kit::menu::is_open(&ADD_MENU.into(), window, cx).then(|| {
         let here = root.pages.canvas.tab().unwrap().view.menu_at;
@@ -1772,11 +1770,7 @@ fn background(
                 if !super::at_revision(root, revision) {
                     return;
                 }
-                if let Some(words) = cx
-                    .read_from_clipboard()
-                    .and_then(|item| item.text())
-                    .filter(|s| !s.is_empty())
-                {
+                if let Some(words) = copied_words(cx) {
                     root.pages.canvas.add_text(site(), words, window);
                 } else {
                     super::error(root, "Copy some text first.".into());
@@ -1798,14 +1792,8 @@ fn background(
     });
     let right = on_line.clone();
     let context = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
-        if let Some(index) = right(root, event.position) {
-            arrows::act(
-                root,
-                revision,
-                index,
-                arrows::Action::Menu(Some(event.position)),
-                cx,
-            );
+        if let Some(arrow) = right(root, event.position) {
+            arrow.act(root, arrows::Action::Menu(Some(event.position)), cx);
         } else if matches!(root.pages.canvas.mode, Mode::Browse) {
             let state = root.pages.canvas.viewport();
             state.menu_at = state.point(event.position);
@@ -1816,10 +1804,10 @@ fn background(
     let press_line = on_line.clone();
     let start = hand.clone();
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
-        if let Some(index) = press_line(root, event.position) {
+        if let Some(arrow) = press_line(root, event.position) {
             // The name of a group under the arrow had the press first.
             root.pages.canvas.viewport().grab = None;
-            return arrows::act(root, revision, index, arrows::Action::press(event), cx);
+            return arrow.act(root, arrows::Action::press(event), cx);
         }
         // The name of a group takes the press for a drag of the group.
         let canvas = &root.pages.canvas;
@@ -2284,10 +2272,9 @@ pub(super) fn render(
                 let key = &event.keystroke;
                 let held = key.modifiers;
                 let ctrl = held.secondary(cx);
-                let free = !root.modal_open(window, cx)
-                    && !cx.has_active_drag()
-                    && matches!(root.pages.canvas.mode, Mode::Browse)
-                    && root.pages.canvas.editor().is_none();
+                let free = root.pages.canvas.free()
+                    && !root.modal_open(window, cx)
+                    && !cx.has_active_drag();
                 if free && !event.is_held && !kit::field::typing(window) {
                     let menu = board_focus.is_focused(window)
                         && matches!(card_key(event, cx), Some(CardKey::Menu));
@@ -2306,12 +2293,7 @@ pub(super) fn render(
                             state.menu_at = state.point(state.scroll.bounds().center());
                             kit::menu::open_popup(ADD_MENU, window, cx);
                         } else {
-                            let pasted = || {
-                                let words = cx.read_from_clipboard()?.text()?;
-                                Some(words).filter(|words| !words.is_empty())
-                            };
-                            let words = typed.clone().or_else(pasted);
-                            if let Some(words) = words
+                            if let Some(words) = typed.or_else(|| copied_words(cx))
                                 && let Some(tab) = root.pages.canvas.tab_mut()
                             {
                                 let words_height = super::text::height(window, CARD_WIDTH, &words);
