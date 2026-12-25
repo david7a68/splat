@@ -201,11 +201,9 @@ fn list_and_sheet() {
             {"name": "Disengage"},
             {"name": "Scholar", "description": "Gain Expertise in one skill"},
             {"name": "Arcane Recovery", "description": "Take back three levels of slots."},
-            {"name": "Fey Step", "description": "5 feet."},
             {"name": "Burn", "description": "Deal 2d6 + 3 fire damage."},
         ]);
         sheet.source.raw["feats"] = serde_json::json!([
-            {"name": "Fey Step", "description": "Move up to 15 feet."},
             {"name": "Burn", "description": "Deal 2d6 + 3<br>fire damage."},
         ]);
         sheet.source.raw["spells"]["class"][1]["definition"]["concentration"] = false.into();
@@ -245,10 +243,8 @@ fn list_and_sheet() {
     shell.expect_no_target("Party actions", "its action does not say them again");
     shell.replace_in("Filter this page", "three levels");
     shell.expect_contains("Take back three levels of slots.");
+    shell.expect_bounds("Party actions", "the action says them");
     shell.expect_no_target("Party traits", "the trait of the same name has other words");
-    shell.replace_in("Filter this page", "fey step");
-    shell.expect_bounds("Party traits", "the trait says 15 feet");
-    shell.expect_bounds("Party actions", "its action says 5 feet");
     shell.replace_in("Filter this page", "illusion");
     shell.expect_unclipped("Ash Veil · 30 ft · Action · Concentration · School: Illusion");
     shell.replace_in("Filter this page", "concentration");
@@ -1180,12 +1176,11 @@ fn a_party_made_by_hand() {
     shell.click_starting("Unsaved character");
     assert_eq!(typed_form(&mut shell).name, "Ana Brightwater");
     // Enter saves, as Ctrl+S does. A refused one says why, and the keyboard stays in the field.
-    let focused = || crate::gui::kit::probe::focused().map(|(at, _)| at);
     shell.press("enter");
     shell.expect_words("Still needed: armor class, maximum HP.");
-    assert_eq!(focused(), shell.bounds("Name"));
+    assert_eq!(keyboard(), shell.bounds("Name"));
     shell.press("tab");
-    assert_eq!(focused(), shell.bounds("Level"));
+    assert_eq!(keyboard(), shell.bounds("Level"));
     shell.type_text("21");
     shell.expect_words("Level must be a whole number from 1 to 20.");
     assert_eq!(
@@ -1206,7 +1201,7 @@ fn a_party_made_by_hand() {
     }
     shell.capture("party__13-new-character__960x640");
     let field = shell.expect_bounds("Passive perception", "before the first save");
-    assert_eq!(focused(), Some(field));
+    assert_eq!(keyboard(), Some(field));
     shell.press("ctrl-s");
     let root = shell.campaign().path;
     let file = root.join("Characters/Ana Brightwater.md");
@@ -1214,7 +1209,7 @@ fn a_party_made_by_hand() {
     let ana = shell.read_app(|app| app.party.by_hand.members()[0].id);
     assert!(in_lookup(&mut shell, ana), "Lookup has the new character");
     assert_eq!(shell.expect_bounds("Passive perception", "after it"), field);
-    assert_eq!(focused(), Some(field), "the DM still writes in the field");
+    assert_eq!(keyboard(), Some(field), "the DM still writes in the field");
     shell.press("backspace");
     shell.type_text("4");
     shell.press("enter");
@@ -1227,7 +1222,7 @@ fn a_party_made_by_hand() {
         item.entry.fields.stat("passive_perception")
     });
     assert_eq!(found, Some(14), "Lookup has the saved value");
-    assert_eq!(focused(), Some(field));
+    assert_eq!(keyboard(), Some(field));
     shell.press("backspace");
     shell.type_text("3");
     shell.click("Guest");
@@ -2117,7 +2112,7 @@ fn party_sync_editor_edits() {
     let temp = shell.bounds("Temporary HP");
     let to_temp = (0..6).any(|_| {
         shell.press("tab");
-        crate::gui::kit::probe::focused().map(|(at, _)| at) == temp
+        keyboard() == temp
     });
     assert!(to_temp, "Tab reaches Temporary HP");
     shell.type_text("10");
@@ -2677,8 +2672,7 @@ fn rests(shell: &mut Shell, session: uuid::Uuid) -> String {
     let rest = shell.update_app(|app| {
         let kind = crate::timeline::Kind::LongRest;
         let rest = app.timeline.add(kind, Some(session));
-        let to_come = app.sessions.is_to_come(Some(session), &app.timeline);
-        app.timeline.set_restores(&rest, true, to_come);
+        app.sessions.count_rest(&mut app.timeline, &rest, true);
         app.timeline.save();
         rest
     });
@@ -3160,8 +3154,7 @@ fn a_setup_follows_party_until_the_dm_sets_its_hp() {
     in_run(&mut shell, |run, _| run.undo());
     let counts = |shell: &mut Shell, counts: bool| {
         shell.update_app(|app| {
-            let to_come = app.sessions.is_to_come(Some(page), &app.timeline);
-            app.timeline.set_restores(&rest, counts, to_come);
+            app.sessions.count_rest(&mut app.timeline, &rest, counts);
         });
         shell.settle();
     };

@@ -105,7 +105,7 @@ pub(super) fn of_hand(
     let trigger = kit::Value::new(
         (id.clone(), "value"),
         "Change HP",
-        super::sheet::readout(&now),
+        super::sheet::numbers_of((now.hp, now.max, now.temp)),
     );
     let layer = MenuButton::value(id, trigger, move |window, cx| {
         let layer = entity.update(cx, |root, cx| {

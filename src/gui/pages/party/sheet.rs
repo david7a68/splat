@@ -21,7 +21,7 @@ use splat_content::combat::Pool;
 use splat_party::combat_sync::editor::{SheetValue, Step};
 use splat_party::combat_sync::fraction;
 use splat_party::party::{
-    BACKGROUND_PAGE, CurrentHp, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
+    BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
     casts_from_slots, definition_words, has_spells, hit_dice, overview_death_saves, plain_words,
     sheet_chips, sheet_entries, signed, skill_order, spell_dc, text, val,
 };
@@ -394,12 +394,7 @@ fn numbers(record: &EntitySnapshot) -> Numbers {
 /// Current HP, maximum HP and temporary HP.
 type Hp = (Option<i64>, Option<i64>, i64);
 
-/// The HP, which opens in its place where the DM can change it.
-pub(super) fn readout(now: &CurrentHp) -> gpui::Div {
-    numbers_of((now.hp, now.max, now.temp))
-}
-
-fn numbers_of((hp, max, temp): Hp) -> gpui::Div {
+pub(super) fn numbers_of((hp, max, temp): Hp) -> gpui::Div {
     div().child(kit::hp::readout(hp, max).temp(temp, true))
 }
 

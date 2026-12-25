@@ -4325,7 +4325,7 @@ When a line changed since the row was drawn, the act changes nothing and says so
 During play the party bar stands below the Session page. It shows each member's portrait, first name, HP with
 its bar, temporary HP, HP state, and then passive Perception, AC, Insight and spell save DC. It has no title.
 
-All members show the same parts. When they do not fit, `party_bar::fullest` answers which parts go: DC, Insight, the portraits, AC, the words of the HP state (its icon stays) and of
+All members show the same parts. When they do not fit, `party_bar::fit` answers which parts go: DC, Insight, the portraits, AC, the words of the HP state (its icon stays) and of
 temporary HP (`+5`), the whole first names (`Bra.`), and passive Perception last. HP always stays, and so does
 temporary HP in the bar. No member is cut off: `N more` opens a menu of the others with their HP. Two members with
 one first name get as much of the surname as tells them apart.
