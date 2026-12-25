@@ -3,7 +3,7 @@
 //! do not disagree about one `[[link]]`.
 use super::{
     comments,
-    links::{Inside, with_edits},
+    links::{Edit, Inside, with_edits},
     note_events,
     uses::link_spans,
 };
@@ -48,6 +48,8 @@ pub struct Path {
     pub at: usize,
     pub picture: bool,
     pub to: String,
+    /// Where the destination starts in the words, with its `<`.
+    start: Option<usize>,
 }
 
 pub struct MarkdownLink {
@@ -173,6 +175,16 @@ impl<'w> Written<'w> {
         self.paths.iter().filter(shown)
     }
 
+    /// By the start of each link and picture: where its destination starts, when that is apart from
+    /// it, and whether a reader shows it as a link.
+    fn leads(&self) -> BTreeMap<usize, (Option<usize>, bool)> {
+        let wiki = self.links();
+        let wiki = wiki.map(|link| (link.at.start, (None, link.drawn && !link.hidden)));
+        let paths = self.paths.iter();
+        let paths = paths.map(|path| (path.at, (path.start, !holds(&self.comments, path.at))));
+        wiki.chain(paths).collect()
+    }
+
     fn read(&mut self, part: Range<usize>, shown: bool) {
         let words = self.words;
         let within = |at: Range<usize>| part.start + at.start..part.start + at.end;
@@ -240,20 +252,25 @@ impl<'w> Written<'w> {
                         ..
                     },
                 ) => {
-                    if !picture {
-                        let to = match link_type {
-                            LinkType::Inline => borrowed_range(&dest_url, part_words)
-                                .or_else(|| escaped(part_words, own, &dest_url)),
-                            _ => events
-                                .definition(&id)
-                                .and_then(|(dest, at)| defined(part_words, dest, at)),
-                        };
-                        if let Some(to) = to {
-                            self.read_markdown(link_type, within(to), at.clone());
-                        }
+                    let to = match link_type {
+                        LinkType::Inline => borrowed_range(&dest_url, part_words)
+                            .or_else(|| escaped(part_words, own, &dest_url)),
+                        _ => events
+                            .definition(&id)
+                            .and_then(|(dest, at)| defined(part_words, dest, at)),
+                    };
+                    let to = to.map(within);
+                    let angled = |start: usize| usize::from(words[..start].ends_with('<'));
+                    let start = to.as_ref().map(|to| to.start - angled(to.start));
+                    self.paths.push(Path {
+                        at: at.start,
+                        picture,
+                        to: dest_url.into_string(),
+                        start,
+                    });
+                    if let Some(to) = to.filter(|_| !picture) {
+                        self.read_markdown(link_type, to, at);
                     }
-                    let (at, to) = (at.start, dest_url.into_string());
-                    self.paths.push(Path { at, picture, to });
                 }
                 _ => {}
             }
@@ -294,6 +311,103 @@ impl<'w> Written<'w> {
         let angled = self.words[..to.start].ends_with('<');
         self.destinations.insert(to.start, (to, angled));
     }
+}
+
+/// A link that some edits end, though they do not make it text: where it starts, and where its
+/// destination starts when that is apart from it.
+type Lost = (usize, Option<usize>);
+
+/// The links that `edits` end, also those that no edit touches. A name with a blank ends the
+/// definition `[^1]: [[Hob]]`, and the definition in the next line ends with it.
+fn lost(words: &str, edits: &[Edit], read: fn(&str) -> Written<'_>) -> Vec<Lost> {
+    if edits.is_empty() {
+        return Vec::new();
+    }
+    let after = with_edits(words, edits);
+    let after = read(&after).leads();
+    let mut moved = vec![0];
+    for (at, new) in edits {
+        moved.push(moved[moved.len() - 1] + new.len() as isize - at.len() as isize);
+    }
+    let place = |at: usize| {
+        let next = edits.partition_point(|(edit, _)| edit.end <= at);
+        (next, at.saturating_add_signed(moved[next]))
+    };
+    let ends = |&(at, (to, shown)): &(usize, (Option<usize>, bool))| {
+        let (next, at_after) = place(at);
+        let is_text = edits.get(next).is_some_and(|(edit, _)| edit.start <= at);
+        let to = to.map(|to| place(to).1);
+        let same = |&(led, drawn): &(Option<usize>, bool)| led == to && (drawn || !shown);
+        !is_text && !after.get(&at_after).is_some_and(same)
+    };
+    let before = read(words).leads().into_iter().filter(ends);
+    before.map(|(at, (to, _))| (at, to)).collect()
+}
+
+/// The words from the first lost link on, in its line.
+fn first<'w>(words: &'w str, lost: &[Lost]) -> Option<&'w str> {
+    words[lost.first()?.0..].lines().next()
+}
+
+/// `edits` of the links in a body, with an empty line after each definition that they end, where a
+/// definition below it needs one. Also the words from the first link on that leads nowhere then.
+pub fn keep_leads(body: &str, edits: Vec<Edit>) -> (Vec<Edit>, Option<&str>) {
+    let own = lost(body, &edits, |words| Written::of_body(words));
+    let mut whole = breaks(body, &edits, &own);
+    if whole.is_empty() {
+        return (edits, first(body, &own));
+    }
+    // An empty line goes before an edit at the same place.
+    whole.extend(edits.iter().cloned());
+    whole.sort_by_key(|(at, _)| at.start);
+    let left = lost(body, &whole, |words| Written::of_body(words));
+    match left.len() < own.len() {
+        true => (whole, first(body, &left)),
+        false => (edits, first(body, &own)),
+    }
+}
+
+/// The words of a file from the first link on that leads nowhere after `edits`.
+pub fn first_lost<'w>(text: &'w str, edits: &[Edit]) -> Option<&'w str> {
+    first(text, &lost(text, edits, |words| Written::of_note(words)))
+}
+
+/// The empty lines that can keep the lost definitions. Each one goes after a changed line that was
+/// a definition and is a paragraph now, when a lost definition stands below it in the same block.
+fn breaks(body: &str, edits: &[Edit], lost: &[Lost]) -> Vec<Edit> {
+    let defines = |line: &str| note_events(line.trim_start()).defines();
+    let marks = |line: &str| line.len() - line.trim_start_matches([' ', '\t', '>']).len();
+    let mut lost: Vec<_> = lost.iter().filter_map(|(_, to)| *to).collect();
+    lost.sort_unstable();
+    let (mut found, mut next) = (BTreeMap::new(), 0);
+    for (first, (at, _)) in edits.iter().enumerate() {
+        if at.start < next {
+            continue;
+        }
+        let start = body[..at.start].rfind('\n').map_or(0, |line| line + 1);
+        let Some(len) = body[start..].find('\n') else {
+            break;
+        };
+        let line = &body[start..start + len];
+        next = start + len + 1;
+        let Some(to) = lost.get(lost.partition_point(|to| *to < next)) else {
+            break;
+        };
+        let mut between = body[next..*to].lines();
+        if between.any(|line| marks(line) == line.len()) {
+            continue;
+        }
+        let own = edits[first..].iter().take_while(|(at, _)| at.end < next);
+        let own = own.map(|(at, new)| (at.start - start..at.end - start, new.clone()));
+        let after = with_edits(line, &own.collect::<Vec<_>>());
+        if defines(line) && !defines(&after) {
+            let below = &body[next..];
+            let quote = below[..marks(below)].trim_end();
+            // The last one before a lost definition is enough.
+            found.insert(to, (next..next, format!("{quote}\n")));
+        }
+    }
+    found.into_values().collect()
 }
 
 /// The definitions of a file, as lines that go after a value of it that is read apart. They have no

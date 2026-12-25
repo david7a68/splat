@@ -1,7 +1,7 @@
 //! A note as lines: one list item, one paragraph or one table row each.
 use super::each_link;
 use crate::note_draft::headings::{block_id_start, heading_of};
-use splat::content::links::with_edits;
+use splat::content::links::{Edit, with_edits};
 use splat::content::written::{self, Fenced, bullet};
 use std::collections::HashMap;
 
@@ -44,8 +44,12 @@ impl SourceLine {
             .map(|range| body.len() - editor.len() + range.start)
     }
 
-    pub fn replaced(self, body: &str, added: usize, removed: usize) -> Self {
-        let end = self.end - removed + added;
+    /// The same passage after `edits`, none of which stands above it.
+    pub fn after(self, body: &str, edits: &[Edit]) -> Self {
+        let mut end = self.end;
+        for (at, new) in edits.iter().filter(|(at, _)| at.start < self.end) {
+            end = end - at.len() + new.len();
+        }
         Self {
             end,
             stamp: crate::lookup::text_hash(&body[self.start..end]),

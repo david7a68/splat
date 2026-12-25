@@ -1467,7 +1467,7 @@ fn plan_timeline(
         let unread =
             "Splat could not read it after the change, so its links stay. Change them in Obsidian.";
         let (new, day_stays) = timeline::formats::map_words(&text, find).ok_or(unread)?;
-        asked.lines(0, &text, &new);
+        asked.file(&text, &new);
         let after = (!new.is_empty()).then(|| with_edits(&text, &new));
         let events = match after.is_some() || day_stays {
             true => timeline::parse(&before)?,

@@ -5456,6 +5456,43 @@ fn expand_mentions_and_open_the_source_line() {
         edited.contains("waiting"),
         "the other note keeps its change"
     );
+    // The new link has a blank, which ends the definition that a footnote is. The definition in the
+    // next line stays, and the pane opens the link.
+    let front = "splat_type: location\naliases: [Pier]";
+    let pier = shell.flat_note("Old Pier.md", front, "Wet planks.");
+    for (name, quote) in [("Bill", ""), ("Letter", "> ")] {
+        let note = |shown: &str, gap: &str| {
+            format!(
+                "See [the map][map].\n\n{quote}[^1]: {shown}\n{gap}{quote}[map]: Maps/Keep.md\n"
+            )
+        };
+        let (before, gap) = (note("Pier", ""), format!("{}\n", quote.trim_end()));
+        let after = note("[[Old Pier|Pier]]", &gap);
+        let source = shell.flat_note(&format!("{name}.md"), "splat_type: lore", &before);
+        shell.open_note(pier);
+        let index = shell.read_app(|app| app.lookup.index().unwrap());
+        let at = index.position(source).unwrap();
+        shell.click(&format!("id:world-link-mention-{at}-2"));
+        shell.settle();
+        let file = root.join(format!("{name}.md"));
+        let written = read_note(&file);
+        assert!(written.ends_with(&after), "{written:?} has not {after:?}");
+        let caret = shell.world_caret(campaign, source);
+        assert_eq!(caret, after.find("|Pier").unwrap() + 1, "{name}");
+        shell.click(&format!("Undo change to {name}"));
+        assert!(read_note(&file).ends_with(&before));
+    }
+    // No empty line helps a footnote over two lines, so the note stays.
+    let split = "See [the map][map].\n\n[^1]:\nPier\n[map]: Maps/Keep.md\n";
+    let source = shell.flat_note("Split.md", "splat_type: lore", split);
+    shell.open_note(pier);
+    let index = shell.read_app(|app| app.lookup.index().unwrap());
+    let at = index.position(source).unwrap();
+    shell.click_starting(&format!("id:world-link-mention-{at}-"));
+    shell.expect_words(
+        "A link here would break another link in this note. Open the note to edit this mention.",
+    );
+    assert!(read_note(root.join("Split.md")).ends_with(split));
 }
 
 #[test]

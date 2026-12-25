@@ -2222,6 +2222,83 @@ fn a_definition_is_a_destination_or_text_with_links() {
     );
 }
 
+/// A name with a blank ends the definition that a footnote is, and the definition in the next line
+/// would end with it.
+#[test]
+fn a_new_name_keeps_the_definitions_below_a_footnote() {
+    let map = "Look at [the map][map].\n\n";
+    let note = |lines: &str| format!("{map}{lines}");
+    // The empty line comes only where a definition needs it.
+    let notes = [
+        (
+            "[^1]: [[Hob]]\n[map]: Maps/Keep.md\n",
+            "[^1]: [[Old Hob]]\n\n[map]: Maps/Keep.md\n",
+        ),
+        (
+            "[^1]: [[Hob]]\n[h]: Hob.md\n[^2]: [Hob](Hob.md)\n[^4]: [[Hob]]\n[map]: Maps/Keep.md\n\n[^3]: [[Hob]]\nBy [him][h].\n",
+            "[^1]: [[Old Hob]]\n\n[h]: Old%20Hob.md\n[^2]: [Old Hob](Old%20Hob.md)\n[^4]: [[Old Hob]]\n\n[map]: Maps/Keep.md\n\n[^3]: [[Old Hob]]\nBy [him][h].\n",
+        ),
+        (
+            "[^1]: [[Hob]]\n[pic]: Maps/Keep.png\n\n![Keep][pic]\n\n[map]: Maps/Keep.md\n",
+            "[^1]: [[Old Hob]]\n\n[pic]: Maps/Keep.png\n\n![Keep][pic]\n\n[map]: Maps/Keep.md\n",
+        ),
+        (
+            "> - [^1]: [[Hob]]\n>   [map]: Maps/Keep.md\n",
+            "> - [^1]: [[Old Hob]]\n>\n>   [map]: Maps/Keep.md\n",
+        ),
+        (
+            "[map]: Maps/Keep.md\n[^1]: [[Hob]]\nEnd.\n",
+            "[map]: Maps/Keep.md\n[^1]: [[Old Hob]]\nEnd.\n",
+        ),
+        // The link would live on without the empty line, and lead to the other file.
+        (
+            "[^1]: [[Hob]]\n[map]: Maps/Keep.md\n\n[map]: Maps/Other.md\n",
+            "[^1]: [[Old Hob]]\n\n[map]: Maps/Keep.md\n\n[map]: Maps/Other.md\n",
+        ),
+    ];
+    let card = |words: &str| {
+        let words = serde_json::to_string(words).unwrap();
+        format!(r#"{{"nodes":[{{"id":"c","type":"text","text":{words}}}]}}"#)
+    };
+    let board = "Canvases/Board.canvas";
+    for (before, after) in notes {
+        let [before, after] = [before, after].map(note);
+        let mut desk = Desk::hob(&[("Text.md", &before), (board, &card(&before))]);
+        desk.rename(HOB, "Old Hob", false).unwrap();
+        assert_eq!(desk.read("Text.md"), after);
+        assert_eq!(desk.read(board), card(&after));
+        assert!(desk.kept_files().is_empty());
+        desk.undo_file().unwrap();
+        assert_eq!(desk.read("Text.md"), before, "the Undo");
+        assert_eq!(desk.read(board), card(&before), "the Undo");
+        // An Undo after a change outside takes only the links back.
+        desk.load();
+        desk.rename(HOB, "Old Hob", false).unwrap();
+        desk.put("Text.md", &format!("{after}Rain.\n"));
+        desk.load();
+        desk.undo_file().unwrap();
+        let back = after.replace("Old%20Hob", "Hob").replace("Old Hob", "Hob");
+        assert_eq!(desk.read("Text.md"), format!("{back}Rain.\n"));
+    }
+    // Where no empty line helps, and in the Timeline, the result says which link ends.
+    let split = note("[^1]:\n[[Hob]]\n[map]: Maps/Keep.md\n");
+    let book = format!(
+        "---\ntimeline_version: 3\n---\n{}\n- Travel: **Road** ^road\n",
+        note("[^1]: [[Hob]]\n[map]: Maps/Keep.md\n")
+    );
+    let files = [("Text.md", &*split), ("Sessions/Timeline.md", &*book)];
+    let mut desk = Desk::hob(&files);
+    desk.rename(HOB, "Old Hob", false).unwrap();
+    for (path, before) in files {
+        assert_eq!(desk.read(path), before.replace("Hob", "Old Hob"));
+    }
+    let ends = "After this change, “[the map][map].” no longer works as a link. Check that line.";
+    let kept = files.map(|(path, _)| format!("Kept {path}: {ends}"));
+    let mut found = desk.kept_files();
+    found.sort_unstable();
+    assert_eq!(found, [&*kept[1], &*kept[0]]);
+}
+
 /// The path counts from the folder of the session note, which is not in the campaign.
 #[test]
 fn a_path_in_a_session_note_outside_the_campaign_is_a_use() {
