@@ -973,13 +973,6 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
 mod tests;
 
 #[cfg(test)]
-pub(crate) fn assert_quiet_frame(shell: &mut crate::gui::harness::Shell, host: &str) {
-    if let Err(loud) = quiet_frame(shell, host) {
-        panic!("{loud}");
-    }
-}
-
-#[cfg(test)]
 pub(crate) fn quiet_frame(
     shell: &mut crate::gui::harness::Shell,
     host: &str,

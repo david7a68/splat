@@ -1082,7 +1082,7 @@ fn card(
     let name_error = lookup.here.create_error.as_ref();
     let destination = match name_error.filter(|error| crate::world::entry_name_error(error)) {
         Some(reason) => Err(reason.clone()),
-        None => crate::world::npc_destination(Some(&index), &held.npc.name),
+        None => crate::world::npc_destination(&index, &held.npc.name),
     };
     let place = reader::creation_place(
         "lookup-generated-place",

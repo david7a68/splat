@@ -912,14 +912,14 @@ fn a_world_section_keeps_words_that_are_not_saved() {
     let texts = shell.read_app(|app| app.world_notes.clone());
     shell.press("alt-2 enter");
     shell.type_text("Beacon.");
-    texts.fail_writes(campaign.id, FERRYMAN, Some(28));
+    splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
     shell.press("ctrl-s");
     let failed = shows(&mut shell, "crossings");
     assert!(
         failed.contains("Disk is full") && failed.contains("Beacon."),
         "{failed}"
     );
-    texts.fail_writes(campaign.id, FERRYMAN, None);
+    splat_content_ui::note_draft::FAILING_WRITES.set(None);
     shell.press("ctrl-s");
     let saved = fs::read_to_string(&ferry).unwrap();
     assert!(saved.contains("Beacon."), "Ctrl+S tries again");
@@ -977,14 +977,14 @@ fn a_plain_section_follows_the_draft_in_lookup() {
     texts.view(&campaign, gate, Host::Lookup).unwrap();
     let draft = "## Forced trips\n\nCross at dusk.\n\n## New rules\n\nBring a lantern.\n";
     texts.edited(campaign.id, id, Host::Lookup, draft);
-    texts.fail_writes(campaign.id, id, Some(28));
+    splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
     texts.save_now(campaign.id, id);
     shell.update_and_notify(|_| {});
     shell.expect_tile_text("trips", "Cross at dusk.", "the live words");
     shell.expect_tile_text("trips", "Disk is full", "and their fault");
     shell.expect_tile_text("rules", "Bring a lantern.", "a new heading");
     assert!(editor(&mut shell, "trips").is_none(), "read-only");
-    texts.fail_writes(campaign.id, id, None);
+    splat_content_ui::note_draft::FAILING_WRITES.set(None);
     texts.step(campaign.id, id, Host::Lookup, true);
     texts.save_now(campaign.id, id);
     shell.update_and_notify(|_| {});

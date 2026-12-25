@@ -70,10 +70,7 @@ pub(super) fn takes(
 
 /// Makes the image the picture of the note. Undo puts the old value back, and the file stays.
 fn set(root: &mut SplatRoot, host: Host, id: Uuid, image: Option<NewImage>) {
-    let Some(campaign) = root.app.campaigns.active_campaign() else {
-        return;
-    };
-    let Some(index) = root.app.lookup.index() else {
+    let Some((campaign, index)) = super::super::world(root) else {
         return;
     };
     let reader = host.reader(root);

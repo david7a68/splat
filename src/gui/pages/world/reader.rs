@@ -167,12 +167,12 @@ impl Host {
                 let page = &mut root.app.world_page;
                 let follow = match nav {
                     Nav::Item(_) => true,
-                    Nav::Show(id) => page.selected() != Some(id),
+                    Nav::Show(id) => page.at.note != Some(id),
                     Nav::Missing(_) => false,
                 };
                 page.take_nav(nav, index);
                 if follow {
-                    root.pages.world.jump.resume_text = page.selected();
+                    root.pages.world.jump.resume_text = page.at.note;
                 }
             }
             Host::Lookup => root.app.lookup.follow_nav(nav),
@@ -1604,13 +1604,11 @@ fn type_menu(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let id = item.entry.id;
-    let action = match item.is_world_note() {
-        true => kit::world_type::Action::Change("Plain note".into(), "Give this note a type"),
-        false => {
-            let kind = crate::world::type_label(&crate::world::world_type(&item.entry));
-            kit::world_type::Action::Change(kind, "Change type")
-        }
+    let label = match item.is_world_note() {
+        true => "Give this note a type",
+        false => "Change type",
     };
+    let action = kit::world_type::Action::Change(type_words(item), label);
     kit::world_type::menu_for(
         type_menu_id(host),
         action,

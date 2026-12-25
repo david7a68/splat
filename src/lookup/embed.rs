@@ -1,5 +1,5 @@
 //! What an embed of a note shows (`![[Note]]`, `![[Note#Heading]]`): the one rule every reader
-//! asks. The link resolver of the content index (`ContentIndex::resolve_link`) finds the note;
+//! asks. `ContentIndex::resolve_link` finds the note.
 use super::ContentIndex;
 use crate::world::Go;
 use splat::content::links::{Inside, LinkText};

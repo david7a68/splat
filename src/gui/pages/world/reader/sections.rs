@@ -1,4 +1,4 @@
-//! Jump within the current visit's note, from its headings or the search
+//! The menu that jumps to a heading or a found line of the note on show.
 use super::{Host, SplatRoot, kit};
 use crate::world::{Nav, Passage};
 use gpui::Context;

@@ -982,7 +982,7 @@ fn a_missing_place_survives_recovery_until_cleared() {
         }
         shell.click("Save NPC");
         let held = shell.read_app(|app| match label {
-            "World" => app.world_page.has_generated(),
+            "World" => app.world_page.held_npc().is_some(),
             _ => app.lookup.generated().is_some(),
         });
         assert!(!held, "{label} saves the card after Clear");

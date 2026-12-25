@@ -1,5 +1,4 @@
-//! Screenshots and interaction tests of the Session page. Captures pair with the references
-//! by name (`<scenario>__<step>__<w>x<h>`).
+//! Screenshots and interaction tests of the Session page.
 #![allow(
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"

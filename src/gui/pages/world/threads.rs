@@ -109,9 +109,7 @@ impl super::State {
             let id = threads.acts.of(object(key))?.id;
             Some(Box::new(move |root| {
                 let threads = &mut root.pages.world.threads;
-                let left = threads.acts.of(object(key));
-                left.is_some_and(|act| act.id == id)
-                    && undo(threads, |threads| &mut threads.acts, id).is_none()
+                undo(threads, |threads| &mut threads.acts, id).is_none()
             }))
         });
     }
