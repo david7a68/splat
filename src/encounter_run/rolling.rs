@@ -475,15 +475,6 @@ fn spent_lines(who: &str, inspired: bool, lines: Vec<String>) -> Vec<String> {
 }
 
 impl Run {
-    pub fn take_note_prefix(&mut self) -> String {
-        if !self.amount_goes_on() {
-            return String::new();
-        }
-        let words = self.amount().to_owned();
-        self.edit_amount(String::new());
-        words
-    }
-
     pub fn armed(&self) -> Option<&Armed> {
         self.dock.armed.as_ref().filter(|armed| !armed.done())
     }
@@ -1666,7 +1657,7 @@ impl Run {
 
     /// The keys of the next open save, and none while a letter goes to the note.
     pub(super) fn save_keys(&self) -> Option<String> {
-        if !self.page.letters_are_keys() {
+        if !self.letters_are_keys() {
             return None;
         }
         let name = self.rows()[self.next_save()?].shown_name();

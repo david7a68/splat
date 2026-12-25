@@ -213,8 +213,9 @@ You decide on damage modifiers, condition effects, Concentration, death and
 recovery, and you can change what a roll gave. Splat records your decisions.
 
 Press F1 to see the shortcuts for the fight. Use letter shortcuts in the roster
-or Amount. When Notes is open, letters typed on the fight page go to the note, also from a
-button. A text field, a menu and the list of conditions keep their letters. Ctrl+Enter goes to the
+or Amount. After you apply an amount, the keyboard stays in Amount, also beside Notes. When Notes
+is open, letters typed outside Amount on the fight page go to the note, also from a button. A number
+that you began there goes with them (`3 wolves`). Press Escape to leave Amount. A text field, a menu and the list of conditions keep their letters. Ctrl+Enter goes to the
 next turn from Lookup, Trackers and Notes too. With the caret in a link it opens the link.
 In Lookup, letters have no effect on combat. A digit goes to Amount from the roster,
 from Conditions, and from Lookup when no field has the keyboard. Enter in

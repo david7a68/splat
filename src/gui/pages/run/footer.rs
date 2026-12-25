@@ -63,7 +63,7 @@ pub(super) fn sync_party(run: &Run, cx: &mut Context<SplatRoot>) -> Option<kit::
             .on_click(on_run(cx, move |run| {
                 if stopping == stops(run) {
                     run.toggle_party_sync();
-                    run.page.return_to_side();
+                    run.page.give_keyboard_back();
                 }
             })),
     )

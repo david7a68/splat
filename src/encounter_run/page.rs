@@ -14,6 +14,47 @@ pub enum NotesBeside {
     TakesWords,
 }
 
+/// Each place that can have the keyboard. An input of the DM sets it before its act, so no frame lies
+/// between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyboardAt {
+    /// Lookup, Trackers or Notes.
+    Side,
+    Amount,
+    Roster,
+    /// A button or a menu. It borrows the keyboard from the place that the DM used last.
+    Button,
+    /// A text field of the fight, or the list of conditions by key. A turn shows another creature,
+    /// so it ends this place.
+    Field,
+    /// A dialog or another page.
+    Away,
+}
+
+#[derive(Debug)]
+pub struct Keyboard {
+    now: KeyboardAt,
+    /// The last of the panel, Amount and the roster. It is also what the last request gave.
+    used: KeyboardAt,
+}
+
+impl Default for Keyboard {
+    fn default() -> Self {
+        let (now, used) = (KeyboardAt::Button, KeyboardAt::Side);
+        Self { now, used }
+    }
+}
+
+impl Keyboard {
+    pub fn is_at(&mut self, now: KeyboardAt) {
+        use KeyboardAt::{Amount, Roster, Side};
+        self.now = now;
+        if matches!(now, Side | Amount | Roster) {
+            self.used = now;
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct RunPage {
     pub keyboard_row: Option<String>,
@@ -29,6 +70,7 @@ pub struct RunPage {
     pub reading_column: bool,
     pub lookup_open: bool,
     pub notes: NotesBeside,
+    pub keyboard: Keyboard,
     pub sheet_page: usize,
     pub group_search: String,
     pub asks: Vec<Ask>,
@@ -57,13 +99,54 @@ impl RunPage {
         matches!(&self.focus, Some(FocusTarget::Row(owner, target)) if owner == key && *target == field)
     }
 
-    /// A letter is a key of the fight, not a word for the note beside it.
+    /// A letter in Amount is a key of the fight. Elsewhere beside Notes it is a word for the note.
     pub fn letters_are_keys(&self) -> bool {
         self.notes == NotesBeside::Closed
+            || match &self.focus {
+                Some(target) => matches!(target, FocusTarget::Amount | FocusTarget::TypeAmount),
+                None => self.keyboard.used == KeyboardAt::Amount,
+            }
     }
 
-    pub fn return_to_side(&mut self) {
-        self.focus = self.lookup_open.then_some(FocusTarget::Side);
+    /// The draw gave the keyboard to the place that asked for it.
+    pub fn focus_given(&mut self) {
+        self.keyboard.used = match self.focus.take() {
+            Some(FocusTarget::Amount | FocusTarget::TypeAmount) => KeyboardAt::Amount,
+            Some(FocusTarget::Side) => KeyboardAt::Side,
+            Some(FocusTarget::Roster) => KeyboardAt::Roster,
+            _ => return,
+        };
+    }
+
+    /// A form, a field or a dialog closes, or a button is done: beside a panel, the keyboard goes
+    /// back to the place that the DM used last.
+    pub fn give_keyboard_back(&mut self) {
+        let place = match self.keyboard.used {
+            KeyboardAt::Amount => FocusTarget::Amount,
+            KeyboardAt::Side => FocusTarget::Side,
+            _ => FocusTarget::Roster,
+        };
+        self.focus = self.lookup_open.then_some(place);
+    }
+
+    pub(super) fn follow_with_keyboard(&mut self) {
+        self.give_keyboard_back();
+        if !self.lookup_open {
+            self.focus = Some(FocusTarget::Amount);
+        }
+    }
+
+    /// The end of an act that names no place for the keyboard.
+    pub(super) fn end_act(&mut self, starts_turn: bool) {
+        match self.keyboard.now {
+            KeyboardAt::Side => self.focus = None,
+            // The DM comes back to the panel that is open there.
+            KeyboardAt::Away if self.lookup_open => self.focus = None,
+            KeyboardAt::Field if !starts_turn => self.focus = None,
+            _ if starts_turn => self.follow_with_keyboard(),
+            _ if self.lookup_open => self.give_keyboard_back(),
+            _ => {}
+        }
     }
 
     pub fn follow_turn(&mut self, row: usize) {

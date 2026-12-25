@@ -140,7 +140,7 @@ impl Run {
         use Command as C;
         let keeps_keyboard = matches!(
             command,
-            C::Initiative(..) | C::Health(..) | C::Bonus(..) | C::RollNpcs(_)
+            C::Initiative(..) | C::Health(..) | C::TempHp(..) | C::Bonus(..) | C::RollNpcs(_)
         );
         let noted = match &command {
             C::Note(index, _) => self.rows().get(*index).map(|p| p.key.clone()),
@@ -153,10 +153,11 @@ impl Run {
         if let Some(key) = noted {
             self.take_typed(&key, Field::Note);
             self.page.focus = Some(FocusTarget::Row(key, RowFocus::Note));
-        } else if self.steps.last().is_some_and(|step| step.starts_turn)
-            || (self.page.lookup_open && !keeps_keyboard)
-        {
-            self.follow_with_keyboard();
+            return true;
+        }
+        let starts_turn = self.steps.last().is_some_and(|step| step.starts_turn);
+        if starts_turn || !keeps_keyboard {
+            self.page.end_act(starts_turn);
         }
         true
     }
@@ -294,8 +295,13 @@ impl Run {
         {
             return;
         }
+        let closes = self.page.inline_total(index);
         self.cancel_total(index);
-        self.page.return_to_side();
+        if closes {
+            self.page.give_keyboard_back();
+        } else {
+            self.page.end_act(false);
+        }
     }
 
     pub fn leave_total(&mut self, index: usize) {
@@ -349,7 +355,7 @@ impl Run {
         } else if self.setup_blocked().is_none() {
             self.page.focus = Some(FocusTarget::Begin);
         } else {
-            self.page.return_to_side();
+            self.page.give_keyboard_back();
         }
     }
 
@@ -574,11 +580,7 @@ impl Run {
     }
 
     pub fn follow_with_keyboard(&mut self) {
-        self.page.focus = Some(if self.page.lookup_open {
-            FocusTarget::Side
-        } else {
-            FocusTarget::Amount
-        });
+        self.page.follow_with_keyboard();
     }
 
     pub fn step_selection(&mut self, delta: isize) {

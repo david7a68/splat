@@ -203,6 +203,7 @@ pub(crate) struct Shell {
     profile: profile::Profile,
     acts: undo::Acts,
     keyboard: keyboard::Keyboard,
+    hurries: bool,
 }
 
 pub(crate) enum Exit {
@@ -369,6 +370,7 @@ impl Shell {
             profile: profile::Profile::default(),
             acts: undo::Acts::default(),
             keyboard: keyboard::Keyboard::default(),
+            hurries: false,
         };
         shell.profile.window_us = profile::micros(started);
         shell.after_action();
@@ -484,6 +486,14 @@ impl Shell {
         self.finish_frames(Settle::Quiet);
     }
 
+    /// The inputs of a DM who does not wait: between them come only the frames that the app asks for.
+    pub(crate) fn hurry(&mut self, inputs: impl FnOnce(&mut Self)) {
+        self.hurries = true;
+        inputs(self);
+        self.hurries = false;
+        self.settle();
+    }
+
     /// Paint can set a scroll offset: draw its result, then follow the changes, four frames at
     /// most.
     fn after_action(&mut self) {
@@ -503,6 +513,9 @@ impl Shell {
 
     fn finish_frames(&mut self, frames: Settle) {
         self.cx.run_until_parked();
+        if self.hurries {
+            return;
+        }
         // The first post-handler draw can settle a stable layout. A dispatch
         // can draw before the event too, so only credit a later frame of this
         // window. A silent update still needs a draw.
@@ -1259,6 +1272,14 @@ impl Shell {
             focused.is_some_and(|(bounds, view)| bounds == target && bounds.intersect(&view) == bounds),
             "{name:?} must have focus in view, got {focused:?} for {target:?}"
         );
+    }
+
+    /// The names of the control that has the keyboard.
+    pub(crate) fn focused_names(&mut self) -> Vec<String> {
+        self.settle();
+        self.own_frame();
+        let at = kit::probe::focused().map(|(bounds, _)| bounds);
+        at.map(kit::probe::names_at).unwrap_or_default()
     }
 
     /// The whole control is in view. This never scrolls.

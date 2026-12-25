@@ -33,7 +33,7 @@ use gpui::{
 };
 
 pub(crate) use header::turn_reminder;
-pub(crate) use keys::{KeySource, key_listener};
+pub(crate) use keys::{KeySource, key_listener, note_keyboard};
 pub(crate) use live::{beside, beside_has_keyboard};
 pub(crate) use strip::{back_label, render_strip, strip_height};
 
@@ -240,7 +240,7 @@ pub(crate) fn end_draw(root: &mut SplatRoot) {
     if root.app.page == crate::Page::Run
         && let Some(run) = root.app.encounters.run_mut()
     {
-        run.page.focus = None;
+        run.page.focus_given();
     }
 }
 

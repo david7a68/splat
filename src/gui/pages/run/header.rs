@@ -614,7 +614,7 @@ pub(super) fn history(
             if super::is_running(run) {
                 run.follow_with_keyboard();
             } else {
-                run.page.return_to_side();
+                run.page.give_keyboard_back();
             }
         }),
     )

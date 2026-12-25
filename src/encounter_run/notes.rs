@@ -190,7 +190,7 @@ impl Run {
                 self.fault
                     .take_if(|fault| matches!(fault, Fault::Failed(_)));
                 (self.error, self.notice, self.kept_temp) = (None, None, None);
-                self.page.return_to_side();
+                self.page.give_keyboard_back();
             }
             Fix::Unapplied(apply) => self.settle_unapplied(None, apply),
             Fix::Untargeted => self.take_untargeted(),
