@@ -77,7 +77,7 @@ Splat derives the creature, inventory and sheet again on load through the same
 code as a fresh read.
 
 Party names each unreadable, unsupported or misplaced record, keeps the file and
-loads the other sheets. Move the file aside and sync again to fetch a fresh copy.
+loads the other sheets. The next read from D&D Beyond replaces it with a fresh copy.
 Package moves need all the cached sheets, so a bad record stops the move.
 The app also writes a campaign Markdown copy as described below. Neither form
 introduces a second authoritative inventory table.
@@ -90,8 +90,8 @@ without the session, and only from D&D Beyond's own hosts. A new portrait replac
 one. If there is no portrait, Party shows the first letter of the character's name. A
 failed download shows a warning, and the sheet still updates.
 
-Writes use a private temporary file, flush, and atomic replacement. Invalid or
-unsupported existing records are retained and reported. Credentials remain in
+Writes use a private temporary file, flush, and atomic replacement. Splat checks a
+new record before it replaces the old one. Credentials remain in
 the keyring and memory, never in these records. Cached characters can be viewed
 offline. The UI distinguishes cached copies from records checked in this session.
 An account/campaign change discards active requests and subscriptions; it does not

@@ -1,6 +1,7 @@
 //! D&D Beyond in a fight: what each player's sheet and the fight tell each other.
 use super::*;
 use crate::combat_sync::{CONDITIONS, CombatSync, SyncState};
+use splat_content::combat::exhaustion_alone;
 
 type Groups = BTreeMap<String, serde_json::Value>;
 
@@ -24,19 +25,12 @@ pub(super) fn remote_identity(p: &Participant) -> Option<(String, String)> {
 }
 
 pub(super) fn recognized_condition(text: &str) -> Option<(u64, serde_json::Value)> {
-    let level = |text: &str| {
-        let level = text.strip_prefix("Exhaustion (")?.strip_suffix(')')?;
-        level.parse::<u64>().ok().filter(|n| (1..=6).contains(n))
-    };
-    CONDITIONS.into_iter().find_map(|(id, name)| {
-        if text.eq_ignore_ascii_case(name) {
-            let level = (id == 4).then_some(1);
-            return Some((id, level.into()));
-        }
-        level(text)
-            .filter(|_| id == 4)
-            .map(|level| (id, level.into()))
-    })
+    if let Some(level) = exhaustion_alone(text) {
+        return Some((4, level.into()));
+    }
+    let mut known = CONDITIONS.into_iter();
+    let (id, _) = known.find(|(_, name)| text.eq_ignore_ascii_case(name))?;
+    Some((id, (id == 4).then_some(1).into()))
 }
 
 pub(super) fn apply_sheet_values(p: &mut Participant, values: &Groups, max_hp: Option<i64>) {

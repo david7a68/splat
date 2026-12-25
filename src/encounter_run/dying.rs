@@ -8,7 +8,7 @@ use crate::rolls::Rolled;
 /// The last death save, until a step of the fight comes after it. Undo of its mark brings it back.
 pub(super) struct Roll {
     key: String,
-    rolled: Rolled,
+    pub rolled: Rolled,
     /// The counts at the roll. A sheet that brings others can have this save in them.
     counts: (u8, u8),
     after: Option<ResultOrder>,

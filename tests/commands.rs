@@ -52,7 +52,21 @@ fn check_reports_each_unreadable_file_and_writes_nothing() {
     for (name, text) in &files {
         fs::write(dir.path().join(name), text).unwrap();
     }
+    // A folder that does not open stops only itself.
+    #[cfg(unix)]
+    let shut = |mode| {
+        let shut = dir.path().join("lost+found");
+        fs::create_dir_all(&shut).unwrap();
+        fs::set_permissions(shut, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    };
+    #[cfg(unix)]
+    shut(0o000);
     let output = failed(dir.path());
+    #[cfg(unix)]
+    {
+        shut(0o755);
+        assert!(output.contains("lost+found:"), "{output}");
+    }
     for line in [
         "Rook.md:1: splat_schema must be 2, the format that Splat reads.",
         "Broken.md:",

@@ -429,9 +429,13 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
         }
     }
 
+    /// A later write of Splat ends the Undo of words. A removed file can come back as long as its
+    /// path is free: the act holds the only copy of its words.
     pub fn undo(&self) -> Result<(), String> {
-        if let Some(at) = self.receipts.iter().position(Receipt::ended) {
-            return Err(Refusal::Changed.words(&self.files[at].path));
+        let mut files = self.files.iter().zip(&self.receipts);
+        let again = files.find(|(file, at)| file.after.bytes().is_some() && at.ended());
+        if let Some((file, _)) = again {
+            return Err(Refusal::Changed.words(&file.path));
         }
         self.write_back()
     }
@@ -602,7 +606,7 @@ fn beside<'a>(path: &Path, absent: bool, after: Option<&'a [u8]>) -> Result<Stag
         return Ok(None);
     };
     if let (true, Some(folder)) = (absent, path.parent()) {
-        fs::create_dir_all(folder).map_err(|error| Refusal::io(Act::MakeFolder, error))?;
+        fs::create_dir_all(folder).map_err(|error| Refusal::io(Act::Save, error))?;
     }
     let temp = staged(path, bytes).map_err(|error| Refusal::io(Act::Save, error))?;
     Ok(Some((temp.into_temp_path(), bytes)))
@@ -786,6 +790,17 @@ mod tests {
             assert_eq!(fs::read_to_string(&first).ok().as_deref(), one);
             assert_eq!(fs::read_to_string(&second).ok().as_deref(), two);
         }
+        // The words of a removed file come back after another file at its path came and went.
+        let print = Print::of(b"Another one");
+        fs::write(&second, "Another one").unwrap();
+        let gone = FileAct::delete_seen(&second, &print).unwrap();
+        let later = FileAct::write(vec![Change::text(second.clone(), None, Some("later"))]);
+        assert!(gone.undo().unwrap_err().contains("two.md"));
+        assert_eq!(fs::read_to_string(&second).unwrap(), "later");
+        later.unwrap().undo().unwrap();
+        gone.undo().unwrap();
+        assert_eq!(fs::read_to_string(&second).unwrap(), "Another one");
+        fs::remove_file(&second).unwrap();
         fs::write(&first, "Outside edit").unwrap();
         assert!(b.swap().unwrap_err().contains("one.md"));
         assert_eq!(fs::read_to_string(&first).unwrap(), "Outside edit");
@@ -1011,5 +1026,18 @@ mod tests {
         }
         assert_eq!(fs::read_to_string(&new).unwrap(), "first");
         assert_eq!(fs::read_to_string(&other).unwrap(), "other words");
+    }
+
+    #[test]
+    fn a_refused_note_in_a_new_folder_is_not_called_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = Path::new("Creatures/Mist Cat.md");
+        let mode =
+            |mode| fs::set_permissions(dir.path(), fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o555);
+        let refused = write(&dir.path().join(note), None, b"words");
+        mode(0o755);
+        let words = refused.unwrap_err().words(note);
+        assert!(words.contains("save Creatures/Mist Cat.md"), "{words}");
     }
 }

@@ -18,7 +18,8 @@ use uuid::Uuid;
 #[derive(Default)]
 pub struct State {
     pub(crate) focus_session_folder: bool,
-    issues_open: Option<bool>,
+    /// The DM's choice, and its campaign.
+    issues_open: Option<(Uuid, bool)>,
     changes: kit::KeyList,
     held_changes: kit::KeyList,
     /// The rows of the two lists above.
@@ -437,11 +438,14 @@ fn open_change(root: &mut SplatRoot, file: Option<(Uuid, String)>, cx: &mut Cont
 fn issues(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let app = &mut root.app;
     let issues = app.campaign_content.issues(&app.campaigns)?;
-    let open = root.pages.campaigns.issues_open.unwrap_or(issues.open);
+    let campaign = app.campaigns.active_id()?;
+    let chosen = root.pages.campaigns.issues_open;
+    let chosen = chosen.filter(|(of, _)| *of == campaign);
+    let open = chosen.map_or(issues.open, |(_, open)| open);
     let mut section = Section::new("content-issues", issues.heading.clone(), open)
         .warning()
-        .on_toggle(kit::on_edit(cx, |root, open: &bool| {
-            root.pages.campaigns.issues_open = Some(*open);
+        .on_toggle(kit::on_edit(cx, move |root, open: &bool| {
+            root.pages.campaigns.issues_open = Some((campaign, *open));
         }));
     if !open {
         return Some(section.into_any_element());

@@ -5,7 +5,7 @@ use crate::design::reader::human_label;
 use crate::gui::theme::{Density, FORM_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, L};
 use gpui::{prelude::FluentBuilder, px};
 use splat_content::content::list_formats::is_condition;
-use splat_content::content::overrides::{Change, MAX_NAME, Overrides, same_condition};
+use splat_content::content::overrides::{Change, MAX_NAME, Overrides, one_condition};
 use splat_encounters_ui::encounter_run::change_preview;
 use splat_encounters_ui::encounters::{
     CreatureField, Fact, Fault, RowLine, RowMove, STATS, Stat, Table,
@@ -748,7 +748,7 @@ fn conditions(
     for name in known() {
         let on = chosen
             .iter()
-            .any(|condition| same_condition(condition, name));
+            .any(|condition| one_condition(condition, name));
         let id = name_id(format!("changes-condition:{name}:{key}"));
         let button = kit::Button::quiet(id, name)
             .icon(if on { icons::OK } else { icons::ADD })
@@ -764,7 +764,7 @@ fn conditions(
         .child(grid);
     for other in chosen
         .iter()
-        .filter(|c| !known().any(|name| same_condition(c, name)))
+        .filter(|c| !known().any(|name| one_condition(c, name)))
     {
         let id = name_id(format!("changes-effect:{other}:{key}"));
         let remove = kit::IconButton::new(id, icons::REMOVE, format!("Remove {other}"))
@@ -798,7 +798,7 @@ fn conditions(
             return;
         }
         let changes = page.changing(&owner).and_then(|now| now.values.ok());
-        let there = changes.is_some_and(|c| c.conditions.iter().any(|c| same_condition(c, &words)));
+        let there = changes.is_some_and(|c| c.conditions.iter().any(|c| one_condition(c, &words)));
         if !words.is_empty() && !there {
             page.toggle_condition(&owner, &words);
         }

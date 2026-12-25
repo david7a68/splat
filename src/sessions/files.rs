@@ -663,8 +663,9 @@ impl Sessions {
         self.left().remove(&template_key(name));
         let (words, undo) = (format!("Deleted “{name}”."), format!("Undo delete {name}"));
         let name = name.to_owned();
+        // A new template with this name does not end the Undo: it holds the only copy of the words.
         self.acts
-            .done(template_key(&name), words, undo, move |sessions| {
+            .checked(template_key(&name), words, undo, move |sessions| {
                 crate::sessions::restore_template(&act)?;
                 sessions.refresh();
                 sessions.select_template(&name);
