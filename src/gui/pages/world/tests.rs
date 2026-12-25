@@ -187,7 +187,7 @@ fn ctrl_z_in_a_note_takes_the_act_before_its_first_edit() {
         );
     };
     shell.update(|root, window, cx| {
-        let editor = root.pages.world.jump.editor(campaign.id, id, window, cx);
+        let editor = root.pages.world.jump.editor(campaign.id, id);
         editor.focus(window, cx);
     });
     let rename = |shell: &mut Shell| {
@@ -1153,7 +1153,7 @@ fn world_missing_link_repair() {
     shell.press("escape");
     shell.expect_no_target("Choose existing", "Escape leaves the placeholder");
     shell.update(move |root, window, cx| {
-        let note = root.pages.world.jump.editor(campaign, id, window, cx);
+        let note = root.pages.world.jump.editor(campaign, id);
         let at = note.read(cx).words.find("the keeper").unwrap();
         note.jump_to(at, window, cx);
         note.focus(window, cx);
@@ -1285,13 +1285,7 @@ fn world_facts_questions_tick_and_undo() {
     shell.click(Query::link("Can a horn ring be sold?"));
     shell.settle();
     let campaign = shell.campaign().id;
-    let read = shell.update(|root, window, cx| {
-        root.pages
-            .world
-            .jump
-            .editor(campaign, horn, window, cx)
-            .read(cx)
-    });
+    let read = shell.update(|root, _, cx| root.pages.world.jump.editor(campaign, horn).read(cx));
     let start = read.words.find("- [ ] Can a horn ring").unwrap();
     assert!(
         (start..=start + 6).contains(&read.caret()),
@@ -2383,7 +2377,7 @@ fn world_writing_survives_detours() {
         );
     };
     shell.update(|root, window, cx| {
-        let editor = root.pages.world.jump.editor(campaign.id, quay, window, cx);
+        let editor = root.pages.world.jump.editor(campaign.id, quay);
         let at = editor.read(cx).words.find("Cove").unwrap();
         editor.set_caret(at + 1, window, cx);
         editor.focus(window, cx);
@@ -4305,7 +4299,7 @@ fn world_log_and_inline_fields_in_lookup() {
     let words = shell.update(|root, window, cx| {
         assert!(root.pages.lookup.jump.writing(window, cx).is_none());
         let world = &mut root.pages.world.jump;
-        let editor = world.editor(campaign.id, faction, window, cx);
+        let editor = world.editor(campaign.id, faction);
         editor.read(cx).words.to_string()
     });
     assert!(
@@ -4981,14 +4975,8 @@ fn a_first_open_of_an_editable_note_reaches_its_heading() {
     assert_eq!(shell.world_offset(to), offset);
     shell.insert_text("Fog.");
     let campaign = shell.campaign().id;
-    let words = shell.update(|root, window, cx| {
-        root.pages
-            .world
-            .jump
-            .editor(campaign, to, window, cx)
-            .read(cx)
-            .words
-    });
+    let words =
+        shell.update(|root, _, cx| root.pages.world.jump.editor(campaign, to).read(cx).words);
     assert!(
         words.contains("### Ford\nFog.\n"),
         "typing after a jump leaves the heading intact: {words}"
@@ -5157,7 +5145,7 @@ fn find_reads_the_title_and_the_values_of_a_note() {
                         true => &mut root.pages.lookup.jump,
                         false => &mut root.pages.world.jump,
                     };
-                    let editor = jump.editor(campaign, pell, window, cx);
+                    let editor = jump.editor(campaign, pell);
                     editor.focus(window, cx);
                 });
                 shell.in_window(|window, cx| find.excerpt(words, at, window, cx));
@@ -5353,9 +5341,9 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
                 shell.press("ctrl-k");
                 shell.replace_in(crate::lookup::SEARCH_NAME, words);
                 shell.wait(std::time::Duration::from_secs(5));
-                let (offset, marked) = shell.update(|root, window, cx| {
+                let (offset, marked) = shell.update(|root, _, cx| {
                     let reader = &mut root.pages.lookup.jump;
-                    let marked = reader.editor(campaign, id, window, cx).marked(cx);
+                    let marked = reader.editor(campaign, id).marked(cx);
                     (reader.scroll(id).offset().y, marked)
                 });
                 assert_eq!(offset < px(-200.), moves, "{words}: {offset:?}");
@@ -5364,8 +5352,8 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
                 assert!(name.is_some(), "{words}: the name stays in view");
             }
             let marked = |shell: &mut Shell| {
-                shell.update(|root, window, cx| {
-                    let reader = root.pages.lookup.jump.editor(campaign, id, window, cx);
+                shell.update(|root, _, cx| {
+                    let reader = root.pages.lookup.jump.editor(campaign, id);
                     reader.marked(cx).map(|marked| marked.start)
                 })
             };
@@ -5376,7 +5364,7 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
             };
             find(&mut shell, "lanternfish");
             shell.update(|root, window, cx| {
-                let reader = root.pages.lookup.jump.editor(campaign, id, window, cx);
+                let reader = root.pages.lookup.jump.editor(campaign, id);
                 reader.set_caret(0, window, cx);
             });
             assert_eq!(marked(&mut shell), far, "the caret can move");
@@ -5391,7 +5379,7 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
             shell.press("escape");
             assert_eq!(marked(&mut shell), far, "and the text did not change");
             shell.update(|root, window, cx| {
-                let reader = root.pages.lookup.jump.editor(campaign, id, window, cx);
+                let reader = root.pages.lookup.jump.editor(campaign, id);
                 reader.focus(window, cx);
             });
             shell.insert_text("x");
@@ -5403,8 +5391,8 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
             shell.press("enter");
             let marked = |shell: &mut Shell| {
                 let campaign = shell.campaign().id;
-                shell.update(|root, window, cx| {
-                    let reader = root.pages.world.jump.editor(campaign, id, window, cx);
+                shell.update(|root, _, cx| {
+                    let reader = root.pages.world.jump.editor(campaign, id);
                     reader.marked(cx).is_some()
                 })
             };
@@ -5429,11 +5417,11 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
         shell.settle();
         assert_eq!(shell.selected_world_note(), Some(id));
         let campaign = shell.campaign().id;
-        let (offset, caret) = shell.update(|root, window, cx| {
+        let (offset, caret) = shell.update(|root, _, cx| {
             let reader = &mut root.pages.world.jump;
             (
                 reader.scroll(id).offset().y,
-                reader.editor(campaign, id, window, cx).caret(cx),
+                reader.editor(campaign, id).caret(cx),
             )
         });
         assert_eq!(caret, expected, "Lookup {lookup}: second occurrence");
@@ -5823,9 +5811,9 @@ fn a_stopped_save_is_in_view_at_each_line() {
             shell.expect_unclipped("Overwrite with my draft");
             let message = shell.text_bounds(|words| words == stopped);
             let message = message.expect("the message is in view").top();
-            let caret = shell.update(|root, window, cx| {
+            let caret = shell.update(|root, _, cx| {
                 let jump = &mut root.pages.world.jump;
-                jump.editor(campaign, id, window, cx).caret_bounds(cx)
+                jump.editor(campaign, id).caret_bounds(cx)
             });
             let caret = caret.expect("the caret is drawn");
             assert!(
@@ -6367,7 +6355,7 @@ fn world_file_commands() {
     // From its text, F2 names the open note. From Lookup beside it, F2 does nothing.
     let campaign = shell.campaign().id;
     let writes = shell.update(|root, window, cx| {
-        let editor = root.pages.world.jump.editor(campaign, id, window, cx);
+        let editor = root.pages.world.jump.editor(campaign, id);
         editor.focus(window, cx);
         root.pages.world.jump.writing(window, cx)
     });
@@ -6756,14 +6744,14 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
     // The link to one of two notes, while its paragraph shows its source.
     let campaign = shell.campaign().id;
     shell.update(move |root, window, cx| {
-        let note = root.pages.world.jump.editor(campaign, long, window, cx);
+        let note = root.pages.world.jump.editor(campaign, long);
         let at = note.read(cx).words.find("Twin#Vault").unwrap() + 2;
         note.jump_to(at, window, cx);
         note.focus(window, cx);
     });
     shell.settle();
-    let caret = shell.update(move |root, window, cx| {
-        let note = root.pages.world.jump.editor(campaign, long, window, cx);
+    let caret = shell.update(move |root, _, cx| {
+        let note = root.pages.world.jump.editor(campaign, long);
         note.drawn_caret(cx)
     });
     let caret = caret.expect("the text cursor in the source of the link");

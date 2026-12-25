@@ -276,11 +276,6 @@ impl Bench {
         self.update(move |_, window, cx| note.commit(&letters, window, cx));
     }
 
-    fn clip(&mut self, item: impl Into<ClipboardItem>) {
-        let item = item.into();
-        self.update(move |_, _, cx| cx.write_to_clipboard(item));
-    }
-
     fn dragged(&mut self) -> bool {
         self.inspect(|cx| self.note.model(cx, super::NoteModel::holding))
     }
@@ -3479,7 +3474,7 @@ fn tables_by_the_mouse() {
     let (word, caret) = (bench.of("First"), bench.selection().start);
     assert!(word < caret && caret < word + "First".len());
     bench.expect_unclipped("Delete row");
-    bench.update(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string("Gold".into())));
+    bench.clip("Gold".to_owned());
     bench.click("Paste");
     let (before, after) = words.split_at(caret);
     bench.expect_words(&format!("{before}Gold{after}"));

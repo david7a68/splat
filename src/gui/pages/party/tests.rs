@@ -333,8 +333,7 @@ fn selecting_a_sheet_paragraph_keeps_words_out_of_notes() {
         .unwrap();
     let at = |dx| gpui::point(words.left() + px(dx), words.top() + px(8.));
     let before = note_words(&mut shell);
-    shell
-        .update(|_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("Stray.".into())));
+    shell.clip("Stray.".to_owned());
     shell.drag(at(1.), at(96.));
     shell.press("ctrl-v");
     assert_eq!(

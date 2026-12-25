@@ -104,10 +104,7 @@ fn hover(shell: &mut Shell, at: gpui::Point<gpui::Pixels>) {
 
 fn pan(shell: &mut Shell, x: f32, y: f32) {
     let at = shell.expect_unclipped("Canvas area").center();
-    let alt = gpui::Modifiers {
-        alt: true,
-        ..Default::default()
-    };
+    let alt = gpui::Modifiers::alt();
     shell.scroll(at, gpui::ScrollDelta::Pixels(point(px(x), px(y))), alt);
 }
 
@@ -843,10 +840,7 @@ fn obsidian_canvas_layout() {
                 let card = shell.expect_unclipped("Canvas card Setting");
                 shell.click("River.png");
                 let image = shell.expect_unclipped("Full-size image");
-                let ctrl = gpui::Modifiers {
-                    control: true,
-                    ..Default::default()
-                };
+                let ctrl = gpui::Modifiers::control();
                 shell.scroll(
                     image.center(),
                     gpui::ScrollDelta::Pixels(point(px(0.), px(40.))),
@@ -1260,13 +1254,7 @@ fn note_actions_at_both_card_sizes() {
                         + point(px(0.), if width == 140 { px(30.) } else { px(50.) });
                     shell.click_at(at);
                     assert_eq!(selected(&mut shell).as_deref(), Some("mara"));
-                    shell.click_at_with(
-                        at,
-                        gpui::Modifiers {
-                            shift: true,
-                            ..Default::default()
-                        },
-                    );
+                    shell.click_at_with(at, gpui::Modifiers::shift());
                     assert!(selected(&mut shell).is_none());
                 }
                 shell.right_click(title);
@@ -1932,9 +1920,7 @@ fn a_double_click_places_a_card() {
     shell.click_at(area.center() + point(px(0.), px(200.)));
     shell.type_text("Mistake");
     shell.press("ctrl-a backspace escape");
-    shell.update(|_, _, cx| {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Third idea".into()))
-    });
+    shell.clip("Third idea".to_owned());
     shell.press("ctrl-v escape");
     shell.type_text("Fourth idea");
     shell.click("Done");
@@ -2028,9 +2014,7 @@ fn a_double_click_places_a_card() {
         "> Who has the ledger?\n> The ferryman.\n> Ask at dusk.",
         &link,
     ] {
-        shell.update(|_, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(words.into()))
-        });
+        shell.clip(words.to_owned());
         shell.press("ctrl-v escape");
         let card = board(&mut shell).cards().last().unwrap().id.clone();
         shell.expect_unclipped(&*format!("Canvas text {card}"));
@@ -2181,18 +2165,12 @@ fn a_text_card_and_its_world_note_change_together() {
 fn pasted_text_survives_sync_and_restart() {
     let mut shell = world("canvas-text-sync", 1200., 800.);
     shell.click("Card Mara Venn");
-    shell.update(|_, _, cx| {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string("The harbour".into()))
-    });
+    shell.clip("The harbour".to_owned());
     shell.press("ctrl-v");
     shell.expect_unclipped("Text card editor");
     shell.press("ctrl-end");
     shell.insert_text(" at dawn");
-    shell.update(|_, _, cx| {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-            "Check the selected words".into(),
-        ))
-    });
+    shell.clip("Check the selected words".to_owned());
     shell.press("ctrl-z");
     shell.expect_target("Text card editor", "Undo belongs to the field");
     shell.press("ctrl-a ctrl-c");
@@ -2472,13 +2450,7 @@ fn canvas_selection_keyboard_and_file() {
         for removed in 0..2 {
             shell.click("Card Fallow Reach");
             let at = shell.expect_unclipped("Card Mara Venn").center();
-            shell.click_at_with(
-                at,
-                gpui::Modifiers {
-                    shift: true,
-                    ..Default::default()
-                },
-            );
+            shell.click_at_with(at, gpui::Modifiers::shift());
             shell.expect_unclipped("Remove 2 cards");
             if who == "other" {
                 // Between the two cards, clear of the edge that resizes one.
@@ -2884,9 +2856,7 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     assert_eq!((&*edge.from, &*edge.to), ("plain", "bell"));
     // The words of an arrow have room beside a new card.
     shell.click_at(heading.center());
-    shell.update(|_, _, cx| {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Low water at six.".into()))
-    });
+    shell.clip("Low water at six.".to_owned());
     shell.press("ctrl-v escape");
     let at = board(&mut shell)
         .cards()
@@ -2910,10 +2880,7 @@ fn selected_cards_move_and_leave_together() {
     shell.click_at(body);
     shell.expect_no_target("Canvas note text", "one click selects");
     assert_eq!(selected(&mut shell).as_deref(), Some("mara"));
-    let shift = gpui::Modifiers {
-        shift: true,
-        ..Default::default()
-    };
+    let shift = gpui::Modifiers::shift();
     let reach = shell.expect_unclipped("Card Fallow Reach").center();
     shell.click_at(reach);
     let kind = shell.text_bounds(|s| s == "NPC").unwrap();
@@ -3755,10 +3722,7 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     let original_card = quay(&mut shell);
     let at = original_card.center();
     shell.click("Card Old quay");
-    let ctrl = gpui::Modifiers {
-        control: true,
-        ..Default::default()
-    };
+    let ctrl = gpui::Modifiers::control();
     shell.scroll(at, gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))), ctrl);
     let smaller = quay(&mut shell);
     assert!(
@@ -4513,9 +4477,7 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
             assert_eq!(read(&mut shell, file), original);
             assert_eq!(shell.has_target("Resume label"), draft.is_some(), "{file}");
             shell.click_through(&[edit, "Edit label"]);
-            shell.update(|_, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into()))
-            });
+            shell.clip("other".to_owned());
             shell.press("ctrl-a ctrl-c");
             shell.expect_clipboard(draft.unwrap_or("Goes home?"), file);
             shell.press("escape");
@@ -4623,7 +4585,7 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("Late", "the label survives a refresh");
     shell.press("escape");
-    shell.update(|_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into())));
+    shell.clip("other".to_owned());
     shell.click("Resume label");
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("Late", "the missing arrow keeps its words");
@@ -4705,13 +4667,7 @@ fn an_outside_change_of_the_canvas_shows() {
     shell.press("right");
     let changed = read(&mut shell, BOARD).replace("Goes home?", "At sea");
     let reach = shell.expect_unclipped("Card Fallow Reach").center();
-    shell.click_at_with(
-        reach,
-        gpui::Modifiers {
-            shift: true,
-            ..Default::default()
-        },
-    );
+    shell.click_at_with(reach, gpui::Modifiers::shift());
     shell.expect_unclipped("Remove 2 cards");
     let end = reach + point(px(25.), px(34.));
     shell.hold_and_move(reach, end);
@@ -4924,10 +4880,7 @@ fn a_card_takes_the_height_of_its_words_and_scrolls_when_selected() {
     assert_eq!(tide(&mut shell, 6).unwrap().top(), start.top() - px(60.));
     shell.capture("world-canvas__scrolled-card__1200x800");
     // With more cards selected the wheel moves the board.
-    let shift = gpui::Modifiers {
-        shift: true,
-        ..Default::default()
-    };
+    let shift = gpui::Modifiers::shift();
     let setting = shell.expect_unclipped("Card Setting").center();
     shell.click_at_with(setting, shift);
     shell.expect_unclipped("Remove 2 cards");
@@ -5095,9 +5048,7 @@ fn a_high_card_finds_a_place_of_its_own_height() {
         shell.press("ctrl-z");
         shell.click("Canvas item High");
         if key == "ctrl-v" {
-            shell.update(|_, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string("Tide\n".repeat(30)))
-            });
+            shell.clip("Tide\n".repeat(30));
         }
         shell.press(key);
         shell.press("escape");

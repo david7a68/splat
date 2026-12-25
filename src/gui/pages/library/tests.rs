@@ -5713,9 +5713,7 @@ fn package_to_table() {
     library(&mut shell);
     manage_packages(&mut shell);
     assert!(shell.read_app(|app| app.library.form == crate::library::Form::Packages));
-    shell.update(|_, _, cx| {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Copper Coast".into()));
-    });
+    shell.clip("Copper Coast".to_owned());
     shell.press("ctrl-v");
     shell.capture("package-to-table__01-create-package-location__1200x800");
     shell.expect_unclipped("Create package");

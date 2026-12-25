@@ -1,6 +1,6 @@
 //! The World page's larger part: a note, a new note, an NPC, a repair, or the checks.
 use super::{SplatRoot, act, footer::page_acts, on_key, on_words};
-use crate::design::Save;
+use crate::design::{DraftChoice, OVERWRITE_DRAFT, RELOAD_DRAFT, Save};
 use crate::gui::theme::Density;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::{ContentIndex, GeneratedCard};
@@ -378,21 +378,24 @@ fn repair(
     let text = SharedString::from(repair.draft.as_str().to_owned());
     let key = format!("world-repair-{}-{}", campaign.id, repair.path);
     if let Some(disk) = repair.disk.clone() {
-        let message = conflict_message(
-            "This note changed on disk. Your draft is safe until you choose.",
-            "world",
-            text.clone(),
-            true,
-            None,
-            cx,
-            |root, campaign, overwrite| {
-                if overwrite {
-                    root.app.world_page.save_repair(campaign, true);
-                } else {
-                    root.app.world_page.reload_repair();
-                }
-            },
-        );
+        let words = "This note changed on disk. Your draft is safe until you choose.";
+        let message = kit::Message::new(kit::Tone::Warning, words)
+            .copy_draft("world-conflict-copy", text.clone())
+            .draft_choices(
+                ("world-conflict-overwrite", OVERWRITE_DRAFT),
+                ("world-conflict-reload", RELOAD_DRAFT),
+                kit::message::DraftRisk::Write,
+                cx.listener(|root, choice, _, cx| {
+                    let campaign = root.app.campaigns.active_campaign();
+                    let page = &mut root.app.world_page;
+                    match (choice, campaign) {
+                        (DraftChoice::Keep, Some(campaign)) => page.save_repair(&campaign, true),
+                        (DraftChoice::Keep, None) => {}
+                        (DraftChoice::Discard, _) => page.reload_repair(),
+                    }
+                    cx.notify();
+                }),
+            );
         let compare = SharedString::from(format!("{key}-compare"));
         let compare = kit::DraftComparison::new(compare, text, disk).source();
         let height = window.viewport_size().height * 0.52;
@@ -471,42 +474,4 @@ fn repair(
         )
         .note_column()
         .into_any_element()
-}
-
-/// Both versions of a changed file: copy the draft, take the file, or overwrite it. `ask` puts a
-/// question before an overwrite that has no Undo.
-pub(super) fn conflict_message(
-    words: impl Into<SharedString>,
-    id: &str,
-    draft: impl Into<SharedString>,
-    ask: bool,
-    first: Option<kit::Button>,
-    cx: &mut Context<SplatRoot>,
-    choose: impl Fn(&mut SplatRoot, &Campaign, bool) + Clone + 'static,
-) -> kit::Message {
-    let part = |part: &str| SharedString::from(format!("{id}-conflict-{part}"));
-    let button =
-        |name: &str, label| kit::Button::secondary(part(name), label).density(Density::Read);
-    let press = |overwrite, cx: &mut Context<SplatRoot>| {
-        let choose = choose.clone();
-        act::<gpui::ClickEvent>(cx, move |root, campaign, _, _, _| {
-            choose(root, campaign, overwrite);
-        })
-    };
-    let overwrite = button("overwrite", crate::design::OVERWRITE_DRAFT);
-    let message = kit::Message::new(kit::Tone::Warning, words);
-    let message = first.into_iter().fold(message, kit::Message::action);
-    let message = message.copy_draft(part("copy"), draft);
-    let reload = button("reload", crate::design::RELOAD_DRAFT);
-    let message = message.action(reload.on_click(press(false, cx)));
-    if !ask {
-        return message.action(overwrite.on_click(press(true, cx)));
-    }
-    let replace = kit::MenuItem::new("Replace file").destructive();
-    message.action(
-        kit::MenuButton::new(part("confirm"), overwrite)
-            .heading("You cannot undo this.")
-            .item(kit::MenuItem::new("Cancel").on_click(|_, _, _| {}))
-            .item(replace.on_click(press(true, cx))),
-    )
 }

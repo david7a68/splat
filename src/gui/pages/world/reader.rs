@@ -8,9 +8,8 @@ mod sections;
 pub(super) mod values;
 pub(in crate::gui::pages) mod visits;
 
-use super::panes::conflict_message;
 use super::{SplatRoot, act, on_key, on_words};
-use crate::design::SaveWord;
+use crate::design::{DraftChoice, OVERWRITE_DRAFT, RELOAD_DRAFT, SaveWord};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::encounters::add_to;
 use crate::gui::pages::party;
@@ -307,13 +306,7 @@ impl Jump {
     }
 
     #[cfg(test)]
-    pub(crate) fn editor(
-        &self,
-        campaign: Uuid,
-        id: Uuid,
-        _window: &mut Window,
-        _cx: &mut gpui::App,
-    ) -> kit::NoteHandle {
+    pub(crate) fn editor(&self, campaign: Uuid, id: Uuid) -> kit::NoteHandle {
         let (key, handle) = self.editors.current().expect("reader has a note");
         assert_eq!(*key, (campaign, id, self.passage));
         handle.clone()
@@ -1121,19 +1114,32 @@ fn stopped_save(
         Host::Lookup => "lookup-world-text",
     };
     let words = format!("{name} changed on disk. Your draft is safe until you choose.");
-    let choose = move |root: &mut SplatRoot, campaign: &Campaign, overwrite: bool| {
+    let choose = cx.listener(move |root, choice, _, cx| {
         let texts = root.app.world_notes.texts();
-        if !texts.same_conflict(campaign.id, id, seen_at, revision) {
+        let same = texts.same_conflict(campaign, id, seen_at, revision);
+        let reader = host.reader(root);
+        if !same {
             let changed = "The note changed again. Look at both versions, then choose.";
-            host.reader(root).acts.refuse(changed);
-        } else if overwrite {
-            host.reader(root).overwrite_text(id);
+            reader.acts.refuse(changed);
         } else {
-            host.reader(root).reload_text(id, &name);
+            match choice {
+                DraftChoice::Keep => reader.overwrite_text(id),
+                DraftChoice::Discard => reader.reload_text(id, &name),
+            }
         }
         host.jump(root).resume_text = Some(id);
-    };
-    let message = conflict_message(words, part, draft, false, Some(toggle), cx, choose);
+        cx.notify();
+    });
+    let part = |name| SharedString::from(format!("{part}-conflict-{name}"));
+    let message = kit::Message::new(kit::Tone::Warning, words)
+        .action(toggle)
+        .copy_draft(part("copy"), draft)
+        .draft_choices(
+            (part("overwrite"), OVERWRITE_DRAFT),
+            (part("reload"), RELOAD_DRAFT),
+            kit::message::DraftRisk::Undo,
+            choose,
+        );
     Stopped {
         message: Some(message.into_any_element()),
         compared,

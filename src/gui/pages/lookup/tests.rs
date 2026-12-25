@@ -636,8 +636,8 @@ fn a_long_list_keeps_its_choice_and_its_place() {
     let campaign = shell.campaign().id;
     let words = shell.read_app(|app| app.lookup.reader.texts().words(campaign, mill.id));
     assert!(words.is_some_and(|words| words.contains("The wheel turns.")));
-    let shown = shell.update(|root, window, cx| {
-        let editor = root.pages.lookup.jump.editor(campaign, mill.id, window, cx);
+    let shown = shell.update(|root, _, cx| {
+        let editor = root.pages.lookup.jump.editor(campaign, mill.id);
         editor.read(cx).words.to_string()
     });
     assert!(shown.contains("The wheel turns."), "{shown}");
