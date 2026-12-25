@@ -375,7 +375,7 @@ impl Library {
         }
         let (file, label) = (root.join(&path), format!("Undo create {}", entry.name));
         self.made(entry::file_object(&file), made, (words, label), None);
-        self.wrote(root);
+        self.wrote();
         let creature = self.new_entry.kind == "creature";
         self.new_entry = NewEntry::default();
         self.form = Form::Closed;
@@ -504,9 +504,7 @@ impl Library {
                     );
                     self.acts.warn(package_object(module.id), words);
                 }
-                self.wrote(root);
-                let campaign = campaigns.active_campaign().map(|campaign| campaign.path);
-                self.content_changed.folders.extend(campaign);
+                self.wrote();
                 self.view.scope = Scope::Package(module.id);
                 self.package.creation = NewPackage::default();
                 if self.package.path.is_empty() {
@@ -592,9 +590,7 @@ impl Library {
         };
         self.package_registered();
         self.view.scope = Scope::All;
-        self.wrote(source);
-        let folder = campaign.as_ref().map(|open| open.path.clone());
-        self.content_changed.folders.extend(folder);
+        self.wrote();
         let object = package_object(module.id);
         let words = format!("Added “{}”{used}.", module.name);
         let mut files = copy.notes.edits.paths();
@@ -654,9 +650,7 @@ impl Library {
         *rosters = None;
         self.acts.changed(roster_object(module.id));
         self.acts.changed(unread_object(module.id));
-        self.wrote(module.path.clone());
-        let folder = copied.campaign.as_ref().map(|(_, path)| path.clone());
-        self.content_changed.folders.extend(folder);
+        self.wrote();
         Ok(())
     }
 
@@ -699,7 +693,7 @@ impl Library {
         }
         let files = edits.paths();
         *copied.rosters.borrow_mut() = Some(edits);
-        self.wrote(campaign.path);
+        self.wrote();
         let copied = Rc::clone(copied);
         self.did(
             roster_object(id),
@@ -714,8 +708,7 @@ impl Library {
                 }
                 *rosters = None;
                 library.acts.changed(unread_object(id));
-                let folder = copied.campaign.as_ref().map(|(_, path)| path.clone());
-                folder.into_iter().for_each(|folder| library.wrote(folder));
+                library.wrote();
                 Ok(())
             },
         );

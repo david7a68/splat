@@ -789,7 +789,7 @@ impl Splat {
     /// Everything that reads the content folder `root` reads it again.
     fn folder_changed(&mut self, root: &Path) {
         self.library.refresh_destination(root);
-        self.campaign_content.refresh_destination(root);
+        self.campaign_content.refresh_destination();
         self.lookup.refresh();
     }
 
@@ -1224,7 +1224,7 @@ impl Splat {
                 self.show_copy_dialog(Some(dialog));
             }
             Ask::Manifest(root) => {
-                self.campaign_content.refresh_destination(&root);
+                self.campaign_content.refresh_destination();
                 self.timeline.open(None);
             }
             Ask::CampaignWritten => {
@@ -1567,7 +1567,7 @@ impl Splat {
                 .map(|campaign| campaign.path);
             for root in modules.chain(own).collect::<Vec<_>>() {
                 self.library.refresh_destination(&root);
-                self.campaign_content.refresh_destination(&root);
+                self.campaign_content.refresh_destination();
                 self.encounters.refresh_content(ctx, &self.campaigns, &root);
             }
         }

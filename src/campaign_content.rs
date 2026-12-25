@@ -841,7 +841,7 @@ impl CampaignContent {
         self.error.as_deref()
     }
 
-    pub fn refresh_destination(&mut self, _root: &Path) {
+    pub fn refresh_destination(&mut self) {
         self.refresh_pending = self.active.is_some();
     }
 

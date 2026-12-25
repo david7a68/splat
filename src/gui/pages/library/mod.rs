@@ -117,11 +117,11 @@ pub(crate) fn poll(root: &mut SplatRoot) {
     {
         app.library.report_error(error);
     }
-    let changes = std::mem::take(&mut app.library.content_changed);
-    for folder in changes.folders {
-        app.campaign_content.refresh_destination(&folder);
+    let changed = std::mem::take(&mut app.library.content_changed);
+    if changed != crate::lookup::Changed::Nothing {
+        app.campaign_content.refresh_destination();
     }
-    app.lookup.files_written(changes.lookup);
+    app.lookup.files_written(changed);
 }
 
 pub(crate) fn link_index(root: &SplatRoot) -> Option<Arc<ContentIndex>> {

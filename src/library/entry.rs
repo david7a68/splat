@@ -10,10 +10,7 @@ use crate::link_rename::{
 use splat::content::links::RelativePath;
 use splat_campaign::file_batch::{FileAct, Print};
 use splat_content_ui::requests::Ask;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-};
+use std::{collections::BTreeMap, rc::Rc};
 
 pub const OPEN_NEEDS_ONE_FILE: &str =
     "Another file has this entry’s id. Make one of them a separate entry first.";
@@ -842,9 +839,8 @@ impl Library {
         self.failed = None;
         self.missing_link = None;
         self.opened_by = OpenedBy::Link;
-        self.content_changed.folders.insert(root.to_owned());
         let file = Changed::file(old.owner.key(), &old.path);
-        self.content_changed.lookup.add(file);
+        self.content_changed.add(file);
     }
 
     fn offer_link_update(&mut self, path: &Path, old: String, new: String) {
@@ -913,10 +909,9 @@ impl Library {
         let other = loaded.also_named(at, old, new).map(|other| &other.path);
         let other = other.filter(|_| LinkEdits::count(texts, Renames::names(&by_name)) > 0);
         let plan = link_plan(loaded, at, [old, new]);
-        let files = || plan.changes().map(|(file, _)| file);
-        let changing: Vec<_> = files().map(|f| f.root.join(&f.path)).collect();
+        let files = plan.changes().map(|(file, _)| file.root.join(&file.path));
+        let changing: Vec<_> = files.collect();
         self.may_change(&changing)?;
-        let roots: BTreeSet<_> = files().map(|file| file.root.clone()).collect();
         let edits = plan.write();
         let mut details = edits.report.words();
         if let Some(other) = other {
@@ -937,7 +932,7 @@ impl Library {
         if edits.files() == 0 {
             return Err(details);
         }
-        roots.iter().for_each(|root| self.wrote(root.clone()));
+        self.wrote();
         let count = design::count(edits.files(), "note", "notes");
         let words = format!("Links in {count} now say “{new}”.");
         let renamed = Rc::clone(renamed);
@@ -948,7 +943,7 @@ impl Library {
             format!("Undo link update to {new}"),
             move |library, _| {
                 let undone = edits.undo().map_err(|report| report.words())?;
-                roots.iter().for_each(|root| library.wrote(root.clone()));
+                library.wrote();
                 kept_links(
                     &mut library.acts,
                     links_object(&renamed.path),
@@ -994,7 +989,7 @@ impl Library {
             Ok(write) => {
                 let root = repair.module.path;
                 let file = root.join(&write.path);
-                self.wrote(root.clone());
+                self.wrote();
                 self.did(
                     file_object(&file),
                     vec![file],
@@ -1002,7 +997,7 @@ impl Library {
                     format!("Undo write {}", write.path),
                     move |library, _| {
                         write.undo()?;
-                        library.wrote(root.clone());
+                        library.wrote();
                         Ok(())
                     },
                 );
@@ -1174,10 +1169,10 @@ impl Library {
             let locked = ReadOnly::of(&root, &path);
             locked.map_or(Ok(()), |locked| Err(locked.reason()))?;
             let act = FileAct::save(&path, before, &after).map_err(|why| why.words(&path))?;
-            self.wrote(root.clone());
+            self.wrote();
             let undo = move |library: &mut Self, _: &mut Campaigns| {
                 act.undo()?;
-                library.wrote(root.clone());
+                library.wrote();
                 Ok(())
             };
             self.did(
@@ -1367,7 +1362,7 @@ impl Library {
                 format!("{count} files are now separate entries. The links between them follow."),
             ),
         };
-        self.wrote(key.root.clone());
+        self.wrote();
         self.did(
             file_object(&object),
             changing,
@@ -1378,7 +1373,7 @@ impl Library {
                     return Err("Your list of packages changed. Nothing was undone.".into());
                 }
                 notes.edits.undo()?;
-                library.wrote(key.root.clone());
+                library.wrote();
                 Ok(())
             },
         );
@@ -1409,7 +1404,7 @@ impl Library {
             let campaign = campaign.clone();
             match crate::world::make_npc_note(&campaign, index, entry) {
                 Ok(made) => {
-                    self.wrote(campaign.path.clone());
+                    self.wrote();
                     self.asks.push(Ask::NpcMade(campaign, made));
                 }
                 Err(why) => self.acts.refuse(why),
@@ -1444,8 +1439,8 @@ impl Library {
         let words = format!("{what} is now chosen for this campaign.");
         match campaigns.choose_in_campaign(campaign.id, package, chosen) {
             Ok(choice) => {
-                let (folder, open) = (campaign.path, campaigns.open_at());
-                self.wrote(folder.clone());
+                let open = campaigns.open_at();
+                self.wrote();
                 self.did(
                     format!("choice {} {package}", campaign.id),
                     vec![choice.file()],
@@ -1454,7 +1449,7 @@ impl Library {
                     move |library, campaigns| {
                         campaigns.still_open(&open)?;
                         choice.undo()?;
-                        library.wrote(folder.clone());
+                        library.wrote();
                         Ok(())
                     },
                 );
@@ -1530,7 +1525,7 @@ impl Library {
         let made = plan.save_linked(&source.entry, &note.path, &note.text)?;
         let path = note.path.clone();
         let file = package.path.join(&path);
-        self.wrote(package.path.clone());
+        self.wrote();
         self.did(
             file_object(&file),
             vec![file, package.path.join(&plan.relative)],
@@ -1538,7 +1533,7 @@ impl Library {
             format!("Undo copy {name}"),
             move |library, _| {
                 made.undo_linked(&package.path, &path)?;
-                library.wrote(package.path.clone());
+                library.wrote();
                 Ok(())
             },
         );
@@ -1588,7 +1583,7 @@ impl Library {
         if let Some((_, found)) = &mut self.found {
             Arc::make_mut(found).remove(at);
         }
-        self.wrote(root.clone());
+        self.wrote();
         let label = format!("Undo delete {name}");
         self.did(
             file_object(&path),
@@ -1602,7 +1597,7 @@ impl Library {
                     return Err("Add the package to Splat again, then undo.".into());
                 }
                 act.undo()?;
-                library.wrote(key.root.clone());
+                library.wrote();
                 library.read_file(file.clone(), campaigns.active_id());
                 Ok(())
             },
