@@ -158,6 +158,44 @@ pub struct Confirmation {
     pub long_rest: bool,
 }
 
+/// Why a creature is at 0 HP while Splat changes its maximum. HP that come in another way end it.
+#[derive(Clone, Copy, Default)]
+enum AtZero {
+    /// It is above 0, or only the number on the sheet can say why.
+    #[default]
+    Unknown,
+    /// It was at 0 before the maximum changed. It stays there under each maximum.
+    Down,
+    /// Only a lower maximum took it there. The HP of the DM, at 0 or below: a higher maximum brings
+    /// them back.
+    Sunk(Count),
+}
+
+impl AtZero {
+    /// The state and the HP after Splat wrote the maximum `most` in place of that of `count`.
+    fn under(self, count: Count, most: i64) -> (Self, Count) {
+        let zero = count.number <= 0;
+        let (own, sinks) = match self {
+            Self::Sunk(own) if zero && own.most == count.most => (own, true),
+            Self::Down if zero => (Count { number: 0, ..count }, false),
+            _ => (count, !zero),
+        };
+        if own.number == 0 && !sinks {
+            let most = Some(most);
+            return (Self::Down, Count { number: 0, most });
+        }
+        let next = own.under(most);
+        let sunk = sinks && next.number <= 0;
+        let state = if sunk {
+            Self::Sunk(next)
+        } else {
+            Self::Unknown
+        };
+        let number = next.number.max(0);
+        (state, Count { number, ..next })
+    }
+}
+
 #[derive(Default)]
 pub struct CombatSync {
     draft_editor: recovery::Editor,
@@ -171,9 +209,7 @@ pub struct CombatSync {
     desired: Groups,
     /// The unsent counts as they were set. `desired` has what they come to on the last read.
     counts: Counts,
-    /// The HP of the DM, after a lower maximum of Splat took them to 0 or below. The sheet has 0, and
-    /// a higher maximum brings them back.
-    sunk: Option<Count>,
+    at_zero: AtZero,
     blocked: BTreeMap<String, String>,
     pending: Option<Pending>,
     next: Option<Instant>,
@@ -690,6 +726,19 @@ impl CombatSync {
         if let (Some(sheet), Some(counts)) = (&self.remote, self.counts.get_mut(key)) {
             sheet.recount(key, counts);
         }
+        // More can be gone on the sheet than there is, but Splat cannot send that as a new number.
+        if key == "hp"
+            && let Some(sheet) = &self.remote
+            && let Some(most) = sheet.most(key, GONE)
+            && let Some(hp) = self.desired.get_mut(key)
+            && hp[GONE].as_i64() > Some(most)
+            && sheet
+                .groups
+                .get(key)
+                .is_none_or(|there| there[GONE] != hp[GONE])
+        {
+            hp[GONE] = most.into();
+        }
         self.changed = None;
         self.next = None;
     }
@@ -707,6 +756,12 @@ impl CombatSync {
         if written && new.max_hp - old.max_hp == grew {
             let same = sent.get("hp") == new.groups.get("hp");
             self.follow_own_maximum(old.max_hp, new, same);
+        }
+        let gone = |groups: &Groups| groups.get("hp")?[GONE].as_i64();
+        let now = gone(&new.groups);
+        if now != gone(&old.groups) && now != gone(sent) {
+            // Not the HP that Splat knows.
+            self.at_zero = AtZero::Unknown;
         }
         let keys: BTreeSet<_> = self.desired.keys().chain(new.groups.keys()).collect();
         for key in keys.into_iter().cloned().collect::<Vec<_>>() {
@@ -769,28 +824,28 @@ impl CombatSync {
     /// `same`: the sheet has the HP that Splat knows.
     fn follow_own_maximum(&mut self, was: i64, new: &Remote, same: bool) {
         let own = self.counts.get("hp").and_then(|counts| counts.get(GONE));
-        let on_sheet = new.groups.get("hp").filter(|_| same);
-        let on_sheet = on_sheet.and_then(|hp| hp[GONE].as_i64()).map(|gone| Count {
+        let there = new.groups.get("hp").filter(|_| same);
+        let there = there.and_then(|hp| hp[GONE].as_i64());
+        let on_sheet = there.map(|gone| Count {
             number: was - gone,
             most: Some(was),
         });
-        let unsent = own.is_some();
         let count = own.copied().or(on_sheet);
         let Some(count) = count.filter(|count| count.most == Some(was)) else {
             return;
         };
-        let zero = count.number == 0;
-        let sunk = self.sunk.take();
-        let sunk = sunk.filter(|sunk| zero && sunk.most == Some(was));
-        let down = zero && sunk.is_none();
-        let next = sunk.unwrap_or(count).under(new.max_hp, down);
-        self.sunk = Some(next).filter(|next| next.number <= 0 && !down);
-        // Else the sheet did it itself.
-        if (unsent || zero)
-            && let Some(hp) = self.desired.get_mut("hp")
-        {
-            let number = next.number.max(0);
-            let next = Count { number, ..next };
+        let next;
+        (self.at_zero, next) = self.at_zero.under(count, new.max_hp);
+        let Some(hp) = self.desired.get_mut("hp") else {
+            return;
+        };
+        let gives = |gone: &i64| (new.max_hp - gone).max(0) == next.number;
+        if let Some(gone) = there.filter(gives) {
+            // The sheet did it itself. More can be gone there than there is: 30 of 10. That number
+            // stays, for the time when the modifier goes away without Splat.
+            hp[GONE] = gone.into();
+            self.counts.get_mut("hp").map(|counts| counts.remove(GONE));
+        } else {
             hp[GONE] = next.spent(None).into();
             self.keep_counts("hp", [(GONE.to_owned(), next)]);
         }
@@ -802,8 +857,9 @@ impl CombatSync {
 
     /// The counts that the DM sets.
     fn set_counts(&mut self, key: &str, counts: BTreeMap<String, Count>) {
-        self.sunk
-            .take_if(|_| counts.contains_key(GONE) && key == "hp");
+        if counts.contains_key(GONE) && key == "hp" {
+            self.at_zero = AtZero::Unknown;
+        }
         self.keep_counts(key, counts);
     }
 
