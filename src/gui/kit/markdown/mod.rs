@@ -21,13 +21,13 @@ mod words;
 
 pub(crate) use card::{CardHits, card};
 pub(super) use draw::{dots, hash};
-pub(crate) use found::Match;
 pub(crate) use jump::Excerpt;
 pub use jump::{Landing, PaneJump};
 pub(crate) use page::heading_type;
 pub(crate) use parse::{Rules, relative_note};
 pub(crate) use previews::{AtEnd, DrawnTask, Preview, PreviewContent, Previews, TaskEnd, Visual};
-pub(crate) use roll::{ADD_TO_ROLL_TABLES, ROLL_RESULT, TABLE, YOUR_ROLL};
+#[cfg(test)]
+pub(crate) use roll::{ROLL_RESULT, TABLE};
 #[cfg(test)]
 pub(crate) use tests::*;
 pub(crate) use tile::{ProseSize, TileProse};
@@ -50,7 +50,7 @@ use draw::Draw;
 use gpui::{
     AnyElement, App, AppContext, Bounds, ElementId, Entity, FocusHandle, InteractiveElement,
     IntoElement, MouseDownEvent, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString,
-    Styled, Window, canvas, div, prelude::*, px,
+    Styled, Window, canvas, prelude::*, px,
 };
 use parse::{Block, Control, Mode};
 use rows::Row;
@@ -60,7 +60,7 @@ use splat_content_ui::note_editor::folds::{FoldOwner, NoteFolds};
 use splat_content_ui::note_editor::history::Snapshot;
 use splat_note_editor::table::Cell;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::{Deref, DerefMut, Range};
 use std::rc::Rc;

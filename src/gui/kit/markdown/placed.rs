@@ -9,8 +9,8 @@ use crate::gui::kit::{find, refresh_next_frame, reveal, v_flex};
 use crate::gui::theme::{S, Type, colors};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Display, Element, ElementId, FlexDirection,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point,
-    Style, Styled, Window, fill, point, px, relative, size,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Style,
+    Styled, Window, fill, point, px, relative, size,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};

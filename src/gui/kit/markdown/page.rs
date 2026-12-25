@@ -3,7 +3,7 @@
 use super::parse::Block;
 use super::source::BlockSource;
 use crate::gui::icons;
-use crate::gui::theme::{L, S, Type, TypeFace, XL, XS, XXL, colors};
+use crate::gui::theme::{L, S, Type, XL, XS, XXL, colors};
 use gpui::{Hsla, Pixels, px};
 use pulldown_cmark::HeadingLevel;
 

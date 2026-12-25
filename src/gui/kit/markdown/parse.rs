@@ -467,7 +467,6 @@ struct Pending {
     to: Paragraph,
     figures: Vec<Figure>,
     span: Option<Range<usize>>,
-    heading: Option<HeadingLevel>,
     /// Its last words are plain: they can hold a block id.
     plain: bool,
 }
@@ -652,7 +651,7 @@ impl Reader<'_> {
             let role = if strong { Type::StatLabel } else { Type::Stat };
             return (Look { role, ..marked }, role.line_px());
         }
-        let heading = self.next.heading;
+        let heading = self.next.to.heading;
         if code && !dense && heading.is_none() {
             let mut look = self.plain(Type::Mono);
             look.fill = Some(colors().hover);
@@ -683,21 +682,21 @@ impl Reader<'_> {
         (look, line)
     }
 
-    fn flush(&mut self) -> bool {
+    fn flush(&mut self) {
         let Pending {
             mut to,
             figures,
             span,
-            heading,
             plain,
         } = std::mem::take(&mut self.next);
+        let heading = to.heading;
         let (written, dense) = (self.written(), self.dense());
         if !figures.is_empty() {
             let caption = to.words.text.clone();
             self.push(Block::Figures(figures, caption), span.clone());
         }
         if to.words.text.is_empty() && to.lead.is_none() && !(written && span.is_some()) {
-            return false;
+            return;
         }
         let role = heading.map(|level| self.heading_type(level));
         // A line with a link is a full target tall.
@@ -724,7 +723,6 @@ impl Reader<'_> {
         let role = if to.code_block { Type::Mono } else { role };
         to.size = self.inputs.size.text(role);
         to.depth = self.lists.len();
-        to.heading = heading;
         to.after = match heading {
             _ if written => Pixels::ZERO,
             Some(_) if self.page() => page::BELOW - self.line_gap(),
@@ -735,7 +733,6 @@ impl Reader<'_> {
         }
         to.code_block &= !dense;
         self.push(Block::Paragraph(Box::new(to)), span);
-        true
     }
 
     fn line_above_is_empty(&self, at: usize) -> bool {
@@ -961,7 +958,7 @@ impl Reader<'_> {
                     let own = self.inputs.mode != Mode::Card
                         && self.link.is_none()
                         && !self.in_figure
-                        && self.next.heading.is_none()
+                        && self.next.to.heading.is_none()
                         && self.table.is_none();
                     let at = self.next.to.words.text.len();
                     self.strong_link = own.then_some((at, range.start));
@@ -1157,7 +1154,7 @@ impl Reader<'_> {
 
     fn rules_in(&self, text: &str, range: &Range<usize>) -> Vec<(Range<usize>, LinkTarget)> {
         let head = self.table.as_ref().is_some_and(|t| t.rows.len() == 1);
-        let own_line = self.next.heading.is_some() || self.next.to.code_block;
+        let own_line = self.next.to.heading.is_some() || self.next.to.code_block;
         let Some(rules) = self.inputs.rules else {
             return Vec::new();
         };
@@ -1275,7 +1272,7 @@ impl Reader<'_> {
             self.push(Block::Gap(gap), Some(range.clone()));
         }
         self.next.span = Some(range);
-        self.next.heading = Some(level);
+        self.next.to.heading = Some(level);
     }
 
     fn end_section(&mut self, range: Range<usize>) {

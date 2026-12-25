@@ -1,9 +1,9 @@
 //! What a page does to a note editor from outside, in bytes of the whole note.
 use super::link_source::NamePlace;
-use super::state::{Ed, NoteState, Reveal, edit, event, host, target};
+use super::state::{NoteState, Reveal, edit, event, host, target};
 use super::{NoteHandle, NoteRead};
 use crate::gui::theme::Type;
-use gpui::{App, AppContext as _, Bounds, Focusable as _, Pixels, SharedString, Window, px};
+use gpui::{App, AppContext as _, Bounds, Focusable as _, Pixels, SharedString, Window};
 use gpui_component::input::TextareaState;
 use splat_content_ui::note_editor::fresh_line_at;
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};

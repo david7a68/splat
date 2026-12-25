@@ -6,13 +6,12 @@ use super::state::{Ed, Goal, NoteState, Reveal, edit, event};
 use super::{NoteKeyAct, links};
 use crate::gui::kit::markdown::table;
 use crate::gui::kit::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
-use crate::gui::kit::{find, key_table, menu, rich_paste};
+use crate::gui::kit::{find, key_table, rich_paste};
 use crate::gui::theme::Type;
 use gpui::{
     Action, App, ClipboardItem, Div, Entity, InteractiveElement as _, Pixels, Window, point, px,
 };
 use gpui_component::input as library;
-use splat_content_ui::note_editor::history::Edit;
 use splat_note_editor::markdown_keys::MarkdownKey;
 use splat_note_editor::table::{Cell, Insert, Move};
 use splat_note_editor::{

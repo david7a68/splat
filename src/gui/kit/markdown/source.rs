@@ -6,8 +6,8 @@ use super::{Block, DrawnRow, words::Line};
 use crate::gui::kit::{self, spelling};
 use crate::gui::theme::{Type, XS};
 use gpui::{
-    App, Bounds, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, SharedString, Styled,
-    TextLayout, Window, point, px, size,
+    App, Bounds, FocusHandle, InteractiveElement, Pixels, Point, SharedString, TextLayout, Window,
+    point, px, size,
 };
 use splat_note_editor::table::Cell;
 use std::cell::{self, RefCell};
@@ -795,8 +795,4 @@ pub(super) fn control<E: InteractiveElement>(element: E, presses: Option<&Rc<Pre
             presses.control.set(true);
         }
     })
-}
-
-pub(super) fn position(record: impl Fn(Bounds<Pixels>) + 'static) -> impl IntoElement {
-    kit::on_prepaint(move |bounds, _, _| record(bounds))
 }
