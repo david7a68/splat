@@ -1,7 +1,7 @@
 use crate::content::ROLLS_MARKER;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use splat_content::{
-    content::links::Inside,
+    content::uses::plain_links,
     dice::{Dice, Random},
 };
 
@@ -291,7 +291,8 @@ pub fn marked_tables(body: &str) -> Vec<MarkedTable> {
             }
             Event::End(TagEnd::Table) => {
                 if let (Some(marker), Some(markup)) = (marker.take(), table.take()) {
-                    let row = |row: &Vec<String>| row.iter().map(|cell| plain(cell)).collect();
+                    let row =
+                        |row: &Vec<String>| row.iter().map(|cell| plain_links(cell)).collect();
                     found.push(MarkedTable {
                         heading: heading.clone(),
                         marker,
@@ -305,12 +306,6 @@ pub fn marked_tables(body: &str) -> Vec<MarkedTable> {
         }
     }
     found
-}
-
-/// The words of a cell, with each link as its label.
-fn plain(cell: &str) -> String {
-    let label = |link| Inside::of(link).label.unwrap_or(Inside::of(link).target);
-    splat_content::content::uses::map_link_words(cell, label)
 }
 
 pub fn fault_count(body: &str) -> usize {

@@ -529,25 +529,9 @@ pub fn challenge_value(text: &str) -> Option<f64> {
 }
 
 fn split_top(text: &str, separators: &[char]) -> Vec<String> {
-    let mut pieces = Vec::new();
-    let mut depth = 0usize;
-    let mut piece = String::new();
-    for c in text.chars() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        if depth == 0 && separators.contains(&c) {
-            pieces.push(piece.trim().to_owned());
-            piece.clear();
-        } else {
-            piece.push(c);
-        }
-    }
-    pieces.push(piece.trim().to_owned());
-    pieces.retain(|p| !p.is_empty());
-    pieces
+    let pieces = super::spell_list::list_items(text, separators).into_iter();
+    let pieces = pieces.map(str::trim).filter(|piece| !piece.is_empty());
+    pieces.map(str::to_owned).collect()
 }
 
 fn habitats_in(text: &str) -> Vec<String> {

@@ -3,6 +3,7 @@ use crate::content_workspace::CampaignDocument;
 use crate::note_editor::comments::Commented;
 use crate::persistence::Campaign;
 use serde_yaml_ng::Value;
+pub use splat::content::uses::plain_links;
 use splat::content::{Entry, links::Inside};
 use splat_campaign::campaign::StorageFolder;
 pub use splat_content::{properties_yaml, split_note};
@@ -182,10 +183,6 @@ pub fn file_safe(text: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-pub fn plain_links(text: &str) -> String {
-    splat::content::uses::map_link_words(text, |inner| Inside::of(inner).shown())
 }
 
 /// Replace line `at`, only while it still holds `line`.

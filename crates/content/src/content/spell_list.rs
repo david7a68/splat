@@ -68,7 +68,10 @@ pub fn read(line: &str) -> Option<ListLine<'_>> {
     let line = line.trim().trim_end_matches('\\').trim_end();
     let (label, spells) = line.split_once(':')?;
     let label = plain_label(label);
-    let items = list_items(spells).into_iter().filter_map(item).collect();
+    let items = list_items(spells, &[','])
+        .into_iter()
+        .filter_map(item)
+        .collect();
     Some(ListLine {
         label,
         allowance: allowance(label),
@@ -77,7 +80,31 @@ pub fn read(line: &str) -> Option<ListLine<'_>> {
 }
 
 pub fn item(printed: &str) -> Option<Item<'_>> {
-    let (name, note, level) = item_parts(printed);
+    let item = printed
+        .trim()
+        .trim_end_matches('\\')
+        .trim()
+        .trim_matches(['*', '_'])
+        .trim();
+    let item = item.strip_prefix("and ").unwrap_or(item);
+    let (name, rest) = match item.split_once(" (") {
+        Some((name, rest)) => (name, Some(rest)),
+        None => (item, None),
+    };
+    let note = rest.map(|rest| rest.strip_suffix(')').unwrap_or(rest).trim());
+    let level = note.and_then(|note| {
+        note.to_lowercase()
+            .split_once("level ")
+            .and_then(|(_, after)| {
+                after
+                    .split(|c: char| !c.is_ascii_digit())
+                    .next()?
+                    .parse()
+                    .ok()
+            })
+    });
+    let name = name.trim().trim_matches(['*', '_']).trim();
+    let name = super::links::shown(name).unwrap_or(name);
     (!name.is_empty()).then_some(Item {
         name,
         note,
@@ -107,62 +134,23 @@ fn allowance(label: &str) -> Allowance {
     }
 }
 
-pub fn list_items(spells: &str) -> Vec<&str> {
+/// The pieces between the separators that stand outside round brackets.
+pub fn list_items<'a>(spells: &'a str, separators: &[char]) -> Vec<&'a str> {
     let mut items = Vec::new();
     let (mut depth, mut start) = (0_usize, 0);
     for (at, c) in spells.char_indices() {
         match c {
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
+            c if depth == 0 && separators.contains(&c) => {
                 items.push(&spells[start..at]);
-                start = at + 1;
+                start = at + c.len_utf8();
             }
             _ => {}
         }
     }
     items.push(&spells[start..]);
     items
-}
-
-pub fn item_name(item: &str) -> (&str, Option<u32>) {
-    let (name, _, level) = item_parts(item);
-    (name, level)
-}
-
-fn item_parts(item: &str) -> (&str, Option<&str>, Option<u32>) {
-    let item = item
-        .trim()
-        .trim_end_matches('\\')
-        .trim()
-        .trim_matches(['*', '_'])
-        .trim();
-    let item = item.strip_prefix("and ").unwrap_or(item);
-    let (name, rest) = match item.split_once(" (") {
-        Some((name, rest)) => (name, Some(rest)),
-        None => (item, None),
-    };
-    let note = rest.map(|rest| rest.strip_suffix(')').unwrap_or(rest).trim());
-    let level = note.and_then(|note| {
-        note.to_lowercase()
-            .split_once("level ")
-            .and_then(|(_, after)| {
-                after
-                    .split(|c: char| !c.is_ascii_digit())
-                    .next()?
-                    .parse()
-                    .ok()
-            })
-    });
-    (
-        unlinked(name.trim().trim_matches(['*', '_']).trim()),
-        note,
-        level,
-    )
-}
-
-fn unlinked(name: &str) -> &str {
-    super::links::shown(name).unwrap_or(name)
 }
 
 #[cfg(test)]
