@@ -2280,6 +2280,9 @@ fn pasted_text_survives_sync_and_restart() {
         }
         shell.choose_menu("More actions for Low water", "Remove canvas");
         shell.expect_words(super::text::CHOOSE_FIRST);
+        if later {
+            shell.capture("canvas-review-first");
+        }
         shell.click(crate::design::OVERWRITE_DRAFT);
         let told = shell.shows_text(super::text::CHOOSE_FIRST);
         assert!(!told, "the reason ends with the review");
