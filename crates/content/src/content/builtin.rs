@@ -164,14 +164,7 @@ fn verify(files: &BTreeMap<&str, &[u8]>) -> Package {
             error(path, "Missing required SRD attribution");
         }
     }
-    let mut expected: BTreeSet<_> = [
-        "source.txt",
-        "LICENSE.txt",
-        "inventory.json",
-        "transcription_patches.json",
-    ]
-    .into_iter()
-    .collect();
+    let mut expected = BTreeSet::from(["source.txt", "LICENSE.txt", "inventory.json"]);
     let mut actual = BTreeMap::new();
     let mut pages = BTreeSet::new();
     for record in &inventory.files {

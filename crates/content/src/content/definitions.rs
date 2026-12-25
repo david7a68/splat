@@ -1,6 +1,5 @@
 //! Whole-SRD catalogue. Structural validity and execution readiness are separate.
-use super::contracts::Registry;
-use super::{Entry, Yaml, builtin, resource_key};
+use super::{Entry, builtin, resource_key};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -78,30 +77,24 @@ pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
         Status::Partial if meta.conversion_gaps.is_empty() => {
             return Err("Partial conversion requires a conversion gap".into());
         }
-        Status::Specified if !meta.conversion_gaps.is_empty() || meta.engine_gaps.is_empty() => {
+        Status::Specified
+            if !meta.conversion_gaps.is_empty()
+                || meta.engine_gaps.is_empty()
+                || meta.research_path.is_none()
+                || meta.specification_sha256.is_none() =>
+        {
             return Err(
-                "Specified contract must have no conversion gaps and declare engine gaps".into(),
+                "Specified rules need engine gaps, a fingerprint and no conversion gaps".into(),
             );
         }
         Status::Informational
-            if !meta.conversion_gaps.is_empty() || !meta.engine_gaps.is_empty() =>
+            if !meta.conversion_gaps.is_empty()
+                || !meta.engine_gaps.is_empty()
+                || entry.fields.get("splat_actions").is_some() =>
         {
-            return Err("Informational source cannot contain rule gaps".into());
+            return Err("Informational source cannot contain rule gaps or actions".into());
         }
         _ => {}
-    }
-    let declarations = super::contracts::declarations(entry)?;
-    if meta.status == Status::Specified
-        && (declarations.is_empty()
-            || meta.research_path.is_none()
-            || meta.specification_sha256.is_none())
-    {
-        return Err("Researched rules require a typed contract interface".into());
-    }
-    if meta.status == Status::Informational
-        && (!declarations.is_empty() || entry.fields.get("splat_actions").is_some())
-    {
-        return Err("Informational source cannot declare actions or implementations".into());
     }
     if let Some(expected) = &meta.specification_sha256 {
         let actual = super::contracts::fingerprint(&super::contracts::specification(entry)?)?;
@@ -121,12 +114,6 @@ pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
             != required.iter().collect::<BTreeSet<_>>()
     {
         return Err("Engine gaps must match required mechanics".into());
-    }
-    if declarations
-        .iter()
-        .any(|contract| !required.contains(&contract.id))
-    {
-        return Err("Contract implementation missing from required mechanics".into());
     }
     Ok(Some(meta))
 }
@@ -168,32 +155,17 @@ pub fn entries() -> Result<&'static [Entry], String> {
 }
 
 fn parse_entries() -> Result<Vec<Entry>, String> {
-    let (coverage, registry) = rayon::join(
-        || serde_json::from_str::<serde_json::Value>(&splat_assets::coverage()),
-        || serde_json::from_str::<Registry>(&splat_assets::contracts()),
-    );
-    let registry = registry.map_err(|e| e.to_string())?;
-    let coverage = coverage.map_err(|e| e.to_string())?;
-    if registry.format != 2 {
-        return Err("Unsupported contract registry".into());
-    }
+    let coverage: serde_json::Value =
+        serde_json::from_str(&splat_assets::coverage()).map_err(|e| e.to_string())?;
     let records = coverage["entries"]
         .as_array()
         .ok_or("Missing coverage entries")?;
-    let interfaces: BTreeMap<_, _> = registry
-        .contracts
-        .iter()
-        .map(|c| (c.definition.as_str(), c))
-        .collect();
     let mut records_by_key = BTreeMap::new();
     for record in records {
         let key = record["key"].as_str().ok_or("Missing coverage key")?;
         if records_by_key.insert(key, record).is_some() {
             return Err("Duplicate coverage key".into());
         }
-    }
-    if interfaces.len() != registry.contracts.len() {
-        return Err("Duplicate contract definition".into());
     }
     let mut entries = files()
         .par_iter()
@@ -216,29 +188,13 @@ fn parse_entries() -> Result<Vec<Entry>, String> {
             // In the same order in every build, whatever order the report file and serde_json's
             // `preserve_order` feature (which GPUI turns on) give its keys.
             metadata.sort_keys();
-            if entry.fields.get("splat_conversion").is_some()
-                || entry.fields.get("splat_contracts").is_some()
-            {
+            if entry.fields.get("splat_conversion").is_some() {
                 return Err("Note duplicates generated report metadata".into());
             }
             entry.fields.insert(
                 serde_yaml_ng::Value::String("splat_conversion".into()),
                 serde_yaml_ng::to_value(metadata).map_err(|e| e.to_string())?,
             );
-            if let Some(contract) = entry.key.as_deref().and_then(|key| interfaces.get(key)) {
-                if contract.implemented
-                    || contract.citations.is_empty()
-                    || entry.fields.rule_implementation() != Some(&contract.interface.id)
-                    || entry.fields.field("splat_conversion")["specification_sha256"].as_str()
-                        != Some(&contract.specification_sha256)
-                {
-                    return Err(format!("{path}: contract differs from its definition"));
-                }
-                entry.fields.insert(
-                    "splat_contracts".into(),
-                    serde_yaml_ng::to_value([&contract.interface]).map_err(|e| e.to_string())?,
-                );
-            }
             conversion(&entry)?;
             Ok(entry)
         })

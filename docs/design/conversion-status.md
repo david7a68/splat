@@ -25,11 +25,11 @@ for verification:
 | `specification_sha256` | Fingerprint of typed fields, excluding identity/status/interface metadata |
 
 `partial` requires a conversion gap. `specified` requires no conversion gaps,
-at least one required engine contract, its declared interface, research path
-and specification fingerprint. `informational` permits no rule gaps, actions or
+at least one required engine contract, a research path and a specification
+fingerprint. `informational` permits no rule gaps, actions or
 required implementations. It is reserved for headings, vocabulary and advice
 without mechanical behavior. The engine-gap set equals
-`splat_requires_mechanics`; each declared implementation must occur in it.
+`splat_requires_mechanics`.
 
 The source excerpt appears once in the body. The inventory binds its file hash
 to the pinned source. Typed fields define the behavior.
@@ -42,14 +42,15 @@ owns the source's ordering and state transitions. Its parameters must encode
 the behavior, including exceptions and choices. A script, source-text wrapper
 or arbitrary foreign-system formula is not an adapter.
 
-`splat_contracts` is attached from the generated registry during catalogue
-loading. Its interfaces have exactly these fields:
+Each specified record in `scripts/srd_inputs/specifications` has a `contract` block with the interface
+of its rule. The converter checks it and ships no registry of these interfaces. An imported
+character note holds its own interfaces in `splat_contracts`. An interface has exactly these fields:
 
 - `id`: registered implementation name.
 - `inputs`: names mapped to `{type, required}`. Types include participants,
   participant lists, item instances, objects, locations, integers, numbers,
   booleans, choices, effects, resolutions, events, campaigns, durations,
-  definitions and text. The reader enumerates the accepted type names.
+  definitions and text. `INPUT_TYPES` in `scripts/srd_contracts.py` lists the accepted names.
 - `outputs`: named result categories.
 - `events`: relevant rule event boundaries.
 - `capabilities`: required engine capability families.
@@ -61,15 +62,9 @@ Hydra heads and item spell storage are not forced into one generic effect map.
 Geometry, source-authorized GM decisions and narrow unresolved source cases use
 explicit inputs with stated scope and constraints, never silent defaults.
 
-Registry format 2 retains each interface, a specification fingerprint and a
-closed structural schema. The specification itself lives in the note body. Object fields
-are exact, arrays declare their permitted record shapes, and primitive types are
-checked. An independent fingerprint
-binds the built-in definition to its reviewed specification. The registry
-always records `implemented: false`, because content cannot register executable code.
-The list of implemented contracts lives in Rust, in `content::adapters`. An engine
-adapter must validate the source-specific semantic constraints as well as these
-structural types.
+An independent fingerprint binds the built-in definition to its reviewed specification. The list
+of implemented contracts lives in Rust, in `content::adapters`, because content cannot register
+executable code. An engine adapter must validate the source-specific semantic constraints.
 
 ## Descriptive fields retained with mechanics
 

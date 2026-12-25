@@ -156,9 +156,6 @@ class CompletedContractTests(unittest.TestCase):
         self.assertEqual(report['counts']['informational'],95)
         self.assertEqual(report['counts']['partial'],0)
         self.assertTrue(all(not entry['conversion_gaps'] for entry in report['entries']))
-        registry=json.loads((OUTPUT/'contracts.json').read_text())['contracts']
-        self.assertEqual(len(registry),1970)
-        self.assertTrue(all(not contract['implemented'] for contract in registry))
 
     def test_independent_audit_corrections_are_encoded(self):
         apparatus=self.parameters('dnd2024:items/apparatus_of_the_crab')
@@ -179,12 +176,8 @@ class CompletedContractTests(unittest.TestCase):
         self.assertTrue(heads['reactive_heads']['recompute_only_at_refresh'])
         self.assertEqual(heads['reactive_heads']['refresh_event'],'self.turn_start')
 
-    def test_contract_shapes_and_source_prose_are_not_interchangeable(self):
-        from srd_contracts import json_shape, check_shape, UniqueLoader
-        shape=json_shape({'charges':7,'consumed':False})
-        check_shape({'charges':4,'consumed':True},shape)
-        with self.assertRaises(ValueError):check_shape({'charges':'four','consumed':True},shape)
-        with self.assertRaises(ValueError):check_shape({'charges':4,'consumed':True,'run_script':'x'},shape)
+    def test_a_repeated_key_in_a_specification_is_an_error(self):
+        from srd_contracts import UniqueLoader
         with self.assertRaises(ValueError):yaml.load('parameters: {charges: 7, charges: 4}',Loader=UniqueLoader)
 
     def test_source_case_choices_do_not_get_invented_defaults(self):
@@ -219,9 +212,7 @@ class MarkdownLayoutTests(unittest.TestCase):
             self.assertLessEqual(meta.keys(), IDENTITY)
             self.assertFalse(meta.keys() & REPORT_FIELDS)
             self.assertIn('## Description' if meta['splat_kind'] == 'spell' else '## Source text', body)
-        registry = json.loads((OUTPUT/'contracts.json').read_text())
-        self.assertEqual(registry['format'], 2)
-        self.assertTrue(all('specification' not in c for c in registry['contracts']))
+
 
 class MappedTableTests(unittest.TestCase):
     def test_ammunition_variants_and_spell_lists_are_coherent_tables(self):

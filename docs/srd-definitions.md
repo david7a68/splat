@@ -20,10 +20,10 @@ the other 1,935 are data that the readers show.
 | Other rule sections | 522 |
 
 The [coverage inventory](../builtin/dnd2024-definitions/coverage.json) records
-source hashes, definition identities, status and source adjudications. The [contract registry](../builtin/dnd2024-definitions/contracts.json)
-records typed interfaces, closed parameter shapes, specification fingerprints,
-references, citations and missing engine capabilities. The specifications live
-once in the note bodies.
+source hashes, definition identities, status and source adjudications. The specifications live once in
+the note bodies. The authored interface of each rule (its inputs, outputs, events and engine capabilities)
+stays in the `contract` block of its [reviewed specification](../scripts/srd_inputs/specifications/). Splat
+ships no generated registry of these interfaces.
 
 ## What was converted
 

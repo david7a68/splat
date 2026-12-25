@@ -621,7 +621,7 @@ def main():
         lines=positioned_lines((temp/'source.xml').read_text())
         for patch in PATCHES:
             if patch['find'] not in pages[patch['page']-1]:raise ValueError('Transcription patch not found: '+patch['entry'])
-        files={'source.txt':text.encode(),'transcription_patches.json':PATCH_FILE.read_bytes(),
+        files={'source.txt':text.encode(),
                'LICENSE.txt':(ATTRIBUTION+'\n\nExtracted and reformatted as Markdown by Splat. Source PDF is unmodified.'+CHANGES+'\n').encode()}
         records=[]
         def add(path,content,category,page_numbers):

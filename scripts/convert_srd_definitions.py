@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 from import_srd import positioned_lines, render, PDF_SHA256, SOURCE_PDF, ATTRIBUTION, SECTIONS
-from srd_contracts import read_research, merge_fields, contract_record, fingerprint
+from srd_contracts import read_research, merge_fields, fingerprint
 from markdown_content import render_note
 from markdown_table import render_table
 from mapped_tables import plan as table_plan
@@ -395,7 +395,6 @@ def progression_tables():
 def generate(lines, require_complete=True):
     researched = read_research()
     readings = yaml.safe_load(Path('scripts/srd_inputs/reading.yaml').read_text())
-    registry = []
     missing = []
     contracts=yaml.load(CONTRACTS.read_text(),Loader=yaml.SafeLoader)
     # The SRD prints no habitat. Every creature has a reviewed value or an explicit null.
@@ -447,7 +446,6 @@ def generate(lines, require_complete=True):
         if kind=='creature':
             if key not in habitats:raise ValueError('Habitat not reviewed: '+key)
             habitat=habitats[key]
-            # Before the contracts, so a reviewed contract's closed shape includes it.
             if habitat:fields['splat_creature']={**fields['splat_creature'],'habitat_text':habitat['habitat']}
         status='partial';required=[]
         if key in contracts:
@@ -467,9 +465,6 @@ def generate(lines, require_complete=True):
             fields = merge_fields(base_fields, spec.get('fields', {}))
             status = spec['disposition']
             required = spec.get('requires', [])
-            if status == 'specified':
-                record = contract_record(key, spec, fields)
-                registry.append(record)
             if errors:
                 raise ValueError('Source extraction remains incomplete: '+key+' '+str(errors))
         else:
@@ -528,7 +523,6 @@ def generate(lines, require_complete=True):
             'informational':sum(r['status']=='informational' for r in records),'partial':sum(r['status']=='partial' for r in records)},
             'adjudications':adjudications['cases'],
             'engine_contracts':sorted({g for r in records for g in r['engine_gaps']}),'entries':records,'pages':page_inventory}
-    outputs['contracts.json']=json.dumps({'format':2,'contracts':registry},ensure_ascii=False,indent=2)+'\n'
     outputs['coverage.json']=json.dumps(report,ensure_ascii=False,indent=2)+'\n'
     outputs['LICENSE.txt']=ATTRIBUTION+'\n\nExtracted and converted into typed rule specifications by Splat. Unimplemented engine contracts do not execute.\n'
     return outputs,report
