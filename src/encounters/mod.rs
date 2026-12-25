@@ -1,7 +1,7 @@
 //! Campaign encounters and groups: the list, the open drafts, and the fights they start.
 
 use crate::content_workspace::{Catalogue, EntryRef, note_id};
-use crate::design::memo::{Changed, Memo, Revised, Revision};
+use crate::design::memo::{Changed, Kept, Memo, Revised, Revision, kept};
 use crate::design::{self, Acts, Tone, colors, icons};
 use crate::encounter_run::{Carry, FaultKind, RunGroup};
 use crate::library::note_path;

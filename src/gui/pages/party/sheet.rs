@@ -3,7 +3,7 @@
 mod stat_block;
 mod stats;
 use super::values::Values;
-use crate::design::memo::Revision;
+use crate::design::memo::{self, Revision};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, FoldHeading, Link, Segmented, TextField};
 use crate::gui::theme::{
@@ -93,33 +93,17 @@ fn id(words: String) -> ElementId {
     ElementId::Name(words.into())
 }
 
-/// One read of one sheet.
-type Version = (Revision, Uuid, String);
-pub(super) type Kept<T> = std::cell::RefCell<Option<(Version, T)>>;
-/// The entries of each page of a sheet. Two sheets can be on screen.
-pub(super) type Entries = std::cell::RefCell<HashMap<(Uuid, usize), Kept<Arc<[SheetEntry]>>>>;
-
-fn version(root: &SplatRoot, record: &EntitySnapshot) -> Version {
-    (
-        root.app.party.reader.revision.revision(),
-        record.definition.splat_id,
-        record.source.content_hash.clone(),
-    )
-}
-
-fn kept<T: Clone>(slot: &Kept<T>, of: Version, make: impl FnOnce() -> T) -> T {
-    let mut slot = slot.borrow_mut();
-    if slot.as_ref().is_none_or(|(key, _)| *key != of) {
-        *slot = Some((of, make()));
-    }
-    slot.as_ref().unwrap().1.clone()
-}
+/// The entries of each page of a sheet, for one read of it. Two sheets can be on screen.
+type Page = memo::Kept<(Revision, String), Arc<[SheetEntry]>>;
+pub(super) type Entries = std::cell::RefCell<HashMap<(Uuid, usize), Page>>;
 
 pub(crate) fn entries(root: &SplatRoot, record: &EntitySnapshot, page: usize) -> Arc<[SheetEntry]> {
-    let make = || sheet_entries(record, page).into();
+    let revision = root.app.party.reader.revision.revision();
+    let version = (revision, record.source.content_hash.clone());
     let mut entries = root.pages.party.entries.borrow_mut();
     let slot = entries.entry((record.definition.splat_id, page));
-    kept(slot.or_default(), version(root, record), make)
+    let make = |_: &_| sheet_entries(record, page).into();
+    memo::kept(slot.or_default(), version, make).clone()
 }
 
 /// The host of a sheet, and whose sheet it is. A sheet has one search for all its tabs and widths.

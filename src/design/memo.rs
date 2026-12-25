@@ -116,6 +116,18 @@ impl<K: Key, T: Sync> Memo<K, T> {
     }
 }
 
+/// The value of one key, for a key with more than revisions in it.
+pub type Kept<K, T> = Option<(K, T)>;
+
+/// Another key makes the value again.
+pub fn kept<K: PartialEq, T>(slot: &mut Kept<K, T>, key: K, make: impl FnOnce(&K) -> T) -> &mut T {
+    if slot.as_ref().is_none_or(|(old, _)| *old != key) {
+        let value = make(&key);
+        *slot = Some((key, value));
+    }
+    &mut slot.as_mut().expect("kept just now").1
+}
+
 #[test]
 fn a_memo_works_once_per_change() {
     let builds = std::cell::Cell::new(0);

@@ -345,12 +345,8 @@ impl Sessions {
             Ok(source) => source,
             Err(why) => return Some(Err(why.clone())),
         };
-        let kept = last.offer.take();
-        let kept = kept.filter(|(seen, _)| *seen == draft.revision());
-        let (_, offer) = last.offer.insert(kept.unwrap_or_else(|| {
-            let offer = Offer::of(&draft.text(), source);
-            (draft.revision(), offer.map(|offer| offer.listed()))
-        }));
+        let make = |_: &_| Offer::of(&draft.text(), source).map(|offer| offer.listed());
+        let offer = design::memo::kept(&mut last.offer, draft.revision(), make);
         let listed = offer.clone()?;
         Some(source.unread.clone().map_or(Ok(listed), Err))
     }
