@@ -727,6 +727,11 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     shell.click(Query::under("run-reader", "Hold Person"));
     let link = shell.scroll_into_view(Query::under("run-reader", "Paralyzed"));
     shell.capture("run-spells__10-names-of-rules__1200x800");
+    // Damage that waits keeps its words beside the count, and the names give it room.
+    for words in ["Apply 47", "Read all conditions for Cinder Wolf 2"] {
+        let state = shell.target_starting(words);
+        shell.expect_unclipped(&*state);
+    }
     shell.click_at(link);
     shell.expect_words("Paralyzed [Condition]");
 }
@@ -991,6 +996,48 @@ fn a_creature_that_leaves_makes_no_row_grow() {
 fn a_long_fight_says_in_words_what_the_dm_must_hear() {
     let views = layouts("fight-words", Seed::LargeRosters, |shell| {
         open_saved(shell, RUN_20);
+        // A save and a condition of one creature cut no name. A change of its HP takes the room of
+        // the count, and the save stays.
+        let saves = "Cinder Wolf 1";
+        let row = index(shell, saves);
+        play(shell, Command::Damage(row, 1));
+        give(shell, saves, "Prone");
+        shell.capture_step("fight-words__07-save-and-count");
+        let save = shell.target_starting(&*format!("Roll the concentration save of {saves}"));
+        shell.expect_unclipped(&*save);
+        if shell.size().width <= px(960.0) {
+            shell.expect_unclipped(&*format!("Read all conditions for {saves}"));
+        }
+        let whole_names = ["Cinder Wolf 1", "Cinder Wolf 12"].map(|name| shell.shows_text(name));
+        play(shell, Command::Damage(row, 1));
+        shell.capture_step("fight-words__08-save-and-change");
+        shell.expect_unclipped(&*save);
+        let shows = |shell: &mut Shell, name: &str, starts: &str| {
+            let line = shell.expect_unclipped(name);
+            let mut words = shell.drawn_words().into_iter();
+            words.any(|(words, at)| words.starts_with(starts) && line.contains(&at.center()))
+        };
+        assert!(shows(shell, saves, "\u{2212}1"), "the change of HP");
+        // The first of two conditions keeps its name.
+        let two = "Cinder Wolf 3";
+        for words in ["Prone", "Blinded"] {
+            give(shell, two, words);
+        }
+        assert!(shows(shell, two, "Prone"), "a count hides both conditions");
+        assert_eq!(whole_names, [true; 2], "the save cuts a name");
+        // Wide HP leaves room for the count too, when no change of HP shows.
+        on_run(shell, |run| {
+            let p = &mut run.fixture_state().participants[row];
+            p.set_health(Some(127), Some(128)).unwrap();
+            p.notes = "Holds the bridge".into();
+        });
+        give(shell, saves, "Blinded");
+        shell.capture_step("fight-words__09-wide-hp");
+        if shell.size().width <= px(960.0) {
+            shell.expect_unclipped(&*format!("Read all conditions for {saves}"));
+        }
+        (0..6).for_each(|_| on_run(shell, Run::undo));
+
         let wolf = turn(shell).unwrap();
         let redo = shell.expect_unclipped("id:run-redo");
         for words in ["Frightened", "Bless 1 round"] {

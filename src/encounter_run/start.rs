@@ -82,7 +82,7 @@ pub fn creature_hp_refusal(state: &State, index: usize, by: HpBy) -> Option<Stri
         let set = p.changes.as_ref().and_then(|c| c.overrides.max_hp.as_ref());
         let what = match by {
             _ if set.is_some() => {
-                return Some(format!("The encounter sets the maximum HP of {}.", p.name));
+                return Some(format!("{} has a maximum HP that was set by hand.", p.name));
             }
             HpBy::Rolled if hp_dice(p).is_none() => "HP dice",
             HpBy::Average if average_hp(p).is_none() => "HP",
