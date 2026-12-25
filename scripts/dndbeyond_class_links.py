@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Propose source-pinned links from cached D&D Beyond classes to the SRD catalogue.
 
-Usage: dndbeyond_class_links.py CACHE_DIRECTORY [--check]
-
 Reads local character cache records and writes builtin/dndbeyond/class-links.json. Only classes
 named in CLASSES are linked, because a name alone does not prove the edition: add a class's
 D&D Beyond ID after you have compared its source with the SRD.
@@ -12,12 +10,12 @@ from its name and level. Those proposals need review. Printed similarity scores 
 feature's D&D Beyond text with the SRD text, lowest first. Read the low ones before you commit.
 Subclass and feat links are written by hand, and a rerun keeps them.
 """
+import argparse
 import difflib
 import hashlib
 import html
 import json
 import re
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -142,13 +140,15 @@ def link_class(record, entry, conversions, report, existing):
 
 
 def main():
-    arguments = [argument for argument in sys.argv[1:] if argument != '--check']
-    if len(arguments) != 1:
-        raise SystemExit(__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('cache', type=Path, help='folder of local character cache records')
+    parser.add_argument('--check', action='store_true', help='compare the output, write nothing')
+    arguments = parser.parse_args()
     conversions = json.loads(CONVERSIONS.read_text('utf-8'))['sources']
     previous = json.loads(OUTPUT.read_text('utf-8'))['classes'] if OUTPUT.exists() else {}
     classes, report = {}, []
-    for path in sorted(Path(arguments[0]).rglob('*.json')):
+    for path in sorted(arguments.cache.rglob('*.json')):
         record = json.loads(path.read_text('utf-8'))
         if not isinstance(record, dict) or 'source' not in record:
             continue
@@ -160,6 +160,10 @@ def main():
                 if classes.get(key, value) != value:
                     raise SystemExit(f"Cached records disagree about class {value['name']}")
                 classes[key] = value
+    # A class without a record would lose the links that it has now.
+    missing = [name for key, name in CLASSES.items() if str(key) not in classes]
+    if missing:
+        raise SystemExit(f"No record in {arguments.cache} has these classes: {', '.join(missing)}")
     output = json.dumps({'version': 1, 'classes': classes}, indent=2, ensure_ascii=False,
                         sort_keys=True) + '\n'
     for score, class_name, name, rule in sorted(report):
@@ -167,7 +171,7 @@ def main():
     unmatched = [(key, feature['name']) for key, value in classes.items()
                  for feature in value['features'].values() if not feature['rule']]
     print('Features with no rule:', [name for _, name in unmatched])
-    if '--check' in sys.argv:
+    if arguments.check:
         if not OUTPUT.exists() or OUTPUT.read_text('utf-8') != output:
             raise SystemExit('class-links.json is out of date')
         return
