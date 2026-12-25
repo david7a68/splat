@@ -2,7 +2,7 @@
 //! asks. The link resolver of the content index (`ContentIndex::resolve_link`) finds the note;
 use super::ContentIndex;
 use crate::world::Go;
-use splat::content::links::Inside;
+use splat::content::links::{Inside, LinkText};
 use std::ops::Range;
 use uuid::Uuid;
 
@@ -22,10 +22,8 @@ pub fn target(line: &str) -> Option<(&str, Option<&str>)> {
         Some((name, heading)) => (name.trim(), Some(heading.trim())),
         None => (inner.trim(), None),
     };
-    let file = name.rsplit('/').next().unwrap_or(name).to_lowercase();
-    let other_file = file.contains('.') && !file.ends_with(".md");
     (!name.is_empty()
-        && !other_file
+        && !LinkText::other_file(name)
         && !name.contains(['[', ']'])
         && heading.is_none_or(|heading| !heading.is_empty() && !heading.starts_with('^')))
     .then_some((name, heading))
@@ -138,13 +136,16 @@ mod tests {
 
     #[test]
     fn an_embed_line_names_a_note_or_its_heading() {
-        assert_eq!(target("![[Ferry]]"), Some(("Ferry", None)));
+        for name in ["Ferry", "St. Elia", "Ferry.md"] {
+            assert_eq!(target(&format!("![[{name}]]")), Some((name, None)));
+        }
         assert_eq!(
             target("  ![[Places/Ferry#Guards|the guards]] "),
             Some(("Places/Ferry", Some("Guards")))
         );
         for not in [
             "![[map.png]]",
+            "![[Coast.canvas]]",
             "![[Ferry#^iron]]",
             "See ![[Ferry]]",
             "[[Ferry]]",

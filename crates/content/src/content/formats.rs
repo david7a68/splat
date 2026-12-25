@@ -560,7 +560,8 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
     let checked = Entry::parse("note.md", &after)?;
     // A repair of individual cells may leave other flagged cells for the DM.
     let table_only = edit_table && changes.iter().all(|(key, _)| roots.contains(key));
-    if *checked.fields != expected || (!table_only && !checked.flags.is_empty()) {
+    let new_flag = |flag: &Flag| !original.flags.iter().any(|old| old.message == flag.message);
+    if *checked.fields != expected || (!table_only && checked.flags.iter().any(new_flag)) {
         return Err("Edit changed another value. The file was kept.".into());
     }
     Ok(after)

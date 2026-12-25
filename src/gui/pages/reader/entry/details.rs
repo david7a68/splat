@@ -134,17 +134,6 @@ pub(super) fn plan(
 ) -> Vec<Part> {
     let mut parts = Vec::new();
     let table_stats = entry.filter(|e| ["spell", "item"].contains(&e.kind.as_str()));
-    let clean_body = table_stats.map(|entry| {
-        let mut body = String::new();
-        for section in sections {
-            kit::markdown::push_section(&mut body, &section.title, section.body);
-        }
-        splat::content::stat_blocks::reading_body(entry, &body)
-    });
-    let clean = clean_body
-        .as_deref()
-        .map(|body| presentation::reading_sections(body, ""));
-    let sections = clean.as_deref().unwrap_or(sections);
     if let Some(entry) = entry {
         let casting = entry.fields.get("splat_spell");
         let head = match reader::item_summary(entry) {
