@@ -827,11 +827,8 @@ pub fn validate_contents<'a>(
             && let Ok(group) = encounter_group::EncounterGroup::of(e)
         {
             for member in &group.members {
-                if resolve(&member.creature).is_some_and(|entry| entry.kind != "creature") {
-                    error(format!(
-                        "{} must reference a creature entry",
-                        member.creature
-                    ));
+                if resolve(member).is_some_and(|entry| entry.kind != "creature") {
+                    error(format!("{member} must reference a creature entry"));
                 }
             }
             if let Some(owner) = group.encounter

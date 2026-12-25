@@ -1,10 +1,8 @@
 //! Changes an encounter roster slot or encounter group member builds in to a creature.
 use super::Entry;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value as Json, json};
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::BTreeSet;
-use uuid::Uuid;
 
 const FIELDS: [&str; 11] = [
     "name",
@@ -326,13 +324,6 @@ impl Overrides {
         .is_empty()
     }
 
-    pub fn loot(&self) -> Vec<super::loot::Loot> {
-        self.loot
-            .as_deref()
-            .map(super::loot::split)
-            .unwrap_or_default()
-    }
-
     pub fn resolve(&self, base: &Base) -> Result<Resolved, String> {
         let number = |field: &str,
                       change: Option<Change>,
@@ -514,31 +505,6 @@ impl Overrides {
             serde_json::to_string(&mechanics).unwrap_or_default()
         }
     }
-
-    fn projection(&self) -> Result<Json, String> {
-        serde_json::to_value(self).map_err(|e| e.to_string())
-    }
-}
-
-pub fn roster_fingerprint(placements: &[(Uuid, &Mapping)]) -> Result<String, String> {
-    let mut projection = Vec::new();
-    for (creature, slot) in placements {
-        let mut fields = (*slot).clone();
-        let overrides = match fields.remove("overrides") {
-            Some(value) => {
-                Overrides::parse(value.as_mapping().ok_or("overrides must be a mapping.")?)?
-            }
-            None => Overrides::default(),
-        };
-        fields.remove("creature");
-        let mut slot = serde_json::to_value(&fields).map_err(|e| e.to_string())?;
-        slot["creature"] = json!(creature);
-        if !overrides.is_empty() {
-            slot["overrides"] = overrides.projection()?;
-        }
-        projection.push(slot);
-    }
-    super::contracts::fingerprint(&Json::Array(projection))
 }
 
 #[cfg(test)]
@@ -635,44 +601,11 @@ mod tests {
     #[test]
     fn a_block_survives_its_note_form_and_a_run_save() {
         let all = parsed(
-            "{name: Rival, max_hp: {set: 10}, armor_class: {add: 1}, attack_bonus: {add: 1}, conditions: [Prone], note: Sealed}",
+            "{name: Rival, max_hp: {set: 10}, armor_class: {add: 1}, initiative_bonus: {add: 1}, attack_bonus: {add: 1}, damage_bonus: {add: 1}, speed: {set: 10}, side: rivals, conditions: [Prone], note: Sealed}",
         );
         assert_eq!(Overrides::parse(&all.to_mapping()).unwrap(), all);
         let saved = serde_json::to_string(&all).unwrap();
         assert_eq!(serde_json::from_str::<Overrides>(&saved).unwrap(), all);
         assert_eq!(serde_json::to_string(&Overrides::default()).unwrap(), "{}");
-    }
-
-    #[test]
-    fn the_fingerprint_follows_every_override_and_ignores_their_absence() {
-        let creature = Uuid::new_v4();
-        let digest = |text: &str| {
-            let slot = map(text);
-            roster_fingerprint(&[(creature, &slot)]).unwrap()
-        };
-        let plain = digest("{key: a, side: enemies, creature: {id: x}}");
-        assert_eq!(
-            plain,
-            digest("{key: a, side: enemies, creature: {id: y}, overrides: {}}"),
-            "a slot with no overrides keeps the digest it had"
-        );
-        let mut seen = BTreeSet::from([plain]);
-        for changed in [
-            "{name: Rival}",
-            "{name: Other}",
-            "{max_hp: {add: 1}}",
-            "{max_hp: {set: 1}}",
-            "{armor_class: {set: 12}}",
-            "{initiative_bonus: {add: 1}}",
-            "{attack_bonus: {add: 1}}",
-            "{damage_bonus: {add: 1}}",
-            "{speed: {set: 10}}",
-            "{side: rivals}",
-            "{conditions: [Prone]}",
-            "{note: Sealed}",
-        ] {
-            let text = format!("{{key: a, side: enemies, overrides: {changed}}}");
-            assert!(seen.insert(digest(&text)), "{changed} changed nothing");
-        }
     }
 }

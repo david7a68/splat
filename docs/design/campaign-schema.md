@@ -412,9 +412,8 @@ tags under Splat fields are included. Display renames must not change mechanics.
 A roster slot's `overrides` are part of its projection, in whole. This is a stated exception
 to excluding labels and prose: `name` and `note` count too, so any changed override changes
 the fingerprint. A slot with no overrides adds nothing, so its digest stays as it was and the
-format name does not change. `content::overrides::roster_fingerprint` computes this roster
-component. No seed writer exists yet, so nothing calls it at runtime. An encounter group added
-by hand is not a seed input, because manual encounters cannot be regenerated from a seed alone.
+format name does not change. No seed writer exists yet. An encounter group added by hand is not
+a seed input, because manual encounters cannot be regenerated from a seed alone.
 
 Normalize finite decimal measurements to exact reduced rationals in canonical
 units (kg, l, feet, seconds), preserving unknown as a typed unknown rather than

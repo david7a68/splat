@@ -605,16 +605,6 @@ pub fn one_or_many(value: &Value) -> Vec<&str> {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub static READABLE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-#[cfg_attr(not(any(test, feature = "test-support")), allow(unused_variables))]
-fn visited(entries: usize) {
-    #[cfg(any(test, feature = "test-support"))]
-    READABLE_VISITS.with(|count| count.set(count.get() + entries));
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Readable {
     entries: Vec<Entry>,
@@ -627,7 +617,6 @@ pub struct Readable {
 impl Readable {
     pub fn new<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
         let entries: Vec<Entry> = entries.into_iter().cloned().collect();
-        visited(entries.len());
         let mut index = Self::default();
         fn add(map: &mut HashMap<String, Vec<usize>>, key: String, at: usize) {
             let list = map.entry(key).or_default();
@@ -667,7 +656,6 @@ impl Readable {
         let Some(places) = map.get(&fold(name)) else {
             return vec![];
         };
-        visited(places.len());
         places
             .iter()
             .map(|&i| &self.entries[i])
@@ -702,7 +690,6 @@ impl Readable {
 
     pub fn entry(&self, id: Uuid) -> Option<&Entry> {
         let at = *self.by_id.get(&id)?.first()?;
-        visited(1);
         Some(&self.entries[at])
     }
 
@@ -765,7 +752,6 @@ impl Readable {
                 self.found(&self.by_file, target, &keep)
             } else {
                 for at in self.identities(raw) {
-                    visited(1);
                     let entry = &self.entries[at];
                     if keep(entry) {
                         return Ok(entry.id);

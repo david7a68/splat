@@ -445,52 +445,7 @@ pub fn group_member_lines(text: &str, flags: &[Flag]) -> Vec<usize> {
             .map(|cell| cell.line)
             .collect();
     }
-    front_matter_member_lines(text)
-}
-
-fn front_matter_member_lines(text: &str) -> Vec<usize> {
-    let mut lines = text.lines().enumerate();
-    if lines
-        .next()
-        .is_none_or(|(_, line)| line.trim_end() != "---")
-    {
-        return Vec::new();
-    }
-    let (mut in_group, mut members, mut item) = (false, None::<usize>, None::<usize>);
-    let mut found = Vec::new();
-    for (index, line) in lines {
-        if matches!(line.trim_end(), "---" | "...") {
-            break;
-        }
-        let trimmed = line.trim_start();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let indent = line.len() - trimmed.len();
-        let is_item = trimmed == "-" || trimmed.starts_with("- ");
-        if indent == 0 && !is_item {
-            in_group = trimmed.starts_with("splat_encounter_group:");
-            (members, item) = (None, None);
-            continue;
-        }
-        if !in_group {
-            continue;
-        }
-        match members {
-            Some(at) if indent > at || (indent == at && is_item) => {
-                if is_item && *item.get_or_insert(indent) == indent {
-                    found.push(index + 1);
-                }
-            }
-            _ => {
-                (members, item) = (None, None);
-                if trimmed.starts_with("members:") {
-                    members = Some(indent);
-                }
-            }
-        }
-    }
-    found
+    Vec::new()
 }
 
 /// The links of an `Only:` line as the DM wrote them.

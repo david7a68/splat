@@ -796,11 +796,6 @@ impl Query {
 
 pub use crate::matching::Postings;
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub static FACT_VALUES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 #[derive(Clone, Default)]
 pub struct FactIndex {
     // None holds type tags, found in a search but absent from the menu.
@@ -876,23 +871,6 @@ impl FactIndex {
         Postings::new(values.map(|(_, ids)| ids.as_slice()).collect())
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn postings(&self) -> Vec<(String, String, Vec<u32>)> {
-        self.values
-            .iter()
-            .flat_map(|(key, values)| {
-                values
-                    .iter()
-                    .map(move |(word, ids)| (format!("{key:?}"), word.clone(), ids.to_vec()))
-            })
-            .chain(
-                self.numbers
-                    .iter()
-                    .map(|((of, value), ids)| (format!("{of:?}"), value.to_string(), ids.to_vec())),
-            )
-            .collect()
-    }
-
     pub fn filter_candidates(&self, filter: &Filter) -> Option<Postings<'_>> {
         filter
             .chosen
@@ -907,8 +885,6 @@ impl FactIndex {
                     .chain((*facet == Facet::Habitat).then_some(ANY_HABITAT))
                     .filter_map(|value| Some(group.get(&value.to_ascii_lowercase())?.as_slice()))
                     .collect::<Vec<_>>();
-                #[cfg(any(test, feature = "test-support"))]
-                FACT_VALUES_READ.with(|read| read.set(read.get() + lists.len()));
                 Postings::new(lists)
             })
             .chain(self.in_challenge(filter.challenge))
