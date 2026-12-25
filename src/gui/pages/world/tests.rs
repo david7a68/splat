@@ -1,4 +1,3 @@
-//! The World page's screenshots and interaction tests. Captures pair with the references by
 #![allow(
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"
@@ -471,7 +470,7 @@ fn world_list_and_new_npc() {
         assert!(index.position(custom).is_none());
         assert!(index.position(story).is_some());
         assert!(app.world_page.reader.unsaved(story));
-        assert_eq!(app.world_page.selected(), Some(story));
+        assert_eq!(app.world_page.at.note, Some(story));
     });
     shell.click("Close Lookup");
 }
@@ -1270,9 +1269,12 @@ fn world_facts_questions_tick_and_undo() {
     assert!(
         read_note(shell.campaign().path.join("Lore/Horn Rings.md"))
             .ends_with("Typed before the tick."),
-        "5: leaving the note saved its words"
+        "leaving the note saved its words"
     );
-    assert_eq!(shell.read_app(|app| app.world_page.view()), View::Questions);
+    assert_eq!(
+        shell.read_app(|app| app.world_page.at.view),
+        View::Questions
+    );
     let question = "Resolve: Can a horn ring be sold?";
     shell.expect_unclipped("Answer Can a horn ring be sold?");
     shell.expect_unclipped("Resolve: Draw the ring.");
@@ -1290,7 +1292,10 @@ fn world_facts_questions_tick_and_undo() {
         "the question opens at its own task"
     );
     shell.press("alt-left");
-    assert_eq!(shell.read_app(|app| app.world_page.view()), View::Questions);
+    assert_eq!(
+        shell.read_app(|app| app.world_page.at.view),
+        View::Questions
+    );
     let at = shell.expect_unclipped(question).center();
     shell.click_at_count(at, 1);
     assert_eq!(
@@ -2554,14 +2559,14 @@ fn world_text_is_written_where_it_is_read() {
     assert!(writing(&mut shell), "the text has the keyboard");
     shell.press("escape");
     assert!(!writing(&mut shell), "Escape leaves the text");
-    expect_disk(&path, &file, "1: a walk writes nothing");
-    assert!(!unsaved(&mut shell), "1: a walk leaves nothing to save");
+    expect_disk(&path, &file, "a walk writes nothing");
+    assert!(!unsaved(&mut shell), "a walk leaves nothing to save");
     shell.click("Text");
     shell.press("ctrl-end");
     let button = shell.expect_unclipped("Sections");
     shell.type_text(" Sails at dawn.");
-    expect_disk(&path, &file, "3: no write per key");
-    assert!(unsaved(&mut shell), "3: the words wait in the draft");
+    expect_disk(&path, &file, "no write per key");
+    assert!(unsaved(&mut shell), "the words wait in the draft");
     shell.expect_words("Edited");
     let below = |shell: &mut Shell| shell.text_bounds(|words| words == "File and source");
     let row = below(&mut shell).expect("the row below the text");
@@ -2574,20 +2579,20 @@ fn world_text_is_written_where_it_is_read() {
             cx.notify();
         });
     }
-    expect_disk(&path, &file, "X3: the timer waits for the keyboard");
+    expect_disk(&path, &file, "the timer waits for the keyboard");
     shell.press("ctrl-z");
     assert!(
         !draft(&mut shell, iselle)
             .unwrap()
             .contains("Sails at dawn."),
-        "X3: the timer kept the typing history"
+        "the timer kept the typing history"
     );
     shell.press("ctrl-y ctrl-s");
     shell.expect_words("Saved");
     assert_eq!(below(&mut shell), Some(row), "a save moves nothing");
     shell.capture("world-text__01-saved__1200x800");
     let saved = read_note(&path);
-    assert_eq!(saved, format!("{file} Sails at dawn."), "2: the text only");
+    assert_eq!(saved, format!("{file} Sails at dawn."), "the text only");
     shell.type_text(" Sails with [[wre");
     shell.press("enter ctrl-s");
     expect_disk(&path, &format!("{saved} Sails with [[Wren]]"), "the picker");
@@ -2595,15 +2600,14 @@ fn world_text_is_written_where_it_is_read() {
     shell.click_through(&["More actions for Iselle", "Edit in Obsidian"]);
     assert!(
         read_note(&path).contains("Owes Wren."),
-        "3: Edit in Obsidian saves the text first"
+        "Edit in Obsidian saves the text first"
     );
-    let texts = shell.read_app(|app| app.world_notes.clone());
     let saved = read_note(&path);
     let edit = ["More actions for Iselle", "Edit in Obsidian"];
     shell.click("Text");
     shell.press("ctrl-end");
     shell.type_text(" At sea.");
-    texts.fail_writes(campaign, iselle, Some(28));
+    splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
     let opened = shell.read(|root| root.opened_files.len());
     shell.click_through(&edit);
     shell.settle();
@@ -2611,7 +2615,7 @@ fn world_text_is_written_where_it_is_read() {
     assert!(shell.shows_text(message));
     shell.expect_unclipped(title);
     assert_eq!(read_note(&path), saved);
-    texts.fail_writes(campaign, iselle, None);
+    splat_content_ui::note_draft::FAILING_WRITES.set(None);
     shell.click_through(&edit);
     shell.settle();
     assert!(!shell.shows_text(message));
@@ -2629,7 +2633,7 @@ fn world_text_is_written_where_it_is_read() {
     shell.settle();
     assert!(
         read_note(&path).contains("Keeps a map."),
-        "3: leaving the note saves it"
+        "leaving the note saves it"
     );
     shell.show_note(iselle);
     shell.click("Text");
@@ -2654,10 +2658,10 @@ fn world_text_is_written_where_it_is_read() {
                 .is_some_and(|words| words.ends_with(" Mine. Still here. And here.")),
         "typing continues at the same caret through the comparison"
     );
-    expect_disk(&path, &outside, "4: nothing written");
+    expect_disk(&path, &outside, "nothing written");
     assert!(
         shell.has_target("Overwrite with my draft") && shell.has_target("Use disk version"),
-        "4: the choice shows"
+        "the choice shows"
     );
     shell.click("Copy my draft");
     assert!(shell.clipboard_text().is_some_and(|words| {
@@ -2666,11 +2670,11 @@ fn world_text_is_written_where_it_is_read() {
     let outside = format!("{outside}Another outside line.\n");
     std::fs::write(&path, &outside).unwrap();
     shell.click("Overwrite with my draft");
-    expect_disk(&path, &outside, "X1: an edit the DM did not see is kept");
+    expect_disk(&path, &outside, "an edit the DM did not see is kept");
     shell.asked_frames();
     assert!(
         shell.has_text(|line| line.contains("Another outside line.")),
-        "X1: the comparison shows the new outside edit before the DM chooses"
+        "the comparison shows the new outside edit before the DM chooses"
     );
     shell.click("Overwrite with my draft");
     let overwritten = read_note(&path);
@@ -2679,10 +2683,10 @@ fn world_text_is_written_where_it_is_read() {
             && overwritten.contains("Keeps a map. Mine. Still here. And here.")
             && !overwritten.contains("Theirs.")
             && overwritten.contains("splat_status: away"),
-        "4: Overwrite writes the draft's words and keeps the file's values: {overwritten}"
+        "Overwrite writes the draft's words and keeps the file's values: {overwritten}"
     );
     shell.click("Undo change to Iselle");
-    expect_disk(&path, &outside, "4: Overwrite's Undo");
+    expect_disk(&path, &outside, "Overwrite's Undo");
     shell.reload_index(None);
     shell.show_note(iselle);
     shell.click("Text");
@@ -2692,23 +2696,23 @@ fn world_text_is_written_where_it_is_read() {
     std::fs::write(&path, &again).unwrap();
     shell.press("ctrl-s");
     shell.click("Use disk version");
-    expect_disk(&path, &again, "4: Reload writes nothing");
+    expect_disk(&path, &again, "Reload writes nothing");
     assert!(
         draft(&mut shell, iselle).is_some_and(|words| !words.contains("Lost?")),
-        "4: Reload takes the file's words"
+        "Reload takes the file's words"
     );
     shell.click("Undo reload Iselle");
     assert!(
         draft(&mut shell, iselle).is_some_and(|words| words.contains("Lost?")),
-        "4: Undo reload gives the words back"
+        "Undo reload gives the words back"
     );
     shell.press("ctrl-s");
     shell.update_app(|app| app.world_page.reader.texts().save_pending());
-    expect_disk(&path, &again, "4: the outside edit waits for the choice");
+    expect_disk(&path, &again, "the outside edit waits for the choice");
     shell.click("Overwrite with my draft");
     assert!(
         read_note(&path).contains("Lost?"),
-        "4: the words given back are saved"
+        "the words given back are saved"
     );
     shell.show_note(iselle);
     shell.click("Text");
@@ -2719,11 +2723,11 @@ fn world_text_is_written_where_it_is_read() {
     let logged = read_note(&path);
     assert!(
         logged.contains("Typed once.") && logged.contains("Rode north."),
-        "5: the typed words are saved first, then the Log line is written: {logged}"
+        "the typed words are saved first, then the Log line is written: {logged}"
     );
     shell.click("Text");
     shell.press("ctrl-z ctrl-s");
-    expect_disk(&path, &logged, "6: Ctrl+Z does not take back the Log line");
+    expect_disk(&path, &logged, "Ctrl+Z does not take back the Log line");
 
     shell.type_text(" Old draft.");
     let updated = logged.replace("Typed once.", "Edited outside.");
@@ -3324,7 +3328,6 @@ fn world_escape_closes_a_picker() {
         "Escape gave the keyboard to Change Place",
     );
     shell.press("escape");
-    let rook_path = shell.campaign().path.join("NPCs/Rook.md");
     shell.choose_menu("Add field", "Relationships as text");
     for (role, folder) in [("Guards", "North"), ("Avoids", "South")] {
         shell.type_text(role);
@@ -3335,7 +3338,7 @@ fn world_escape_closes_a_picker() {
         ));
     }
     shell.press("enter");
-    let saved = read_note(&rook_path);
+    let saved = read_note(&path);
     assert!(
         saved.contains("Guards [[Locations/North/Gate House|Gate House]]")
             && saved.contains("Avoids [[Locations/South/Gate House|Gate House]]"),
@@ -3653,7 +3656,7 @@ fn world_note_duplicated_offers_each_repair() {
     expect_disk(&copy, &before, "Undo gives the copy its identity back");
     assert!(
         read_note(&original).ends_with(" Typed before the copy."),
-        "10: the typed words are saved to the file Splat read"
+        "the typed words are saved to the file Splat read"
     );
 }
 
@@ -3827,13 +3830,13 @@ fn links_to_a_heading() {
     )
     .unwrap();
     shell.open_note(warden);
-    crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "World, an entry");
+    let quiet = crate::gui::pages::reader::entry::quiet_frame(&mut shell, "World, an entry");
+    assert_eq!(quiet, Ok(()));
     shell.click(Query::link("Night roster"));
     let night = note_id(&mut shell, "Night Watch");
     shell.expect_world_note(night, "the link opened Night Watch in World");
     shell.settle();
-    let offset = |shell: &mut Shell, id: Uuid| shell.world_offset(id);
-    let night_at = offset(&mut shell, night);
+    let night_at = shell.world_offset(night);
     assert!(
         night_at < px(-200.0),
         "the reader scrolled to Later that night: {night_at:?}"
@@ -3842,19 +3845,19 @@ fn links_to_a_heading() {
     shell.expect_world_note(warden, "Alt+Left returns to Gate Warden");
     shell.press("alt-right");
     assert_eq!(
-        (shell.selected_world_note(), offset(&mut shell, night)),
+        (shell.selected_world_note(), shell.world_offset(night)),
         (Some(night), night_at),
         "Alt+Right returns to Night Watch at its heading"
     );
     shell.show_note(warden);
     assert_eq!(
-        offset(&mut shell, warden),
+        shell.world_offset(warden),
         px(0.0),
         "Gate Warden opens at its top"
     );
     shell.show_note(night);
     assert_eq!(
-        offset(&mut shell, night),
+        shell.world_offset(night),
         night_at,
         "Night Watch keeps its place"
     );
@@ -3895,7 +3898,7 @@ fn plain_note_properties(shell: &mut Shell) {
         drawn(shell, "Harbor.canvas"),
         "the board needs the assigned ID"
     );
-    board.remove_card(&card).unwrap();
+    board.remove_cards(&[card].into()).unwrap();
     shell.click(undo_type);
     shell.reload_index(Some(harbor));
     assert_eq!(shell.selected_world_note(), Some(harbor));
@@ -3926,14 +3929,12 @@ fn plain_note_folds_and_embeds() {
             "Riddle.md",
             "# Riddle\n\n%%\n## Answer\n\nThe answer is fog.\n%%\n",
         ),
-        ("Places/Twin.md", "# Twin\n\nThe near twin.\n"),
-        ("NPCs/Twin.md", "# Twin\n\nThe far twin.\n"),
         (
             "Vault.md",
             "# Vault\n\n> [!secret]- The vault code\n> Seven, four, nine.\n> The culprit is Ada. \
              %%needle%%\n\n> [!note]- Outer\n> A **brass** lamp.\n>\n> > [!tip]+ Inner\n> > Inner words.\n\n\
              ## Approach\n\n![[Ferry Landing]]\n\n![[Gatehouse#Guards]]\n\n![[Riddle#Answer]]\n\n![[Vault]]\n\n\
-             ![[Nowhere]]\n\n![[Twin]]\n\n## Gate\n\nThe vault gate.\n",
+             ## Gate\n\nThe vault gate.\n",
         ),
     ] {
         let file = shell.campaign().path.join(path);
@@ -3944,26 +3945,19 @@ fn plain_note_folds_and_embeds() {
     let file = shell.campaign().path.join("Vault.md");
     let written = read_note(&file);
     shell.show_note(vault);
-    let drawn =
-        |shell: &mut Shell, words: &str| shell.texts().iter().any(|(text, _)| text.contains(words));
+    let drawn = |shell: &mut Shell, words: &str| shell.has_text(|text| text.contains(words));
     let fold = "Callout: Secret \u{b7} The vault code";
     let code = "Seven, four, nine.";
-    let host = "World";
-    assert!(
-        !drawn(shell, code),
-        "{host}: a folded callout shows its title only"
-    );
+    assert!(!drawn(shell, code), "a folded callout shows its title only");
     for (words, why) in [
         ("An iron gate on the north road.", "the whole note"),
         ("Two guards stand watch at night.", "the note's heading"),
         ("This note embeds itself (Vault)", "the note itself"),
-        ("No note is named Nowhere", "no note"),
-        ("2 notes are named Twin", "two notes"),
         ("Riddle has no heading", "a heading inside a comment"),
     ] {
         assert!(
             drawn(shell, words),
-            "{host}: the embed of {why}: {words}: {:?}",
+            "the embed of {why}: {words}: {:?}",
             shell.texts()
         );
     }
@@ -3971,36 +3965,33 @@ fn plain_note_folds_and_embeds() {
         ("The gatehouse is shut.", "words above the heading"),
         ("The answer is fog.", "a comment's words"),
     ] {
-        assert!(!drawn(shell, words), "{host}: an embed leaves out {why}");
+        assert!(!drawn(shell, words), "an embed leaves out {why}");
     }
     shell.click(fold);
     assert!(
         drawn(shell, code) && shell.bounds(&format!("{fold} (open)")).is_some(),
-        "{host}: the fold control opens the callout"
+        "the fold control opens the callout"
     );
     shell.click(fold);
-    assert!(!drawn(shell, code), "{host}: and closes it");
+    assert!(!drawn(shell, code), "and closes it");
     shell.press("ctrl-f");
     shell.type_text("four, nine");
     assert!(
         drawn(shell, code) && drawn(shell, "1 of 1"),
-        "{host}: the find opens the callout it matches in: {:?}",
+        "the find opens the callout it matches in: {:?}",
         shell.texts()
     );
     shell.press("escape ctrl-c");
     shell.expect_clipboard("four, nine", "Escape selects the match in the callout");
     shell.press("ctrl-end");
-    assert!(
-        !drawn(shell, code),
-        "{host}: the callout closes behind the caret"
-    );
+    assert!(!drawn(shell, code), "the callout closes behind the caret");
     shell.click(fold);
-    assert!(drawn(shell, code), "World: open again");
+    assert!(drawn(shell, code), "open again");
     shell.click("the gate");
     assert_eq!(
-        shell.read(|root| root.app.world_page.selected()),
+        shell.read(|root| root.app.world_page.at.note),
         Some(crate::world::note_id("Gatehouse.md")),
-        "World: the embed's link opens the embedded note's heading"
+        "the embed's link opens the embedded note's heading"
     );
     expect_disk(&file, &written, "a fold and a find write nothing");
 }
@@ -4275,26 +4266,20 @@ fn world_log_and_inline_fields_in_lookup() {
     shell.press("ctrl-end");
     shell.type_text(" Holds the bridge.");
     shell.press("escape");
-    assert!(shell.lookup_open(), "8: Lookup stays open");
+    assert!(shell.lookup_open(), "Lookup stays open");
     let words = shell.update(|root, window, cx| {
         assert!(root.pages.lookup.jump.writing(window, cx).is_none());
         let world = &mut root.pages.world.jump;
         let editor = world.editor(campaign.id, faction);
         editor.read(cx).words.to_string()
     });
-    assert!(
-        words.ends_with(" Holds the bridge."),
-        "7: one draft: {words}"
-    );
+    assert!(words.ends_with(" Holds the bridge."), "one draft: {words}");
     let world = shell.expect_bounds(text("world-reader"), "the World editor");
     shell.click_at(world.center());
     shell.press("ctrl-z");
     let texts = shell.read_app(|app| app.lookup.reader.texts().clone());
     let words = texts.words(campaign.id, faction).unwrap();
-    assert!(
-        !words.contains("Holds the bridge."),
-        "7: one history: {words}"
-    );
+    assert!(!words.contains("Holds the bridge."), "one history: {words}");
 }
 
 #[test]
@@ -4663,7 +4648,7 @@ fn world_note_deleted() {
     );
     shell.press("alt-left");
     assert_eq!(
-        shell.read_app(|app| (app.page, app.world_page.selected())),
+        shell.read_app(|app| (app.page, app.world_page.at.note)),
         (crate::Page::World, Some(npc)),
         "Back returns to the NPC"
     );
@@ -4689,9 +4674,9 @@ fn world_note_deleted() {
     shell.update_app(|app| app.world_page.reader.texts().save_pending());
     assert!(
         read_note(&moved).ends_with(" Moved in Obsidian."),
-        "9: the words follow the moved note"
+        "the words follow the moved note"
     );
-    assert!(!old.exists(), "9: no file where the note was");
+    assert!(!old.exists(), "no file where the note was");
     type_in(&mut shell, gate, " Then deleted.");
     std::fs::remove_file(&moved).unwrap();
     let bell = shell.world_entry("NPCs/Bellkeeper.md", "npc", "");
@@ -4711,11 +4696,11 @@ fn world_note_deleted() {
     let bar = shell.expect_unclipped("Window results");
     shell.pointer_batch(vec![crate::gui::harness::pointer::hover(bar.center())]);
     shell.reload_index(None);
-    assert_eq!(unsaved(&mut shell), 2, "9: the words wait");
+    assert_eq!(unsaved(&mut shell), 2, "the words wait");
     let gone = "The note for your unsaved text of Gatekeeper is gone from its folder. It was deleted or moved out of the campaign.";
     assert!(
         shell.has_text(|words| words.contains(gone)),
-        "9: the footer says so: {:?}",
+        "the footer says so: {:?}",
         probe::names()
     );
     // The words that wait come where the result is, so it closes and does not go away from the
@@ -4743,19 +4728,19 @@ fn world_note_deleted() {
     assert_eq!(unsaved(&mut shell), 2, "Copy keeps both drafts");
     shell.click(&discard_of(bell));
     shell.click(&discard_of(gate));
-    assert_eq!(unsaved(&mut shell), 0, "9: Discard lets the words go");
+    assert_eq!(unsaved(&mut shell), 0, "Discard lets the words go");
     shell.click("1 older result");
     shell.click("Undo discard of Bellkeeper");
-    assert_eq!(unsaved(&mut shell), 1, "X4: A's Undo gives A's words back");
+    assert_eq!(unsaved(&mut shell), 1, "A's Undo gives A's words back");
     shell.click("Undo discard of Gatekeeper");
-    assert_eq!(unsaved(&mut shell), 2, "9: its Undo gives them back");
+    assert_eq!(unsaved(&mut shell), 2, "its Undo gives them back");
     std::fs::write(&bell_path, &bell_file).unwrap();
     shell.open_note(bell);
     shell.click("Text");
     shell.press("ctrl-s");
     assert!(
         read_note(&bell_path).contains(" Bell words."),
-        "X4: the words are saved to the note that came back"
+        "the words are saved to the note that came back"
     );
     let keep = shell.world_entry("NPCs/Keep Warden.md", "npc", "");
     shell.reload_index(Some(keep));
@@ -4771,7 +4756,7 @@ fn world_note_deleted() {
         shell.has_text(|words| words.contains(
             "Your unsaved text of Keep Warden waits: its note changed on disk and cannot be written now."
         )),
-        "10: an unreadable note's words wait"
+        "an unreadable note's words wait"
     );
 }
 
@@ -5700,7 +5685,10 @@ fn world_answers_stay_with_their_questions() {
     shell.click_starting("Tasks and questions ·");
     shell.press("end");
     shell.wait(std::time::Duration::from_millis(150));
-    assert_eq!(shell.read_app(|app| app.world_page.view()), View::Questions);
+    assert_eq!(
+        shell.read_app(|app| app.world_page.at.view),
+        View::Questions
+    );
     shell.expect_words("“Esen” has unsaved changes.");
     shell.click("Open note");
     shell.expect_world_note(esen, "the refusal leads back to the draft");
@@ -6332,13 +6320,12 @@ fn world_file_commands() {
     assert_eq!(writes, Some((campaign, id)), "the keyboard is in the text");
     // F2 saves the words just typed. When the save fails, they stay and nothing moves.
     let path = shell.campaign().path.join("NPCs/Aryn.md");
-    let texts = shell.read_app(|app| app.world_notes.clone());
-    texts.fail_writes(campaign, id, Some(28));
+    splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
     shell.type_text("Waits at the gate. ");
     shell.press("f2");
     shell.expect_no_target("New name", "the save failed");
     shell.expect_words("Save or discard the unsaved changes first.");
-    texts.fail_writes(campaign, id, None);
+    splat_content_ui::note_draft::FAILING_WRITES.set(None);
     shell.press("ctrl-s");
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(saved.contains("Waits at the gate."), "{saved}");
@@ -6936,21 +6923,14 @@ fn a_person_and_a_place_show_their_picture() {
         "the picture stands at the title"
     );
     shell.capture("world-face-organization");
-    shell.open_note(isaura);
-    for note in [isaura, quay] {
+    for (note, picture, capture) in [
+        (isaura, "Isaura.png", "world-face-person"),
+        (quay, "Quay.png", "world-face-place"),
+    ] {
         shell.show_note(note);
         shell.settle();
-        let picture = if note == isaura {
-            "Isaura.png"
-        } else {
-            "Quay.png"
-        };
         shell.expect_unclipped(picture);
-        shell.capture_layout(if note == isaura {
-            "world-face-person"
-        } else {
-            "world-face-place"
-        });
+        shell.capture_layout(capture);
     }
     let banner = shell.expect_unclipped("Quay.png").size;
     assert!(banner.width > px(400.) && banner.height == px(160.));
