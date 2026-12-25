@@ -558,8 +558,10 @@ impl SplatRoot {
         let id = step.id;
         #[cfg(test)]
         self.undo.answered.replace(id);
+        // The start of play is no small step: the key names it also where the DM sees it.
+        let start = matches!(site, On(Sessions)) && self.app.sessions.is_start(id);
         // The fight stops at its own refused step.
-        let asks = !here || !fight && acts::past_refused(id, redo);
+        let asks = !here || start || !fight && acts::past_refused(id, redo);
         if asks && prior != Some((id, redo)) {
             self.undo.armed = Some((id, redo));
             return Some(format!("{where_} · {} Press again to {verb}.", step.label));

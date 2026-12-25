@@ -2712,6 +2712,16 @@ fn session_delete_and_undo() {
     shell.expect_unclipped("Edit session folder");
     shell.update_and_notify(|root| root.app.sessions.set_folder_text("Other"));
     shell.expect_contains("Splat reads them from Sessions.");
+    // A change of the folder that fails says nothing about the notes.
+    std::fs::write(ford.path.with_file_name("Taken"), "").unwrap();
+    shell.update_and_notify(|root| {
+        let sessions = &mut root.app.sessions;
+        sessions.set_folder_text("Sessions/Taken/Here");
+        sessions.folder_act(&root.app.timeline, crate::sessions::page::FolderAct::Move);
+        assert!(sessions.folder_problem().is_some());
+    });
+    shell.expect_contains("No session notes yet");
+    std::fs::remove_file(ford.path.with_file_name("Taken")).unwrap();
     shell.update_app(|app| app.sessions.discard_folder());
     // Notes can stand in a folder that Splat cannot list.
     let shut = ford.path.with_file_name("Shut");
@@ -4953,6 +4963,30 @@ fn resume_play_respects_the_fight_and_the_recording() {
     assert_eq!(shell.played_session(), station);
     shell.click("Undo start of play");
     assert_eq!(shell.played_session(), ferry);
+    // A long rest that waited counts from the first look on, and the Undo knows it in that look.
+    let refused = shell.update(move |root, _, _| {
+        let app = &mut root.app;
+        let rest = app.timeline.add(crate::timeline::Kind::LongRest, station);
+        app.timeline.set_restores(&rest, true, true);
+        let play = |app: &mut crate::Splat, session: Option<uuid::Uuid>| {
+            app.sessions.play_shown(session.unwrap(), &app.timeline)
+        };
+        play(app, station).unwrap();
+        app.poll_background(&root.ctx);
+        let start = app.sessions.acts.of("play").unwrap().id;
+        crate::design::acts::undo(&mut app.sessions, |sessions| &mut sessions.acts, start);
+        let start = app.sessions.acts.of("play").unwrap();
+        let refused = start.refused.clone();
+        assert!(app.timeline.remove(&rest, &[]));
+        play(app, ferry).unwrap();
+        refused
+    });
+    assert!(
+        refused
+            .unwrap()
+            .starts_with("A long rest counts since play started")
+    );
+    shell.open_session(station);
     shell.click_through(&switch);
     assert_eq!(shell.played_session(), station);
     shell.open_session(ferry);
