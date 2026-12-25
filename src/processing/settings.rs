@@ -14,7 +14,7 @@ use crate::{
 };
 use serde_json::{Map, Value};
 use splat_campaign::file_batch;
-use splat_content::recovery;
+use splat_content::{content::stat_blocks::capital, recovery};
 use std::{collections::HashMap, fs, path::PathBuf, sync::mpsc, time::Duration, time::Instant};
 use zeroize::Zeroizing;
 
@@ -105,11 +105,6 @@ fn key_name(slot: KeySlot, provider: Provider, address: &str) -> String {
         KeySlot::Llm => "transcript and summary",
     };
     format!("{task} key ({})", service_name(slot, provider, address))
-}
-
-fn capital(words: &str) -> String {
-    let (first, rest) = words.split_at(1);
-    first.to_uppercase() + rest
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

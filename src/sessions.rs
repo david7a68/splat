@@ -1359,13 +1359,6 @@ impl Draft {
         }
     }
 
-    pub fn moved_to(&self) -> Option<&Path> {
-        match &self.state {
-            DraftState::Missing { moved_to, .. } => moved_to.as_deref(),
-            _ => None,
-        }
-    }
-
     pub fn save_again_error(&self) -> Option<&str> {
         match &self.state {
             DraftState::Missing {
@@ -3176,7 +3169,7 @@ mod tests {
         fs::remove_file(&note.path).unwrap();
         fs::write(&moved, &start).unwrap();
         draft.save();
-        assert_eq!(draft.moved_to(), Some(moved.as_path()));
+        assert_eq!(draft.clone().take_moved_to().as_ref(), Some(&moved));
         let mut followed = draft.clone();
         followed.save_moved();
         assert_eq!(read(&moved), start.replace("Start", "My words"));

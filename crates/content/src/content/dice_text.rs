@@ -255,15 +255,6 @@ pub(crate) fn damage_kind(after: &str) -> Option<Option<String>> {
         return Some(None);
     }
     let word = |text: &str| -> String { text.chars().take_while(|c| c.is_alphabetic()).collect() };
-    let title = |word: &str| -> String {
-        let mut chars = word.chars();
-        chars.next().map_or_else(String::new, |first| {
-            first
-                .to_uppercase()
-                .chain(chars.map(|c| c.to_ascii_lowercase()))
-                .collect()
-        })
-    };
     let mut kinds = Vec::new();
     let mut tail = rest;
     loop {
@@ -271,7 +262,7 @@ pub(crate) fn damage_kind(after: &str) -> Option<Option<String>> {
         if kind.is_empty() {
             return None;
         }
-        kinds.push(title(&kind));
+        kinds.push(super::stat_blocks::capital(&kind.to_ascii_lowercase()));
         tail = tail[kind.len()..].trim_start();
         if tail.starts_with("damage") {
             break;

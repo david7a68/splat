@@ -53,11 +53,7 @@ pub fn kind_word(kind: &str) -> String {
     if let Some((_, word, _)) = NEW_KINDS.iter().find(|(k, ..)| *k == kind) {
         return (*word).to_owned();
     }
-    let words = kind.replace('_', " ");
-    let mut letters = words.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + letters.as_str()
-    })
+    super::stat_blocks::capital(&kind.replace('_', " "))
 }
 
 pub fn kind_help(kind: &str) -> Option<&'static str> {

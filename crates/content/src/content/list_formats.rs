@@ -179,10 +179,6 @@ fn unread_change(term: &str) -> Fault {
     )
 }
 
-pub fn changes(text: &str, name: &str, note: &str) -> Result<Mapping, String> {
-    read_changes(text, name, note, None).map_err(String::from)
-}
-
 fn read_changes(
     text: &str,
     name: &str,
@@ -1230,13 +1226,6 @@ fn resolve_reference(reference: &Value, entries: &formats::Readable) -> Result<U
     entries.resolve(raw, |_| true)
 }
 
-pub fn write_references<'a>(
-    text: &str,
-    entries: impl IntoIterator<Item = &'a Entry>,
-) -> Result<String, String> {
-    write_resolved(text, &formats::Readable::new(entries))
-}
-
 /// A generated label follows a rename. Compare it with the old path, before
 /// the target supplies a new path or changes the link to a package key.
 fn custom_label<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
@@ -1964,7 +1953,7 @@ mod iter6_b {
     #[test]
     fn unread_change_names_the_value_and_a_number_repair() {
         assert_eq!(
-            super::changes("HP lots", "", "").unwrap_err(),
+            String::from(super::read_changes("HP lots", "", "", None).unwrap_err()),
             "The change “HP lots” was not read. Use a number, such as HP +5."
         );
     }

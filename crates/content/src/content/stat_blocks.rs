@@ -906,17 +906,17 @@ fn owned_keys(root: &str) -> Vec<&'static str> {
     }
 }
 
-fn printed_identity(value: String) -> String {
-    let mut chars = value.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
+/// The words with the first letter in capitals.
+pub fn capital(words: &str) -> String {
+    let mut chars = words.chars();
+    let first = chars.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(chars).collect()
 }
 
-fn title_words(raw: String) -> String {
+pub fn title_words(raw: &str) -> String {
     raw.replace('_', " ")
         .split_whitespace()
-        .map(|word| printed_identity(word.into()))
+        .map(capital)
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -939,9 +939,9 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
                     n.to_string()
                 }
             }),
-            "school" => title_words(word("school")),
+            "school" => title_words(&word("school")),
             "classes" => list("classes")
-                .map(|value| title_words(value.into()))
+                .map(title_words)
                 .collect::<Vec<_>>()
                 .join(", "),
             "casting_time" => {
@@ -967,7 +967,7 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
                     text.to_owned()
                 } else {
                     let mode = range["mode"].as_str();
-                    printed_identity(mode.unwrap_or_default().to_owned())
+                    capital(mode.unwrap_or_default())
                 }
             }
             "components" => {
@@ -1019,7 +1019,7 @@ pub fn render(fields: &Mapping, kind: &str) -> Result<String, String> {
                 let mut value = c[format!("{key}_options_text").as_str()]
                     .as_str()
                     .map(str::to_owned)
-                    .unwrap_or_else(|| printed_identity(string(fields, "splat_creature", key)));
+                    .unwrap_or_else(|| capital(&string(fields, "splat_creature", key)));
                 if key == "type" {
                     if literal_type(fields) {
                         value = string(fields, "splat_creature", key)
@@ -1090,7 +1090,7 @@ pub fn render(fields: &Mapping, kind: &str) -> Result<String, String> {
                     }
                     .into()
                 } else {
-                    title_words(string(fields, "splat_item", key))
+                    title_words(&string(fields, "splat_item", key))
                 };
                 rows.push((name, value));
             }

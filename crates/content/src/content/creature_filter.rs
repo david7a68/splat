@@ -1,4 +1,4 @@
-use super::Entry;
+use super::{Entry, stat_blocks::title_words};
 use imbl::OrdMap;
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -526,18 +526,6 @@ pub fn challenge_value(text: &str) -> Option<f64> {
         }
         None => text.parse().ok(),
     }
-}
-
-fn title_words(text: &str) -> String {
-    text.split(' ')
-        .map(|word| {
-            let mut chars = word.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(chars).collect::<String>()
-            })
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 fn split_top(text: &str, separators: &[char]) -> Vec<String> {

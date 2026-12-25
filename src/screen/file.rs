@@ -239,9 +239,7 @@ fn parser_sentence(words: &str) -> String {
 }
 
 pub(super) fn sentence(words: &str) -> String {
-    let mut letters = words.trim().chars();
-    let first = letters.next().map(char::to_uppercase);
-    let sentence: String = first.into_iter().flatten().chain(letters).collect();
+    let sentence = splat::content::stat_blocks::capital(words.trim());
     if sentence.ends_with(['.', '?', '!']) {
         sentence
     } else {

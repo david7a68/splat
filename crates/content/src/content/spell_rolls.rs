@@ -25,18 +25,6 @@ impl Caster {
     }
 }
 
-pub fn spell_roll(
-    name: &str,
-    rules: &str,
-    level: u32,
-    cast: u32,
-    caster: &Caster,
-) -> Option<RollLink> {
-    spell_rolls(name, rules, level, cast, caster)
-        .into_iter()
-        .next()
-}
-
 pub fn spell_rolls(
     name: &str,
     rules: &str,
@@ -303,33 +291,36 @@ mod tests {
     fn a_save_spell_rolls_its_failure_damage_with_the_casters_dc() {
         // SRD 5.2.1 text. A flat amount, and a type chosen from a list, are damage.
         let guardian = "Any enemy that moves to a space within 10 feet of the guardian for the first time on a turn or starts its turn there makes a Dexterity saving throw, taking 20 Radiant damage on a failed save or half as much damage on a successful one. The guardian vanishes when it has dealt a total of 60 damage.";
-        let Some(RollLink::SaveDc {
-            damage, success, ..
-        }) = spell_roll("Guardian of Faith", guardian, 4, 4, &CASTER)
+        let rolls = spell_rolls("Guardian of Faith", guardian, 4, 4, &CASTER);
+        let [
+            RollLink::SaveDc {
+                damage, success, ..
+            },
+        ] = rolls.as_slice()
         else {
             panic!("Guardian of Faith saves");
         };
-        assert_eq!(success, OnSave::Half);
-        assert_eq!(damage, vec![part("20", "Radiant")]);
+        assert_eq!(*success, OnSave::Half);
+        assert_eq!(*damage, vec![part("20", "Radiant")]);
     }
 
     #[test]
     fn an_attack_spell_gains_damage_from_the_slot() {
         let bolt = "A flash of light streaks toward a creature of your choice within range. Make a ranged spell attack against the target. On a hit, it takes 4d6 Radiant damage, and the next attack roll made against it before the end of your next turn has Advantage.\n\nUsing a Higher-Level Spell Slot. The damage increases by 1d6 for each spell slot level above 1.";
         assert_eq!(
-            spell_roll("Guiding Bolt", bolt, 1, 2, &CASTER),
-            Some(RollLink::D20 {
+            spell_rolls("Guiding Bolt", bolt, 1, 2, &CASTER),
+            [RollLink::D20 {
                 what: D20::Attack,
                 bonus: 5,
                 label: "Guiding Bolt".into(),
                 damage: vec![part("5d6", "Radiant")],
-            })
+            }]
         );
         let no_bonus = Caster {
             dc: Some(13),
             attack: None,
             modifier: None,
         };
-        assert_eq!(spell_roll("Guiding Bolt", bolt, 1, 1, &no_bonus), None);
+        assert_eq!(spell_rolls("Guiding Bolt", bolt, 1, 1, &no_bonus), []);
     }
 }

@@ -65,12 +65,7 @@ fn words(cause: &str, help: &str) -> String {
 }
 
 pub fn cause_words(cause: &str) -> String {
-    let cause = cause.trim_start();
-    let mut chars = cause.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
+    super::stat_blocks::capital(cause.trim_start())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
