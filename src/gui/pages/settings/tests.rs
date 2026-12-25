@@ -348,13 +348,13 @@ fn remove_campaign_and_undo() {
     let gone = next;
     let taken = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     shell.update_app(|app| {
-        for name in ["first", "second", "third"] {
+        for name in ["oldest", "first", "second", "third"] {
             let taken = taken.clone();
             let words = format!("Made the {name}.");
             let label = format!("Undo the {name}");
             // The settings that Splat cannot read close the campaign, and the Library with it.
             match name {
-                "first" => app.campaigns.links.done(name, words, label, move |_| {
+                "oldest" | "first" => app.campaigns.links.done(name, words, label, move |_| {
                     taken.borrow_mut().push(name);
                     Ok(())
                 }),
@@ -434,14 +434,27 @@ fn remove_campaign_and_undo() {
     shell.press("ctrl-z");
     shell.expect_contains("Reload valid campaign settings in Settings first.");
     // A newer step of the list still says why it stays, also with no key between.
-    shell.update_app(|app| {
+    let before = shell.update_app(|app| {
+        let acts = &mut app.campaigns.acts;
+        acts.swap("before", "Removed one before.", "Undo that", |_| Ok(()));
+        let before = acts.newest_first().next().unwrap().id;
         let (words, label) = ("Removed the last.", "Undo remove the last");
-        app.campaigns.acts.done("last", words, label, |_| Ok(()));
+        acts.done("last", words, label, |_| Ok(()));
+        before
     });
+    // Its button takes the older one back, so it has a Redo.
+    shell.update_and_notify(|root| crate::gui::kit::undo_key::press(root, before));
     shell.press("ctrl-z");
     shell.expect_contains("Removed the last. Press again to undo.");
     shell.press("ctrl-z ctrl-z ctrl-z");
     assert_eq!(*taken.borrow(), ["third", "second", "first"]);
+    // A Redo that meets the lock at an older step does not bring the newer one back.
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Removed one before. Press again to redo.");
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Reload valid campaign settings in Settings first.");
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(*taken.borrow(), ["third", "second", "first", "oldest"]);
 }
 #[test]
 fn add_the_first_campaign() {

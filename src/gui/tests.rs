@@ -3264,6 +3264,7 @@ fn the_last_letters_say_what_ctrl_z_takes() {
     // An Undo in one field leaves the letters of another one the newest.
     shell.click(FIELDS[0]);
     shell.press("f15");
+    let oldest = act(&mut shell);
     let older = act(&mut shell);
     shell.type_text("a");
     shell.type_in(FIELDS[1], "b");
@@ -3276,6 +3277,18 @@ fn the_last_letters_say_what_ctrl_z_takes() {
         "the key asks after the letters in {}",
         FIELDS[1]
     );
+    // Another key leaves the question, and that is no answer.
+    shell.press("f15 ctrl-z");
+    assert!(!older.get(), "the key asks again");
+    shell.press("ctrl-z");
+    assert!(older.get(), "the second press");
+    // The answer stays when another key ends a later notice.
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    shell.expect_contains("Nothing more to redo.");
+    shell.press("f15 ctrl-z");
+    assert!(older.get() && !oldest.get(), "the act that came back");
+    shell.press("ctrl-z");
+    assert!(oldest.get(), "no second question for the same letters");
 }
 
 /// Each place of the keyboard, with a change that the DM sees there and one that a page hides.

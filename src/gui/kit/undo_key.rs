@@ -294,8 +294,8 @@ pub(crate) struct Keys {
     /// The step that met the lock of the list of campaigns. The keys go past it and the older steps
     /// of that list until the list is open again. A newer one still says why it stays.
     locked: Option<ResultOrder>,
-    /// The letters after which the DM took an older act with the second press. The key does not ask
-    /// for them again.
+    /// The letters that the DM saw the question for, and pressed again. The key does not ask for them
+    /// again, also when that press took no act: it met the lock, or a change was still being saved.
     confirmed: Option<ResultOrder>,
     pub notice: Option<String>,
     /// The act that the last press took or named.
