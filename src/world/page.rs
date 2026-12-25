@@ -933,7 +933,8 @@ impl WorldPage {
     pub fn discard_form(&mut self) {
         self.leave_pane();
         if let Some(form) = self.form.take() {
-            self.discarded("form", form.title().to_owned(), move |page| {
+            let name = form.title().to_owned();
+            self.acts.discarded(self.object("form"), name, move |page| {
                 if let Some(other) = &page.form {
                     return Err(format!("Create or discard {} first.", other.title()));
                 }
@@ -942,20 +943,6 @@ impl WorldPage {
                 Ok(())
             });
         }
-    }
-
-    fn discarded(
-        &mut self,
-        part: &str,
-        name: String,
-        undo: impl Fn(&mut Self) -> Result<(), String> + 'static,
-    ) {
-        self.acts.done(
-            self.object(part),
-            format!("Discarded the draft of “{name}”."),
-            format!("Undo discard of {name}"),
-            undo,
-        );
     }
 
     pub fn create(&mut self, campaign: &Campaign, index: &ContentIndex) {
@@ -1101,7 +1088,8 @@ impl WorldPage {
             return;
         };
         self.open = Open::Note;
-        self.discarded("npc", card.npc.name.clone(), move |page| {
+        let name = card.npc.name.clone();
+        self.acts.discarded(self.object("npc"), name, move |page| {
             if let Some(other) = page.held_npc() {
                 return Err(format!("Save or discard {other} first."));
             }
@@ -1355,18 +1343,14 @@ impl WorldPage {
         if tick.answer.is_empty() {
             return;
         }
-        self.acts.done(
-            tick.object(),
-            format!("Discarded the draft of “{}”.", tick.question),
-            format!("Undo discard of {}", tick.question),
-            move |page| {
-                if page.matching(&tick).is_some() {
-                    return Err("This question has another answer. Discard that one first.".into());
-                }
-                page.keep_answer(tick.clone());
-                Ok(())
-            },
-        );
+        let name = tick.question.clone();
+        self.acts.discarded(tick.object(), name, move |page| {
+            if page.matching(&tick).is_some() {
+                return Err("This question has another answer. Discard that one first.".into());
+            }
+            page.keep_answer(tick.clone());
+            Ok(())
+        });
     }
 
     pub fn save_answer(&mut self, id: Uuid) -> bool {

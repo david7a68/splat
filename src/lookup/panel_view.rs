@@ -1784,15 +1784,10 @@ impl Lookup {
             return;
         };
         let name = card.npc.name.clone();
-        self.acts.done(
-            "npc",
-            design::discarded_draft(&name),
-            format!("Undo discard of {name}"),
-            move |lookup| {
-                lookup.keep_generated(card.clone());
-                Ok(())
-            },
-        );
+        self.acts.discarded("npc", name, move |lookup| {
+            lookup.keep_generated(card.clone());
+            Ok(())
+        });
     }
 }
 

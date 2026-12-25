@@ -38,19 +38,15 @@ impl Fields {
         let Some(words) = self.drafts.remove(&key).filter(|_| !untouched) else {
             return;
         };
-        self.acts.done(
-            object(key),
-            format!("Discarded the draft of “{name}”."),
-            format!("Undo discard of {name}"),
-            move |fields: &mut Self| {
+        self.acts
+            .discarded(object(key), name, move |fields: &mut Self| {
                 if fields.drafts.contains_key(&key) {
                     return Err("Save or discard the new thread first.".into());
                 }
                 fields.drafts.insert(key, words.clone());
                 fields.focus = true;
                 Ok(())
-            },
-        );
+            });
     }
 
     fn of_note(&self, campaign: Uuid, note: Uuid) -> impl Iterator<Item = (Key, &String)> {

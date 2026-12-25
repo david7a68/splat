@@ -711,7 +711,8 @@ impl Reader {
                     return;
                 };
                 let name = link.creation.name.clone();
-                self.discarded(object(campaign, note, "link"), &name, move |reader| {
+                let owner = object(campaign, note, "link");
+                self.acts.discarded(owner, &name, move |reader| {
                     let mut links = reader.texts.links.borrow_mut();
                     match links.entry((campaign, note)) {
                         std::collections::btree_map::Entry::Vacant(slot) => {
@@ -738,7 +739,8 @@ impl Reader {
                 };
                 let name = discarded.name().to_owned();
                 let held = RefCell::new(Some(discarded));
-                self.discarded(object(campaign, note, "text"), &name, move |reader| {
+                let owner = object(campaign, note, "text");
+                self.acts.discarded(owner, &name, move |reader| {
                     let Some(discarded) = held.borrow_mut().take() else {
                         return Ok(());
                     };
@@ -749,20 +751,6 @@ impl Reader {
                 });
             }
         }
-    }
-
-    fn discarded(
-        &mut self,
-        object: String,
-        name: &str,
-        undo: impl Fn(&mut Self) -> Result<(), String> + 'static,
-    ) {
-        self.acts.done(
-            object,
-            format!("Discarded the draft of “{name}”."),
-            format!("Undo discard of {name}"),
-            undo,
-        );
     }
 }
 
@@ -1571,7 +1559,8 @@ impl Reader {
             draft.state = FieldState::Idle;
         }
         let name = draft.field.name();
-        self.discarded(draft.object(), name, move |reader| reader.put_back(&draft));
+        self.acts
+            .discarded(draft.object(), name, move |reader| reader.put_back(&draft));
     }
 
     fn put_back(&mut self, draft: &FieldDraft) -> Result<(), String> {
@@ -2197,7 +2186,7 @@ impl Reader {
             log.focus = true;
             let part = Part::Log(log.id).key();
             let object = object(log.campaign, log.note, &part);
-            self.discarded(object, "Log line", move |reader| {
+            self.acts.discarded(object, "Log line", move |reader| {
                 reader.put_log(log.clone());
                 Ok(())
             });
