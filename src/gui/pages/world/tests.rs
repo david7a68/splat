@@ -3567,6 +3567,22 @@ fn world_rows_go_to_another_place() {
     shell.press("enter");
     shell.reload_index(Some(rook));
     assert_eq!(place(&mut shell, rook), Some(keep), "the title moved it");
+    // A place that is only text opens the same list, from the value and from the menu.
+    let text = read_note(&path);
+    let line = text.lines().find(|line| line.starts_with("splat_in:"));
+    let line = line.expect("the place").to_owned();
+    std::fs::write(&path, text.replace(&line, "splat_in: Drowned Hall")).unwrap();
+    shell.reload_index(Some(rook));
+    shell.expect_contains("Drowned Hall");
+    shell.click("Change Place");
+    shell.expect_target("Find a location", "Change Place opens the list");
+    shell.capture("world-text-place");
+    shell.press("escape");
+    shell.choose_menu("More actions for Rook Ambry", "Move to…");
+    shell.type_text("Ashfall Keep");
+    shell.press("enter");
+    shell.reload_index(Some(rook));
+    assert_eq!(place(&mut shell, rook), Some(keep), "text became a link");
     // A place that Splat cannot read blocks the move with its reason, in the row and in the title.
     let text = read_note(&path);
     let line = text.lines().find(|line| line.starts_with("splat_in:"));
