@@ -734,6 +734,20 @@ fn quick_actions_amounts_and_values() {
     shell.click_through(&["Recent actions", "Undo start of play"]);
     shell.expect_contains("Something was written in this session since play started.");
     shell.expect_words("In play");
+    // The result of the amount goes above the reason, and above the buttons of the note there.
+    let result = shell.expect_unclipped("Window results");
+    for tool in ["Markdown", "id:session-outline-button"] {
+        let tool = shell.expect_unclipped(tool);
+        assert!(result.bottom() <= tool.top(), "{result:?} over {tool:?}");
+    }
+    // The find field of the note stands above those buttons.
+    shell.click("Note text");
+    shell.press("ctrl-f");
+    let find = shell.expect_unclipped("Find");
+    let result = shell.expect_unclipped("Window results");
+    assert!(result.bottom() <= find.top(), "{result:?} over {find:?}");
+    // Escape closes the field, and the next one leaves the note.
+    shell.press("escape escape");
     shell.press("escape ctrl-t");
     shell.expect_focus("Enter room");
     shell.press("ctrl-t");

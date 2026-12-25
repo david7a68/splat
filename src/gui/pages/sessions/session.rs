@@ -257,6 +257,8 @@ fn left_editor(
                 left.focus(window, cx);
                 left.toggle_source(window, cx);
             })])
+        .relative()
+        .child(kit::results::keep_clear())
     });
     let column = kit::v_flex().size_full().gap(XS);
     let note = div().flex_1().min_h_0().child(note);
@@ -351,6 +353,8 @@ pub(super) fn note_tools(
         div().flex_none().w(width).child(button)
     });
     kit::h_flex()
+        .relative()
+        .child(kit::results::keep_clear())
         .flex_none()
         .pl(theme::HAIRLINE_WIDTH)
         .gap(S)
