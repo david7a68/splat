@@ -556,7 +556,7 @@ the narrowest size. An identical image can still contain a layout fault.
 
 `gui::harness::Shell` (`src/gui/harness.rs`) runs the whole app in a headless window over a fixture
 (`crate::fixtures::Seed`). It has only Splat's fonts, so text is deterministic, including Hack for
-monospace (`splat_assets::MONO`). It uses the real Vulkan renderer at scale 1. On Linux each open window has its
+monospace (`family::MONO` in `src/gui/theme.rs`). It uses the real Vulkan renderer at scale 1. On Linux each open window has its
 own renderer. When the last window handle releases it, another test can reuse its
 pipelines and buffers. The harness clears every glyph and image first.
 

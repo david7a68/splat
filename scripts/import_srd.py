@@ -624,15 +624,15 @@ def main():
         files={'source.txt':text.encode(),
                'LICENSE.txt':(ATTRIBUTION+'\n\nExtracted and reformatted as Markdown by Splat. Source PDF is unmodified.'+CHANGES+'\n').encode()}
         records=[]
-        def add(path,content,category,page_numbers):
+        def add(path,content):
             raw=content.encode();files[path]=raw
-            records.append({'path':path,'sha256':digest(raw),'category':category,'pages':page_numbers})
+            records.append({'path':path,'sha256':digest(raw)})
         for n,page in enumerate(pages,1):
             section=next(title for start,title in reversed(SECTIONS) if n>=start)
             headings=[l['text'] for l in lines if l['page']==n and l['role']!='body']
             body=f'# {section} — page {n}\n\nFull extracted page layout; use the bundled source PDF for original typography.\n\n```text\n'+'\n'.join(line.rstrip() for line in patched(n,page).rstrip().splitlines())+'\n```\n'
             ref={'source':'SRD 5.2.1','category':'page','pages':[n],'section':section,'headings':headings,'executable':False}
-            add(f'pages/{n:03}.md',yaml_note(f'reference/pages/{n:03}',f'{section} — {n}','reference',{'splat_reference':ref},body),'page',[n])
+            add(f'pages/{n:03}.md',yaml_note(f'reference/pages/{n:03}',f'{section} — {n}','reference',{'splat_reference':ref},body))
         groups=[('spell',lambda l:107<=l['page']<=175 and l['role']=='entry',339),
                 ('magic_item',lambda l:209<=l['page']<=253 and l['role']=='entry',258),
                 ('creature',lambda l:l['role']=='stat',336),
@@ -656,11 +656,11 @@ def main():
                 if path in files:raise ValueError(f'Duplicate entry name {category}/{name}')
                 ref={'source':'SRD 5.2.1','category':category,'pages':pnums,'executable':False}
                 body='# '+name+'\n\n'+render(span[1:])+'\n\nOriginal layout: '+', '.join(f'[[../pages/{p:03}|page {p}]]' for p in pnums)+'.\n'
-                add(path,yaml_note(key,name,'reference',{'splat_reference':ref},body),category,pnums)
+                add(path,yaml_note(key,name,'reference',{'splat_reference':ref},body))
         manifest=yaml_note('package/srd','System Reference Document 5.2.1','package',
-                           {'splat_namespace':'dnd2024','splat_reference':{'source':'SRD 5.2.1','category':'package','pages':list(range(1,365)),'executable':False}},
+                           {'splat_namespace':'dnd2024','splat_reference':{'source':'SRD 5.2.1','category':'package','executable':False}},
                            '# System Reference Document 5.2.1\n\n'+ATTRIBUTION+'\n\nComplete source-reference package. No executable mechanics are inferred from prose.'+CHANGES+'\n')
-        add('Package.md',manifest,'package',list(range(1,365)))
+        add('Package.md',manifest)
         audit={'format':1,'source_url':URL,'source_sha256':PDF_SHA256,'source_text_sha256':digest(text.encode()),
                'pages':364,'counts':counts,'files':sorted(records,key=lambda r:r['path'])}
         files['inventory.json']=(json.dumps(audit,ensure_ascii=False,indent=2)+'\n').encode()
