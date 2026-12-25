@@ -90,7 +90,6 @@ pub struct Form {
     pub investigation: String,
     pub guest: bool,
     /// Their names, in the order of the note. A fight starts with them.
-    #[serde(default)]
     pub conditions: Vec<String>,
 }
 
@@ -550,7 +549,6 @@ fn read(root: &Path) -> Read {
 pub struct Draft {
     pub of: Option<(Uuid, String, String)>,
     /// The DM chose to save the character again after its note went away.
-    #[serde(default)]
     gone: bool,
     pub saved: Form,
     pub form: Form,
@@ -647,16 +645,7 @@ impl ByHand {
         }
         let kind = recovery::Kind::PARTY_CHARACTER;
         let (checkpoint, saved) = drafts.claim::<Draft>(&self.draft_editor, kind);
-        if let Some(mut draft) = saved.filter(|_| !self.dirty()) {
-            // A draft from before the form had conditions has those of its note.
-            if let Some((_, path, text)) = &draft.of
-                && let Ok(entry) = Entry::parse(path, text)
-                && let held = Form::of(&entry).conditions
-                && held != draft.saved.conditions
-            {
-                draft.form.conditions.clone_from(&held);
-                draft.saved.conditions = held;
-            }
+        if let Some(draft) = saved.filter(|_| !self.dirty()) {
             let facts = draft.form.check().ok();
             let is_note = |member: &&Member| match (draft.id(), &facts) {
                 (_, None) => false,
