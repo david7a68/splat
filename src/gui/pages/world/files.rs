@@ -1,6 +1,6 @@
 //! Rename and delete, in the menu of a row and of the title, and the rename dialog. The Library uses
 //! the dialog for the entries of the campaign.
-use super::{SplatRoot, footer::protect, on_key, on_words, reader::Host};
+use super::{SplatRoot, footer::protect, on_key, reader::Host};
 use crate::gui::{kit::key_list::Place as Order, pages::canvas};
 use crate::lookup::{ContentIndex, Item};
 use crate::world::files::{Note, Rename};
@@ -223,7 +223,7 @@ pub(crate) fn dialog(
     let field = kit::TextField::new("world-rename-name", form.words.clone())
         .name("New name")
         .focus_selected(focus)
-        .on_change(on_words(cx, |root, words| {
+        .on_change(kit::on_edit(cx, |root, words: &str| {
             let files = &mut root.app.world_page.files;
             files.error = None;
             if let Some(form) = &mut files.rename {

@@ -1,5 +1,5 @@
 //! The open threads of a note, and the draft of a new one, which belongs to the session in play.
-use super::{SplatRoot, act, on_key, on_words, reader::Host};
+use super::{SplatRoot, act, on_key, reader::Host};
 use crate::{
     design::{Acts, acts::undo},
     gui::{kit, theme},
@@ -273,7 +273,7 @@ pub(super) fn render(
         .name("Thread")
         .placeholder("Link the people involved")
         .focus(focus)
-        .on_change(on_words(cx, move |root, words| {
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
             if let Some(field) = root.pages.world.threads.drafts.get_mut(&key) {
                 words.clone_into(field);
             }

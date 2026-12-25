@@ -73,7 +73,7 @@ type OnPressSource = Rc<dyn Fn(Option<usize>, &MouseDownEvent, &mut Window, &mut
 type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnTarget = Rc<dyn Fn(&LinkTarget, &mut Window, &mut App)>;
 pub type OnNote = Rc<dyn Fn(&Destination, &mut Window, &mut App)>;
-type Resolve = Rc<dyn Fn(&LinkTarget, Option<&NoteFile>, &App) -> Option<Destination>>;
+pub(crate) type Resolve = Rc<dyn Fn(&LinkTarget, Option<&NoteFile>, &App) -> Option<Destination>>;
 pub(crate) type OnHeadingFold = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
 pub(crate) type OnOpenFolds = Rc<dyn Fn(Vec<usize>, &mut Window, &mut App)>;
 
@@ -100,7 +100,7 @@ pub struct Host(pub StateContext);
 
 impl gpui::Global for Host {}
 
-fn host(cx: &App) -> Option<StateContext> {
+pub(crate) fn host(cx: &App) -> Option<StateContext> {
     cx.try_global::<Host>().map(|host| host.0.clone())
 }
 

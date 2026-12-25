@@ -404,7 +404,7 @@ pub fn reading_sections<'a>(body: &'a str, name: &str) -> Vec<ReadingSection<'a>
     sections
 }
 
-pub fn visible_reading_section(section: &ReadingSection<'_>) -> bool {
+fn visible_reading_section(section: &ReadingSection<'_>) -> bool {
     section.title != "Splat data"
         && Parser::new_ext(section.body, pulldown_cmark::Options::ENABLE_TABLES).any(|event| {
             match event {

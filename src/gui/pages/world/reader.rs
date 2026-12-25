@@ -8,8 +8,8 @@ mod sections;
 pub(super) mod values;
 pub(in crate::gui::pages) mod visits;
 
-use super::{SplatRoot, act, on_key, on_words};
-use crate::design::{DraftChoice, OVERWRITE_DRAFT, RELOAD_DRAFT, SaveWord};
+use super::{SplatRoot, act, on_key};
+use crate::design::{OVERWRITE_DRAFT, RELOAD_DRAFT, SaveWord};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::encounters::add_to;
 use crate::gui::pages::party;
@@ -263,16 +263,7 @@ struct Visit {
     target: Option<Passage>,
 }
 
-pub(in crate::gui::pages) fn recent<K: Eq, V: Clone>(
-    items: &mut Vec<(K, V)>,
-    key: K,
-    limit: usize,
-    new: impl FnOnce() -> V,
-) -> V {
-    recent_mut(items, key, limit, new).clone()
-}
-
-fn recent_mut<K: Eq, V>(
+pub(in crate::gui::pages) fn recent<K: Eq, V>(
     items: &mut Vec<(K, V)>,
     key: K,
     limit: usize,
@@ -298,7 +289,7 @@ impl Jump {
     fn visit(&mut self, id: Uuid) -> &mut Visit {
         let key = (self.campaign, id, self.passage);
         let limit = crate::places::KEPT + 1;
-        recent_mut(&mut self.visits, key, limit, Default::default)
+        recent(&mut self.visits, key, limit, Default::default)
     }
 
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
@@ -394,7 +385,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) ->
         return false;
     };
     match edit {
-        Keyboard::Text(campaign, note) => root.app.world_notes.texts().save_now(campaign, note),
+        Keyboard::Text(campaign, note) => root.app.world_notes.save_now(campaign, note),
         Keyboard::Own | Keyboard::Choice => return false,
         Keyboard::Field(field) => host.reader(root).finish_field(field),
         Keyboard::Form => host.reader(root).save_values(),
@@ -812,7 +803,7 @@ pub(crate) fn text_edited(
     edit: Edit,
     cx: &mut Context<SplatRoot>,
 ) -> Option<kit::EditAnswer> {
-    let texts = root.app.world_notes.texts();
+    let texts = &root.app.world_notes;
     let applied = texts.edit(campaign, id, place, base, edit);
     cx.notify();
     let now = texts.snapshot(campaign, id)?;
@@ -827,7 +818,7 @@ pub(crate) fn text_stepped(
     back: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Option<Snapshot> {
-    let texts = root.app.world_notes.texts();
+    let texts = &root.app.world_notes;
     texts.step(campaign, id, place, back);
     cx.notify();
     texts.snapshot(campaign, id)
@@ -916,7 +907,7 @@ fn text_editor(
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Stopped) {
     let (id, campaign_id, place) = (item.entry.id, campaign.id, host.place());
-    let texts = root.app.world_notes.texts().clone();
+    let texts = root.app.world_notes.clone();
     let view = match texts.view(campaign, item, place) {
         Ok(view) => view,
         Err(error) => {
@@ -1114,32 +1105,31 @@ fn stopped_save(
         Host::Lookup => "lookup-world-text",
     };
     let words = format!("{name} changed on disk. Your draft is safe until you choose.");
-    let choose = cx.listener(move |root, choice, _, cx| {
-        let texts = root.app.world_notes.texts();
-        let same = texts.same_conflict(campaign, id, seen_at, revision);
-        let reader = host.reader(root);
-        if !same {
-            let changed = "The note changed again. Look at both versions, then choose.";
-            reader.acts.refuse(changed);
-        } else {
-            match choice {
-                DraftChoice::Keep => reader.overwrite_text(id),
-                DraftChoice::Discard => reader.reload_text(id, &name),
-            }
-        }
-        host.jump(root).resume_text = Some(id);
-        cx.notify();
-    });
     let part = |name| SharedString::from(format!("{part}-conflict-{name}"));
+    let mut choice = |key, label, overwrite| {
+        let name = name.clone();
+        let choose = act(cx, move |root, campaign, _, _, _| {
+            let texts = &root.app.world_notes;
+            if !texts.same_conflict(campaign.id, id, seen_at, revision) {
+                let changed = "The note changed again. Look at both versions, then choose.";
+                host.reader(root).acts.refuse(changed);
+            } else if overwrite {
+                host.reader(root).overwrite_text(id);
+            } else {
+                host.reader(root).reload_text(id, &name);
+            }
+            host.jump(root).resume_text = Some(id);
+        });
+        kit::Button::secondary(part(key), label)
+            .density(theme::Density::Read)
+            .on_click(choose)
+    };
+    // No line says that Undo takes a choice back: it would hide the choices in a small tile.
     let message = kit::Message::new(kit::Tone::Warning, words)
         .action(toggle)
         .copy_draft(part("copy"), draft)
-        .draft_choices(
-            (part("overwrite"), OVERWRITE_DRAFT),
-            (part("reload"), RELOAD_DRAFT),
-            kit::message::DraftRisk::Undo,
-            choose,
-        );
+        .action(choice("reload", RELOAD_DRAFT, false))
+        .action(choice("overwrite", OVERWRITE_DRAFT, true));
     Stopped {
         message: Some(message.into_any_element()),
         compared,
@@ -1465,7 +1455,7 @@ fn log_field(
         .name(view.name)
         .focus_selected(view.select)
         .focus(view.focus && !view.select)
-        .on_change(on_words(cx, move |root, words| {
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
             let reader = host.reader(root);
             if reader.showing() == Some(id) {
                 reader.set_log_words(words);

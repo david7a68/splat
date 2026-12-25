@@ -1,5 +1,5 @@
 //! The World page's larger part: a note, a new note, an NPC, a repair, or the checks.
-use super::{SplatRoot, act, footer::page_acts, on_key, on_words};
+use super::{SplatRoot, act, footer::page_acts, on_key};
 use crate::design::{DraftChoice, OVERWRITE_DRAFT, RELOAD_DRAFT, Save};
 use crate::gui::theme::Density;
 use crate::gui::{icons, kit, theme};
@@ -177,7 +177,7 @@ fn new_form(
     let name = kit::TextField::new(field("name"), form.name.clone())
         .name("Name")
         .focus(focus)
-        .on_change(on_words(cx, move |root, words| {
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
             let page = &mut root.app.world_page;
             page.edit_form(|form| words.clone_into(&mut form.name));
         }))
@@ -195,7 +195,7 @@ fn new_form(
         };
         let field = kit::TextField::new(field("type"), form.note_type.clone())
             .name("Type (optional)")
-            .on_change(on_words(cx, set))
+            .on_change(kit::on_edit(cx, set))
             .on_enter(enter(cx));
         let types = kit::world_type::menu_for(
             "world-new-types",
@@ -280,7 +280,7 @@ fn card_view(
         ("world-npc-name".into(), "world-npc-reroll".into(), false),
         &card.npc,
         &destination,
-        on_words(cx, |root, words| {
+        kit::on_edit(cx, |root, words: &str| {
             let page = &mut root.app.world_page;
             page.edit_card(|card| words.clone_into(&mut card.npc.name));
         }),
@@ -418,7 +418,7 @@ fn repair(
         .handle(&handle)
         .mono()
         .fill()
-        .on_change(on_words(cx, |root, words| {
+        .on_change(kit::on_edit(cx, |root, words: &str| {
             root.app.world_page.edit_repair(words);
         }));
     // The bar says why a changed draft cannot be saved. The fault of the file itself shows here.

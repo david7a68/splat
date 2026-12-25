@@ -12,7 +12,7 @@ pub(super) fn menu(
     cx: &Context<SplatRoot>,
 ) -> kit::MenuButton {
     let entity = cx.weak_entity();
-    let texts = root.app.world_notes.texts().clone();
+    let texts = root.app.world_notes.clone();
     let words = texts.word_count(campaign, id).unwrap_or(0);
     let index = root.app.lookup.index();
     let search = match host {

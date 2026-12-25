@@ -169,8 +169,7 @@ pub(super) fn plan(
             continue;
         }
         let source = section.title == "Source text";
-        if !presentation::visible_reading_section(section)
-            || splat::content::has_data_marker(section.body)
+        if splat::content::has_data_marker(section.body)
             || source
                 && (has_reading
                     || entry.is_some_and(|e| reader::represented_item_source(e, section.body)))

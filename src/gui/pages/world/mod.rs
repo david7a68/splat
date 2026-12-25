@@ -134,15 +134,6 @@ pub(crate) type KeyHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
 pub(crate) type Handler<E> = Box<dyn Fn(&E, &mut Window, &mut App) + 'static>;
 
-pub(crate) fn on_words(
-    cx: &mut Context<SplatRoot>,
-    f: impl Fn(&mut SplatRoot, &str) + 'static,
-) -> Handler<str> {
-    Box::new(kit::on_edit(cx, move |root, words: &str| {
-        f(root, words);
-    }))
-}
-
 pub(crate) fn on_key(
     cx: &mut Context<SplatRoot>,
     f: impl Fn(&mut SplatRoot, &Campaign, &ContentIndex, &mut Window, &mut Context<SplatRoot>) + 'static,

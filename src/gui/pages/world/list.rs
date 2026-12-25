@@ -1,5 +1,5 @@
 //! The list of the World page: notes in their groups, the files to repair, and the checks under them.
-use super::{SplatRoot, on_words};
+use super::SplatRoot;
 use crate::gui::kit::RowIds as _;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::list::{TreeRow, tree_heading};
@@ -459,7 +459,7 @@ pub(super) fn render(
         .clearable("world-search-clear", "Clear world search")
         .placeholder("Find a note…")
         .name("Search the world")
-        .on_change(on_words(cx, |root, words| {
+        .on_change(kit::on_edit(cx, |root, words: &str| {
             words.clone_into(&mut root.app.world_page.at.search);
         }));
     let (search, filter_bar) = filters::world(field, filter_bar, &keys, room, window, cx);

@@ -1,5 +1,6 @@
 //! The stat block that a participant started with, with the values of this fight.
 use crate::encounter_run::{Participant, Run, effect, view};
+use crate::gui::kit::markdown::host;
 use crate::gui::pages::reader::entry::{self, EntryView, Source};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::library::creature;
@@ -247,11 +248,6 @@ fn press_in(ctx: &StateContext, row: usize) {
         ..Default::default()
     };
     rolls::set_run_row(ctx, Some(row));
-}
-
-fn host(cx: &App) -> Option<StateContext> {
-    cx.try_global::<kit::markdown::Host>()
-        .map(|host| host.0.clone())
 }
 
 pub(super) fn poll(root: &mut SplatRoot, cx: &App) {

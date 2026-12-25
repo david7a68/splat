@@ -11,7 +11,10 @@ pub use text::EntryText;
 use crate::design::memo::{Memo, Revision};
 use crate::design::reader::human_label;
 use crate::gui::kit;
-use crate::gui::kit::{event_handler, markdown::FOCUSED};
+use crate::gui::kit::{
+    event_handler,
+    markdown::{FOCUSED, Resolve, host},
+};
 use crate::gui::pages::party::Member;
 use crate::gui::theme::{L, M, READER_MEASURE, S, Type, XL, XXL, colors};
 use crate::library::spells::{Resolved, SpellTile};
@@ -33,7 +36,6 @@ pub use crate::gui::kit::markdown::OnNote;
 type OnOpen = Rc<dyn Fn(&EntryLink, &mut Window, &mut App)>;
 pub type OnNamed = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnFixLine = Rc<dyn Fn(&usize, &mut Window, &mut App)>;
-type Resolve = Rc<dyn Fn(&LinkTarget, Option<&NoteFile>, &App) -> Option<Destination>>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntryLink {
@@ -414,11 +416,6 @@ impl RenderOnce for EntryView {
         let links = self.links.clone();
         self.build(&*links, 1, window, cx).0
     }
-}
-
-fn host(cx: &App) -> Option<StateContext> {
-    cx.try_global::<kit::markdown::Host>()
-        .map(|host| host.0.clone())
 }
 
 type Keys = Rc<std::cell::RefCell<HashMap<String, FocusHandle>>>;

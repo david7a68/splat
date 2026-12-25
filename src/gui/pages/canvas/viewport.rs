@@ -563,14 +563,14 @@ fn grips(
     let title = super::title(root, id);
     Some(parts.map(|(axes, at, cursor, name)| {
         let lines = lines.clone();
-        let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+        let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
             let state = root.pages.canvas.viewport();
             // An arrow that leaves the card keeps its own target.
             if axes != (true, true)
                 && let Some(line) = arrows::hit(&lines, state.point(event.position))
             {
                 let act = arrows::Action::press(event);
-                return arrows::act(root, revision, lines[line].index(), act, window, cx);
+                return arrows::act(root, revision, lines[line].index(), act, cx);
             }
             state.hand.set(Some(Hand::Resize(Grip {
                 revision,
@@ -1804,7 +1804,6 @@ fn background(
                 revision,
                 index,
                 arrows::Action::Menu(Some(event.position)),
-                window,
                 cx,
             );
         } else if matches!(root.pages.canvas.mode, Mode::Browse) {
@@ -1820,14 +1819,7 @@ fn background(
         if let Some(index) = press_line(root, event.position) {
             // The name of a group under the arrow had the press first.
             root.pages.canvas.viewport().grab = None;
-            return arrows::act(
-                root,
-                revision,
-                index,
-                arrows::Action::press(event),
-                window,
-                cx,
-            );
+            return arrows::act(root, revision, index, arrows::Action::press(event), cx);
         }
         // The name of a group takes the press for a drag of the group.
         let canvas = &root.pages.canvas;
@@ -2291,22 +2283,18 @@ pub(super) fn render(
         .on_key_down(
             cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
-                if !event.is_held
-                    && !kit::field::typing(window)
-                    && !root.modal_open(window, cx)
+                let held = key.modifiers;
+                let ctrl = held.secondary(cx);
+                let free = !root.modal_open(window, cx)
                     && !cx.has_active_drag()
                     && matches!(root.pages.canvas.mode, Mode::Browse)
-                    && root.pages.canvas.editor().is_none()
-                {
+                    && root.pages.canvas.editor().is_none();
+                if free && !event.is_held && !kit::field::typing(window) {
                     let menu = board_focus.is_focused(window)
                         && matches!(card_key(event, cx), Some(CardKey::Menu));
-                    let paste = key.key == "v"
-                        && (key.modifiers.control || key.modifiers.secondary(cx))
-                        && !key.modifiers.shift
-                        && !key.modifiers.alt;
+                    let paste = Chord::Ctrl("v").is(&key.key, held, ctrl);
                     // With no card selected, typed words start a card.
                     let typed = key.key_char.clone().filter(|typed| {
-                        let held = key.modifiers;
                         let first = typed.chars().next();
                         first.is_some_and(|c| !c.is_whitespace() && !c.is_control())
                             && board_focus.is_focused(window)
@@ -2339,14 +2327,8 @@ pub(super) fn render(
                         return;
                     }
                 }
-                if key.key == "a"
-                    && (key.modifiers.control || key.modifiers.secondary(cx))
-                    && !key.modifiers.shift
-                    && !key.modifiers.alt
-                    && !root.modal_open(window, cx)
-                    && !cx.has_active_drag()
-                    && matches!(root.pages.canvas.mode, Mode::Browse)
-                    && root.pages.canvas.editor().is_none()
+                if free
+                    && Chord::Ctrl("a").is(&key.key, held, ctrl)
                     && let Some(board) = super::board(root)
                 {
                     let ids = board.cards().iter().map(|card| card.id.clone()).collect();
