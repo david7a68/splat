@@ -1126,7 +1126,7 @@ fn notebook_layout() {
             shell.expect_unclipped("Replace all");
             assert_eq!(main, shell.expect_unclipped("Note text"));
             assert_eq!(left, shell.expect_unclipped("Left note text"));
-            shell.press("escape");
+            shell.press("escape ctrl-a");
             let reference = automatic.then(|| {
                 shell.choose_menu("Left panel view", "Compare");
                 let crossing =
@@ -1141,11 +1141,25 @@ fn notebook_layout() {
             for name in ["End play", "Return to play", "Record"] {
                 shell.expect_unclipped(name);
             }
-            let typing = shell.read_window(|window, _| crate::gui::kit::field::typing(window));
-            assert!(!typing, "Ctrl+Z takes the act and not a field");
+            // In a low window the left editor of the same note had it last, and gets it back.
+            let writes = shell.read_root_window(|root, window, cx| {
+                let left = super::note::left_editor(root);
+                let mut editors = left.into_iter().chain([page_note_handle(root)]);
+                editors.any(|note| note.focused(window, cx))
+            });
+            assert!(writes, "the DM goes on writing");
             capture(shell, "in-play");
             shell.press("ctrl-z ctrl-z");
             assert_eq!(shell.explicit_play(), None);
+            let before = note_words(shell);
+            shell.type_text("Q");
+            let after = note_words(shell);
+            assert_eq!(
+                after.replacen('Q', "", 1),
+                before,
+                "a letter replaces nothing"
+            );
+            assert_ne!(after, before);
             (draft.size, reference)
         },
     );
@@ -2455,6 +2469,128 @@ fn session_opens_with_the_keyboard_where_the_next_letters_go() {
         shell.click("id:session-cancel");
     }
     assert!(wrong_titles.is_empty(), "{wrong_titles:#?}");
+    // `Prep` and `End play` lead to the caret in the note. Ctrl+Z takes the act before the first
+    // letter, also in a note with older edits, and then the letters.
+    shell.focus_note_at(place);
+    let harbor = shell.selected_session();
+    let types = |shell: &mut Shell, way: &str, playing: Option<uuid::Uuid>| {
+        assert_eq!(shell.page(), Page::Sessions, "{way}");
+        assert!(note_has_keyboard(shell, false), "{way}");
+        shell.expect_note(words, way);
+        shell.type_text("Q");
+        shell.expect_note("The ferryman waits by the Qreeds.\n", way);
+        // The letters of a search that closed are not on the screen any more.
+        shell.press("ctrl-f");
+        shell.type_text("reeds");
+        shell.press("escape");
+        shell.undo_to_note(words, way);
+        assert_eq!(
+            shell.explicit_play(),
+            playing,
+            "{way}: the letters go first"
+        );
+        // After its first letter the note keeps the key.
+        shell.press("ctrl-shift-z ctrl-z");
+        assert_eq!(shell.explicit_play(), playing, "{way}");
+    };
+    shell.click_through(&["Play session", "Prep"]);
+    types(&mut shell, "Prep", harbor);
+    shell.click_through(&[
+        "id:session-actions-button",
+        "Templates",
+        "DM screen",
+        "Prep",
+    ]);
+    types(&mut shell, "Prep, with Templates open before", harbor);
+    // They give the keyboard to no other text and no card.
+    for was in ["a scene", "the search of the list", "a card"] {
+        match was {
+            "a scene" => shell.click_through(&["Events", "Add a scene", SCENE_FIELD]),
+            "a card" => {
+                shell.choose_menu("Left panel view", "Canvas");
+                shell.click("Card Mara Venn");
+            }
+            _ => {
+                shell.choose_menu("Left panel view", "All sessions");
+                shell.click("Search the sessions");
+            }
+        }
+        for act in ["Prep", "End play"] {
+            shell.press("ctrl-alt-1");
+            shell.click(act);
+            types(&mut shell, was, harbor.filter(|_| act == "Prep"));
+            match was {
+                "a scene" => shell.click(SCENE_FIELD),
+                "a card" => shell.click("Card Mara Venn"),
+                _ => shell.click("Search the sessions"),
+            }
+        }
+        shell.click("Resume play");
+        match was {
+            "a scene" => shell.click("id:plan-scene-cancel"),
+            _ => shell.press("ctrl-shift-\\"),
+        }
+    }
+    for (from, end) in [("DM screen", "End play"), ("Session", "End play")] {
+        shell.click_through(&[from, end]);
+        assert!(note_has_keyboard(&mut shell, false), "{from}");
+        shell.press("ctrl-z");
+        assert_eq!(
+            shell.explicit_play(),
+            harbor,
+            "{from}: one press takes the act"
+        );
+        shell.expect_note(words, from);
+        shell.click("End play");
+        types(&mut shell, from, None);
+        shell.click("Resume play");
+    }
+    // A section that the DM adds in the outline is an edit of the note.
+    shell.choose_menu("Left panel view", "Outline");
+    shell.click_through(&["End play", "id:outline-add"]);
+    shell.expect_in_note("New section", "the outline");
+    shell.undo_to_note(words, "the outline");
+    assert_eq!(shell.explicit_play(), None, "the outline");
+    shell.click("Resume play");
+    // The left editor gets the keyboard back at the end of the words that the DM selected.
+    shell.choose_menu("Left panel view", "Editor");
+    shell.click("Left note text");
+    for way in ["Session", "Prep"] {
+        shell.press("ctrl-a ctrl-alt-1");
+        shell.click(way);
+        shell.type_text("Q");
+        let left = shell.read_root_window(|root, window, cx| {
+            super::note::left_editor(root).is_some_and(|left| left.focused(window, cx))
+        });
+        assert!(left, "{way}: the editor that had the keyboard");
+        let note = note_words(&mut shell);
+        assert_eq!(note.replacen('Q', "", 1), words, "{way}: {note:?}");
+        shell.undo_to_note(words, way);
+    }
+    // There too, Ctrl+Z directly after End play is for the act and not for the older edits.
+    shell.press("ctrl-alt-1");
+    shell.click("End play");
+    shell.press("ctrl-z");
+    assert!(shell.explicit_play().is_some(), "the left editor");
+    shell.expect_note(words, "the left editor");
+    shell.press("ctrl-shift-\\");
+    // A form that waits comes before the note, as for `Session`.
+    shell.click_through(&["id:session-actions-button", "Rename…"]);
+    tab_to(&mut shell, "id:session-cancel");
+    shell.press("ctrl-alt-1");
+    shell.click("Prep");
+    shell.type_text("Q");
+    assert_eq!(shell.session_form().title, "HarborQ");
+    shell.click("id:session-cancel");
+    // Play that waits after a restart ends from the menu of a narrow bar.
+    let mut shell = shell.reopen(name);
+    shell.resize(960., 640.);
+    shell.click("DM screen");
+    shell.choose_menu("More actions for this session", "End play");
+    assert_eq!(shell.page(), Page::Sessions);
+    shell.type_text("Q");
+    shell.expect_in_note("Q", "the menu of a narrow bar");
+    shell.undo_to_note(words, "the menu of a narrow bar");
     // The list closes on the way out of Templates, and its search with it.
     shell.click_through(&["id:session-actions-button", "Templates"]);
     shell.press("escape");
@@ -2465,6 +2601,26 @@ fn session_opens_with_the_keyboard_where_the_next_letters_go() {
     shell.expect_no_target("Search the sessions", "the list closed");
     shell.type_text("Q");
     assert!(note_words(&mut shell).contains('Q'));
+    // The note of another session that waits for a choice stays open. It gets no letter that is for
+    // the session of the button.
+    shell.press("ctrl-z");
+    shell.resize(1200., 800.);
+    shell.click_through(&["Resume play", "Return to play"]);
+    new_session_on_page(&mut shell, "Ferry");
+    let ferry = shell.selected_session();
+    shell.update_and_notify(|root| root.app.sessions.simulate_conflict());
+    let waits = note_words(&mut shell);
+    for act in ["Prep", "End play"] {
+        shell.press("ctrl-alt-1");
+        shell.click(act);
+        shell.type_text("Q");
+        assert_eq!(
+            (shell.page(), shell.selected_session()),
+            (Page::Sessions, ferry)
+        );
+        shell.expect_note(&waits, act);
+    }
+    assert_eq!(shell.explicit_play(), None);
 }
 
 /// In each state the header has one line, with the acts in one place and one framed act, and the

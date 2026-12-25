@@ -214,7 +214,8 @@ works like its shortcut. A successful switch of campaign in the rail also gives 
 Return to the last control still on that page. On a first visit, start
 at the open row in the list, the document in reading mode, the first tile or the selected tab.
 Session opens for words: the caret stands [in its note](#notes-and-templates), and only a field or a
-control of its canvas gets the keyboard back.
+control of its canvas gets the keyboard back. After **Prep** only the note or an open form has it, and after
+**End play** only the note.
 When a fault replaces the page content, the home is the action of the fault that changes no file.
 Clicking empty space keeps the keyboard in place. The fight’s command area takes the
 fight keys. With Notes open, choosing a page still gives that page the keyboard. Click the
@@ -1206,7 +1207,8 @@ Other input cancels the choice. Holding the key acts once. A document and a Find
 keys. A note editor keeps them from its first edit on, also when all its edits are taken back. A note with no
 edits passes both keys on (`Snapshot::steps`), for example after the page gave it another name. From there the
 first press always names the action and asks the DM to press again, also when the page shows it. With no action
-left the note says nothing. Beside a running fight it keeps both keys always. A text field of one line shares them: the key takes what the DM did
+left the note says nothing. After **Prep** and **End play** the keys act as on the page until the first edit of
+the note (`note::act_first`). Beside a running fight it keeps both keys always. A text field of one line shares them: the key takes what the DM did
 last, the last edit of the field or an act after it (`SplatRoot::edit_is_newer`). An act that Splat makes by itself
 while the DM types, such as the reply of a sync, has its place before the last letter (`ResultOrder::letter`), also
 after the wheel or a move of the caret (`ResultOrder::input`). A file that the DM drops is an act of the DM. After
@@ -4043,7 +4045,12 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
 
 **The next letter goes in where the DM looks.**
 
-- Session opens with the caret in the note: from the rail, its key, Back and a new start of Splat.
+- Session opens with the caret in the note: from the rail, its key, Back, a new start of Splat, **Prep** and
+  **End play**. These two give the keyboard back to no field and no card. The note has it, and after **Prep** the
+  title of an open form. The left editor of the note keeps it. When the note of another session waits for a choice,
+  that note stays open and does not get the keyboard. After the two buttons, Ctrl+Z takes back an act until the
+  first edit of the note, also when the note has older edits. Then the edits go first. They also go first after the
+  DM opens the note again. **Prep** shows the note also when Templates was open, unless the note is missing.
   The caret stands where the DM left it, and at the end of words that they selected, so the letters replace
   nothing. In a note with no caret yet it stands on the line for its first words: under the first empty heading,
   `Plan for tonight` first, else at the first words or at the end of the note. With that line out of view it stands
