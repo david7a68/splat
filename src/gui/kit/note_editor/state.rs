@@ -17,6 +17,7 @@ use gpui_component::input::{InputEvent, TextDecoration, TextareaState, WrappingI
 use splat_content_ui::note_editor::history::{
     self, BodyRevision, Change, Edit, Placement, Snapshot,
 };
+use splat_content_ui::note_editor::{line_end, line_start};
 use splat_note_editor::table::Cell;
 use splat_note_editor::{
     BlockKind, FreshLine, Managed, NoteByte, NoteModel, Revision, Seat, Selection, Stamped, Taken,
@@ -506,9 +507,8 @@ impl NoteState {
             } else {
                 self.now(self.probe.at(place)?)?.get()
             };
-            let start = source[..at].rfind('\n').map_or(0, |end| end + 1);
-            let line = start..source[at..].find('\n').map_or(source.len(), |end| at + end);
-            let top = self.top_of(start, cx)? - column.top();
+            let line = line_start(source, at)..line_end(source, at);
+            let top = self.top_of(line.start, cx)? - column.top();
             let now = kept(line.clone());
             (!line.is_empty() && now.len() == line.len()).then_some((now.start, top))
         })

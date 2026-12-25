@@ -5,6 +5,7 @@ use crate::markdown_view::NOTE_LINK;
 use pulldown_cmark::{CowStr, Event, HeadingLevel, LinkType, Tag, TagEnd};
 pub(super) use splat_content::content::written::holds as commented;
 use splat_content_ui::note_editor::addresses::with_addresses;
+use splat_content_ui::note_editor::line_start;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -263,34 +264,35 @@ pub(super) fn outside(range: &Range<usize>, comments: &[Range<usize>]) -> Vec<Ra
     parts
 }
 
+/// The headings that can fold: something stands below them before the next heading of their level.
 pub(super) fn heading_folds(
     events: &[Read<'_>],
     note: &str,
     comments: &[Range<usize>],
 ) -> HashMap<usize, FoldMark> {
-    struct Open {
-        level: HeadingLevel,
-        range: Range<usize>,
-        body: usize,
-    }
     let mut folds = HashMap::new();
-    let mut close = |open: Open, at: usize, end: usize| {
-        if at > open.body {
-            let heading = note[open.range.clone()].trim_end_matches(['\n', '\r']);
-            let underline = heading.rfind('\n').filter(|_| !heading.starts_with('#'));
-            let line = note[..open.range.start].rfind('\n').map_or(0, |at| at + 1);
-            let mark = FoldMark {
-                control: open.range.start + underline.map_or(0, |at| at + 1),
-                key: FoldOf::Heading(line),
-                open: true,
-                end,
-            };
-            folds.insert(open.range.start, mark);
-        }
-    };
-    let mut open: Vec<Open> = Vec::new();
+    // The heading right before this event.
+    let mut above: Option<(HeadingLevel, Range<usize>)> = None;
     let mut nest = 0_usize;
-    for (at, (event, range)) in events.iter().enumerate() {
+    for (event, range) in events {
+        let own = nest == 0 && !commented(comments, range.start);
+        let next = match event {
+            Event::Start(Tag::Heading { level, .. }) if own => Some(*level),
+            _ => None,
+        };
+        if let Some((level, heading)) = above.take()
+            && next.is_none_or(|next| next > level)
+        {
+            let words = note[heading.clone()].trim_end_matches(['\n', '\r']);
+            let underline = words.rfind('\n').filter(|_| !words.starts_with('#'));
+            let mark = FoldMark {
+                control: heading.start + underline.map_or(0, |at| at + 1),
+                key: FoldOf::Heading(line_start(note, heading.start)),
+                open: true,
+                end: heading.end,
+            };
+            folds.insert(heading.start, mark);
+        }
         match event {
             Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::FootnoteDefinition(_)) => {
                 nest += 1;
@@ -298,30 +300,9 @@ pub(super) fn heading_folds(
             Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::FootnoteDefinition) => {
                 nest = nest.saturating_sub(1);
             }
-            Event::Start(Tag::Heading { level, .. })
-                if nest == 0 && !commented(comments, range.start) =>
-            {
-                while let Some(above) = open.pop_if(|above| above.level >= *level) {
-                    close(above, at, range.start);
-                }
-                let level = *level;
-                open.push(Open {
-                    level,
-                    range: range.clone(),
-                    body: usize::MAX,
-                });
-            }
-            Event::End(TagEnd::Heading(_)) => {
-                if let Some(heading) = open.last_mut().filter(|heading| heading.body == usize::MAX)
-                {
-                    heading.body = at + 1;
-                }
-            }
+            Event::End(TagEnd::Heading(level)) if own => above = Some((*level, range.clone())),
             _ => {}
         }
-    }
-    while let Some(above) = open.pop() {
-        close(above, events.len(), note.len());
     }
     folds
 }

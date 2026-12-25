@@ -682,8 +682,7 @@ devenv shell -- gui-test --fast gui::harness::pairs::all -- --ignored --nocaptur
 ```
 
 When you add an Undo, add its act to the table of its area: one line with a name and the call. No check
-fails when you forget it, so a review must ask for it. `KNOWN` holds the pairs with a known fault: take a
-pair out when you repair it.
+fails when you forget it, so a review must ask for it.
 
 ### The layout check
 

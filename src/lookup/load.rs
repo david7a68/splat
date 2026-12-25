@@ -421,10 +421,8 @@ impl ContentIndex {
             stories.changed(self, at);
         }
         self.stories = stories;
-        self.world_lists = Arc::new(WorldLists::follow(
-            before.map(|before| &*before.world_lists),
-            self,
-        ));
+        let lists = before.map(|before| before.world_lists.clone());
+        self.world_lists = Arc::new(WorldLists::follow(&lists.unwrap_or_default(), self));
         self.note_faults.take();
         if let Some(before) = before {
             before.compare_link_targets(self);

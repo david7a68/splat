@@ -2182,18 +2182,8 @@ pub struct Parted {
     pub first: usize,
 }
 
-fn list_after<K: Clone + Eq + std::hash::Hash>(
-    before: Option<&ChoiceList<K>>,
-    rows: Vec<(K, String, Option<String>)>,
-) -> ChoiceList<K> {
-    match before {
-        Some(before) => ChoiceList::follow(before, rows),
-        None => ChoiceList::new(rows),
-    }
-}
-
 impl WorldLists {
-    fn follow(before: Option<&Self>, index: &ContentIndex) -> Self {
+    fn follow(before: &Self, index: &ContentIndex) -> Self {
         use world::WorldType;
         let kind = |at: usize| world::world_type(&index.items[at].entry);
         let mut notes: Vec<usize> = index.world_pages().iter().copied().collect();
@@ -2208,15 +2198,14 @@ impl WorldLists {
         let (places, locations) = first(&|kind| *kind == WorldType::LOCATION);
         let (groups, organizations) = first(&world::is_group);
         let can_hold = |at: &usize| world::can_be_place(&kind(*at));
-        let list = |before: Option<&Arc<ChoiceList<Uuid>>>,
-                    rows: &mut dyn Iterator<Item = usize>| {
+        let list = |before: &ChoiceList<Uuid>, rows: &mut dyn Iterator<Item = usize>| {
             let rows = rows.map(|at| {
                 let item = &index.items[at];
                 let world = item.entry.kind == "world";
                 let file = if world { &item.entry.path } else { &item.owner };
                 (item.entry.id, item.entry.name.clone(), Some(file.clone()))
             });
-            Arc::new(list_after(before.map(Arc::as_ref), rows.collect()))
+            Arc::new(ChoiceList::follow(before, rows.collect()))
         };
         let named = |rows: &mut dyn Iterator<Item = usize>| -> Vec<_> {
             let words = |at: usize| {
@@ -2238,7 +2227,7 @@ impl WorldLists {
         ]
         .into_iter()
         .enumerate()
-        .map(|(op, rows)| list_after(before.map(|b| &b.filters[op]), rows));
+        .map(|(op, rows)| ChoiceList::follow(&before.filters[op], rows));
         let type_folders = world::type_folders(
             notes
                 .iter()
@@ -2275,26 +2264,23 @@ impl WorldLists {
             templates,
             own_templates,
             filters: std::array::from_fn(|_| filters.next().unwrap_or_default()),
-            custom_types: list_after(before.map(|b| &b.custom_types), custom),
-            notes: list(before.map(|b| &b.notes), &mut notes.iter().copied()),
-            members: list(before.map(|b| &b.members), &mut npcs),
-            parents: list(
-                before.map(|b| &b.parents),
-                &mut notes.iter().copied().filter(parent),
-            ),
+            custom_types: ChoiceList::follow(&before.custom_types, custom),
+            notes: list(&before.notes, &mut notes.iter().copied()),
+            members: list(&before.members, &mut npcs),
+            parents: list(&before.parents, &mut notes.iter().copied().filter(parent)),
             places: Parted {
                 notes: list(
-                    before.map(|b| &b.places.notes),
+                    &before.places.notes,
                     &mut places.iter().copied().filter(can_hold),
                 ),
                 first: locations,
             },
             groups: Parted {
-                notes: list(before.map(|b| &b.groups.notes), &mut groups.iter().copied()),
+                notes: list(&before.groups.notes, &mut groups.iter().copied()),
                 first: organizations,
             },
             creatures: list(
-                before.map(|b| &b.creatures),
+                &before.creatures,
                 &mut index.tables.creatures.iter().copied(),
             ),
             type_folders,
