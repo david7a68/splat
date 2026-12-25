@@ -1029,6 +1029,7 @@ fn plan_events_move_in_the_timeline() {
         });
         book.events_mut()
             .sort_by_key(|event| order.iter().position(|at| *at == event.title));
+        book.touch();
         cx.notify();
         [inn, river]
     });
