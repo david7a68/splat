@@ -882,23 +882,6 @@ pub struct IndexedEntry {
     pub private: bool,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub struct RunSource {
-    path: String,
-    owner: String,
-}
-
-impl RunSource {
-    pub fn snapshot(&self, mut entry: Entry) -> Entry {
-        entry
-            .fields
-            .insert("splat_run_source_path".into(), self.path.clone().into());
-        entry
-            .fields
-            .insert("splat_run_source_owner".into(), self.owner.clone().into());
-        entry
-    }
-}
 #[derive(Clone, Default)]
 pub struct Catalogue {
     built: crate::design::memo::Revised<()>,
@@ -1068,22 +1051,6 @@ impl Catalogue {
 
     pub fn duplicate_world(&self) -> impl Iterator<Item = &IndexedEntry> {
         self.claimed(&["world", "creature"])
-    }
-
-    pub fn run_entry(&self, id: Uuid) -> Entry {
-        let entry = self.entries[&id].entry.clone();
-        match self.run_source(id) {
-            Some(source) => source.snapshot(entry),
-            None => entry,
-        }
-    }
-
-    pub fn run_source(&self, id: Uuid) -> Option<RunSource> {
-        let (path, _) = self.files.get(&id)?;
-        Some(RunSource {
-            path: path.to_string_lossy().into_owned(),
-            owner: self.package_name(self.entries[&id].owner),
-        })
     }
 
     fn insert_file(

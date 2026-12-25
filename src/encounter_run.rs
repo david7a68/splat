@@ -5568,7 +5568,6 @@ mod tests {
             lower: entry.name.to_lowercase(),
             entry: Arc::new(entry),
             npc_stat: None,
-            source: None,
             detail: String::new(),
         })
     }

@@ -21,7 +21,6 @@ const MAX_AC: i64 = 1000;
 pub struct RunCreature {
     pub entry: Arc<Entry>,
     pub npc_stat: Option<Entry>,
-    pub source: Option<crate::content_workspace::RunSource>,
     pub lower: String,
     pub detail: String,
 }
@@ -32,15 +31,10 @@ impl RunCreature {
     }
 
     pub fn definition(&self) -> Arc<Entry> {
-        let mut entry = match &self.npc_stat {
-            Some(stat) => crate::world::npc_definition(stat.clone(), &self.entry.name),
-            None if self.source.is_none() => return Arc::clone(&self.entry),
-            None => self.entry.as_ref().clone(),
-        };
-        if let Some(source) = &self.source {
-            entry = source.snapshot(entry);
+        match &self.npc_stat {
+            Some(stat) => Arc::new(crate::world::npc_definition(stat.clone(), &self.entry.name)),
+            None => Arc::clone(&self.entry),
         }
-        Arc::new(entry)
     }
 }
 
