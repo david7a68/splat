@@ -280,7 +280,10 @@ impl SplatRoot {
             let key = &event.keystroke;
             kit::pane_step::before_key(key, window, cx);
             kit::results::input(kit::results::Input::Key, window, cx);
-            let _ = root.update(cx, |root, _| root.places.pressed(kit::KeyList::moving(key)));
+            let _ = root.update(cx, |root, cx| {
+                pages::run::note_keyboard(root, window, cx);
+                root.places.pressed(kit::KeyList::moving(key));
+            });
             if key.key != "z" || !key.modifiers.secondary(cx) || key.modifiers.alt {
                 let can_act = !kit::field::moves_caret(key, window);
                 let _ = root.update(cx, |root, cx| root.cancel_undo(can_act, cx));
@@ -1336,6 +1339,12 @@ impl SplatRoot {
         let alt = window.modifiers().alt;
         let surface = surface
             .key_context("SplatRoot")
+            .capture_any_mouse_down(cx.listener(|root, _, window, cx| {
+                pages::run::note_keyboard(root, window, cx);
+            }))
+            .capture_any_mouse_up(cx.listener(|root, _, window, cx| {
+                pages::run::note_keyboard(root, window, cx);
+            }))
             .capture_any_mouse_down(move |event, window, cx| {
                 kit::roll_link::dismiss(&ctx, window);
                 kit::roll_link::leave_place(&ctx, window, cx);

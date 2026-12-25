@@ -1,6 +1,6 @@
 //! The run's keys: one table for the dispatch here and for the Keys panel.
 use crate::encounter_run::dock::Act;
-use crate::encounter_run::{FocusTarget, NotesBeside, Panel, Phase, Run};
+use crate::encounter_run::{FocusTarget, Keyboard, KeyboardAt, NotesBeside, Panel, Phase, Run};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, Chord, Held};
 use gpui::{Context, KeyDownEvent, Window};
@@ -46,7 +46,7 @@ kit::key_table::actions! {
 
 pub(crate) fn sections() -> Vec<kit::key_table::Section> {
     vec![kit::key_table::Section::new("In a fight", KEYS).note(
-        "A letter alone never deals damage and never moves the turn. A digit goes to Amount, also from Conditions and Lookup. Undo edits Amount first. When Notes is open, words that you type in the page go to Notes. Ctrl+Enter goes to the next turn from each panel beside the fight too, but in a link it opens the link.",
+        "A letter alone never deals damage and never moves the turn. A digit goes to Amount, also from Conditions and Lookup. Undo edits Amount first. When Notes is open, words that you type in the page outside Amount go to Notes. Ctrl+Enter goes to the next turn from each panel beside the fight too, but in a link it opens the link.",
     )]
 }
 
@@ -69,11 +69,12 @@ enum Place {
 
 impl Place {
     /// With Notes open, a letter here starts a word for the note.
-    fn gives_words(self) -> bool {
-        matches!(
-            self,
-            Self::Amount | Self::Roster | Self::Control { finds: false }
-        )
+    fn gives_words(self, run: &Run) -> bool {
+        match self {
+            Self::Roster | Self::Control { finds: false } => true,
+            Self::Amount => run.amount_is_words(),
+            _ => false,
+        }
     }
 }
 
@@ -106,6 +107,55 @@ pub(crate) fn key_listener(
     })
 }
 
+/// What has the keyboard as this input comes, for the end of its act. A request moves the keyboard in
+/// a draw, so a frame can only say what had it before.
+pub(crate) fn note_keyboard(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+    let at = keyboard_at(root, window, cx);
+    if let Some(run) = root.app.encounters.run_mut() {
+        let hints = run.letters_are_keys();
+        if super::is_running(run) {
+            run.page.keyboard.is_at(at);
+        } else {
+            run.page.keyboard = Keyboard::default();
+        }
+        if run.letters_are_keys() != hints {
+            cx.notify();
+        }
+    }
+}
+
+fn keyboard_at(root: &SplatRoot, window: &Window, cx: &gpui::App) -> KeyboardAt {
+    // The first frame of the app has no contexts yet, and it is never the page of a fight.
+    let within = |name| {
+        let stack = window.context_stack();
+        stack.iter().any(|context| context.contains(name))
+    };
+    let mut grid = root.pages.run.conditions_focus.iter();
+    // A press of the mouse on a condition is a press on a button.
+    let by_key = window.last_input_was_keyboard();
+    let dialog = root.app.window_dialog_open() || kit::dialog::any_open(window, cx);
+    if root.app.page != crate::Page::Run || dialog {
+        KeyboardAt::Away
+    } else if kit::menu::any_open(window, cx) {
+        KeyboardAt::Button
+    } else if within("RunAmount") {
+        KeyboardAt::Amount
+    } else if within("Lookup") || within("NotesPanel") {
+        KeyboardAt::Side
+    } else if kit::field::typing(window) || by_key && grid.any(|handle| handle.is_focused(window)) {
+        KeyboardAt::Field
+    } else if root.focus.is_focused(window) || roster_has_keyboard(root, window) {
+        KeyboardAt::Roster
+    } else {
+        KeyboardAt::Button
+    }
+}
+
+fn roster_has_keyboard(root: &SplatRoot, window: &Window) -> bool {
+    let roster = root.pages.run.roster_focus.as_ref();
+    roster.is_some_and(|handle| handle.is_focused(window))
+}
+
 fn take_key(
     root: &mut SplatRoot,
     event: &KeyDownEvent,
@@ -132,14 +182,7 @@ fn take_key(
             next: !kit::note_editor::link_picker_has_keyboard(window),
             digits: !typing || within("RunEffectEmpty"),
         }
-    } else if root.focus.is_focused(window)
-        || root
-            .pages
-            .run
-            .roster_focus
-            .as_ref()
-            .is_some_and(|handle| handle.is_focused(window))
-    {
+    } else if root.focus.is_focused(window) || roster_has_keyboard(root, window) {
         Place::Roster
     } else {
         let grid = &root.pages.run.conditions_focus;
@@ -159,7 +202,7 @@ fn take_key(
         }
         _ => &keys.key,
     };
-    if place.gives_words() && gives_to_note(run, place, keys) {
+    if place.gives_words(run) && gives_to_note(run, place, keys) {
         cx.stop_propagation();
         cx.notify();
         return;
@@ -222,13 +265,19 @@ fn take_key(
         kit::menu::open_popup(id, window, cx);
     } else if !take(run, action, key, place, (free, modifiers.alt)) {
         return;
+    } else if action == RunKey::Escape
+        && place == Place::Amount
+        && run.page.notes != NotesBeside::Closed
+    {
+        // Whatever this press ended, the next words are for the note.
+        run.page.focus = Some(FocusTarget::Roster);
     }
     cx.stop_propagation();
     cx.notify();
 }
 
 /// The first letter of a word for the note beside the fight takes the keyboard there. A number that
-/// the DM just typed in Amount is a part of the words.
+/// the DM began outside Amount is a part of the words.
 fn gives_to_note(run: &mut Run, place: Place, keys: &gpui::Keystroke) -> bool {
     let command = keys.modifiers.control || keys.modifiers.alt;
     let word = |typed: &&String| typed.chars().any(char::is_alphabetic) && !command;
@@ -238,11 +287,12 @@ fn gives_to_note(run: &mut Run, place: Place, keys: &gpui::Keystroke) -> bool {
     if run.page.notes != NotesBeside::TakesWords || !super::is_running(run) {
         return false;
     }
-    let number = match place {
-        Place::Amount => run.take_note_prefix(),
-        _ => String::new(),
-    };
-    run.for_note = Some(format!("{number}{typed}"));
+    let mut words = typed.clone();
+    if place == Place::Amount {
+        words.insert_str(0, run.amount());
+        run.edit_amount(String::new());
+    }
+    run.for_note = Some(words);
     run.page.focus = Some(FocusTarget::Side);
     true
 }
@@ -267,7 +317,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, (free, alt): (bo
     }
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
     // With Alt a letter is a key of the fight, not a word of the DM.
-    if letter && place.gives_words() && !alt && !run.page.letters_are_keys() {
+    if letter && place.gives_words(run) && !alt && run.page.notes != NotesBeside::Closed {
         // With no note to go to, the words of the DM are no commands either.
         return run.page.notes == NotesBeside::NoNote;
     }
@@ -319,13 +369,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, (free, alt): (bo
                 run.arm_by_number(number);
             }
         }
-        RunKey::Next => {
-            run.next_turn();
-            if beside {
-                // The keyboard stays in the panel, so the next word goes on in the same line.
-                run.page.focus = None;
-            }
-        }
+        RunKey::Next => run.next_turn(),
         RunKey::Select => run.step_selection(if key == "up" { -1 } else { 1 }),
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),
         RunKey::Enter if free => run.enter(),

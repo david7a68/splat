@@ -1322,7 +1322,10 @@ fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::IconB
     } else {
         "Press for half damage, rounded down"
     };
-    let key = if run.page.lookup_open { "" } else { " (H)" };
+    let key = match run.letters_are_keys() {
+        true => " (H)",
+        false => "",
+    };
     let id = named(format!("run-row-{}-half", p.key));
     kit::IconButton::new(id, "½", format!("Half damage for {}", p.name))
         .selected(half)

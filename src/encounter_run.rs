@@ -145,7 +145,7 @@ impl Run {
 
     pub fn dismiss_dialog(&mut self) {
         self.dialog = Dialog::None;
-        self.page.return_to_side();
+        self.page.give_keyboard_back();
     }
 
     pub fn closing(&self) -> bool {
@@ -253,7 +253,7 @@ impl Run {
 
 #[path = "encounter_run/page.rs"]
 mod page;
-pub use page::{NotesBeside, RunPage};
+pub use page::{Keyboard, KeyboardAt, NotesBeside, RunPage};
 
 #[derive(Default)]
 pub struct Run {

@@ -2483,6 +2483,227 @@ fn row_now(shell: &mut Shell) -> (String, Option<i64>) {
     (states(shell, &name).to_lowercase(), row(shell, &name).hp())
 }
 
+/// Where the keyboard is after an act.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Then {
+    Stays,
+    Amount,
+    Note,
+    Roster,
+    /// The act cannot start there, with the reason.
+    Never(&'static str),
+}
+
+/// Each place that can have the keyboard, by each way to act on the fight. Notes is open beside it.
+/// The DM acts at once, so no frame of the test stands between the way to the place and the act.
+#[test]
+fn an_act_leaves_the_keyboard_where_the_dm_uses_it() {
+    use Then::{Amount, Never, Note, Roster, Stays};
+    const OWN: Then = Never("the key is the panel's own");
+    const GONE: Then = Never("the field stands where the buttons were");
+    const PAGE: Then = Never("the key applies a number that waits, and none does");
+    // Enter, a button of the card, Ctrl+Enter, Ctrl+Z, Ctrl+Shift+Z.
+    let table = [
+        ("Amount", "3", [Amount, Amount, Amount, Amount, Amount]),
+        ("the note", "", [OWN, Note, Stays, OWN, OWN]),
+        ("Lookup", "", [OWN, Stays, Stays, Stays, Stays]),
+        ("Trackers", "", [OWN, Stays, Stays, Stays, Stays]),
+        ("the roster", "", [PAGE, Roster, Roster, Roster, Roster]),
+        ("Escape", "", [PAGE, Roster, Roster, Roster, Roster]),
+        ("a button", "", [Amount, Amount, Amount, Amount, Amount]),
+        ("Current HP", "9", [Stays, Amount, Amount, Stays, Stays]),
+        ("Temporary HP", "4", [Stays, Amount, Amount, Stays, Stays]),
+        ("Short note", "Red", [Stays, Amount, Amount, Stays, Stays]),
+        ("Note", "Holds it", [Stays, Amount, Amount, Stays, Stays]),
+        ("a total", "15", [Stays, Amount, Amount, Stays, Stays]),
+        (
+            "a total in its row",
+            "16",
+            [Amount, Amount, Amount, Stays, Stays],
+        ),
+        ("Effect", "slow", [Amount, GONE, Amount, Stays, Stays]),
+        (
+            "Other effect",
+            "hasty",
+            [Stays, Amount, Amount, Stays, Stays],
+        ),
+        ("the conditions", "", [Amount, Amount, Amount, Stays, Stays]),
+        (
+            "Short note after the note",
+            "Blue",
+            [Stays, Note, Note, Stays, Stays],
+        ),
+        (
+            "Current HP after the roster",
+            "8",
+            [Stays, Roster, Roster, Stays, Stays],
+        ),
+        (
+            "the conditions after the roster",
+            "",
+            [Roster, Roster, Roster, Stays, Stays],
+        ),
+        (
+            "a button after the roster",
+            "",
+            [PAGE, Roster, Roster, Roster, Roster],
+        ),
+    ];
+    let mut shell = Shell::sized("keyboard-after-an-act", Seed::Campaign, 1920.0, 1080.0);
+    open_saved(&mut shell, RUN);
+    shell.press("ctrl-j");
+    shell.click_through(&["New session", "Create session", "Back to fight"]);
+    let focus = |shell: &mut Shell| shell.read_window(Window::focused);
+    let done = |shell: &mut Shell| shell.read_run(|run| (run.step_count(), run.current()));
+    let mut wrong = Vec::new();
+    for (row, typed, after) in table {
+        let acts = ["enter", "press", "ctrl-enter", "ctrl-z", "ctrl-shift-z"];
+        for (act, then) in acts.into_iter().zip(after) {
+            if let Never(_) = then {
+                continue;
+            }
+            // A step for Ctrl+Z, and one for Ctrl+Shift+Z.
+            on_run(&mut shell, |run| {
+                run.page.show(Panel::Reference);
+                run.run_command(Command::Condition(index_in(run, HERO), "Bless".into()));
+                let key = run.rows()[index_in(run, CASTER)].key.clone();
+                run.type_in(&key, Field::Tag, &row[..row.len().min(12)]);
+                if act == "ctrl-shift-z" {
+                    run.undo();
+                }
+            });
+            if !shell.notes_open() {
+                shell.press("ctrl-j");
+            }
+            shell.click(CASTER);
+            shell.press("ctrl-a backspace");
+            let (place, before) = row.split_once(" after ").unwrap_or((row, ""));
+            if place == "the note" || before == "the note" {
+                shell.update_and_notify(|root| root.app.sessions.return_focus_to_note());
+            }
+            if place == "the roster" || before == "the roster" {
+                let blank = sessions::run_blank(&mut shell);
+                shell.click_at(blank);
+            }
+            let (note, was) = (focus(&mut shell), done(&mut shell));
+            let mut at = None;
+            shell.hurry(|shell| {
+                match place {
+                    "Amount" | "the note" | "the roster" => {}
+                    "Escape" => shell.press("escape"),
+                    "Lookup" => shell.press("ctrl-k"),
+                    "Trackers" => shell.press("ctrl-t"),
+                    "a button" if before.is_empty() => shell.press("5 tab"),
+                    "a button" => shell.press("tab"),
+                    "Effect" => shell.press("e"),
+                    "a total in its row" => {
+                        shell.click(&format!("Change initiative for {CASTER}"));
+                    }
+                    "the conditions" => {
+                        shell.click("id:run-dock-conditions");
+                        shell.press("down");
+                    }
+                    "Other effect" => {
+                        shell.press("c");
+                        shell.click(place);
+                    }
+                    "a total" => shell.click("Edit"),
+                    "Short note" => {
+                        shell.click_through(&["Edit", &format!("Short note for {CASTER}")]);
+                    }
+                    _ => shell.click_through(&["Edit", place]),
+                }
+                at = focus(shell);
+                match act {
+                    "press" => {
+                        let edits = shell.has_target("Set short note");
+                        shell.click(match place {
+                            "the conditions" | "Other effect" => "Prone",
+                            _ if edits => "Set short note",
+                            _ => "id:run-dock-conc",
+                        });
+                    }
+                    "enter" => {
+                        if !typed.is_empty() {
+                            shell.press("ctrl-a");
+                            shell.type_text(typed);
+                        }
+                        shell.press(act);
+                    }
+                    _ => shell.press(act),
+                }
+            });
+            let now = focus(&mut shell);
+            let names = shell.focused_names();
+            let there = match then {
+                Stays if act == "press" => names.iter().any(|name| name.starts_with("Concentrat")),
+                Stays => now == at,
+                Note => now == note,
+                Roster => shell.read_root_window(|root, window, _| {
+                    let list = root.pages.run.roster_focus.as_ref();
+                    root.focus.is_focused(window)
+                        || list.is_some_and(|list| list.is_focused(window))
+                }),
+                _ => names.iter().any(|name| name == "Amount"),
+            };
+            let acted = done(&mut shell) != was;
+            if !acted || !there {
+                let kept = now == at;
+                wrong.push(format!(
+                    "{row}, {act}: {then:?}, acted {acted}, kept {kept}, now {names:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // Escape leaves Amount for the note, and the turn after it at once leaves the DM there.
+    on_run(&mut shell, |run| run.page.show(Panel::Reference));
+    if !shell.notes_open() {
+        shell.press("ctrl-j");
+    }
+    let on_turn = shell.read_run(|run| run.current().unwrap());
+    let others = [WOLF, OTHER, CASTER].into_iter();
+    let mut others = others.filter(|name| index(&mut shell, name) != on_turn);
+    let other = others.next().unwrap();
+    drop(others);
+    shell.click(other);
+    shell.hurry(|shell| {
+        shell.press("3 enter escape ctrl-enter");
+        shell.type_text("he dies");
+    });
+    let note = sessions::note_words(&mut shell);
+    assert!(note.contains("he dies"), "a turn after Escape: {note}");
+
+    // An act on the strip of another page asks for no place in the fight: the DM comes back to the
+    // line of the note. With no panel beside the fight, a turn goes to Amount.
+    for (act, words) in [
+        ("id:run-strip-next-turn", "rain"),
+        ("id:run-strip-undo", "hail"),
+    ] {
+        shell.click(CASTER);
+        shell.expect_focus("Amount");
+        shell.show_page(Page::World);
+        shell.click(act);
+        shell.update_and_notify(|root| root.app.sessions.return_focus_to_note());
+        shell.type_text(words);
+        shell.show_page(Page::Run);
+        shell.type_text(" falls");
+        let note = sessions::note_words(&mut shell);
+        assert!(note.contains(&format!("{words} falls")), "{act}: {note}");
+    }
+    shell.press("ctrl-j");
+    assert!(!shell.notes_open());
+    for acts in [&["next-turn"][..], &["next-turn", "undo"]] {
+        shell.show_page(Page::World);
+        for act in acts {
+            shell.click(&format!("id:run-strip-{act}"));
+        }
+        shell.show_page(Page::Run);
+        shell.expect_focus("Amount");
+    }
+}
+
 #[test]
 fn keys_go_to_the_pane_that_has_them() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
@@ -2559,13 +2780,14 @@ fn keys_go_to_the_pane_that_has_them() {
     shell.press("ctrl-j");
     shell.expect_words("No session yet.");
     let steps = shell.read_run(Run::step_count);
-    for place in ["Amount", CASTER, "Damage"] {
+    for place in ["the page", "Damage"] {
         if place == "Damage" {
             shell.click("Amount");
             shell.press("tab");
             shell.expect_focus(place);
         } else {
-            shell.click(place);
+            let blank = sessions::run_blank(&mut shell);
+            shell.click_at(blank);
         }
         let before = (aim(&mut shell), panel(&mut shell));
         shell.type_text("he came if a");
@@ -2586,7 +2808,7 @@ fn keys_go_to_the_pane_that_has_them() {
     on_run(&mut shell, Run::undo);
     shell.press("ctrl-enter");
     moves(&mut shell, true, "from Notes with no note");
-    // Notes beside the fight keep the keyboard after an amount.
+    // Beside a note, an act leaves the keyboard where the DM used it.
     shell.click_through(&["New session", "Create session", "Back to fight"]);
     if !shell.notes_open() {
         shell.press("ctrl-j");
@@ -2604,17 +2826,50 @@ fn keys_go_to_the_pane_that_has_them() {
     shell.replace_in("Amount", "50");
     shell.press("alt-t");
     assert_eq!(temp(&mut shell), 50, "Alt+T beside a note");
-    assert_eq!(sessions::note_words(&mut shell), words);
-    // The keyboard is in the note, so Ctrl+Z is the note's.
-    on_run(&mut shell, Run::undo);
+    shell.expect_focus("Amount");
+    shell.press("ctrl-z");
+    assert_eq!(temp(&mut shell), 0, "Ctrl+Z is the fight's");
     let left = hp(&mut shell, CASTER);
-    enter(&mut shell, "Amount", "3");
-    assert_eq!(hp(&mut shell, CASTER), left - 3);
+    shell.press("ctrl-a 3 enter 4 enter");
+    assert_eq!(hp(&mut shell, CASTER), left - 7, "two amounts");
+    shell.press("5 shift-enter 6");
+    assert_eq!(hp(&mut shell, CASTER), left - 2, "Heal");
+    shell.click("Damage");
+    assert_eq!(hp(&mut shell, CASTER), left - 8, "a press on the button");
+    shell.expect_focus("Amount");
+    // A wide window has room for Conditions and the note.
+    shell.resize(1920.0, 1080.0);
+    shell.press("c space");
+    assert_eq!(
+        panel(&mut shell),
+        Panel::Conditions,
+        "C is a key of the fight"
+    );
+    let first = states(&mut shell, CASTER);
+    shell.press("space");
+    assert_ne!(states(&mut shell, CASTER), first, "Space again on it");
+    let condition = focus(&mut shell);
+    shell.press("ctrl-z");
+    assert_eq!(states(&mut shell, CASTER), first, "Ctrl+Z from the list");
+    assert_eq!(focus(&mut shell), condition);
+    shell.press("escape");
+    shell.expect_focus("Amount");
+    shell.resize(1200.0, 800.0);
+    shell.press("ctrl-enter");
+    moves(&mut shell, true, "from Amount");
+    shell.expect_focus("Amount");
+    assert_eq!(sessions::note_words(&mut shell), words);
+    // The words of the DM in the roster still go to the note, also after a turn.
+    let blank = sessions::run_blank(&mut shell);
+    shell.click_at(blank);
+    shell.press("ctrl-enter");
+    moves(&mut shell, true, "from the roster");
     shell.type_text("n");
     shell.press("enter");
     shell.type_text("/");
     moves(&mut shell, false, "a letter beside Notes is the note's");
-    assert!(sessions::note_words(&mut shell).contains("What happened\n\nn\n"));
+    let now = sessions::note_words(&mut shell);
+    assert!(now.contains("What happened\n\nn\n"), "{now:?}");
     shell.expect_bounds("Link picker", "the link picker is open");
     shell.click("Next turn");
     moves(&mut shell, false, "the press closes the picker first");
@@ -2639,11 +2894,22 @@ fn keys_go_to_the_pane_that_has_them() {
     moves(&mut shell, true, "Ctrl+Enter after a pick moves the turn");
     assert!(shell.notes_open() && !shell.lookup_open());
     assert_eq!(sessions::note_words(&mut shell), words);
-    // F and H are letters of the note here, so the hint of a save does not name them.
+    // The click on a target gives the keyboard to Amount, so F and H record its save.
     shell.click(CASTER);
     shell.press("ctrl-2");
     shell.click(HERO);
-    shell.expect_words("1 target. Click more or roll damage.");
+    let keys = "1 target. Click more. Brannoch Vale: F failed, H saved.";
+    shell.expect_words(keys);
+    // The hint names no key that is a letter for the note.
+    let blank = sessions::run_blank(&mut shell);
+    shell.click_at(blank);
+    assert!(!shell.shows_text(keys));
+    shell.click("Amount");
+    shell.expect_words(keys);
+    shell.press("f");
+    let failed = shell.read_run(|run| run.save_ruled(index_in(run, HERO)));
+    assert!(failed, "F is a key of the fight beside Notes");
+    shell.expect_focus("Amount");
     // Escape puts the save aside, and the next words are still the note's.
     shell.press("escape");
     assert!(shell.read_run(|run| run.armed().is_none()));
@@ -2659,13 +2925,61 @@ fn keys_go_to_the_pane_that_has_them() {
         assert_eq!(fight(shell), before, "from {from}");
     };
     goes(&mut shell, "cole", "the page");
-    // A number in Amount is a part of the words, and a button is no command for a letter.
-    shell.click("Amount");
-    goes(&mut shell, "3 wolves", "Amount");
+    // A button is no command for a letter.
     shell.click("Amount");
     shell.press("tab");
     shell.expect_focus("Damage");
     goes(&mut shell, "escaped", "a button");
+    // Escape leaves Amount for the note in each state of the fight, and does what it did there.
+    shell.resize(1920.0, 1080.0);
+    let on_turn = shell.read_run(|run| run.current().unwrap());
+    let other = [WOLF, OTHER].into_iter();
+    let other = other.filter(|name| index(&mut shell, name) != on_turn);
+    let other = Vec::from_iter(other)[0];
+    let escape = |shell: &mut Shell, words: &str, from: &str| {
+        shell.press("escape");
+        let before = fight(shell);
+        shell.type_text(words);
+        let note = sessions::note_words(shell);
+        assert!(note.contains(words), "from {from}: {note}");
+        assert_eq!(fight(shell), before, "from {from}");
+    };
+    shell.click(other);
+    shell.press("3 enter");
+    shell.expect_focus("Amount");
+    escape(&mut shell, "he dies", "a creature that is not on turn");
+    shell.click(other);
+    shell.type_text("4");
+    // A number or a sign that begins outside Amount is a part of the words.
+    escape(&mut shell, "2 chased", "a number");
+    let waits = shell.read_run(|run| run.unapplied(index_in(run, other)));
+    assert_eq!(waits.as_deref(), Some("4 damage"), "the number waits");
+    on_run(&mut shell, |run| run.settle_unapplied(None, false));
+    shell.click_through(&["Log", "Amount"]);
+    escape(&mut shell, "- they came", "Amount beside the Log");
+    shell.click(CASTER);
+    shell.press("ctrl-2");
+    escape(&mut shell, "a fire", "an action with no target");
+    // A button borrows the keyboard, and Ctrl+Z leaves it in Amount: a letter is the fight's.
+    let words = sessions::note_words(&mut shell);
+    let in_amount = |shell: &mut Shell, from: &str| {
+        shell.press("c");
+        assert_eq!(panel(shell), Panel::Conditions, "{from}");
+        shell.press("escape");
+        shell.expect_focus("Amount");
+    };
+    shell.click(other);
+    shell.click("Concentrate");
+    in_amount(&mut shell, "a button of the card");
+    shell.press("ctrl-enter ctrl-z");
+    in_amount(&mut shell, "Ctrl+Z of a turn");
+    shell.press("ctrl-shift-z");
+    in_amount(&mut shell, "Ctrl+Shift+Z");
+    shell.press("ctrl-z");
+    moves(&mut shell, false, "Undo of the same turn");
+    assert_eq!(sessions::note_words(&mut shell), words);
+    escape(&mut shell, "rain", "Amount after Ctrl+Z");
+    shell.resize(1200.0, 800.0);
     // On a link the key is the note's.
     let link = "## What happened\n\n[[No such note]]";
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(link));

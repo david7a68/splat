@@ -1,7 +1,7 @@
 //! Amount: what the DM types, and what it does to the targets.
 use super::attack::Enter;
 use super::rolling::{Cast, RowChoice, SAVE_NEEDED, Share, ask_ruling};
-use super::{Command, FocusTarget, Panel, Run};
+use super::{Command, FocusTarget, NotesBeside, Panel, Run};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -128,6 +128,8 @@ pub(super) enum By {
     Roll,
     /// The DM is not done with it in Amount: a digit goes on after it.
     Typing,
+    /// The same, and it began outside Amount. Beside Notes, a letter makes it the start of a line.
+    Words,
     /// The DM typed it, and it left Amount since: applied, or put on its rows. When it comes back,
     /// a digit takes its place.
     Hand,
@@ -137,7 +139,7 @@ impl By {
     /// The number leaves Amount, so the DM is done with its digits.
     pub(super) fn left(self) -> Self {
         match self {
-            Self::Typing => Self::Hand,
+            Self::Typing | Self::Words => Self::Hand,
             other => other,
         }
     }
@@ -206,7 +208,19 @@ impl Run {
 
     /// The DM still types the number in Amount. One that Undo or a button put back is whole.
     pub fn amount_goes_on(&self) -> bool {
-        self.held().is_some_and(|number| number.by == By::Typing)
+        self.held()
+            .is_some_and(|number| matches!(number.by, By::Typing | By::Words))
+    }
+
+    /// The number in Amount can be the start of a line for the note.
+    pub fn amount_is_words(&self) -> bool {
+        self.held().is_some_and(|number| number.by == By::Words)
+    }
+
+    /// A letter is a key of the fight, and no word for the note.
+    pub fn letters_are_keys(&self) -> bool {
+        let words = self.page.notes != NotesBeside::Closed && self.amount_is_words();
+        self.page.letters_are_keys() && !words
     }
 
     /// The number in Amount as it leaves.
@@ -575,6 +589,11 @@ impl Run {
         let before = if goes_on { self.amount() } else { "" };
         // Also when these are the words that are there: the DM types them now.
         self.type_words(format!("{before}{key}"));
+        let held = self.dock.held.filter(|_| !goes_on);
+        let mut numbers = self.numbers.iter_mut();
+        if let Some(number) = numbers.find(|number| Some(number.id) == held) {
+            number.by = By::Words;
+        }
         self.page.focus = Some(FocusTarget::TypeAmount);
     }
 
@@ -597,7 +616,10 @@ impl Run {
                 self.end_number(id);
             }
             (Some(number), false) => {
-                (number.whole, number.words, number.by) = (words.clone(), words, By::Typing);
+                (number.whole, number.words) = (words.clone(), words);
+                if number.by != By::Words {
+                    number.by = By::Typing;
+                }
             }
             (None, true) => {}
             (None, false) => self.begin_number(words, By::Typing),
@@ -733,7 +755,7 @@ impl Run {
                 _ => "deals damage",
             };
             let row = self.key_row();
-            let share = self.page.letters_are_keys() && self.can_toggle_half(row);
+            let share = self.letters_are_keys() && self.can_toggle_half(row);
             let share = share.then(|| {
                 let share = if self.takes_half(row) { "full" } else { "half" };
                 format!("H: {share} for {}.", self.rows()[row].shown_name())
@@ -982,11 +1004,11 @@ mod tests {
             run.undo();
             assert_eq!((hps(&run), run.amount()), (after, words), "{press:?}");
         }
-        // Only what the DM types now is a part of the words for the note.
+        // A digit goes on only after what the DM types now.
         run.undo();
-        assert_eq!((run.take_note_prefix(), run.amount()), (String::new(), "2"));
+        assert_eq!((run.amount_goes_on(), run.amount()), (false, "2"));
         run.edit_amount("3".into());
-        assert_eq!((run.take_note_prefix(), run.amount()), ("3".into(), ""));
+        assert_eq!((run.amount_goes_on(), run.amount()), (true, "3"));
     }
 
     /// A second hit stays a second hit, with its own save, and one step applies both.

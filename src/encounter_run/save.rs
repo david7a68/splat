@@ -385,6 +385,10 @@ impl Run {
         } else {
             self.travel(id).err()
         };
+        if self.state.phase == Phase::Running {
+            // The row of Amount can change with the step.
+            self.page.end_act(false);
+        }
         self.error.clone()
     }
 

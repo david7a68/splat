@@ -3522,10 +3522,22 @@ their fields. A letter alone opens a part of the page, changes the number in Amo
 In Lookup, Trackers and Notes beside the fight, Ctrl+Enter goes to the next turn too, and the keyboard stays in
 the panel. With the caret in a link, or with a picker of the note open, the key is the note's. After the DM picks
 a link, the caret is behind it and the key goes to the next turn. A list keeps Ctrl+Enter for its alternate act
-only on a page with no fight. While the Notes panel has a note, a letter in Amount, in the roster or on a button
-starts a word in the note. While it has no note, these letters do nothing: they are the DM's words. The list of
-conditions keeps its letters. A letter with Alt is a key of the fight beside Notes too. In an open find bar,
-Ctrl+Enter is the key of the bar. Amount takes no letter.
+only on a page with no fight. While the Notes panel has a note, a letter in the roster or on a button starts a
+word in the note. A number or a sign that the DM began there goes with it, also out of Amount (`3 wolves`, `- a
+cave`; `Run::amount_is_words`). While Notes has no note, these letters do nothing: they are the DM's words. After a
+number that began in Amount, and with Alt, a letter is a key of the fight beside Notes too. Beside Notes, Escape
+in Amount always goes to the roster, also when it ends a number, an action or a look at another creature first.
+The list of conditions keeps its letters. In an open find bar, Ctrl+Enter is the key of the bar. Amount takes no letter.
+
+**The keyboard after an act.** Beside a panel, an act leaves the keyboard at the place that the DM used last:
+Amount, the panel or the roster. A button or a menu only borrows it. A text field of the fight keeps it, and so
+does the list of conditions by key. A new turn shows another creature, so it ends such a place, and the keyboard
+goes back to the last one. An act from a dialog or from the strip on another page asks for no place in the fight
+while a panel is open there. With no panel beside the fight, the keyboard goes to Amount after an amount and after
+a turn, also from the strip. `KeyboardAt` names each place. `note_keyboard` reads it at each key and at each press
+and release of the pointer outside a menu and a dialog, before the act, because a frame shows only where the
+keyboard was. `RunPage::end_act` is the one end of an act. Beside Notes, the hints name `F` and `H` only while a
+letter is a key (`Run::letters_are_keys`).
 
 - Amount: Enter deals damage, Shift+Enter heals and Alt+T gives temporary HP. `+5` heals, `−7` deals damage, `=20`
   sets HP and `3+4` adds. A button that says another verb than the sign refuses. Refused words stay in the
@@ -3651,7 +3663,8 @@ Undo. No roll and no save result stays beside a number that it did not make.
 
 **A save.** Click each target, the caster too. A creature with a modifier rolls at once. A player or a creature
 without one shows `Save? Failed · Saved` on its row. `F` and `H` answer for the row that the action's hint names, and
-the keyboard goes to the next one. With Notes open a letter is a word for the note, so the hint names no key (`RunPage::letters_are_keys`). `Others failed` records the rest. A made save takes half or nothing by the
+the keyboard goes to the next one. With Notes open, a letter outside Amount
+is a word for the note, so the hint names no key there (`Run::letters_are_keys`). `Others failed` records the rest. A made save takes half or nothing by the
 spell's rule. `Roll damage` rolls once for all targets, and `Reroll damage` keeps the marks. Each row shows its
 own share, and Enter applies them all. Damage waits while a target still needs a save, and one line names them,
 first the one that `F` and `H` answer for. The result on a row is a button that asks for the ruling again. A click
