@@ -554,6 +554,11 @@ impl State {
         self.active.open.get_mut(self.active.current.as_ref()?)
     }
 
+    /// Nothing waits on the board: no search, form or arrow, and no open note.
+    fn free(&self) -> bool {
+        matches!(self.mode, Mode::Browse) && self.editor().is_none()
+    }
+
     fn editor(&self) -> Option<&note::State> {
         match &self.tab()?.selection.as_ref()?.mode {
             Selected::Editing(editor) => Some(editor),

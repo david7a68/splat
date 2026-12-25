@@ -189,8 +189,9 @@ pub(super) struct Line {
 }
 
 impl Line {
-    pub(super) fn index(&self) -> usize {
-        self.route.edge
+    pub(super) fn seen(&self, revision: Revision) -> Seen {
+        let index = self.route.edge;
+        Seen { revision, index }
     }
     pub(super) fn edge<'a>(&self, board: &'a Board) -> &'a Edge {
         &board.edges()[self.route.edge]
@@ -388,8 +389,7 @@ pub(super) fn handles(
     let mut dots = Vec::new();
     let state = &root.pages.canvas;
     let tab = state.tab().unwrap();
-    if !matches!(state.mode, Mode::Browse) || tab.view.motion.is_some() || state.editor().is_some()
-    {
+    if !state.free() || tab.view.motion.is_some() {
         return dots;
     }
     let view = Rect::new(P::default() - tab.view.scroll.offset(), layout.room);
@@ -473,10 +473,7 @@ pub(super) fn handles(
                 format!("Drag from {label} of {}", page::title(root, &card.id)),
             );
             let pull = Pull {
-                source: Drag {
-                    revision: layout.revision,
-                    id: card.id.clone(),
-                },
+                source: Drag::of(layout, card),
                 side,
             };
             dots.push(
@@ -580,23 +577,17 @@ const ACTIONS: [(&str, &str, Action); 3] = [
 ];
 
 /// The menu of one arrow: its own actions, their keys and **Reverse**.
-fn own_items(
-    revision: Revision,
-    index: usize,
-    id: &str,
-    cx: &Context<SplatRoot>,
-) -> [kit::MenuItem; 4] {
-    let [edit, follow, remove] = items(revision, index, id, None, cx);
+fn own_items(arrow: Seen, id: &str, cx: &Context<SplatRoot>) -> [kit::MenuItem; 4] {
+    let [edit, follow, remove] = items(arrow, id, None, cx);
     let reverse = cx.listener(move |root, _, _, cx| {
-        act(root, revision, index, Action::Reverse, cx);
+        arrow.act(root, Action::Reverse, cx);
     });
     let reverse = kit::MenuItem::new("Reverse").on_click(reverse);
     [edit.key("Enter"), follow, reverse, remove.key("Delete")]
 }
 
 pub(super) fn items(
-    revision: Revision,
-    index: usize,
+    arrow: Seen,
     id: &str,
     detail: Option<String>,
     cx: &Context<SplatRoot>,
@@ -617,7 +608,7 @@ pub(super) fn items(
         ) {
             item = item.rule_before();
         }
-        item.on_click(cx.listener(move |root, _, _, cx| act(root, revision, index, action, cx)))
+        item.on_click(cx.listener(move |root, _, _, cx| arrow.act(root, action, cx)))
     })
 }
 
@@ -625,56 +616,60 @@ fn menu(id: &str, rev: Revision) -> ElementId {
     named(&format!("edge-menu-{rev:?}"), id)
 }
 
-pub(super) fn act(
-    root: &mut SplatRoot,
-    revision: Revision,
-    index: usize,
-    action: Action,
-    cx: &mut Context<SplatRoot>,
-) {
-    let Some(board) = page::board(root).filter(|board| board.revision() == revision) else {
-        page::error(root, "The canvas changed. Choose the arrow again.".into());
+/// An arrow by its place in the layout that the DM saw.
+#[derive(Clone, Copy)]
+pub(super) struct Seen {
+    pub(super) revision: Revision,
+    pub(super) index: usize,
+}
+
+impl Seen {
+    pub(super) fn act(self, root: &mut SplatRoot, action: Action, cx: &mut Context<SplatRoot>) {
+        let Some(board) = page::board(root).filter(|board| board.revision() == self.revision)
+        else {
+            page::error(root, "The canvas changed. Choose the arrow again.".into());
+            cx.notify();
+            return;
+        };
+        let edge = board.edges()[self.index].clone();
+        let id = &edge.id;
+        let ends = page::Ends {
+            from: edge.from,
+            to: edge.to,
+        };
+        let state = &mut root.pages.canvas;
+        if matches!(action, Action::Select | Action::Menu(_)) {
+            state.tab_mut().unwrap().selection = Some(page::Selection {
+                id: id.clone(),
+                mode: page::Selected::Arrow(ends.clone()),
+            });
+        }
+        match action {
+            Action::Select => state.resume(),
+            Action::Menu(at) => {
+                state.reset();
+                state.viewport().keyboard = Some(Focus::ArrowMenu(id.clone(), at));
+            }
+            Action::Follow => page::jump(root, Some(&ends.from), &ends.to),
+            Action::Remove => {
+                state.select(None);
+                state.change(|board| board.remove_edge(id));
+            }
+            Action::Reverse => {
+                state.change(|board| board.reverse_edge(id));
+                state.resume();
+            }
+            Action::Edit => {
+                let field = page::Field::Arrow {
+                    ends,
+                    edge: Some(edge.id),
+                };
+                state.open_form(field, edge.label);
+            }
+        }
+        cx.stop_propagation();
         cx.notify();
-        return;
-    };
-    let edge = board.edges()[index].clone();
-    let id = &edge.id;
-    let ends = page::Ends {
-        from: edge.from,
-        to: edge.to,
-    };
-    let state = &mut root.pages.canvas;
-    if matches!(action, Action::Select | Action::Menu(_)) {
-        state.tab_mut().unwrap().selection = Some(page::Selection {
-            id: id.clone(),
-            mode: page::Selected::Arrow(ends.clone()),
-        });
     }
-    match action {
-        Action::Select => state.resume(),
-        Action::Menu(at) => {
-            state.reset();
-            state.viewport().keyboard = Some(Focus::ArrowMenu(id.clone(), at));
-        }
-        Action::Follow => page::jump(root, Some(&ends.from), &ends.to),
-        Action::Remove => {
-            state.select(None);
-            state.change(|board| board.remove_edge(id));
-        }
-        Action::Reverse => {
-            state.change(|board| board.reverse_edge(id));
-            state.resume();
-        }
-        Action::Edit => {
-            let field = page::Field::Arrow {
-                ends,
-                edge: Some(edge.id),
-            };
-            state.open_form(field, edge.label);
-        }
-    }
-    cx.stop_propagation();
-    cx.notify();
 }
 
 pub(super) fn hit(lines: &[Line], at: P) -> Option<usize> {
@@ -702,7 +697,7 @@ pub(super) fn target(
     let board = page::board(root).unwrap();
     let revision = board.revision();
     let edge = line.edge(board);
-    let index = line.route.edge;
+    let arrow = line.seen(revision);
     let id = &edge.id;
     let mut name = format!(
         "{} → {}",
@@ -743,13 +738,13 @@ pub(super) fn target(
     let at = state.menu_at;
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let mut list = kit::LayerMenu::new(menu);
-        for item in own_items(revision, index, &id, cx) {
+        for item in own_items(arrow, &id, cx) {
             list = list.item(item);
         }
         list.at(at)
     });
     let click = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
-        act(root, revision, index, Action::press(event), cx);
+        arrow.act(root, Action::press(event), cx);
     });
     let press = cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
         let action = match card_key(event, cx) {
@@ -763,16 +758,10 @@ pub(super) fn target(
             Some(CardKey::Remove) if selected && !event.is_held => Action::Remove,
             _ => return,
         };
-        act(root, revision, index, action, cx);
+        arrow.act(root, action, cx);
     });
     let right = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
-        act(
-            root,
-            revision,
-            index,
-            Action::Menu(Some(event.position)),
-            cx,
-        );
+        arrow.act(root, Action::Menu(Some(event.position)), cx);
     });
     let rect = line.label;
     // Keep the Tab stop at the source. Draw the label after all the cards so
@@ -824,11 +813,10 @@ pub(super) fn bar(
         .arrow()
         .and_then(|id| lines.iter().find(|l| l.edge(&tab.board).id == id));
     let (at, (slot, buttons)) = if let Some(line) = selected {
-        let revision = layout.revision;
-        let index = line.route.edge;
+        let arrow = line.seen(layout.revision);
         let buttons = ACTIONS.map(|(label, icon, action)| {
             kit::IconButton::new(label, icon, label)
-                .on_click(cx.listener(move |root, _, _, cx| act(root, revision, index, action, cx)))
+                .on_click(cx.listener(move |root, _, _, cx| arrow.act(root, action, cx)))
         });
         (line.label, (None, Vec::from(buttons)))
     } else {
