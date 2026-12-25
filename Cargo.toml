@@ -89,22 +89,15 @@ directories = "6"
 serde_json = { version = "1", features = ["raw_value"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 serde_yaml_ng = "0.10"
 sha2 = "0.10"
 pulldown-cmark = "0.13.6"
 htmd = "0.7"
-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
-base64 = "0.22"
 rfd = "0.15"
 libc = "0.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # `file:` URLs by the platform's rules (`design::outcome::file_url`).
 url = "2.5"
-# Graphemes: a fact line breaks a long word only between whole characters (design::fact).
-unicode-segmentation = "1.13"
-# Find (Ctrl+F) in a note: a linear-time search for any text and query (`gui::kit::find::matches`).
-memchr = "2"
 # The GPUI UI (`src/gui/`, docs/development.md). gpui-component wraps the hard widgets; pages use
 # only `gui::kit`.
 gpui = "0.3.0"
@@ -137,16 +130,12 @@ splat-campaign-packages = { path = "src/campaign_packages", features = ["test-su
 splat-sessions-ui = { path = "src/sessions_ui", features = ["test-support"] }
 splat-encounters-ui = { path = "src/encounters_ui", features = ["test-support"] }
 splat-content-ui = { path = "src/content_ui", features = ["test-support"] }
-rayon = "1.11"
 splat-campaign = { path = "crates/campaign", features = ["test-support"] }
 splat-combat = { path = "crates/combat", features = ["test-support"] }
 splat-content = { path = "crates/content", features = ["test-support"] }
 splat-design = { path = "src/design", features = ["test-support"] }
 splat-trackers = { path = "src/trackers", features = ["test-support"] }
 splat-world-page = { path = "src/world_page", features = ["test-support"] }
-# Model tests of a page against a shared part's state machine model (ruling M29; see
-# `src/design/Cargo.toml`).
-proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 
 # The visual suite also uses jemalloc on other platforms that support it.
 [target.'cfg(all(not(target_os = "linux"), not(target_env = "msvc")))'.dev-dependencies]

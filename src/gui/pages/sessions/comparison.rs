@@ -342,7 +342,6 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .size_full()
         .gap(S)
         .relative()
-        .key_context("ComparedSession")
         .on_action(find.on_find())
         .child(find.region())
         .child(header)

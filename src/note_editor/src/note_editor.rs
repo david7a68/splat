@@ -168,15 +168,6 @@ pub struct Stamped<T> {
     revision: Revision,
 }
 
-impl<T> Stamped<T> {
-    pub fn map<U>(self, map: impl FnOnce(T) -> U) -> Stamped<U> {
-        Stamped {
-            value: map(self.value),
-            revision: self.revision,
-        }
-    }
-}
-
 #[derive(Clone)]
 pub enum PartRule {
     ToTheEnd(fn(&str) -> usize),

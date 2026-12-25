@@ -179,17 +179,6 @@ impl Encounters {
         }
     }
 
-    pub fn pending_sync_names(&self) -> Vec<String> {
-        let waits = crate::combat_sync::CombatSync::pending_work;
-        self.run
-            .as_ref()
-            .map_or_else(Vec::new, |run| run.sync_names(waits))
-    }
-
-    pub fn pending_sync(&self) -> bool {
-        self.run.as_ref().is_some_and(Run::pending_sync)
-    }
-
     fn install_run(&mut self, mut run: Run, entry: RunEntry) {
         run.hold_file(InWindow(()));
         if let Some(snapshot) = &self.snapshot {

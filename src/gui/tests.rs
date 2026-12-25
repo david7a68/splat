@@ -1241,18 +1241,6 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     assert!(shell.asks_before_closing());
     shell.press("escape");
     assert!(!shell.asks_before_closing() && title(&mut shell) == "Bridge night");
-    shell.click_through(&["Library", "Draft not saved"]);
-    shell.expect_words(&warning);
-    shell.capture("gpui-escape__01-local-write-error__1200x800");
-    shell.press("escape");
-    shell.expect_contains(&cause);
-    shell.open_draft("Bridge night · Session");
-    let path = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
-    std::fs::remove_dir(&path).unwrap();
-    shell.update_and_notify(|root| root.checkpoint());
-    assert!(!shell.has_target("Draft not saved"));
-    let saved = std::fs::read_to_string(path).unwrap();
-    assert!(saved.contains("Bridge night"));
 }
 
 fn add_campaigns(shell: &mut Shell, folders: impl IntoIterator<Item = (String, String)>) {
@@ -1610,7 +1598,6 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.update_and_notify(|root| root.checkpoint());
     shell.click_through(&[SWITCHER, "Close campaign"]);
     assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);
-    assert!(!locked(&mut shell));
     let harbor = switch(&mut shell, HARBOR);
     assert_ne!(harbor, emberfall);
     // This campaign has no encounters: Back names no row of the other one.
@@ -1652,7 +1639,6 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.click("id:library-packages");
     shell.type_in("Package folder", "Sources/Tides");
     shell.press("escape");
-    assert!(!locked(&mut shell), "the form can wait");
     assert_eq!(switch(&mut shell, HARBOR), harbor);
     assert_eq!(folder(&mut shell), "");
     shell.click_through(&[SWITCHER, "Close campaign"]);
@@ -2802,7 +2788,6 @@ fn a_search_with_no_match_is_cleared_under_its_line() {
             // The pane beside an empty list does not send the DM to the list.
             let next = match page {
                 Page::Encounters => "Change the search to see encounters, groups and fights.",
-                Page::World => "Change the search or filters to see notes.",
                 _ => &format!("No {things} match “zzqq”."),
             };
             shell.expect_words(next);

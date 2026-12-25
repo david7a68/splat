@@ -232,7 +232,6 @@ struct Draft {
     /// The party's switch, the same on every sheet.
     stopped: bool,
     edits: SheetEdits,
-    #[serde(default)]
     before: Sources,
 }
 

@@ -404,10 +404,6 @@ impl Encounters {
         Some(design::layout::picker_folder(&row.path, &row.name).unwrap_or(&row.path))
     }
 
-    pub fn has_encounter(&self, id: Uuid) -> bool {
-        self.snapshot.is_none() || self.encounter_name(id).is_some()
-    }
-
     pub fn return_to(&mut self, id: Option<Uuid>) -> bool {
         let Some(id) = id else {
             self.leave_for_list();

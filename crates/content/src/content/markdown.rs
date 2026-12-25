@@ -272,9 +272,6 @@ fn add_table(
                 return Err("Empty data row".into());
             }
         }
-        if marker.mode == "rows" && !(0..rows.len()).all(|i| seen.contains(&i.to_string())) {
-            return Err("Row numbers must be contiguous from zero".into());
-        }
     }
     if rows.is_empty() {
         return Err("Empty data table; use a YAML block for empty values".into());
@@ -542,11 +539,6 @@ fn inventory(
                 .filter(|q| *q > 0)
                 .ok_or("Quantity must be a positive integer")?,
             equipment: equipment.into(),
-            attuned: match get("Attuned") {
-                "" | "false" => false,
-                "true" => true,
-                _ => return Err("Attuned must be true or false".into()),
-            },
             container: (!container.is_empty()).then(|| container.to_owned()),
         });
     }

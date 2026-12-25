@@ -1289,10 +1289,6 @@ impl Draft {
         }
     }
 
-    pub fn revision(&self) -> u64 {
-        self.core.revision
-    }
-
     pub fn edited(&mut self) {
         self.dropped = None;
         self.core.edited();
@@ -3133,7 +3129,6 @@ mod tests {
         assert!(save_folder(&campaign, "../outside").is_err());
         assert!(save_folder(&campaign, "  ").is_err());
         // The folder moved away: Splat names it and makes no new one.
-        fs::create_dir_all(&path).unwrap();
         assert_eq!(folder(&campaign).unwrap(), path);
         fs::rename(&path, dir.path().join("Moved meetings")).unwrap();
         let fault = folder_typed(&campaign).unwrap_err();

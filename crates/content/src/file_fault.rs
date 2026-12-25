@@ -104,23 +104,12 @@ impl FileFault {
         Self::of(Act::Save, path, error)
     }
 
-    pub fn delete(path: impl AsRef<Path>, error: &io::Error) -> Self {
-        Self::of(Act::Delete, path, error)
-    }
-
     pub fn make_folder(path: impl AsRef<Path>, error: &io::Error) -> Self {
         Self::of(Act::MakeFolder, path, error)
     }
 
     pub fn headline(&self) -> String {
         self.headline_naming(&self.path)
-    }
-
-    pub fn pane_headline(&self) -> String {
-        match self.kind {
-            Kind::Exists => "This note already exists.".into(),
-            _ => self.headline_naming("this note"),
-        }
     }
 
     pub fn headline_naming(&self, path: &str) -> String {

@@ -954,7 +954,6 @@ impl Ed<'_, '_> {
         if !known {
             self.pointer = Pointer::Idle;
             self.last_click = None;
-            self.s.probe.let_go(self.cx);
         }
         self.cx.notify();
     }

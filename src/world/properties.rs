@@ -50,11 +50,6 @@ fn unread_words(line: Option<usize>) -> String {
     format!("{words} Splat shows the note and changes nothing in them. Fix them in Obsidian.")
 }
 
-#[cfg(test)]
-thread_local! {
-    pub(crate) static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 impl Properties {
     pub fn read(front: Option<&str>) -> Self {
         let Some(front) = front else {
@@ -65,8 +60,6 @@ impl Properties {
             .map_or("", |(_, rest)| rest)
             .trim_end_matches(['\r', '\n']);
         let inner = inner.strip_suffix("---").unwrap_or(inner);
-        #[cfg(test)]
-        PARSED.set(PARSED.get() + 1);
         match serde_yaml_ng::from_str::<Value>(inner) {
             Ok(Value::Null) => Self::None,
             Ok(Value::Mapping(map)) if map.is_empty() => Self::None,

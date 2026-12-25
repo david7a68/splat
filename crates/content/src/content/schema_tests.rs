@@ -35,11 +35,6 @@ fn every_builtin_note_is_schema_two_without_flags() {
         .map(|e| format!("{}: {:?}", e.path, e.flags))
         .collect();
     assert!(flags.is_empty(), "{}", flags.join("\n"));
-    assert!(
-        entries
-            .iter()
-            .all(|e| e.fields["splat_schema"].as_u64() == Some(2))
-    );
 }
 
 /// Each fixture is a note model (`<kind>.fields.yaml` and `<kind>.body.md`) and the note

@@ -150,7 +150,6 @@ impl Sessions {
     pub fn gv_editing_details(&self) -> bool {
         self.view == View::Notes
             && self.gv_form_open()
-            && self.selected.is_some()
             && self.form.as_ref().and_then(Form::owner) == self.selected
             && self.session_open()
             && !self.folder_missing()
@@ -532,13 +531,6 @@ impl Sessions {
             drafts.claim::<(Option<Form>, Vec<Form>)>(&self.draft_editor, DraftKind::SESSION_FORM);
         if let Some((active, others)) = work {
             self.other_forms = others;
-            if let Some(at) = self
-                .other_forms
-                .iter()
-                .position(|form| form.owner().is_none())
-            {
-                self.other_forms.swap(0, at);
-            }
             if let Some(mut form) = active {
                 form.recovered = true;
                 let owner = form.owner();

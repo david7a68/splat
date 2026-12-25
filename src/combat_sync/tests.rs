@@ -5,8 +5,6 @@
 use super::*;
 use reqwest::Method;
 use serde_json::json;
-use splat::character::EntitySnapshot;
-use wire::*;
 fn remote() -> Remote {
     Remote::from_raw(123,30,&json!({"id":123,"canEdit":true,"removedHitPoints":5,"temporaryHitPoints":3,"deathSaves":{"successCount":0,"failCount":0},"conditions":[{"id":11,"level":null}],"spellSlots":[{"level":1,"used":1},{"level":2,"used":2}],"pactMagic":[{"level":2,"used":1}],"actions":{"class":[{"id":8,"entityTypeId":9,"name":"Second Wind","limitedUse":{"numberUsed":1}}]},"classSpells":[{"spells":[{"id":20,"entityTypeId":21,"definition":{"id":999,"entityTypeId":998,"name":"Gift spell"},"limitedUse":{"numberUsed":0}}]}]})).unwrap()
 }
@@ -825,24 +823,6 @@ fn a_restarted_sheet_owns_only_its_new_reply() {
             "only the first edit went, the correction awaits review (late={late})"
         );
     }
-}
-#[test]
-fn response_keeps_newer_edits_and_does_not_conflict_with_own_write() {
-    let mut confirmed = remote();
-    let mut sync = synced(&confirmed);
-    let hp = |spent| json!({"removedHitPoints": spent, "temporaryHitPoints": 0});
-    confirmed.groups.insert("hp".into(), hp(5));
-    let sent = confirmed.groups.clone();
-    sync.desired.insert("hp".into(), hp(8));
-    sync.accept(
-        Outcome {
-            remote: confirmed,
-            ..Outcome::default()
-        },
-        &sent,
-    );
-    assert_eq!(sync.desired["hp"], hp(8));
-    assert!(sync.blocked.is_empty() && sync.dirty());
 }
 #[test]
 fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {

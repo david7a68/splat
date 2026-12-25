@@ -190,11 +190,6 @@ impl Party {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn rested_after(&self, member: Uuid) -> Option<Uuid> {
-        self.rested.get(&member).copied()
-    }
-
     /// The members of this campaign are here, or nothing brings them.
     pub fn is_read(&self, campaign: Option<Uuid>) -> bool {
         let reads = self.reader.loading() && !self.reader.loaded;
@@ -1491,8 +1486,6 @@ mod tests {
         temp: 0,
     };
 
-    /// A Party tile says where its attack lands, as Library and run tiles do,
-    /// when the sheet gives it; a sheet without a distance keeps one line.
     #[test]
     fn a_sheets_attack_tile_says_where_it_lands() {
         let attack = |range: Value| json!({"name": "Dagger", "toHit": 6, "damage": {"value": {"diceString": "1d4", "fixedValue": 3}, "type": "Piercing"}, "range": range});
@@ -1503,7 +1496,6 @@ mod tests {
             words(json!({"origin": "Ranged", "value": 80, "longRangeValue": 320}))
                 .ends_with(". Range 80/320 ft.")
         );
-        // Must stay true: no distance, no second line, and the numbers are as before.
         for none in [Value::Null, json!({"origin": "Touch", "value": 0})] {
             let text = words(none);
             assert!(!text.contains("Reach") && !text.contains("Range"), "{text}");

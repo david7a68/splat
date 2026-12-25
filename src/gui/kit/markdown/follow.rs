@@ -90,7 +90,6 @@ pub(super) fn follow(
                 intent: rolls::Intent::Number,
                 ..rolls::Ask::action(Some(ctx), &roll_source(doc), link.clone(), None)
             };
-            let keys = window.modifiers();
             ask.hold(keys.shift, keys.control || keys.platform);
             ask.send(ctx);
         }

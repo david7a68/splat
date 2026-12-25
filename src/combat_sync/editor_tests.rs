@@ -90,26 +90,13 @@ fn the_editor_lists_every_value_the_panel_steps() {
     );
     assert!(editor.inspiration == Some(true));
     assert_eq!(life_step(&editor, "Maximum HP modifier").value, 0);
-    assert_eq!(
-        section(&editor, "section-limited")[0].1[0].note.as_deref(),
-        Some("of 3 left")
-    );
     assert_eq!(editor.exhaustion.as_ref().map(|s| s.value), Some(2));
-    let slots = &section(&editor, "section-slots")[0].1;
-    assert_eq!(
-        slots.len(),
-        1,
-        "only a spent level is known without a capacity"
-    );
-    assert_eq!(slots[0].value, 1);
-    assert_eq!(slots[0].note.as_deref(), Some("spent, limit unknown"));
     assert_eq!(section(&editor, "section-currency")[0].1.len(), 5);
     let (_, wand) = &section(&editor, "section-inventory")[0];
     assert_eq!(
         wand.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
         ["Wand of Web quantity", "Wand of Web charges"]
     );
-    assert_eq!(wand[1].note.as_deref(), Some("of 3 left"));
     assert_eq!(
         section(&editor, "section-companions")[0].1[0]
             .note

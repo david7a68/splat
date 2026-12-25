@@ -109,10 +109,6 @@ pub fn unreadable_note(path: &Path, text: &str) -> bool {
     text.lines().any(|line| line.starts_with("session_id:")) && parse_note(path, text).is_none()
 }
 
-pub fn unread(path: &Path) -> bool {
-    fs::read_to_string(path).map_or(true, |text| unreadable_note(path, &text))
-}
-
 pub fn list_notes(folder: &Path) -> Vec<Note> {
     let notes = note_paths(folder)
         .into_iter()

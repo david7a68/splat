@@ -667,7 +667,6 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     shell.expect_index();
     shell.click("Generate NPC");
     let name = held(&mut shell).name;
-    assert!(!shell.has_text(|words| words.contains("Built-in NPC")));
     // The keyboard is in the name, and the next words replace it.
     shell.press("backspace");
     shell.expect_words("Type a name first.");

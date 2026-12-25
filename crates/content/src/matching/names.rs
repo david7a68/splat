@@ -55,9 +55,6 @@ impl NameList {
     }
 
     pub fn name_fit(&self, place: usize, words: &str) -> Option<(u8, usize)> {
-        if place >= self.len() {
-            return None;
-        }
         super::name_fit(self.words.text(place), words)
     }
 }

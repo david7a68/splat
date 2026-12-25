@@ -38,7 +38,6 @@ use uuid::Uuid;
 pub struct SessionLink {
     pub id: Uuid,
     pub label: String,
-    pub mentions: Vec<String>,
 }
 
 pub fn fights_that_keep_hp(

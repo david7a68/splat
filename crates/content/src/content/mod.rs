@@ -85,7 +85,6 @@ mod tests;
 pub struct Entry(Arc<EntryData>);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename(deserialize = "EntryWire"))]
 pub struct EntryData {
     pub path: String,
     pub id: Uuid,
@@ -162,7 +161,6 @@ pub struct InventoryRow {
     pub item: Reference,
     pub quantity: u64,
     pub equipment: String,
-    pub attuned: bool,
     pub container: Option<String>,
 }
 
@@ -467,9 +465,6 @@ impl Entry {
                     "Add a Description heading after the Spell table.".into(),
                 ));
             }
-        }
-        if kind == "creature" && !fields.contains_key("splat_character") {
-            stat_blocks::complete_challenge_fields(&mut fields);
         }
         let copy = fields.contains_key("splat_external") && generated::parts(&text).intact;
         let entry = Self::from(EntryData {
@@ -1177,7 +1172,6 @@ pub struct Folder {
     generation: u64,
     uses: Vec<Arc<[uses::UseTarget]>>,
     users: HashMap<uses::UseTarget, Vec<usize>>,
-    uses_read: usize,
     entry_at: HashMap<String, usize>,
 }
 
@@ -1267,10 +1261,6 @@ impl Folder {
             .get(path)
             .map(|&at| &self.entries[at])
             .or_else(|| self.broken.get(path))
-    }
-
-    pub fn uses_read(&self) -> usize {
-        self.uses_read
     }
 
     pub fn text(&self, path: &str) -> Option<&str> {
@@ -1530,11 +1520,9 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         generation: READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         users: HashMap::new(),
         uses: Vec::with_capacity(reused.len()),
-        uses_read: 0,
     };
     for (i, prior) in reused.into_iter().enumerate() {
         let targets = prior.unwrap_or_else(|| {
-            folder.uses_read += 1;
             if let Some(links) = plain_links.remove(&i) {
                 return links.into();
             }

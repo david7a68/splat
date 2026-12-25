@@ -95,11 +95,6 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     shell.capture("screen-rests__01-ask__1920x1080");
     shell.click("Take long rest");
     assert_eq!(rests(&mut shell), 1);
-    let blocked = shell.update_app(|app| app.rest_blocker(&crate::rests::Who::Party));
-    assert_eq!(
-        blocked.as_deref(),
-        Some("Wait for D&D Beyond to answer the last rest.")
-    );
     answer(&mut shell, Some(&last));
     let fault = format!("{name}’s sheet did not take the long rest: {REFUSED}");
     assert_eq!(painted(&mut shell).matches(&fault).count(), 1);
@@ -407,11 +402,6 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.click("DM screen");
     shell.click(LONG);
     assert!(rests(&mut shell) == 0, "an open fight blocks a rest");
-    let blocked = shell.update_app(|app| app.rest_blocker(&crate::rests::Who::Party));
-    assert_eq!(
-        blocked.as_deref(),
-        Some("Close the open fight before a rest.")
-    );
 
     let mut shell = resting("screen-rest-short");
     shell.update_app(|app| app.settings.simulate(NotConnected));

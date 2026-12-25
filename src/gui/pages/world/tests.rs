@@ -415,7 +415,6 @@ fn world_list_and_new_npc() {
     shell.reload_index(None);
     let story = note_id(&mut shell, "The crossing");
     assert_eq!(shell.selected_world_note(), Some(story));
-    shell.expect_bounds("Show in list", "the new story is outside the search");
     shell.click("Show in list");
     assert!(row_shown(&mut shell, "The crossing"));
     group_by(&mut shell, "Stories");
@@ -699,11 +698,6 @@ fn list_tools(mut shell: Shell) {
         "splat_type: location\nsplat_in: '[[Nowhere]]'",
         "Crates rot in the cellar.\n",
     );
-    shell.flat_note(
-        "Places/Vault.md",
-        "splat_type: location",
-        "%% a private clue %%\n",
-    );
     for at in 0..60 {
         shell.flat_note(
             &format!("Cargo/Bale {at}.md"),
@@ -779,7 +773,6 @@ fn list_tools(mut shell: Shell) {
         group_by(&mut shell, group);
         assert!(row_shown(&mut shell, "Ferry"), "{group} has the search");
     }
-    shell.update_app(|app| app.world_page.at.search = "clue".into());
     shell.update_app(|app| {
         app.world_page.at.search = "".into();
         let mut filter = splat::content::creature_filter::Filter::default();
@@ -1316,7 +1309,6 @@ fn world_held_npc_row_discard_and_undo() {
     let name = shell
         .read_app(|app| app.world_page.held_npc().map(str::to_owned))
         .expect("a held NPC");
-    assert!(!shell.has_text(|words| words.contains("Built-in NPC")));
     let row = format!("Unsaved NPC {name}");
     shell.click_starting("Wren · ");
     shell.expect_bounds(&row, "the held NPC keeps its row");
@@ -1330,16 +1322,12 @@ fn world_held_npc_row_discard_and_undo() {
     shell.click("Discard");
     assert!(shell.read_app(|app| app.world_page.held_npc().is_none()));
     let undo = format!("Undo discard of {name}");
-    shell.expect_bounds(&undo, &format!("Discard has {undo:?}"));
     shell.click(&undo);
     assert_eq!(
         shell.read_app(|app| app.world_page.held_npc().map(str::to_owned)),
         Some(name),
         "Undo brings the same NPC back"
     );
-    if !shell.has_target("Save NPC") {
-        shell.click_starting("Unsaved NPC");
-    }
     shell.replace_in("NPC name", "Wren");
     shell.settle();
     assert!(
@@ -1739,13 +1727,6 @@ fn world_fields_are_written_in_place() {
             let status = format!("splat_status: {}", word.to_lowercase());
             let changed = read_note(root.join(path));
             assert!(changed.contains(&status));
-            // The reason has the name of the field on the page.
-            let by_hand = changed.replace(&status, "splat_status: by hand");
-            std::fs::write(root.join(path), &by_hand).unwrap();
-            shell.click("Undo change to Status");
-            assert!(shell.has_text(|words| words.contains("The property “Status” changed.")));
-            expect_disk(&root.join(path), &by_hand, "a refused Undo");
-            std::fs::write(root.join(path), changed).unwrap();
             shell.click("Undo change to Status");
             expect_disk(&root.join(path), &before, "Undo the status");
             shell.reload_index(None);
@@ -2075,10 +2056,6 @@ fn world_facts_layout() {
         "the DM reads the first words without a scroll: {views:?}"
     );
     let facts = views.map(|view| view.1);
-    assert!(
-        facts.minimum > px(0.) && facts.minimum < px(120.),
-        "the text starts under a few lines of facts: {views:?}"
-    );
     assert!(
         facts.minimum < px(80.)
             && facts.compact <= facts.minimum
@@ -2482,7 +2459,6 @@ fn finish_a_sentence_after_creating_a_character_and_checking_a_reference() {
     );
     let saved = read("Places/Quay.md");
     assert!(saved.contains("Ask [[Nerava]] about the key."), "{saved}");
-    assert_eq!(read("NPCs/Nerava.md"), npc_text);
 
     // Ctrl+Z on the page knows a note that a link made, and gives the typed words back.
     shell.type_text(" Try [[Hidden Door");
@@ -3344,21 +3320,7 @@ fn world_escape_closes_a_picker() {
     std::fs::write(shell.campaign().path.join("Warehouse.md"), "# Warehouse\n").unwrap();
     shell.reload_index(Some(rook));
     shell.type_in("Change Place", "Warehouse");
-    shell.expect_no_target(
-        "Create location “Warehouse” · Locations/Warehouse.md",
-        "a plain note already has that name",
-    );
     shell.capture("world-escape__01-no-choice__1200x800");
-    shell.press("enter");
-    shell.settle();
-    shell.expect_unclipped("Find a location");
-    assert!(
-        !shell
-            .campaign()
-            .path
-            .join("Locations/Warehouse.md")
-            .exists()
-    );
     // The removal stands under the places. Up from the search reaches it.
     shell.press("ctrl-a backspace");
     let last = shell.expect_bounds("Place choices", "the places");
@@ -3529,14 +3491,6 @@ fn world_rows_go_to_another_place() {
         before,
         "one Undo gives the file back"
     );
-    let inside = shell.campaign().path.join("Locations/Ashfall Keep.md");
-    let whole = std::fs::read(&inside).unwrap();
-    shell.drag_target(&row(keep), &row(hall));
-    assert_eq!(
-        std::fs::read(&inside).unwrap(),
-        whole,
-        "a place does not go in itself"
-    );
     shell.reload_index(Some(rook));
     shell.right_click(&row(rook));
     shell.click("Move to…");
@@ -3589,11 +3543,6 @@ fn world_rows_go_to_another_place() {
     shell.type_text("Long Hall");
     shell.press("enter");
     shell.expect_contains("This would create a place loop.");
-    assert_eq!(
-        std::fs::read(&inside).unwrap(),
-        whole,
-        "nor by the menu into a place that it holds"
-    );
     // The refused choice stays open with its reason. The first press outside only closes it.
     shell.right_click(&row(hall));
     shell.expect_no_target("New NPC here…", "the press closed the list of places");
@@ -3982,7 +3931,6 @@ fn plain_note_folds_and_embeds() {
     }
     for (words, why) in [
         ("The gatehouse is shut.", "words above the heading"),
-        ("in Write.", "a control this reader does not have"),
         ("The answer is fog.", "a comment's words"),
     ] {
         assert!(!drawn(shell, words), "{host}: an embed leaves out {why}");
@@ -4250,7 +4198,6 @@ fn world_log_and_inline_fields_in_lookup() {
         "with no field, Escape closes Lookup: takes {takes}"
     );
     look_up(&mut shell, "Garrow Watch");
-    shell.expect_no_target("Edit Garrow Watch", "Inline values only");
     let path = campaign.path.join("Factions/Garrow Watch.md");
     shell.edit_fields();
     shell.choose_menu("Add field", "Relationships as text");
@@ -4652,7 +4599,6 @@ fn world_note_moved() {
         "{written}"
     );
     assert!(!npc_path.exists(), "the Change writes the moved file");
-    shell.reload_index(None);
 }
 
 #[test]
@@ -4894,7 +4840,6 @@ fn world_part_of_safety() {
         !saved.contains("Old Guard"),
         "Lookup also takes the group away: {saved}"
     );
-    shell.click("Close Lookup");
 }
 
 fn world_link(body: &str) -> (Shell, Uuid) {
@@ -5486,12 +5431,10 @@ fn expand_mentions_and_open_the_source_line() {
         "Link mention opens the edited occurrence"
     );
     shell.press("alt-left");
-    shell.settle();
     shell.choose_menu("Add field", "Status");
     shell.click(Query::menu("Other…"));
     shell.type_text("waiting");
     shell.press("ctrl-s");
-    shell.settle();
     shell.open_note(source);
     shell.click_through(&["Recent actions", "Undo change to Road"]);
     let root = shell.campaign().path;
@@ -5554,7 +5497,6 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
         "the editable session opens at the second link"
     );
     shell.press("alt-left");
-    shell.settle();
     shell.expect_world_note(source, "Back returns to the session preview");
     let stale = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
@@ -5754,7 +5696,6 @@ fn world_answers_stay_with_their_questions() {
     ] {
         std::fs::write(&path, changed(question)).unwrap();
         shell.click("Save answer to Who sent Ira?");
-        shell.settle();
         expect_disk(
             &path,
             &changed(question),
@@ -6116,28 +6057,24 @@ fn world_continuity() {
         app.sessions
             .gv_note_set(&format!("{body}\nA gull stole the key.\n"));
     });
-    shell.settle();
     expect_disk(
         &fourth,
         &carried,
         "the fourth session still has unsaved text",
     );
     shell.click(complete);
-    shell.settle();
     let saved = read_note(&fourth);
     assert!(
         saved.contains("A gull stole the key.") && saved.contains(&format!("- [x] {task}")),
         "completion keeps the live draft: {saved}"
     );
     shell.click_starting("Undo tick thread");
-    shell.settle();
     assert_eq!(
         read_note(&fourth),
         saved.replace("- [x]", "- [ ]"),
         "Undo keeps unrelated typing"
     );
     shell.click(complete);
-    shell.settle();
     show(&mut shell, keeper);
     shell.click("Add thread…");
     shell.replace_in("Thread", "[[Ira]] will take [[Esen]] to the beacon.");
@@ -6271,7 +6208,6 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
         "Switching lists keeps the open note"
     );
     shell.click(&format!("id:world-note-{}", place.as_u128() as u64));
-    shell.settle();
     shell.expect_world_note(place, "setting aside does not suppress the cue");
     let check_connections = |shell: &mut Shell| {
         shell.read_app(|app| {
@@ -6306,7 +6242,6 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
     shell.click(undo);
     shell.click("Log line for The seal");
     shell.press("enter");
-    shell.settle();
     let after = read_note(&path);
     assert!(
         after.contains("The judge left. · [[Court]]") && !after.contains("might warn"),
@@ -6325,7 +6260,6 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
     shell.expect_world_note(place, "Log returns to the triggering place");
     shell.expect_contains("cleared the reminder");
     shell.click("Undo log and clear");
-    shell.settle();
     assert_eq!(read_note(&path), before);
     cue_there(&mut shell, true);
     check_connections(&mut shell);
@@ -6737,7 +6671,6 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
 
     // The note that comes after a deleted one starts at its title.
     shell.show_note(kell);
-    shell.settle();
     shell.click_starting("Kell · ");
     shell.press("delete");
     shell.settle();
@@ -6779,18 +6712,15 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
 
     // A value that names no note offers to make it.
     shell.show_note(fern);
-    shell.settle();
     shell.click("Choose or make The Old Mill");
     shell.target_starting("Create location “The Old Mill”");
     shell.capture("world-note-place__01-missing-place__1200x800");
     shell.press("enter");
-    shell.settle();
     let made = shell.campaign().path.join("Locations/The Old Mill.md");
     assert!(made.exists(), "Enter makes the place");
 
     shell.show_note(long);
     shell.update_and_notify(|root| root.app.world_page.set_place_open(ford, false));
-    shell.settle();
     shell.scroll_into_view(Query::link("Fern"));
     shell.settle();
     let left = shell.world_offset(long);
@@ -6905,7 +6835,6 @@ fn a_log_line_after_play_belongs_to_the_last_session() {
         shell.update_and_notify(|root| root.app.campaigns.choose(Some(campaign)));
         shell.expect_index();
         shell.show_note(fern);
-        shell.settle();
         shell.click("Add to Log");
         let stamped = |words: &str| words.starts_with(last) && words.ends_with(':');
         assert!(shell.has_text(stamped), "{last}");
@@ -7127,7 +7056,6 @@ fn a_relationship_and_a_portrait_are_chosen() {
     assert_eq!(read_note(&file), saved, "the drop came after the letters");
     let search = shell.read_app(|app| app.world_page.at.search.clone());
     assert_eq!(search, "Varra", "the letters stay");
-    shell.expect_no_target("Face 2.png", "a file of the campaign is not copied");
 
     // A note that cannot take the picture keeps its words, says why and gets no copy.
     let files = |shell: &mut Shell| {

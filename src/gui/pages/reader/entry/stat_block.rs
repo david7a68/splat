@@ -193,9 +193,6 @@ fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
     let (chip, name) = (&action.1, view.name);
     let (number, source) = plain::numbered(paragraph);
     let fight = out.view.combat.is_some();
-    if fight {
-        combat::paragraph(out, &chip.text.clone().into());
-    }
     let title = title_of(chip);
     let ready = title.strip_prefix(&*name).unwrap_or_default().trim();
     let ready = ready.trim_matches(['(', ')']).to_owned();

@@ -1218,9 +1218,6 @@ fn unread_file(file: &crate::encounter_run::UnreadRunFile) -> kit::Message {
     let message = kit::Message::new(kit::Tone::Warning, SharedString::from(file.words.clone()))
         .small()
         .whole(id("words"), SharedString::from(file.detail.clone()));
-    if !file.path.is_absolute() {
-        return message;
-    }
     message.action(kit::OpenFile::Show(file.path.to_path_buf()).link(id("show")))
 }
 

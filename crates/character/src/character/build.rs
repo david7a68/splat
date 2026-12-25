@@ -428,9 +428,6 @@ fn subclass_keys(class: &str) -> Vec<String> {
 }
 pub fn subclass_features(key: &str, level: u32) -> Result<Vec<GrantedFeature>, String> {
     let p = rule(key).map_err(|_| format!("Unknown subclass {key}"))?;
-    if !subclass_keys(&text(&p["class"])).iter().any(|k| k == key) {
-        return Err(format!("Unknown subclass {key}"));
-    }
     Ok(list(&p["feature_grants"])
         .iter()
         .filter_map(|v| {

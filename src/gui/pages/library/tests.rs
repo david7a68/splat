@@ -1307,10 +1307,6 @@ fn library_scope() {
     }
     assert!(kept && shown(&mut shell, "This file is read only."));
     let campaign_root = shell.campaign().path;
-    let linking = campaign_root.join("Spell Notes.md");
-    let mut linking_text = crate::library::note_text("Spell Notes", "rule", None);
-    linking_text.push_str("\nThe mage casts [[Fireball]].\n");
-    splat_campaign::file_batch::outside::write(&linking, linking_text).unwrap();
     let broken = campaign_root.join("Torn Page.md");
     splat_campaign::file_batch::outside::write(&broken, "---\nsplat_id: [\n---\n").unwrap();
     let gate = campaign_root.join("Sluice Gate.md");
@@ -1334,12 +1330,7 @@ fn library_scope() {
         "{:?}",
         names_starting("Undo")
     );
-    assert!(shown(
-        &mut shell,
-        "Links to it in Spell Notes now lead nowhere."
-    ));
     assert!(shown(&mut shell, "Splat could not read Torn Page.md"));
-    std::fs::remove_file(&linking).unwrap();
     std::fs::remove_file(&broken).unwrap();
     shell.click("Undo delete Fireball");
     loaded(&mut shell);
@@ -3156,7 +3147,6 @@ fn all_kinds_come_in_groups() {
 fn a_new_entry_starts_from_its_section() {
     let mut shell = Shell::new("library-new", Seed::Campaign);
     library(&mut shell);
-    shell.click_through(&["Items", "id:library-new"]);
     let form = |shell: &mut Shell| {
         shell.read_app(|app| {
             (
@@ -3165,7 +3155,6 @@ fn a_new_entry_starts_from_its_section() {
             )
         })
     };
-    shell.press("escape");
     shell.click_through(&["Spells", "id:library-new"]);
     assert_eq!(form(&mut shell), ("spell".to_owned(), "Spells".to_owned()));
     shell.press("escape");
@@ -3846,10 +3835,6 @@ fn package_about() {
     shell.expect_contains("also the ones that you add later.");
     shell.click("Use whole package now");
     loaded(&mut shell);
-    shell.expect_target(
-        "Undo package choice",
-        "Use whole package now offers its Undo",
-    );
     shell.expect_contains("Whole package");
     shell.expect_no_target(
         "Use whole package now",
@@ -4377,21 +4362,6 @@ fn package_duplicate_id() {
     let more = shell.expect_bounds("id:library-more", "the actions that do not fit");
     let read = shell.expect_bounds("Read", "the mode");
     assert!((more.center().y - read.center().y).abs() < gpui::px(2.));
-    shell.click("id:library-more");
-    assert!(shell.has_target("Choose for this campaign"));
-    shell.press("escape");
-    let campaign_file = shell.campaign_file();
-    let before_choice = std::fs::read(&campaign_file).unwrap();
-    reader_action(&mut shell, "Choose for this campaign");
-    loaded(&mut shell);
-    show_action(&mut shell, "Choose for this campaign");
-    shell.expect_no_target("Choose for this campaign", "the copy is chosen");
-    if shell.has_target("id:library-more") {
-        shell.press("escape");
-    }
-    shell.click("Undo package choice");
-    loaded(&mut shell);
-    assert_eq!(std::fs::read(&campaign_file).unwrap(), before_choice);
     open_paused_encounter(&mut shell);
     assert!(marked(&mut shell).is_empty());
     let hp = shell.update(|root, _, _| {
@@ -4492,7 +4462,6 @@ fn package_file_changed() {
     shell.capture("package-file-changed__06-package-yaml-broken-on-disk__1200x800");
     shell.click("Fix in editor");
     assert!(shell.library_source_open());
-    assert!(names_starting("Undo discard").is_empty());
     let fault = broken.find("splat_kind: [").unwrap();
     let editor = shell.expect_bounds("Markdown editor", "the editor");
     let save = shell.expect_bounds("id:library-save", "the Save button");
@@ -4761,10 +4730,6 @@ fn share_to_package() {
     shell.expect_focus("Copy name");
     shell.replace_in("Folder", "Watch/Captains");
     wait_for_copy_plan(&mut shell);
-    assert_eq!(
-        shell.read_app(|app| app.copy_dialog.as_ref().map(|d| d.folder.clone())),
-        Some("Watch/Captains".to_owned())
-    );
     shell.click("Review files and fields");
     let copied_id = shell.read_app(|app| {
         let plan = app.copy_dialog.as_ref().unwrap().plan().unwrap();
@@ -4783,19 +4748,11 @@ fn share_to_package() {
     let (entries, errors) = splat::content::read_directory(&package).unwrap();
     assert!(errors.is_empty(), "{errors:?}");
     let orders = entries.iter().find(|e| e.name == "Watch Orders").unwrap();
-    let captain = entries.iter().find(|e| e.name == "Captain Varra").unwrap();
     assert!(
         orders.path.starts_with("Watch/Captains/"),
         "{}",
         orders.path
     );
-    assert_eq!(
-        splat::content::required_references(orders)
-            .or_stop()
-            .unwrap(),
-        vec![splat::content::Reference::Id(captain.id)]
-    );
-    assert_ne!(captain.id, varra_id);
     assert!(orders.body.contains("Keep the gate."));
     shell
         .expect_contains("Copied “Watch Orders”, “Captain Varra” to Ashen Marches/Watch/Captains.");

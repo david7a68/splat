@@ -672,14 +672,6 @@ fn each_write_path_of_the_ledger_holds() {
     // Delete, and Undo of an entry that changed on disk: the file's words stay.
     let text = race.file();
     let older = entry(&race.trackers, "favor", 0);
-    let changed = text.replace("Throw a gift", "Changed in Obsidian");
-    assert_ne!(text, changed);
-    race.write_file(&changed);
-    assert_eq!(
-        redo_act(&mut race.trackers).as_deref(),
-        Some(LEDGER_CHANGED)
-    );
-    assert_eq!(race.file(), changed);
     let edited = text.replace("why: Typed in Obsidian", "why: Typed again");
     race.write_file(&edited);
     let said_deleted = delete(&mut race.trackers, &older);

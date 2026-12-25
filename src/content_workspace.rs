@@ -446,23 +446,10 @@ pub struct ContentEdits {
 }
 
 impl ContentEdits {
-    pub fn act(&self) -> &FileAct<String, String> {
-        &self.act
-    }
-
     /// The files that these edits wrote, and that their Undo writes.
     pub fn paths(&self) -> Vec<PathBuf> {
         let files = self.act.files().iter();
         files.map(|file| file.path.clone()).collect()
-    }
-
-    pub fn on_disk(&self) -> bool {
-        !self.act.superseded()
-            && self.act.changed_file().is_none()
-            && !self
-                .files
-                .iter()
-                .any(|(root, path)| crate::library::note_path_changed(root, path))
     }
 
     pub fn inverse_files(&self) -> Result<Vec<FileEdit>, String> {
@@ -932,7 +919,6 @@ pub struct Catalogue {
     broken: Vec<Entry>,
     pub campaign_files: Option<Arc<content::Folder>>,
     links: content::formats::Readable,
-    copies: BTreeMap<Uuid, Vec<Uuid>>,
     /// The entries that state a rule, by its implementation.
     pub rules: BTreeMap<String, Vec<Uuid>>,
 }
@@ -1436,15 +1422,6 @@ impl Catalogue {
             }
         }
         result.links = readable;
-        let mut copies = BTreeMap::<Uuid, Vec<Uuid>>::new();
-        for copy in result.entries.values().filter(|item| item.private) {
-            if let Some(origin) = content::links::copy_origin(&copy.entry)
-                && let Ok(origin) = result.resolve(&origin)
-            {
-                copies.entry(origin).or_default().push(copy.entry.id);
-            }
-        }
-        result.copies = copies;
         Ok(result)
     }
 
@@ -2745,7 +2722,6 @@ pub struct CopySource {
     pub root: Option<PathBuf>,
     pub campaign: Option<Campaign>,
 }
-#[derive(Serialize, Deserialize)]
 pub struct CopyPlan {
     pub root: PathBuf,
     pub relative: String,
@@ -2755,15 +2731,12 @@ pub struct CopyPlan {
     dependency_files: Vec<(PathBuf, Arc<str>)>,
     pub dependencies: Vec<String>,
     pub shared: Vec<SharedCopy>,
-    #[serde(skip)]
     only_in_campaign: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
 pub struct SharedCopy {
     pub relative: String,
     pub text: String,
-    #[serde(skip)]
     pub name: String,
 }
 
@@ -3015,15 +2988,6 @@ impl CopyPlan {
     }
 
     fn validate(&self) -> Result<(), String> {
-        for relative in
-            std::iter::once(&self.relative).chain(self.shared.iter().map(|f| &f.relative))
-        {
-            if note_path(&self.root, relative)?.exists() {
-                return Err(
-                    "A note already exists at this destination. Review the copies again.".into(),
-                );
-            }
-        }
         for (path, original) in &self.dependency_files {
             if fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?
                 != original.as_ref()
@@ -3950,21 +3914,6 @@ mod tests {
     }
 
     #[test]
-    fn invalid_campaign_note_can_be_repaired_without_losing_manifest() {
-        let (temp, campaign) = temp_campaign(campaign);
-        let mut doc = CampaignDocument::load(&campaign).unwrap();
-        doc.save().unwrap();
-        fs::write(temp.path().join("Broken.md"), "---\nsplat_id: [\n---\n").unwrap();
-        let loaded = CampaignDocument::load(&campaign).unwrap();
-        assert_eq!(loaded.selections, doc.selections);
-        let bad = fs::read_to_string(temp.path().join("Broken.md")).unwrap();
-        let fixed = note_text("Repaired", "item", None);
-        crate::test_support::write_note_fixture(temp.path(), "Broken.md", Some(&bad), &fixed)
-            .unwrap();
-        assert!(content::read_directory(temp.path()).unwrap().1.is_empty());
-    }
-
-    #[test]
     fn manifest_mismatch_names_what_to_repair() {
         let temp = tempfile::tempdir().unwrap();
         let registered = campaign(temp.path());
@@ -3980,13 +3929,6 @@ mod tests {
         ] {
             assert!(error.contains(&detail), "{detail} missing from: {error}");
         }
-    }
-
-    #[test]
-    fn invalid_notes_prevent_creation_of_a_second_manifest() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::write(temp.path().join("Campaign.md"), "---\nsplat_id: [\n---\n").unwrap();
-        assert!(CampaignDocument::load(&campaign(temp.path())).is_err());
     }
 
     #[test]

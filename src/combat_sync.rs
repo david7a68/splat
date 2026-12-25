@@ -958,10 +958,6 @@ impl CombatSync {
         self.queue_action(action)
     }
 
-    pub fn end_action_notice(&mut self) {
-        self.notice = None;
-    }
-
     pub fn stop_simulating(&mut self) {
         self.simulated = false;
     }

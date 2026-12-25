@@ -3,7 +3,6 @@
 use super::*;
 use crate::sessions::{NoteUndo, WriteUndo};
 use splat_campaign::file_batch::{self, FileAct, Print, trash::Bin};
-use splat_content_ui::requests::Ask;
 use std::{cell::RefCell, collections::HashMap};
 
 const FILES_CHANGED: &str =

@@ -336,7 +336,6 @@ fn taken<T>(root: &mut SplatRoot, result: Result<T, String>) -> Option<T> {
 /// A refusal stands at the foot of the page. The one that play ends lies over the grid as a result
 /// does and leads to play, so no tile moves under the pointer.
 fn refuse(root: &mut SplatRoot, why: String) {
-    use crate::sessions::page::play::OnScreen;
     match root.app.sessions.on_screen() {
         OnScreen::Next(session) if why == tiles::section::PLAY_FIRST => {
             end_refusal(root);
@@ -1029,7 +1028,6 @@ pub(crate) fn pin_footer(
     _: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    use crate::sessions::page::play::OnScreen;
     let now = (root.app.page, root.app.screen.revision());
     let next = match root.app.sessions.on_screen() {
         OnScreen::Next(session) => Some(session),

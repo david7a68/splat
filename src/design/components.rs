@@ -72,10 +72,6 @@ pub fn hp_state(hp: Option<i64>, max: Option<i64>) -> HpState {
     }
 }
 
-pub fn hp_color(state: HpState) -> Color {
-    colors().hp.for_state(state)
-}
-
 impl<C> Hp<C> {
     pub fn for_state(self, state: HpState) -> C {
         match state {

@@ -142,7 +142,6 @@ enum View {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GeneratedCard {
     pub campaign: Uuid,
-    #[serde(default)]
     pub place: Option<Arc<world::SuggestedPlace>>,
     pub npc: Generated,
     pub problems: Vec<TableProblem>,
@@ -1109,10 +1108,6 @@ impl Lookup {
             Nav::Show(id) => id,
         };
         self.here.waiting_for = Some(WaitingFor::Id(id));
-    }
-
-    pub fn open_action_label(&self) -> Option<&'static str> {
-        self.open_label(self.showing())
     }
 
     /// The page that has this entry or note, as the words of an action.

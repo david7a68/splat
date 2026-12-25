@@ -74,9 +74,6 @@ fn folder_recovery_requires_exactly_one_matching_identity() {
     fs::create_dir(&copy).unwrap();
     fs::write(copy.join("Package.md"), text).unwrap();
     assert!(relocated_package(&module, &[]).is_none());
-    crate::hermetic::closed::next_folder(moved.clone());
-    assert_eq!(crate::hermetic::pick_folder(Some(temp.path())), Some(moved));
-    assert!(crate::hermetic::pick_folder(None).is_none());
 }
 
 #[cfg(test)]

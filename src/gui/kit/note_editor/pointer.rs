@@ -391,7 +391,6 @@ impl Ed<'_, '_> {
         }
         self.end_drag();
         self.pointer = Pointer::Idle;
-        self.s.probe.let_go(self.cx);
     }
 
     /// Puts the caret at a point of the page that Page Up or Page Down gave, as a click does. Above

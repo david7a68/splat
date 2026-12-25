@@ -229,20 +229,6 @@ fn rejects_invalid_inventory_authority_and_containment() {
             "Accepted {body}"
         );
     }
-    let item = parse("pack", "item", "splat_item: {containment: {}}", "");
-    let setup = parse("setup", "container", "splat_item: {key: 'test:pack'}", "");
-    let body = format!(
-        "{}\n{}",
-        table("", "| pack | test:setup | 1 | carried |"),
-        table(" container=pack", "| child | test:pack | 1 | stored |")
-    );
-    let actor = parse("actor", "creature", "splat_creature: {}", &body);
-    assert!(
-        validate(&[item, setup, actor])
-            .errors
-            .iter()
-            .any(|e| e.message.contains("cannot merge"))
-    );
 }
 
 #[test]

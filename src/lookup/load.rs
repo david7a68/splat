@@ -129,7 +129,6 @@ fn same_identity(a: &Item, b: &Item) -> bool {
     };
     let (x, y) = (&a.entry, &b.entry);
     (x.id, &x.name, &x.path, &x.key) == (y.id, &y.name, &y.path, &y.key)
-        && links::names_of(x) == links::names_of(y)
         && links::copy_origin(x) == links::copy_origin(y)
         && world::aliases(x) == world::aliases(y)
         && world::link_values(x, "part_of") == world::link_values(y, "part_of")

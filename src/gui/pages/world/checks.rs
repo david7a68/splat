@@ -601,11 +601,6 @@ pub(super) fn question_row(
     let answer = page.answer_for(index, line);
     let resolved = tick.as_ref().is_some_and(Tick::reopening);
     let row = kit::flex_row();
-    #[cfg(test)]
-    let row = row.id(format!(
-        "world-question-{}-{at}",
-        index.items[line.page].entry.id
-    ));
     let action = if resolved { "Reopen" } else { "Resolve" };
     let tick_box = kit::Checkbox::new(("world-tick", at), "", resolved)
         .of_line(line.words.clone())

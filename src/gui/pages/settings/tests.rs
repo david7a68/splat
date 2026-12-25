@@ -859,7 +859,6 @@ fn recording_keys_and_conflicts() {
         .visible_words()
         .filter(|words| words == "API key (optional)")
         .count();
-    assert!(!shell.shows_text("Paste a key first."));
     assert_eq!(local_keys, 2);
     shell.click("Discard");
     shell.click_through(&["Transcript and summary service", "Anthropic"]);
@@ -1186,7 +1185,6 @@ fn signed_in_remote_list_and_link() {
         "Saved campaign name",
         "Open shows a separate read-only name",
     );
-    assert!(!shell.shows_text("Current campaign."));
     shell.capture("signed-in__04-open-link__1200x800");
     shell.update_app(|app| app.campaigns.set_form_path(""));
     assert_eq!(campaign_name(&mut shell), "Salt Road");

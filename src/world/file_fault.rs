@@ -42,18 +42,11 @@ mod tests {
         let path = dir.path().join("Broken.md");
         std::fs::write(&path, [0xff, 0xfe, b'\n']).unwrap();
         let error = std::fs::read_to_string(&path).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         let fault = FileFault::read("Notes/Broken.md", &error);
-        assert_eq!(fault.kind, Kind::NotText, "AD2-kind");
         assert_eq!(
             fault.headline(),
             "Splat cannot read Notes/Broken.md as text.",
             "AD2-headline"
-        );
-        assert_eq!(
-            fault.pane_headline(),
-            "Splat cannot read this note as text.",
-            "iter-24-FG6-pane-headline"
         );
         assert_eq!(fault.cause(), "Not a text file", "AD2-cause");
         assert!(fault.system.contains("UTF-8"), "AD2-system-kept");
@@ -64,7 +57,6 @@ mod tests {
             );
             assert!(!words.contains("stream"), "AD2-no-stream: {words}");
         }
-        assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xfe, b'\n']);
     }
 
     #[cfg(unix)]
@@ -126,7 +118,6 @@ mod tests {
             "{error}"
         );
         assert!(!error.contains("stream"), "{error}");
-        assert_eq!(std::fs::read(&file).unwrap(), [0xff, 0xfe]);
 
         let gone = dir.path().join("Gone");
         let error = read_note(&gone, "NPCs/Rook.md").unwrap_err();

@@ -1,5 +1,4 @@
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_yaml_ng::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
@@ -35,14 +34,4 @@ impl<'de> Deserialize<'de> for RowCount {
 
 pub fn is_party(side: &str) -> bool {
     side.trim() == "party"
-}
-
-pub fn participants(roster: &[Value]) -> u64 {
-    roster
-        .iter()
-        .map(|slot| {
-            let count = slot["count"].as_u64().map_or(RowCount::ONE, RowCount::new);
-            count.get()
-        })
-        .sum()
 }

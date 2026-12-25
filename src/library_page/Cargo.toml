@@ -10,7 +10,6 @@ test-support = ["splat-content-ui/test-support"]
 
 [dependencies]
 splat-campaign = { path = "../../crates/campaign" }
-splat-character = { path = "../../crates/character" }
 splat-content = { path = "../../crates/content" }
 splat-content-ui = { path = "../content_ui" }
 splat-design = { path = "../design" }
@@ -20,5 +19,4 @@ uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"
 
 [dev-dependencies]
-serde_json = "1"
 splat-content-ui = { path = "../content_ui", features = ["test-support"] }

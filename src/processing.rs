@@ -1175,20 +1175,8 @@ pub fn start(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub use simulated::take_context as take_simulated_context;
-
-#[cfg(any(test, feature = "test-support"))]
 mod simulated {
     use super::*;
-
-    thread_local! {
-        static LAST_CONTEXT: std::cell::RefCell<Option<String>> =
-            const { std::cell::RefCell::new(None) };
-    }
-
-    pub fn take_context() -> Option<String> {
-        LAST_CONTEXT.take()
-    }
 
     impl Job {
         pub fn held(recording: PathBuf, progress: Progress) -> Self {
@@ -1204,7 +1192,6 @@ mod simulated {
     }
 
     pub(super) fn run(request: &Request, approved: AudioPlan) -> Result<Option<String>, String> {
-        LAST_CONTEXT.set(Some(request.context.clone()));
         let start = read_start(request, approved)?;
         let transcript = Transcript {
             parts_done: 1,

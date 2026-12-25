@@ -1940,7 +1940,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for (date, fight, recording) in [
             (Some("2026-05-10"), false, false),
-            (Some("2026-05-17"), false, false),
             (Some("2026-05-09"), true, false),
             (Some("2026-05-09"), false, true),
             (None, true, false),

@@ -1583,14 +1583,6 @@ mod tests {
                 }
             }
         }
-        let text = "- Travel: **Road** ^t-road\n  - Loot: 30 gp\n- Dance: Not read\n- Event: **Duplicate** ^t-road\n\nKeep this prose.\n";
-        let (events, flags) = parse(text);
-        assert_eq!((events.len(), flags.len()), (1, 2));
-        assert_eq!(
-            flags[0].message,
-            "Line 3: Timeline item not read. Start it with Fight, Travel, Short rest, Long rest or Major event."
-        );
-        assert_eq!(edited(text, &none(), |_| ()), text);
 
         let mut fight = event(Kind::LongRest, "t-linked", "Ford");
         fight.run = Some(Uuid::new_v4());

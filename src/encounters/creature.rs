@@ -56,7 +56,6 @@ pub struct CreatureDraft {
     #[serde(skip)]
     pub(super) disk: disk::Conflict,
     /// The DM keeps the form although its file is gone: the save writes the file again.
-    #[serde(default)]
     gone: bool,
     #[serde(skip)]
     pub error: Option<String>,

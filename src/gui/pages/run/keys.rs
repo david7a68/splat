@@ -321,10 +321,6 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, (free, alt): (bo
         // With no note to go to, the words of the DM are no commands either.
         return run.page.notes == NotesBeside::NoNote;
     }
-    if action == RunKey::Escape && (run.closing() || run.ending()) {
-        run.dismiss_dialog();
-        return true;
-    }
     if action == RunKey::Escape && run.page.panel == Panel::Groups && !run.page.hide_panel {
         run.close_arrivals();
         return true;

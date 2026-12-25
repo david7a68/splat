@@ -59,9 +59,6 @@ impl Cache {
         Ok(path)
     }
     pub fn save_roster(&self, campaign: Uuid, remote: &str, ids: &[String]) -> Result<(), String> {
-        for id in ids {
-            valid_id(id)?;
-        }
         let dir = self.directory(campaign, remote)?;
         store(
             &dir.join("roster-index"),

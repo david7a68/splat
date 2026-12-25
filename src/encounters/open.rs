@@ -47,7 +47,6 @@ pub struct Open {
     pub(super) plan_on_save: bool,
     pub expanded: Option<String>,
     /// The DM went on from the name to the search.
-    #[serde(default)]
     pub past_name: bool,
     #[serde(skip)]
     pub focus: Option<EditorFocus>,
@@ -58,7 +57,6 @@ pub struct Open {
 struct Backup<T, W> {
     #[serde(flatten)]
     active: T,
-    #[serde(default)]
     waiting: W,
 }
 

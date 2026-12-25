@@ -128,10 +128,6 @@ impl ArtIndex {
             .get(&CreatureType::new(creature_type))
             .map(PathBuf::as_path)
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.links.is_empty() && self.creature_types.is_empty()
-    }
 }
 
 struct Images<'a> {

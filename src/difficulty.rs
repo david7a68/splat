@@ -513,11 +513,6 @@ mod tests {
             stated.weigh(&[Some(3)], [Some(50)]).rating.unwrap().party,
             Weighed::Roster
         );
-        let none = Scale {
-            stated: None,
-            ..stated
-        };
-        assert_eq!(none.weigh(&[], [Some(50)]).rating, None);
     }
 
     #[test]

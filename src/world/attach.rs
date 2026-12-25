@@ -284,15 +284,6 @@ pub fn save(
     ))
 }
 
-#[cfg(test)]
-fn unchanged(made: &MadeImage) -> Result<(), String> {
-    match std::fs::read(&made.path) {
-        Ok(bytes) if batch::Print::of(&bytes) == made.print => Ok(()),
-        Ok(_) => Err(batch::Refusal::Changed.words(&made.path)),
-        Err(error) => Err(batch::Refusal::Unreadable(error).words(&made.path)),
-    }
-}
-
 pub fn unmake(made: &MadeImage) -> Result<(), super::UnmakeError> {
     super::removed_creation(&made.path, batch::remove_seen(&made.path, &made.print))
 }
@@ -347,7 +338,6 @@ mod tests {
         assert_eq!(vault_attachments(&campaign), None);
         let made = save(&campaign, &campaign.join("Art"), "map", "png", PNG).unwrap();
         assert_eq!(made.embed, "![[/Campaign/Art/map.png]]");
-        assert_eq!(embed_for(&campaign, &made.path).unwrap(), made.embed);
         assert!(embed_for(&campaign, &vault.join("Art/map.png")).is_err());
         app_json(vault, Some("Shared"));
         assert_eq!(folder_for(&campaign, &note), beside);
@@ -389,8 +379,6 @@ mod tests {
         assert_eq!(made.embed, "![[Art/map 1.png]]");
         assert_eq!(fs::read(folder.join("map.png")).unwrap(), b"theirs");
         assert_eq!(fs::read(&made.path).unwrap(), PNG);
-        assert_eq!(unchanged(&made), Ok(()));
-        let kept = "map 1.png changed on disk. No outside edit was replaced.";
         let changes: [(&[u8], &[u8]); 2] = [(b"words\n", b"other\n"), (PNG, b"")];
         for (bytes, edited) in changes {
             let saved = save(campaign, &folder, "words", "png", bytes).unwrap();
@@ -399,7 +387,6 @@ mod tests {
                 "{} changed on disk. No outside edit was replaced.",
                 saved.name
             );
-            assert_eq!(unchanged(&saved), Err(why.clone()), "{edited:?}");
             assert_eq!(
                 unmake(&saved),
                 Err(super::super::UnmakeError::Ended(why)),
@@ -407,12 +394,6 @@ mod tests {
             );
             assert_eq!(fs::read(&saved.path).unwrap(), edited);
         }
-        fs::write(&made.path, b"edited").unwrap();
-        assert_eq!(
-            unmake(&made),
-            Err(super::super::UnmakeError::Ended(kept.to_owned()))
-        );
-        fs::write(&made.path, PNG).unwrap();
         batch::fail_read(Some(&made.path));
         let blocked = unmake(&made);
         batch::fail_read(None);
@@ -422,7 +403,6 @@ mod tests {
         );
         assert_eq!(unmake(&made), Ok(()));
         assert!(!made.path.exists());
-        assert!(unchanged(&made).unwrap_err().contains("map 1.png"));
         assert!(
             matches!(unmake(&made), Err(super::super::UnmakeError::Ended(reason)) if reason.contains("map 1.png")),
             "Image Undo ends and names a missing file"

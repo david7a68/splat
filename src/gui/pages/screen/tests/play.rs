@@ -1242,10 +1242,7 @@ fn the_results_do_not_cover_the_grid() {
         );
         assert!(grid.size.height > results.size.height, "{size}: {grid:?}");
         let wait = std::time::Duration::from_secs(9);
-        shell.pointer_batch(vec![pointer::hover(results.center())]);
         shell.press("alt-1");
-        shell.wait(wait);
-        shell.expect_target("3 older results", "the pointer holds the results open");
         shell.click("3 older results");
         shell.pointer_batch(vec![pointer::hover(grid.origin)]);
         let older = |shell: &mut Shell| {

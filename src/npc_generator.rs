@@ -167,7 +167,6 @@ pub enum Attribute {
     Want,
 }
 impl Attribute {
-    pub const ALL: [Self; 3] = [Self::Look, Self::Manner, Self::Want];
     pub fn label(self) -> &'static str {
         ATTRIBUTES[self as usize]
     }

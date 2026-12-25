@@ -1173,7 +1173,6 @@ mod tests {
             5,
             "read back after a lost reply"
         );
-        inv.accept(run(&mut shop, Request::Refresh, &gate));
         shop.lose_reply = false;
         send(&mut inv, &mut shop, first);
         assert_eq!(shop.writes, 1, "never replay or remove a changed stack");

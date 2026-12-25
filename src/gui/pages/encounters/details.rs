@@ -222,7 +222,6 @@ fn more(root: &SplatRoot, row: &ListRow, shown: &[&str], cx: &mut Context<SplatR
     list::menu(root, format!("details-menu:{path}"), row, shown, cx)
 }
 
-/// Resume of a saved fight, or the way back to the open one.
 /// The state of the open fight, which leads back to it.
 pub(super) fn open_state(
     row: &ListRow,

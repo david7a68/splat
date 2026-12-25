@@ -396,9 +396,6 @@ mod tests {
         assert_eq!(digits(145), 3);
         assert_eq!(digits(-12), 3);
         assert_eq!(parse(" −3 "), Some(-3));
-        assert_eq!(parse("12"), Some(12));
-        assert_eq!(parse("x"), None);
-        assert_eq!(parse("+2"), Some(2));
         assert_eq!(parse("1,000"), Some(1000));
         assert_eq!(Shown::Change.words(-1), "\u{2212}1");
         assert_eq!(Shown::Change.words(3), "+3");

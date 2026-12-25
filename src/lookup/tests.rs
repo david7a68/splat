@@ -718,11 +718,6 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
     let faults = "smuglers|wintr wolf|potoin of healng|cafe|spells";
     for query in faults.split('|') {
         let (found, every) = (index.search(query), found_alone(&index, &texts, query));
-        assert_eq!(
-            names(&index, found.clone()),
-            names(&index, every.clone()),
-            "{query}"
-        );
         assert_eq!(found, every, "{query}");
         assert!(!every.is_empty(), "{query}");
     }
@@ -765,11 +760,6 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
         );
         found_some += usize::from(!every.is_empty());
         let (found, every) = (index.search(&query), found_alone(&index, &texts, &query));
-        assert_eq!(
-            names(&index, found.clone()),
-            names(&index, every.clone()),
-            "{query}"
-        );
         assert_eq!(found, every, "{query}");
     }
     assert!(found_some > 15, "{found_some} searches find a note");
