@@ -764,7 +764,8 @@ fn a_second_campaign_file_does_not_end_the_choice_of_a_package() {
     // A note of the campaign needs the rod, and the import has it in the package.
     let user = crate::library::note_text("Ash Guard", "creature", None);
     let needs = serde_yaml_ng::to_value([EntryRef::id(rod)]).unwrap();
-    let user = splat::content::formats::patch_model(&user, &[("splat_requires", Some(needs))]).unwrap();
+    let user =
+        splat::content::formats::patch_model(&user, &[("splat_requires", Some(needs))]).unwrap();
     fs::write(active.path.join("Ash Guard.md"), user).unwrap();
     fs::create_dir_all(active.path.join("Campaign Package")).unwrap();
     let routes = format!(
@@ -785,13 +786,21 @@ fn a_second_campaign_file_does_not_end_the_choice_of_a_package() {
             .collect::<Vec<_>>()
     };
     let none = Vec::<String>::new();
-    assert_eq!(moves_back(&mut content), none, "the campaign uses the package");
+    assert_eq!(
+        moves_back(&mut content),
+        none,
+        "the campaign uses the package"
+    );
     fs::copy(
         active.path.join("Campaign.md"),
         active.path.join("Campaign (conflict).md"),
     )
     .unwrap();
-    assert_eq!(moves_back(&mut content), none, "the package is still chosen");
+    assert_eq!(
+        moves_back(&mut content),
+        none,
+        "the package is still chosen"
+    );
     let why = content.review.failure.as_deref().unwrap();
     assert!(why.contains("Campaign (conflict).md"), "{why}");
 }

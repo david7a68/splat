@@ -116,10 +116,11 @@ fn failed_validation_does_not_replace_cache() {
         unsupported(VERSION - 1),
         unsupported(VERSION + 1),
     ] {
+        // Splat reads no such record, and a fresh sheet from the service takes its place.
         std::fs::write(&path, &bytes).unwrap();
-        assert!(cache.save(local, &sample()).is_err());
         assert!(cache.load_all(local, "456").is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(cache.save(local, &sample()).unwrap(), path);
+        assert_eq!(std::fs::read(&path).unwrap(), old);
     }
 }
 #[test]
