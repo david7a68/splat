@@ -1,5 +1,5 @@
 //! The run page's workflows, one test for each. `captures.rs` holds the layouts and the scale.
-use super::tests_open::{open_saved, start};
+use super::tests_open::{open_saved, read_fights, start};
 use crate::Page;
 use crate::combat_sync::SyncState;
 use crate::encounter_run::{Command, Condition, Field, Panel, Participant, Phase, Run};
@@ -1511,7 +1511,9 @@ fn the_strip_runs_the_fight_from_other_pages() {
     shell.click("id:run-strip-undo");
     assert_eq!(states(&mut shell, &bearer), both);
     connected(&mut shell);
-    shell.update_app(|app| app.encounters.simulate_sync_state(SABLE, SyncState::Error));
+    on_run(&mut shell, |run| {
+        run.simulate_sync_state(SABLE, SyncState::Error)
+    });
     shell.click("id:run-strip-conflict");
     assert_eq!(
         (shell.page(), panel(&mut shell)),
@@ -1696,7 +1698,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     shell.click_at_count(roll, 2);
     let after = shell.read_run(Run::log_len);
     assert_eq!(after, lines, "a double click on Roll damage");
-    shell.update_app(|app| app.encounters.simulate_sync_conflict(HERO));
+    on_run(&mut shell, |run| run.simulate_sync_conflict(HERO));
     shell.capture("run-sync-conflict__02-conflict-with-nothing-expanded__1200x800");
     let left = hp(&mut shell, WOLF);
     shell.show_page(Page::Library);
@@ -1713,7 +1715,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
     whole(&mut shell, &["Close now", "id:close-stay"]);
     // Each line of the question opens the participant that it names.
-    shell.update_app(|app| app.encounters.simulate_sync_conflict(PLAYER));
+    on_run(&mut shell, |run| run.simulate_sync_conflict(PLAYER));
     for name in [PLAYER, HERO] {
         assert!(!shell.close_window());
         shell.click_starting(&format!("{name} has values that differ"));
@@ -1737,11 +1739,11 @@ fn a_sync_conflict_waits_for_the_dm() {
     assert!(shell.read_run(|run| run.armed().is_some() && !run.amount().is_empty()));
 
     // A changed sheet says what changed and what Undo lost; the next turn ends the notice.
-    shell.update_app(|app| app.encounters.simulate_connection());
+    on_run(&mut shell, |run| run.simulate_connection = true);
     shell.click_through(&["Fight menu", "Start combat sync"]);
     let before = hp(&mut shell, HERO);
     let place = shell.bounds(HERO);
-    shell.update_app(|app| app.encounters.simulate_read(HERO, 3));
+    on_run(&mut shell, |run| run.simulate_read(HERO, 3));
     let notice = format!("{HERO}’s sheet changed: HP {before} → {}.", before - 3);
     shell.expect_contains(&notice);
     shell.expect_contains("Undo no longer takes back");
@@ -1815,11 +1817,10 @@ fn a_linked_player_plays_from_the_sheet() {
     assert!(above.bottom() <= wrapped.top(), "{above:?} {wrapped:?}");
     shell.capture("run-sync-states__07-facts-of-the-sheet__960x640");
     shell.resize(1200.0, 1600.0);
-    shell.update_app(|app| app.encounters.simulate_connection());
+    on_run(&mut shell, |run| run.simulate_connection = true);
     shell.click_through(&["Fight menu", "Start combat sync"]);
-    shell.update_app(|app| {
-        app.encounters
-            .simulate_sync_state(PLAYER, SyncState::Matching)
+    on_run(&mut shell, |run| {
+        run.simulate_sync_state(PLAYER, SyncState::Matching)
     });
     shell.click_through(&[PLAYER, "Edit"]);
     let before = hp(&mut shell, PLAYER);
@@ -1917,9 +1918,8 @@ fn a_linked_player_plays_from_the_sheet() {
 
     // A rest waits for its reply: a close and a stop both name it.
     shell.click("Edit");
-    shell.update_app(|app| {
-        app.encounters
-            .simulate_sync_state(PLAYER, SyncState::Matching)
+    on_run(&mut shell, |run| {
+        run.simulate_sync_state(PLAYER, SyncState::Matching)
     });
     let rest = crate::combat_sync::SheetAction::LongRest {
         reset_max_hp_bonus: false,
@@ -2071,8 +2071,7 @@ fn note(shell: &mut Shell, relative: &str, fields: &str) {
     shell.update(|root, _, _| {
         let campaign = root.app.campaigns.active_campaign().unwrap();
         crate::test_support::write_note_fixture(&campaign.path, relative, None, &text).unwrap();
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&campaign, &modules);
+        read_fights(&mut root.app);
     });
 }
 

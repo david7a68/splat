@@ -723,7 +723,7 @@ fn dropped_link(
     shell.drag(from, to);
     let (link, opens) = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
-        let link = crate::gui::links::written_entry_link(&index, file, None, LinkContext::Prose);
+        let link = crate::gui::links::written_entry_link(&index, file, LinkContext::Prose);
         let link = link.unwrap().text().to_owned();
         let target = link.trim_matches(['[', ']']).split('|').next().unwrap();
         let opens = index.note_link(target, None);

@@ -208,7 +208,7 @@ the action or the number, and nothing is saved.
 - `Dice` has keep-highest and keep-lowest (`2d20kh1`, `2d20kl1`), so advantage is
   an ordinary expression. The dock's dice field accepts it too.
 - `rolls::make` rolls an action: an attack and its damage, a save's damage, or a
-  single d20 or dice roll, with the run's changes and a bonus. Each roll keeps
+  single d20 or dice roll, with the run's changes. Each roll keeps
   every die, which were dropped, the natural d20 and the total; the Log line and
   the row's result are made from it.
 - `Run::record` writes a roll's Log lines outside the steps, so Undo keeps the

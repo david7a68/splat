@@ -1350,23 +1350,6 @@ impl Run {
         self.count_step();
         &mut self.state
     }
-    pub fn fixture_only_sync(&mut self, row: usize) {
-        self.syncs.retain(|i, _| *i == row);
-    }
-    pub fn fixture_disk_conflict(&mut self, on: bool) {
-        self.fault = on.then_some(Fault::Changed);
-    }
-    #[cfg(test)]
-    pub fn hurt_for_test(&mut self, index: usize, amount: i64, condition: &str) {
-        self.apply(Command::Damage(index, amount)).unwrap();
-        let condition = Command::Condition(index, condition.into());
-        self.apply(condition).unwrap();
-    }
-    #[cfg(test)]
-    pub fn combat_state_for_test(&self, index: usize) -> (Option<i64>, Vec<String>) {
-        let p = &self.rows()[index];
-        (p.hp(), p.conditions.iter().map(Condition::words).collect())
-    }
     pub fn note_sheet_update(&mut self, lines: &[String]) {
         let (mut rows, mut sheets) = (BTreeSet::new(), Vec::new());
         for (at, p) in self.state.here() {
@@ -1379,51 +1362,15 @@ impl Run {
         let removed = self.end_steps(rows);
         self.note_sheets(&sheets, removed);
     }
-    pub fn participant_stats(&self, index: usize) -> (String, Option<i64>, bool) {
-        let p = &self.rows()[index];
-        (p.name.clone(), p.max_hp, p.present)
-    }
     pub fn participant_count(&self) -> usize {
         self.rows().len()
     }
-    pub fn individual_roll_keys(&self) -> Vec<String> {
-        self.rows().iter().map(|p| p.key.clone()).collect()
-    }
-    pub fn keeps_party_synced(&self) -> bool {
-        self.keep_party_synced
-    }
-    pub fn hp_of(&self, index: usize) -> Option<i64> {
-        self.rows()[index].hp()
-    }
-    pub fn simulate_connection(&mut self) {
-        self.simulate_connection = true;
-    }
-
     pub fn simulate_no_steps(&mut self) {
         self.steps.clear();
     }
     pub fn simulate_fresh_live_history(&mut self) {
         assert_eq!(self.state.phase, Phase::Running);
         self.steps.clear();
-    }
-    pub fn simulate_untimed(&mut self) -> Vec<Vec<Condition>> {
-        let rows = self.state.participants.iter_mut();
-        rows.map(|p| {
-            let untimed = p.conditions.iter().map(|c| c.name().into()).collect();
-            std::mem::replace(&mut p.conditions, untimed)
-        })
-        .collect()
-    }
-    pub fn simulate_conditions(&mut self, conditions: Vec<Vec<Condition>>) {
-        for (p, conditions) in self.state.participants.iter_mut().zip(conditions) {
-            p.conditions = conditions;
-        }
-    }
-    pub fn simulate_rename(&mut self, name: &str, to: &str) {
-        let mut rows = self.state.participants.iter_mut();
-        let row = rows.find(|p| p.name == name);
-        row.expect("participant in this run").name = to.to_owned();
-        self.count_step();
     }
     fn simulated_player(&self, name: &str) -> (usize, &Participant, u64, i64) {
         let (index, participant) = self
@@ -1453,7 +1400,6 @@ impl Run {
         sync.stop_simulating();
         sync.simulate_read(character, max_hp, damage + more_damage);
     }
-    #[cfg(any(test, feature = "test-support"))]
     pub fn log_len(&self) -> usize {
         self.state.log.len()
     }
@@ -1805,9 +1751,6 @@ mod tests {
         run.play(Command::Damage(0, 30));
         // Zero HP still needs a turn for death saves.
         assert!(run.row(0).hp() == Some(0) && run.row(0).present);
-        let log = run.log_len();
-        assert!(run.apply(Command::Damage(0, -1)).is_err());
-        assert_eq!(run.log_len(), log);
         assert_eq!(run.row(0).successes, 1, "no guessed ruling");
         // HP from 0 starts the death saves over, by a heal or a typed value; another row's
         // saves stay, and Undo puts the saves back with the HP.
@@ -5270,59 +5213,30 @@ mod tests {
 
     #[test]
     fn keys_and_buttons_name_the_change_they_move() {
-        use crate::design::{Acts, ResultOrder, acts};
+        use crate::design::{Acts, acts};
         #[derive(Default)]
         struct Page {
             acts: Acts<Self>,
             value: bool,
-            pending: Option<ResultOrder>,
-        }
-        impl Page {
-            fn take(&mut self, id: ResultOrder) {
-                assert_eq!(acts::undo(self, |p| &mut p.acts, id), None);
-                if let Some(id) = self.pending.take() {
-                    for redo in [false, true] {
-                        assert_ne!(self.acts.next(redo).map(|s| s.id), Some(id));
-                    }
-                    self.value = !self.value;
-                    assert!(self.acts.answered(id, None));
-                }
-            }
         }
         struct Desk {
             run: Run,
-            here: Page,
             other: Page,
         }
         impl Desk {
-            fn state(&self) -> (serde_json::Value, bool) {
-                (json(&self.run), self.here.value)
-            }
             #[track_caller]
-            fn key(&mut self, redo: bool, name: Option<&str>) {
-                let choices = [
-                    self.here.acts.next(redo),
-                    self.other.acts.next(redo),
-                    self.run.next_action(redo),
-                ];
+            fn key(&mut self, redo: bool, name: &str) {
+                let choices = [self.other.acts.next(redo), self.run.next_action(redo)];
                 let next = choices.into_iter().flatten().max_by_key(|s| s.order);
-                assert_eq!(next.as_ref().map(|s| s.label.as_str()), name);
-                if let Some(s) = next {
-                    match s.owner.as_str() {
-                        "day" => self.other.take(s.id),
-                        "" => assert_eq!(self.run.take_action(s.id), None),
-                        _ => self.here.take(s.id),
-                    }
-                }
+                let next = next.expect(name);
+                assert_eq!(next.label.as_str(), name);
+                let refused = match next.owner.as_str() {
+                    "day" => acts::undo(&mut self.other, |p| &mut p.acts, next.id),
+                    _ => self.run.take_action(next.id),
+                };
+                assert_eq!(refused, None);
             }
         }
-        enum Action {
-            Swap,
-            Once,
-            Late,
-            Fight(Command),
-        }
-        use Action::*;
         let loot = Command::Loot(vec![loot::LootRoll {
             place: loot::place("encounter", 1),
             owner: "Ambush".into(),
@@ -5330,95 +5244,52 @@ mod tests {
             times: 1,
         }]);
         for (name, action) in [
-            ("set", Swap),
-            ("remove", Once),
-            ("next turn", Fight(Command::Next)),
-            ("5 damage to Guard 2", Fight(Command::Damage(1, 5))),
-            ("loot roll on gems", Fight(loot)),
-            ("count", Late),
+            ("next turn", Command::Next),
+            ("5 damage to Guard 2", Command::Damage(1, 5)),
+            ("loot roll on gems", loot),
         ] {
             let mut run = started();
-            if matches!(action, Fight(Command::Loot(_))) {
+            if matches!(action, Command::Loot(_)) {
                 run.play(Command::End("Won".into()));
             }
             run.steps.clear();
             let mut desk = Desk {
                 run,
-                here: Page::default(),
                 other: Page::default(),
             };
-            let button = format!("Undo: {name}");
-            let redo = (!matches!(action, Once)).then_some(name);
-            let late = matches!(action, Late);
-            let apply = |desk: &mut Desk| {
-                if let Fight(cmd) = &action {
-                    return desk.run.play(cmd.clone());
-                }
-                let page = &mut desk.here;
-                page.value = true;
-                let id = ResultOrder::step(HasUndo::Now);
-                let change = move |p: &mut Page| {
-                    if late {
-                        p.acts.wait(id);
-                        p.pending = Some(id);
-                    } else {
-                        p.value = !p.value;
-                    }
-                    Ok(())
-                };
-                if redo.is_some() {
-                    page.acts.swap_at(id, name, name, &button, change);
-                } else {
-                    page.acts.done_at(id, name, name, &button, change);
-                }
-            };
-            let before = desk.state();
-            apply(&mut desk);
-            let after = desk.state();
+            let before = json(&desk.run);
+            desk.run.play(action.clone());
+            let after = json(&desk.run);
             assert_ne!(before, after, "{name}");
-            desk.key(false, Some(name));
-            assert_eq!(desk.state(), before);
-            desk.key(true, redo);
-            if redo.is_none() {
-                assert_eq!(desk.state(), before);
-                apply(&mut desk);
-            }
-            assert_eq!(desk.state(), after);
+            desk.key(false, name);
+            assert_eq!(json(&desk.run), before);
+            desk.key(true, name);
+            assert_eq!(json(&desk.run), after);
             for branch in [false, true] {
                 desk.other.value = true;
                 desk.other.acts.swap("day", "day", "Undo day", |p| {
                     p.value = !p.value;
                     Ok(())
                 });
-                if matches!(action, Fight(_)) {
-                    assert_eq!(desk.run.undo_label(), button);
-                    desk.run.undo();
-                } else {
-                    let act = desk.here.acts.of(name).unwrap();
-                    assert_eq!(act.undo.as_ref(), Some(&button));
-                    desk.here.take(act.id);
-                }
-                assert!(desk.state() == before && desk.other.value);
+                assert_eq!(desk.run.undo_label(), format!("Undo: {name}"));
+                desk.run.undo();
+                assert!(json(&desk.run) == before && desk.other.value);
                 if branch {
-                    apply(&mut desk);
-                    assert_eq!(desk.state(), after);
-                    desk.key(false, Some(name));
-                    assert!(desk.state() == before && desk.other.value);
+                    desk.run.play(action.clone());
+                    assert_eq!(json(&desk.run), after);
+                    desk.key(false, name);
+                    assert!(json(&desk.run) == before && desk.other.value);
                 }
-                desk.key(true, redo);
-                assert_eq!(&desk.state(), if redo.is_some() { &after } else { &before });
-                assert!(desk.other.value);
+                desk.key(true, name);
+                assert!(json(&desk.run) == after && desk.other.value);
                 // A restored step keeps its original place relative to the other page.
-                if branch && redo.is_some() {
-                    desk.key(false, Some(name));
-                    assert!(desk.state() == before && desk.other.value);
+                if branch {
+                    desk.key(false, name);
+                    assert!(json(&desk.run) == before && desk.other.value);
                 }
-                let saved = desk.state();
-                desk.key(false, Some("day"));
-                assert!(!desk.other.value && desk.state() == saved);
-                if redo.is_none() && !branch {
-                    apply(&mut desk);
-                }
+                let saved = json(&desk.run);
+                desk.key(false, "day");
+                assert!(!desk.other.value && json(&desk.run) == saved);
             }
         }
     }

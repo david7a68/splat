@@ -194,10 +194,8 @@ fn session_name(root: &SplatRoot, run: &Run) -> Option<String> {
     root.app.sessions.gv_name_of(session)
 }
 
-pub(super) fn add_to_fight(run: &Run, short: bool, cx: &mut Context<SplatRoot>) -> kit::Button {
-    let label = if short { "Add" } else { "Add to fight" };
-    kit::Button::quiet("run-add-to-fight", label)
-        .name("Add to fight")
+pub(super) fn add_to_fight(run: &Run, cx: &mut Context<SplatRoot>) -> kit::Button {
+    kit::Button::quiet("run-add-to-fight", "Add to fight")
         .opens_form()
         .icon(icons::ADD)
         .hint("Add an encounter group or a creature (Ctrl+G)")
@@ -399,7 +397,7 @@ fn tools(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let narrow = width < NARROW;
-    let add = add_to_fight(run, false, cx);
+    let add = add_to_fight(run, cx);
     let add = match width < px(theme::RUN_REGULAR.max_width) {
         true => add.glyph(icons::ADD),
         false => add,
@@ -479,7 +477,7 @@ fn tools(
     kit::h_flex()
         .gap(theme::S)
         .min_h(Density::Read.control())
-        .child(history(run, Density::Read, Some((undo, window)), cx).flex_none())
+        .child(history(run, undo, window, cx).flex_none())
         .child(slot)
         .child(add)
         .child(fight_menu(root, run, fight, narrow, cx))
@@ -577,30 +575,23 @@ pub(super) fn alerts(
         .collect()
 }
 
-/// Undo and Redo. With a width, Undo keeps it, and cuts the name before the act.
-pub(super) fn history(
-    run: &Run,
-    density: Density,
-    width: Option<(Pixels, &Window)>,
-    cx: &mut Context<SplatRoot>,
-) -> gpui::Div {
+/// Undo and Redo. Undo keeps its width, and cuts the name before the act.
+fn history(run: &Run, width: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let running = super::is_running(run);
     let label = run.undo_label();
-    let shown = width.map(|(width, window)| {
-        let whole = kit::Button::secondary("run-undo", label.clone());
-        let around = kit::undo_button(whole, |_, _| ()).width(window)
-            - measure::width(window, Type::Body, &label);
-        measure::fit_step(window, label.clone(), run.undo_short(), width - around)
-    });
+    let whole = kit::Button::secondary("run-undo", label.clone());
+    let around = kit::undo_button(whole, |_, _| ()).width(window)
+        - measure::width(window, Type::Body, &label);
+    let shown = measure::fit_step(window, label.clone(), run.undo_short(), width - around);
     // A frame with nothing to undo looks like an empty field.
     let empty = !run.has_undo();
     let make = match empty {
         true => kit::Button::quiet,
         false => kit::Button::secondary,
     };
-    let button = make("run-undo", shown.unwrap_or_else(|| label.clone()))
+    let button = make("run-undo", shown)
         .name(label.clone())
-        .density(density)
+        .density(Density::Read)
         .hint(if running && run.next_action(false).is_some() {
             format!("{label} (Ctrl+Z)")
         } else {
@@ -619,14 +610,11 @@ pub(super) fn history(
         }),
     )
     .blocked(empty.then_some("Nothing to undo."));
-    let undo = match width {
-        Some((width, _)) => div().w(width).child(undo.full_width()).into_any_element(),
-        None => undo.fit().into_any_element(),
-    };
+    let undo = div().w(width).child(undo.full_width());
     let redo = run.redo_label();
     let name = redo.clone().unwrap_or_else(|| "Redo".to_owned());
     let redo = kit::IconButton::new("run-redo", icons::REDO, name.clone())
-        .density(density)
+        .density(Density::Read)
         .blocked(redo.is_none().then_some("Undo a step to redo it."))
         .hint(if running && run.next_action(true).is_some() {
             format!("{name} (Ctrl+Shift+Z)")

@@ -455,18 +455,7 @@ impl Participant {
         self.hp = hp;
     }
 
-    pub fn set_temporary_hp(&mut self, amount: i64) -> Result<(), &'static str> {
-        if amount < 0 {
-            return Err("Temporary HP cannot be negative.");
-        }
-        self.temporary_hp = amount;
-        Ok(())
-    }
-
     pub fn damage(&mut self, amount: i64) -> Result<(i64, i64), &'static str> {
-        if amount < 0 {
-            return Err("Damage cannot be negative.");
-        }
         let hp = self.hp.ok_or("Set current HP first.")?;
         let absorbed = amount.min(self.temporary_hp);
         let remaining = hp.saturating_sub(amount - absorbed).max(0);
@@ -476,9 +465,6 @@ impl Participant {
     }
 
     pub fn heal(&mut self, amount: i64) -> Result<i64, &'static str> {
-        if amount < 0 {
-            return Err("Healing cannot be negative.");
-        }
         let hp = self.hp.ok_or("Set current HP first.")?;
         let max = self.max_hp.ok_or("Set maximum HP first.")?;
         let remaining = hp.saturating_add(amount).min(max);

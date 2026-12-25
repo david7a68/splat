@@ -378,10 +378,7 @@ fn a_paused_fight_resumes_from_the_screen() {
     assert_eq!(shell.explicit_play(), session, "End play keeps its Undo");
     shell.click("End play");
     fs::write(&path, bytes).unwrap();
-    shell.update_app(|app| {
-        let active = app.campaigns.active_campaign().unwrap();
-        app.encounters.refresh_now(&active, app.campaigns.modules());
-    });
+    shell.update_app(read_fights);
     shell.click("DM screen");
     shell.expect_painted("Keep the lantern.", "the draft survives");
     // End and Enter take the last act of the menu.

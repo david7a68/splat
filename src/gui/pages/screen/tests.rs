@@ -24,6 +24,7 @@ use crate::fixtures::Seed;
 use crate::gui::SplatRoot;
 use crate::gui::harness::{Batched, Query, Shell, pointer};
 use crate::gui::kit::NoteHandle;
+use crate::gui::pages::run::tests_open::{read_fights, resume_saved};
 use crate::gui::pages::sessions::tests::{change_note_outside, load_note_from_disk, session_file};
 use crate::gui::theme::{MIN_TARGET, Type, TypeFace, XS};
 use crate::screen::{Kind, View};
@@ -73,17 +74,7 @@ fn world_at(name: &str, (width, height): (f32, f32)) -> Shell {
 
 /// The fixture's saved run open, so a session is in play, then the DM screen.
 fn playing(shell: &mut Shell) {
-    shell.update_app(|app| {
-        let campaign = app.campaigns.active_campaign().expect("a campaign");
-        let modules = app.campaigns.modules().to_vec();
-        app.encounters.refresh_now(&campaign, &modules);
-        let runs = app.encounters.saved_runs();
-        let run = runs
-            .iter()
-            .find(|run| run.encounter == crate::fixtures::RUN);
-        let path = run.expect("the saved run").path.clone();
-        app.encounters.open_saved_run(&path, &campaign);
-    });
+    shell.update_app(|app| resume_saved(app, crate::fixtures::RUN));
     shell.click("DM screen");
 }
 

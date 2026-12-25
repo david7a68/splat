@@ -891,7 +891,7 @@ fn long_names_keep_the_header_and_the_roster_readable() {
             }
             run.simulate_no_steps();
         });
-        shell.update_app(|app| app.encounters.simulate_sync_state(name, state));
+        on_run(&mut shell, |run| run.simulate_sync_state(name, state));
         for condition in ["Blinded", "Charmed", "Grappled", "Paralyzed", "Restrained"] {
             give(&mut shell, name, condition);
         }
@@ -937,11 +937,11 @@ fn long_names_keep_the_header_and_the_roster_readable() {
     let mut shell = Shell::new("run-roster-conflict", Seed::LargeRosters);
     open_saved(&mut shell, RUN_12);
     connected(&mut shell);
-    shell.update_app(|app| {
-        let encounters = &mut app.encounters;
-        encounters.simulate_sync_state(HERO, SyncState::Conflict);
-        encounters.simulate_sheet_update("Brannoch Vale HP 58 → 54, Iselle Marrowind HP 27 → 18");
-        encounters.simulate_run_error("The turn order cannot change here.");
+    on_run(&mut shell, |run| {
+        run.simulate_sync_state(HERO, SyncState::Conflict);
+        let changed = "Brannoch Vale HP 58 → 54, Iselle Marrowind HP 27 → 18";
+        run.note_sheet_update(&[changed.to_owned()]);
+        run.simulate_error("The turn order cannot change here.");
     });
     shell.capture("run-roster-conflict__04-loaded-roster-of-12__1200x800");
 }

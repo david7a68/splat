@@ -546,7 +546,7 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             (label, String::new())
         }
         C::TempHp(_, amount) => {
-            p.set_temporary_hp(amount)?;
+            p.temporary_hp = amount;
             (did(format!("{amount} temporary HP"), "on"), String::new())
         }
         C::Damage(_, amount) | C::Hit(_, amount, _) => {
@@ -670,17 +670,11 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             (label, ends.unwrap_or_default())
         }
         C::DeathSaves(_, successes, failures) => {
-            if successes > 3 || failures > 3 {
-                return Err("Death save counts must be from zero to three.".into());
-            }
             p.set_death_saves(successes, failures);
             let words = format!("successes {successes}, failures {failures}");
             (did("death saves".into(), "of"), format!(": {words}"))
         }
         C::Note(_, note) => {
-            if note.trim().is_empty() {
-                return Err("Enter a note.".into());
-            }
             append_note(&mut p.notes, &note);
             (did("note".into(), "on"), format!(": {}", note.trim()))
         }

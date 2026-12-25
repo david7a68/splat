@@ -4533,51 +4533,7 @@ fn a_changed_file_shows_the_draft_beside_it() {
         "retry shows the repaired file before writing"
     );
     shell.click_through(&["Overwrite with my draft", "Replace file"]);
-    shell.type_in("Add loot to the encounter", "30 gp");
-    shell.press("enter");
-    shell.click("Save encounter");
-    let saved = std::fs::read_to_string(&path).unwrap();
-    let outside = saved.replace("- 30 gp", "In the chest:\n- 30 gp");
-    assert!(outside.contains("In the chest:"));
-    shell.replace_in("Read-aloud and notes", "The door creaks.");
-    splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
-    shell.click("Save encounter");
-    shell.capture("encounter-conflict__03-loot-in-notes__1200x800");
-    shell.click_through(&["Overwrite with my draft", "Replace file"]);
-    assert!(shell.has_text(|s| s.contains("cannot safely separate Loot from notes")));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
-    shell.click("Copy my draft");
-    assert!(shell.clipboard_text().unwrap().contains("The door creaks."));
-    if !shell.shows_text("In the file now") {
-        shell.click("Compare source text");
-    }
-    shell.capture("encounter-conflict__04-kept-both__1200x800");
-
-    // An outside paragraph takes over Loot while a reward is still in the field.
-    let mut shell = Shell::new("copy-pending-loot", Seed::Campaign);
-    ready(&mut shell);
-    open_encounter(&mut shell, "Shrine of Cinders");
-    let path = shell.note("Encounters/Shrine of Cinders.md");
-    let saved = std::fs::read_to_string(&path).unwrap();
-    shell.type_in("Add loot to the encounter", "An ivory token");
-    shell.click("Increase loot quantity");
-    shell.click("Back to encounters");
-    let outside = saved + "\n## Loot\n\nIn the chest:\n- 30 gp\n";
-    splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
-    shell.click("Show Shrine of Cinders");
-    shell.expect_no_target("Overwrite with my draft", "finish the pending reward first");
-    shell.expect_unclipped("Edit my draft");
-    shell.click("Copy my draft");
-    let copied = shell.clipboard_text().unwrap();
-    assert!(
-        copied.contains("Loot, not added — An ivory token"),
-        "{copied}"
-    );
-    assert!(copied.contains("Loot quantity — 2"), "{copied}");
-    assert!(copied.contains("Row 1:") && !copied.contains("In the chest:"));
-    shell.click("Use disk version");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
-    assert!(!shell.encounter_dirty());
+    assert!(shell.encounter_disk().is_none());
 
     // The unfinished effect and its member stay together through a change of count.
     let mut shell = Shell::new("group-outside-count", Seed::Groups);

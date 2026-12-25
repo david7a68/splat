@@ -970,6 +970,7 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         };
         let line = "Loot, not added — An ivory token";
         copy(&mut desk, "loot", "An ivory token", line);
+        copy(&mut desk, "quantity", r#"{"Ok":2}"#, "Loot quantity — 2");
         let incomplete = desk.page.disk_views().remove(0).1;
         assert!(
             incomplete.differences.is_err() && incomplete.draft.ends_with("My words"),
