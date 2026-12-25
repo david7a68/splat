@@ -4445,16 +4445,18 @@ event, or for a move the order, is as the act left it. Two acts go with later wo
 with the right title but a different day number gets the same offer, even after a restart. Links with the
 DM’s own words stay as written.
 
-**The file.** The page saves by itself ([Keeping a draft](#keeping-a-draft)). Indented text below an event,
-also after a blank line, belongs to that event, and a change of a field leaves it as it is. Directly below
-Notes, Place, Length or Result it reads as more words of that field, and a Result with such text no longer
-follows the rounds of its fight. Text at the start of a line stays between the events. Words that do not read
-back as the event stop the save, and the next edit starts from the last words that did. Two lines of Notes or
-of a result read as one field. For a field with one value the last line counts, and an earlier one is text of
-the DM. After a clear the last line stays with no value, so the earlier value does not come back. A file that
-changed on disk under unsaved events is a conflict, also when another event changed: Splat merges nothing, and
-the DM chooses the disk version or their own. **Overwrite with my draft** asks first. A file that does not
-parse names its line and blocks the acts that would write it.
+**The file.** The page saves by itself ([Keeping a draft](#keeping-a-draft)). Indented text below an event, also
+after a blank line, belongs to that event, and a change of a field leaves it as it is. Directly below Notes,
+Place, Length or Result it reads as more words of that field, and a Result with such text no longer follows the
+rounds of its fight. Code between marks reads so too, with its indent and its empty lines, also while it has no
+end mark. Text at the start of a line stays between the events. Words that do not read back as the event stop
+the save, and the next edit starts from the last words that did. The message names code marks that hide lines:
+marks with no end in the text below the event, or Notes that start with code when the other fields have a tab or
+four spaces before them. Two lines of Notes or of a result read as one field. For a field with one value the
+last line counts, and an earlier one is text of the DM. After a clear the last line stays with no value, so the
+earlier value does not come back. A file that changed on disk under unsaved events is a conflict, also when
+another event changed: Splat merges nothing, and the DM chooses the disk version or their own. **Overwrite with
+my draft** asks first. A file that does not parse names its line and blocks the acts that would write it.
 
 ### Notes panel
 

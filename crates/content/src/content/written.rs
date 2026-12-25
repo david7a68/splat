@@ -471,6 +471,28 @@ impl Fenced {
     pub fn holds(&self, at: usize) -> bool {
         holds(&self.0, at)
     }
+
+    /// Whether one of them has no end.
+    pub fn is_open(&self, words: &str) -> bool {
+        let mut code = self.0.iter();
+        code.any(|at| !fence_closed(&words[at.clone()]))
+    }
+}
+
+/// Whether the last line of fenced code is the mark that ends it. The code can stand in a list or in
+/// a quotation.
+pub fn fence_closed(block: &str) -> bool {
+    let mut lines = block
+        .lines()
+        .map(|line| line.trim_start_matches([' ', '\t', '>']).trim_end());
+    let first = lines.next().unwrap_or_default();
+    let Some(mark) = first.chars().next().filter(|c| matches!(c, '`' | '~')) else {
+        return true;
+    };
+    let long = first.chars().take_while(|c| *c == mark).count();
+    lines
+        .next_back()
+        .is_some_and(|last| last.len() >= long && last.chars().all(|c| c == mark))
 }
 
 /// `parts` are in order and apart, so a note with many of them needs few steps for each place.

@@ -1,6 +1,6 @@
 use super::*;
 use crate::content::{
-    layout::{Cell, Flag, content_lines},
+    layout::{Cell, Flag, content_lines, lines_and_code},
     links::{Edit, Inside, with_edits},
     list_formats::machine,
     written::Fenced,
@@ -184,6 +184,15 @@ impl Row {
     fn own(&mut self, line: Cell, field: Field) {
         self.end = line.range.end;
         self.lines.push((line, field));
+    }
+
+    /// One more line of a field with text. It keeps its indent until the row has all its lines.
+    fn own_words(&mut self, line: Cell, field: Field) {
+        if let Some(words) = field.words(&mut self.event) {
+            words.push('\n');
+            words.push_str(in_field(&line.value).unwrap_or_default());
+        }
+        self.own(line, field);
     }
 
     /// Text that is indented below the event goes with it, also after a blank line. So the words
@@ -390,13 +399,54 @@ fn has_label(line: &str, label: &str) -> bool {
     labelled(line).is_some_and(|(of, ..)| of.eq_ignore_ascii_case(label))
 }
 
+/// A line of a field, without the indent that puts it there. The other blanks are the DM's.
+fn in_field(line: &str) -> Option<&str> {
+    line.strip_prefix("    ").or(line.strip_prefix('\t'))
+}
+
+/// The words of a field as Splat shows them. Only the lines of code between marks keep an indent.
+fn shown(words: &str) -> String {
+    let code = Fenced::of(words);
+    let mut end = 0;
+    let lines = words.split('\n').map(|line| {
+        let own = line.trim_start();
+        end += line.len() + 1;
+        match code.holds(end - 1 - own.len()) {
+            true => line.trim_end(),
+            false => own.trim_end(),
+        }
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Where the code ends that starts in this line of a field, when all of it is as deep as the words of
+/// a field. An empty line at its end counts when it is as deep too: Splat writes it so.
+fn code_in_field(text: &str, code: &[Range<usize>], line: &Cell) -> Option<usize> {
+    let next = code.partition_point(|code| code.end <= line.range.start);
+    let code = code.get(next).filter(|code| code.start < line.range.end)?;
+    let (mut at, mut end) = (line.range.start, None);
+    for line in text[at..].split_inclusive('\n') {
+        if at >= code.end {
+            break;
+        }
+        at += line.len();
+        if in_field(line).is_some() {
+            end = Some(at);
+        } else if !line.trim().is_empty() {
+            return None;
+        }
+    }
+    end
+}
+
 fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
     let mut rows: Vec<Row> = Vec::new();
     let mut flags = Vec::new();
     let mut active = false;
     let (mut indent, mut child) = (None, None);
     let mut read = 0;
-    for line in content_lines(text) {
+    let (lines, code) = lines_and_code(text);
+    for line in lines {
         // Indented code below an event, which no field takes, belongs to the event as other
         // indented text does.
         if let Some(row) = rows.last_mut().filter(|_| active) {
@@ -483,11 +533,19 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
             field
         } else if raw.starts_with("    ")
             && let Some(field) = child
-            && let Some(words) = field.words(&mut row.event)
         {
-            words.push('\n');
-            words.push_str(raw.trim());
-            row.own(line, field);
+            let end = code_in_field(text, &code, &line).unwrap_or(line.range.end);
+            read = line.range.start;
+            for (below, raw) in text[read..end].split_inclusive('\n').enumerate() {
+                let start = read;
+                read += raw.len();
+                let line = Cell {
+                    range: start..read,
+                    line: line.line + below,
+                    value: raw.trim_end_matches('\n').into(),
+                };
+                row.own_words(line, field);
+            }
             continue;
         } else {
             row.own_below(text, line.range);
@@ -501,6 +559,12 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
     let mut seen = HashSet::new();
     let mut duplicates = HashSet::new();
     rows.retain_mut(|row| {
+        for field in Field::ALL {
+            let words = field.words(&mut row.event);
+            if let Some(words) = words.filter(|words| words.contains('\n')) {
+                *words = shown(words);
+            }
+        }
         if row.event.run.is_some() && row.event.kind != Kind::Encounter {
             let words = "This event links to a fight. Record a rest separately.";
             flags.push(Flag::new(row.head.line, words.into()));
@@ -703,6 +767,17 @@ impl Piece {
         let (event, words) =
             base.map_or((&self.event, &self.words), |(event, words)| (event, words));
         own_text_as(words, event).is_none_or(|own| !own.is_empty())
+    }
+
+    /// Whether the text below the event, or its fields with it, has code marks with no end. They can
+    /// hide each field.
+    pub fn open_code(&self) -> bool {
+        let known = || (self.event.clone(), self.words.clone());
+        let (event, words) = self.base.as_deref().cloned().unwrap_or_else(known);
+        let own = own_text_as(&words, &event).unwrap_or_default();
+        let own: String = own.into_iter().map(str::trim_start).collect();
+        let open = |text: &str| Fenced::of(text).is_open(text);
+        open(&own) || open(&self.words)
     }
 
     /// Splat owns only the single Result line it wrote. A second field can
@@ -1689,6 +1764,7 @@ mod tests {
             "Notes: A|Place: P|Notes: B|  C > notes=A,B,C! > Notes: A|  B|  C!|Place: P",
             "Notes: A|Place: P|Notes: B > place=Q > Notes: A|Place: Q|Notes: B",
             "Result: A|Result: B > result=C > Result: C",
+            "Notes: A|  B|  ```|    c|  ```|Place: P > notes=A,B,```,  c,```,D > Notes: A|  B|  ```|    c|  ```|  D|Place: P",
         ];
         let last_counts = [
             "Place: A|  a|Place: B > place=C > Place: A|  a|Place: C",
@@ -1758,6 +1834,8 @@ mod tests {
         }
         let (_, flags) = parse("- Travel ^a\n  - Restores:\n");
         assert_eq!(flags.len(), 1, "one line with no value");
+        let code = "- Travel ^a\n  - Notes: A\n    ~~~\n      b\n\n\t  c\n\n- Travel ^b\n";
+        assert_eq!(parse(code).0[0].notes, "A\n~~~\n  b\n\n  c");
     }
 
     #[test]
