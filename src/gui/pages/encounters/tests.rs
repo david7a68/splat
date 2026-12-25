@@ -5287,6 +5287,9 @@ fn creature_finder_layout() {
             shell.replace_in(SEARCH, "undead");
             shell.expect_unclipped("Add Ghast");
             shell.expect_no_target("Add Avatar of Death", "it has no rating");
+            shell.replace_in(SEARCH, "avatar of death");
+            shell.expect_unclipped("Add Avatar of Death");
+            assert!(shell.has_text(|words| words.contains("HP not set")));
             // A number before the name is the count.
             shell.replace_in(SEARCH, "6 goblin minion");
             shell.expect_unclipped("Add 6 Goblin Minion");
