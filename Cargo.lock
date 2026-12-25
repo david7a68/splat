@@ -6850,6 +6850,7 @@ dependencies = [
  "petgraph",
  "proptest",
  "pulldown-cmark",
+ "rayon",
  "reqwest",
  "rfd",
  "rusqlite",

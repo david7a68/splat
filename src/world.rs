@@ -549,7 +549,10 @@ fn named_links<'a>(words: &'a str, read: fn(&'a str) -> Read<'a>) -> Vec<(usize,
     if !words.contains("[[") {
         return Vec::new();
     }
-    let read = read(words);
+    names_in(&read(words))
+}
+
+pub(crate) fn names_in(read: &Read<'_>) -> Vec<(usize, String)> {
     let names = read.shown().filter_map(|link| {
         let text = splat::content::links::LinkText::of(link.inside.target);
         let named = text.event().is_none() && !text.name.is_empty();

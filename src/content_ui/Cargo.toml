@@ -30,6 +30,7 @@ icu_locale_core = "2"
 sys-locale = "0.3"
 aho-corasick = "1"
 memchr = "2"
+rayon = "1.11"
 similar = "2.7"
 petgraph = { version = "0.8.3", default-features = false, features = ["graphmap", "std"] }
 tungstenite = "0.29"

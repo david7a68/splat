@@ -727,6 +727,12 @@ impl ByHand {
         self.form.as_ref().is_some_and(Draft::dirty)
     }
 
+    /// The note of the unsaved form: its ID, its file and its text as the form read it.
+    pub fn unsaved_note(&self) -> Option<&(Uuid, String, String)> {
+        let draft = self.form.as_ref().filter(|draft| draft.dirty())?;
+        draft.of.as_ref()
+    }
+
     /// The name in the open form, as typed.
     pub fn shown_name(&self) -> &str {
         self.form.as_ref().map_or(NEW_CHARACTER, Draft::typed_name)

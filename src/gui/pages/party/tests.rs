@@ -1359,7 +1359,18 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     shell.click("Delete Ana Brightwater");
     assert!(ana.exists(), "the visible Delete waits too");
     assert!(shell.read(|root| root.app.party.by_hand.dirty()));
+    // The acts on other notes know that the form waits, so none of them writes this note.
+    let note = format!("Characters/{}", ana.file_name().unwrap().to_str().unwrap());
+    let waits = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            crate::gui::pages::world::protect(root);
+            let campaign = root.app.campaigns.active_id().unwrap();
+            root.app.world_notes.texts().waits(campaign, &note)
+        })
+    };
+    assert!(waits(shell));
     shell.click("Discard");
+    assert!(!waits(shell));
     // The portrait: the first image the note embeds, found as Obsidian finds it (a short link
     // to a file in another folder of the campaign).
     let mut png = Vec::new();

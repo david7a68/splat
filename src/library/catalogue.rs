@@ -29,6 +29,7 @@ use crate::{
 pub use files::*;
 use presentation::Section;
 pub use problems::{Issue, Issues};
+use rayon::prelude::*;
 use splat::content::{self, Entry, SharedText};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -434,32 +435,28 @@ fn own_names(entry: &Entry) -> impl Iterator<Item = String> {
     std::iter::once(entry.id.to_string()).chain(entry.key.clone())
 }
 
-/// The links of a note. YAML gives the names in its properties.
-fn links_as_read(text: &str) -> impl Iterator<Item = String> {
-    let (_, front, body) = crate::link_rename::parts(text);
-    let front = crate::link_rename::names_as_read(front);
-    let links = crate::world::links_in_file(&front).into_iter();
-    links
-        .chain(crate::world::links_in(body))
-        .map(|(_, name)| name)
-}
-
-/// The files that the links by path in a note can mean, in lower case: from its folder and from the top.
-fn paths_as_read(note: &Note) -> Vec<String> {
+/// The links of a note by name, and the files that its links by path can mean, from its folder and
+/// from the top. All in lower case. YAML gives the names in its properties.
+fn links_as_read(note: &Note) -> [Vec<String>; 2] {
     use content::links::RelativePath;
+    let (_, front, body) = crate::link_rename::parts(&note.text);
+    let front = crate::link_rename::names_as_read(front);
+    // The parser is the cost of a load, so it reads the text once, and only for a link.
+    let linked = ["[[", "](", "]:"].iter().any(|mark| body.contains(mark));
+    let read = linked.then(|| content::written::Written::of_body(body));
+    let links = crate::world::links_in_file(&front).into_iter();
+    let links = links.chain(read.iter().flat_map(crate::world::names_in));
+    let links: Vec<_> = links.map(|(_, name)| name).collect();
+    let paths = read.iter().flat_map(|read| read.paths());
+    let paths = paths.filter(|path| !path.picture);
+    let paths = paths.filter_map(|path| RelativePath::of(&path.to));
     let folder = note.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let (_, _, body) = crate::link_rename::parts(&note.text);
-    let marked = body.contains("](") || body.contains("]:");
-    let marked = marked.then(|| crate::world::checks::markdown_paths(body));
-    let marked = marked.into_iter().flatten();
-    let marked = marked.filter_map(|(_, to)| RelativePath::of(&to));
-    links_as_read(&note.text)
-        .filter_map(|link| RelativePath::wiki(&link))
-        .chain(marked)
-        .flat_map(|link| [link.placed(folder), Some(link.path)])
-        .flatten()
-        .map(|path| path.to_lowercase())
-        .collect()
+    let wiki = links.iter().filter_map(|link| RelativePath::wiki(link));
+    let files = wiki
+        .chain(paths)
+        .flat_map(|link| [link.placed(folder), Some(link.path)]);
+    let files = files.flatten().map(|path| path.to_lowercase()).collect();
+    [links, files]
 }
 
 fn keys_of(note: &Note) -> HashSet<(What, String)> {
@@ -473,7 +470,9 @@ fn keys_of(note: &Note) -> HashSet<(What, String)> {
         .collect();
     keys.insert((What::Path, note.path.clone()));
     if note.owner.editable() {
-        for link in links_as_read(&note.text) {
+        let [links, paths] = links_as_read(note);
+        keys.extend(paths.into_iter().map(|path| (What::Link, path)));
+        for link in links {
             keys.extend(
                 content::links::LinkText::of(&link)
                     .lower()
@@ -481,8 +480,6 @@ fn keys_of(note: &Note) -> HashSet<(What, String)> {
             );
             keys.insert((What::Link, link));
         }
-        let paths = paths_as_read(note).into_iter();
-        keys.extend(paths.map(|path| (What::Link, path)));
     }
     let Some(entry) = &note.entry else {
         keys.insert((What::Unread, String::new()));
@@ -559,8 +556,9 @@ impl Loaded {
             notes,
             ..Self::default()
         };
-        for at in 0..loaded.notes.len() {
-            loaded.list(at);
+        let keys: Vec<_> = loaded.notes.par_iter().map(keys_of).collect();
+        for (at, keys) in keys.into_iter().enumerate() {
+            loaded.list(at, keys);
         }
         loaded.doubled = (0..loaded.notes.len())
             .filter(|&at| !loaded.duplicates(at).is_empty())
@@ -586,8 +584,8 @@ impl Loaded {
             .map_or(&[], Vec::as_slice)
     }
 
-    fn list(&mut self, at: usize) {
-        for key in keys_of(&self.notes[at]) {
+    fn list(&mut self, at: usize, keys: HashSet<(What, String)>) {
+        for key in keys {
             let notes = self.by.entry(key).or_default();
             if let Err(place) = notes.binary_search(&at) {
                 notes.insert(place, at);
@@ -608,7 +606,7 @@ impl Loaded {
                 }
             }
         }
-        self.list(at);
+        self.list(at, keys_of(&self.notes[at]));
         let own = self.recheck(at, &old);
         let note = &self.notes[at];
         let same = |a: &Entry, b: &Entry| (a.id, &a.key, &a.kind) == (b.id, &b.key, &b.kind);
@@ -628,7 +626,7 @@ impl Loaded {
     pub fn push(&mut self, note: Note) -> usize {
         let at = self.notes.len();
         self.notes.push(note);
-        self.list(at);
+        self.list(at, keys_of(&self.notes[at]));
         self.recheck(at, &Note::default());
         self.changed(at, self.twins(&self.notes[at]), true);
         at
@@ -971,7 +969,9 @@ impl Loaded {
         };
         let mut links = find(What::Link, &words);
         links.retain(|&user| {
-            links_as_read(&self.notes[user].text).any(|target| words.contains(&target))
+            links_as_read(&self.notes[user])[0]
+                .iter()
+                .any(|target| words.contains(target))
         });
         links.extend(find(What::Points, &own));
         links.extend(find(What::Points, &words));
@@ -1188,5 +1188,48 @@ impl view::Links for Loaded {
     fn has_card(&self, at: usize) -> bool {
         self.entry(at)
             .is_some_and(|entry| self.files_of(entry.id, &entry.path) == 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The notes of a large package are read on several threads. Their names and paths come out the
+    /// same, in the same order, as from one note after the other.
+    #[test]
+    fn a_large_package_keeps_the_links_of_each_note_in_order() {
+        let owner = Owner::Package(Module {
+            id: Uuid::from_u128(1),
+            name: "Test".into(),
+            path: "test".into(),
+        });
+        let note = |at: usize| {
+            let id = Uuid::from_u128(at as u128 + 2);
+            let text = format!(
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: rule\nsplat_name: Rule {at}\nby: '[[Smith''s Oath]]'\nsplat_rule: {{}}\n---\n[[Hob {at}|He]] and [[../Creatures/Red]]. `[[Code]]` [Ash](Ash%20{at}.md#Fire) ![Map](Map.md) [Elm][e] [Web](https://a.example/b.md)\n\n[e]: ../Elm.md\n"
+            );
+            let path = format!("Den/{at}.md");
+            let entry = Entry::parse(&path, &text).unwrap();
+            Note::from_entry(entry, text, owner.clone())
+        };
+        let notes: Vec<_> = (0..3000).map(note).collect();
+        for at in [0, 2999] {
+            let [names, paths] = links_as_read(&notes[at]);
+            let hob = format!("hob {at}");
+            assert_eq!(names, ["smith's oath", &hob, "../creatures/red"]);
+            let red = ["creatures/red", "../creatures/red"].map(str::to_owned);
+            let ash = [format!("den/ash {at}"), format!("ash {at}")];
+            let elm = ["elm", "../elm"].map(str::to_owned);
+            assert_eq!(paths, [red, ash, elm].concat());
+        }
+        let mut one_by_one = Loaded {
+            notes: notes.clone(),
+            ..Loaded::default()
+        };
+        for (at, note) in notes.iter().enumerate() {
+            one_by_one.list(at, keys_of(note));
+        }
+        assert!(Loaded::new(notes).by == one_by_one.by);
     }
 }
