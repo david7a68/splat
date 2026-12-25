@@ -1657,11 +1657,13 @@ pub fn reading_body(entry: &Entry, body: &str) -> String {
     let mut names = form_rows(kind);
     match kind {
         "spell" => names.push("Range Text"),
-        "creature" => names.extend(TYPE_EXTRAS.iter().map(|r| r.0)),
+        "creature" => {
+            names.extend(TYPE_EXTRAS.iter().map(|r| r.0));
+            names.extend(aliases().map(|r| r.1));
+            names.extend(ABILITIES.iter().flat_map(|&(short, key, _)| [short, key]));
+        }
         _ => (),
     }
-    names.extend(aliases().map(|r| r.1));
-    names.extend(ABILITIES.iter().flat_map(|&(short, key, _)| [short, key]));
     if layout::label(body[stat_section.heading.clone()].trim_start_matches('#'))
         == layout::label(section(kind))
     {

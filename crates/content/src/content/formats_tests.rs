@@ -795,6 +795,15 @@ fn a_hint_that_touches_the_stat_table_leaves_the_table_readable() {
 }
 
 #[test]
+fn a_row_that_the_dm_adds_to_an_item_stays_readable() {
+    let rows = "| Strength | 15 |\n| Resistances | Fire |\n| Languages | Elvish |";
+    let text = fixture("item").replace("| Attunement |  |", &format!("| Attunement |  |\n{rows}"));
+    let entry = parse(&text);
+    let reading = stat_blocks::reading_body(&entry, &entry.body);
+    assert!(reading.contains(rows), "{reading}");
+}
+
+#[test]
 fn copied_roster_rows_get_their_own_slot_and_a_party_member_stays_once() {
     let row = "| enemies | 1 | [goblin warrior](splat:dnd2024:creatures/goblin_warrior) |  | HP +5 |  %% splat slot=actor_one %% |";
     for (kept, rows) in [("initial: {temp_hp: 9}", 2), ("party_slot: lead", 1)] {
