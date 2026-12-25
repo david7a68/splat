@@ -301,145 +301,6 @@ fn an_act_stops_when_the_folder_as_it_is_now_does_not_allow_it() {
     assert_eq!(content.acts.refusal(), Some(why));
 }
 
-#[test]
-fn choices_from_an_old_draft_wait_for_the_dm() {
-    let (_temp, active, _, package) = one_package();
-    let file = active.path.join("Campaign.md");
-    let read = || fs::read_to_string(&file).unwrap();
-    let before = read();
-    let all = vec![PackageSelection::all(None, package)];
-    let draft = |work: OldChoices| {
-        let mut drafts = Drafts::new(Some(active.id));
-        let editor = Editor::default();
-        let (claim, _) = drafts.claim::<()>(&editor, Kind::PACKAGE_CHOICES);
-        claim.update(&mut drafts, &work);
-        drafts.restart();
-        let mut content = loaded_page(&active, &[]);
-        content.recover(&mut drafts);
-        (drafts, content)
-    };
-    let (drafts, content) = draft((all.clone(), all.clone(), BTreeMap::new()));
-    assert!(drafts.is_empty() && content.old_draft().is_none());
-
-    let (mut drafts, mut content) = draft((all, Vec::new(), BTreeMap::new()));
-    assert!(content.old_draft().is_some() && !drafts.is_empty());
-    assert_eq!(read(), before);
-    content.discard_old_draft();
-    content.recover(&mut drafts);
-    assert!(drafts.is_empty() && content.old_draft().is_none());
-    let id = content.acts.of("old draft").unwrap().id;
-    design::acts::undo(&mut content, |page| &mut page.acts, id);
-    content.recover(&mut drafts);
-    assert!(content.old_draft().is_some() && !drafts.is_empty());
-    content.use_old_draft();
-    content.recover(&mut drafts);
-    let cleared = before.replace("- [x]", "- [ ]");
-    assert_eq!(read(), cleared);
-    assert!(drafts.is_empty() && content.old_draft().is_none());
-
-    // One package is not here now. Its choice waits in the draft, and comes back with its folder.
-    fs::write(&file, &before).unwrap();
-    let folders = tempfile::tempdir().unwrap();
-    let folder = folders.path().join("marches");
-    fs::create_dir(&folder).unwrap();
-    let text = crate::library::note_text("Marches", "package", Some("marches"));
-    fs::write(folder.join("Package.md"), text).unwrap();
-    let marches = crate::library::local_module(&folder).unwrap();
-    let away = folders.path().join("away");
-    fs::rename(&folder, &away).unwrap();
-    let modules = [marches.clone()];
-    let all = vec![PackageSelection::all(None, package)];
-    let theirs = PackageSelection::all(Some("Marches".into()), marches.id);
-    let (mut drafts, mut content) = draft((all, vec![theirs], BTreeMap::new()));
-    let (words, usable) = content.old_draft().unwrap();
-    assert!(usable && words.contains("Marches waits until"), "{words}");
-    content.use_old_draft();
-    content.recover(&mut drafts);
-    assert_eq!(read(), cleared);
-    let (words, usable) = content.old_draft().unwrap();
-    assert!(!usable && words.contains("Marches waits until"), "{words}");
-    drafts.restart();
-    let mut content = loaded_page(&active, &modules);
-    content.recover(&mut drafts);
-    assert!(!content.old_draft().unwrap().1 && !drafts.is_empty());
-    fs::rename(&away, &folder).unwrap();
-    read_files(&mut content, &active, &modules);
-    let (words, usable) = content.old_draft().unwrap();
-    assert!(usable && !words.contains("waits"), "{words}");
-
-    // The DM chose something else after the draft. Splat says so before it replaces the choice.
-    content.module = Some(package);
-    let id = content.found().ids[0];
-    content.toggle_entry(package, id, true);
-    let newer = read();
-    assert_ne!(newer, cleared);
-    content.use_old_draft();
-    content.recover(&mut drafts);
-    assert!(read().contains(&format!("^{}", marches.id)));
-    assert!(drafts.is_empty() && content.old_draft().is_none());
-    fs::write(&file, &newer).unwrap();
-    let all = vec![PackageSelection::all(None, package)];
-    let (_, mut content) = draft((all, Vec::new(), BTreeMap::new()));
-    let (words, usable) = content.old_draft().unwrap();
-    assert!(
-        usable && words.contains("changed in Campaign.md since then"),
-        "{words}"
-    );
-    assert_eq!(read(), newer);
-    // The words are about the file as it is now.
-    fs::write(&file, &before).unwrap();
-    read_files(&mut content, &active, &[]);
-    let (words, _) = content.old_draft().unwrap();
-    assert!(!words.contains("since then"), "{words}");
-
-    // A sync adds a link to the second package before the press. No package changes.
-    let first = before.lines().find(|line| line.starts_with("- [x] "));
-    let first = format!("{}\n", first.unwrap());
-    let both = format!(
-        "{first}- [x] Marches ^{}\n  - Only: [[Goblin]]\n",
-        marches.id
-    );
-    fs::write(&file, before.replace(&first, &both)).unwrap();
-    let mut content = loaded_page(&active, &modules);
-    let was = content.current().unwrap().file.selections.clone();
-    assert_eq!(
-        [was[0].package.id, was[1].package.id],
-        [Some(package), Some(marches.id)]
-    );
-    let whole = PackageSelection::all(Some("Marches".into()), marches.id);
-    let (mut drafts, _) = draft((was, vec![whole], BTreeMap::new()));
-    drafts.restart();
-    content.recover(&mut drafts);
-    assert!(content.old_draft().unwrap().1);
-    // Another label of the link is the same choice.
-    let label = read().replace("[[Goblin]]", "[[Goblin|The doorman]]");
-    for text in [label, before.replace(&first, &both)] {
-        fs::write(&file, text).unwrap();
-        read_files(&mut content, &active, &modules);
-        let (words, usable) = content.old_draft().unwrap();
-        assert!(usable && !words.contains("since then"), "{words}");
-    }
-    let mine = read().replace("[[Goblin]]", "[[Goblin]], [[My link]]");
-    fs::write(&file, &mine).unwrap();
-    content.use_old_draft();
-    content.recover(&mut drafts);
-    assert_eq!(read(), mine);
-    let why = format!("{} Nothing was changed.", choice_changed("Marches"));
-    assert_eq!(content.acts.refusal(), Some(why.as_str()));
-    read_files(&mut content, &active, &modules);
-    let (words, usable) = content.old_draft().unwrap();
-    assert!(
-        usable && words.contains("The choice for Marches changed"),
-        "{words}"
-    );
-    assert!(!drafts.is_empty());
-    // The DM knows now, and can still use both choices.
-    content.use_old_draft();
-    content.recover(&mut drafts);
-    assert!(!read().contains("My link") && !read().contains("[x] System"));
-    assert!(drafts.is_empty() && content.old_draft().is_none());
-}
-
 /// A task without an ID can be the one of any package while Splat cannot read one of them. Here
 /// it is the task of the other package.
 #[test]
@@ -518,7 +379,6 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
             }
             "clear one" | "clear the last" => content.toggle_entry(guide.id, scout, false),
             "off" => content.toggle_package(guide.id, false),
-            "use an old draft" => content.use_old_draft(),
             _ => {
                 let step = content.acts.next(act == "Redo").unwrap().id;
                 return design::acts::undo(content, |page| &mut page.acts, step);
@@ -550,7 +410,6 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
             "clear one",
             "clear the last",
             "off",
-            "use an old draft",
             "Undo",
             "Redo",
         ] {
@@ -570,15 +429,6 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
                     "Redo" => {
                         assert_eq!(press(&mut content, "whole"), None, "{case}");
                         assert_eq!(press(&mut content, "Undo"), None, "{case}");
-                    }
-                    "use an old draft" => {
-                        let scout = EntryRef::id(note(&mut content, "Ash Scout"));
-                        let wanted = PackageSelection::all(Some("Guide".into()), guide.id);
-                        let mut was = wanted.clone();
-                        was.selection = Selection::Selected {
-                            entries: vec![scout],
-                        };
-                        content.keep_old((vec![was], vec![wanted], BTreeMap::new()));
                     }
                     _ => {}
                 }

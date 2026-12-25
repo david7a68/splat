@@ -2257,9 +2257,6 @@ its own Undo. An Undo that is refused keeps the result and says why.
 
 ## Campaign
 
-The header counts the entries that the campaign can use, as the Library counts them: `2,148 entries`.
-World notes and encounters of the campaign have a page of their own, so neither count has them.
-
 On Packages, one line says what the page is for. The notices, the review and the content issues share one scroll
 area above the lists. The package list and its entries take the height below them, and each scrolls in its own
 column. No result moves the lists. The footer shows a refused act, then each chosen package that Splat cannot
@@ -2304,11 +2301,6 @@ Splat cannot use a registered package (its folder is away, or it has no readable
 task without an ID has no known owner: an act, Undo or Redo for a package that the name can mean stops, changes
 nothing and names the package that Splat cannot read. While a campaign note cannot be read, no act and no Undo
 takes an entry away, because the note can need it. Splat reads the folder again for this check.
-
-**Choices from an old draft.** An earlier version kept choices as a draft until a save. A message names their
-packages, with `Use them` and `Discard`. It says when the choice in the file changed since then, before
-`Use them` replaces it. When one of their tasks changed in the file since the page read it, `Use them` writes
-nothing and says so. The choice of a package that Splat cannot find now waits in the draft, and says so.
 
 The kinds above the entry list are the Library's, with their counts. The heading holds `Choose whole package` and
 `Clear whole package`. With a search or a kind, they act on the entries of the list and say how many

@@ -169,21 +169,11 @@ fn packages_save_each_choice_at_once() {
     let rows = |shell: &mut Shell| shell.read_app(|app| app.campaign_content.package_rows());
     let first = rows(&mut shell)[0].id;
     let original = read();
-    // The page opens a package, and counts what the Library counts.
+    // The page opens a package.
     let open = shell.read_app(|app| app.campaign_content.module);
     assert_eq!(open, Some(first));
     shell.expect_contains("Choose which packages this campaign can use.");
     shell.capture("campaign-content__01-packages-tab__1200x800");
-    let total = shell
-        .read_app(|app| app.campaign_content.context())
-        .unwrap();
-    shell.click("Library");
-    crate::gui::pages::library::tests::loaded(&mut shell);
-    let library =
-        shell.read_app(|app| crate::design::count(app.library.total(), "entry", "entries"));
-    assert_eq!(total, library);
-    shell.click("Campaign");
-
     shell.click(&format!("id:content-use-{first}"));
     let cleared = read();
     assert_ne!(cleared, original);
