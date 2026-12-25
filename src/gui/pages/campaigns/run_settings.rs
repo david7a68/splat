@@ -19,10 +19,7 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    {
-        let SplatRoot { app, ctx, .. } = root;
-        app.encounters.run_settings_prepare(ctx, &app.campaigns);
-    }
+    root.app.encounters.poll(&root.ctx, &root.app.campaigns);
     let Some(active) = root.app.campaigns.active_campaign() else {
         return div().into_any_element();
     };
@@ -178,8 +175,7 @@ pub(crate) fn render(
             .flex_wrap()
             .children(reason.map(kit::help)),
         ));
-    }
-    if !form.house_rules.is_empty() {
+    } else {
         let mut switches = kit::v_flex().gap(XS);
         for (at, (note, name, on)) in form.house_rules.into_iter().enumerate() {
             switches = switches.child(Checkbox::new(("run-house-rule", at), name, on).on_click(

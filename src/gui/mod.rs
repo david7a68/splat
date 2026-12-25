@@ -410,7 +410,7 @@ impl SplatRoot {
 
     pub fn frame_logic(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Self { app, ctx, .. } = self;
-        ctx.begin_pass();
+        ctx.tick_clock();
         let applied = app.campaign_content.tick(ctx, &app.campaigns);
         let activated = ctx.get(requests::WINDOW_ACTIVATED).is_some();
         app.poll_background(ctx);
@@ -421,7 +421,7 @@ impl SplatRoot {
         pages::canvas::poll(self, activated);
         pages::poll(self, window, cx);
         let Self { app, ctx, .. } = self;
-        ctx.begin_pass();
+        ctx.tick_clock();
         if app.notes_gave_way && !app.lookup.open {
             app.notes_gave_way = false;
             app.sessions.notes_come_back();

@@ -276,8 +276,8 @@ focus handles. Logic stays in the state types. The view reads the state and call
 
 **The context.** Some state methods take the state context (`state_context::StateContext`, in
 `src/state_context.rs`) for data only. It has typed slots (`Slot<T>`: requests that one page leaves for
-another, listed in `src/requests.rs`, and values a part keeps for one view), the pass (`begin_pass` moves
-the frame clock and counts passes) and repaint requests. The root keeps it as `root.ctx` and pages pass
+another, listed in `src/requests.rs`, and values a part keeps for one view), the frame clock
+(`tick_clock` moves it) and repaint requests. The root keeps it as `root.ctx` and pages pass
 `&root.ctx` to those methods. It is a cheap handle for the UI thread; a background thread takes its
 `Waker` (`ctx.waker()`) and asks for a frame with it, which wakes the GPUI window. A state method's colour
 is a `design::Color` token: `theme::color` turns it into a GPUI colour, and `kit::Status::of` turns a

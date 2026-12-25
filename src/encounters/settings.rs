@@ -377,10 +377,6 @@ impl Encounters {
         }
     }
 
-    pub fn run_settings_prepare(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
-        self.poll(ctx, campaigns);
-    }
-
     pub fn run_form(&self) -> Option<RunForm> {
         let snapshot = self.snapshot.as_ref()?;
         let draft = &self.settings.rules;
