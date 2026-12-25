@@ -11,7 +11,7 @@ mod rules;
 use crate::content::Entry;
 pub use cache::Cache;
 pub use campaign::CampaignCopyError;
-pub use content::{ContentNote, spell_casting, spell_description};
+pub use content::{ContentNote, character_filename, spell_casting, spell_description};
 pub use presentation::description_text;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -293,8 +293,7 @@ impl EntitySnapshot {
         if name.is_empty() {
             return Err("D&D Beyond omitted the character name.".into());
         }
-        let mut coverage = vec!["Computed totals, checks, attacks, defenses and casting values are supplied by D&D Beyond; their internal modifier contributions are not exposed.".into(),
-            "Descriptions, choices, inventory and custom fields are retained from character v5. Campaign copies use the shared content schema. Simulation rule conversion is reported separately.".into()];
+        let mut coverage = Vec::new();
         if string(&raw["name"]) != name {
             coverage.push("The two D&D Beyond services returned different names. A later refresh may reconcile them.".into());
         }
@@ -583,7 +582,7 @@ impl EntitySnapshot {
             source,
             coverage,
         };
-        record.check_identity()?;
+        record.check_health()?;
         record.entry()?;
         Ok(record)
     }
@@ -595,16 +594,8 @@ impl EntitySnapshot {
     pub fn stat(&self, key: &str) -> Option<i64> {
         self.definition.splat_stats.get(key).map(|s| s.value)
     }
-    pub fn validate(&self) -> Result<(), String> {
-        self.source.validate()?;
-        self.check_identity()?;
-        self.entry().map(|_| ())
-    }
 
-    fn check_identity(&self) -> Result<(), String> {
-        if self.definition.splat_kind != "creature" {
-            return Err("Invalid imported creature.".into());
-        }
+    fn check_health(&self) -> Result<(), String> {
         if self.initial.hp < 0
             || self.initial.temporary_hp < 0
             || self
@@ -613,20 +604,12 @@ impl EntitySnapshot {
         {
             return Err("Invalid character health state.".into());
         }
-        if self.definition.splat_id
-            != stable_id(&format!("dndbeyond:character:{}", self.source.character_id))
-        {
-            return Err("Cached character identity is inconsistent.".into());
-        }
         Ok(())
     }
     pub fn entry(&self) -> Result<Entry, String> {
-        Entry::parse("imported-character.md", &self.entry_markdown()?)
-    }
-    pub fn entry_markdown(&self) -> Result<String, String> {
         self.content_notes()?
             .pop()
-            .map(|n| n.markdown)
+            .map(|note| note.entry)
             .ok_or_else(|| "No creature content generated".into())
     }
 }

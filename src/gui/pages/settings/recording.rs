@@ -475,11 +475,10 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
             ("Other service", host)
         };
         let parts = [heading, host, value(model)];
-        let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
         let title = if open {
             heading.to_owned()
         } else {
-            parts.join(" · ")
+            crate::design::joined(parts)
         };
         kit::QuietSection::new(format!("{id}-other"), title)
             .open(open)

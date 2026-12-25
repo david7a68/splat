@@ -982,9 +982,6 @@ pub struct Recovery {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedRun {
-    /// Only in a setup of an older Splat, until it reads Party: the order of the last rest.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rest_order: Option<u64>,
     /// How far this setup has read Party, by row.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub party: BTreeMap<usize, Mark>,

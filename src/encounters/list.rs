@@ -1364,11 +1364,9 @@ impl Snapshot {
                     0 => String::new(),
                     xp => crate::difficulty::xp_words(xp),
                 };
-                let parts = [group.member_summary(), xp];
-                let parts = parts.into_iter().filter(|part| !part.is_empty());
                 Wave {
                     name: group.name.clone(),
-                    detail: parts.collect::<Vec<_>>().join(" · "),
+                    detail: crate::design::joined([group.member_summary(), xp]),
                     after: rating
                         .filter(|_| known)
                         .map(|rating| rating.after(hard.xp).form()),

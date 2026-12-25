@@ -142,6 +142,12 @@ pub fn short_name(words: &str, unnamed: &str) -> String {
     }
 }
 
+/// The parts that have words, with ` · ` between them.
+pub fn joined<T: std::borrow::Borrow<str>>(parts: impl IntoIterator<Item = T>) -> String {
+    let parts = parts.into_iter().filter(|part| !part.borrow().is_empty());
+    parts.collect::<Vec<_>>().join(" · ")
+}
+
 /// `1 entry`, `2 entries`, and nothing for none.
 pub fn count(n: usize, one: &str, many: &str) -> String {
     if n == 0 {

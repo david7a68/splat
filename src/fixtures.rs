@@ -712,14 +712,7 @@ impl Fights<'_> {
     fn start_against(&self, name: &str, enemies: &[(usize, i64)]) {
         let mut foes = Vec::new();
         for (kind, (&(count, total), file)) in enemies.iter().zip([WOLF, CULTIST]).enumerate() {
-            let mut entry = self.creature(file);
-            let path = self.module.join(file).to_string_lossy().to_string();
-            for (field, value) in [
-                ("splat_run_source_path", path.as_str()),
-                ("splat_run_source_owner", MODULE),
-            ] {
-                entry.fields.insert(field.into(), value.into());
-            }
+            let entry = self.creature(file);
             foes.extend((0..count).map(|index| {
                 let key = format!("actor_enemy_{kind}_{index}");
                 (foe(&key, &entry, "{}", "{}"), total)

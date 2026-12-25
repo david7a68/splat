@@ -16,7 +16,11 @@ mod tests;
 use crate::{
     campaigns::Campaigns,
     content_workspace::Made,
-    design::{self, Acts, memo::Revision, text_draft::TextDraft},
+    design::{
+        self, Acts,
+        memo::{Kept, Revision, kept},
+        text_draft::TextDraft,
+    },
     lookup::{Changed, ContentIndex, EntryFile, panel_view::ReaderMatch},
     persistence::Module,
     state_context::StateContext,
@@ -169,8 +173,8 @@ pub struct Library {
     /// The last Save failed: the draft, why, and whether the file is read only.
     failed: Option<(Revision, String, bool)>,
     just_saved: bool,
-    repairs: Option<(usize, Revision, Arc<Vec<Repair>>)>,
-    broken_lines: Option<((Revision, u64), Vec<usize>)>,
+    repairs: Kept<(usize, Revision), Arc<Vec<Repair>>>,
+    broken_lines: Kept<(Revision, u64), Vec<usize>>,
     campaign_links: Option<((FileId, Revision, u64), Vec<CampaignLink>)>,
     /// Obsidian can open the entry.
     pub obsidian: bool,

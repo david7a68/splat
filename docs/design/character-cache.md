@@ -21,7 +21,7 @@ Campaign copies use the [shared character content schema](character-content.md).
 - `source`: provider IDs, separate retrieval times, a source fingerprint and the
   complete raw-v5 and SCDS records. The raw record holds the modification time
   when the provider supplies it.
-- `coverage`: what was supplied, what was normalized locally, and remaining gaps.
+- `coverage`: what was normalized locally, and remaining gaps.
 
 The creature UUID derives from the provider and character ID, not the name,
 account, or campaign. Item-instance UUIDs include their character and source

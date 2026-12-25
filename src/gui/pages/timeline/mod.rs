@@ -94,7 +94,7 @@ fn escape_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Sp
 }
 
 fn close_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    root.app.timeline_page.select(None);
+    root.app.timeline_page.selected = None;
     focus_list(root, window, cx);
     cx.notify();
 }
@@ -354,17 +354,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     .into_any_element()
 }
 
-fn file_links(message: kit::Message, id: &str, path: &std::path::Path) -> kit::Message {
-    use kit::OpenFile::{Edit, Show};
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let link = |message: kit::Message, (part, file): (_, kit::OpenFile)| {
-        let id = ElementId::Name(format!("timeline-{id}-{part}").into());
-        message.action(file.footer_link(id, &name))
-    };
-    let files = [("edit", Edit(path.into())), ("show", Show(path.into()))];
-    files.into_iter().fold(message, link)
-}
-
 /// What the Timeline's file needs from the DM, for each page that shows its events.
 pub(super) fn file_messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     use kit::Tone;
@@ -380,14 +369,16 @@ pub(super) fn file_messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<An
     for (at, flag) in book.flags.iter().enumerate() {
         let mut message = kit::Message::new(Tone::Warning, flag.message.clone());
         if let Some(path) = book.path().filter(|_| at + 1 == book.flags.len()) {
-            message = file_links(message, "flag", path);
+            let links = kit::OpenFile::links("timeline-flag", path);
+            message = links.into_iter().fold(message, kit::Message::action);
         }
         messages.push(message);
     }
     if let Some(copy) = &book.duplicate {
         let words = "Another timeline file exists. Compare its events with Timeline.md before removing either file.";
         let message = kit::Message::new(Tone::Warning, words);
-        messages.push(file_links(message, "copy", copy));
+        let links = kit::OpenFile::links("timeline-copy", copy);
+        messages.push(links.into_iter().fold(message, kit::Message::action));
     }
     messages
         .into_iter()
@@ -565,23 +556,22 @@ fn ready(root: &mut SplatRoot, gap: Option<(&Shape, Option<&str>)>) -> bool {
     false
 }
 
-fn place(root: &mut SplatRoot, id: &str, after: Option<&str>, order: &Shape) -> bool {
+fn place(root: &mut SplatRoot, id: &str, after: Option<&str>, order: &Shape) {
     if !ready(root, Some((order, after))) {
-        return false;
+        return;
     }
     let book = &mut root.app.timeline;
     if let Some(at) = book.position(id) {
         let before = book.events()[..at].last().map(|event| event.id.as_str());
         if after == before || after == Some(id) {
-            return false;
+            return;
         }
     }
     if let Err(why) = book.place(id, after) {
         book.acts.refuse(why);
-        return false;
+        return;
     }
     root.app.timeline_page.reveal(id, book);
-    true
 }
 
 fn insert(root: &mut SplatRoot, entry: Insertion<'_>, gap: Option<(&Shape, Option<&str>)>) {

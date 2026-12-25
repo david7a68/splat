@@ -29,7 +29,6 @@ pub mod key {
         LIBRARY_SOURCE = "library-source/";
         LOOKUP_NPC = "lookup-npc";
         LOOKUP_READER = "lookup-reader";
-        PACKAGE_CHOICES = "package-choices";
         PACKAGE_REVIEW = "package-review";
         PARTY_CHARACTER = "party/character";
         PARTY_HELD = "party/held";

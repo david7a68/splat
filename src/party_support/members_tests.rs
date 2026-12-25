@@ -555,31 +555,6 @@ fn a_draft_survives_a_restart() {
     assert_eq!(typed(&party, Field::Name), "Cal");
     assert_eq!(typed(&party, Field::Level), "4x");
     assert!(!root.path().join("Characters/Cal.md").exists());
-
-    // A draft from before the form had conditions has those of its note.
-    party.cancel();
-    party.set_condition("Prone", true);
-    party.save();
-    party.edit(Field::Level, "4");
-    party.recover(&mut drafts);
-    let mut old = serde_json::to_value(&party.form).unwrap();
-    for half in ["saved", "form"] {
-        let half = old[half].as_object_mut().unwrap();
-        assert!(half.remove("conditions").is_some());
-    }
-    drafts.restart();
-    let editor = recovery::Editor::default();
-    let (claim, _) = drafts.claim::<Draft>(&editor, recovery::Kind::PARTY_CHARACTER);
-    claim.update(&mut drafts, old);
-    drafts.restart();
-    party = open(root.path());
-    party.recover(&mut drafts);
-    party.set_condition("Poisoned", true);
-    party.save();
-    let saved = std::fs::read_to_string(&file).unwrap();
-    for words in ["level: 4\n", "- Prone\n", "- Poisoned\n"] {
-        assert!(saved.contains(words), "{words}: {saved}");
-    }
 }
 
 #[test]

@@ -297,8 +297,6 @@ pub struct Run {
     pub arrival_offer: arrivals::ArrivalOffer,
     reads_from: Option<Revision>,
     carried: CarriedHp,
-    /// The last rest that a setup of an older Splat knows, until it reads Party.
-    old_rest: Option<u64>,
     /// The last roll with no target: of the row with this key, or of the dice field.
     standalone: Option<(Option<String>, crate::rolls::Rolled)>,
     /// The last roll, when its d20 shows a 20 or a 1, and if the verdict of an attack says it.
@@ -656,15 +654,6 @@ impl Run {
     pub fn follow_party(&mut self, carry: &Carry) {
         if self.state.phase != Phase::Setup {
             return;
-        }
-        if let Some(rest) = self.old_rest.take() {
-            let players = self.rows().iter().enumerate();
-            let players = players.filter(|(_, p)| is_player(p) && p.max_hp.is_some());
-            let row = |(index, p): (usize, &Participant)| CarriedRow {
-                mark: carry.old_mark(p.definition.id, p.max_hp, rest),
-                ..self.carried_row(index, CarryHp::Both)
-            };
-            self.carried.rows = players.map(row).collect();
         }
         let rows = self.carry_hp(carry);
         if rows.is_empty() {
@@ -1206,7 +1195,6 @@ impl Run {
         run.initiative = saved.initiative;
         run.inspiration = saved.inspiration;
         run.spent_inspiration = saved.spent_inspiration;
-        run.old_rest = saved.rest_order;
         run.keep_party_synced = saved.keep_party_synced;
         run.page.scroll = true;
         run.carried.saved = true;
@@ -4529,6 +4517,8 @@ mod tests {
         let mut setup = run();
         linked(&mut setup, 0, "42");
         linked(&mut setup, 1, "43");
+        let rested = |id| told(&[Told::rest(id, id as u64)], true).carry(std::iter::empty());
+        setup.starting_hp(vec![(0, CarryHp::Both), (1, CarryHp::Both)], &rested(1));
         let saved = [(Some(3), 2), (Some(5), 0), (Some(1), 0)];
         for (row, (hp, temporary)) in saved.into_iter().enumerate() {
             setup.fixture_row(row).set_hp(hp);
@@ -4542,10 +4532,7 @@ mod tests {
             choices.any(|(words, _)| words == "Use the saved HP")
         };
         let note = |run: &Run| run.notes().first().map(|note| note.words.clone());
-        let rested = |id| told(&[Told::rest(id, id as u64)], true).carry(std::iter::empty());
         let campaign = stored(&mut setup, dir.path());
-        // An older Splat saved only the order of the last rest.
-        setup.old_rest = Some(1);
         let mut run = close_and_reopen(&mut setup, campaign);
         run.follow_party(&rested(1));
         assert_eq!((hp(&run), offered(&run)), (saved, false), "no new rest");
@@ -4582,8 +4569,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut setup = super::tests::run();
         linked(&mut setup, 0, "42");
+        setup.starting_hp(vec![(0, CarryHp::Both)], &Carry::default());
         let campaign = stored(&mut setup, dir.path());
-        setup.old_rest = Some(3);
         let mut setup = close_and_reopen(&mut setup, campaign);
         // After a rest of an older session the page has no full HP for all.
         let member = setup.row(0).definition.id;
@@ -5584,7 +5571,6 @@ mod tests {
             lower: entry.name.to_lowercase(),
             entry: Arc::new(entry),
             npc_stat: None,
-            source: None,
             detail: String::new(),
         })
     }

@@ -1773,7 +1773,8 @@ impl WorldPage {
                 Layout::Places | Layout::Within(_) | Layout::Folders => note_kind(item),
                 _ => String::new(),
             };
-            row.detail = joined([row.detail.as_str(), kind.as_str(), item.summary()]);
+            row.detail =
+                crate::design::joined([row.detail.as_str(), kind.as_str(), item.summary()]);
         }
         let said = match self.at.layout {
             Layout::Within(scope) => index.position(scope.place),
@@ -1786,7 +1787,7 @@ impl WorldPage {
         {
             let place = index.shown_name(parent);
             for line in [&mut row.detail, &mut row.kept] {
-                *line = joined([place.as_str(), line.as_str()]);
+                *line = crate::design::joined([place.as_str(), line.as_str()]);
             }
         }
         row
@@ -1799,11 +1800,6 @@ pub fn note_kind(item: &crate::lookup::Item) -> String {
     } else {
         world::type_label(&world::world_type(&item.entry))
     }
-}
-
-fn joined<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
-    let parts = parts.into_iter().filter(|part| !part.is_empty());
-    parts.collect::<Vec<_>>().join(" · ")
 }
 
 fn list_row(index: &ContentIndex, position: usize) -> ListRow {

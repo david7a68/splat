@@ -170,7 +170,7 @@ impl Trash {
         let record = format!(
             "[Trash Info]\nPath={}\nDeletionDate={}\n",
             escaped(named),
-            deletion_date()
+            jiff::ZonedDateTime::now().strftime("%Y-%m-%dT%H:%M:%S")
         );
         let part = |part: Option<&std::ffi::OsStr>| {
             part.map_or(String::new(), |part| part.to_string_lossy().into_owned())
@@ -211,33 +211,6 @@ fn escaped(path: &Path) -> String {
         }
     }
     text
-}
-
-#[cfg(target_os = "linux")]
-fn deletion_date() -> String {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs()) as libc::time_t;
-    // SAFETY: both pointers are valid for this call, and `tm` is plain data.
-    let time = unsafe {
-        let mut time: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&seconds, &mut time);
-        time
-    };
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
-        time.tm_year + 1900,
-        time.tm_mon + 1,
-        time.tm_mday,
-        time.tm_hour,
-        time.tm_min,
-        time.tm_sec
-    )
-}
-
-#[cfg(not(target_os = "linux"))]
-fn deletion_date() -> String {
-    String::new()
 }
 
 #[cfg(all(test, target_os = "linux"))]

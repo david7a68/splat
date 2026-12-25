@@ -133,7 +133,6 @@ impl Encounters {
                 lower: entry.name.to_lowercase(),
                 entry: Arc::new(entry),
                 npc_stat: None,
-                source: None,
                 detail: wolf.detail.clone(),
             })
         }));

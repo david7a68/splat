@@ -615,7 +615,7 @@ pub(super) fn delete_event(
         return;
     }
     if app.timeline_page.selected.as_deref() == Some(id) {
-        app.timeline_page.select(None);
+        app.timeline_page.selected = None;
     }
     cx.notify();
     let rows = view(root);

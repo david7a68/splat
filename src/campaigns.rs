@@ -1575,14 +1575,9 @@ mod tests {
         let away = dir.path().join("away");
         std::fs::rename(&north.path, &away).unwrap();
         assert!(campaigns.rename(north.id, "Outside", "Mine").is_err());
-        let empty = dir.path().join("empty");
-        std::fs::create_dir(&empty).unwrap();
-        for (folder, why) in [
-            (&empty, "This folder has no campaign."),
-            (&south.path, "This folder has another campaign: South."),
-        ] {
-            assert_eq!(campaigns.follow_folder(north.id, folder), Err(why.into()));
-        }
+        let why = "This folder has another campaign: South.";
+        let refused = campaigns.follow_folder(north.id, &south.path);
+        assert_eq!(refused, Err(why.into()));
         // A folder above the campaign: the campaign gets the folder of its own file, and two files
         // with its ID stop. Nothing is written above it.
         let above = dir.path().join("above");

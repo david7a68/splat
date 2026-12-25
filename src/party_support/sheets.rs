@@ -125,10 +125,6 @@ impl Party {
             .then_some("Sync error")
     }
 
-    pub fn busy(&self) -> bool {
-        self.reader.loading()
-    }
-
     pub fn sync(
         &mut self,
         ctx: &StateContext,
@@ -261,11 +257,7 @@ impl Party {
         let hp = now.hp.unwrap_or(record.initial.hp);
         let max = now.max.unwrap_or(hp);
         let mut parts = vec![format!("HP {}", fraction(hp, max))];
-        match design::hp_state(Some(hp), Some(max)) {
-            design::HpState::Zero => parts.push("0 HP".to_owned()),
-            design::HpState::Bloodied => parts.push("Bloodied".to_owned()),
-            _ => {}
-        }
+        parts.extend(design::hp_word(Some(hp), Some(max)).map(|(_, word, _)| word.to_owned()));
         parts.extend((now.temp > 0).then(|| format!("Temp {}", now.temp)));
         parts.extend(record.stat("armor_class").map(|ac| format!("AC {ac}")));
         parts.extend(sheet_conditions(record));
@@ -1252,11 +1244,6 @@ mod sheet_now_tests {
     }
 
     fn wizard(fetched: u64) -> EntitySnapshot {
-        wizard_with(fetched, json!({}))
-    }
-
-    /// `wizard`, with `extra`'s keys added to its computed sheet.
-    fn wizard_with(fetched: u64, extra: serde_json::Value) -> EntitySnapshot {
         let abilities: Vec<_> = ["str", "dex", "con", "int", "wis", "cha"]
             .iter()
             .map(|name| json!({"name": name, "score": 14, "modifier": 2, "save": 4}))
@@ -1269,10 +1256,7 @@ mod sheet_now_tests {
         .iter()
         .map(|name| json!({"name": name, "modifier": 5, "isProficient": true, "isExpert": false, "isHalfProficient": false, "isAdvantage": false, "isDisadvantage": false}))
         .collect();
-        let mut computed = json!({"characterId": 123, "name": "Example", "campaign": {"id": 456}, "level": 1, "armorClass": 19, "proficiencyBonus": 2, "initiativeBonus": 7, "passivePerception": 15, "passiveInsight": 12, "passiveInvestigation": 13, "abilities": abilities, "skills": skills, "hitPointInfo": {"maximum": 25, "current": 17, "temp": 4}, "deathSaveInfo": {"successCount": 0, "failCount": 0}, "speeds": [{"name": "Walking", "distance": 40}], "race": {"name": "Goblin"}, "classes": [], "attacks": [], "castingInfo": {"saveDcs": []}, "conditions": [{"name": "Poisoned"}], "inspiration": false});
-        if let (Some(computed), Some(extra)) = (computed.as_object_mut(), extra.as_object()) {
-            computed.extend(extra.clone());
-        }
+        let computed = json!({"characterId": 123, "name": "Example", "campaign": {"id": 456}, "level": 1, "armorClass": 19, "proficiencyBonus": 2, "initiativeBonus": 7, "passivePerception": 15, "passiveInsight": 12, "passiveInvestigation": 13, "abilities": abilities, "skills": skills, "hitPointInfo": {"maximum": 25, "current": 17, "temp": 4}, "deathSaveInfo": {"successCount": 0, "failCount": 0}, "speeds": [{"name": "Walking", "distance": 40}], "race": {"name": "Goblin"}, "classes": [], "attacks": [], "castingInfo": {"saveDcs": []}, "conditions": [{"name": "Poisoned"}], "inspiration": false});
         EntitySnapshot::from_beyond(
             json!({"id": 123, "name": "Example", "campaign": {"id": 456}, "race": {"sizeId": 3, "creatureTypeId": 11}, "classes": [{"id": 8, "level": 1, "hitDiceUsed": 0, "definition": {"name": "Wizard", "spellRules": {"levelSpellSlots": [[], [2]]}}}], "spellSlots": [{"level": 1, "used": 1}], "notes": {"otherNotes": ""}}),
             computed,

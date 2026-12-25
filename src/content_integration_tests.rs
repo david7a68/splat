@@ -2,18 +2,6 @@ use super::*;
 use crate::fixtures::{Seed, World};
 use crate::state_context::StateContext;
 
-#[test]
-fn applied_changes_reload_the_catalogue_and_failures_are_shown() {
-    campaign_content::applied_changes_reload_the_catalogue_and_failures_are_shown(|content| {
-        let app = Splat {
-            campaign_content: content,
-            ..Default::default()
-        };
-        assert_eq!(app.blocked_switch(), Some("Wait until Apply has finished."));
-        app.campaign_content
-    });
-}
-
 /// Lookup, World and a fight share one text of a note. A second window recovers it, and its
 /// close writes it below the note's header.
 #[test]

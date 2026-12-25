@@ -210,8 +210,7 @@ fn connect(id: &'static str, cx: &Context<SplatRoot>) -> Link {
 /// `Combat sync`, when the party has members on D&D Beyond.
 fn sync_switch(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::Switch> {
     let party = &root.app.party;
-    let campaign = root.app.campaigns.active_campaign()?;
-    if campaign.dndbeyond_campaign_id.is_none() || party.reader.members.is_empty() {
+    if !linked(root) || party.reader.members.is_empty() {
         return None;
     }
     let live = party.combat_sync();

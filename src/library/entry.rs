@@ -1061,13 +1061,11 @@ impl Library {
         }
         if entry.kind != "package" {
             let key = (self.draft.revision(), index.generation());
-            if self.broken_lines.as_ref().is_none_or(|(at, _)| *at != key) {
-                let found = broken_lines(&self.draft, entry, index);
-                self.broken_lines = Some((key, found));
-            }
-            let found = self.broken_lines.iter().flat_map(|(_, lines)| lines);
+            let find = |_: &_| broken_lines(&self.draft, entry, index);
+            let found = kept(&mut self.broken_lines, key, find);
             lines.extend(
                 found
+                    .iter()
                     .filter(|line| Some(**line) != missing)
                     .map(|line| (*line, format!("Line {line}: This link names no entry."))),
             );
@@ -1317,17 +1315,8 @@ impl Library {
         let (Some(at), Some(loaded)) = (self.open, &self.loaded) else {
             return Arc::default();
         };
-        let revision = loaded.index().revision();
-        if self
-            .repairs
-            .as_ref()
-            .is_none_or(|(kept, seen, _)| (*kept, *seen) != (at, revision))
-        {
-            self.repairs = Some((at, revision, Arc::new(loaded.repairs(at))));
-        }
-        self.repairs
-            .as_ref()
-            .map_or_else(Arc::default, |(.., repairs)| Arc::clone(repairs))
+        let key = (at, loaded.index().revision());
+        kept(&mut self.repairs, key, |_| Arc::new(loaded.repairs(at))).clone()
     }
 
     pub fn separate(&mut self, repair: &Repair, campaigns: &Campaigns) {
@@ -1526,7 +1515,7 @@ impl Library {
         };
         let name = source.entry.name.clone();
         let catalogue = Catalogue::load(campaigns.modules(), campaigns.active_campaign().as_ref())?;
-        let plan = CopyPlan::prepare(&source, &package.path, None, &name, "", &catalogue)?;
+        let plan = CopyPlan::prepare(&source, &package.path, None, &name, &catalogue)?;
         let made = plan.save_linked(&source.entry, &note.path, &note.text)?;
         let path = note.path.clone();
         let file = package.path.join(&path);

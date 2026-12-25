@@ -329,12 +329,10 @@ fn header(
 fn stock_count(inv: &Inventory) -> Option<String> {
     let bags = inv.containers();
     let stacks = inv.count().filter(|n| *n > 0)? - bags;
-    let words = [
+    Some(crate::design::joined([
         crate::design::count(stacks, "stack", "stacks"),
         crate::design::count(bags, "container", "containers"),
-    ];
-    let words = words.into_iter().filter(|words| !words.is_empty());
-    Some(words.collect::<Vec<_>>().join(" · "))
+    ]))
 }
 
 fn rows(
@@ -491,7 +489,6 @@ fn catalog_row(
 ) -> Option<AnyElement> {
     let inv = &root.app.party.reader.inventory;
     let d = inv.definition(at)?;
-    let held = inv.held(d);
     let loose_only = d.loose_only() && inv.catalog_bag().is_some();
     let hint = match d {
         _ if loose_only => "Loose items only",
@@ -499,10 +496,7 @@ fn catalog_row(
         d if d.pack => "Pack",
         d => &d.detail,
     };
-    let holding = match held {
-        0 => String::new(),
-        _ => crate::design::count(held as usize, "copy", "copies"),
-    };
+    let holding = crate::design::count(inv.held(d) as usize, "copy", "copies");
     let id = named("row", format!("definition-{}-{}", d.kind, d.id));
     let active = root.pages.party.inventory.catalog.active(inv.visible()) == Some(at);
     let c = colors();

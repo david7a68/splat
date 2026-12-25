@@ -90,7 +90,6 @@ pub struct Form {
     pub investigation: String,
     pub guest: bool,
     /// Their names, in the order of the note. A fight starts with them.
-    #[serde(default)]
     pub conditions: Vec<String>,
 }
 
@@ -204,10 +203,7 @@ impl Form {
         }
         let number = crate::design::parse_signed(&typed).filter(|n| limits.contains(n));
         number.map(Some).ok_or_else(|| {
-            let low = match *limits.start() {
-                low if low < 0 => crate::design::signed(low),
-                low => low.to_string(),
-            };
+            let low = crate::design::whole(*limits.start());
             let high = crate::design::grouped_number(limits.end().unsigned_abs() as usize);
             let words = format!("{label} must be a whole number from {low} to {high}.");
             (field, words)
@@ -314,13 +310,8 @@ pub fn new_note(form: &Form) -> Result<(String, String), String> {
 }
 
 fn character_path(name: &str) -> String {
-    let allowed = |c: &char| !c.is_control() && !"/\\:*?\"<>|#^[]".contains(*c);
-    let safe: String = name.chars().filter(allowed).collect();
-    let safe = match safe.trim().trim_matches('.') {
-        "" => "Character",
-        safe => safe,
-    };
-    format!("{FOLDER}/{safe}.md")
+    let file = splat_character::character::character_filename(name);
+    format!("{FOLDER}/{file}")
 }
 
 fn classes(entry: &Entry) -> &[Value] {
@@ -449,7 +440,6 @@ pub struct Member {
     /// The file's own bytes: a save replaces the file only while it holds them.
     pub text: String,
     pub facts: Facts,
-    pub guest: bool,
     pub portrait: Option<PathBuf>,
     locked: Option<String>,
 }
@@ -485,7 +475,6 @@ fn read_member(path: &str, text: String) -> Result<Member, String> {
         id: entry.id,
         path: path.to_owned(),
         facts: read_entry(&entry)?,
-        guest: form.guest,
         locked: locked(&entry),
         form,
         text,
@@ -545,7 +534,6 @@ fn read(root: &Path) -> Read {
 pub struct Draft {
     pub of: Option<(Uuid, String, String)>,
     /// The DM chose to save the character again after its note went away.
-    #[serde(default)]
     gone: bool,
     pub saved: Form,
     pub form: Form,
@@ -642,16 +630,7 @@ impl ByHand {
         }
         let kind = recovery::Kind::PARTY_CHARACTER;
         let (checkpoint, saved) = drafts.claim::<Draft>(&self.draft_editor, kind);
-        if let Some(mut draft) = saved.filter(|_| !self.dirty()) {
-            // A draft from before the form had conditions has those of its note.
-            if let Some((_, path, text)) = &draft.of
-                && let Ok(entry) = Entry::parse(path, text)
-                && let held = Form::of(&entry).conditions
-                && held != draft.saved.conditions
-            {
-                draft.form.conditions.clone_from(&held);
-                draft.saved.conditions = held;
-            }
+        if let Some(draft) = saved.filter(|_| !self.dirty()) {
             let facts = draft.form.check().ok();
             let is_note = |member: &&Member| match (draft.id(), &facts) {
                 (_, None) => false,
@@ -659,7 +638,7 @@ impl ByHand {
                 (None, Some(facts)) => member.path == character_path(&facts.name),
             };
             let written = (self.members().iter().find(is_note))
-                .filter(|m| Some(&m.facts) == facts.as_ref() && m.guest == draft.form.guest);
+                .filter(|m| Some(&m.facts) == facts.as_ref() && m.form.guest == draft.form.guest);
             if let Some(id) = written.map(|member| member.id) {
                 self.open(id);
             } else {

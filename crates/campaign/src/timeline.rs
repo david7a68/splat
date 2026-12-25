@@ -429,17 +429,8 @@ pub fn moments(events: &[Event]) -> impl Iterator<Item = (Option<Moment>, Option
 }
 
 pub fn clock(events: &[Event]) -> Vec<Option<u64>> {
-    clock_and_now(events).0
-}
-
-pub fn clock_and_now(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
-    let mut starts = Vec::with_capacity(events.len());
-    let mut now = None;
-    for (start, current) in moments(events) {
-        starts.push(start.map(Moment::minute));
-        now = current.map(Moment::minute);
-    }
-    (starts, now)
+    let starts = moments(events);
+    starts.map(|(start, _)| start.map(Moment::minute)).collect()
 }
 
 pub fn covers(journey: &Event, at: u64) -> bool {

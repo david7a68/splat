@@ -217,13 +217,11 @@ impl Places {
     }
 
     /// A link leaves its source on Back.
-    pub(crate) fn visit_card(&mut self, from: Option<CardVisit>, to: CardVisit) {
+    pub(crate) fn visit_card(&mut self, from: CardVisit, to: CardVisit) {
         if let Some(here) = &mut self.here {
-            if let Some(from) = from {
-                let mut left = here.clone();
-                left.card = Some(Box::new(from));
-                leave(&mut self.trail, left);
-            }
+            let mut left = here.clone();
+            left.card = Some(Box::new(from));
+            leave(&mut self.trail, left);
             here.card = Some(Box::new(to));
         }
     }

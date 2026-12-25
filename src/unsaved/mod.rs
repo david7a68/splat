@@ -745,8 +745,7 @@ impl Splat {
             say(Status { word, ..status }, Rc::new(open));
         }
         if let Some(status) = self.timeline.attention_status() {
-            let word = self.timeline.rail_word();
-            say(Status { word, ..status }, page(Page::Timeline));
+            say(status, page(Page::Timeline));
         }
         lines
     }

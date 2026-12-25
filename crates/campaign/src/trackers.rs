@@ -231,8 +231,7 @@ impl DayMark {
             (None, Some(every)) if every > 0 => {
                 let from = self.from.unwrap_or(1);
                 let periods = (today.saturating_sub(from) / every).checked_add(1)?;
-                let day = from.checked_add(periods.checked_mul(every)?)?;
-                (day < u64::MAX).then_some(day)
+                from.checked_add(periods.checked_mul(every)?)
             }
             _ => None,
         }
@@ -315,7 +314,7 @@ fn def_of<'a, T>(members: &'a [Member<T>], key: &str) -> Option<&'a T> {
 pub struct Rules {
     pub notes: Vec<String>,
     pub empty_notes: Vec<(Uuid, String)>,
-    pub member_names: HashMap<(Uuid, String), (String, bool)>,
+    pub member_names: HashMap<(Uuid, String), String>,
     pub trackers: Vec<Tracker>,
     pub day_marks: Vec<Dated>,
     pub problems: Vec<(Option<Uuid>, String)>,
@@ -434,9 +433,8 @@ pub fn read_rules(
         for (key, value) in members(&entry, TRACKERS).chain(members(&entry, DAY_MARKS)) {
             empty = false;
             if let Some(name) = value.get("name").and_then(Value::as_str) {
-                let pin = value.get("pin").and_then(Value::as_bool) == Some(true);
                 let member = (entry.id, key.to_owned());
-                rules.member_names.insert(member, (name.to_owned(), pin));
+                rules.member_names.insert(member, name.to_owned());
             }
             let owners = owners.entry(key.to_owned()).or_default();
             owners.push(name.clone());
@@ -645,8 +643,6 @@ pub struct State {
     pub missing_lines: BTreeMap<Line, usize>,
     /// How each one-time day mark ended, also when the clock moved back since.
     pub finished_days: HashMap<String, &'static str>,
-    /// Entries that would take their tracker out of the range of a number. They do not count.
-    pub overflowed: Vec<String>,
     pub too_many_days: BTreeSet<String>,
     pub clock_not_read: Option<String>,
 }
@@ -746,10 +742,7 @@ pub fn replay_entries(rules: &Rules, entries: &[Entry], today: &Today) -> State 
         }
         let before = state.values.get(&line).copied();
         let before = before.unwrap_or_else(|| def.start(instance));
-        let Some(value) = change.amount.value_after(before) else {
-            state.overflowed.push(entry.id.clone());
-            continue;
-        };
+        let value = change.amount.value_after(before);
         state.values.insert(line.clone(), value);
         let mut effect = Effect {
             value,

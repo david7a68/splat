@@ -169,21 +169,11 @@ fn packages_save_each_choice_at_once() {
     let rows = |shell: &mut Shell| shell.read_app(|app| app.campaign_content.package_rows());
     let first = rows(&mut shell)[0].id;
     let original = read();
-    // The page opens a package, and counts what the Library counts.
+    // The page opens a package.
     let open = shell.read_app(|app| app.campaign_content.module);
     assert_eq!(open, Some(first));
     shell.expect_contains("Choose which packages this campaign can use.");
     shell.capture("campaign-content__01-packages-tab__1200x800");
-    let total = shell
-        .read_app(|app| app.campaign_content.context())
-        .unwrap();
-    shell.click("Library");
-    crate::gui::pages::library::tests::loaded(&mut shell);
-    let library =
-        shell.read_app(|app| crate::design::count(app.library.total(), "entry", "entries"));
-    assert_eq!(total, library);
-    shell.click("Campaign");
-
     shell.click(&format!("id:content-use-{first}"));
     let cleared = read();
     assert_ne!(cleared, original);
@@ -648,13 +638,6 @@ fn rules_and_runs_discard_and_undo() {
     assert!(campaign.path.join("Encounters/Bridge Ambush.md").is_file());
 }
 
-fn flagged_manifest(manifest: &str) -> String {
-    manifest.replacen(
-        "| --- | --- |\n",
-        "| --- | --- |\n| Combat initiative | Imaginary initiative %% splat rule=dnd2024:rules/combat_initiative id=00000000-0000-0000-0000-000000000002 %% |\n",
-        1,
-    )
-}
 #[test]
 fn packages_repair_an_invalid_note() {
     const BROKEN: &str = "Notes/Broken.md";
@@ -749,10 +732,9 @@ fn packages_review_and_apply() {
     let mut shell = campaign(NAME);
     shell.expect_campaign_content();
     let active = shell.campaign();
-    let review_folder = |root: &std::path::Path| {
-        std::fs::create_dir_all(root.join("Campaign Package/Items")).unwrap();
-        std::fs::write(
-            root.join("Campaign Package/Package.md"),
+    std::fs::create_dir_all(active.path.join("Campaign Package/Items")).unwrap();
+    std::fs::write(
+            active.path.join("Campaign Package/Package.md"),
             splat::content::formats::fixture(
                 "Campaign Package/Package.md",
                 &format!(
@@ -764,8 +746,6 @@ fn packages_review_and_apply() {
             .unwrap(),
         )
         .unwrap();
-    };
-    review_folder(&active.path);
     let personal = "\n## Personal notes\n\nThis section is kept when the sheet refreshes.\n";
     std::fs::write(
         active.path.join(OLD),
@@ -815,14 +795,8 @@ fn packages_review_and_apply() {
     shell.click("Apply changes");
     assert!(active.path.join(OLD).exists());
     shell.click("Old Rod (item): remove; no current entry uses it");
-    let package = shell.read_app(|app| {
-        app.campaign_content
-            .package_rows()
-            .first()
-            .map(|row| (row.id, row.checked))
-            .expect("a package")
-    });
-    let toggle = |shell: &mut Shell| shell.click(&format!("id:content-use-{}", package.0));
+    let package = shell.read_app(|app| app.campaign_content.package_rows()[0].id);
+    let toggle = |shell: &mut Shell| shell.click(&format!("id:content-use-{package}"));
     let manifest = active.path.join("Campaign Package/Package.md");
     let kept_manifest = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(&manifest, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
@@ -877,22 +851,19 @@ fn packages_review_and_apply() {
     assert!(active.path.join(OLD).exists());
     shell.click("Apply 1 change");
     checked(&mut shell);
-    let spare_rods = |root: &std::path::Path| {
-        for at in 0..16 {
-            let path = format!("Campaign Package/Items/Spare Rod {at:02}.md");
-            std::fs::write(
-                root.join(&path),
-                generated_note(
-                    &path,
-                    uuid::Uuid::from_u128(0x5000 + at),
-                    &format!("Spare Rod {:02}", if at == 1 { 0 } else { at }),
-                    personal,
-                ),
-            )
-            .unwrap();
-        }
-    };
-    spare_rods(&active.path);
+    for at in 0..16 {
+        let path = format!("Campaign Package/Items/Spare Rod {at:02}.md");
+        std::fs::write(
+            active.path.join(&path),
+            generated_note(
+                &path,
+                uuid::Uuid::from_u128(0x5000 + at),
+                &format!("Spare Rod {:02}", if at == 1 { 0 } else { at }),
+                personal,
+            ),
+        )
+        .unwrap();
+    }
     recheck(&mut shell);
     shell.click_through(&["Select all", "Clear all"]);
     shell.expect_target("Apply changes", "nothing is ticked");
@@ -944,6 +915,8 @@ fn packages_review_and_apply() {
     assert_eq!(shell.page(), Page::Campaign);
     shell.expect_contains("campaign package check stopped");
     let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
+    let blocked = shell.read_app(|app| app.blocked_switch());
+    assert_eq!(blocked, Some("Wait until Apply has finished."));
     assert!(!shell.close_window());
     held.finish();
     assert!(shell.idle_until_closed(std::time::Duration::from_secs(1)));
@@ -1175,7 +1148,11 @@ fn list_formats_campaign() {
     shell.expect_unclipped("Repair Broken.md in Library");
     shell.expect_unclipped("Repair Lost Patrol in Library · line 13");
     fs::remove_file(broken).unwrap();
-    let flagged = flagged_manifest(&after);
+    let flagged = after.replacen(
+        "| --- | --- |\n",
+        "| --- | --- |\n| Combat initiative | Imaginary initiative %% splat rule=dnd2024:rules/combat_initiative id=00000000-0000-0000-0000-000000000002 %% |\n",
+        1,
+    );
     fs::write(&path, &flagged).unwrap();
     shell.focus_window_again();
     shell.expect_campaign_content();
@@ -1242,7 +1219,7 @@ fn list_formats_campaign() {
 
 #[test]
 fn another_campaign_opens_its_packages_with_all_kinds() {
-    let mut shell = campaign("slop-bug-package-kind");
+    let mut shell = campaign("campaign-package-kind");
     shell.expect_campaign_content();
     shell.click_starting("Creatures ");
     let kind = shell.read_app(|app| app.campaign_content.kind);

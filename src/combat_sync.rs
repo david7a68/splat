@@ -146,8 +146,7 @@ pub struct ConflictRow {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SheetEdits {
     values: Groups,
-    /// A draft from before this field has none.
-    counts: Option<Counts>,
+    counts: Counts,
     names: BTreeMap<String, String>,
     max_hp: i64,
 }
@@ -372,7 +371,7 @@ impl CombatSync {
             }
         }
         edits.max_hp = self.remote.as_ref().map_or(0, |remote| remote.max_hp);
-        edits.counts = Some(self.counts.clone());
+        edits.counts = self.counts.clone();
         (!edits.values.is_empty()).then_some(edits)
     }
 
@@ -394,14 +393,7 @@ impl CombatSync {
         });
         base.labels.extend(edits.names);
         self.forget_base(edits.values.keys());
-        let sheet = Remote {
-            max_hp: edits.max_hp,
-            ..Remote::default()
-        };
-        let values = edits.values.iter();
-        let as_spent = values.map(|(key, value)| (key.clone(), sheet.counts(key, value, None)));
-        let counts = edits.counts.unwrap_or_else(|| as_spent.collect());
-        self.counts.extend(counts);
+        self.counts.extend(edits.counts);
         self.desired.extend(edits.values);
         if self.enabled {
             self.start();
@@ -955,7 +947,8 @@ impl CombatSync {
     }
 
     pub fn request(&mut self, action: SheetAction) -> Result<(), &'static str> {
-        self.queue_action(action)
+        self.form = Some(action);
+        self.take_rest()
     }
 
     pub fn stop_simulating(&mut self) {

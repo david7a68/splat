@@ -116,38 +116,5 @@
     ],
     "activation": null
   },
-  "feature_key": "dnd2024:class_features/wizard_level_1_ritual_adept",
-  "backpack": {
-    "armorClass": null,
-    "armorTypeId": null,
-    "capacityWeight": 30.0,
-    "damage": null,
-    "damageType": null,
-    "definitionKey": "2103445194:399",
-    "description": "<p>A Backpack holds up to 30 pounds within 1 cubic foot. It can also serve as a saddlebag.</p>",
-    "entityTypeId": 2103445194,
-    "filterType": "Other Gear",
-    "id": 399,
-    "isContainer": true,
-    "isLegacy": false,
-    "longRange": null,
-    "name": "Backpack",
-    "properties": null,
-    "range": null,
-    "snippet": null,
-    "sources": [
-      {
-        "pageNumber": null,
-        "sourceId": 145,
-        "sourceType": 1
-      },
-      {
-        "pageNumber": null,
-        "sourceId": 148,
-        "sourceType": 2
-      }
-    ],
-    "stackable": false,
-    "weight": 5.0
-  }
+  "feature_key": "dnd2024:class_features/wizard_level_1_ritual_adept"
 }

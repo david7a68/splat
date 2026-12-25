@@ -245,15 +245,8 @@ pub(crate) fn with_plan<R>(
         saved_runs_revision,
         encounters.run().and_then(Run::live_info),
     );
-    let kept_runs = &mut root.pages.sessions.saved_runs;
-    let saved_runs = match kept_runs {
-        Some((was, runs)) if *was == key => runs.clone(),
-        _ => {
-            let runs = std::rc::Rc::new(encounters.saved_runs());
-            *kept_runs = Some((key, runs.clone()));
-            runs
-        }
-    };
+    let find = |_: &_| std::rc::Rc::new(encounters.saved_runs());
+    let saved_runs = crate::design::memo::kept(&mut root.pages.sessions.saved_runs, key, find);
     let blocked = encounters.plan_blocked();
     let group_blocked = encounters.plan_group_blocked();
     let arrivals_open = encounters.run_takes_arrivals();
@@ -267,7 +260,7 @@ pub(crate) fn with_plan<R>(
         fights,
         fight_of_run,
         fights_revision,
-        saved_runs: &saved_runs,
+        saved_runs,
         saved_runs_revision,
         groups,
         group_blocked,

@@ -245,12 +245,8 @@ fn shown(asked_in: &AskedIn, plan: Option<Uuid>) -> bool {
 }
 
 impl crate::Splat {
-    pub(crate) fn campaign_id(&self) -> Option<Uuid> {
-        Some(self.campaigns.active_campaign()?.id)
-    }
-
     pub(crate) fn rest_said(&self, asked_in: &AskedIn) -> Said {
-        let open = self.campaign_id();
+        let open = self.campaigns.active_id();
         let here = |campaign, plan| open == Some(campaign) && shown(asked_in, plan);
         let refusals = self.rests.refusals.iter();
         let refusals = refusals.filter(|refusal| here(refusal.campaign, refusal.plan));
@@ -322,7 +318,7 @@ impl crate::Splat {
     }
 
     pub(crate) fn dismiss_rest_fault(&mut self, asked_in: &AskedIn) {
-        let open = self.campaign_id();
+        let open = self.campaigns.active_id();
         let here = |campaign, plan| open == Some(campaign) && shown(asked_in, plan);
         let refusals = &mut self.rests.refusals;
         refusals.retain(|refusal| !here(refusal.campaign, refusal.plan));
@@ -454,7 +450,7 @@ impl crate::Splat {
     }
 
     fn rest_now(&mut self, rest: Rest, who: Who, asked_in: AskedIn) -> Option<Ask> {
-        let campaign = self.campaign_id()?;
+        let campaign = self.campaigns.active_id()?;
         if !self.can_ask_in(&asked_in) || self.rest_blocker(&who).is_some() {
             return None;
         }
@@ -508,7 +504,7 @@ impl crate::Splat {
 
     /// The form of this sheet sent a rest.
     pub(crate) fn sheet_rested(&mut self, sheet: &str) {
-        if let Some(campaign) = self.campaign_id() {
+        if let Some(campaign) = self.campaigns.active_id() {
             self.rests.end_refusals(campaign, |id| id == sheet);
         }
     }
@@ -622,7 +618,7 @@ impl crate::Splat {
         self.follow_ticks();
         if let Some(ask) = self.rests.ask.clone() {
             let holds = self.settings.login().is_some()
-                && self.campaign_id() == Some(ask.campaign)
+                && self.campaigns.active_id() == Some(ask.campaign)
                 && self.sessions.gv_played() == ask.session
                 && self.can_ask_in(&ask.asked_in);
             let allowed = ask.refused.is_some() && self.rest_blocker(&ask.who).is_none();
@@ -641,7 +637,7 @@ impl crate::Splat {
             answered.extend(answer.map(|answer| (id.clone(), answer)));
             waits
         });
-        let open = self.campaign_id();
+        let open = self.campaigns.active_id();
         for (id, SentOnce { taken, record }) in answered {
             let done = self.rests.done.as_mut();
             let Some(done) = done.filter(|done| Some(done.campaign) == open) else {
