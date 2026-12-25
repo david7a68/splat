@@ -476,7 +476,11 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   open each one. Its Undo restores that event, even after another deletion.
 - You can write your own text below an event in `Timeline.md`. Indent it by four spaces, also after
   an empty line. It moves with the event. **Delete event** deletes it too and tells you so, and
-  Undo restores it. Text that is not indented stays where it is.
+  Undo restores it. Text that is not indented stays where it is. If the last line above your text is
+  **Notes**, **Place**, **Duration** or **Result**, your text reads as more words of that field. Below a
+  **Result** that Splat wrote, it also stops the updates of the round.
+- When an event has two **Notes** lines or two **Result** lines, Splat shows the words of both. In a field with
+  one value, such as **Place**, the last line counts. The other line stays in the file as your own text.
 
 ## Resolve a changed or missing file
 
