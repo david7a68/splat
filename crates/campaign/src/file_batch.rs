@@ -606,7 +606,7 @@ fn beside<'a>(path: &Path, absent: bool, after: Option<&'a [u8]>) -> Result<Stag
         return Ok(None);
     };
     if let (true, Some(folder)) = (absent, path.parent()) {
-        fs::create_dir_all(folder).map_err(|error| Refusal::io(Act::MakeFolder, error))?;
+        fs::create_dir_all(folder).map_err(|error| Refusal::io(Act::Save, error))?;
     }
     let temp = staged(path, bytes).map_err(|error| Refusal::io(Act::Save, error))?;
     Ok(Some((temp.into_temp_path(), bytes)))
@@ -1026,5 +1026,18 @@ mod tests {
         }
         assert_eq!(fs::read_to_string(&new).unwrap(), "first");
         assert_eq!(fs::read_to_string(&other).unwrap(), "other words");
+    }
+
+    #[test]
+    fn a_refused_note_in_a_new_folder_is_not_called_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = Path::new("Creatures/Mist Cat.md");
+        let mode =
+            |mode| fs::set_permissions(dir.path(), fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o555);
+        let refused = write(&dir.path().join(note), None, b"words");
+        mode(0o755);
+        let words = refused.unwrap_err().words(note);
+        assert!(words.contains("save Creatures/Mist Cat.md"), "{words}");
     }
 }
