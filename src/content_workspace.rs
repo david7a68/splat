@@ -1918,16 +1918,13 @@ fn package_inside(package: &Entry, campaign: bool) -> String {
 }
 
 /// Why Splat cannot tell which of these files is the `what` of the folder. No choice of a folder
-/// parts two copies when the folder of one holds the other.
+/// parts two files when the folder of one holds the other.
 pub(crate) fn more_than_one(what: &str, found: &[&Entry]) -> String {
-    let folder = |entry: &Entry| Path::new(&entry.path).parent().map(Path::to_owned);
-    let holds = |at: usize, inner: usize| {
-        let (outer, inner) = (found[at], found[inner]);
-        let inside = folder(inner).zip(folder(outer));
-        outer.id == inner.id && inside.is_some_and(|(inner, outer)| inner.starts_with(outer))
-    };
-    let mut pairs = (0..found.len()).flat_map(|a| (0..found.len()).map(move |b| (a, b)));
-    if let Some((a, b)) = pairs.find(|&(a, b)| a != b && holds(a, b)) {
+    let folder = |at: usize| Path::new(&found[at].path).parent().unwrap_or(Path::new(""));
+    let pairs = (0..found.len()).flat_map(|a| (0..found.len()).map(move |b| (a, b)));
+    let mut inside = pairs.filter(|&(a, b)| a != b && folder(b).starts_with(folder(a)));
+    let copies = |&(a, b): &(usize, usize)| found[a].id == found[b].id;
+    if let Some((a, b)) = inside.clone().find(copies) {
         let (one, other) = (&found[a].path, &found[b].path);
         return format!(
             "This folder has two copies of one {what}: {one}, {other}. Keep one file, and move or delete the other."
@@ -1935,7 +1932,19 @@ pub(crate) fn more_than_one(what: &str, found: &[&Entry]) -> String {
     }
     let files: Vec<_> = found.iter().map(|entry| entry.path.as_str()).collect();
     let files = files.join(", ");
-    format!("This folder has more than one {what}: {files}. Choose the folder of one {what}.")
+    let way = match inside.next() {
+        Some((a, b)) if folder(a) == folder(b) => {
+            format!("Move {} to a folder outside this one.", found[b].path)
+        }
+        Some((a, b)) => format!(
+            "The folder of {} holds the folder {}. Move {} to another place.",
+            found[a].path,
+            folder(b).display(),
+            folder(b).display()
+        ),
+        None => format!("Choose the folder of one {what}."),
+    };
+    format!("This folder has more than one {what}: {files}. {way}")
 }
 
 /// Whether a note of Splat lies outside the folder of each campaign and package in here. The

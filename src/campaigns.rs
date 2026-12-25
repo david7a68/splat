@@ -1,5 +1,7 @@
 use crate::{
-    content_workspace::{CampaignDocument, ManifestWrite, PackageCopy, old_names},
+    content_workspace::{
+        CampaignDocument, ManifestWrite, PackageCopy, campaign_metadata, old_names,
+    },
     design, file_act,
     file_batch::Change,
     persistence::{Campaign, FolderKind, Module, Store, UserData, old_names_after},
@@ -69,6 +71,16 @@ impl AddAction {
 /// The campaign before the read and after it, and its file with the words.
 type NameRead = (Campaign, Campaign, (String, String));
 
+/// Why Splat has no more of a campaign than its folder.
+#[derive(Default)]
+struct Fault {
+    why: String,
+    /// The campaign that its file gives. It waits while another campaign has its link.
+    waits: Option<Campaign>,
+    /// The files of the folder at the last read that failed.
+    seen: Option<u64>,
+}
+
 #[derive(Default)]
 pub struct Campaigns {
     store: Option<Store>,
@@ -78,12 +90,12 @@ pub struct Campaigns {
     error: Option<String>,
     form_error: Option<String>,
     pub switch_error: Option<String>,
-    manifest_errors: HashMap<Uuid, String>,
+    manifest_errors: HashMap<Uuid, Fault>,
     /// The path and words of each manifest as Splat last read them.
     held_manifests: std::cell::RefCell<HashMap<Uuid, (String, String)>>,
     names_due: bool,
     /// The files that are read for their names. A slow drive holds only its own campaign.
-    names: HashMap<Uuid, mpsc::Receiver<Option<NameRead>>>,
+    names: HashMap<Uuid, mpsc::Receiver<Result<NameRead, Option<u64>>>>,
     owner: FormOwner,
     fields: Fields,
     /// The unfinished forms that are not on screen.
@@ -206,7 +218,7 @@ impl Campaigns {
     }
 
     pub fn manifest_error(&self, id: Uuid) -> Option<&str> {
-        self.manifest_errors.get(&id).map(String::as_str)
+        self.manifest_errors.get(&id).map(|fault| &*fault.why)
     }
 
     pub fn import_id(&self) -> Option<&str> {
@@ -678,11 +690,13 @@ impl Campaigns {
                 "Another program gave this campaign the name “{now}”."
             ));
         }
-        campaign.name = to.into();
         // An Undo puts the lines of the list back, and the save reads them.
         if undo.is_none() {
             campaign.old_names = old_names;
+        } else if CampaignDocument::load(campaign)?.campaign.old_names != campaign.old_names {
+            return Err("The old names changed. Undo is not available.".into());
         }
+        campaign.name = to.into();
         let mut changes = self.manifest_changes(&data)?;
         if let Some((undo, now)) = undo.zip(changes.first_mut()) {
             let [before, after, held] = [&undo.before, &undo.after, &now.before]
@@ -847,54 +861,94 @@ impl Campaigns {
     }
 
     /// Each campaign takes the name that its file gives, and one with a fault takes all of its file
-    /// when that reads again. The link and the folder of the others wait for `reload_from_disk`.
+    /// when that reads again. The folder of the others waits for `reload_from_disk`, and so does
+    /// the link, unless another campaign waits for it.
     pub fn poll_names(&mut self, ctx: &crate::state_context::StateContext) {
         if std::mem::take(&mut self.names_due) {
             let files = self.held_manifests.get_mut();
+            let waiting = || self.manifest_errors.values().flat_map(|f| &f.waits);
             for campaign in &self.data.campaigns {
                 let id = campaign.id;
-                let fault = self.manifest_errors.contains_key(&id);
+                let fault = self.manifest_errors.get(&id);
                 let file = files.get(&id).map(|(file, _)| file.clone());
-                if (fault || file.is_some()) && !self.names.contains_key(&id) {
-                    let campaign = campaign.clone();
-                    let read = ctx.background(move || match file.filter(|_| !fault) {
-                        Some(file) => name_in(campaign, &file),
-                        None => {
-                            let read = CampaignDocument::load(&campaign).ok()?;
-                            Some((campaign, read.campaign, (read.path, read.text)))
-                        }
-                    });
-                    self.names.insert(id, read);
+                if self.names.contains_key(&id) || fault.is_none() && file.is_none() {
+                    continue;
                 }
+                let waits = fault.is_some_and(|fault| fault.waits.is_some());
+                let whole = waits || waiting().any(|other| same_link(other, campaign));
+                let seen = fault.and_then(|fault| fault.seen);
+                let file = file.filter(|_| waits || fault.is_none());
+                let campaign = campaign.clone();
+                let read = ctx.background(move || match file {
+                    Some(file) => name_in(campaign, &file, whole).ok_or(None),
+                    None => folder_again(campaign, seen),
+                });
+                self.names.insert(id, read);
             }
         }
         let mut found = Vec::new();
-        self.names.retain(|_, read| {
+        let faults = &mut self.manifest_errors;
+        self.names.retain(|id, read| {
             let answer = read.try_recv();
             let waits = answer == Err(mpsc::TryRecvError::Empty);
-            found.extend(answer.ok().flatten());
+            match answer {
+                Ok(Ok(read)) => found.push(read),
+                Ok(Err(seen)) => {
+                    faults.get_mut(id).into_iter().for_each(|f| f.seen = seen);
+                }
+                Err(_) => {}
+            }
             waits
         });
+        if found.is_empty() {
+            return;
+        }
+        let mut data = self.data.clone();
         for (then, read, words) in found {
-            let mut data = self.data.clone();
             // A save since then has read the file itself.
             let Some(campaign) = data.campaigns.iter_mut().find(|now| **now == then) else {
                 continue;
             };
             self.held_manifests.get_mut().insert(then.id, words);
-            let fault = self.manifest_errors.remove(&then.id).is_some();
-            if !fault && *campaign == read {
-                continue;
-            }
+            self.manifest_errors.remove(&then.id);
             *campaign = read;
-            match data.validate() {
-                Ok(()) => self.replace_data(data),
-                // Another campaign can have its link now.
-                Err(why) => {
-                    let error = format!("{}: {why}", then.path.display());
-                    self.manifest_errors.insert(then.id, error);
-                }
+        }
+        self.part_links(&mut data, &links(self.all()));
+        if data.campaigns != self.data.campaigns {
+            self.replace_data(data);
+        }
+    }
+
+    /// Two files can have one link. The campaign that has the link in `had` keeps it, else the first
+    /// one. The other one waits with its fault, and gets its link when that is free.
+    fn part_links(&mut self, data: &mut UserData, had: &HashMap<Uuid, String>) {
+        for campaign in &mut data.campaigns {
+            let fault = self.manifest_errors.get_mut(&campaign.id);
+            if let Some(whole) = fault.and_then(|fault| fault.waits.take()) {
+                self.manifest_errors.remove(&campaign.id);
+                *campaign = whole;
             }
+        }
+        let mut order: Vec<_> = data.campaigns.iter_mut().collect();
+        order.sort_by_key(|c| c.dndbeyond_campaign_id.as_ref() != had.get(&c.id));
+        let mut holders = HashMap::new();
+        for campaign in order {
+            let Some(link) = campaign.dndbeyond_campaign_id.clone() else {
+                continue;
+            };
+            let Some(other) = holders.insert(link.clone(), campaign.name.clone()) else {
+                continue;
+            };
+            let why = format!(
+                "{}: A D&D Beyond campaign can only be linked to one local campaign, and “{other}” has this link. Remove the link from “{other}”, or from this file.",
+                campaign.path.display()
+            );
+            holders.insert(link, other);
+            let bare = crate::persistence::registration(campaign.id, campaign.path.clone());
+            let waits = Some(std::mem::replace(campaign, bare));
+            let seen = None;
+            self.manifest_errors
+                .insert(campaign.id, Fault { why, waits, seen });
         }
     }
 
@@ -911,6 +965,8 @@ impl Campaigns {
 
     fn read_manifests(&mut self, data: &mut UserData) {
         self.manifest_errors.clear();
+        let mut had = links(self.all());
+        had.extend(links(&data.campaigns));
         for campaign in &mut data.campaigns {
             match CampaignDocument::load(campaign) {
                 Ok(document) => {
@@ -918,13 +974,17 @@ impl Campaigns {
                     *campaign = document.campaign;
                 }
                 Err(error) => {
-                    let error = format!("{}: {error}", campaign.path.display());
-                    self.manifest_errors.insert(campaign.id, error);
+                    let fault = Fault {
+                        why: format!("{}: {error}", campaign.path.display()),
+                        ..Default::default()
+                    };
+                    self.manifest_errors.insert(campaign.id, fault);
                     *campaign =
                         crate::persistence::registration(campaign.id, campaign.path.clone());
                 }
             }
         }
+        self.part_links(data, &had);
     }
 
     pub fn remember_campaign_document(&self, document: &CampaignDocument) {
@@ -975,10 +1035,9 @@ impl Campaigns {
         Ok(())
     }
 
-    fn saved(&mut self, data: UserData) {
-        let mut read = data.clone();
-        self.read_manifests(&mut read);
-        self.replace_data(if read.validate().is_ok() { read } else { data });
+    fn saved(&mut self, mut data: UserData) {
+        self.read_manifests(&mut data);
+        self.replace_data(data);
         self.switch_error = None;
         self.error = None;
     }
@@ -1246,16 +1305,51 @@ fn links_to(campaign: &Campaign, remote_id: &str) -> bool {
         == Some(remote)
 }
 
-fn name_in(campaign: Campaign, file: &str) -> Option<NameRead> {
+fn same_link(one: &Campaign, other: &Campaign) -> bool {
+    let link = |c: &Campaign| c.dndbeyond_campaign_id.clone();
+    link(one).is_some() && link(one) == link(other)
+}
+
+fn links(campaigns: &[Campaign]) -> HashMap<Uuid, String> {
+    let link = |c: &Campaign| Some((c.id, c.dndbeyond_campaign_id.clone()?));
+    campaigns.iter().filter_map(link).collect()
+}
+
+/// The name in the file of a campaign. `whole`: its link too.
+fn name_in(campaign: Campaign, file: &str, whole: bool) -> Option<NameRead> {
     let text = std::fs::read_to_string(campaign.path.join(file)).ok()?;
     let entry = splat::content::Entry::parse(file, &text).ok()?;
     let own = entry.kind == "campaign" && entry.id == campaign.id;
-    let read = Campaign {
-        name: entry.name.clone(),
-        old_names: old_names(&entry),
-        ..campaign.clone()
+    let read = match whole {
+        true => campaign_metadata(&entry, &campaign.path).ok()?,
+        false => Campaign {
+            name: entry.name.clone(),
+            old_names: old_names(&entry),
+            ..campaign.clone()
+        },
     };
     own.then(|| (campaign, read, (file.to_owned(), text)))
+}
+
+/// Reads the folder of a campaign with a fault, when a file in it is not as it was in `seen`. A file
+/// that Splat could not read can answer later and look the same, so such a folder is read each time.
+fn folder_again(campaign: Campaign, seen: Option<u64>) -> Result<NameRead, Option<u64>> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    let walked = splat::content::walk_files(&campaign.path, &mut |file| {
+        let path = file.ok();
+        let meta = path.as_ref().and_then(|path| path.metadata().ok());
+        let stamp = meta.map(|meta| (meta.len(), meta.modified().ok()));
+        (path, stamp).hash(&mut hash);
+    });
+    let now = walked.ok().map(|()| hash.finish());
+    if now.is_some() && now == seen {
+        return Err(now);
+    }
+    let folder = splat::content::read_folder(&campaign.path).map_err(|_| None)?;
+    let read = CampaignDocument::from_folder(&campaign, &folder);
+    let read = read.map_err(|_| now.filter(|_| folder.read_all()))?;
+    Ok((campaign, read.campaign, (read.path, read.text)))
 }
 
 fn discover_folder(path: &Path, id: Option<Uuid>) -> Result<Option<Campaign>, String> {
@@ -1467,6 +1561,14 @@ mod tests {
         std::fs::write(&manifest, &words).unwrap();
         campaigns.reload_from_disk();
         campaigns.rename(north.id, "North", "Ash").unwrap();
+        let renamed = std::fs::read_to_string(&manifest).unwrap();
+        let more = renamed.replace("\n- North\n", "\n- North\n- Far North\n");
+        assert_ne!(more, renamed);
+        std::fs::write(&manifest, more).unwrap();
+        let why = undo(&mut campaigns);
+        let gone = "The old names changed. Undo is not available.";
+        assert_eq!(why.as_deref(), Some(gone));
+        std::fs::write(&manifest, renamed).unwrap();
         // Another program writes a name: it stays, before and after Splat reads it.
         let words = std::fs::read_to_string(&manifest).unwrap();
         std::fs::write(&manifest, words.replace("Ash", "Outside")).unwrap();
@@ -1518,6 +1620,25 @@ mod tests {
             two.contains("Copy") && two.contains("North") && !two.contains("Other"),
             "{two}"
         );
+        // No folder has one campaign alone when a campaign is inside the folder of another one.
+        for (inner, way) in [
+            (
+                "Old/Campaign.md",
+                "The folder of Campaign.md holds the folder Old. Move Old to another place.",
+            ),
+            (
+                "Campaign 2.md",
+                "Move Campaign.md to a folder outside this one.",
+            ),
+        ] {
+            let nest = dir.path().join("nest");
+            std::fs::create_dir_all(nest.join("Old")).unwrap();
+            std::fs::write(nest.join("Campaign.md"), &text).unwrap();
+            std::fs::write(nest.join(inner), &other).unwrap();
+            let why = discover_folder(&nest, None).unwrap_err();
+            assert!(why.ends_with(way), "{why}");
+            std::fs::remove_dir_all(&nest).unwrap();
+        }
         // One copy is in the folder of the other: no choice of a folder parts them.
         let inner = above.join("Copy/Old");
         std::fs::create_dir(&inner).unwrap();
@@ -1668,12 +1789,12 @@ mod tests {
 
         // A save during the read has the last word: the answer for North comes after it.
         std::fs::write(&file, named("Fifth")).unwrap();
-        let late = name_in(north, "Campaign.md").expect("the name before the save");
+        let late = name_in(north, "Campaign.md", false).expect("the name before the save");
         let (send, answer) = mpsc::channel();
         campaigns.names.insert(ids[0], answer);
         campaigns.reload_from_disk();
         campaigns.rename(ids[0], "Fifth", "Mine").unwrap();
-        send.send(Some(late)).unwrap();
+        send.send(Ok(late)).unwrap();
         campaigns.poll_names(&ctx);
         assert_eq!(campaigns.all()[0].name, "Mine");
         let saved = std::fs::read_to_string(&file).unwrap();
@@ -1698,9 +1819,51 @@ mod tests {
         std::fs::write(&file, words).unwrap();
         assert_eq!(back(&mut campaigns), "North, South");
         let fault = campaigns.manifest_error(ids[0]).unwrap();
-        assert!(fault.contains("only be linked to one"), "{fault}");
-        campaigns.choose(Some(ids[1]));
-        assert_eq!(campaigns.active_id(), Some(ids[1]));
+        let holder = "only be linked to one local campaign, and “South” has this link";
+        assert!(fault.contains(holder), "{fault}");
+        // A folder that did not change since its fault is not read again.
+        std::fs::write(folders[0].join("Copy.md"), std::fs::read(&file).unwrap()).unwrap();
+        let north = crate::persistence::registration(ids[0], folders[0].clone());
+        let seen = folder_again(north.clone(), None).err().unwrap();
+        assert!(seen.is_some());
+        let walks = splat::content::work::folders_walked;
+        let before = walks();
+        assert_eq!(folder_again(north.clone(), seen).err(), Some(seen));
+        assert_eq!(walks(), before);
+        std::fs::remove_file(folders[0].join("Copy.md")).unwrap();
+        assert!(folder_again(north.clone(), seen).is_ok());
+        // A file that no program can read now answers later with the same size and time.
+        #[cfg(unix)]
+        for (mode, answer) in [(0o000, Some(None)), (0o644, None)] {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&file, mode).unwrap();
+            assert_eq!(folder_again(north.clone(), None).err(), answer);
+        }
+        // Another campaign is opened, or all files are read again: the two files have the link.
+        let link = |campaigns: &Campaigns, at: usize| {
+            let link = &campaigns.all()[at].dndbeyond_campaign_id;
+            (link.clone(), campaigns.manifest_error(ids[at]).is_some())
+        };
+        let taken = Some("56".to_owned());
+        let double = [(None, true), (taken.clone(), false)];
+        for open in [1, 0, 1] {
+            campaigns.choose(Some(ids[open]));
+            assert_eq!(campaigns.active_id(), Some(ids[open]));
+            assert_eq!([0, 1].map(|at| link(&campaigns, at)), double);
+        }
+        campaigns.reload_from_disk();
+        assert_eq!([0, 1].map(|at| link(&campaigns, at)), double);
+        assert!(campaigns.writable, "one link stops only its own campaign");
+        assert_eq!(back(&mut campaigns), "North, South");
+        // The other link goes by hand, and the campaign gets its own.
+        let words = std::fs::read_to_string(&other).unwrap();
+        let free = words.replace("campaign_id: '56'", "campaign_id: null");
+        assert_ne!(free, words);
+        std::fs::write(&other, free).unwrap();
+        assert_eq!(back(&mut campaigns), "Sixth, South");
+        let single = [(taken, false), (None, false)];
+        assert_eq!([0, 1].map(|at| link(&campaigns, at)), single);
     }
     #[test]
     fn unregistering_writes_no_campaign_file_and_finding_a_folder_restores_one_registration() {

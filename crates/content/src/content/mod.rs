@@ -1210,6 +1210,12 @@ impl Folder {
         self.generation
     }
 
+    /// Whether Splat could read each file and folder in it. A file with wrong words counts as read.
+    pub fn read_all(&self) -> bool {
+        let mut errors = self.errors.iter();
+        errors.all(|error| self.by_path.contains_key(&error.path))
+    }
+
     /// The path and the properties of each note without Splat fields.
     pub fn plain_notes(&self) -> impl Iterator<Item = (&str, Option<Arc<str>>)> {
         let plain = self.texts.iter().filter(|(.., splat)| !splat);
