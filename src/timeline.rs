@@ -756,10 +756,20 @@ impl Book {
         let path = self.path.clone().ok_or("No campaign is open.")?;
         let read = formats::read_file(&text, Some(&self.session_links))?;
         if let Some(event) = formats::not_read_back(&self.events, &read.events) {
-            return Err(format!(
-                "{FILE} cannot hold the words of “{}”. Check its line breaks and remove any “*” at the ends of its title.",
-                event.label(0)
-            ));
+            let piece = self.story.pieces.iter();
+            let mut piece = piece.filter(|piece| piece.event.id == event.id);
+            let title = event.title.trim();
+            let stars = title != title.trim_matches('*');
+            const CODE: &str = "Code marks (``` or ~~~) in its text hide the lines below them. Close them in Timeline.md, and put a line of words before the first one.";
+            let why = match (piece.any(formats::Piece::open_code), stars) {
+                (true, false) => CODE.into(),
+                (true, true) => format!("{CODE} Also remove any “*” at the ends of its title."),
+                (false, _) => {
+                    "Check its line breaks and remove any “*” at the ends of its title.".to_owned()
+                }
+            };
+            let title = event.label(0);
+            return Err(format!("{FILE} cannot hold the words of “{title}”. {why}"));
         }
         let folder = path.parent().unwrap_or(&path);
         if !folder.is_dir() {
@@ -2346,12 +2356,17 @@ mod tests {
     fn a_restart_reads_no_text_into_another_field() {
         type Edit = fn(&mut Event);
         let open: Edit = |event| event.notes = "New.".into();
-        let cases: [(&str, Edit); 2] = [
+        let starred: Edit = |event| {
+            event.title = "Camp*".into();
+            event.notes = "New.".into();
+        };
+        let cases: [(&str, Edit); 3] = [
             (
                 "  - Notes: Cold.\n  - Restores: yes\n\n    Look here.\n",
                 |event| event.restores = false,
             ),
             ("\n    ```\n    Look here.\n", open),
+            ("\n    ```\n    Look here.\n", starred),
         ];
         for (below, edit) in cases {
             let campaign = Campaign::new(Some(&format!(
@@ -2363,6 +2378,9 @@ mod tests {
             book.save();
             let why = book.error.as_ref().expect("a refused save");
             assert!(why.contains("cannot hold the words"), "{why}");
+            assert_eq!(why.contains("Code marks"), below.contains("```"), "{why}");
+            let title = book.events[0].title.contains('*') || !below.contains("```");
+            assert_eq!(why.contains("of its title"), title, "{why}");
             let (text, events) = (book.text(), book.events.clone());
             assert!(text.contains("    Look here.\n"));
             let mut drafts = Drafts::new(Some(Uuid::from_u128(7)));
@@ -2373,16 +2391,71 @@ mod tests {
         }
     }
 
+    /// The words of a field after a save. Only code between marks keeps its indent.
+    fn read_again(words: &str) -> String {
+        let mut open = None;
+        let lines = words.trim_start_matches(' ').split('\n').map(|line| {
+            let own = line.trim();
+            let marks = own.trim_end_matches(char::is_alphabetic);
+            let near = line.len() - line.trim_start().len() < 4;
+            let marks = Some(marks)
+                .filter(|marks| near && (marks.starts_with("```") || marks.starts_with("~~~")));
+            let code = open.or(marks).is_some();
+            open = match (open, marks) {
+                (None, marks) => marks,
+                (Some(first), Some(marks)) if own == marks && marks.starts_with(first) => None,
+                (open, _) => open,
+            };
+            if code { line.trim_end() } else { own }
+        });
+        lines.collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn code_in_a_field_is_saved_at_each_pause() {
+        type Words = fn(&mut Event) -> &mut String;
+        let fields: [Words; 3] = [
+            |of| &mut of.notes,
+            |of| &mut of.place,
+            |of| &mut of.duration,
+        ];
+        for (start, field) in ["", "Map:\n"]
+            .iter()
+            .flat_map(|start| fields.map(|of| (start, of)))
+        {
+            for marks in ["```", "~~~", "````", "```txt"] {
+                let campaign = Campaign::new(Some(
+                    "---\ntimeline_version: 3\n---\n\n- Event: **Ferry** ^t-ferry\n\n- Event: **Mill** ^t-mill\n",
+                ));
+                let mut book = campaign.book();
+                let end = marks.trim_end_matches("txt");
+                let words = format!("{start}{marks}\n  One.\n\n    Two.\n{end}\nEnd.");
+                for at in 1..=words.len() {
+                    let typed = &words[..at];
+                    book.edit_event("t-ferry", |event| *field(event) = typed.into());
+                    book.save();
+                    assert_eq!(book.error, None, "{typed}");
+                    let saved = campaign.book();
+                    let mut event = get(&saved, "t-ferry").clone();
+                    assert_eq!(*field(&mut event), read_again(typed), "{}", campaign.read());
+                    assert_eq!(saved.events.len(), 2);
+                }
+            }
+        }
+    }
+
     /// Code that is open below an event can take a new field into it. A tab before a field makes the
     /// next one read as text. Each key starts from the last words that read back.
     #[test]
     fn each_key_leaves_one_line_of_a_field() {
+        const CODE: &str = "New.\n```\n  One.\n\n  Two.\n```\nMore.";
         for (below, saves) in [
             ("\n  ```\n  Look here.\n", true),
             ("  ```\n  Look here.\n", true),
             ("\t- Place: Ford\n", true),
             ("    Look here.\n\n  ```\n  And here.\n", true),
             ("\n    ```\n    Look here.\n", false),
+            ("\n    ````\n    Look here.\n    ```\n", false),
         ] {
             let file = format!(
                 "---\ntimeline_version: 3\n---\n\n- Event: **Ferry** ^t-ferry\n{below}\n- Event: **Mill** ^t-mill\n  - Notes: Loud.\n"
@@ -2390,13 +2463,14 @@ mod tests {
             let campaign = Campaign::new(Some(&file));
             let mut book = campaign.book();
             let mut drafts = Drafts::new(Some(Uuid::from_u128(7)));
-            // The code hides the last line of Notes, so only the draft knows the words before it.
+            // Where the save is refused, only the draft knows the last words that read back.
             for (notes, restarts) in [
                 ("N", 0),
                 ("Ne", 1),
                 ("New.\n```\nMore.", 2),
                 ("", 0),
-                ("New.\n\nMore.", 0),
+                (&CODE[5..], 0),
+                (CODE, 0),
             ] {
                 assert!(book.edit_event("t-ferry", |event| event.notes = notes.into()));
                 assert!(!notes.is_empty() || book.text() == file, "{}", book.text());
@@ -2404,6 +2478,14 @@ mod tests {
                 let lines = words.matches("- Notes:").count();
                 assert_eq!(lines, usize::from(!notes.is_empty()), "{words}");
                 assert!(below.lines().all(|own| words.contains(own)), "{words}");
+                if notes.starts_with("```") {
+                    // The end mark can hide a field with a tab. Words before the code prevent that.
+                    let saves = saves && !below.starts_with('\t');
+                    book.save();
+                    let said = book.error.as_deref().unwrap_or_default();
+                    assert_eq!(said.is_empty(), saves, "{below} {said}");
+                    assert_eq!(said.contains("“Ferry”. Code marks"), !saves, "{said}");
+                }
                 for _ in 0..restarts {
                     let text = book.text();
                     campaign.locked(|| book.save());
@@ -2421,9 +2503,11 @@ mod tests {
             );
             if saves {
                 let saved = campaign.book();
-                assert_eq!(get(&saved, "t-ferry").notes, "New.\n\nMore.");
+                assert_eq!(get(&saved, "t-ferry").notes, CODE);
                 assert_eq!(get(&saved, "t-mill").notes, "Loud.");
             }
+            let said = book.error.as_deref().unwrap_or_default();
+            assert_eq!(said.contains("“Ferry”. Code marks"), !saves, "{said}");
             assert!(book.edit_event("t-ferry", |event| event.notes.clear()));
             assert_eq!(book.text(), file);
             book.save();
@@ -2692,8 +2776,26 @@ mod tests {
                     }
                     7 | 8 => {
                         log += &format!("notes of {id}\n");
-                        let notes =
-                            ["", "New.", "New.\n\nMore.\n\nMore.\n\nEnd.", "```\nNew."][roll(4)];
+                        const LINES: [&str; 12] = [
+                            "New.",
+                            "New.",
+                            "  In.",
+                            "    Deep.",
+                            "    Deep.",
+                            "",
+                            "",
+                            "   ",
+                            "```",
+                            "```",
+                            "  ~~~",
+                            "````",
+                        ];
+                        let lines = (0..roll(9)).map(|_| LINES[roll(LINES.len())]);
+                        let notes = lines.collect::<Vec<_>>().join("\n");
+                        // One line of blanks is no text.
+                        let notes = Some(&*notes)
+                            .filter(|notes| *notes != "   ")
+                            .unwrap_or_default();
                         // The DM changes the words that the fields show, and no other ones.
                         let event = get(&book, id);
                         let old = words(&format!("{} {}", event.notes, event.place));
@@ -2719,6 +2821,10 @@ mod tests {
                         assert_eq!(book.error.is_some(), lost, "{log}");
                         let disk = campaign.read().replace("\r\n", "\n");
                         assert!(lost || disk == book.text(), "{log}");
+                        for (event, read) in book.events.iter().zip(&read.events) {
+                            let same = lost || read.notes == read_again(&event.notes);
+                            assert!(same, "{:?} {:?}: {log}", event.notes, read.notes);
+                        }
                         saves[usize::from(lost)] += 1;
                     }
                     10..=12 => {

@@ -1,6 +1,7 @@
 //! A note's headings, sections and blocks, as the Reader's parse finds them.
 use crate::note_editor::comments::Commented;
 use pulldown_cmark::{CodeBlockKind, Event, Tag};
+use splat_content::content::written::fence_closed;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
@@ -167,20 +168,6 @@ fn read(body: Cow<'_, str>) -> Headings<'_> {
     }
 }
 
-fn fence_closed(block: &str) -> bool {
-    let mut lines = block
-        .lines()
-        .map(|line| line.trim_start_matches([' ', '\t', '>']).trim_end());
-    let first = lines.next().unwrap_or_default();
-    let Some(mark) = first.chars().next().filter(|c| matches!(c, '`' | '~')) else {
-        return true;
-    };
-    let long = first.chars().take_while(|c| *c == mark).count();
-    lines
-        .next_back()
-        .is_some_and(|last| last.len() >= long && last.chars().all(|c| c == mark))
-}
-
 fn line_end(body: &str, at: usize) -> usize {
     let bytes = body.as_bytes();
     if at > 0 && bytes[at - 1] == b'\n' {
@@ -331,13 +318,17 @@ pub struct Section {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use splat_content::content::written::Fenced;
 
     #[test]
     fn only_a_fence_can_stay_open() {
         for (words, open) in [
             ("```\ncode", true),
             ("> ~~~~\n> code\n> ~~~", true),
+            ("````\ncode\n```", true),
+            ("```\ncode\n```js", true),
             ("```\ncode\n```", false),
+            ("> ```\n> code\n> ```", false),
             ("    ~ rope\n    ` nail", false),
             ("    ~~~\n    rope", false),
         ] {
@@ -348,6 +339,7 @@ mod tests {
                 open,
                 "{words}"
             );
+            assert_eq!(Fenced::of(words).is_open(words), open, "{words}");
         }
     }
 }

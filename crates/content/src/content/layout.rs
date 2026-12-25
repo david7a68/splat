@@ -1,4 +1,4 @@
-use super::links::same_name;
+use super::{links::same_name, written::holds};
 use crate::markdown_events::offset_events;
 use pulldown_cmark::{Event, Options, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
@@ -458,22 +458,30 @@ pub(super) fn replacement(value: &str) -> Result<String, String> {
 }
 
 pub fn content_lines(text: &str) -> Vec<Cell> {
+    lines_and_code(text).0
+}
+
+/// The lines that are not code, and the code between them. The first line of indented code is among
+/// the lines too.
+pub fn lines_and_code(text: &str) -> (Vec<Cell>, Vec<Range<usize>>) {
     let code: Vec<_> = offset_events(text, Options::ENABLE_TABLES)
         .filter_map(|(event, range)| {
             matches!(event, Event::Start(Tag::CodeBlock(_))).then_some(range)
         })
         .collect();
     let mut offset = 0;
-    text.split_inclusive('\n')
+    let lines = text
+        .split_inclusive('\n')
         .enumerate()
         .filter_map(|(line, raw)| {
             let start = offset;
             offset += raw.len();
-            (!code.iter().any(|range| range.contains(&start))).then(|| Cell {
+            (!holds(&code, start)).then(|| Cell {
                 range: start..offset,
                 line: line + 1,
                 value: raw.trim_end_matches(['\n', '\r']).into(),
             })
         })
-        .collect()
+        .collect();
+    (lines, code)
 }

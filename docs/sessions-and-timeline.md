@@ -479,6 +479,11 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   Undo restores it. Text that is not indented stays where it is. If the last line above your text is
   **Notes**, **Place**, **Duration** or **Result**, your text reads as more words of that field. Below a
   **Result** that Splat wrote, it also stops the updates of the round.
+- **Notes** can hold code between code marks (three backticks). Splat keeps the indent and the empty lines in it,
+  also while the code has no end mark. Code marks can hide the lines below them. Then Splat refuses to save a
+  change of that event, and the message names the code marks. This occurs when marks in your own text below the
+  event have no end. It also occurs when **Notes** start with code and the other fields of the event have a tab or
+  four spaces before them: put a line of words before the code.
 - When an event has two **Notes** lines or two **Result** lines, Splat shows the words of both. In a field with
   one value, such as **Place**, the last line counts. The other line stays in the file as your own text.
 
