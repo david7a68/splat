@@ -593,7 +593,10 @@ fn notes_view(
         let beside = comparison::available(root) && width >= TWO_COLUMNS_FROM;
         let previous = sessions.gv_selected_note().filter(|_| !beside);
         let previous = previous.map(|note| {
-            let words = format!("Previously selected · {} · {}", note.label(), note.date);
+            let mut words = format!("Previously selected · {}", note.label());
+            if !note.date.is_empty() {
+                words.push_str(&format!(" · {}", note.date));
+            }
             kit::secondary_text(words).pb(theme::S)
         });
         let form = div().h_full().ml(-theme::S).child(kit::scroll_column(
