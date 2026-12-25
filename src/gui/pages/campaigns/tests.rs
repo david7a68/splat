@@ -430,26 +430,14 @@ fn note_folder_keys_and_repair() {
     run_settings_read(&mut shell);
     let campaign = shell.campaign();
     let id = campaign.id;
-    let tab_to = |shell: &mut Shell, name: &str| {
-        for _ in 0..5 {
-            shell.press("tab");
-            let field = shell.expect_bounds(name, "a folder control");
-            if crate::gui::kit::probe::focused()
-                .is_some_and(|(focus, _)| field.contains(&focus.center()))
-            {
-                return;
-            }
-        }
-        panic!("Tab did not reach {name}");
-    };
     shell.click(&format!("id:run_folder-{id}"));
-    tab_to(&mut shell, &format!("id:encounter_folder-{id}"));
+    shell.tab_into(&format!("id:encounter_folder-{id}"), 5);
     shell.press("ctrl-a");
     shell.type_text("Combat/Fights");
-    tab_to(&mut shell, &format!("id:group_folder-{id}"));
+    shell.tab_into(&format!("id:group_folder-{id}"), 5);
     shell.press("ctrl-a");
     shell.type_text("../Groups");
-    tab_to(&mut shell, "Save group folder");
+    shell.tab_into("Save group folder", 5);
     shell.press("enter");
     assert!(shell.shows_text("Not saved"));
     let manifest = campaign.path.join("Campaign.md");

@@ -1319,6 +1319,19 @@ impl Shell {
         self.expect_unclipped("Keyboard row")
     }
 
+    /// Press Tab until `name` has the keyboard, `most` times at most.
+    #[track_caller]
+    pub(crate) fn tab_into(&mut self, name: &str, most: usize) {
+        let reached = (0..most).any(|_| {
+            self.press("tab");
+            let focus = kit::probe::focused().map(|(at, _)| at.center());
+            self.bounds(name)
+                .zip(focus)
+                .is_some_and(|(at, focus)| at.contains(&focus))
+        });
+        assert!(reached, "Tab reaches {name}");
+    }
+
     /// Another shell on this thread can have drawn last: then this window draws again.
     fn own_frame(&mut self) {
         let window = self.read(|root| root.probe_window);

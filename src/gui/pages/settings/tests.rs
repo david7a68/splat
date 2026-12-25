@@ -1069,29 +1069,24 @@ fn signed_in_remote_list_and_link() {
     remote_list(&mut shell);
     let current = shell.campaign();
     let destination = format!("Link and folder for {}", current.name);
-    assert!((0..80).any(|_| {
-        shell.press("tab");
-        crate::gui::kit::probe::focused()
-            .zip(shell.bounds(destination.as_str()))
-            .is_some_and(|((focus, _), row)| row.contains(&focus.center()))
-    }));
+    shell.tab_into(&destination, 80);
     shell.press("enter");
     assert_eq!(shell.page(), Page::Campaign);
     assert_eq!(shell.campaign().id, current.id);
     // A campaign that the DM left on World opens at its link too.
-    let page_of_link = |shell: &mut Shell, words: &str| {
-        let open = format!("Open {} from D&D Beyond", current.name);
-        shell.click_through(&["Settings", &open]);
-        let at = shell.read_app(|app| (app.page, app.campaign_tab()));
-        assert_eq!(at, (Page::Campaign, crate::CampaignTab::Link), "{words}");
-        assert_eq!(shell.campaign().id, current.id, "{words}");
-    };
     let others = shell.read_app(|app| app.campaigns.all().to_vec());
-    let other = others.into_iter().find(|other| other.id != current.id);
+    let other = others
+        .iter()
+        .find(|other| other.id != current.id)
+        .unwrap()
+        .id;
     shell.click("World");
-    let go = |shell: &mut Shell, id| shell.update_app(|app| app.campaigns.choose(Some(id)));
-    go(&mut shell, other.expect("a second campaign").id);
-    page_of_link(&mut shell, "left on World");
+    shell.update_app(|app| app.campaigns.choose(Some(other)));
+    let open = format!("Open {} from D&D Beyond", current.name);
+    shell.click_through(&["Settings", &open]);
+    let at = shell.read_app(|app| (app.page, app.campaign_tab()));
+    assert_eq!(at, (Page::Campaign, crate::CampaignTab::Link));
+    assert_eq!(shell.campaign().id, current.id);
     shell.click_through(&["Settings", "Add Salt Road from D&D Beyond"]);
     assert!(shell.read_app(|app| {
         app.dndbeyond.remotes.iter().any(|remote| {
@@ -1168,14 +1163,6 @@ fn signed_in_remote_list_and_link() {
     assert!(keyboard.is_some_and(|(at, _)| field.contains(&at.center())));
     shell.click("Open campaign");
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
-    let other = shell.read_app(|app| {
-        app.campaigns
-            .all()
-            .iter()
-            .find(|c| c.id != open.id)
-            .unwrap()
-            .id
-    });
     shell.update_app(|app| app.campaigns.choose(Some(other)));
     open_import_list(&mut shell);
     shell.click("Add Salt Road from D&D Beyond");
