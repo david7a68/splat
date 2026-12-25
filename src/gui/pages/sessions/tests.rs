@@ -1179,6 +1179,8 @@ fn notebook_layout() {
             let typing = shell.read_window(|window, _| crate::gui::kit::field::typing(window));
             assert!(!typing, "Ctrl+Z takes the act and not a field");
             capture(shell, "in-play");
+            shell.press("ctrl-z ctrl-z");
+            assert_eq!(shell.explicit_play(), None);
             (draft.size, reference)
         },
     );
@@ -2428,7 +2430,7 @@ fn session_opens_with_the_keyboard_where_the_next_letters_go() {
             let same = holder(&mut shell) == before;
             shell.type_text("Q");
             let title = shell.read_app(|app| app.sessions.form.as_ref().map(|f| f.title.clone()));
-            let now = match title.is_some_and(|title| title.contains('Q')) {
+            let now = match title.is_some_and(|title| title.ends_with('Q')) {
                 true => Some(Title),
                 false if form != "a new session" && note_words(&mut shell).contains('Q') => {
                     Some(Note)
@@ -2459,6 +2461,34 @@ fn session_opens_with_the_keyboard_where_the_next_letters_go() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+    // The first letter goes on with the title of a form, and replaces nothing.
+    let mut wrong_titles = Vec::new();
+    for (form, old, was) in [
+        ("details", "Harbor", "its button"),
+        ("details", "Harbor", "its title"),
+        ("a new session", "", "its button"),
+        ("a new session", "Pier", "its button"),
+    ] {
+        match form {
+            "details" => shell.click_through(&["id:session-actions-button", "Rename…"]),
+            _ => shell.press("ctrl-n"),
+        }
+        if old == "Pier" {
+            shell.type_text(old);
+            shell.press("home");
+        }
+        if was == "its button" {
+            tab_to(&mut shell, "id:session-cancel");
+        }
+        shell.press("ctrl-alt-5 ctrl-alt-3");
+        shell.type_text("Q");
+        let title = shell.session_form().title;
+        if title != format!("{old}Q") {
+            wrong_titles.push((form, old, was, title));
+        }
+        shell.click("id:session-cancel");
+    }
+    assert!(wrong_titles.is_empty(), "{wrong_titles:#?}");
     // The list closes on the way out of Templates, and its search with it.
     shell.click_through(&["id:session-actions-button", "Templates"]);
     shell.press("escape");

@@ -28,6 +28,16 @@ pub enum FormField {
     Template,
 }
 
+/// The field of the form that takes the keyboard in the next frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormFocus {
+    /// A title that the DM did not change is selected: the first letter replaces it.
+    Title,
+    /// The DM goes on with the title. Nothing is selected.
+    TitleEnd,
+    Date,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseWork {
     Form(Option<Uuid>),
@@ -287,14 +297,14 @@ impl Sessions {
                     return Err("This session is gone from the folder.".to_owned());
                 }
                 sessions.form = Some(form.clone());
-                sessions.focus_form = Some(FormField::Title);
+                sessions.focus_form = Some(FormFocus::Title);
                 Ok(())
             });
         self.acts.owned_by(owner.unwrap_or(super::files::EACH_PAGE));
     }
 
     pub fn gv_open_form(&mut self) {
-        self.focus_form = Some(FormField::Title);
+        self.focus_form = Some(FormFocus::Title);
         if self.resume_form(None) {
             return;
         }
@@ -317,7 +327,7 @@ impl Sessions {
     }
 
     pub fn gv_edit_details(&mut self) {
-        self.focus_form = Some(FormField::Title);
+        self.focus_form = Some(FormFocus::Title);
         if !self.resume_form(self.selected)
             && let Some(note) = self.gv_selected_note()
         {
@@ -328,7 +338,7 @@ impl Sessions {
 
     pub fn gv_edit_date(&mut self) {
         self.gv_edit_details();
-        self.focus_form = Some(FormField::Date);
+        self.focus_form = Some(FormFocus::Date);
     }
 
     pub fn gv_form_create(&mut self, book: &Book) {
@@ -354,7 +364,7 @@ impl Sessions {
             Ok(id) => id,
             Err(error) => {
                 form.error = Some(error);
-                self.focus_form = Some(FormField::Title);
+                self.focus_form = Some(FormFocus::Title);
                 self.form = Some(form);
                 return;
             }
@@ -733,7 +743,7 @@ impl Sessions {
                     self.resume_form(owner);
                 }
                 self.view = View::Notes;
-                self.focus_form = Some(FormField::Title);
+                self.focus_form = Some(FormFocus::Title);
             }
             CloseWork::Note => {
                 self.uncover_note();
