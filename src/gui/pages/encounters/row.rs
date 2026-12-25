@@ -6,7 +6,7 @@ use crate::gui::theme::{Density, FORM_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, L};
 use gpui::{prelude::FluentBuilder, px};
 use splat_content::content::list_formats::is_condition;
 use splat_content::content::overrides::{Change, MAX_NAME, Overrides, one_condition};
-use splat_encounters_ui::encounter_run::change_preview;
+use splat_content_ui::roster::change_preview;
 use splat_encounters_ui::encounters::{
     CreatureField, Fact, Fault, RowLine, RowMove, STATS, Stat, Table,
 };
@@ -14,13 +14,10 @@ use splat_encounters_ui::encounters::{
 const LABEL_WIDTH: Pixels = px(120.0);
 const STAT_WELL: Pixels = px(56.0);
 
-fn label(words: impl Into<SharedString>) -> Div {
-    let words = kit::secondary_text(words);
-    div().w(LABEL_WIDTH).flex_none().child(words)
-}
-
 pub(super) fn labelled(words: &'static str, field: impl IntoElement) -> Div {
-    kit::wrapping_row().gap(S).child(label(words)).child(field)
+    let label = div().w(LABEL_WIDTH).flex_none();
+    let label = label.child(kit::secondary_text(words));
+    kit::wrapping_row().gap(S).child(label).child(field)
 }
 
 fn inline(words: &'static str, field: impl IntoElement) -> Div {

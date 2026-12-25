@@ -4,19 +4,6 @@ use super::*;
 use crate::encounter_run::ad_hoc::RunCreatures;
 use crate::encounter_run::{SavedRunInfo, Standing};
 
-fn plain(path: String, id: Uuid, name: String) -> Template {
-    Template {
-        path,
-        id,
-        name,
-        summary: None,
-        difficulty: Default::default(),
-        repeatable: false,
-        seen: None,
-        changed: 0,
-    }
-}
-
 impl Encounters {
     #[cfg(feature = "test-support")]
     pub fn world_texts(&self) -> &crate::world::texts::Texts {
@@ -141,8 +128,14 @@ impl Encounters {
             };
             snapshot.previews.insert(path.clone(), preview);
             templates.push(Template {
+                path,
+                id,
+                name,
+                summary: None,
+                difficulty: Default::default(),
+                repeatable: false,
                 seen: Some(crate::file_batch::Print::of(notes.as_bytes())),
-                ..plain(path, id, name)
+                changed: 0,
             });
         }
         let now = crate::hermetic::now();

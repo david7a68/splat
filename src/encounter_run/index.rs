@@ -58,7 +58,6 @@ impl Files {
             let path = file.path();
             if path.extension().is_some_and(|ext| ext == "json") {
                 self.update(&path, campaign, now);
-                self.paths.insert(path.clone());
                 present.insert(path);
             }
         }
@@ -81,12 +80,8 @@ impl Files {
     }
 
     fn update(&mut self, path: &Path, campaign: Uuid, now: SystemTime) {
-        let meta = std::fs::symlink_metadata(path);
-        let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
-        if meta.as_ref().is_err_and(gone) {
-            return self.remove(path);
-        }
-        let meta = meta.ok().filter(std::fs::Metadata::is_file);
+        let meta = std::fs::symlink_metadata(path).ok();
+        let meta = meta.filter(std::fs::Metadata::is_file);
         let stamp = meta.as_ref().map(Stamp::of);
         let kept = self.listing.runs.observed_file(path);
         if stamp.is_some() && kept.and_then(|file| file.stamp) == stamp {

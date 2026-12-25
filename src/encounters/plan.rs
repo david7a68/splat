@@ -220,13 +220,12 @@ impl Encounters {
             return kept.clone();
         }
         let fights = self.plan_fights();
-        let groups = self.plan_groups();
-        let fight = |fight: &'_ PlanFight| (fight.name.clone(), fight.path.clone(), fight.id);
-        let of_fights: Vec<_> = fights.iter().map(fight).collect();
+        let snapshot = self.snapshot.as_ref();
+        let groups = snapshot.map_or_else(Vec::new, |snapshot| snapshot.plan_groups.clone());
         let names = PlanNames::new(
-            of_fights
+            fights
                 .iter()
-                .map(|(name, path, id)| (&**name, &**path, *id)),
+                .map(|fight| (&*fight.name, &*fight.path, fight.id)),
             groups
                 .iter()
                 .map(|group| (&*group.name, &*group.path, group.id)),
@@ -301,11 +300,6 @@ impl Encounters {
             PlanFight::unprepared(entry.id, entry.name.clone(), entry.path.clone())
         });
         ready.chain(claimed).collect()
-    }
-
-    pub fn plan_groups(&self) -> Vec<Arc<RunGroup>> {
-        let snapshot = self.snapshot.as_ref();
-        snapshot.map_or_else(Vec::new, |snapshot| snapshot.plan_groups.clone())
     }
 
     pub fn plan_group_blocked(&self) -> Option<&str> {

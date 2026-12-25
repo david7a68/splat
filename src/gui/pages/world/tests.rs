@@ -447,7 +447,7 @@ fn world_list_and_new_npc() {
     });
     shell.update_app(|app| {
         app.encounters.new_encounter();
-        app.encounters.new_owned_group();
+        app.encounters.start_owned_group(None);
         write(&mut app.encounters, "Wait for [[The guild]]");
     });
     shell.click(undo);

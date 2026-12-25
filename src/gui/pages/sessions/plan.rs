@@ -1218,7 +1218,7 @@ fn fight_block(
         }
     };
     let c = colors();
-    let known = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
+    let known = crate::design::or_unknown;
     let cells: Vec<_> = in_party_order(&fight.rows, &party)
         .into_iter()
         .map(|row| {

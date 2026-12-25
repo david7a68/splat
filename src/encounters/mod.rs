@@ -457,10 +457,6 @@ impl Encounters {
             .extend(session.map(|session| Ask::BackToSession(session, file)));
     }
 
-    pub fn draft_path(&self) -> Option<&str> {
-        self.open.draft.as_ref().map(|draft| draft.path.as_str())
-    }
-
     pub fn toggle_row(&mut self, key: &str) {
         let open = self.open.expanded.as_deref() == Some(key);
         self.open.expanded = (!open).then(|| key.to_owned());

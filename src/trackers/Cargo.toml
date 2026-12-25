@@ -5,9 +5,6 @@ edition = "2024"
 rust-version = "1.95"
 publish = false
 
-[features]
-test-support = ["splat-design/test-support"]
-
 [dependencies]
 splat-campaign = { path = "../../crates/campaign" }
 splat-content = { path = "../../crates/content" }

@@ -260,8 +260,6 @@ fn row(
     let select = |cx: &Context<SplatRoot>| on_run(cx, move |run| run.page.select_setup(index));
     let label = div()
         .id(id("row"))
-        .role(gpui::Role::Button)
-        .aria_label(row_name.clone())
         .aria_selected(selected)
         .flex()
         .items_center()
@@ -278,10 +276,8 @@ fn row(
             format!("Name of {name}"),
         ))
         .on_click(select(cx));
-    let label = kit::target(
-        kit::target_as(label, row_name, Some(gpui::Role::Button)),
-        name.clone(),
-    );
+    let label = kit::named_target(label, gpui::Role::Button, row_name);
+    let label = kit::target(label, name.clone());
     let focus = kit::focus::own_stop(&id("row"), window, cx);
     if run.page.focus == Some(FocusTarget::Roster) && run.key_row() == index {
         window.focus(&focus, cx);

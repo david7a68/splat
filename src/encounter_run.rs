@@ -1,5 +1,5 @@
 //! A fight: its participants and turn, its file, its Undo, and what the DM typed for it.
-use crate::design::{HasUndo, ResultOrder};
+use crate::design::{HasUndo, ResultOrder, or_unknown as display};
 use crate::state_context::StateContext;
 #[path = "encounter_run/ad_hoc.rs"]
 pub mod ad_hoc;
@@ -117,7 +117,6 @@ use std::{
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
-pub use view::change_preview;
 
 #[derive(Default)]
 enum Dialog {
@@ -359,7 +358,7 @@ pub const CONTINUE_LATER: &str = "This fight cannot go on: a later fight or rest
 const CONTINUE_NO_EVENT: &str = "This fight cannot go on: it is not on the Timeline.";
 const CONTINUE_NEEDS_TIMELINE: &str =
     "Splat cannot read Timeline.md. Fix it on the Timeline page to continue this fight.";
-const CONTINUE_DISK_CHANGED: &str =
+pub const CONTINUE_DISK_CHANGED: &str =
     "Timeline.md changed on disk. Settle it on the Timeline page to continue this fight.";
 
 pub(crate) fn continue_blocked(
@@ -855,8 +854,6 @@ impl Run {
             self.run_command(Command::Continue);
         }
     }
-
-    pub const UNSETTLED: &'static str = CONTINUE_DISK_CHANGED;
 
     pub fn log_text(&self) -> String {
         format!("{}\n\n{}", self.name, self.state.log.join("\n"))
@@ -1368,10 +1365,6 @@ impl Run {
     pub fn simulate_no_steps(&mut self) {
         self.steps.clear();
     }
-    pub fn simulate_fresh_live_history(&mut self) {
-        assert_eq!(self.state.phase, Phase::Running);
-        self.steps.clear();
-    }
     fn simulated_player(&self, name: &str) -> (usize, &Participant, u64, i64) {
         let (index, participant) = self
             .rows()
@@ -1482,10 +1475,6 @@ pub fn write_ended_run(
     run.apply(Command::End(outcome.into()))?;
     run.configure_storage(campaign, directory, Initiative::default())?;
     Ok(run.timeline_fact())
-}
-
-fn display(value: Option<i64>) -> String {
-    value.map_or_else(|| "?".into(), |n| n.to_string())
 }
 
 #[cfg(test)]
@@ -1998,7 +1987,7 @@ mod tests {
         assert_eq!(run.state().phase, Phase::Running);
     }
 
-    /// T17.6, #1138: each hit on a concentrating row gives it one more save, its DC 10, or half
+    /// Each hit on a concentrating row gives it one more save, its DC 10, or half
     /// the damage if that is more, and at most 30. The oldest save is first.
     #[test]
     fn each_hit_on_a_concentrating_row_owes_a_save() {
@@ -2933,7 +2922,6 @@ mod tests {
         assert_eq!(read(), b"outside");
     }
 
-    /// Two steps on one value, then an Undo of the older one's result: it refuses.
     #[test]
     fn a_planned_groups_undo_puts_back_the_file_first() {
         let dir = tempfile::tempdir().unwrap();
@@ -3136,7 +3124,6 @@ mod tests {
 
     #[test]
     fn close_waits_in_every_phase_while_sync_has_not_finished() {
-        use crate::combat_sync::CombatSync;
         let ended = Phase::Ended {
             outcome: "Won".into(),
         };
@@ -3215,10 +3202,8 @@ mod tests {
         run.tick_sync(&ctx, Some(&test_login(3)), Some("1"));
         assert!(run.syncs().values().all(|sync| !sync.enabled));
         // Start keeps a sync that already runs, and its conflict.
-        run.syncs.insert(
-            0,
-            crate::combat_sync::CombatSync::simulated_conflict(11, 10, 1),
-        );
+        let conflict = CombatSync::simulated_conflict(11, 10, 1);
+        run.syncs.insert(0, conflict);
         run.toggle_party_sync();
         assert_eq!(run.syncs()[&0].state(), SyncState::Conflict);
         assert!(run.syncs()[&1].enabled);
@@ -3260,7 +3245,6 @@ mod tests {
 
     #[test]
     fn a_read_only_sheet_leaves_the_runs_value_alone_at_a_first_read() {
-        use crate::combat_sync::CombatSync;
         let mut run = started();
         linked(&mut run, 0, "11");
         let sheet = serde_json::json!({
@@ -4008,13 +3992,13 @@ mod tests {
         assert_eq!(hp(&run), [by(20, HpBy::Average); 2]);
     }
 
-    /// Whose turn each Next gives, as (round, participant).
     fn arrived(run: &Run) -> (String, String, impl Fn(&mut Run) + use<>) {
         let act = run.added.of(ON_RUN).expect("the arrival's result");
         let (offer, press) = act.offers[0].clone();
         (act.words.clone(), offer, move |run: &mut Run| press(run))
     }
 
+    /// Whose turn each Next gives, as (round, participant).
     fn next_turns(run: &mut Run, count: usize) -> Vec<(u64, usize)> {
         let turn = |_| {
             let next = run.next_up();

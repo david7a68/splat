@@ -48,7 +48,7 @@ impl Shell {
         self.update_app(|app| app.sessions.gv_explicit_play())
     }
 
-    fn event_count(&mut self) -> usize {
+    pub(crate) fn event_count(&mut self) -> usize {
         self.read_app(|app| app.timeline.events().len())
     }
 

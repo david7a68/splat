@@ -1,5 +1,5 @@
 //! The history of each member of a house rule note, under the note in its reader.
-use super::{focused_heading, measure, name_id, warning};
+use super::{focused_heading, name_id, warning};
 use crate::design::{Tone, memo::Revision};
 use crate::gui::pages::world::reader::Host;
 use crate::gui::theme::{Density, S, Type, TypeExt, XS, colors};
@@ -208,7 +208,7 @@ fn history_row(
     }
     let session = session.map(|words| kit::secondary_text(words).truncate());
     let c = colors();
-    let stamp_width = measure::width(window, Type::Small, "Missing session").ceil();
+    let stamp_width = kit::measure::width(window, Type::Small, "Missing session");
     let shown = kit::text(Type::Body, c.text, words.clone())
         .flex_1()
         .min_w_0()

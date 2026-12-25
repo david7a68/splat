@@ -11,7 +11,7 @@ use crate::gui::pages::trackers::tests::{race_in_play, value};
 use gpui::{Modifiers, Window, px};
 use splat::dice::Random;
 use splat_campaign::file_batch::outside;
-use splat_combat::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
+use splat_combat::encounter_run::{NOBODY_ACTS, NOBODY_PRESENT};
 use std::fs;
 use std::path::PathBuf;
 
@@ -160,7 +160,7 @@ pub(super) fn conflict_choice(shell: &mut Shell, who: &str, key: &str, sheet: bo
 fn an_amount_hits_heals_halves_and_comes_back() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
-    on_run(&mut shell, Run::simulate_fresh_live_history);
+    on_run(&mut shell, Run::simulate_no_steps);
     shell.capture("encounter-run__02-live-with-no-history__1200x800");
     shell.press("ctrl-z");
     shell.expect_words("Nothing more to undo.");
@@ -780,7 +780,7 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
     let third = index(&mut shell, "Cinder Wolf 3");
     assert!(!shell.read_run(|run| run.state().has(third)));
 
-    // The last one that can act stays, also when a dead one has the turn.
+    // The heading says so when nobody can act.
     let (current, last) = (index(&mut shell, CASTER), index(&mut shell, WOLF));
     on_run(&mut shell, |run| {
         let state = run.fixture_state();
@@ -791,9 +791,6 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
         play(&mut shell, Command::Presence(*row, false));
     }
     play(&mut shell, Command::Damage(current, 999));
-    select(&mut shell, WOLF);
-    shell.press("shift-f10 up enter");
-    shell.expect_contains(NOBODY_ELSE);
     play(&mut shell, Command::Damage(last, 999));
     for page in [Page::World, Page::Run] {
         shell.show_page(page);
@@ -844,12 +841,7 @@ fn a_concentration_save_waits_on_its_row() {
 fn a_changed_run_file_stops_undo_and_keeps_both_versions() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
-    let earlier = shell.update_app(|app| {
-        let event = app.timeline.add(crate::timeline::Kind::Day, None);
-        app.timeline
-            .record_added(&event, None, &app.encounters.saved_runs());
-        event
-    });
+    let earlier = shell.add_day_to_undo();
     give(&mut shell, CASTER, "Frightened");
     let file = run_path(&mut shell);
     let folder = shell.campaign().path;

@@ -129,17 +129,14 @@ pub(super) fn sync_alert(
     let offline = run
         .account_status
         .map_or(c.connection.offline, |status| theme::color(status.color));
-    let signed_out = run.sync_waits_for_account();
     // The rail says it, and the fight's menu connects.
-    if signed_out && !stopped {
+    if run.sync_waits_for_account() && !stopped {
         return None;
     }
     let state = if run.first_sync_in(SyncState::Conflict).is_some() {
         None
     } else if stopped {
         Some((icons::OFFLINE, "Signed out of D&D Beyond", offline))
-    } else if signed_out {
-        Some((icons::OFFLINE, "Sync on · Not connected", offline))
     } else if !run.stranded_names().is_empty() {
         Some((
             icons::WARN,
@@ -161,7 +158,7 @@ pub(super) fn sync_alert(
         .into_any_element(),
         None => review_link(run, "run-review-sync", room, window, cx)?,
     };
-    let connect = (stopped || signed_out).then(|| connect(cx));
+    let connect = stopped.then(|| connect(cx));
     Some(
         kit::h_flex()
             .flex_wrap()

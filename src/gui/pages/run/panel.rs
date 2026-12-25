@@ -157,7 +157,7 @@ pub(super) fn render(
                 .child(correct::render(run, index, window, cx))
         }
         Panel::Log => body,
-        Panel::Encounter => body.child(prep(root, run, &scroll, cx)),
+        Panel::Encounter => body.child(prep(run, &scroll, cx)),
         Panel::Groups => {
             let room = inner - theme::SCROLL_BAR_WIDTH;
             body.children(arrivals::render(run, room, window, cx))
@@ -483,8 +483,6 @@ fn tile_list(
             });
         let tile = div()
             .id(id.clone())
-            .role(gpui::Role::Button)
-            .aria_label(chip.label.clone())
             .flex()
             .flex_col()
             .gap(px(2.0))
@@ -495,7 +493,7 @@ fn tile_list(
             .children(facts.map(kit::secondary_text));
         let inspired = run.can_buy_advantage(index);
         let tile = kit::roll_link::bind(tile, id.clone(), ask, None, inspired);
-        let tile = kit::target_as(tile, chip.label.clone(), Some(gpui::Role::Button));
+        let tile = kit::named_target(tile, gpui::Role::Button, chip.label.clone());
         column = if let Some(display) = spell(at) {
             let preview = kit::spell::Preview {
                 press: kit::spell::CHOOSE_TARGET,
@@ -779,7 +777,7 @@ pub(super) fn reading_column(
     let body = match panel {
         Panel::Log => super::log::render(&root.pages.run, run, ty, cx),
         Panel::Encounter => {
-            let prep = prep(root, run, &scroll, cx);
+            let prep = prep(run, &scroll, cx);
             kit::scroll_column(named(id), prep)
                 .tracked(&scroll)
                 .into_any_element()
@@ -799,7 +797,6 @@ pub(super) fn reading_column(
 }
 
 pub(super) fn prep(
-    _root: &SplatRoot,
     run: &Run,
     scroll: &gpui::ScrollHandle,
     cx: &mut Context<SplatRoot>,

@@ -1118,11 +1118,6 @@ impl TileView {
         self.detail.replace('\u{a0}', " ")
     }
 
-    pub fn without_spell_card(mut self) -> Self {
-        self.rules = Rules::Instructions;
-        self
-    }
-
     pub fn set_spell(&mut self, display: Arc<SpellDisplay>) {
         let numbers = Some(self.plain_detail());
         self.rules = Rules::Spell { display, numbers };

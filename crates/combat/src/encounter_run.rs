@@ -1123,14 +1123,7 @@ pub fn body_reads() -> usize {
 pub fn read_saved_bytes(path: &Path) -> Result<Vec<u8>, String> {
     #[cfg(any(test, feature = "test-support"))]
     BODY_READS.set(BODY_READS.get() + 1);
-    let fault = splat_content::file_fault::on_read(path);
-    match fs::metadata(path) {
-        Ok(file) if file.len() > 64 * 1024 * 1024 => {
-            Err("Saved run exceeds the size limit.".into())
-        }
-        Ok(_) => fs::read(path).map_err(fault),
-        Err(error) => Err(fault(error)),
-    }
+    fs::read(path).map_err(splat_content::file_fault::on_read(path))
 }
 
 pub fn read_saved(path: &Path, campaign: Uuid) -> Result<SavedRun, String> {

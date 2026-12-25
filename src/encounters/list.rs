@@ -182,7 +182,6 @@ pub enum RowKind {
         note: Shown,
         xp: Option<String>,
         members: String,
-        summary: String,
         warning: Option<&'static str>,
         /// Words, tone, and whether the campaign's packages repair it.
         faults: Vec<(String, Tone, bool)>,
@@ -826,8 +825,7 @@ impl Encounters {
                 world.can_come_back(shown.id, &shown.path).map_err(back)?;
                 act.undo().map_err(back)?;
                 world.read_after_write();
-                let kind = if shown.group { "group" } else { "encounter" };
-                world.reveal = Some(Reveal::Row(format!("{kind}:{}", shown.path)));
+                world.reveal = Some(Reveal::Row(format!("{noun}:{}", shown.path)));
                 Ok(())
             });
         self.read_after_write();
@@ -1586,7 +1584,6 @@ impl Snapshot {
                     note,
                     xp: known.then(|| grouped_number(group.xp)),
                     members: group.count_label(),
-                    summary: group.member_summary(),
                     warning,
                     faults: faults.collect(),
                     problems: problems.collect(),
@@ -1691,7 +1688,7 @@ fn read_run(summary: FightSummary, rewards: Rewards) -> ReadRun {
 
 fn fight_lines(summary: &FightSummary) -> Vec<FightLine> {
     let muted = colors().muted;
-    let number = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
+    let number = design::or_unknown;
     let rows = summary.rows.iter().enumerate().map(|(at, row)| {
         let conditions: Vec<_> = row.conditions.iter().map(|c| c.words()).collect();
         let state = design::hp_word(row.hp, row.max_hp);

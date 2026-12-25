@@ -408,8 +408,7 @@ fn question(
                         *error = None;
                     }
                 }))
-                .on_enter(kit::on_act(cx, answer))
-                .on_escape(kit::on_act(cx, close));
+                .on_enter(kit::on_act(cx, answer));
             let wrong = error
                 .clone()
                 .map(|why| kit::Message::new(kit::Tone::Error, why).small());
@@ -647,11 +646,6 @@ fn ledger_body(
     let same = kept.is_some_and(|kept| {
         !typed && kept.section == section && Arc::ptr_eq(&kept.ledger, &ledger)
     });
-    let campaign = root.app.campaigns.active_id();
-    let place = |section: Section| {
-        let view = (section, words.trim().to_lowercase());
-        kit::PlaceKey::new("encounters-ledger", campaign).view(&view)
-    };
     let mut moved = false;
     if !same {
         let jump = typed && wanted.is_none() && !words.trim().is_empty();
@@ -689,9 +683,9 @@ fn ledger_body(
             .row(at)
             .map_or_else(|| kit::RowKey::of(line), |row| kit::RowKey::of(&row.id))
     });
-    root.pages
-        .lists
-        .measured(&place(section), &list, !same, order);
+    let view = (section, words.trim().to_lowercase());
+    let place = kit::PlaceKey::new("encounters-ledger", root.app.campaigns.active_id()).view(&view);
+    root.pages.lists.measured(&place, &list, !same, order);
     let to = wanted.and_then(|id| column.index.row_of(&id));
     let (first, counts, paused) = (column.first, column.counts, column.paused.clone());
     let keys = keys(count);
@@ -986,7 +980,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     };
     let ledger = Arc::clone(&column.ledger);
     let terms = crate::matching::search_terms(&column.words, false);
-    let row = match column.lines.get(at) {
+    let place = match column.lines.get(at) {
         None => return div().into_any_element(),
         Some(Line::Issues) => return issues(&ledger.issues, root, cx).into_any_element(),
         Some(Line::Heading { title, count }) => {
@@ -1004,8 +998,9 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             return kit::button::flush_line([new]).into_any_element();
         }
         Some(Line::Divider) => return div().pt(S).pb(L).child(kit::rule()).into_any_element(),
-        Some(Line::Row(at)) => &ledger.rows[*at],
+        Some(Line::Row(place)) => *place,
     };
+    let row = &ledger.rows[place];
     if let RowKind::Unread(file) = &row.kind {
         // The link is taller than its line: it stays clear of the next row.
         let message = div().py(LINE_GAP).child(unread_file(file));
@@ -1033,16 +1028,11 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     let title = kit::text::lines(Type::Body, c.text, row.name.clone(), 2);
     let shown: &[&str] = match &row.kind {
         RowKind::Ready { planned, .. } => &[&row.detail, planned.as_deref().unwrap_or_default()],
-        RowKind::Group { summary, .. } => &[summary],
+        RowKind::Group { .. } => &[&row.creatures],
         _ => &[&row.detail],
     };
-    let excerpt = match column.lines[at] {
-        Line::Row(place) => {
-            let notes = root.app.encounters.row_notes(row);
-            column.excerpt(place, shown, &terms, notes)
-        }
-        _ => None,
-    };
+    let notes = root.app.encounters.row_notes(row);
+    let excerpt = column.excerpt(place, shown, &terms, notes);
     let facts = kit::v_flex().flex_1().min_w_0().py(XS).child(title);
     let facts = facts.children(excerpt.as_deref().map(small));
     let path = row.id.split_once(':').map_or("", |(_, path)| path);
@@ -1142,7 +1132,6 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
         RowKind::Group {
             xp,
             members,
-            summary,
             warning,
             ..
         } => {
@@ -1152,7 +1141,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
                     .child(small_icon(icons::WARN, c.result.warning))
                     .child(kit::text(Type::Small, c.result.warning, words))
             });
-            let facts = facts.child(small(summary)).children(warning);
+            let facts = facts.child(small(&row.creatures)).children(warning);
             content.push(facts.into_any_element());
             content.push(number(xp.as_deref(), XP).into_any_element());
             if !compact {
@@ -1193,16 +1182,11 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
 }
 
 fn unread_file(file: &crate::encounter_run::UnreadRunFile) -> kit::Message {
-    let id = |part: &'static str| unread_id(file, part);
+    let id = |part: &'static str| {
+        ElementId::NamedChild(Arc::new(ElementId::Path(file.path.clone())), part.into())
+    };
     let message = kit::Message::new(kit::Tone::Warning, SharedString::from(file.words.clone()))
         .small()
         .whole(id("words"), SharedString::from(file.detail.clone()));
     message.action(kit::OpenFile::Show(file.path.to_path_buf()).link(id("show")))
-}
-
-pub(super) fn unread_id(
-    file: &crate::encounter_run::UnreadRunFile,
-    part: &'static str,
-) -> ElementId {
-    ElementId::NamedChild(Arc::new(ElementId::Path(file.path.clone())), part.into())
 }

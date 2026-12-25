@@ -8,7 +8,7 @@ use crate::design::acts;
 use crate::encounter_settings::{Options, house_rule_note_text};
 use crate::gui::pages::trackers::tests::write_race;
 use crate::timeline::Kind;
-use ledger::{Action, Delta, Entry, Ledger, NoticeAct, NoticeRef, Op};
+use ledger::{Delta, Entry, Ledger, NoticeAct, NoticeRef, Op};
 use std::fs;
 use view::{AskedIn, TrackerLine};
 
@@ -889,7 +889,6 @@ fn a_deletion_takes_the_notices_it_raised_and_its_undo_only_its_own() {
     delete(t, &b);
     assert_eq!(value(t, "race_clock", None), 10);
     assert_eq!((t.due(), t.state.due[0].rolls.len()), (1, 1));
-    assert!(matches!(b.action, Action::Change(_)));
     // A ledger that cannot be opened counts nothing.
     fs::remove_file(race.ledger_file()).unwrap();
     fs::create_dir(race.ledger_file()).unwrap();

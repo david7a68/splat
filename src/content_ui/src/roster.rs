@@ -123,16 +123,24 @@ impl RunGroup {
         .facts()
     }
 
+    pub fn changed(&self) -> bool {
+        let mut members = self.members.iter();
+        members.any(|member| member.overrides.changes_creature())
+    }
+
     pub fn heading(&self) -> String {
         if self.joinable_count() == 0 && self.unavailable > 0 {
             return self.facts(false);
         }
         let mut words = self.facts(true);
-        let has = |what: fn(&Overrides) -> bool| self.members.iter().any(|m| what(&m.overrides));
-        if has(Overrides::changes_creature) {
+        if self.changed() {
             words += &format!(" · {}\u{a0}Changed", design::icons::CHANGED);
         }
-        if has(|overrides| overrides.loot.is_some()) {
+        if self
+            .members
+            .iter()
+            .any(|member| member.overrides.loot.is_some())
+        {
             words += " · Loot";
         }
         words

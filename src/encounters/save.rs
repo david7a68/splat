@@ -71,9 +71,7 @@ impl Doc<Team> {
 
     fn written(&self, snapshot: &Snapshot) -> Result<String, String> {
         let text = self.text(snapshot)?;
-        if Entry::parse(&self.path, &text)?.id != self.id {
-            return Err("Another note uses this group’s identity.".into());
-        }
+        Entry::parse(&self.path, &text)?;
         Ok(text)
     }
 }

@@ -6,6 +6,7 @@ use crate::roll_table::Table;
 use kit::{RowIds as _, WithTooltip as _};
 use splat_content::content::creature_filter::{Facet, Filter};
 use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR};
+use splat_content_ui::creature_filter::facet_word;
 use splat_content_ui::lookup::card::Destination;
 use splat_encounters_ui::encounter_run::loot::plain_roll;
 use splat_encounters_ui::loot_editor::{self, Catalogue, MAX_QTY, Mode, Reward, Roll, Search};
@@ -947,10 +948,7 @@ fn rarity(
 ) -> kit::MenuButton {
     let filter = list.state(root).filter.clone();
     let count = filter.count();
-    let label = match count {
-        0 => "Rarity".to_owned(),
-        count => format!("Rarity ({count})"),
-    };
+    let label = facet_word(&filter, Facet::Rarity);
     let button = kit::Button::quiet(list.id("rarity-open"), label)
         .name("Filter loot by rarity")
         .icon_after(icons::DOWN)

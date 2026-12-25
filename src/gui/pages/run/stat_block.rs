@@ -180,7 +180,7 @@ pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElem
             .filter(|row| !(p.npc_identity() && row.label == "Name"))
             .collect();
         for row in &rows {
-            let preview = view::change_preview(row);
+            let preview = splat_content_ui::roster::change_preview(row);
             let name = format!("{}: {preview}", row.label);
             let line = kit::flex_row()
                 .flex_wrap()

@@ -74,7 +74,7 @@ impl Desk {
         desk.page.open.draft.as_mut().unwrap().name = "Arena".into();
         desk.page.add_creature(Roster::Encounter, scout, true);
         desk.page.add_creature(Roster::Encounter, guard, true);
-        desk.page.new_owned_group();
+        desk.page.start_owned_group(None);
         desk.group().name = "Rivals".into();
         desk.page.add_creature(Roster::Encounter, scout, true);
         desk.saves();
@@ -181,6 +181,12 @@ impl Desk {
     }
 
     /// Press the Undo of this label. The answer is why it did nothing.
+    /// Ctrl+Z on the rows.
+    fn back(&mut self) -> Option<String> {
+        let step = self.page.open.row_acts.next(false).unwrap().id;
+        acts::undo(&mut self.page, |page| &mut page.open.row_acts, step)
+    }
+
     #[track_caller]
     fn undo(&mut self, label: &str) -> Option<String> {
         type Store = fn(&mut Encounters) -> &mut Acts<Encounters>;
@@ -1280,7 +1286,7 @@ fn a_broken_group_stops_only_itself() {
     desk.page.new_encounter();
     desk.draft().name = "Arena".into();
     for name in ["A", "B", "C", "D", "E", "F"] {
-        desk.page.new_owned_group();
+        desk.page.start_owned_group(None);
         desk.draft().groups.last_mut().unwrap().name = name.into();
         desk.page.add_creature(Roster::Encounter, scout, true);
     }
@@ -1448,7 +1454,7 @@ fn a_new_note_takes_a_free_name_in_the_folder_of_campaign_md() {
     desk.page.new_encounter();
     desk.draft().name = "Bridge".into();
     for _ in 0..2 {
-        desk.page.new_owned_group();
+        desk.page.start_owned_group(None);
         desk.draft().groups.last_mut().unwrap().name = "Bridge".into();
         desk.page.add_creature(Roster::Encounter, scout, true);
     }
@@ -1730,10 +1736,6 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.duplicate_row(&guard);
     desk.draft().add_to = None;
     let before = desk.draft().rows.clone();
-    let back = |desk: &mut Desk| {
-        let step = desk.page.open.row_acts.next(false).unwrap().id;
-        acts::undo(&mut desk.page, |page| &mut page.open.row_acts, step)
-    };
     for made_by in ["split", "duplicate", "add", "three adds"] {
         let (mut steps, mut at) = (2, 1);
         match made_by {
@@ -1753,14 +1755,14 @@ fn undo_puts_back_only_what_its_act_left() {
         desk.page.move_row(&made, &to);
         assert_eq!(desk.keys()[2], made);
         for _ in 0..steps {
-            assert_eq!(back(&mut desk), None, "{made_by}");
+            assert_eq!(desk.back(), None, "{made_by}");
         }
         assert_eq!(desk.draft().rows, before, "{made_by}");
         assert_eq!(desk.page.open.row_acts.newest_first().count(), 1);
     }
     let groups = desk.draft().groups.len();
-    desk.page.new_owned_group();
-    assert_eq!(back(&mut desk), None);
+    desk.page.start_owned_group(None);
+    assert_eq!(desk.back(), None);
     assert_eq!(desk.draft().rows, before, "only the new group goes");
     assert_eq!(
         (desk.draft().groups.len(), desk.draft().add_to),
@@ -1886,15 +1888,7 @@ fn undo_puts_back_only_what_its_act_left() {
         );
     }
     for (left, rows) in [(1, 3), (0, 3), (0, 2)] {
-        let step = desk
-            .page
-            .open
-            .row_acts
-            .next(false)
-            .expect("a step for Ctrl+Z")
-            .id;
-        let undone = acts::undo(&mut desk.page, |page| &mut page.open.row_acts, step);
-        assert_eq!(undone, None);
+        assert_eq!(desk.back(), None);
         assert_eq!(
             (desk.page.loot(&scout).len(), desk.keys().len()),
             (left, rows)
@@ -1910,9 +1904,7 @@ fn undo_puts_back_only_what_its_act_left() {
     let (rows, added) = (desk.keys(), desk.keys()[2].clone());
     desk.page.move_row(&added, &RowMove::Up);
     assert_eq!(desk.undo("Undo add Scout"), None);
-    let step = desk.page.open.row_acts.next(false).unwrap().id;
-    let undone = acts::undo(&mut desk.page, |page| &mut page.open.row_acts, step);
-    assert_eq!((undone, desk.keys()), (None, rows));
+    assert_eq!((desk.back(), desk.keys()), (None, rows));
     assert_eq!(desk.page.row(&added).unwrap().number(), 1);
     // A reader counts the row up: the editor's button for it could only refuse.
     let arena = desk.draft().id;
@@ -1960,7 +1952,7 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
     let mut desk = Desk::arena();
     let id = desk.group().id;
     // The group brought a side; a later choice about that side is the DM’s.
-    desk.page.new_owned_group();
+    desk.page.start_owned_group(None);
     let second = desk.draft().groups[1].id;
     desk.page
         .edit_group(second, |group| group.name = "Second".into());
@@ -2020,7 +2012,7 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
     let mut desk = Desk::arena();
     let scout = desk.scout;
     let add = |desk: &mut Desk, name: &str| {
-        desk.page.new_owned_group();
+        desk.page.start_owned_group(None);
         desk.page.add_creature(Roster::Encounter, scout, true);
         let group = desk.draft().groups.last_mut().unwrap();
         group.name = name.into();

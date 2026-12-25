@@ -1984,13 +1984,13 @@ fn background_reads(app: &crate::Splat) -> [(bool, Wait); 8] {
     ]
 }
 
-pub(crate) fn list_formats(name: &str, check: impl Fn(&mut Shell, &str)) {
+pub(crate) fn list_formats(name: &str, check: impl Fn(&mut Shell)) {
     for (w, h) in [(1200, 800), (960, 1080), (1920, 1080)] {
-        let mut shell = Shell::sized(name, Seed::ListFormats, w as f32, h as f32);
-        check(&mut shell, &format!("{w}x{h}"));
+        check(&mut Shell::sized(
+            name,
+            Seed::ListFormats,
+            w as f32,
+            h as f32,
+        ));
     }
-}
-
-pub(crate) fn list_capture(shell: &mut Shell, size: &str, step: &str) {
-    shell.capture(&format!("list-formats__{step}__{size}"));
 }

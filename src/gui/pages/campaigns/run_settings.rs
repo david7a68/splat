@@ -5,7 +5,7 @@ use crate::gui::{SplatRoot, icons};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
 };
-use splat_encounters_ui::encounter_settings::{Grouping, GroupingWords as _};
+use splat_encounters_ui::encounter_settings::{Grouping, GroupingWords as _, WEIGH_FOR_MOST};
 use splat_encounters_ui::encounters::PartyNumber;
 const INITIATIVE_HELP: &str = "Run setup starts with this choice. You can change it there for one roll. Groups that arrive later use it too.";
 const WEIGH_FOR_HELP: &str =
@@ -115,7 +115,7 @@ pub(crate) fn render(
         let closed = stated
             .is_none()
             .then_some("Select Use a fallback party first.");
-        let (most, highest) = form.weigh_most;
+        let (most, highest) = WEIGH_FOR_MOST;
         let well = kit::stepper::well_for(window, 2);
         let number = |name: &str, field: PartyNumber, value: u64, max: u64| {
             kit::Stepper::new(

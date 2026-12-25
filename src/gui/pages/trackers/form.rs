@@ -195,7 +195,6 @@ pub(crate) fn dialog(
         .on_change(kit::on_edit(cx, move |root, text: &str| {
             root.app.tracker_forms.type_in(field, text)
         }))
-        .on_escape(kit::on_act(cx, close))
         .on_enter(kit::on_act(cx, save));
         div()
             .flex_1()

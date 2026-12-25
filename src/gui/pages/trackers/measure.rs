@@ -1,11 +1,7 @@
 //! Text widths, and the room of an amount field.
-use crate::gui::kit::measure;
+use crate::gui::kit::measure::exact_width as width;
 use crate::gui::theme::{HAIRLINE_WIDTH, M, S, Type};
 use gpui::{Pixels, Window, px};
-
-pub(crate) use measure::exact_width as width;
-
-pub(crate) use measure::plain_lines as lines;
 
 /// The width of an amount field: a signed five-digit number, `Enter` and the padding.
 pub(crate) fn amount_width(window: &Window) -> Pixels {

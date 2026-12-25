@@ -301,19 +301,14 @@ impl<'a> Reward<'a> {
     }
 }
 
-pub fn sources(ctx: &StateContext) -> Option<Arc<Sources>> {
-    ctx.get(crate::requests::LINK_INDEX)
-        .map(|index| index.loot_sources())
-}
-
-pub fn missing_in(ctx: &StateContext, loot: Option<&str>) -> Vec<String> {
-    match (sources(ctx), loot) {
-        (Some(sources), Some(loot)) => {
-            let parts = splat::content::loot::parts(loot);
-            sources.missing(parts.iter().map(String::as_str))
-        }
-        _ => Vec::new(),
-    }
+pub fn missing_in(ctx: &StateContext, loot: &str) -> Vec<String> {
+    let Some(index) = ctx.get(crate::requests::LINK_INDEX) else {
+        return Vec::new();
+    };
+    let parts = splat::content::loot::parts(loot);
+    index
+        .loot_sources()
+        .missing(parts.iter().map(String::as_str))
 }
 
 pub fn shown(line: &str) -> Option<&str> {

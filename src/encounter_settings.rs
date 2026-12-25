@@ -53,17 +53,10 @@ pub struct InspirationRule {
     pub name: String,
     pub effect: Inspiration,
 }
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FolderValue {
     raw: Value,
-    #[serde(skip)]
     problem: Option<String>,
-}
-
-impl PartialEq for FolderValue {
-    fn eq(&self, other: &Self) -> bool {
-        self.raw == other.raw
-    }
 }
 
 impl FolderValue {

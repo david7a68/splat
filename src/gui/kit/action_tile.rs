@@ -216,7 +216,7 @@ pub fn spell<'a>(
         SpellHost::Reader => (false, true),
     };
     if open {
-        view = view.without_spell_card();
+        view.rules = crate::rolls::plain::Rules::Instructions;
         view.tip
             .push(format!("Hide the description of {}.", view.name));
     }

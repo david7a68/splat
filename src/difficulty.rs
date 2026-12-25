@@ -195,9 +195,8 @@ pub struct Rating {
     pub party: Weighed,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Weighed {
-    #[default]
     Roster,
     Campaign,
     Stated,

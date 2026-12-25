@@ -102,6 +102,10 @@ pub fn signed(value: i64) -> String {
     }
 }
 
+pub fn or_unknown(value: Option<i64>) -> String {
+    value.map_or_else(|| "?".to_owned(), |value| value.to_string())
+}
+
 /// `1st`, `12th`, `21st`.
 pub fn ordinal(value: i64) -> String {
     let end = match (value % 100, value % 10) {

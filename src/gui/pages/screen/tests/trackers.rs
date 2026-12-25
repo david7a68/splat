@@ -816,15 +816,14 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     assert!(shell.has_text(|words| words.contains(": 6 · ")));
     shell.capture("screen-trackers-lookup__01-notice__1920x1080");
     // The result can go on the Timeline once, with its own Undo.
-    let events = |shell: &mut Shell| shell.read_app(|app| app.timeline.events().len());
-    let before = events(&mut shell);
+    let before = shell.event_count();
     shell.click(ENTER);
     shell.click("Add to Timeline");
-    assert_eq!(events(&mut shell), before + 1);
+    assert_eq!(shell.event_count(), before + 1);
     let now = clock(&mut shell);
     let undo = undo_named(&mut shell, "Undo add");
     shell.click(&undo);
-    assert_eq!((events(&mut shell), clock(&mut shell)), (before, now));
+    assert_eq!((shell.event_count(), clock(&mut shell)), (before, now));
     shell.click("Recent actions");
     shell.click(Query::under("current-result", "Add to Timeline"));
     shell.click("Show event");

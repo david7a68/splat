@@ -759,10 +759,6 @@ impl Encounters {
         self.row_changed(Owner::Rows(Table::Group(id)), &format!("group:{id}"));
     }
 
-    pub fn new_owned_group(&mut self) {
-        self.start_owned_group(None);
-    }
-
     /// A new group for this encounter, with a copy of `source`.
     pub fn start_owned_group(&mut self, source: Option<&RunGroup>) {
         let Some(draft) = &mut self.open.draft else {

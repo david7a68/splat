@@ -915,8 +915,6 @@ pub fn change_origin(p: &Participant) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-pub use splat_content_ui::roster::change_preview;
-
 pub const CONFLICT_ADVICE: &str = "Choose which values to keep, or close and choose next time.";
 
 pub fn concentration_mark() -> (String, crate::design::Color) {
@@ -1196,7 +1194,7 @@ mod tests {
         ] {
             let (base, changed) = (base.into(), changed.into());
             assert_eq!(
-                change_preview(&Row {
+                splat_content_ui::roster::change_preview(&Row {
                     label,
                     base,
                     changed,
