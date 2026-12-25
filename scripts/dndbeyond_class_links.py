@@ -82,7 +82,7 @@ def weapon_value(label):
     # D&D Beyond also offers weapons outside the SRD, such as firearms. Those stay unlinked.
     if not path.exists():
         return None
-    if f'` mastery ` | ` {match[2].lower()} `' not in path.read_text('utf-8'):
+    if f'\n> mastery: {match[2].lower()}\n' not in path.read_text('utf-8'):
         raise SystemExit(f'{label} has a different mastery in the catalogue')
     return f'dnd2024:equipment/{slug(match[1])}'
 
