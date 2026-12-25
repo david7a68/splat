@@ -1171,8 +1171,17 @@ mod tests {
             assert_eq!(total(text), Ok(read), "{text}");
         }
         assert!(total("1.5").is_err() && total("3\u{2212}5").is_err());
-        for (base, changed, by_hand, in_rolls, words) in [
+        for (label, base, changed, by_hand, in_rolls, words) in [
             (
+                "Note",
+                "None",
+                "Half-orc in room 1204",
+                false,
+                false,
+                "None → Half-orc in room 1204",
+            ),
+            (
+                "Speed",
                 "30 ft.",
                 "40 ft",
                 true,
@@ -1180,16 +1189,24 @@ mod tests {
                 "30 ft → 40 ft · add by hand",
             ),
             (
+                "Damage bonus",
                 "As printed",
                 "+1 on each hit",
                 false,
                 true,
                 "As printed → +1 on each hit · in Splat’s rolls",
             ),
-            ("1000000", "-28", false, false, "1,000,000 → −28"),
-            ("21", "21", false, false, "Fixed at 21"),
+            (
+                "Maximum HP",
+                "1000000",
+                "-28",
+                false,
+                false,
+                "1,000,000 → −28",
+            ),
+            ("AC", "21", "21", false, false, "Fixed at 21"),
         ] {
-            let (label, base, changed) = ("Speed", base.into(), changed.into());
+            let (base, changed) = (base.into(), changed.into());
             assert_eq!(
                 change_preview(&Row {
                     label,
