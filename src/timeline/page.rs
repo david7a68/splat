@@ -487,7 +487,7 @@ pub fn long_rest_status(restores: bool) -> Status<'static> {
 pub fn saving(book: &Book, id: &str) -> Status<'static> {
     let c = colors();
     let blocked = book.error.is_some() || book.conflict() || book.unreadable().is_some();
-    let (icon, word, color) = match (book.event_unsaved(id), blocked) {
+    let (icon, word, color) = match (book.event_marked(id), blocked) {
         (false, false) => (icons::OK, "Saved", c.document.clean),
         (true, false) => (icons::BUSY, "Saving", c.muted),
         (true, true) => (icons::WARN, "Unsaved", c.document.external),

@@ -873,7 +873,7 @@ fn row_element(
         .height(height)
         .grows()
         .selected(selected)
-        .unsaved(book.event_unsaved(id))
+        .unsaved(book.event_marked(id))
         .child(icon)
         .child(body);
     let hover = ElementId::Name(format!("timeline-row-hover-{id}").into());
