@@ -61,16 +61,15 @@ def run(root, check):
     record = root / ".devenv" / "formatted.json"
     try:
         passed = set(json.loads(record.read_bytes()))
-    except (FileNotFoundError, ValueError):
+    except (FileNotFoundError, ValueError, TypeError):
         passed = set()
 
     def one(name):
-        """The digest of the formatted file, and what to print about it."""
+        """The digest to record, and what to print about the file. No digest (None) is a failure."""
         path = root / name
         edition = edition_of(path.parent, root, editions)
         before = path.read_bytes()
-        key = lambda data: hashlib.sha256(repr((settings, edition, data)).encode()).hexdigest()
-        digest = key(before)
+        digest = hashlib.sha256(repr((settings, edition, before)).encode()).hexdigest()
         if digest in passed:
             return digest, ""
         done = subprocess.run([rustfmt, "--edition", edition], cwd=root, input=before,
@@ -86,7 +85,9 @@ def run(root, check):
         if path.read_bytes() != before:
             return None, f"{name}: changed while rustfmt read it. Not formatted; run it again.\n"
         write_whole(path, done.stdout)
-        return key(done.stdout), ""
+        # rustfmt can want a second pass over its own output. Only bytes that came back unchanged
+        # go into the record.
+        return "", ""
 
     with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
         results = list(pool.map(one, rust_files(root)))

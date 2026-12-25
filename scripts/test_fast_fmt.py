@@ -62,6 +62,15 @@ class FastFmt(unittest.TestCase):
                 self.assertEqual(ours, self.texts())
                 self.assertEqual(self.fast("--check").returncode, 0)
 
+    def test_a_file_that_needs_two_passes_is_not_recorded_after_one(self):
+        self.put("src/deep.rs", "use crate::lookup::{ContentIndex,\n\n /* a\n   b */NoteFile, card::Destination};\n")
+        self.assertEqual(self.fast().returncode, 0)
+        once = self.texts()
+        self.assertEqual((self.fast("--check").returncode, self.cargo("--check").returncode), (1, 1))
+        self.assertEqual(self.fast().returncode, 0)
+        self.assertNotEqual(self.texts(), once)
+        self.assertEqual((self.fast("--check").returncode, self.cargo("--check").returncode), (0, 0))
+
     def test_a_syntax_error_names_the_file_and_keeps_it(self):
         self.put("src/deep.rs", "pub fn deep( {\n")
         for args in ((), ("--check",)):
