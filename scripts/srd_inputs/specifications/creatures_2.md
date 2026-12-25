@@ -235,35 +235,6 @@ definitions:
             requires:
               self_incapacitated: false
               self_can_take_actions: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_adult_black_dragon
       inputs:
@@ -572,35 +543,6 @@ definitions:
             requires:
               self_incapacitated: false
               self_can_take_actions: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_adult_bronze_dragon
       inputs:
@@ -868,35 +810,6 @@ definitions:
             requires:
               self_incapacitated: false
               self_can_take_actions: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_adult_green_dragon
       inputs:
@@ -1143,35 +1056,6 @@ definitions:
             requires:
               self_incapacitated: false
               self_can_take_actions: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_adult_white_dragon
       inputs:
@@ -1455,35 +1339,6 @@ definitions:
             requires:
               self_incapacitated: false
               self_can_take_actions: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_ancient_black_dragon
       inputs:
@@ -1806,35 +1661,6 @@ definitions:
             requires:
               self_incapacitated: false
               self_can_take_actions: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_ancient_bronze_dragon
       inputs:
@@ -2109,35 +1935,6 @@ definitions:
             requires:
               self_incapacitated: false
               self_can_take_actions: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_ancient_green_dragon
       inputs:
@@ -2384,35 +2181,6 @@ definitions:
             requires:
               self_incapacitated: false
               self_can_take_actions: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_ancient_white_dragon
       inputs:
@@ -2553,35 +2321,6 @@ definitions:
               medium: 10
               large: 20
               huge: 40
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_animated_object
       inputs:
@@ -2673,35 +2412,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_ankylosaurus
       inputs:
@@ -2923,35 +2633,6 @@ definitions:
               distinct_from_known: true
               can_speak: true
               can_understand: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_archmage
       inputs:
@@ -3037,35 +2718,6 @@ definitions:
               distinct_from_known: true
               can_speak: true
               can_understand: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_awakened_shrub
       inputs:
@@ -3181,35 +2833,6 @@ definitions:
             - primordial
             dialects:
             - ignan
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_azer_sentinel
       inputs:
@@ -3460,35 +3083,6 @@ definitions:
             - abyssal
             telepathy:
               range_feet: 120
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_balor
       inputs:
@@ -3700,35 +3294,6 @@ definitions:
             - infernal
             telepathy:
               range_feet: 120
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_barbed_devil
       inputs:
@@ -3898,35 +3463,6 @@ definitions:
             - infernal
             telepathy:
               range_feet: 120
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_bearded_devil
       inputs:
@@ -4012,35 +3548,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_black_bear
       inputs:
@@ -4148,35 +3655,6 @@ definitions:
             - blink_dog
             - elvish
             - sylvan
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_blink_dog
       inputs:
@@ -4273,35 +3751,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_boar
       inputs:
@@ -4461,35 +3910,6 @@ definitions:
             - draconic
             understands:
             - draconic
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_bronze_dragon_wyrmling
       inputs:
@@ -4611,35 +4031,6 @@ definitions:
             understands:
             - common
             - goblin
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_bugbear_warrior
       inputs:
@@ -4717,35 +4108,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_cat
       inputs:
@@ -4941,35 +4303,6 @@ definitions:
             understands:
             - draconic
             can_speak: false
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_chimera
       inputs:
@@ -5162,35 +4495,6 @@ definitions:
             understands:
             - deep_speech
             - undercommon
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_cloaker
       inputs:
@@ -5279,35 +4583,6 @@ definitions:
             - common
             understands:
             - common
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_commoner
       inputs:
@@ -5521,35 +4796,6 @@ definitions:
             understands: all
             telepathy:
               range_feet: 120
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_couatl
       inputs:
@@ -5640,35 +4886,6 @@ definitions:
             - common
             understands:
             - common
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_cultist
       inputs:
@@ -5803,35 +5020,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_death_dog
       inputs:
@@ -5924,35 +5112,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_dire_wolf
       inputs:
@@ -6127,35 +5286,6 @@ definitions:
                 - subtract:
                   - input: spell_level
                   - 5
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_draconic_spirit
       inputs:
@@ -6281,35 +5411,6 @@ definitions:
             telepathy:
               range_feet: 60
               target_understands: abyssal
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_dretch
       inputs:
@@ -6492,35 +5593,6 @@ definitions:
             understands:
             - elvish
             - sylvan
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_dryad
       inputs:
@@ -6661,35 +5733,6 @@ definitions:
             - primordial
             dialects:
             - terran
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_earth_elemental
       inputs:
@@ -6783,35 +5826,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_elk
       inputs:
@@ -6944,35 +5958,6 @@ definitions:
             - giant
             understands:
             - giant
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_ettin
       inputs:
@@ -7148,35 +6133,6 @@ definitions:
               can_speak: false
               can_understand: true
             can_speak: false
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_flesh_golem
       inputs:
@@ -7349,35 +6305,6 @@ definitions:
             - giant
             understands:
             - giant
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_frost_giant
       inputs:
@@ -7535,35 +6462,6 @@ definitions:
             - common
             understands:
             - common
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_ghast
       inputs:
@@ -7705,35 +6603,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_giant_ape
       inputs:
@@ -7829,35 +6698,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_giant_boar
       inputs:
@@ -7951,35 +6791,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_giant_crab
       inputs:
@@ -8091,35 +6902,6 @@ definitions:
             - common
             - elvish
             - sylvan
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_giant_elk
       inputs:
@@ -8258,35 +7040,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_giant_frog
       inputs:
@@ -8465,35 +7218,6 @@ definitions:
             fly_speed_feet:
               wasp: 40
               otherwise: 0
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_giant_insect
       inputs:
@@ -8614,35 +7338,6 @@ definitions:
             - common
             - elvish
             - sylvan
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_giant_owl
       inputs:
@@ -8747,35 +7442,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_giant_seahorse
       inputs:
@@ -8914,35 +7580,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_giant_toad
       inputs:
@@ -9028,35 +7665,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_giant_wasp
       inputs:
@@ -9244,35 +7852,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_gibbering_mouther
       inputs:
@@ -9391,35 +7970,6 @@ definitions:
             - gnoll
             understands:
             - gnoll
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_gnoll_warrior
       inputs:
@@ -9512,35 +8062,6 @@ definitions:
             understands:
             - common
             - goblin
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_goblin_minion
       inputs:
@@ -9702,35 +8223,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_gorgon
       inputs:
@@ -9943,35 +8435,6 @@ definitions:
             - common
             - elvish
             - sylvan
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_green_hag
       inputs:
@@ -10058,35 +8521,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_grimlock
       inputs:
@@ -10293,35 +8727,6 @@ definitions:
             understands:
             - celestial
             - common
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_guardian_naga
       inputs:
@@ -10395,35 +8800,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_hawk
       inputs:
@@ -10538,35 +8914,6 @@ definitions:
             - giant
             understands:
             - giant
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_hill_giant
       inputs:
@@ -10712,35 +9059,6 @@ definitions:
             understands:
             - common
             - goblin
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_hobgoblin_captain
       inputs:
@@ -10946,35 +9264,6 @@ definitions:
             - infernal
             telepathy:
               range_feet: 120
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_horned_devil
       inputs:
@@ -11061,35 +9350,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_hyena
       inputs:
@@ -11227,35 +9487,6 @@ definitions:
             understands:
             - common
             - infernal
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_imp
       inputs:
@@ -11444,35 +9675,6 @@ definitions:
               can_speak: false
               can_understand: true
             can_speak: false
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_iron_golem
       inputs:
@@ -11618,35 +9820,6 @@ definitions:
               distinct_from_known: true
               can_speak: true
               can_understand: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_knight
       inputs:
@@ -11825,35 +9998,6 @@ definitions:
             understands:
             - abyssal
             - common
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_lamia
       inputs:
@@ -11972,35 +10116,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_lion
       inputs:
@@ -12170,35 +10285,6 @@ definitions:
             dialects:
             - ignan
             - terran
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_magma_mephit
       inputs:
@@ -12302,35 +10388,6 @@ definitions:
             - common
             understands:
             - common
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_manticore
       inputs:
@@ -12524,35 +10581,6 @@ definitions:
               distinct_from_known: true
               can_speak: true
               can_understand: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_medusa
       inputs:
@@ -12720,35 +10748,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_mimic
       inputs:
@@ -12826,35 +10825,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_mule
       inputs:
@@ -13055,35 +11025,6 @@ definitions:
             - abyssal
             telepathy:
               range_feet: 120
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_nalfeshnee
       inputs:
@@ -13188,35 +11129,6 @@ definitions:
               distinct_from_known: true
               can_speak: true
               can_understand: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_noble
       inputs:
@@ -13321,35 +11233,6 @@ definitions:
             understands:
             - common
             - giant
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_ogre
       inputs:
@@ -13528,35 +11411,6 @@ definitions:
             - celestial
             - fey
             - fiend
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_otherworldly_steed
       inputs:
@@ -13649,35 +11503,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_owlbear
       inputs:
@@ -13807,35 +11632,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_phase_spider
       inputs:
@@ -13996,35 +11792,6 @@ definitions:
               distinct_from_known: true
               can_speak: true
               can_understand: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_pirate_captain
       inputs:
@@ -14106,35 +11873,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_plesiosaurus
       inputs:
@@ -14301,35 +12039,6 @@ definitions:
               distinct_from_known: true
               can_speak: true
               can_understand: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_priest
       inputs:
@@ -14409,35 +12118,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_pteranodon
       inputs:
@@ -14699,35 +12379,6 @@ definitions:
             understands:
             - common
             - infernal
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_rakshasa
       inputs:
@@ -14874,35 +12525,6 @@ definitions:
             - draconic
             understands:
             - draconic
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_red_dragon_wyrmling
       inputs:
@@ -14993,35 +12615,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_rhinoceros
       inputs:
@@ -15161,35 +12754,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_roper
       inputs:
@@ -15313,35 +12877,6 @@ definitions:
             - sahuagin
             understands:
             - sahuagin
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_sahuagin_warrior
       inputs:
@@ -15420,35 +12955,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_scorpion
       inputs:
@@ -15519,35 +13025,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_seahorse
       inputs:
@@ -15716,35 +13193,6 @@ definitions:
             understands: all
             commands_only: true
             can_speak: false
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_shield_guardian
       inputs:
@@ -15863,35 +13311,6 @@ definitions:
               can_speak: false
               can_understand: true
             can_speak: false
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_skeleton
       inputs:
@@ -16182,35 +13601,6 @@ definitions:
             requires:
               self_incapacitated: false
               self_can_take_actions: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_sphinx_of_lore
       inputs:
@@ -16310,35 +13700,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_spider
       inputs:
@@ -16474,35 +13835,6 @@ definitions:
               distinct_from_known: true
               can_speak: true
               can_understand: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_spy
       inputs:
@@ -16673,35 +14005,6 @@ definitions:
             - giant
             understands:
             - giant
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_stone_giant
       inputs:
@@ -16873,35 +14176,6 @@ definitions:
             - infernal
             telepathy:
               range_feet: 60
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_succubus
       inputs:
@@ -17026,35 +14300,6 @@ definitions:
             choose_one:
             - climb_speed_feet: 20
             - fly_speed_feet: 20
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_swarm_of_insects
       inputs:
@@ -17201,35 +14446,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_swarm_of_ravens
       inputs:
@@ -17321,35 +14537,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_tiger
       inputs:
@@ -17500,35 +14687,6 @@ definitions:
             - druidic
             - elvish
             - sylvan
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_treant
       inputs:
@@ -17644,35 +14802,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_troll_limb
       inputs:
@@ -18062,35 +15191,6 @@ definitions:
             requires:
               self_incapacitated: false
               self_can_take_actions: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_vampire
       inputs:
@@ -18185,35 +15285,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_venomous_snake
       inputs:
@@ -18295,35 +15366,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_vulture
       inputs:
@@ -18413,35 +15455,6 @@ definitions:
             - common
             understands:
             - common
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_warrior_infantry
       inputs:
@@ -18516,35 +15529,6 @@ definitions:
           communication:
             speaks: []
             understands: []
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_weasel
       inputs:
@@ -18720,35 +15704,6 @@ definitions:
             - common
             cannot_speak_in_forms:
             - rat
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_wererat
       inputs:
@@ -18906,35 +15861,6 @@ definitions:
             - draconic
             understands:
             - draconic
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_white_dragon_wyrmling
       inputs:
@@ -19076,35 +16002,6 @@ definitions:
             understands:
             - common
             - giant
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_winter_wolf
       inputs:
@@ -19254,35 +16151,6 @@ definitions:
               distinct_from_known: true
               can_speak: true
               can_understand: true
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_wraith
       inputs:
@@ -19435,35 +16303,6 @@ definitions:
             understands:
             - common
             - draconic
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_young_black_dragon
       inputs:
@@ -19631,35 +16470,6 @@ definitions:
             understands:
             - common
             - draconic
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_young_bronze_dragon
       inputs:
@@ -19813,35 +16623,6 @@ definitions:
             understands:
             - common
             - draconic
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_young_green_dragon
       inputs:
@@ -19998,35 +16779,6 @@ definitions:
             understands:
             - common
             - draconic
-          stat_block_conventions:
-            attack_bonus_and_skill_totals: supplied_total_before_external_modifiers
-            save_dc: supplied_total
-            damage_mode_choice:
-            - fixed_average
-            - rolled_dice
-            condition_source: self
-            multiattack_child_economy_cost: 0
-            multiattack_child_resource_costs_retained: true
-            spellcasting:
-              default_level: spell_minimum
-              spell_slots_expended: false
-              required_materials: available
-              casting_time_at_least_one_minute:
-                uses_normal_casting_duration: true
-                magic_action_each_turn: true
-                concentration_required: true
-            geometry_assumptions:
-              chooser: gm
-              supplies:
-              - range
-              - visibility
-              - line_of_sight
-              - area_membership
-              - reachable_locations
-              - unoccupied_locations
-              - terrain
-              - plane
-              - form_appearance
     contract:
       id: dnd2024:creature_young_white_dragon
       inputs:
@@ -20104,123 +16856,3 @@ times still apply to spells listed under Spellcasting.
 No unresolvable source issue remains in this assignment. Geometry, free-form
 appearances, language choices, and revival locations use bounded GM choices
 where the source leaves those facts to the game state or GM.
-
-Source coverage by definition (counts include explicit subfeatures of Vampire
-Weakness, which are separately named in the source):
-
-| Definition | Typed feature records | Source pages |
-| --- | ---: | --- |
-| adult_black_dragon | 9 | 264 |
-| adult_bronze_dragon | 10 | 270, 271 |
-| adult_green_dragon | 9 | 294 |
-| adult_white_dragon | 8 | 340 |
-| ancient_black_dragon | 9 | 265 |
-| ancient_bronze_dragon | 10 | 271 |
-| ancient_green_dragon | 9 | 294, 295 |
-| ancient_white_dragon | 8 | 341 |
-| animated_object | 1 | 109 |
-| ankylosaurus | 2 | 344 |
-| archmage | 6 | 305 |
-| awakened_shrub | 1 | 260 |
-| azer_sentinel | 3 | 261 |
-| balor | 8 | 261 |
-| barbed_devil | 7 | 262 |
-| bearded_devil | 4 | 262, 263 |
-| black_bear | 2 | 345 |
-| blink_dog | 2 | 266 |
-| boar | 2 | 346 |
-| bronze_dragon_wyrmling | 5 | 269, 270 |
-| bugbear_warrior | 3 | 272 |
-| cat | 2 | 346 |
-| chimera | 5 | 273 |
-| cloaker | 6 | 274 |
-| commoner | 2 | 275 |
-| couatl | 5 | 277, 278 |
-| cultist | 1 | 278 |
-| death_dog | 2 | 279 |
-| dire_wolf | 2 | 347 |
-| draconic_spirit | 4 | 166 |
-| dretch | 2 | 281 |
-| dryad | 7 | 282 |
-| earth_elemental | 5 | 282, 283 |
-| elk | 1 | 348 |
-| ettin | 3 | 284 |
-| flesh_golem | 7 | 285 |
-| frost_giant | 4 | 285, 286 |
-| ghast | 3 | 287 |
-| giant_ape | 4 | 349 |
-| giant_boar | 2 | 349 |
-| giant_crab | 2 | 350 |
-| giant_elk | 1 | 351 |
-| giant_frog | 4 | 351 |
-| giant_insect | 5 | 136 |
-| giant_owl | 3 | 352 |
-| giant_seahorse | 3 | 353 |
-| giant_toad | 4 | 354 |
-| giant_wasp | 2 | 354, 355 |
-| gibbering_mouther | 4 | 288 |
-| gnoll_warrior | 3 | 289 |
-| goblin_minion | 2 | 290 |
-| gorgon | 3 | 292, 293 |
-| green_hag | 6 | 295 |
-| grimlock | 1 | 296 |
-| guardian_naga | 5 | 296 |
-| hawk | 1 | 355 |
-| hill_giant | 3 | 298 |
-| hobgoblin_captain | 4 | 299 |
-| horned_devil | 6 | 299, 300 |
-| hyena | 2 | 356 |
-| imp | 4 | 300, 301 |
-| iron_golem | 7 | 302 |
-| knight | 4 | 302 |
-| lamia | 5 | 303, 304 |
-| lion | 5 | 356, 357 |
-| magma_mephit | 3 | 307 |
-| manticore | 3 | 306 |
-| medusa | 5 | 306, 307 |
-| mimic | 4 | 308, 309 |
-| mule | 2 | 357 |
-| nalfeshnee | 7 | 310, 311 |
-| noble | 2 | 312 |
-| ogre | 2 | 312 |
-| otherworldly_steed | 5 | 131 |
-| owlbear | 2 | 313 |
-| phase_spider | 6 | 313, 314 |
-| pirate_captain | 5 | 314 |
-| plesiosaurus | 2 | 358, 359 |
-| priest | 5 | 316 |
-| pteranodon | 2 | 359 |
-| rakshasa | 6 | 317, 318 |
-| red_dragon_wyrmling | 3 | 318 |
-| rhinoceros | 1 | 360 |
-| roper | 5 | 320 |
-| sahuagin_warrior | 6 | 321 |
-| scorpion | 1 | 360 |
-| seahorse | 2 | 361 |
-| shield_guardian | 6 | 323 |
-| skeleton | 2 | 325, 326 |
-| sphinx_of_lore | 8 | 327, 328 |
-| spider | 3 | 361 |
-| spy | 3 | 329 |
-| stone_giant | 4 | 330 |
-| succubus | 6 | 331 |
-| swarm_of_insects | 3 | 361 |
-| swarm_of_ravens | 3 | 362 |
-| tiger | 2 | 363 |
-| treant | 5 | 333 |
-| troll_limb | 3 | 333 |
-| vampire | 15 | 335, 336 |
-| venomous_snake | 1 | 363 |
-| vulture | 2 | 363, 364 |
-| warrior_infantry | 2 | 336, 337 |
-| weasel | 1 | 364 |
-| wererat | 5 | 338 |
-| white_dragon_wyrmling | 4 | 339, 340 |
-| winter_wolf | 3 | 342 |
-| wraith | 4 | 342, 343 |
-| young_black_dragon | 4 | 264 |
-| young_bronze_dragon | 5 | 270 |
-| young_green_dragon | 4 | 293, 294 |
-| young_white_dragon | 4 | 340 |
-
-Total: **112 definitions; 455 typed feature records**. No headings are classified as informational.

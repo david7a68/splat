@@ -39,8 +39,6 @@ struct Inventory {
 struct Record {
     path: String,
     sha256: String,
-    category: String,
-    pages: Vec<usize>,
 }
 
 pub struct Package {
@@ -148,7 +146,7 @@ fn verify(files: &BTreeMap<&str, &[u8]>) -> Package {
             "Source identity, page count, or category counts differ from pinned SRD 5.2.1",
         );
     }
-    // The PDF stays in the repository (`SOURCE_PDF`), not in the app: nothing in the app reads it.
+    // The PDF stays in the repository (`builtin/srd-5.2.1.pdf`), not in the app: nothing in the app reads it.
     if files
         .get("source.txt")
         .is_none_or(|bytes| hash(bytes) != TEXT_HASH)
@@ -164,31 +162,13 @@ fn verify(files: &BTreeMap<&str, &[u8]>) -> Package {
             error(path, "Missing required SRD attribution");
         }
     }
-    let mut expected: BTreeSet<_> = [
-        "source.txt",
-        "LICENSE.txt",
-        "inventory.json",
-        "transcription_patches.json",
-    ]
-    .into_iter()
-    .collect();
+    let mut expected = BTreeSet::from(["source.txt", "LICENSE.txt", "inventory.json"]);
     let mut actual = BTreeMap::new();
     let mut pages = BTreeSet::new();
     for record in &inventory.files {
         let path = record.path.as_str();
         if !expected.insert(path) {
             error(path, "Duplicate inventory path");
-        }
-        *actual.entry(record.category.as_str()).or_insert(0) += 1;
-        if record.category == "page" {
-            pages.extend(record.pages.iter().copied());
-        }
-        if record.pages.is_empty()
-            || record.pages.iter().any(|n| !(1..=364).contains(n))
-            || record.pages.windows(2).any(|w| w[0] >= w[1])
-            || record.category == "page" && record.pages.len() != 1
-        {
-            error(path, "Invalid source page range");
         }
         let Some(bytes) = files.get(path) else {
             error(path, "Missing indexed note");
@@ -199,15 +179,10 @@ fn verify(files: &BTreeMap<&str, &[u8]>) -> Package {
         }
         match parse_note(record, bytes, Entry::parse) {
             Ok(entry) => {
-                if entry.category() != record.category
-                    || !entry
-                        .key
-                        .as_deref()
-                        .is_some_and(|k| k.starts_with("dnd2024:"))
-                    || entry.reference_metadata().and_then(|m| m.get("pages"))
-                        != serde_yaml_ng::to_value(&record.pages).ok().as_ref()
-                {
-                    error(path, "Entry differs from inventory");
+                *actual.entry(entry.category().to_owned()).or_insert(0) += 1;
+                if entry.category() == "page" {
+                    let listed = entry.reference_metadata().and_then(|m| m.get("pages"));
+                    pages.extend(listed.and_then(|p| p.get(0)?.as_u64()));
                 }
                 entries.push(entry);
             }
@@ -215,7 +190,7 @@ fn verify(files: &BTreeMap<&str, &[u8]>) -> Package {
         }
     }
     if expected != files.keys().copied().collect()
-        || actual != COUNTS.into_iter().collect()
+        || actual != COUNTS.map(|(k, v)| (k.to_owned(), v)).into()
         || pages != (1..=364).collect()
     {
         error(

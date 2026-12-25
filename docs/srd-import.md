@@ -22,9 +22,10 @@ source; they do not yet have separate notes for every named feature.
 The PDF is unchanged. It stays in the repository at `builtin/srd-5.2.1.pdf`, outside the package,
 so the app does not embed it. The importer checks its hash. `source.txt` is the complete Poppler layout extraction.
 Each page note preserves that page's text and spacing in a fenced block, with
-trailing whitespace removed. `transcription_patches.json` lists the only exceptions:
+trailing whitespace removed. `scripts/srd_inputs/transcription_patches.json` lists the only exceptions:
 printing errors corrected in the page notes and named notes, with the reason for
-each. Verification applies this list when it compares page notes with `source.txt`. Named excerpts are for reading. They use column
+each. The importer applies this list, and its `--check` makes the page notes again and compares
+them. Named excerpts are for reading. They use column
 reading order, one line per printed paragraph, and Markdown tables built from
 the PDF's table cells. A table that spans both columns is read where it stands.
 A line-end hyphen stays only for a real compound such as `5-foot-wide`. Stat
@@ -53,7 +54,7 @@ splat_reference:
 
 The importer uses categories `page`, `spell`, `magic_item`, `creature`, and
 `glossary`. Page references also have `section` and `headings`. The package
-manifest has the same provenance metadata with category `package`.
+manifest has the same provenance metadata with category `package` and no pages.
 Namespaced keys use `dnd2024:reference/<category>/<slug>`; page keys use
 `dnd2024:reference/pages/001`. UUIDs are deterministically derived from the
 source URL and logical key, independently of the disk path.
@@ -72,8 +73,7 @@ devenv shell -- cargo run --locked --bin verify-content -- docs/design/examples
 
 The CLI prints a JSON report and exits with status 1 on errors. Without paths it
 verifies the embedded SRD, including pinned PDF/text hashes, exact file inventory,
-per-note hashes, category counts, page ranges, attribution, and each page note
-against the full extracted text. It can run without network access or the source
+per-note hashes, category counts, page coverage and attribution. It can run without network access or the source
 directory after compilation. `source_file` exposes the bundled original bytes.
 
 With directory paths it reads marked frontmatter notes, ignores ordinary Markdown,
@@ -97,17 +97,16 @@ font metadata; `--check` reports those differences instead of accepting them.
 ```sh
 cargo build --locked --bin format-notes
 python3 scripts/import_srd.py
-python3 scripts/import_srd.py --pdf builtin/srd-5.2.1.pdf --check
+python3 scripts/import_srd.py --check
 ```
 
-The importer verifies the official PDF before extraction:
+The importer reads `builtin/srd-5.2.1.pdf` and verifies it before extraction:
 
 ```text
 SHA-256: 8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87
 ```
 
-`inventory.json` records every generated Markdown path, hash, category, and
-source page range. `--check` regenerates into temporary storage and compares
+`inventory.json` records the path and hash of every generated Markdown note. `--check` regenerates into temporary storage and compares
 every output file without writing to the package. Import refuses unrecognized
 stale files rather than deleting them. Do not edit generated files; put homebrew
 in a separate owner directory. Font-based extraction checks expected counts and

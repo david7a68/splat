@@ -145,7 +145,7 @@ Use the default Rust test output. If the filter matches several tests, give the 
 with `--test`. Both clean runs must pass the same tests with the same executables. Only
 the named test may fail on the changed build. Its panic must contain the words given to
 `--expect`. A missing test, a compiler error or a failure elsewhere rejects the run.
-On success the command prints a row for the PR. The log in
+On success the command prints the test, its words, the patch and the log. The log in
 `artifacts/screenshots/red-<label>.log` records the host, compiler, command, commit,
 patch digest, source trees, executables and exit codes. The label defaults to the patch name.
 
@@ -556,7 +556,7 @@ the narrowest size. An identical image can still contain a layout fault.
 
 `gui::harness::Shell` (`src/gui/harness.rs`) runs the whole app in a headless window over a fixture
 (`crate::fixtures::Seed`). It has only Splat's fonts, so text is deterministic, including Hack for
-monospace (`splat_assets::MONO`). It uses the real Vulkan renderer at scale 1. On Linux each open window has its
+monospace (`family::MONO` in `src/gui/theme.rs`). It uses the real Vulkan renderer at scale 1. On Linux each open window has its
 own renderer. When the last window handle releases it, another test can reuse its
 pipelines and buffers. The harness clears every glyph and image first.
 

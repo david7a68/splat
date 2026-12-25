@@ -220,34 +220,6 @@ speaks:
 understands: []
 ```
 
-#### Resolution conventions
-
-<!-- splat:yaml path=splat_rule/parameters/resolution_conventions -->
-
-```yaml
-distance_unit: foot
-duration_unit: second
-damage_roll_mode:
-  choice:
-  - listed_average
-  - roll_dice
-  chooser: gm
-supplied_totals: before_additional_effect_modifiers
-multiattack_nested_economy_cost: 0
-nested_feature_resource_cost: normal
-spell_level_unless_specified: lowest_possible
-spell_upcast_without_permission: false
-spell_casting_time_at_least_one_minute: normal_casting_procedure
-geometry:
-  input: adjudication
-  assumptions:
-  - range_and_visibility_verified
-  - area_membership_verified
-  - path_and_destination_legal
-unlisted_success_branch: no_effect
-unlisted_duration: until_removed_by_applicable_rule
-```
-
 > [!note]- Splat data (edit in Splat)
 > <!-- splat:yaml path=splat_stats_extras -->
 > 

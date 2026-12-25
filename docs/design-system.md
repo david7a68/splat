@@ -63,7 +63,7 @@ for each weight and cut. `gui::theme::install` loads them, and the test harness 
 | Source Serif 4 (Text, Italic, Semibold, Semibold Italic) | Prose | A sturdy text serif with lining tabular digits, so `65 (10d8 + 20)` lines up |
 | Source Serif 4 Subhead (Semibold) | Titles | The optical cut for 18 to 28 px |
 | Source Serif 4 SmText (Regular, Italic, Semibold, Semibold Italic) | Stat blocks and tables | The optical cut for 13 to 14 px, for the compact table at 1x |
-| Hack (`splat_assets::MONO`) | Library editor, code in notes and templates | Source text only. `Type::Mono` |
+| Hack (`family::MONO`) | Library editor, code in notes and templates | Source text only. `Type::Mono` |
 
 `TypeExt::number_align` right-aligns a number. HP and initiative hold their place because the font's digits
 have one width. Do not paint digits in fixed cells.
