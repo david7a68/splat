@@ -1,11 +1,21 @@
 //! A generated character note and the personal notes kept on every refresh.
 use super::Entry;
+use pulldown_cmark::{Event, Tag};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 
 pub const MARKER: &str = "\n<!-- splat-generated-sha256:";
 pub const PERSONAL_NOTES: &str =
     "\n## Personal notes\n\nThis section is kept when the sheet refreshes.\n";
+
+/// True for the data that Splat wrote in a note. The words below it are the DM's.
+pub fn starts_data(event: &Event<'_>, words: &str) -> bool {
+    match event {
+        Event::Start(Tag::BlockQuote(_)) => words.starts_with("> [!note]- Splat data"),
+        Event::Html(_) => words.starts_with(MARKER.trim_start()),
+        _ => false,
+    }
+}
 
 pub struct Parts<'a> {
     pub generated: &'a str,
