@@ -258,11 +258,33 @@ impl Library {
     ) {
         self.leave(&object);
         self.acts
-            .done(object, words, label, move |desk: &mut World| {
-                let (library, campaigns) = desk.library();
-                library.may_undo(&files)?;
-                undo(library, campaigns)
-            });
+            .done(object, words, label, Self::undoes(files, undo));
+    }
+
+    /// Keep the result of a delete. A later act on its path does not end this Undo, because it holds
+    /// the only copy of the words.
+    fn deleted(
+        &mut self,
+        path: PathBuf,
+        words: String,
+        label: String,
+        undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
+    ) {
+        let object = entry::file_object(&path);
+        self.leave(&object);
+        self.acts
+            .checked(object, words, label, Self::undoes(vec![path], undo));
+    }
+
+    fn undoes(
+        files: Vec<PathBuf>,
+        undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
+    ) -> impl Fn(&mut World) -> Result<(), String> + 'static {
+        move |desk| {
+            let (library, campaigns) = desk.library();
+            library.may_undo(&files)?;
+            undo(library, campaigns)
+        }
     }
 
     /// Remember what an act left in its file: the result ends when the file changes.

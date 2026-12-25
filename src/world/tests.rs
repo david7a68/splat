@@ -1495,6 +1495,11 @@ fn a_delete_keeps_the_names_as_text_and_undo_brings_the_links_back() {
     for (path, before, after) in &rows {
         assert_eq!(desk.read(path), *after.as_ref().unwrap_or(before), "{path}");
     }
+    // Another note at the path comes and goes before the Undo.
+    desk.put(HOB, &typed(99, "Hob", "splat_type: npc", ""));
+    desk.load();
+    assert!(desk.key_file(false).unwrap().contains("Hob.md"));
+    fs::remove_file(desk.dir.path().join(HOB)).unwrap();
     desk.load();
     desk.undo_file().unwrap();
     assert_eq!(desk.read(HOB), hob());
