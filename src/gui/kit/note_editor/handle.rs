@@ -15,14 +15,9 @@ impl NoteHandle {
         Self::of(placeholder.into(), NoteModel::new(""), window, cx)
     }
 
-    pub fn part(
-        placeholder: impl Into<SharedString>,
-        rule: PartRule,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self {
+    pub fn part(rule: PartRule, window: &mut Window, cx: &mut App) -> Self {
         let model = NoteModel::new("").with_part(rule);
-        Self::of(placeholder.into(), model, window, cx)
+        Self::of(SharedString::default(), model, window, cx)
     }
 
     fn of(placeholder: SharedString, model: NoteModel, window: &mut Window, cx: &mut App) -> Self {

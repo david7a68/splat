@@ -1,5 +1,5 @@
 use super::menu::Fitting;
-use super::{Button, Checkbox, MenuButton};
+use super::{Button, Checkbox, MenuButton, child};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::gui::theme::{Density, ICON_SLOT, S, SCROLL_BAR_WIDTH, Type, XS, colors};
@@ -132,10 +132,6 @@ fn trigger(id: impl Into<ElementId>, count: usize) -> Button {
 /// The room of a count of one digit: more leaves too little beside it in the narrowest list.
 fn widest_trigger() -> String {
     format!("Filter (9) {}", icons::DOWN)
-}
-
-fn child(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
-    (id.clone(), name).into()
 }
 
 /// The bar's id, its filter and what hears a new one.

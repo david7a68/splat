@@ -457,7 +457,7 @@ pub(super) fn render(
         content = super::arrange::movable(key, &titles[&key.tile], preview, cx);
     }
     let scope = scope_of(key);
-    let mut pane = kit::Pane::new(scope.name().clone()).flush().header(header);
+    let mut pane = kit::Pane::new(scope.name().clone()).header(header);
     if let Some((tab, _)) = &active {
         pane = pane.rolls_of(part(&format!("rolls-{}", tab.tab)));
     }

@@ -101,7 +101,7 @@ fn fact((words, color, bloodied): &Fact) -> Div {
 
 /// A fact with its sign before it.
 fn marked(glyph: &'static str, color: gpui::Hsla, fact: impl IntoElement) -> Div {
-    let sign = small_icon(glyph, color).flex_none().mr(XS);
+    let sign = kit::icon(glyph, Type::Small, color).flex_none().mr(XS);
     kit::h_flex().min_w_0().child(sign).child(fact)
 }
 

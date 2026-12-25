@@ -159,7 +159,7 @@ pub(super) fn render(
     footer: Vec<AnyElement>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let pane = kit::Pane::form("world-checks").messages(footer);
+    let pane = kit::Pane::new("world-checks").messages(footer);
     let page = &root.app.world_page;
     let Some(checks) = page.checks().cloned() else {
         return pane.into_any_element();

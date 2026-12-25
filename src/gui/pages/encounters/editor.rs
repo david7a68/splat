@@ -232,7 +232,7 @@ pub(super) fn render(
     } else {
         kit::flex_row()
             .gap(S)
-            .child(small_icon(icons::BUSY, colors().muted))
+            .child(kit::icon(icons::BUSY, Type::Small, colors().muted))
             .child(kit::text(
                 Type::Body,
                 colors().muted,
@@ -464,7 +464,6 @@ fn body(
         };
         let owner = root.pages.encounters.editor.unwrap_or_default();
         let pane = kit::Pane::new((id, owner.as_u128() as u64))
-            .flush()
             .scroll(&root.pages.encounters.roster_scroll)
             .child(column.0);
         let pane = match column.1 {

@@ -2345,7 +2345,7 @@ fn an_open_menu_follows_its_items() {
 fn a_program_write_keeps_the_text_undo_when_it_is_the_fields_own() {
     use kit::{EditorHandle, TextEditor};
     let mut shell = Shell::new("gpui-text-undo", Seed::Campaign);
-    let editor = shell.update(|_, window, cx| EditorHandle::new("", window, cx));
+    let editor = shell.update(|_, window, cx| EditorHandle::new(window, cx));
     let words: Rc<RefCell<String>> = Rc::default();
     let (shown, model) = (editor.clone(), words.clone());
     shell.show_preview(Rc::new(move |_, _, _| {

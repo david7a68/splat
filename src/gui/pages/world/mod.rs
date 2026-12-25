@@ -232,7 +232,7 @@ pub(crate) fn render(
             return page.child(body).into_any_element();
         }
         return page
-            .child(kit::Pane::form("world-empty").messages(footer).child(body))
+            .child(kit::Pane::new("world-empty").messages(footer).child(body))
             .into_any_element();
     }
     let dialog = files::dialog(root, &index, window, cx);
@@ -249,7 +249,7 @@ pub(crate) fn render(
             "world-reading",
             pane,
             size,
-            kit::Pane::form(("world-context", at)).child(connections),
+            kit::Pane::new(("world-context", at)).child(connections),
         )
         .into_any_element()
     } else {

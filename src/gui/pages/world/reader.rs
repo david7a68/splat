@@ -114,7 +114,7 @@ pub(super) fn render(
     let (body, stopped) = render_reader(root, Host::World, at, index, campaign, window, cx);
     footer.splice(0..0, stopped.message);
     let jump = &mut root.pages.world.jump;
-    let pane = kit::Pane::form(("world-reader", id.as_u128() as u64))
+    let pane = kit::Pane::new(("world-reader", id.as_u128() as u64))
         .scroll(&jump.scroll(id))
         .foot(theme::L)
         .find(&jump.find, "Find in note")

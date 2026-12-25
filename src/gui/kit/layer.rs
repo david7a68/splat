@@ -16,7 +16,6 @@ pub(super) struct Layers {
     pub(super) root: Option<gpui::EntityId>,
     pub(super) results: super::results::Results,
     pub(super) cards: super::link_card::Cards,
-    pub(super) tab_out: Option<gpui::FocusHandle>,
     /// The last key was Tab or Shift+Tab.
     pub(super) tabbed: bool,
     pub(super) tabs: Vec<super::tabs::Row>,

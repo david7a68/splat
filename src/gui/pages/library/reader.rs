@@ -69,7 +69,7 @@ pub(super) fn pane(
         let empty = kit::empty_state(icons::LIBRARY, "No entry open", words, next);
         ("library-empty-reader", empty.into_any_element())
     };
-    let pane = kit::Pane::form(id).child(body).messages(results(root, cx));
+    let pane = kit::Pane::new(id).child(body).messages(results(root, cx));
     div()
         .size_full()
         .max_w(measure())
@@ -601,7 +601,7 @@ fn entry(
         )
         .child(body);
     let id = named(format!("library-reader-{:?}-{}", file.0, file.1));
-    let mut pane = kit::Pane::form(id)
+    let mut pane = kit::Pane::new(id)
         .header(head)
         .children(link_choices(&root.app.library, index, cx))
         .child(body);
@@ -640,7 +640,7 @@ pub(super) fn editor_handle(
     });
     let returning = kept.is_some();
     let ((_, of), handle) =
-        kept.unwrap_or_else(|| ((String::new(), id), kit::EditorHandle::new("", window, cx)));
+        kept.unwrap_or_else(|| ((String::new(), id), kit::EditorHandle::new(window, cx)));
     state.editor = Some(((key.to_owned(), id.or(of)), handle.clone()));
     (handle, returning)
 }

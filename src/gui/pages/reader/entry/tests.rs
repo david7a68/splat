@@ -62,7 +62,7 @@ fn show(shell: &mut Shell, width: f32, entries: Vec<Entry>) -> (ScrollHandle, Op
         }
         let (before, after) = crate::gui::kit::scroll::takes_asks(&column, gpui::Axis::Vertical);
         let column = div().size_full().child(before).child(reader).child(after);
-        let pane = crate::gui::kit::Pane::form("entry-pane")
+        let pane = crate::gui::kit::Pane::new("entry-pane")
             .fixed()
             .child(column);
         let page = div().size_full().bg(colors().page).p(L);

@@ -45,7 +45,7 @@ fn pane(
     footer: Vec<AnyElement>,
     body: impl IntoElement,
 ) -> AnyElement {
-    let pane = kit::Pane::form(id).messages(footer);
+    let pane = kit::Pane::new(id).messages(footer);
     pane.child(div().w_full().pl(theme::S).child(body))
         .into_any_element()
 }
@@ -405,7 +405,7 @@ fn repair(
     let handle = match kept.filter(|(kept, _)| *kept == key) {
         Some((_, handle)) => handle.clone(),
         None => {
-            let handle = kit::EditorHandle::new("", window, cx);
+            let handle = kit::EditorHandle::new(window, cx);
             root.pages.world.repair_editor = Some((key.clone(), handle.clone()));
             handle
         }
@@ -460,7 +460,7 @@ fn repair(
         .ml(theme::S)
         .mr(theme::SCROLL_BAR_WIDTH)
         .child(editor);
-    kit::Pane::form("world-repair")
+    kit::Pane::new("world-repair")
         .fixed()
         .child(
             form.size_full()

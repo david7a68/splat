@@ -2256,7 +2256,8 @@ fn library_keys() {
     let link = shell.read(|root| {
         let library = &root.app.library;
         let file = library.entry_row(0, None, &[]).unwrap().file.unwrap();
-        let index = super::link_index(root).expect("the link index");
+        let index = root.ctx.get(crate::requests::LINK_INDEX);
+        let index = index.expect("the link index");
         index.link_to(index.at_entry_file(&file).expect("the entry in the index"))
     });
     shell.press("ctrl-c");

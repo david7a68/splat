@@ -517,7 +517,7 @@ pub(super) fn render(
             let text = kit::text(Type::Body, colors().muted, "Reading this campaign…");
             let reading = kit::h_flex()
                 .gap(S)
-                .child(small_icon(icons::BUSY, colors().muted))
+                .child(kit::icon(icons::BUSY, Type::Small, colors().muted))
                 .child(text);
             let list = &mut root.pages.encounters.list.keys;
             list.loading(reading, window, cx).into_any_element()
@@ -546,7 +546,7 @@ pub(super) fn render(
     });
     let mut lines = results("encounters-list-footer", root, cx);
     lines.extend(folder);
-    let pane = kit::Pane::form("encounters-list")
+    let pane = kit::Pane::new("encounters-list")
         .child(content)
         .messages(lines);
     let pane = if fixed { pane.fixed() } else { pane };
@@ -1170,7 +1170,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             let warning = warning.map(|words| {
                 kit::h_flex()
                     .gap(XS)
-                    .child(small_icon(icons::WARN, c.result.warning))
+                    .child(kit::icon(icons::WARN, Type::Small, c.result.warning))
                     .child(kit::text(Type::Small, c.result.warning, words))
             });
             let facts = facts.child(small(summary)).children(warning);

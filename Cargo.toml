@@ -110,11 +110,6 @@ splat-library-page = { path = "src/library_page", features = ["test-support"] }
 splat-campaign-packages = { path = "src/campaign_packages", features = ["test-support"] }
 splat-sessions-ui = { path = "src/sessions_ui", features = ["test-support"] }
 splat-encounters-ui = { path = "src/encounters_ui", features = ["test-support"] }
-splat-content-ui = { path = "src/content_ui", features = ["test-support"] }
-splat-campaign = { path = "crates/campaign", features = ["test-support"] }
-splat-combat = { path = "crates/combat", features = ["test-support"] }
-splat-content = { path = "crates/content", features = ["test-support"] }
-splat-design = { path = "src/design", features = ["test-support"] }
 splat-trackers = { path = "src/trackers", features = ["test-support"] }
 splat-world-page = { path = "src/world_page", features = ["test-support"] }
 

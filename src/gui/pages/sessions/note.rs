@@ -347,7 +347,6 @@ pub(super) fn render(
         .entry((campaign, session, view))
         .or_insert_with(|| match view {
             NoteView::Panel => kit::NoteHandle::part(
-                "",
                 splat_note_editor::PartRule::ToTheEnd(crate::sessions::notes_part_start),
                 window,
                 cx,

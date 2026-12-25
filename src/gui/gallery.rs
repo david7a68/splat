@@ -227,8 +227,7 @@ fn undo_pane<V: Host>(
             .density(theme::Density::Read),
         kit::on_act(cx, move |root| root.gallery_mut().record(word)),
     );
-    let pane = kit::Pane::form(gpui::ElementId::Name(format!("g-pane-{id}").into()))
-        .fit()
+    let pane = kit::Pane::new(gpui::ElementId::Name(format!("g-pane-{id}").into()))
         .child(kit::button::flush_line([kit::Button::quiet(
             gpui::ElementId::Name(format!("g-in-{id}").into()),
             format!("Edit {name}"),

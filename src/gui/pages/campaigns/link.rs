@@ -87,7 +87,7 @@ pub(crate) fn render(
     let folders = CombatFolder::ALL.map(|kind| folder(root, &campaign, Some(kind), lock, cx));
     let folders = kit::v_flex().children(folders);
     let groups = kit::FormLayout::new(root.page_width(window, cx)).groups(overview, folders);
-    Pane::form("campaign-link")
+    Pane::new("campaign-link")
         .children(lock.map(kit::secondary_text))
         .child(groups)
         .child(kit::gap(S))

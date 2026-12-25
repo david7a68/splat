@@ -20,7 +20,7 @@ mod viewer;
 mod words;
 
 pub(crate) use card::{CardHits, card};
-pub(super) use draw::dots;
+pub(super) use draw::{dots, hash};
 pub(crate) use found::Match;
 pub(crate) use jump::Excerpt;
 pub use jump::{Landing, PaneJump};
@@ -37,7 +37,7 @@ pub use viewer::{PictureForm, image_preview};
 pub(crate) use viewer::{framed_image, picture};
 
 use super::find::{FindHandle, Found, Marks, Query, Replacer};
-use super::v_flex;
+use super::{child, v_flex};
 use crate::design::memo::{Revised, Revision};
 use crate::gui::theme::{LINE_GAP, NOTE_MEASURE, READER_MEASURE};
 use crate::lookup::card::Destination;
@@ -470,10 +470,6 @@ impl Markdown {
             nested,
         });
         self
-    }
-
-    pub fn selection(self, range: Option<Range<usize>>) -> Self {
-        self.selections(range)
     }
 
     pub fn selections(mut self, ranges: impl IntoIterator<Item = Range<usize>>) -> Self {
@@ -1036,10 +1032,6 @@ fn moved(old: &[u8], new: &[u8]) -> impl Fn(usize) -> Option<usize> + use<> {
         let end = (from_end <= after.min(least - before)).then(|| new - from_end);
         if kept { Some(at) } else { end }
     }
-}
-
-fn child(id: &ElementId, name: String) -> ElementId {
-    ElementId::NamedChild(Arc::new(id.clone()), name.into())
 }
 
 impl RenderOnce for Markdown {

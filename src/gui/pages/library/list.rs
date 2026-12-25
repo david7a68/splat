@@ -780,7 +780,7 @@ fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRo
 
 fn copy_link(root: &SplatRoot, id: &str, file: &EntryFile) -> Option<kit::RowCommand<SplatRoot>> {
     use splat_note_editor::LinkContext::Prose;
-    let index = super::link_index(root)?;
+    let index = root.ctx.get(crate::requests::LINK_INDEX)?;
     let at = index.at_entry_file(file).ok()?;
     let link = crate::gui::links::written_link(&index, at, None, Prose).ok()?;
     let (owner, link) = (SharedString::from(id.to_owned()), link.text().to_owned());

@@ -945,7 +945,7 @@ fn editor(
     if let Some((_, handle)) = kept.as_ref().filter(|(now, _)| *now == of) {
         return handle.clone();
     }
-    let handle = kit::NoteHandle::part("", window_of(heading.to_owned()), window, cx);
+    let handle = kit::NoteHandle::part(window_of(heading.to_owned()), window, cx);
     *kept = Some((of, handle.clone()));
     handle
 }

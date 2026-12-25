@@ -185,6 +185,10 @@ pub fn flex_row() -> gpui::Div {
     gpui::div().flex().flex_row()
 }
 
+pub(crate) fn child(id: &gpui::ElementId, name: impl Into<SharedString>) -> gpui::ElementId {
+    gpui::ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.into())
+}
+
 pub fn wrapping_row() -> gpui::Div {
     flex_row().flex_wrap().items_center()
 }

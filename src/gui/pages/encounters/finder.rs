@@ -466,7 +466,7 @@ fn result(
             .gap(XS)
             .max_h(Type::Small.line_px() * 2.0)
             .overflow_hidden()
-            .child(small_icon(icons::WARN, c.result.warning))
+            .child(kit::icon(icons::WARN, Type::Small, c.result.warning))
             .child(
                 kit::text(Type::Small, c.result.warning, why.clone())
                     .flex_1()
@@ -774,7 +774,6 @@ pub(super) fn reader(
             .child(view)
             .child(kit::markdown::select::end());
         kit::Pane::new(key("finder-reader"))
-            .flush()
             .scroll_ruled(scroll.read(cx))
             .child(body)
             .into_any_element()
