@@ -403,6 +403,7 @@ impl SplatRoot {
     pub(crate) fn asked(&mut self, page: Page) -> Page {
         if page == Page::Sessions {
             self.app.sessions.gv_show_notes();
+            self.keyboard.opens_again();
         }
         page
     }

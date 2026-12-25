@@ -368,6 +368,9 @@ pub(crate) fn render(
     let sessions = &root.app.sessions;
     let content = content(sessions);
     let folder_missing = matches!(content, Content::Folder);
+    if matches!(content, Content::New | Content::Notes) {
+        note::opens(root, window, cx);
+    }
     let (body, columns) = match content {
         Content::Folder => (folder_fault(root, cx), Columns::single(width)),
         Content::Templates => (templates::render(root, window, cx), Columns::single(width)),

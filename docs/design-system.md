@@ -213,6 +213,8 @@ the page order. Ctrl+, opens Settings. Choosing a page in the rail by click, Ent
 works like its shortcut. A successful switch of campaign in the rail also gives the page the keyboard.
 Return to the last control still on that page. On a first visit, start
 at the open row in the list, the document in reading mode, the first tile or the selected tab.
+Session opens for words: the caret stands [in its note](#notes-and-templates), and only a field or a
+control of its canvas gets the keyboard back.
 When a fault replaces the page content, the home is the action of the fault that changes no file.
 Clicking empty space keeps the keyboard in place. The fight’s command area takes the
 fight keys. With Notes open, choosing a page still gives that page the keyboard. Click the
@@ -1598,7 +1600,8 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   at the left edge of the words and with no rule. The space is 32 px above `#` and `##`, 28 px above the others,
   8 px below, and 16 px between two headings. In the editor, one empty line beside a heading is drawn as this
   space, so it does not change when the DM starts to write. More empty lines keep a row each. A new line that
-  waits for words (`Ctrl+J`) stands as its first word will, so that word moves nothing. The parts of
+  waits for words (`Ctrl+J`) stands as its first word will, so that word moves nothing. Only the line of a
+  [page that opens](#notes-and-templates) takes no room before that. The parts of
   an entry (`##` and `###`) are `Section` with a rule.
 - **Figures.** Local art stands in place, found as Obsidian finds it. It is as wide as the pane at most, 520 px
   high at most, and has `S` below it. A press, or Enter, opens it full size. When no image shows, the
@@ -4032,6 +4035,18 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
 
 **The next letter goes in where the DM looks.**
 
+- Session opens with the caret in the note: from the rail, its key, Back, a link and a new start of Splat.
+  The caret stands where the DM left it, and at the end of words that they selected, so the letters replace
+  nothing. In a note with no caret yet it stands on the line for its first words: under the first empty heading,
+  `Plan for tonight` first, else at the first words or at the end of the note. With that line out of view it stands
+  at the first paragraph, item or quote that starts in view, if there is one. It never stands in a heading, a table
+  or a callout that the DM did not choose. Opening the page moves no line and writes nothing: the caret stands in
+  the space under the heading, and its line is there from the first letter.
+  A field, or a control of the canvas, that had the keyboard gets it back. An open form comes before the note, but
+  not when the DM was writing in the note.
+  No panel beside the note takes the keyboard when the page opens. A dialog in front keeps it, and the note has it
+  next. With no session selected, the list has the page to itself and the keyboard. Tab, Backspace, Delete and
+  Ctrl+0 act on the note from the start, as in any text; F6 leaves it.
 - A press beside a row goes to the row at its height: left of it to its start, right of it to its end, beside a
   table to the nearest cell. That counts in the frame of the editor and in the margin of the page left of it. A press below
   the last line goes to the end of the note. A control that is drawn in the note keeps its own press.
@@ -4150,7 +4165,7 @@ stay with the editor.
 
 **Templates.** The page has a list and an editor. **Sessions**, Escape, Alt+Left, the keys of the left panel and
 **Session** in the rail go back to the note. The keyboard goes back to the field or the text that had it there,
-else to the open details form, else to the note. A built-in template is read-only until **Customize** copies it into the campaign. A
+else to the open details form, else to the caret in the note. A built-in template is read-only until **Customize** copies it into the campaign. A
 changed built-in offers **Go back to built-in** in place of **Delete**; both have an Undo. **New template** asks
 if the template is for a session or for World notes, then for a name or a type. It shows the file's path, and
 starts with the title line only. A template for World notes has their type in its properties (`splat_type`). The

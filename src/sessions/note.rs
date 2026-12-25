@@ -291,14 +291,8 @@ impl Sessions {
         let line = match self.focus_notes.take()? {
             NoteLine::Play => crate::sessions::fresh_line_in_note(body.as_str()),
             NoteLine::Created(revision) => {
-                if body.revision() != revision {
-                    return None;
-                }
-                crate::sessions::new_note_line(
-                    &body.headings(),
-                    self.gv_selected_note()?,
-                    self.campaign_names(),
-                )
+                let (now, line) = self.gv_first_line()?;
+                (now == revision).then_some(line)?
             }
             NoteLine::Before(next) => {
                 crate::sessions::fresh_line_at(body.as_str(), body.read(&next)?.start)
@@ -307,6 +301,13 @@ impl Sessions {
         self.caret_to_show = None;
         self.break_before_words = None;
         Some(line)
+    }
+
+    /// Where the words of a session start: the line under its first empty heading, the plan first.
+    pub fn gv_first_line(&self) -> Option<(BodyRevision, FreshLine)> {
+        let (body, note) = (&self.draft.as_ref()?.body, self.gv_selected_note()?);
+        let line = crate::sessions::new_note_line(&body.headings(), note, self.campaign_names());
+        Some((body.revision(), line))
     }
 
     pub fn gv_wants_focus(&self) -> bool {

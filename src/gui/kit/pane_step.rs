@@ -227,10 +227,21 @@ struct Field {
     caret: Caret,
 }
 
+/// A page that opens and places the keyboard itself: see [`opens`].
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Opens {
+    #[default]
+    No,
+    InThisFrame,
+    /// A dialog is in front, or it closed and its keyboard is on the way back.
+    BehindDialog,
+}
+
 #[derive(Default)]
 pub(super) struct Drawn {
     back: Vec<(FocusHandle, FocusHandle, Option<ElementId>)>,
     home: Option<Home>,
+    opens: Opens,
     /// The page's list in this frame. Escape goes back to it.
     list: Option<FocusHandle>,
     /// The list opened a reader for the keyboard, and this frame draws it.
@@ -416,6 +427,15 @@ pub(crate) fn home_action(
     });
 }
 
+/// The page that opens places the keyboard itself, in its first frame with no dialog in front.
+pub(crate) fn opens(window: &Window, cx: &mut App) {
+    drawn(window, cx, |d| d.opens = Opens::InThisFrame);
+}
+
+pub(crate) fn opening(window: &Window, cx: &mut App) -> bool {
+    drawn(window, cx, |d| d.opens != Opens::No)
+}
+
 /// Notes who has the keyboard, at each frame and before each input. The button of an open menu
 /// stands for the menu.
 fn note_holder(window: &Window, cx: &mut App) {
@@ -591,8 +611,17 @@ pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
     let enter = requested(&READER.into(), window, cx);
     drawn(window, cx, |d| d.entering = enter);
     window.defer(cx, move |window, cx| {
+        let raised = super::layer::raised_drawn(window, cx);
         // An input or another control may already have taken the keyboard since this draw.
         let now = window.focused(cx);
+        drawn(window, cx, |d| {
+            d.opens = match d.opens {
+                Opens::No => Opens::No,
+                _ if raised => Opens::BehindDialog,
+                Opens::BehindDialog if now != before => Opens::BehindDialog,
+                _ => Opens::No,
+            };
+        });
         if now != before {
             return;
         }
@@ -600,7 +629,7 @@ pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
             window.focus(&target, cx);
             return;
         }
-        if super::layer::raised_drawn(window, cx) {
+        if raised {
             return;
         }
         let start = now.filter(|now| *now != page && now.is_rendered(window));
