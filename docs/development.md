@@ -204,10 +204,10 @@ The Sessions tests use the Encounters crate to create saved-run fixtures.
 Party page edits rebuild that page and the desktop. Edits to the shared sheets or
 sync also rebuild the Encounters UI that uses them.
 
-Development builds keep incremental data for the workspace. Tests keep it
-only for the desktop crate. That crate uses 256 code generation units so a
-page edit rebuilds less code. The other workspace crates use 16. Set
-`CARGO_INCREMENTAL=0` for a one-off build to save disk space.
+Development and test builds keep incremental data for the workspace. The
+desktop crate uses 256 code generation units so a page edit rebuilds less code.
+The other workspace crates use 16. Set `CARGO_INCREMENTAL=0` for a one-off build
+to save disk space.
 
 Development builds leave Splat's code unoptimized. Tests use optimization
 level 2 for the desktop, content, character, content UI, note editor and Canvas crates, and
