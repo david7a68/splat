@@ -487,11 +487,7 @@ impl Sessions {
     pub fn play_shown(&mut self, session: Uuid, book: &Book) -> Result<(), String> {
         let before = (self.play.clone(), self.notes_open);
         let goes_on = self.explicit_play() == Some(session);
-        self.play_at(&Resume {
-            session,
-            label: String::new(),
-            section: None,
-        })?;
+        self.play_at(&self.start_of(session, String::new()))?;
         if goes_on {
             return Ok(());
         }
