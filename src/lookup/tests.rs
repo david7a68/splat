@@ -1981,3 +1981,15 @@ fn an_unsaved_npc_survives_a_restart_in_its_own_campaign() {
     second.save_generated(&mut Default::default());
     assert!(second.npc.is_some() && second.here.create_error.is_some());
 }
+
+#[test]
+fn a_world_note_that_requires_an_entry_by_name_can_be_renamed() {
+    let needs = "type: location\nrequires: ['[[Ash Hound]]']";
+    let (_dir, campaign) = campaign_with(&[
+        ("Creatures/Ash Hound.md", &creature("Ash Hound", "")),
+        ("Kennel.md", &new_world("Kennel", needs, "Loud at night.\n")),
+    ]);
+    let index = load(&campaign);
+    let kennel = &index.items[index.at_path("Kennel.md").unwrap()];
+    assert!(world::files::Note::of(&index, kennel.entry.id).is_some());
+}

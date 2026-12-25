@@ -172,8 +172,10 @@ impl ContentIndex {
         // A file that changes during the load has another stamp later, so it is followed.
         let stamps = walk_stamps(modules, campaign);
         let catalogue = Catalogue::load(modules, campaign)?;
-        let document =
-            campaign.and_then(|c| crate::content_workspace::CampaignDocument::load(c).ok());
+        let files = campaign.zip(catalogue.campaign_files.as_ref());
+        let document = files.and_then(|(campaign, folder)| {
+            crate::content_workspace::CampaignDocument::from_folder(campaign, folder).ok()
+        });
         let own = || catalogue.entries.values().filter(|entry| entry.private);
         let usable = campaign.map(|campaign| {
             let mut usable: imbl::HashSet<_> = own().map(|entry| entry.entry.id).collect();
@@ -244,36 +246,23 @@ impl ContentIndex {
         let mut errors = catalogue.errors.clone();
         let mut images = world::Images::default();
         let mut broken_world = Vec::new();
-        if let Some(campaign) = campaign
+        if let Some(folder) = &catalogue.campaign_files
             && let Some(scan) = scan
         {
-            let folder = splat::content::read_folder(&campaign.path)?;
             broken_world.extend(
                 folder
                     .errors
                     .iter()
                     .map(|error| (error.path.clone(), error.message.clone())),
             );
-            let read: HashMap<&str, &Entry> = folder
-                .entries
-                .iter()
-                .map(|entry| (entry.path.as_str(), entry))
-                .collect();
             for item in &mut items {
-                if item.entry.kind != "world" {
-                    let text = folder.text(&item.entry.path);
-                    let text = text.filter(|_| item.is_private());
+                let text = folder.text(&item.entry.path);
+                let text = text.filter(|_| item.is_private());
+                if item.entry.kind == "world" {
+                    finish_world_entry(item, text, &scan.images, &session_names);
+                } else {
                     item.source_text = text.map(text_hash);
-                    continue;
                 }
-                let same = read.get(item.entry.path.as_str()).is_some_and(|read| {
-                    item.is_private()
-                        && read.name == item.entry.name
-                        && *read.fields == *item.entry.fields
-                        && read.body == item.entry.body
-                });
-                let text = folder.text(&item.entry.path).filter(|_| same);
-                finish_world_entry(item, text, &scan.images, &session_names);
             }
             let notes = scan.notes.into_iter();
             items.extend(notes.map(|note| note_item(note, &scan.images, &session_names)));
