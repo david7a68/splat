@@ -116,7 +116,7 @@ pub(crate) fn poll(root: &mut SplatRoot) {
     if let Some((id, name)) = app.library.renamed.take()
         && let Err(error) = app.campaigns.rename_module(id, name)
     {
-        app.library.report_error(error);
+        app.library.acts.refuse(error);
     }
     let changed = std::mem::take(&mut app.library.content_changed);
     if changed != crate::lookup::Changed::Nothing {
@@ -390,7 +390,7 @@ fn body(
         None => 260.,
     }
     .min(rest - list_min);
-    let list_limit = rest - gutter - f32::from(reader::measure());
+    let list_limit = rest - gutter - f32::from(super::reader::entry::LibraryWidth::pair());
     let list_limit = list_limit.clamp(420., crate::design::LIST_MEASURE);
     let list_width = (rest * 0.38)
         .clamp(list_min, list_limit)

@@ -100,9 +100,6 @@ enum Step {
 }
 
 pub(super) fn open(root: &mut SplatRoot, id: Uuid, age: Option<usize>) {
-    if super::campaign_list::list_lock(root).is_some() {
-        return;
-    }
     let Some(c) = root.app.campaigns.all().iter().find(|c| c.id == id) else {
         return;
     };
@@ -201,15 +198,6 @@ fn count(n: usize) -> String {
     }
 }
 
-fn show_age(root: &mut SplatRoot, id: Uuid, age: usize) {
-    if let Some(review) = &mut root.pages.settings.archives
-        && review.campaign.id == id
-        && matches!(review.step, Step::Reading(_) | Step::Review(_))
-    {
-        review.read(age, &root.ctx);
-    }
-}
-
 pub(super) fn dialog(
     root: &SplatRoot,
     window: &gpui::Window,
@@ -253,13 +241,16 @@ pub(super) fn dialog(
             }
         }
         _ => {
-            let id = cleanup.campaign.id;
             let ages = Segmented::new(
                 "archive-age-days",
                 AGES.map(|d| format!("{d} days")),
                 cleanup.age,
             )
-            .on_select(kit::on_edit(cx, move |r, &age| show_age(r, id, age)));
+            .on_select(kit::on_edit(cx, |r, &age| {
+                if let Some(review) = &mut r.pages.settings.archives {
+                    review.read(age, &r.ctx);
+                }
+            }));
             let rows = cleanup.capacity.clamp(5, 200) + 10;
             let body = (Type::Small.line_px() + XS) * rows as f32;
             let selector = kit::h_flex()

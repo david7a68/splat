@@ -172,8 +172,6 @@ pub fn gap(height: Pixels) -> Div {
     div().h(height).w(px(0.0)).flex_none()
 }
 
-pub use super::measure::exact_width as width;
-
 pub fn lines(ty: Type, color: Hsla, words: impl Into<SharedString>, lines: usize) -> Div {
     text(ty, color, words).line_clamp(lines).text_ellipsis()
 }

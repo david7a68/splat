@@ -15,10 +15,6 @@ fn expect_local_draft(shell: &mut Shell) {
     }));
 }
 
-fn campaign_name(shell: &mut Shell) -> String {
-    shell.read_app(|app| app.campaigns.form_words().0.to_owned())
-}
-
 fn settings(name: &str, seed: Seed) -> Shell {
     let mut shell = Shell::new(name, seed);
     shell.click("Settings");
@@ -27,12 +23,7 @@ fn settings(name: &str, seed: Seed) -> Shell {
 }
 
 fn add_from_switcher(shell: &mut Shell) {
-    let switcher = crate::gui::kit::probe::unique_name(|name| {
-        name.starts_with("Active campaign: ") && !name.ends_with(" value")
-    })
-    .expect("the switcher");
-    shell.click(&switcher);
-    shell.click(crate::gui::harness::Query::menu("Add campaign"));
+    shell.choose_menu("id:active-campaign", "Add campaign");
     assert_eq!(shell.page(), Page::Settings);
     assert!(shell.read_app(|app| app.campaigns.form_open));
 }
@@ -114,18 +105,6 @@ fn switcher_and_folder_locks_name_the_available_exit() {
     assert_eq!(shell.reload_line(), Shell::RELOADED);
 }
 
-fn after_the_account_steps(shell: &mut Shell) {
-    shell.settle();
-    shell.update_app(|app| app.settings.simulate(Account::Connected));
-    shell.wait_until("combat sync", |root| {
-        root.app.party.combat().is_some_and(|sync| sync.enabled)
-    });
-    shell.update_app(|app| {
-        app.settings.simulate(Account::NotConnected);
-        app.settings.set_cookie("synthetic-not-a-real-cookie");
-    });
-    assert!(shell.read_app(|app| app.party.sync_stopped));
-}
 #[test]
 fn account_states() {
     let mut shell = settings("settings", Seed::Campaign);
@@ -203,11 +182,16 @@ fn account_states() {
         "Connect asks before replacing a saved sign-in",
     );
     shell.click("Keep the sign-in");
+    shell.update_app(|app| app.settings.simulate(Account::Connected));
+    shell.wait_until("combat sync", |root| {
+        root.app.party.combat().is_some_and(|sync| sync.enabled)
+    });
+    shell.update_app(|app| app.settings.simulate(Account::NotConnected));
+    assert!(shell.read_app(|app| app.party.sync_stopped));
 }
 #[test]
 fn a_campaign_gets_its_name_in_its_row() {
     let mut shell = settings("settings", Seed::Campaign);
-    after_the_account_steps(&mut shell);
     shell.capture("settings__08-campaign-list__1200x800");
     let (first, other) = shell.read_app(|app| {
         let all = app.campaigns.all();
@@ -268,7 +252,6 @@ fn a_campaign_gets_its_name_in_its_row() {
 #[test]
 fn remove_campaign_and_undo() {
     let mut shell = settings("settings", Seed::Campaign);
-    after_the_account_steps(&mut shell);
     let version = format!("Splat {}", crate::commands::VERSION);
     shell.scroll_into_view("id:settings-report-problem");
     shell.expect_words(&version);
@@ -686,12 +669,8 @@ fn a_local_campaign_opens_its_steps_and_keeps_the_import_separate() {
     assert_eq!(shell.page(), Page::Screen);
     assert!(shell.campaign().dndbeyond_campaign_id.is_none());
     shell.show_page(Page::Settings);
-    if !shell.has_target("Campaign name") {
-        open_import_list(&mut shell);
-        if shell.has_target("Add Salt Road from D&D Beyond") {
-            shell.click("Add Salt Road from D&D Beyond");
-        }
-    }
+    open_import_list(&mut shell);
+    shell.click("Add Salt Road from D&D Beyond");
     assert!(shell.read_app(
         |app| app.campaigns.import_open() && app.campaigns.form_words().0 == "Later import"
     ));
@@ -1174,7 +1153,7 @@ fn signed_in_remote_list_and_link() {
     );
     shell.capture("signed-in__04-open-link__1200x800");
     shell.update_app(|app| app.campaigns.set_form_path(""));
-    assert_eq!(campaign_name(&mut shell), "Salt Road");
+    assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Salt Road"));
     shell.update_app(|app| app.campaigns.set_form_path(&folder));
     shell.click("id:campaign-add");
     shell.click("id:campaign-add");
@@ -1195,9 +1174,7 @@ fn campaign_copy_registered() {
     std::fs::create_dir_all(&copy).unwrap();
     std::fs::copy(active.path.join("Campaign.md"), copy.join("Campaign.md")).unwrap();
     let original_manifest = std::fs::read(copy.join("Campaign.md")).unwrap();
-    if !shell.has_target("Campaign name") {
-        shell.click("Add campaign");
-    }
+    shell.click("Add campaign");
     let path = copy.to_string_lossy().into_owned();
     shell.update_app(|app| app.campaigns.set_form_path(&path));
     shell.click_through(&["id:campaign-add", "id:campaign-add"]);

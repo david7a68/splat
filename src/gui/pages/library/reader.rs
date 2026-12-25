@@ -29,10 +29,6 @@ const WHOLE_PACKAGE: &str = "The campaign then uses every entry here, also the o
 
 type Index<'a> = Option<&'a Arc<ContentIndex>>;
 
-pub(super) fn measure() -> Pixels {
-    LibraryWidth::pair()
-}
-
 pub(super) fn pane(
     root: &mut SplatRoot,
     index: Index,
@@ -68,7 +64,7 @@ pub(super) fn pane(
     let pane = kit::Pane::form(id).child(body).messages(results(root, cx));
     div()
         .size_full()
-        .max_w(measure())
+        .max_w(LibraryWidth::pair())
         .child(pane)
         .into_any_element()
 }
@@ -254,7 +250,7 @@ fn file_line(
     let library = &root.app.library;
     let note = library.open_note()?;
     let (icon, words, color) = library.status(&root.app.campaigns);
-    let link = |text| kit::text::width(window, Type::Body, text) + S;
+    let link = |text| kit::measure::exact_width(window, Type::Body, text) + S;
     let gone = note.manifest_gone
         || matches!(
             library.disk,
@@ -264,7 +260,8 @@ fn file_line(
         && note.fault.is_none()
         && !gone
         && !matches!(library.disk, Some(DiskChange::Unreadable(_)));
-    let mut needed = kit::text::width(window, Type::Small, &words) + Density::Read.control() + L;
+    let mut needed =
+        kit::measure::exact_width(window, Type::Small, &words) + Density::Read.control() + L;
     needed += link("Show file");
     if obsidian {
         needed += link("Edit in Obsidian");
