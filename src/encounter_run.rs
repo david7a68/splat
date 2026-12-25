@@ -2043,7 +2043,10 @@ mod tests {
         let both = [Command::Damage(0, 1), Command::Heal(1, 2)];
         run.play(Command::Several(both.into()));
         assert_eq!(run.undo_short(), ["2 changes", ""]);
-        (0..3).for_each(|_| run.undo());
+        let both = [0, 1].map(|row| Command::Condition(row, "Vulnerable to fire".into()));
+        run.play(Command::Several(both.into()));
+        assert_eq!(run.undo_short()[0], "add effect Vulnerable to fire");
+        (0..4).for_each(|_| run.undo());
         assert_eq!(
             run.row(0).conditions,
             vec!["Poisoned 2", "Wreathed in cinders", "Exhaustion (2)"]
