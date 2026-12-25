@@ -742,13 +742,14 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
     assert!(damage > 500, "{damage}");
 }
 
-/// Words below the data that Splat wrote are part of the note, whatever section comes before it.
+/// A section with a roll table and the words below the data that Splat wrote are part of the note.
 #[test]
-fn the_words_below_the_data_show_for_each_kind() {
+fn the_words_of_the_dm_show_for_each_kind() {
     let mut shell = Shell::new("reader-words-below", Seed::Empty);
     shell.expect_index();
     let data = "> [!note]- Splat data (edit in Splat)\n> <!-- splat:yaml path=splat_parameters -->\n> \n> ```yaml\n> cast_level:\n>   type: integer\n> ```\n";
     let generated = "<!-- splat-generated-sha256:0 -->\n";
+    let loot = "## Loot\n\nRoll at dusk.\n\n<!-- splat:rolls key=gems dice=1d2 -->\n\n| d2 | Gem |\n| --- | --- |\n| 1 | Pearl |\n| 2 | Ruby |";
     let described = "## Description\n\nThe air glows red.";
     let sourced = "## Source text\n\nThe air glows red.";
     let ruled = format!(
@@ -769,14 +770,23 @@ fn the_words_below_the_data_show_for_each_kind() {
     ] {
         let id = uuid::Uuid::new_v4();
         let written = format!(
-            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: {kind}\nsplat_name: Ember\n---\n\n# Ember\n\n{body}\n\n{below}\nBest from above.\n"
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: {kind}\nsplat_name: Ember\n---\n\n# Ember\n\n{loot}\n\n{body}\n\n{below}\nBest from above.\n"
         );
         let entry = Entry::parse("Ember.md", &written).unwrap();
         show(&mut shell, READER, vec![entry]);
         let words: Vec<_> = shell.visible_words().collect();
-        for kept in ["The air glows red.", "Best from above."] {
+        for kept in [
+            "Loot",
+            "Roll at dusk.",
+            "Pearl",
+            "The air glows red.",
+            "Best from above.",
+        ] {
             let count = words.iter().filter(|words| **words == *kept).count();
             assert_eq!(count, 1, "{kind}: {kept}: {words:?}");
+        }
+        if kind == "item" {
+            shell.capture("reader-own-words");
         }
     }
 }
