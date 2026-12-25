@@ -18,7 +18,8 @@ under `.devenv/`. The [GPUI patch](../nix/gpui.patch) lets a highlight set a fon
 exposes the headless platform callbacks below and lets a test window attach a renderer
 before its first screenshot. A list made with `ListState::new_with_height_hint` reuses the
 initial height estimates on resize until a reset or splice changes its rows. The later presses of a
-double click act only on the element that took the first press. The [GPUI Kit patch](../nix/gpui-base.patch)
+double click act only on the element that took the first press. A file from another program counts as a
+move of the pointer, so a drop directly after a key reaches its target. The [GPUI Kit patch](../nix/gpui-base.patch)
 uses those same families when it measures line breaks. It also exposes Kit's word, line, drag
 and caret functions so the note editor can use them across blocks. It keeps clicks and drags in a
 text area on whole character boundaries. It passes a field’s warning to the accessible description
@@ -207,10 +208,10 @@ The Sessions tests use the Encounters crate to create saved-run fixtures.
 Party page edits rebuild that page and the desktop. Edits to the shared sheets or
 sync also rebuild the Encounters UI that uses them.
 
-Development builds keep incremental data for the workspace. Tests keep it
-only for the desktop crate. That crate uses 256 code generation units so a
-page edit rebuilds less code. The other workspace crates use 16. Set
-`CARGO_INCREMENTAL=0` for a one-off build to save disk space.
+Development and test builds keep incremental data for the workspace. The
+desktop crate uses 256 code generation units so a page edit rebuilds less code.
+The other workspace crates use 16. Set `CARGO_INCREMENTAL=0` for a one-off build
+to save disk space.
 
 Development builds leave Splat's code unoptimized. Tests use optimization
 level 2 for the desktop, content, character, content UI, note editor and Canvas crates, and

@@ -184,17 +184,16 @@ codegen-units = 256
 
 # Level 1 saves time compiling the test binaries. The GUI suite draws
 # thousands of frames and loads content and characters on many pages.
-# Keep that work at level 2 and cache the desktop build for page edits.
+# Keep that work at level 2. Tests keep incremental data for every workspace
+# crate (from `dev`), because an edit of a shared crate rebuilds its callers too.
 # Cargo's default (`lto = false`) still joins the code units of each optimized crate,
 # so an edit of one page optimized most of the app crate again. "off" stops that.
 [profile.test]
 opt-level = 1
-incremental = false
 lto = "off"
 
 [profile.test.package.splat]
 opt-level = 2
-incremental = true
 
 [profile.test.package.splat-content]
 opt-level = 2

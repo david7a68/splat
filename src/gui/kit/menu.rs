@@ -1230,7 +1230,8 @@ fn letter_keys<K: PartialEq + 'static>(
         .position(|(key, _)| Some(key) == chosen.as_ref());
     // With no choice yet the walk starts at the first row.
     let from = at.unwrap_or((rows.len() * 2).saturating_sub(1));
-    column.on_key_down(move |event, window, cx| {
+    // Before the button, which a space would press.
+    column.capture_key_down(move |event, window, cx| {
         let mods = event.keystroke.modifiers;
         if mods.control || mods.alt || mods.platform || mods.function {
             return;

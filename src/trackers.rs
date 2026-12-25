@@ -322,6 +322,13 @@ impl Trackers {
         self.revision.revision()
     }
 
+    /// The changes of a session, for the Undo of its start.
+    pub fn written_in(&self, session: Uuid) -> Vec<String> {
+        let entries = self.ledger.changes.iter();
+        let own = entries.filter(|entry| entry.session == Some(session));
+        own.map(|entry| entry.id.clone()).collect()
+    }
+
     pub fn next_day(&self, day: &Dated) -> Option<u64> {
         match self.today {
             Today::Day(today) if !self.state.too_many_days.contains(&day.key) => {

@@ -18,6 +18,9 @@ pub(super) const SIDE_NOTES: Pixels = px(crate::design::tokens::FORM_WIDTH
     + crate::design::tokens::READER_MEASURE
     + 3. * crate::design::tokens::L);
 
+/// The keyboard is in **How long** of the open event.
+pub(super) const LENGTH: &str = "TimelineLength";
+
 pub(super) fn part(id: &str, name: &str) -> ElementId {
     ElementId::Name(format!("timeline-event-{id}-{name}").into())
 }
@@ -252,7 +255,7 @@ fn form(
             .placeholder(usual)
             .focus(focus)
             .on_enter(kit::on_window_act(cx, super::leave_field));
-        let length = length_field(length, &event.duration, None);
+        let length = length_field(length, &event.duration, None).key_context(LENGTH);
         let align = focus.then_some(kit::reveal::Align::Top);
         let line = if event.run.is_some() {
             kit::v_flex().child(kind.pb(M)).child(length.pb(XS))

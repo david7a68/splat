@@ -294,6 +294,9 @@ pub(crate) struct Keys {
     /// The step that met the lock of the list of campaigns. The keys go past it and the older steps
     /// of that list until the list is open again. A newer one still says why it stays.
     locked: Option<ResultOrder>,
+    /// The letters that the DM saw the question for, and pressed again. The key does not ask for them
+    /// again, also when that press took no act: it met the lock, or a change was still being saved.
+    confirmed: Option<ResultOrder>,
     pub notice: Option<String>,
     /// The act that the last press took or named.
     #[cfg(test)]
@@ -407,6 +410,7 @@ impl SplatRoot {
         if self.undo.notice.is_some() {
             self.undo = Keys {
                 locked: self.undo.locked,
+                confirmed: self.undo.confirmed,
                 ..Default::default()
             };
             cx.notify();
@@ -475,22 +479,28 @@ impl SplatRoot {
         }
         self.undo.held = Held::Act;
         super::menu::close_open_popup(window, cx);
-        // Splat saves the texts before it asks for the lock, and a save can be an act. So it asks
-        // only here, where no letter of the field with the keyboard comes first.
-        if self.undo.locked.is_some() && taker != Taker::Fight && self.leave_for_list().is_ok() {
-            self.undo.locked = None;
-        }
         // From a field: the words that the DM typed in another field are newer than the act. The
         // save of those words came after them, so its act has them, also when its place is earlier.
+        let mut letters = None;
         if !redo && matches!(taker, Taker::Latest { .. }) && super::field::typing(window) {
             let act = self.newest(redo, false);
             let act = act.map(|(act, ..)| act.order.max(act.id));
-            if act < super::field::typed(window, cx) {
+            letters = super::field::typed(window, cx)
+                .filter(|at| Some(*at) > act && Some(*at) > self.undo.confirmed);
+            if letters.is_some() {
                 taker = Taker::Latest { asks: true };
             }
         }
+        // Splat saves the texts before it asks for the lock, and a save can be an act. So it asks
+        // only here, where no letter comes first, and the act of that save is no answer above.
+        if self.undo.locked.is_some() && taker != Taker::Fight && self.leave_for_list().is_ok() {
+            self.undo.locked = None;
+        }
         let prior = self.undo.armed.take();
         self.undo.notice = self.step(redo, taker, prior, cx);
+        if prior.is_some() && self.undo.armed.is_none() {
+            self.undo.confirmed = self.undo.confirmed.max(letters);
+        }
         cx.notify();
     }
 
@@ -558,8 +568,10 @@ impl SplatRoot {
         let id = step.id;
         #[cfg(test)]
         self.undo.answered.replace(id);
+        // The start of play is no small step: the key names it also where the DM sees it.
+        let start = matches!(site, On(Sessions)) && self.app.sessions.is_start(id);
         // The fight stops at its own refused step.
-        let asks = !here || !fight && acts::past_refused(id, redo);
+        let asks = !here || start || !fight && acts::past_refused(id, redo);
         if asks && prior != Some((id, redo)) {
             self.undo.armed = Some((id, redo));
             return Some(format!("{where_} · {} Press again to {verb}.", step.label));
@@ -578,7 +590,7 @@ impl SplatRoot {
                 // A lock ends by itself, so the step does not keep it as its refusal.
                 if let Err(reason) = self.leave_for_list() {
                     acts::tried(id, redo, true);
-                    self.undo.locked = Some(id);
+                    self.undo.locked = self.undo.locked.max(Some(id));
                     return Some(reason.into());
                 }
             }

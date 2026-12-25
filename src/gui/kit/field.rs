@@ -520,7 +520,7 @@ pub(crate) fn has_own_escape(window: &Window) -> bool {
     in_context("OwnEscape", window)
 }
 
-pub(super) fn in_context(name: &str, window: &Window) -> bool {
+pub(crate) fn in_context(name: &str, window: &Window) -> bool {
     let stack = window.context_stack();
     stack.iter().any(|context| context.contains(name))
 }

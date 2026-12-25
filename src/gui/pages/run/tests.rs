@@ -722,6 +722,23 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
     shell.expect_contains("Apply or clear 7 damage for Cinder Wolf 1 first.");
     assert_eq!(shell.read_run(Run::step_count), steps);
     shell.press("ctrl-a backspace");
+    // A refusal for unsent words opens their field.
+    on_run(&mut shell, |run| {
+        let key = run.rows()[index_in(run, WOLF)].key.clone();
+        run.type_in(&key, Field::Note, "Fled to the north");
+    });
+    shell.click(OTHER);
+    shell.right_click(WOLF);
+    shell.click(Query::menu("Remove from fight"));
+    shell.capture("fight-dead__03-show-the-note__1200x800");
+    shell.click("Show the note");
+    shell.type_text("!");
+    let note = |run: &Run| {
+        let key = run.rows()[index_in(run, WOLF)].key.clone();
+        run.typed(&key, Field::Note).map(str::to_owned)
+    };
+    assert_eq!(shell.read_run(note).as_deref(), Some("Fled to the north!"));
+    shell.press("ctrl-a backspace");
     shell.click(OTHER);
     shell.press("shift-f10 up enter");
     assert_eq!(drawn(&mut shell), standing);
@@ -2957,6 +2974,13 @@ fn keys_go_to_the_pane_that_has_them() {
     on_run(&mut shell, |run| run.settle_unapplied(None, false));
     shell.click_through(&["Log", "Amount"]);
     escape(&mut shell, "- they came", "Amount beside the Log");
+    shell.click("Amount");
+    shell.press("escape");
+    let aims = fight(&mut shell);
+    shell.press("2 space c");
+    let note = sessions::note_words(&mut shell);
+    assert!(note.contains("2 c"), "the space bar: {note}");
+    assert_eq!(fight(&mut shell), aims, "the space bar aims at nothing");
     shell.click(CASTER);
     shell.press("ctrl-2");
     escape(&mut shell, "a fire", "an action with no target");
@@ -2968,6 +2992,11 @@ fn keys_go_to_the_pane_that_has_them() {
         shell.press("escape");
         shell.expect_focus("Amount");
     };
+    shell.click("Amount");
+    shell.press("5");
+    in_amount(&mut shell, "a number that began in Amount");
+    assert_eq!(shell.read_run(|run| run.amount().to_owned()), "5");
+    shell.press("ctrl-a backspace");
     shell.click(other);
     shell.click("Concentrate");
     in_amount(&mut shell, "a button of the card");

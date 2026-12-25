@@ -489,11 +489,23 @@ pub(super) fn form(
         let button = Button::destructive(host.id(part), label)
             .no_return()
             .blocked(blocker);
-        button.on_click(host.press(cx, move |sync| {
-            if let Some(SheetAction::RestoreLife { full }) = &mut sync.form {
-                *full = all;
+        button.on_click(kit::clicked(cx, move |root| {
+            let mut rested = false;
+            host.with(root, |sync| {
+                let restores = match &mut sync.form {
+                    Some(SheetAction::RestoreLife { full }) => {
+                        *full = all;
+                        true
+                    }
+                    _ => false,
+                };
+                rested = sync.take_rest().is_ok() && !restores;
+            });
+            if let Host::Party(owner) = host
+                && rested
+            {
+                root.app.sheet_rested(&owner.character.to_string());
             }
-            let _ = sync.take_rest();
         }))
     };
     let dialog = kit::Dialog::new(host.id("recovery"), title)

@@ -38,6 +38,14 @@ impl Count {
         Self { number, most }
     }
 
+    /// The same count after Splat itself wrote another maximum. What is gone stays gone. When that is
+    /// more than the new maximum, the number is below 0. A creature that is `down` stays at 0.
+    pub fn under(self, most: i64, down: bool) -> Self {
+        let number = if down { 0 } else { most - self.spent(None) };
+        let most = Some(most);
+        Self { number, most }
+    }
+
     /// What D&D Beyond gets for this count when the sheet has this limit.
     pub fn spent(self, most: Option<i64>) -> i64 {
         match (self.most, most.or(self.most)) {

@@ -751,6 +751,18 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.type_in("Filter this page", "absent");
     shell.expect_words("No actions, spells or traits match “absent”.");
     shell.capture("party-ribbon__lookup-empty__960x640");
+    // An unsaved character takes the room of the words, and the mark gives its hint beside it too.
+    shell.press("ctrl-n");
+    shell.type_text("Ana Brightwater");
+    shell.press("escape");
+    let age = "Last read 3 h ago";
+    assert!(!shell.shows_text(age), "the mark stands alone");
+    let mark = shell.expect_bounds(age, "the mark of the connection");
+    let beside = gpui::point(mark.left() + px(40.), mark.center().y);
+    shell.hint_at(beside, age);
+    shell.click_starting("Unsaved character");
+    shell.click("Discard");
+    shell.expect_no_target("Unsaved character Ana Brightwater", "the draft is gone");
     shell.click("Clear sheet search");
     shell.press("ctrl-k escape");
     focus_ribbon(&mut shell);
@@ -1117,6 +1129,10 @@ fn a_new_character_form_stands_still() {
         assert!(shell.read_app(
             |app| app.party.by_hand.form.as_ref().unwrap().form.name == "Ana Brightwater"
         ));
+        shell.click("Discard");
+        expect_form_closed(shell);
+        shell.press("ctrl-n");
+        shell.type_text("Ana Brightwater");
         for (field, words) in [("Armor class", "15"), ("Maximum HP", "22")] {
             shell.replace_in(Query::under("party-hand-scroll:new", field), words);
         }

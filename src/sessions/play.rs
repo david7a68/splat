@@ -3,6 +3,7 @@
 use super::evening::Before;
 use super::plan::two_files;
 use super::{Book, EventTarget, FolderFault, Form, Sessions, View};
+use crate::design::ResultOrder;
 use crate::design::memo::Revision;
 use crate::timeline::Event;
 use serde::{Deserialize, Serialize};
@@ -93,14 +94,18 @@ pub(super) struct Started {
     events: Vec<Event>,
     /// The rests that waited for their order. An order can change HP.
     rests: Vec<String>,
-    /// The book as last compared.
-    seen: Revision,
-    /// Why the start stays, as the book of events and the recorder say it.
-    pub(super) blocked: Option<&'static str>,
+    /// The changes of trackers that the session had. The first look after the start fills it.
+    amounts: Option<Vec<String>>,
+    /// The book and the trackers as last compared.
+    seen: Option<(Revision, Revision)>,
+    /// A recording is of the session, also after it stops.
+    pub(super) recorded: bool,
+    /// What the book and the trackers have now that they did not have at the start.
+    written: Option<&'static str>,
 }
 
-pub(super) const CHANGED: &str =
-    "Something was written in this session since play started. Use End play.";
+const CHANGED: &str = "Something was written in this session since play started. Use End play.";
+const GONE: &str = "The session that was in play before has no note now. Use End play.";
 const RESTED: &str = "A long rest counts since play started, and it can change HP. Use End play.";
 
 /// What `Play session` asks before play starts.
@@ -157,12 +162,13 @@ impl Sessions {
         let next = choice.as_ref().map(|place| place.session);
         let last = match choice {
             Some(resume) => {
-                self.acts.changed(PLAY);
-                self.acts.settle_all();
-                self.play.deleted = None;
+                // Another section of the session in play leaves the start and its Undo.
                 if self.explicit_play() != next {
+                    self.acts.changed(PLAY);
+                    self.acts.settle_all();
                     self.play.before = None;
                 }
+                self.play.deleted = None;
                 self.play
                     .places
                     .insert(campaign.id, SessionPlace { resume })
@@ -496,8 +502,10 @@ impl Sessions {
             note: self.print_of(session),
             events: events_of(session, book),
             rests: waits.collect(),
-            seen: book.revision(),
-            blocked: None,
+            amounts: None,
+            seen: None,
+            recorded: false,
+            written: None,
         });
         let label = self.label_of(session).unwrap_or_default();
         let words = format!("Play of “{label}” started.");
@@ -512,35 +520,59 @@ impl Sessions {
         self.folder_read.note_print(&path)
     }
 
-    pub(super) fn follow_start(&mut self, book: &Book) {
-        let Some(start) = self
-            .undo_play
-            .as_mut()
-            .filter(|start| start.blocked.is_none() && start.seen != book.revision())
-        else {
+    /// Compare the events and the amounts of the session with those at its start, after each change
+    /// of the book and the trackers. What the DM took back does not count.
+    pub fn follow_start(
+        &mut self,
+        book: &Book,
+        trackers: Revision,
+        amounts: impl FnOnce(Uuid) -> Vec<String>,
+    ) {
+        let now = Some((book.revision(), trackers));
+        let start = self.undo_play.as_mut();
+        let Some(start) = start.filter(|start| start.seen != now) else {
             return;
         };
-        start.seen = book.revision();
+        start.seen = now;
         let counts = |id: &String| {
             let at = book.position(id);
             at.is_some_and(|at| book.events()[at].hp_order > 0)
         };
-        if start.rests.iter().any(counts) {
-            start.blocked = Some(RESTED);
-        } else if events_of(start.session, book) != start.events {
-            start.blocked = Some(CHANGED);
-        }
+        let amounts = amounts(start.session);
+        let more = *start.amounts.get_or_insert_with(|| amounts.clone()) != amounts;
+        start.written = if start.rests.iter().any(counts) {
+            Some(RESTED)
+        } else {
+            (more || events_of(start.session, book) != start.events).then_some(CHANGED)
+        };
+    }
+
+    /// Whether this act is the start of the play that goes on.
+    pub fn is_start(&self, act: ResultOrder) -> bool {
+        let start = self.undo_play.as_ref().map(|start| start.session);
+        start.is_some_and(|id| self.explicit_play() == Some(id))
+            && self.acts.of(PLAY).is_some_and(|play| play.id == act)
+    }
+
+    /// Why the start of play stays: the one answer for its Undo.
+    fn start_stays(&mut self) -> Option<&'static str> {
+        let start = self.undo_play.as_ref();
+        let Some(start) = start.filter(|start| self.explicit_play() == Some(start.session)) else {
+            return Some("This play ended or moved to another session.");
+        };
+        let (session, note) = (start.session, start.note);
+        let written = start.written.or(start.recorded.then_some(CHANGED));
+        // Play goes back to its session only while that one has a note.
+        let gone = matches!(start.before.0.events_to,
+            EventTarget::Playing(id) if self.place_of(id).is_none());
+        let unsaved = self.selected == Some(session) && self.has_unsaved_words();
+        let noted = unsaved || self.print_of(session) != note;
+        let written = written.or(noted.then_some(CHANGED));
+        self.play_lock().or(written).or(gone.then_some(GONE))
     }
 
     fn undo_start(&mut self) -> Result<(), String> {
-        let start = self.undo_play.as_ref();
-        let start = start.filter(|start| self.explicit_play() == Some(start.session));
-        let start = start.ok_or("This play ended or moved to another session.")?;
-        let (session, note, blocked) = (start.session, start.note, start.blocked);
-        let unsaved = self.draft.as_ref().is_some_and(|draft| draft.unsaved());
-        let written = unsaved && self.selected == Some(session) || self.print_of(session) != note;
-        let written = written.then_some(CHANGED);
-        if let Some(why) = self.play_lock().or(blocked).or(written) {
+        if let Some(why) = self.start_stays() {
             return Err(why.to_owned());
         }
         if let Some(start) = self.undo_play.take() {

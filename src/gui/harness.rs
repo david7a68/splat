@@ -1615,7 +1615,8 @@ impl Shell {
     fn text_key(text: String) -> Keystroke {
         Keystroke {
             modifiers: Modifiers::default(),
-            key: text.clone(),
+            // Each system names this key, and an act can have it.
+            key: if text == " " { "space" } else { &text }.to_owned(),
             key_char: Some(text),
         }
     }

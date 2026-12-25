@@ -1176,6 +1176,8 @@ fn notebook_layout() {
             for name in ["End play", "Return to play", "Record"] {
                 shell.expect_unclipped(name);
             }
+            let typing = shell.read_window(|window, _| crate::gui::kit::field::typing(window));
+            assert!(!typing, "Ctrl+Z takes the act and not a field");
             capture(shell, "in-play");
             (draft.size, reference)
         },
@@ -1873,6 +1875,180 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
             shell.press("alt-left");
         }
     }
+    // The words of an untouched template start under its first empty heading, the plan first. The
+    // line for them moves nothing, and it is in the file from their first letter.
+    let mill = shell.session_named("Mill").map(|note| note.id);
+    let mut shell = shell.reopen("templates-ways");
+    for way in ["a restart", "id:nav-Session"] {
+        let rows = |shell: &mut Shell| {
+            let row = |words: &str| shell.text_bounds(|text| text == words).unwrap().top();
+            ["Plan for tonight", "Secrets and clues", "Open threads"].map(row)
+        };
+        if way != "a restart" {
+            shell.open_session(mill);
+            let note = note_handle(&mut shell);
+            assert!(shell.inspect(|cx| note.at_rest(cx)));
+            let rest = rows(&mut shell);
+            shell.click_through(&["World", way]);
+            assert_eq!(rows(&mut shell), rest, "{way}");
+        }
+        let file = session_file(&mut shell);
+        let old = std::fs::read(&file).unwrap();
+        let empty = rows(&mut shell);
+        shell.capture(&format!("templates-ways__{}", way.replace([' ', ':'], "-")));
+        shell.click_through(&["World", "id:nav-Session"]);
+        shell.update_app(|app| app.sessions.flush());
+        assert!(std::fs::read(&file).unwrap() == old, "{way}");
+        shell.type_text("Fog.");
+        let plan = "\n## Plan for tonight\n\nFog.\n\n## Secrets and clues\n";
+        shell.expect_in_note(plan, way);
+        shell.press("ctrl-z");
+        shell.update_app(|app| app.sessions.flush());
+        assert!(std::fs::read(&file).unwrap() == old, "{way}");
+        shell.press("ctrl-home");
+        assert_eq!(rows(&mut shell), empty, "{way}: an unused line has no room");
+    }
+    let types = |shell: &mut Shell, way: &str| {
+        let before = note_words(shell);
+        shell.type_text("Fog. ");
+        shell.expect_in_note("Fog. ", way);
+        shell.undo_to_note(&before, way);
+    };
+    // A dialog in front of the page that opens keeps the keyboard, and then the note has it.
+    let mut shell = shell.reopen("templates-ways");
+    shell.click("World");
+    shell.press("f1");
+    shell.show_page(Page::Sessions);
+    shell.press("escape");
+    types(&mut shell, "a dialog");
+    // The first letter can come from an input method.
+    let opened = shell.selected_session();
+    let other = [mill, harbor].into_iter().find(|id| *id != opened).unwrap();
+    shell.click("World");
+    shell.open_session(other);
+    shell.click("id:nav-Session");
+    let blank = note_words(&mut shell);
+    let note = note_handle(&mut shell);
+    shell.update(|_, window, cx| note.compose("か", window, cx));
+    shell.update(|_, window, cx| note.commit("霧", window, cx));
+    let plan = "\n## Plan for tonight\n\n霧\n\n## Secrets and clues\n";
+    shell.expect_in_note(plan, "composed");
+    shell.undo_to_note(&blank, "composed");
+    // With no words in view, the letters go to their line out of view, or to the end of the note.
+    // They go into no heading, no table and no mark of a callout. A quote takes them.
+    let gates: String = (1..=60).map(|n| format!("## Gate {n}\n\n")).collect();
+    let table = "## Tides\n\n| Day | Tide |\n| --- | --- |\n| One | Low |\n";
+    let secret = "> [!secret] Key\n> Under the stone.\n";
+    for (words, down, after) in [
+        (&*gates, 600., "## Gate 1\n\n"),
+        (table, 0., table),
+        (secret, 0., secret),
+        ("> Gulls circle.\n", 0., "> "),
+    ] {
+        shell.open_session(mill);
+        set_note(&mut shell, words);
+        shell.open_session(harbor);
+        shell = shell.reopen("templates-ways");
+        shell.open_session(mill);
+        let note = note_handle(&mut shell);
+        shell.update(|_, _, cx| {
+            note.scroll(cx).set_offset(gpui::point(px(0.), px(-down)));
+            cx.notify();
+        });
+        shell.click_through(&["World", "id:nav-Session"]);
+        let view = shell.inspect(|cx| note.scroll(cx).offset().y);
+        assert_eq!(view, px(-down), "{after}");
+        shell.type_text("Fog.");
+        let now = note_words(&mut shell);
+        let rest = now.split_once(after).unwrap().1;
+        assert!(rest.trim_start().starts_with("Fog."), "{now}");
+        shell.press("ctrl-z");
+    }
+    // With that line out of view, the first words in view take the letters, and not a heading.
+    shell.open_session(mill);
+    let lines = "Gulls circle the mast.\n\n".repeat(40);
+    let tide = format!("Reeds.\n\nMist.\n\n## Tide\n\n{lines}");
+    set_note(&mut shell, &tide);
+    shell.open_session(harbor);
+    let mut shell = shell.reopen("templates-ways");
+    shell.open_session(mill);
+    let note = note_handle(&mut shell);
+    let text = shell.inspect(|cx| note.scroll(cx).bounds());
+    let heading = shell.text_bounds(|text| text == "Tide").unwrap();
+    let down = gpui::point(px(0.), text.top() + px(8.) - heading.top());
+    shell.update(|_, _, cx| {
+        note.scroll(cx).set_offset(down);
+        cx.notify();
+    });
+    let at = shell.text_bounds(|text| text == "Tide").unwrap().top();
+    assert!((at - text.top() - px(8.)).abs() < px(1.));
+    shell.click_through(&["World", "id:nav-Session"]);
+    assert_eq!(shell.text_bounds(|text| text == "Tide").unwrap().top(), at);
+    shell.type_text("Fog. ");
+    shell.expect_note(&tide.replacen("Gulls", "Fog. Gulls", 1), "a heading first");
+    shell.press("ctrl-z");
+    // The page opens with the caret in the note: where the DM left it, else at the first line in
+    // view. It moves no line and writes nothing, also when a button had the keyboard last.
+    for session in [mill, harbor] {
+        shell.open_session(session);
+        set_note(&mut shell, &long_note("## What happened\n"));
+    }
+    let mut shell = shell.reopen("templates-ways");
+    types(&mut shell, "a restart");
+    let opened = shell.selected_session();
+    let other = [mill, harbor].into_iter().find(|id| *id != opened).unwrap();
+    let ways = ["ctrl-alt-3", "id:nav-Session", "alt-left", "again"];
+    for (at, way) in ways.into_iter().enumerate() {
+        if at == 0 {
+            shell.open_session(other);
+        }
+        shell.click_through(&["Events", "Events"]);
+        let note = note_handle(&mut shell);
+        assert_eq!(shell.inspect(|cx| note.at_rest(cx)), at == 0, "{way}");
+        let middle = shell.expect_bounds("Note text", way).center();
+        let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-300.)));
+        shell.scroll(middle, down, gpui::Modifiers::default());
+        shell.update_app(|app| app.sessions.flush());
+        let place = |shell: &mut Shell| {
+            let file = std::fs::read(session_file(shell)).unwrap();
+            (shell.inspect(|cx| note.scroll(cx).offset()), file)
+        };
+        let left = place(&mut shell);
+        assert!(left.0.y < px(0.));
+        if way != "again" {
+            shell.press("ctrl-alt-5");
+        }
+        match way {
+            "ctrl-alt-3" | "alt-left" => shell.press(way),
+            _ => shell.click("id:nav-Session"),
+        }
+        let now = place(&mut shell);
+        assert_eq!(now.0, left.0, "{way}");
+        assert!(now.1 == left.1, "{way}");
+        types(&mut shell, way);
+    }
+    // The words that the DM selected stay: the caret is at their end.
+    let reeds = note_words(&mut shell).find("reeds").unwrap();
+    let note = shell.focus_note_at(reeds);
+    shell.update(|_, window, cx| note.select(reeds..reeds + 5, window, cx));
+    shell.click_through(&["World", "id:nav-Session"]);
+    shell.type_text("Fog");
+    shell.expect_in_note("by the reedsFog.", "a selection");
+    shell.press("ctrl-z");
+    // Find leads to its match in the note, also when the page has the keyboard.
+    for from in ["the text", "a control that went away"] {
+        shell.press("ctrl-home");
+        if from != "the text" {
+            shell.update(|root, window, cx| window.focus(&root.focus, cx));
+        }
+        shell.press("ctrl-f");
+        shell.type_text("reeds");
+        shell.press("enter escape");
+        types(&mut shell, from);
+    }
+    shell.open_session(harbor);
+    shell.click_through(&["id:session-actions-button", "Templates"]);
+    shell.click("id:templates-back");
     // Each text of the session, by each way: its next letters go where the last ones went, also
     // when the note's file changes meanwhile. The note takes no word of another field.
     let ways = [
@@ -2103,6 +2279,196 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     shell.expect_no_target("All templates", "the list is beside the form");
     shell.type_text("on");
     assert_eq!(shell.read_app(name).as_deref(), Some("Dungeon"));
+
+    // With a canvas beside the note, the letters go into the note too. A card that the DM left there
+    // gets the keyboard back.
+    let mut shell = Shell::new("templates-ways-canvas", Seed::Campaign);
+    new_session_on_page(&mut shell, "Harbor");
+    let harbor = shell.selected_session();
+    new_session(&mut shell, "Mill");
+    crate::gui::pages::canvas::tests::low_water(&mut shell);
+    shell.focus_window_again();
+    shell.choose_menu("Left panel view", "Canvas");
+    shell.expect_unclipped("Card Mara Venn");
+    for way in ["a first visit", "a return"] {
+        shell.click("World");
+        shell.open_session(harbor);
+        shell.click("id:nav-Session");
+        types(&mut shell, way);
+    }
+    shell.click("Card Mara Venn");
+    let holder = |shell: &mut Shell| shell.read_window(|window, cx| window.focused(cx));
+    let card = holder(&mut shell);
+    shell.click_through(&["World", "id:nav-Session"]);
+    assert!(card.is_some() && holder(&mut shell) == card, "the card");
+}
+
+/// Who gets the keyboard when Session opens: each place that had it, with each state of the form, by
+/// each way in. The table stands at `note::opens`.
+#[test]
+fn session_opens_with_the_keyboard_where_the_next_letters_go() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Gets {
+        Note,
+        Same,
+        Title,
+    }
+    use Gets::{Note, Same, Title};
+    let name = "session-keyboard";
+    let place = "The ferryman waits by the ".len();
+    let mut shell = Shell::new(name, Seed::Campaign);
+    new_session_on_page(&mut shell, "Harbor");
+    let words = "The ferryman waits by the reeds.\n";
+    set_note(&mut shell, words);
+    crate::gui::pages::canvas::tests::low_water(&mut shell);
+    shell.focus_window_again();
+    let holder = |shell: &mut Shell| {
+        shell.settle();
+        crate::gui::kit::probe::focused().map(|(bounds, _)| bounds)
+    };
+    let tab_to = |shell: &mut Shell, name: &str| {
+        let at = shell.expect_unclipped(name);
+        let on = |shell: &mut Shell| {
+            shell.press("tab");
+            crate::gui::kit::probe::focused().is_some_and(|(bounds, _)| bounds == at)
+        };
+        assert!((0..40).any(|_| on(shell)), "{name}");
+    };
+    let to_templates = |shell: &mut Shell| {
+        let opens = (0..4).any(|_| {
+            shell.press("alt-left");
+            shell.read_app(|app| app.sessions.gv_templates_shown())
+        });
+        assert!(opens, "Templates is a step of the history");
+    };
+    let mut wrong = Vec::new();
+    for (form, was, gets) in [
+        ("no form", "the note", Note),
+        ("no form", "a scene", Same),
+        ("no form", "the search of the list", Same),
+        ("no form", "a card", Same),
+        ("no form", "a button", Note),
+        ("details", "the note", Note),
+        ("details", "its date", Same),
+        ("details", "its button", Title),
+        ("details", "a scene", Same),
+        ("a new session", "its date", Same),
+        ("a new session", "its button", Title),
+    ] {
+        for way in [
+            "id:nav-Session",
+            "ctrl-alt-3",
+            "alt-left",
+            "templates",
+            "restart",
+        ] {
+            let cell = (form, was, way);
+            if way == "templates" {
+                shell.click_through(&["id:session-actions-button", "Templates"]);
+                shell.press("escape");
+            }
+            match was {
+                "a scene" => shell.click_through(&["Events", "Add a scene"]),
+                "the search of the list" => shell.choose_menu("Left panel view", "All sessions"),
+                "a card" => shell.choose_menu("Left panel view", "Canvas"),
+                _ => {}
+            }
+            match form {
+                "details" => {
+                    shell.click_through(&["id:session-actions-button", "Rename…"]);
+                    shell.type_text("Pier");
+                }
+                "a new session" => {
+                    shell.press("ctrl-n");
+                    shell.type_text("Pier");
+                }
+                _ => {}
+            }
+            match was {
+                "the note" => drop(shell.focus_note_at(place)),
+                "a scene" => shell.click(SCENE_FIELD),
+                "the search of the list" => shell.click("Search the sessions"),
+                "a card" => shell.click("Card Mara Venn"),
+                "a button" => {
+                    shell.click("id:session-actions-button");
+                    shell.press("escape");
+                }
+                "its date" => shell.click("Date"),
+                "its button" => tab_to(&mut shell, "id:session-cancel"),
+                _ => unreachable!(),
+            }
+            // No panel stands beside a form, and no note beside a new session.
+            for part in ["Search the sessions", "Canvas area"] {
+                assert!(form == "no form" || !shell.has_target(part), "{cell:?}");
+            }
+            let alone = form == "a new session";
+            assert_eq!(shell.has_target("Note text"), !alone, "{cell:?}");
+            assert!(!alone || !shell.has_target(SCENE_FIELD), "{cell:?}");
+            let before = holder(&mut shell);
+            match way {
+                "templates" => {
+                    to_templates(&mut shell);
+                    shell.press("ctrl-alt-3");
+                }
+                "restart" => shell = shell.reopen(name),
+                _ => {
+                    shell.press("ctrl-alt-5");
+                    match way.contains("id:") {
+                        true => shell.click(way),
+                        false => shell.press(way),
+                    }
+                }
+            }
+            // A new start does not know where the keyboard was.
+            let gets = match (way, form) {
+                ("restart", "no form") => Note,
+                ("restart", _) => Title,
+                _ => gets,
+            };
+            let same = holder(&mut shell) == before;
+            shell.type_text("Q");
+            let title = shell.read_app(|app| app.sessions.form.as_ref().map(|f| f.title.clone()));
+            let now = match title.is_some_and(|title| title.contains('Q')) {
+                true => Some(Title),
+                false if form != "a new session" && note_words(&mut shell).contains('Q') => {
+                    Some(Note)
+                }
+                false => same.then_some(Same),
+            };
+            if now != Some(gets) {
+                wrong.push((cell, gets, now));
+            }
+            if was == "the note" && now == Some(Note) && way != "restart" {
+                shell.expect_note("The ferryman waits by the Qreeds.\n", way);
+            }
+            // Back to a session at rest.
+            match now {
+                Some(Note) => shell.press("ctrl-z"),
+                _ if form != "no form" => {}
+                _ => shell.press("backspace"),
+            }
+            for close in ["id:session-cancel", "id:plan-scene-cancel"] {
+                if shell.has_target(close) {
+                    shell.click(close);
+                }
+            }
+            if shell.has_target("Search the sessions") || shell.has_target("Canvas area") {
+                shell.press("ctrl-shift-\\");
+            }
+            shell.expect_note(words, way);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // The list closes on the way out of Templates, and its search with it.
+    shell.click_through(&["id:session-actions-button", "Templates"]);
+    shell.press("escape");
+    shell.choose_menu("Left panel view", "All sessions");
+    shell.click("Search the sessions");
+    to_templates(&mut shell);
+    shell.press("ctrl-\\");
+    shell.expect_no_target("Search the sessions", "the list closed");
+    shell.type_text("Q");
+    assert!(note_words(&mut shell).contains('Q'));
 }
 
 /// In each state the header has one line, with the acts in one place and one framed act, and the
@@ -2712,6 +3078,16 @@ fn session_delete_and_undo() {
     shell.expect_unclipped("Edit session folder");
     shell.update_and_notify(|root| root.app.sessions.set_folder_text("Other"));
     shell.expect_contains("Splat reads them from Sessions.");
+    // A change of the folder that fails says nothing about the notes.
+    std::fs::write(ford.path.with_file_name("Taken"), "").unwrap();
+    shell.update_and_notify(|root| {
+        let sessions = &mut root.app.sessions;
+        sessions.set_folder_text("Sessions/Taken/Here");
+        sessions.folder_act(&root.app.timeline, crate::sessions::page::FolderAct::Move);
+        assert!(sessions.folder_problem().is_some());
+    });
+    shell.expect_contains("No session notes yet");
+    std::fs::remove_file(ford.path.with_file_name("Taken")).unwrap();
     shell.update_app(|app| app.sessions.discard_folder());
     // Notes can stand in a folder that Splat cannot list.
     let shut = ford.path.with_file_name("Shut");
@@ -4953,6 +5329,30 @@ fn resume_play_respects_the_fight_and_the_recording() {
     assert_eq!(shell.played_session(), station);
     shell.click("Undo start of play");
     assert_eq!(shell.played_session(), ferry);
+    // A long rest that waited counts from the first look on, and the Undo knows it in that look.
+    let refused = shell.update(move |root, _, _| {
+        let app = &mut root.app;
+        let rest = app.timeline.add(crate::timeline::Kind::LongRest, station);
+        app.timeline.set_restores(&rest, true, true);
+        let play = |app: &mut crate::Splat, session: Option<uuid::Uuid>| {
+            app.sessions.play_shown(session.unwrap(), &app.timeline)
+        };
+        play(app, station).unwrap();
+        app.poll_background(&root.ctx);
+        let start = app.sessions.acts.of("play").unwrap().id;
+        crate::design::acts::undo(&mut app.sessions, |sessions| &mut sessions.acts, start);
+        let start = app.sessions.acts.of("play").unwrap();
+        let refused = start.refused.clone();
+        assert!(app.timeline.remove(&rest, &[]));
+        play(app, ferry).unwrap();
+        refused
+    });
+    assert!(
+        refused
+            .unwrap()
+            .starts_with("A long rest counts since play started")
+    );
+    shell.open_session(station);
     shell.click_through(&switch);
     assert_eq!(shell.played_session(), station);
     shell.open_session(ferry);

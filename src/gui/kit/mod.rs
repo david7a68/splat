@@ -406,7 +406,7 @@ pub(crate) mod probe {
     }
 
     /// Who took the keyboard of a control that went away, when nobody named another one.
-    pub(super) fn note_landed(on: &'static str) {
+    pub(in crate::gui) fn note_landed(on: &'static str) {
         LANDED.set(Some(on));
     }
 

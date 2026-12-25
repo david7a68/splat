@@ -3191,11 +3191,20 @@ fn a_new_entry_starts_from_its_section() {
         place(&mut shell),
         Some(crate::library::OwnerKey::Package(_))
     ));
+    // A space goes on with the name of the package. Alone it opens the menu.
+    let package = place(&mut shell);
+    shell.press("s h e n space m");
+    let open = |shell: &mut Shell| shell.read_window(crate::gui::kit::menu::any_open);
+    assert!(!open(&mut shell), "the space is a letter");
+    assert_eq!(place(&mut shell), package);
     shell.press("c a m p");
     assert!(matches!(
         place(&mut shell),
         Some(crate::library::OwnerKey::Campaign(_))
     ));
+    shell.press("space");
+    assert!(open(&mut shell), "a space alone opens the menu");
+    shell.press("escape");
     shell.press("ctrl-s");
     loaded(&mut shell);
     shell.expect_library_entry("Lamp bearer");

@@ -232,11 +232,10 @@ impl Rests {
         !self.sending.is_empty()
     }
 
-    /// The DM answers for these sheets, so their old reasons end.
-    fn end_refusals(&mut self, ask: &Ask) {
-        let asked = |id: &str| ask.sheets.iter().any(|sheet| sheet.id == id);
+    /// These sheets get a rest, so their old reasons end.
+    fn end_refusals(&mut self, campaign: Uuid, rests: impl Fn(&str) -> bool) {
         self.refusals
-            .retain(|old| old.campaign == ask.campaign && !asked(&old.sheet));
+            .retain(|old| old.campaign == campaign && !rests(&old.sheet));
     }
 }
 
@@ -500,13 +499,18 @@ impl crate::Splat {
             return None;
         }
         match &ask.who {
-            Who::One(id) if choose_dice => {
-                self.rests.end_refusals(&ask);
-                return Some(id.clone());
-            }
+            // The old reason stays until the sheet gets a rest: the DM can still cancel.
+            Who::One(id) if choose_dice => return Some(id.clone()),
             _ => self.take_rest(ask, Some(ctx)),
         }
         None
+    }
+
+    /// The form of this sheet sent a rest.
+    pub(crate) fn sheet_rested(&mut self, sheet: &str) {
+        if let Some(campaign) = self.campaign_id() {
+            self.rests.end_refusals(campaign, |id| id == sheet);
+        }
     }
 
     fn take_rest(&mut self, ask: Ask, ctx: Option<&StateContext>) {
@@ -529,7 +533,8 @@ impl crate::Splat {
             events = stand.map(|act| act.id).collect();
             events.push(event);
         }
-        self.rests.end_refusals(&ask);
+        let asked = |id: &str| ask.sheets.iter().any(|sheet| sheet.id == id);
+        self.rests.end_refusals(ask.campaign, asked);
         let mut done = Rested {
             receipt: ResultOrder::issue(),
             campaign: ask.campaign,
@@ -757,7 +762,8 @@ mod tests {
         app.follow_rests();
         assert!(app.rests.asked(&AskedIn::Party).is_none());
 
-        // The plan closes its own reasons. The choice of Hit Dice ends the reason of that sheet.
+        // The plan closes its own reasons. The choice of Hit Dice keeps the reason of that sheet
+        // until it gets a rest.
         app.ask_rest(Rest::Long, Who::Party, here.clone());
         app.answer_rest(false, &ctx);
         app.simulate_rest_answer(first.id, Ok(()));
@@ -777,6 +783,8 @@ mod tests {
         assert_eq!([&here, &AskedIn::Party].map(|at| faults(&app, at)), [0, 1]);
         app.ask_rest(Rest::Short, one.clone(), AskedIn::Party);
         assert_eq!(app.answer_rest(true, &ctx).as_deref(), Some(first.id));
+        assert_eq!(faults(&app, &AskedIn::Party), 1);
+        app.sheet_rested(first.id);
         assert_eq!(faults(&app, &AskedIn::Party), 0);
         app.page = crate::Page::Sessions;
 

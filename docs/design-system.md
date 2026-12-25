@@ -213,6 +213,8 @@ the page order. Ctrl+, opens Settings. Choosing a page in the rail by click, Ent
 works like its shortcut. A successful switch of campaign in the rail also gives the page the keyboard.
 Return to the last control still on that page. On a first visit, start
 at the open row in the list, the document in reading mode, the first tile or the selected tab.
+Session opens for words: the caret stands [in its note](#notes-and-templates), and only a field or a
+control of its canvas gets the keyboard back.
 When a fault replaces the page content, the home is the action of the fault that changes no file.
 Clicking empty space keeps the keyboard in place. The fight’s command area takes the
 fight keys. With Notes open, choosing a page still gives that page the keyboard. Click the
@@ -627,8 +629,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 - The challenge has one button for each rating. One press chooses that rating, a second one the range between
   the two, and a third one starts again. It is open when the menu has the facts of creatures alone.
 - A page whose counts are not for its current matches says so under the open values (`counts_help`).
-- A click inside keeps the menu open. A click outside it closes it. Escape closes the last opened
-  row first, one per press, and the menu when none is open. The rows open again as the DM left them.
+- A click inside keeps the menu open. A click outside it or Escape closes it, also with rows open. The rows
+  open again as the DM left them.
 
 **Drop-downs**
 
@@ -1197,8 +1199,9 @@ names it and asks in the same way, also when the page shows it. When it met the 
 one says again why it stays. A refused step can be
 tried again when no other step is left, until an edit ends it. From a form that can take the
 place of the page (`pane_step::page_form`, or `saved_page_form` for a saved character), the first press
-always names the action and asks. For an inventory count or package Apply, the second press also opens
-the page to show the reply. A plan shows the steps of its own session.
+always names the action and asks. The Undo of a start of play ends play, so the key asks for it on each page.
+For an inventory count or package Apply, the second press also opens the page to show the reply. A plan shows
+the steps of its own session.
 Other input cancels the choice. Holding the key acts once. A document and a Find field keep their own
 keys. A note editor keeps them from its first edit on, also when all its edits are taken back. A note with no
 edits passes both keys on (`Snapshot::steps`), for example after the page gave it another name. From there the
@@ -1207,7 +1210,7 @@ left the note says nothing. Beside a running fight it keeps both keys always. A 
 last, the last edit of the field or an act after it (`SplatRoot::edit_is_newer`). An act that Splat makes by itself
 while the DM types, such as the reply of a sync, has its place before the last letter (`ResultOrder::letter`), also
 after the wheel or a move of the caret (`ResultOrder::input`). A file that the DM drops is an act of the DM. After
-newer letters in another field or in a note, the first press names the act and asks. An act that came after those
+newer letters in another field or in a note, the first press names the act and asks, one time for the same letters. An act that came after those
 letters, such as their save, goes at once. An Undo in a field makes no new letters. The words and the keyboard
 stay in the field when the key takes the act. Each edit has a place among the acts (`Edits` in `kit::field`).
 An arrow key that steps a date is an edit (`TextField::keys_edit`). After its edits are stepped back, the field still keeps the key from older acts. When Enter or leaving the field puts its value in the shared
@@ -1597,7 +1600,8 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   at the left edge of the words and with no rule. The space is 32 px above `#` and `##`, 28 px above the others,
   8 px below, and 16 px between two headings. In the editor, one empty line beside a heading is drawn as this
   space, so it does not change when the DM starts to write. More empty lines keep a row each. A new line that
-  waits for words (`Ctrl+J`) stands as its first word will, so that word moves nothing. The parts of
+  waits for words (`Ctrl+J`) stands as its first word will, so that word moves nothing. Only the line of a
+  [page that opens](#notes-and-templates) takes no room before that. The parts of
   an entry (`##` and `###`) are `Section` with a rule.
 - **Figures.** Local art stands in place, found as Obsidian finds it. It is as wide as the pane at most, 520 px
   high at most, and has `S` below it. A press, or Enter, opens it full size. When no image shows, the
@@ -3437,7 +3441,8 @@ words do not fit. The steps last until the run closes, at most 100.
 - Each step holds only what its act changed (`src/encounter_run/step.rs`). A value that something else changed
   later stays.
 - No creature leaves the fight with unsent words. While its note or its effect field holds some, Remove, Undo of its
-  arrival and Redo of its removal refuse, and the reason names the creature (`Run::still_waits`).
+  arrival and Redo of its removal refuse, and the reason names the creature (`Run::still_waits`). While
+  the reason is true, the message has a button that opens the place, such as `Show the note` (`Fix::Show`).
 - With nothing to undo, `Undo` keeps its place and has no frame.
 - A new step or roll ends Redo. Undo of an ending has no Redo. The header gives shortcuts only for
   steps the fight keys can take.
@@ -3927,13 +3932,15 @@ another session does not change it. **Switch play to this session** is in the ot
 shows the session's name, **Notes**, a paused fight and **End play**.
 
 During play the button on the Session page is **Return to play**, with **End play** beside it when the open
-session is the one in play. The result `Play of “…” started.` has an Undo. It puts back all of the state
-from before: the session is **Planned** again, or the other session is in play again. It refuses with its reason while
-a fight is open or a recording runs, when something was written in the session (its note, its events, a
-recording), and when a long rest counts since then. **End play** waits while a fight is open or a recording runs. It opens the
-session where the DM last was in its note, and the result `Play of “…” ended.` has an Undo that plays it again
-from the same section. When a fight waits in its setup, the result says that it is still open. The result has
-the next steps, and none of them runs by itself:
+session is the one in play. The result `Play of “…” started.` has an Undo. It puts back all of the state from
+before: the session is **Planned** again, or the other session is in play again. It refuses with its reason
+while a fight is open or a recording runs, when something was written in the session (its note, its events,
+its amounts in Trackers, a recording), when a long rest counts since then, and when the other session has no
+note now. `Sessions::start_stays` is the one answer. An event or an amount that the DM takes back does not
+count. The Undo stays after **Show in play** for the same session. **End play** waits while a fight is open or
+a recording runs. It opens the session where the DM last was in its note, and the result `Play of “…” ended.`
+has an Undo that plays it again from the same section. When a fight waits in its setup, the result says that
+it is still open. The result has the next steps, and none of them runs by itself:
 
 - **Add 2 events and 1 new note** puts what the evening made in the note, in one act with an Undo. The session's
   Timeline events go under **What happened**, each with its result. Links to the World notes made since play
@@ -4028,6 +4035,18 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
 
 **The next letter goes in where the DM looks.**
 
+- Session opens with the caret in the note: from the rail, its key, Back, a link and a new start of Splat.
+  The caret stands where the DM left it, and at the end of words that they selected, so the letters replace
+  nothing. In a note with no caret yet it stands on the line for its first words: under the first empty heading,
+  `Plan for tonight` first, else at the first words or at the end of the note. With that line out of view it stands
+  at the first paragraph, item or quote that starts in view, if there is one. It never stands in a heading, a table
+  or a callout that the DM did not choose. Opening the page moves no line and writes nothing: the caret stands in
+  the space under the heading, and its line is there from the first letter.
+  A field, or a control of the canvas, that had the keyboard gets it back. An open form comes before the note, but
+  not when the DM was writing in the note.
+  No panel beside the note takes the keyboard when the page opens. A dialog in front keeps it, and the note has it
+  next. With no session selected, the list has the page to itself and the keyboard. Tab, Backspace, Delete and
+  Ctrl+0 act on the note from the start, as in any text; F6 leaves it.
 - A press beside a row goes to the row at its height: left of it to its start, right of it to its end, beside a
   table to the nearest cell. That counts in the frame of the editor and in the margin of the page left of it. A press below
   the last line goes to the end of the note. A control that is drawn in the note keeps its own press.
@@ -4146,7 +4165,7 @@ stay with the editor.
 
 **Templates.** The page has a list and an editor. **Sessions**, Escape, Alt+Left, the keys of the left panel and
 **Session** in the rail go back to the note. The keyboard goes back to the field or the text that had it there,
-else to the open details form, else to the note. A built-in template is read-only until **Customize** copies it into the campaign. A
+else to the open details form, else to the caret in the note. A built-in template is read-only until **Customize** copies it into the campaign. A
 changed built-in offers **Go back to built-in** in place of **Delete**; both have an Undo. **New template** asks
 if the template is for a session or for World notes, then for a name or a type. It shows the file's path, and
 starts with the title line only. A template for World notes has their type in its properties (`splat_type`). The
@@ -4332,7 +4351,9 @@ filter by kind, a search that fills the space and a filter that shows the short 
 Where the search has less than 160 px, the kinds become one menu button. With no event open the line ends where
 the list ends.
 Beside its title, a row shows each fact whole or not at all. A warning has its own line below the title. It
-comes and goes when the DM leaves the field, so the rows below stay in place as they type.
+comes and goes when the DM leaves `How long`, and never between a press and its release. So the rows below stay
+in place as the DM types, and a press meets the row under it. The row of the open event stays whole when the line
+comes.
 Use `No session` in both the filter and the event. Explain on the empty page that days count story time.
 The search reads titles, places, notes, results and checks;
 `day 3` finds one day. Keep a new event or one opened from another page visible until a filter changes.
@@ -5135,7 +5156,11 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   the sheet's (`2 of 4 left`). Of the slot levels it names each one that the choice settles: another count, or a
   count that the DM set against another limit. The list of unsent changes does the same, and names every level
   after an Undo, until the next read. Only the choice sets the count against the new limit. When Splat itself wrote
-  the new maximum HP, it asks nothing: the HP that are gone stay gone, as on the sheet (29 of 30 is 34 of 35). A value that D&D
+  the new maximum HP, it asks nothing. The HP that are gone stay gone, as on the sheet (29 of 30 is 34 of 35), also
+  through a lower maximum that goes away again (12 of 30 is 0 of 10, then 12 of 30). A character at 0 stays at 0 and
+  keeps the death saves (0 of 30 is 0 of 35), unless the lower maximum alone took the HP to 0. A heal
+  on D&D Beyond itself counts. A maximum that changes on
+  D&D Beyond itself does what the sheet says (`CombatSync::follow_own_maximum`). A value that D&D
   Beyond sends in a wrong form has no control and is named.
 - `Short rest…`, `Long rest…` and, at 0 HP, `Restore to life…` open one dialog. It names the character and says
   that D&D Beyond cannot undo it. `Cancel` comes first. A short rest offers Hit Dice; a restore has one button

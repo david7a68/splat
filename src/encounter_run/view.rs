@@ -62,14 +62,21 @@ fn other_effect_command(
     index: usize,
     typed: &str,
     read: &super::Condition,
-) -> Command {
+) -> Result<Command, String> {
+    let as_typed = Command::Condition(index, typed.to_owned());
+    if read.is_effect() {
+        return Ok(as_typed);
+    }
     let mut names = p.conditions.iter().map(super::Condition::name);
     let exhausted = names.any(|name| exhaustion(name).is_some());
-    let level = exhaustion(typed).filter(|_| exhausted);
-    match level.filter(|_| !read.is_effect()) {
-        Some(level) => set_exhaustion(index, level),
-        None => Command::Condition(index, typed.to_owned()),
+    if exhausted && exhaustion_misses(typed) {
+        return Err(format!(
+            "“{typed}” has no level from 1 to 6. The level of exhaustion did not change."
+        ));
     }
+    let level = exhaustion(typed).filter(|_| exhausted);
+    let level = level.or_else(|| exhaustion_alone(typed));
+    Ok(level.map_or(as_typed, |level| set_exhaustion(index, level)))
 }
 
 pub fn pending_words(sync: &CombatSync) -> String {
@@ -637,7 +644,7 @@ impl Run {
             ));
         }
         let command = |row: usize| other_effect_command(&self.rows()[row], row, typed, &read);
-        let commands = rows.into_iter().map(command).collect();
+        let commands = rows.into_iter().map(command).collect::<Result<_, _>>()?;
         self.apply(on_each(commands))
     }
 
@@ -885,6 +892,7 @@ impl Run {
 }
 
 pub use splat_content::combat::exhaustion;
+use splat_content::combat::{exhaustion_alone, exhaustion_misses};
 
 fn set_exhaustion(index: usize, level: u8) -> Command {
     Command::Condition(index, format!("Exhaustion ({level})"))
@@ -1011,11 +1019,50 @@ mod tests {
             ("Exhaustion (Level 4)", 4, false),
             ("Exhaustion: 2", 2, false),
             ("Exhaustion 10 minutes", 1, true),
+            ("Exhaustion 5 Minutes", 1, true),
+            ("Exhaustion 1 hour", 1, true),
+            ("Exhaustion (5 minutes)", 1, true),
+            ("Exhaustion level 5 from the march", 5, true),
+            ("Exhaustion 3 from the march", 3, true),
+            ("Exhaustion 2 levels", 2, true),
+            ("Exhaustion 7", 1, false),
+            ("Exhaustion (0)", 1, false),
             ("Exhaustion", 1, false),
         ] {
             assert_eq!(exhaustion(name), Some(level), "{name}");
             let says_more = splat_content::combat::exhaustion_says_more(name);
             assert_eq!(says_more, more, "{name}");
+        }
+        // A level alone is written as D&D Beyond reads it. A number that is no level stays as typed.
+        let key = run.row(0).key.clone();
+        for (typed, kept, sent) in [
+            ("Exhaustion 7", "Exhaustion 7", false),
+            ("Exhaustion: 2", "Exhaustion (2)", true),
+        ] {
+            run.type_in(&key, Field::Effect, typed);
+            run.submit_effect(&key);
+            let kept = run.row(0).conditions.iter().position(|c| c.named(kept));
+            let row = kept.expect(typed);
+            let name = run.row(0).conditions[row].name();
+            assert_eq!(super::super::recognized_condition(name).is_some(), sent);
+            run.play(Command::RemoveCondition(0, row));
+        }
+        // On a sheet with a level, the typed level goes to D&D Beyond, and not level 1.
+        linked(&mut run, 0, "7");
+        run.play(Command::Condition(0, "Exhaustion (3)".into()));
+        for (typed, refused) in [
+            ("Exhaustion 4 until a long rest", false),
+            ("Exhaustion 7", true),
+            ("Exhaustion 2 days", true),
+        ] {
+            run.type_in(&key, Field::Effect, typed);
+            run.submit_effect(&key);
+            let why = run.effect_refused.take();
+            assert_eq!(why.is_some(), refused, "{typed}: {why:?}");
+            let conditions = run.row(0).conditions.iter();
+            let mut sent = conditions.filter_map(|c| super::super::recognized_condition(c.name()));
+            let level = sent.find(|(id, _)| *id == 4);
+            assert_eq!(level, Some((4, 4.into())), "{typed}");
         }
     }
 

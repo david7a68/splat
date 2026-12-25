@@ -1613,6 +1613,10 @@ impl Splat {
         self.follow_fight(closing);
         self.encounters.follow_continue_rule(&self.timeline);
         self.update_carry();
+        // After the start of play gave the rests their order.
+        let trackers = &self.trackers;
+        let written = |session| trackers.written_in(session);
+        (self.sessions).follow_start(&self.timeline, trackers.revision(), written);
         self.update_setup();
     }
 

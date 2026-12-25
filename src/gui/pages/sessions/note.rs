@@ -25,8 +25,20 @@ pub(super) enum LeftKeys {
     Next,
 }
 
+/// Where the keyboard was when the DM left the page of this session.
+#[derive(Default)]
+pub(crate) enum Was {
+    InNote,
+    /// In a field or a text beside the note, or on a control of the canvas.
+    At(kit::pane_step::Origin),
+    /// On a button or a row, or nowhere: the first visit, and a new start of Splat.
+    #[default]
+    Elsewhere,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
+    was: Was,
     editors: HashMap<(Option<Uuid>, Option<Uuid>, NoteView), kit::NoteHandle>,
     checked_notes: Option<(Option<Uuid>, Option<Uuid>, Revision)>,
     typed_keys: Option<gpui::Subscription>,
@@ -138,7 +150,55 @@ pub(super) fn go_on_writing(root: &mut SplatRoot) {
     }
 }
 
-pub(super) fn page_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
+/// The page of a session opens in this frame: [`opens`] places the keyboard.
+pub(crate) fn opens_from(root: &mut SplatRoot, was: Was, window: &Window, cx: &mut App) {
+    root.pages.sessions.note.was = was;
+    kit::pane_step::opens(window, cx);
+}
+
+/// Who gets the keyboard when the page of a session opens, by each way in:
+///
+/// | It was | No form | A form is open |
+/// | --- | --- | --- |
+/// | in the note | the note | the note |
+/// | at a field, or on the canvas | the same control | the same control |
+/// | elsewhere, or that control is gone | the note | the title in the form |
+///
+/// A control that goes away later gives the keyboard to `session-reading`, so that Ctrl+Z takes the
+/// act. Call this before the panels draw, because the first home of a frame has the keyboard.
+pub(super) fn opens(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+    let sessions = &root.app.sessions;
+    let form = sessions.gv_form_open();
+    let note = sessions.gv_selected_note().is_some() && sessions.gv_has_draft();
+    if !kit::pane_step::opening(window, cx) {
+        return;
+    }
+    let was = &root.pages.sessions.note.was;
+    if let Was::At(origin) = was {
+        origin.clone().resume(&root.focus, window, cx);
+    }
+    let form = form && !(note && matches!(was, Was::InNote));
+    if !(form || note) {
+        return;
+    }
+    let root = cx.entity().downgrade();
+    let caret = move |window: &mut Window, cx: &mut App| {
+        let note = root.update(cx, |root, cx| {
+            if form {
+                root.app.sessions.gv_focus_words();
+                cx.notify();
+                return None;
+            }
+            Some((page_editor(root)?, root.app.sessions.gv_first_line()))
+        });
+        if let Ok(Some((note, first))) = note {
+            note.focus_in_place(first, window, cx);
+        }
+    };
+    kit::pane_step::home_action(caret, window, cx);
+}
+
+pub(crate) fn page_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
     handle(root, NoteView::Page)
 }
 
@@ -426,9 +486,20 @@ pub(super) fn render(
         // Reading must not start an edit or give Undo to the text.
         let focus = kit::focus::own_handle(&"session-reading".into(), window, cx);
         kit::pane_step::home(focus.clone(), window, cx);
+        let finds = |replace| {
+            let (reading, edit) = (focus.clone(), handle.clone());
+            move |window: &mut Window, cx: &mut App| match reading.is_focused(window) {
+                true => edit.find(replace, window, cx),
+                false => cx.propagate(),
+            }
+        };
+        let (find, replace) = (finds(false), finds(true));
         let edit = handle.clone();
-        note = kit::focus::tab_stop(note, &focus, kit::focus::Ring::Edge, window, cx).on_key_down(
-            move |event, window, cx| {
+        let note_stop = kit::focus::tab_stop(note, &focus, kit::focus::Ring::Edge, window, cx);
+        note = note_stop
+            .on_action(move |_: &kit::find::Find, window, cx| find(window, cx))
+            .on_action(move |_: &kit::find::FindReplace, window, cx| replace(window, cx))
+            .on_key_down(move |event, window, cx| {
                 if focus.is_focused(window)
                     && !event.keystroke.modifiers.modified()
                     && matches!(event.keystroke.key.as_str(), "enter" | "up" | "down")
@@ -436,8 +507,7 @@ pub(super) fn render(
                     edit.focus(window, cx);
                     cx.stop_propagation();
                 }
-            },
-        );
+            });
     }
     let drawn = note
         .key_context("SessionNote")

@@ -18,7 +18,8 @@ struct Word {
 }
 
 /// Goes to the row whose words start with the letters typed now, or whose name after its kind does,
-/// as in `Package · Ashen`. One letter again and again goes through its rows. The answer is whether the key was a letter.
+/// as in `Package · Ashen`. One letter again and again goes through its rows. A space is a letter only
+/// while a row goes on with it, as `Ashen Marches` does. The answer is whether the key was a letter.
 pub(crate) fn type_ahead<S: AsRef<str>>(
     key: &gpui::Keystroke,
     at: usize,
@@ -46,8 +47,9 @@ pub(super) fn typed_row<S: AsRef<str>>(
     cx: &mut App,
 ) -> bool {
     let kept = super::layer::of(window, cx).focus.word.take();
-    let mut chars = key.key_char.as_deref().unwrap_or(&key.key).chars();
-    let typed = chars.next().filter(|c| c.is_alphanumeric());
+    let name = if key.key == "space" { " " } else { &key.key };
+    let mut chars = key.key_char.as_deref().unwrap_or(name).chars();
+    let typed = chars.next().filter(|c| c.is_alphanumeric() || *c == ' ');
     let Some(typed) = typed.filter(|_| chars.next().is_none()) else {
         return false;
     };
@@ -70,6 +72,9 @@ pub(super) fn typed_row<S: AsRef<str>>(
     };
     let word = before.map(|word| word.letters + &letter);
     let whole = word.and_then(|word| Some((find(&word, 0)?, word)));
+    if typed == ' ' && whole.is_none() {
+        return false;
+    }
     let (row, letters) = whole.unwrap_or_else(|| (find(&letter, 1).unwrap_or(at), letter));
     go(row, window, cx);
     super::layer::of(window, cx).focus.word = Some(Word {

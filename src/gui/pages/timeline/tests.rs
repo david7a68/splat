@@ -1714,6 +1714,54 @@ fn the_rows_stay_in_place_while_the_dm_types_a_length() {
     shell.click(&row(&ids[3]));
     assert!(warns(&mut shell), "the field is gone");
     assert_eq!(next(&mut shell), low);
+    // The row has its line also while the DM writes in another field.
+    shell.click(&row(&ids[1]));
+    types(&mut shell, "3 hours");
+    shell.press("enter");
+    types(&mut shell, "soon");
+    shell.click("Title");
+    assert!(warns(&mut shell), "the keyboard is in another field");
+    types(&mut shell, "3 hours");
+    shell.press("enter");
+    // With a note beside the list a press takes the keyboard from the field. The row below stays
+    // under the pointer until the release.
+    shell.resize(1920., 1080.);
+    new_session_on_page(&mut shell, "The gate");
+    shell.click("Timeline");
+    if !shell.has_target("Note text") {
+        shell.press("ctrl-j");
+    }
+    shell.expect_target("Note text", "the note stands beside the list");
+    shell.click(&row(&ids[1]));
+    types(&mut shell, "soon");
+    let below = shell.expect_unclipped(&row(&ids[2]));
+    let at = gpui::point(below.center().x, below.top() + px(6.));
+    shell.hold_and_move(at, at);
+    assert_eq!(next(&mut shell), below.top(), "the row under the press");
+    shell.release(at);
+    assert_eq!(selected(&mut shell).as_ref(), Some(&ids[2]), "the press");
+    assert!(warns(&mut shell));
+}
+
+/// The last row that shows whole gets a line for its time, and still shows whole.
+#[test]
+fn a_warning_keeps_the_last_row_whole() {
+    let (mut shell, ids) = long_timeline("timeline-warning-edge", 40);
+    let rows: Vec<_> = ids.iter().map(|id| row(id)).collect();
+    let list = shell.expect_bounds("Events", "the list");
+    let whole = |shell: &mut Shell, name: &str| {
+        let at = shell.bounds(name);
+        at.is_some_and(|at| at.top() >= list.top() && at.bottom() <= list.bottom())
+    };
+    let last = (0..rows.len()).rfind(|&at| whole(&mut shell, &rows[at]));
+    let last = last.expect("a row in view");
+    edit(&mut shell, &ids[last], |event| event.kind = Kind::Travel);
+    shell.click(&rows[last]);
+    shell.type_in("How long", "soon");
+    shell.click("Title");
+    shell.expect_contains("Not counted");
+    assert!(whole(&mut shell, &rows[last]), "the row with its warning");
+    shell.capture("timeline-warning-edge__1200x640");
 }
 
 #[test]
