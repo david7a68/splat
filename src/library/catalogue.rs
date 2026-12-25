@@ -955,7 +955,16 @@ impl Loaded {
             return EntryUsers::default();
         };
         let own: Vec<_> = own_names(entry).collect();
+        // A link by a name that another entry has opens that one, without this entry.
+        let elsewhere = |name: &String| {
+            let mut others = self
+                .at(What::Name, name)
+                .iter()
+                .filter(|&&other| other != at);
+            others.any(|&at| self.notes[at].entry.is_some() && self.in_scope(at, Scope::Uses))
+        };
         let mut words = content::links::names_of(entry);
+        words.retain(|name| !elsewhere(name));
         words.push(entry.id.to_string());
         let find = |what: What, names: &[String]| -> BTreeSet<usize> {
             let users = names.iter().flat_map(|name| self.at(what, name));
