@@ -177,7 +177,14 @@ pub(super) fn render(
         .unwrap_or_else(|| List::new(key, &checks, index, whole));
     let (rows, state) = (list.rows.clone(), list.state.clone());
     root.pages.world.checks = Some(list);
-    let order = rows.iter().map(|row| row_key(row, index));
+    // One note can be in more than one section.
+    let mut section = "";
+    let order = rows.iter().map(|row| {
+        if let Row::Head(title, _) = row {
+            section = title;
+        }
+        kit::RowKey::of(&(section, row_key(row, index)))
+    });
     root.pages.lists.measured(&place, &state, changed, order);
     let preview = questions && root.pages.world.preview_questions;
     let width = match preview {

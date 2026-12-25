@@ -747,6 +747,7 @@ impl State {
     fn change<T>(&mut self, write: impl FnOnce(&mut Board) -> Result<T, String>) -> Option<T> {
         self.save_text();
         if self.unsaved_text().is_some() {
+            self.error = Some(text::CHOOSE_FIRST.into());
             return None;
         }
         self.finish_text();

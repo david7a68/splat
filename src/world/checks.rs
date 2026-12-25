@@ -47,11 +47,7 @@ fn wiki_request(
 ) -> Option<String> {
     let name = splat::content::links::LinkText::of(target).name;
     let name = super::repair_name(name, Some(from));
-    let other_file = name.rsplit_once('.').is_some_and(|(_, extension)| {
-        extension == "canvas"
-            || (2..=4).contains(&extension.len())
-                && extension.chars().all(|c| c.is_ascii_alphanumeric())
-    });
+    let other_file = splat::content::links::LinkText::other_file(&name);
     (!name.is_empty() && !other_file && index.link_is_missing(target, from)).then_some(name)
 }
 
