@@ -53,6 +53,14 @@ impl Failed {
     }
 }
 
+/// What a read gave, or nothing when there is no file.
+pub fn if_there<T>(read: io::Result<T>) -> io::Result<Option<T>> {
+    match read {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        read => read.map(Some),
+    }
+}
+
 pub fn shown(path: impl AsRef<Path>) -> String {
     let path = path.as_ref();
     if path.has_root() {

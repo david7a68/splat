@@ -9,6 +9,7 @@ use serde_yaml_ng::Value;
 use splat::content::Entry;
 use splat::content::inspiration::{self, Inspiration};
 use splat_campaign::campaign::StorageFolder;
+use splat_content::file_fault::{if_there, on_read};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -400,11 +401,7 @@ impl Options {
         let entry = Entry::parse(&document.path, &document.text)?;
         let relative = "Rules/Encounter Initiative.md";
         let rule_path = note_path(&campaign.path, relative)?;
-        let previous = match fs::read_to_string(&rule_path) {
-            Ok(t) => Some(t),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(splat_content::file_fault::on_read(&rule_path)(e)),
-        };
+        let previous = if_there(fs::read_to_string(&rule_path)).map_err(on_read(&rule_path))?;
         let rule_id = match &previous {
             Some(text) => {
                 let rule = Entry::parse(relative, text)?;
@@ -502,7 +499,6 @@ pub fn run_directory(folder: &str, campaign: &Campaign) -> Result<PathBuf, Strin
 }
 
 pub(crate) fn runs_left(from: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
-    use splat_content::file_fault::on_read;
     if same_folder(from, to) || !from.try_exists().map_err(on_read(from))? {
         return Ok(Vec::new());
     }

@@ -110,17 +110,18 @@ pub fn whole(value: i64) -> String {
     }
 }
 
-/// `2,310`
-pub fn grouped_number(n: usize) -> String {
-    let digits = n.to_string();
-    let mut grouped = String::new();
-    for (i, digit) in digits.chars().enumerate() {
+/// A whole number with commas and a true minus sign: `2,310`, `−1,000`.
+pub fn grouped_number(number: impl ToString) -> String {
+    let text = number.to_string();
+    let digits = text.trim_start_matches('-');
+    let mut out = String::from(if digits.len() < text.len() { "−" } else { "" });
+    for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            grouped.push(',');
+            out.push(',');
         }
-        grouped.push(digit);
+        out.push(c);
     }
-    grouped
+    out
 }
 
 /// `1,204 of 2,310 entries chosen`: the one form of a count of chosen things.

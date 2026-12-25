@@ -425,11 +425,8 @@ pub fn path(campaign_root: &Path) -> PathBuf {
 }
 
 pub fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(splat_content::file_fault::on_read(path)(error)),
-    }
+    use splat_content::file_fault::{if_there, on_read};
+    if_there(std::fs::read(path)).map_err(on_read(path))
 }
 
 pub fn parse_bytes(bytes: Option<&[u8]>) -> Result<Ledger, String> {

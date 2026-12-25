@@ -34,11 +34,9 @@ impl<'a> Files<'a> {
 }
 
 pub(super) fn read(root: &Path, path: &str) -> Result<Option<String>, String> {
-    match fs::read_to_string(note_path(root, path)?) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(splat_content::file_fault::FileFault::read(path, &error).message()),
-    }
+    use splat_content::file_fault::{FileFault, if_there};
+    let read = if_there(fs::read_to_string(note_path(root, path)?));
+    read.map_err(|error| FileFault::read(path, &error).message())
 }
 
 #[derive(Clone, Default)]

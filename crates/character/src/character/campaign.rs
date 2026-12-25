@@ -286,13 +286,8 @@ impl EntitySnapshot {
             if path == self.campaign_path(campaign) {
                 path = character_path.clone();
             }
-            let previous = match fs::read_to_string(&path) {
-                Ok(text) => Some(text),
-                Err(e) if e.kind() == ErrorKind::NotFound => None,
-                Err(_) => {
-                    return Err(format!("Could not read campaign copy: {}", path.display()).into());
-                }
-            };
+            let previous = splat_content::file_fault::if_there(fs::read_to_string(&path))
+                .map_err(|_| format!("Could not read campaign copy: {}", path.display()))?;
             let copy = previous.as_deref().map(parts);
             let occupant = previous.as_deref().and_then(|text| file_id(text).named());
             if path == character_path && occupant.is_some_and(|id| id != self.definition.splat_id) {
