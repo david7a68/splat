@@ -1,9 +1,6 @@
 //! A campaign's saved runs: the rows of the run folder with their index, and the open run over
 //! its own row.
 use crate::encounter_run::{FindRunFault, RunFolderFault, SavedRunInfo, Standing};
-use crate::walks::run_walked;
-#[cfg(any(test, feature = "test-support"))]
-pub use crate::walks::runs_walked as rows_walked;
 use imbl::{HashMap, OrdMap, OrdSet};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -166,15 +163,6 @@ impl SavedRuns {
         crate::encounter_run::resolve_run(directory, id, found, self)
     }
 
-    pub fn recheck(
-        &self,
-        directory: &Path,
-        campaign: Uuid,
-        id: Uuid,
-    ) -> Result<PathBuf, FindRunFault> {
-        crate::encounter_run::check_run(directory, campaign, id, self)
-    }
-
     pub fn observed_file(&self, path: &Path) -> Option<&Observation> {
         self.files.get(path).map(Arc::as_ref)
     }
@@ -219,8 +207,7 @@ impl SavedRuns {
     }
 
     pub fn rows(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
-        let rows = self.rows.values().map(Arc::as_ref);
-        rows.inspect(|_| run_walked())
+        self.rows.values().map(Arc::as_ref)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
@@ -242,8 +229,7 @@ impl SavedRuns {
         places: Option<&'a OrdSet<Order>>,
     ) -> impl Iterator<Item = &'a SavedRunInfo> + 'a {
         let rows = places.into_iter().flatten().map(|at| &*self.rows[at]);
-        rows.inspect(|_| run_walked())
-            .filter(|row| !self.covered(row))
+        rows.filter(|row| !self.covered(row))
     }
 
     pub fn with_id(&self, id: Uuid) -> impl Iterator<Item = &SavedRunInfo> + '_ {
@@ -264,14 +250,6 @@ impl SavedRuns {
     /// The fights that wait, the latest one first.
     pub fn paused(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
         self.beside(Some(&self.unfinished))
-    }
-
-    pub fn unfinished_count(&self) -> usize {
-        let on = |run: &SavedRunInfo| usize::from(run.standing == Standing::Unfinished);
-        let open = self.open();
-        let row = open.and_then(|open| self.on_disk(&open.path));
-        let covered = row.filter(|row| self.covered(row));
-        self.unfinished.len() + open.map_or(0, on) - covered.map_or(0, on)
     }
 
     fn of(&self, source: Uuid, unfinished: bool) -> impl Iterator<Item = &SavedRunInfo> + '_ {

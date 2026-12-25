@@ -1,4 +1,4 @@
-use super::written::Fenced;
+use super::written::{Fenced, bullet};
 
 pub const HEADING: &str = "Loot";
 
@@ -132,11 +132,7 @@ fn section(body: &str) -> Option<(std::ops::Range<usize>, usize)> {
 }
 
 fn item(text: &str) -> Option<&str> {
-    let trimmed = text.trim_start();
-    ["- ", "* ", "+ "]
-        .iter()
-        .find_map(|bullet| trimmed.strip_prefix(bullet))
-        .map(str::trim)
+    bullet(text.trim_start()).map(str::trim)
 }
 
 pub fn items(body: &str) -> Vec<String> {

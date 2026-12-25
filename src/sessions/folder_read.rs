@@ -7,7 +7,7 @@ use splat_campaign::file_batch::{Print, owned::Owned};
 use splat_content::file_fault::FileFault;
 use splat_content_ui::content_workspace::repair_problem;
 use splat_content_ui::session_notes::{
-    NOTE_PATHS, Note, each_note_path, order_notes, parse_note, unreadable_note,
+    NOTE_PATHS, Note, each_note_path, known_notes, order_notes, parse_note, unreadable_note,
 };
 use splat_session_records::encounters::{PlanForm, PlannedIn};
 use splat_session_records::stamp::Stamp;
@@ -116,39 +116,12 @@ pub struct SessionFolder {
     old_notes: OldNotes,
     planned: Revised<PlannedIn>,
     remember_due: bool,
-    words: Words,
+    words: splat_content::matching::KeyedNames<PathBuf>,
+    /// It goes up at each read of a note and each removal.
+    words_revision: u64,
     /// The sessions with a folder of recordings. It stays when the DM deletes the audio: the
     /// session was played.
     recorded: HashSet<Uuid>,
-}
-
-#[derive(Default)]
-struct Words {
-    places: HashMap<PathBuf, usize>,
-    paths: Vec<PathBuf>,
-    index: splat_content::matching::LiteralIndex,
-    revision: u64,
-}
-
-impl Words {
-    fn set(&mut self, path: &Path, text: &str) {
-        let place = *self.places.entry(path.to_owned()).or_insert_with(|| {
-            self.paths.push(path.to_owned());
-            self.paths.len() - 1
-        });
-        let lower = text.to_lowercase();
-        let words: std::collections::BTreeSet<_> = splat_content::matching::words(&lower).collect();
-        self.index
-            .replace(place, |add| words.into_iter().for_each(add));
-        self.revision += 1;
-    }
-
-    fn holding(&self, search: &str) -> Option<Vec<&PathBuf>> {
-        let lower = search.to_lowercase();
-        let words = splat_content::matching::words(&lower);
-        let found = self.index.containing(words)?;
-        Some(found.iter().map(|at| &self.paths[*at as usize]).collect())
-    }
 }
 
 pub(super) fn body_term<'a>(note: &Note, query: &'a str) -> Option<&'a str> {
@@ -222,10 +195,11 @@ impl SessionFolder {
             }
             changed |= self.take(path, stamp, now);
         }
-        let words = &mut self.words;
+        let (words, revision) = (&mut self.words, &mut self.words_revision);
         self.files.retain(|path, kept| {
             if kept.seen != scan {
-                words.set(path, "");
+                words.remove(path);
+                *revision += 1;
                 changed = true;
             }
             kept.seen == scan
@@ -269,7 +243,11 @@ impl SessionFolder {
             let body = body.as_deref().unwrap_or_default();
             format!("{}\n{}\n{body}", note.label(), note.date)
         });
-        self.words.set(&path, &words.unwrap_or_default());
+        let words = words.unwrap_or_default().to_lowercase();
+        let words: std::collections::BTreeSet<_> = splat_content::matching::words(&words).collect();
+        self.words
+            .put(path.clone(), &Vec::from_iter(words).join(" "));
+        self.words_revision += 1;
         // The list of old notes holds the print, so a plain note with other words is a change.
         let changed = before.as_ref() != Some(&found) || found.plain;
         let kept = Kept {
@@ -323,14 +301,11 @@ impl SessionFolder {
     }
 
     fn follow_known(&mut self, folder: &Path, now: SystemTime) -> bool {
-        let file = folder.join(NOTE_PATHS);
-        let stamp = stamp_of(&file);
+        let stamp = stamp_of(&folder.join(NOTE_PATHS));
         if stamp == self.known.stamp && (stamp.is_none() || self.known.settled) {
             return false;
         }
-        let read = stamp.and_then(|_| fs::read(&file).ok());
-        let paths = read.and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        let known = Known::new(stamp, now, paths.unwrap_or_default());
+        let known = Known::new(stamp, now, known_notes(folder));
         let changed = known.paths != self.known.paths;
         self.known = known;
         changed
@@ -403,7 +378,10 @@ impl SessionFolder {
     }
 
     pub fn search(&self, search: &str) -> Option<HashSet<Uuid>> {
-        let paths = self.words.holding(search)?.into_iter();
+        let search = search.to_lowercase();
+        let mut words = splat_content::matching::words(&search).peekable();
+        words.peek()?;
+        let paths = self.words.holding_each(words);
         let ids = paths.filter_map(|path| Some(self.files.get(path)?.found.note.as_ref()?.id));
         Some(ids.filter(|id| self.rows.contains_key(id)).collect())
     }
@@ -423,7 +401,7 @@ impl SessionFolder {
     }
 
     pub fn words_revision(&self) -> u64 {
-        self.words.revision
+        self.words_revision
     }
 
     pub fn unreadable(&self) -> &[Unreadable] {
@@ -480,7 +458,7 @@ impl SessionFolder {
 
     /// They change when `was_played` can have another answer.
     pub(super) fn play_facts(&self) -> (u64, usize) {
-        (self.words.revision, self.recorded.len())
+        (self.words_revision, self.recorded.len())
     }
 
     pub fn labels_of(&self, id: Uuid) -> &[(String, String)] {

@@ -264,7 +264,7 @@ fn left_editor(
     column.child(note).children(tools).into_any_element()
 }
 
-fn source_word(editor: &kit::NoteHandle, cx: &gpui::App) -> &'static str {
+pub(super) fn source_word(editor: &kit::NoteHandle, cx: &gpui::App) -> &'static str {
     match editor.is_source(cx) {
         true => "Formatted",
         false => "Markdown",

@@ -488,16 +488,8 @@ fn ruled(row: Div) -> Div {
         .child(kit::gap(L))
 }
 
-pub struct Action(AnyElement);
-
-impl<T: IntoElement> From<T> for Action {
-    fn from(control: T) -> Self {
-        Self(control.into_any_element())
-    }
-}
-
 /// The header of a session while it records or while its form is open. It can take more lines.
-pub fn header(heading: Div, actions: Vec<Action>, held: Option<StatusLink>) -> Div {
+pub fn header(heading: Div, actions: Vec<AnyElement>, held: Option<StatusLink>) -> Div {
     framed(wrapping_row(), heading, actions, held.map(beside_acts))
 }
 
@@ -505,7 +497,7 @@ pub fn header(heading: Div, actions: Vec<Action>, held: Option<StatusLink>) -> D
 /// link to an unsaved form is only its mark.
 pub fn header_line(
     heading: Div,
-    actions: Vec<Action>,
+    actions: Vec<AnyElement>,
     held: Option<StatusLink>,
     tight: bool,
 ) -> Div {
@@ -521,7 +513,7 @@ fn beside_acts(link: StatusLink) -> Div {
 }
 
 /// The link to an unsaved form stands last, because it comes and goes and the acts stay.
-fn framed(row: Div, heading: Div, actions: Vec<Action>, held: Option<Div>) -> Div {
+fn framed(row: Div, heading: Div, actions: Vec<AnyElement>, held: Option<Div>) -> Div {
     let mut row = row.min_h(Density::Scan.control()).gap_y(XS).child(heading);
     if !actions.is_empty() {
         row = row.gap_x(L).child(action_group(actions));
@@ -529,12 +521,12 @@ fn framed(row: Div, heading: Div, actions: Vec<Action>, held: Option<Div>) -> Di
     ruled(row.children(held))
 }
 
-pub fn action_group(actions: Vec<Action>) -> Div {
+pub fn action_group(actions: Vec<AnyElement>) -> Div {
     wrapping_row()
         .flex_none()
         .max_w_full()
         .gap(px(design::ACTION_GAP))
-        .children(actions.into_iter().map(|action| action.0))
+        .children(actions)
 }
 
 #[cfg(test)]

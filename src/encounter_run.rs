@@ -104,7 +104,7 @@ use splat::content::overrides::{Base, Overrides};
 use splat::{content::Entry, dice::Random};
 use splat_party::party::calendar_time;
 pub use splat_session_records::encounter_run::{
-    DeletedRun, RunFolderFault, RunTarget, SETUP_HEADING, SavedRunInfo, Standing,
+    DeletedRun, RunFolderFault, RunTarget, SETUP_HEADING, SavedRunInfo, Standing, check_run,
 };
 use splat_session_records::encounter_run::{prep_parts, state_words};
 use std::{
@@ -1708,15 +1708,7 @@ mod tests {
         let campaign = stored(&mut run, dir.path());
         let renamed = dir.path().join("Bridge fight.json");
         fs::rename(run.path().unwrap(), &renamed).unwrap();
-        let find = || {
-            let runs = Default::default();
-            splat_session_records::saved_runs::SavedRuns::recheck(
-                &runs,
-                dir.path(),
-                campaign,
-                run.id,
-            )
-        };
+        let find = || check_run(dir.path(), campaign, run.id, &Default::default());
         assert_eq!(find().unwrap(), renamed);
         fs::copy(&renamed, dir.path().join("conflict.json")).unwrap();
         let error = find().unwrap_err().message();

@@ -1095,7 +1095,7 @@ pub struct Job {
     cancel: Arc<AtomicBool>,
     messages: mpsc::Receiver<Message>,
     #[cfg(any(test, feature = "test-support"))]
-    held: Option<mpsc::Sender<Message>>,
+    _held: Option<mpsc::Sender<Message>>,
 }
 
 impl Drop for Job {
@@ -1113,7 +1113,7 @@ impl Job {
             cancel: Arc::default(),
             messages,
             #[cfg(any(test, feature = "test-support"))]
-            held: None,
+            _held: None,
         };
         (job, tx)
     }
@@ -1179,12 +1179,8 @@ mod simulated {
         pub fn held(recording: PathBuf, progress: Progress) -> Self {
             let (mut job, tx) = Self::new(recording);
             job.progress = progress;
-            job.held = Some(tx);
+            job._held = Some(tx);
             job
-        }
-
-        pub fn is_held(&self) -> bool {
-            self.held.is_some()
         }
     }
 

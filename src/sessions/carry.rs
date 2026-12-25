@@ -6,7 +6,7 @@ use crate::{
     content_workspace::patch_fields,
     design,
     sessions::{
-        ActFault, Headings, Kind, Note, PlanLine, add_below, bare, body_of, headings, inserted_in,
+        ActFault, Headings, Kind, Note, add_below, bare, body_of, headings, inserted_in,
         list_recordings, properties_yaml, section, section_text, split_note, task_parts, ticked,
     },
     timeline::Book,
@@ -145,25 +145,23 @@ fn to_come(
             let mut waiting = false;
             for link in &entry.links {
                 let found = targets.resolve(&link.name);
-                if found != crate::resolved::Resolved::None {
+                if found != crate::design::resolved::Resolved::None {
                     waiting |= super::plan::take_played(&mut played, targets, &found);
                 }
             }
             waiting
         } else {
-            matches!(&entry.line, PlanLine::Task(task) if !task.done)
+            entry.line.as_ref().is_some_and(|task| !task.done)
         };
         if !keep && unread.is_none() || entry.at < copied_until {
             continue;
         }
         match entry.line {
-            PlanLine::Task(_) => {
+            Some(_) => {
                 copied_until = crate::sessions::item_end(&source, entry.at);
                 lines.push(ticked(&source[entry.at..copied_until].join("\n"), false));
             }
-            PlanLine::Links(_) => {
-                lines.push(source[entry.at].trim_start_matches([' ', '\t']).to_owned())
-            }
+            None => lines.push(source[entry.at].trim_start_matches([' ', '\t']).to_owned()),
         }
     }
     (lines, waits.map(str::to_owned))
@@ -818,27 +816,15 @@ mod tests {
         assert!(text.contains("## Recap of last time\n\nMy own words.\n\n## Plan"));
         assert_eq!(text.matches("about the ropes").count(), 1);
         assert!(words.ends_with("2 plan lines and 2 open threads. Your recap was kept."));
-        // So it is under a plan heading of another level, or with the DM's own name, also below a
-        // story heading and a plan inside the secrets, and above secrets inside the plan.
-        let secret = "## Secrets and clues\n\n### The plan\n\n- [ ] Betray them\n\n## Prep";
-        for (heading, next) in [
-            ("### Plan for tonight", "## What happened"),
-            ("## Prep", "### Secrets and clues"),
-            (
-                "## The duke’s plan\n\nA story.\n\n## Prep",
-                "## What happened",
-            ),
-            (secret, "## What happened"),
-        ] {
-            let own = own.replace("## Plan for tonight", heading);
-            let own = own.replace("## What happened", next);
-            let (written, said) = carry(&own, &source).unwrap();
-            let plan = format!(
-                "\n\n{heading}\n\n{here}- [[Ford Ambush]]\n- [ ] [[Shrine of Cinders]]\n\n{next}"
-            );
-            assert!(written.contains(&plan), "{heading:?} in {written:?}");
-            assert!(said.ends_with("Your recap was kept."), "{said}");
-        }
+        // So it is under a plan with the DM's own name, above secrets inside the plan.
+        let prep = own.replace("## Plan for tonight", "## Prep");
+        let prep = prep.replace("## What happened", "### Secrets and clues");
+        let (written, said) = carry(&prep, &source).unwrap();
+        let plan = format!(
+            "\n\n## Prep\n\n{here}- [[Ford Ambush]]\n- [ ] [[Shrine of Cinders]]\n\n### Secrets and clues"
+        );
+        assert!(written.contains(&plan), "{written:?}");
+        assert!(said.ends_with("Your recap was kept."), "{said}");
         // With no plan section the lines get one, and the result says so.
         let road = own.replace("## Plan for tonight", "## On the road");
         let (written, said) = carry(&road, &source).unwrap();

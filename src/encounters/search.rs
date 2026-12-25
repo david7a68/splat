@@ -411,16 +411,12 @@ impl Encounters {
         }
     }
 
-    pub fn add_dropped(&mut self, roster: Roster, file: &EntryFile) -> bool {
+    pub fn add_dropped(&mut self, roster: Roster, file: &EntryFile) {
         match self.drop_adds(roster, file) {
             Ok(id) => {
                 self.add_creature(roster, id, false);
-                true
             }
-            Err(why) => {
-                self.open.row_acts.refuse(why);
-                false
-            }
+            Err(why) => self.open.row_acts.refuse(why),
         }
     }
 

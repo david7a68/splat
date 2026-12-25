@@ -6,6 +6,12 @@ use crate::markdown_events::borrowed_range;
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Tag};
 use std::{collections::BTreeMap, iter::once, ops::Range};
 
+/// The words after the mark of a list item.
+pub fn bullet(line: &str) -> Option<&str> {
+    let markers = ["- ", "* ", "+ "];
+    markers.iter().find_map(|marker| line.strip_prefix(marker))
+}
+
 pub struct Written<'w> {
     pub words: &'w str,
     code: Vec<Range<usize>>,

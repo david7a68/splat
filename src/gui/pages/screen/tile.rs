@@ -321,7 +321,7 @@ pub(super) fn render(
     } else if searching {
         view.actions.clear();
     } else if temporary {
-    } else if let Some((tab, _)) = &active {
+    } else if let Some(tab) = &active {
         let (menu, hides_tabs) =
             tabs::tab_actions(root, tab, (tile, tab_line.as_ref()), compact, window, cx);
         quiet.extend(settings);
@@ -595,13 +595,9 @@ pub(super) fn title_words(title: &str, color: gpui::Hsla) -> gpui::Div {
     kit::text::one_line(Type::Group, color, title.to_owned())
 }
 
-fn scope_of(key: &TileKey) -> kit::PaneStop {
+pub(super) fn scope_of(key: &TileKey) -> kit::PaneStop {
     let name = format!("screen-tile-{}-{}-pane", key.grid, key.tile);
     kit::PaneStop::new(ElementId::Name(name.into()))
-}
-
-pub(crate) fn scope(key: &TabKey) -> kit::PaneStop {
-    scope_of(&key.tile)
 }
 
 pub(super) type RowAct = Rc<dyn Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>)>;

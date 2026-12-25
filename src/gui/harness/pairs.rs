@@ -168,7 +168,9 @@ const NOTES: &[Act] = &[
     }),
     act("add a link to the plan", |r, ids| {
         r.app.sessions.select(Some(ids.last));
-        r.app.sessions.add_to_plan("Oren Thistlewick");
+        r.app
+            .sessions
+            .add_saved_to_plan(Ok("[[Oren Thistlewick]]".into()));
     }),
     act("add words to a note", |r, ids| {
         r.app.sessions.select(Some(ids.tonight));

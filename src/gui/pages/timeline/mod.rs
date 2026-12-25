@@ -786,7 +786,7 @@ const DESTINATION_WIDTH: Pixels = px(crate::design::tokens::READER_MEASURE / 4.0
 /// The session of new events, with the way back to the one that plays.
 fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     if root.app.timeline_page.session_choices.is_empty() {
-        let new = pickers::new_session("timeline-create-session", cx);
+        let new = pickers::new_session("timeline-create-session", root, cx);
         let none = kit::secondary_text("No sessions yet");
         return kit::h_flex()
             .gap(S)

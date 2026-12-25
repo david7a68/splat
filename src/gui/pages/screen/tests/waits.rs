@@ -37,7 +37,7 @@ fn waiting(name: &str, waits: Waits) -> Table {
     let mut shell = tonight(name, SIZES[1]);
     one_paused(&mut shell);
     write_screen(&mut shell, TILES);
-    load_session(&mut shell, NOTE);
+    load_note(&mut shell, NOTE);
     let mut played = shell.selected_session().unwrap();
     let mut file = session_file(&mut shell);
     let mut held = file.clone();
@@ -61,7 +61,7 @@ fn waiting(name: &str, waits: Waits) -> Table {
         shell.read_app(|app| app.sessions.gv_locked()),
         "the note waits"
     );
-    assert_eq!(session_words(&mut shell), typed);
+    assert_eq!(note_words(&mut shell), typed);
     Table {
         shell,
         played,
@@ -100,7 +100,7 @@ fn play_goes_on_while_a_note_waits() {
             shell.choose_menu("Left panel view", "Outline");
             shell.click("id:outline-add");
         }
-        let words = session_words(&mut shell);
+        let words = note_words(&mut shell);
         assert_eq!(
             words.contains("## New section"),
             outline,
@@ -115,7 +115,7 @@ fn play_goes_on_while_a_note_waits() {
             assert_eq!(shell.page(), Page::Screen, "{of}");
         }
         assert_eq!(shell.explicit_play(), Some(played), "{of}");
-        assert_eq!(session_words(&mut shell), words, "{of}: the draft stays");
+        assert_eq!(note_words(&mut shell), words, "{of}: the draft stays");
         if way == "fight" {
             let run = shell.update(|root, _, _| {
                 let run = root.app.encounters.run_mut().unwrap();
@@ -150,14 +150,14 @@ fn play_goes_on_while_a_note_waits() {
             shell.expect_tile_text("log", "The bell rang.", &of);
             shell.type_text("Fog. ");
             shell.click("Open task: Warn the clerk.");
-            let now = session_words(&mut shell);
+            let now = note_words(&mut shell);
             assert!(
                 now.contains("Fog. ") && now.contains("[x] Warn"),
                 "{of}: {now}"
             );
             shell.press("ctrl-s");
             shell.click_starting("Undo task");
-            assert_eq!(session_words(&mut shell), now, "{of}: the DM ticks again");
+            assert_eq!(note_words(&mut shell), now, "{of}: the DM ticks again");
             shell.expect_contains("Choose in the note first.");
         }
         if waits == Changed && way == "DM screen" {
@@ -190,7 +190,7 @@ fn play_goes_on_while_a_note_waits() {
         assert_eq!(after[1], before[1], "{of}: the file that waits");
 
         // A reload in play keeps its Undo, also when the screen opens the note of its session.
-        let mine = session_words(&mut shell);
+        let mine = note_words(&mut shell);
         if waits != Moved {
             let waited = shell.selected_session().unwrap();
             shell.click_through(&["Session", "Use disk version", "DM screen"]);
@@ -199,7 +199,7 @@ fn play_goes_on_while_a_note_waits() {
             shell.update_and_notify(move |root| root.app.sessions.open(waited));
             shell.click("Recent actions");
             shell.click_starting("Undo reload");
-            assert_eq!(session_words(&mut shell), mine, "{of}: the reload in play");
+            assert_eq!(note_words(&mut shell), mine, "{of}: the reload in play");
             assert!(shell.read_app(|app| app.sessions.gv_conflict()), "{of}");
             shell.click("DM screen");
         }
@@ -207,7 +207,7 @@ fn play_goes_on_while_a_note_waits() {
         // The same choice as before play, on each page.
         shell.click("End play");
         assert_eq!(shell.explicit_play(), None, "{of}");
-        assert_eq!(session_words(&mut shell), mine, "{of}");
+        assert_eq!(note_words(&mut shell), mine, "{of}");
         shell.click("Resume play");
         assert_eq!(
             shell.explicit_play(),
@@ -221,10 +221,10 @@ fn play_goes_on_while_a_note_waits() {
             shell.click_starting("Save my draft to ");
         } else {
             shell.click("Use disk version");
-            let disk = session_words(&mut shell);
+            let disk = note_words(&mut shell);
             assert!(before[1].ends_with(&disk), "{of}: {disk}");
             shell.click_starting("Undo reload");
-            assert_eq!(session_words(&mut shell), mine, "{of}");
+            assert_eq!(note_words(&mut shell), mine, "{of}");
             shell.click("Overwrite with my draft");
         }
         assert!(!shell.read_app(|app| app.sessions.gv_locked()), "{of}");
@@ -244,7 +244,7 @@ fn words_in_a_note_that_waits_come_back_after_a_crash() {
     shell.click_through(&["DM screen", "Play session"]);
     shell.press("alt-2 enter");
     shell.type_text("Fog. ");
-    let mine = session_words(&mut shell);
+    let mine = note_words(&mut shell);
     assert!(mine.contains("Fog. "));
     // Only the timer of the local draft runs. Nothing is written on the way out.
     shell.advance_clock(std::time::Duration::from_secs(2));
@@ -252,7 +252,7 @@ fn words_in_a_note_that_waits_come_back_after_a_crash() {
     shell.update_app(|app| app.recovery.finish_writes(true));
     let mut shell = shell.restart(NAME, Exit::Crash);
     shell.click("Session");
-    assert_eq!(session_words(&mut shell), mine);
+    assert_eq!(note_words(&mut shell), mine);
     assert!(shell.read_app(|app| app.sessions.gv_conflict()));
     assert_eq!(fs::read(&file).unwrap(), before);
     shell.click_through(&["DM screen", "Resume session"]);
@@ -289,9 +289,9 @@ fn two_files_of_one_session_stop_play_until_the_dm_chooses() {
     assert_eq!(shell.explicit_play(), session);
 }
 
-/// The question before a second play offers a new session. While a note waits, that button says why.
+/// Each way to a new session says why it waits while a note does, and opens no form.
 #[test]
-fn new_session_in_the_played_question_says_why_it_waits() {
+fn a_new_session_says_why_it_waits() {
     let mut shell = at("screen-waits-played", SIZES[0]);
     shell.click_through(&["DM screen", "New session"]);
     shell.type_in("Session title", "Harbor raid");
@@ -314,4 +314,20 @@ fn new_session_in_the_played_question_says_why_it_waits() {
     shell.press("escape ctrl-n");
     assert_eq!(shell.page(), Page::Screen);
     shell.expect_words(why);
+    shell.click("Session");
+    shell.press("ctrl-n");
+    shell.expect_words(why);
+    shell.click("Prepare the next session");
+    // With its only file gone, the Timeline has no session to offer.
+    let file = session_file(&mut shell);
+    fs::remove_file(file).unwrap();
+    shell.update_app(|app| app.sessions.check_files());
+    shell.click("Timeline");
+    let new = shell
+        .expect_unclipped("id:timeline-create-session")
+        .center();
+    shell.hint_at(new, why);
+    shell.click_at(new);
+    assert_eq!(shell.page(), Page::Timeline);
+    assert!(shell.read_app(|app| app.sessions.form.is_none()));
 }

@@ -3148,7 +3148,7 @@ fn a_run_folder_that_goes_away_is_a_fault_and_not_an_empty_list() {
     let count = |desk: &mut Desk| {
         desk.page.read_runs_again(&active);
         desk.page.read_runs_again(&active);
-        desk.page.saved_runs().unfinished_count()
+        desk.page.saved_runs().paused().count()
     };
     desk.page.set_folder(CombatFolder::Runs, "Unsaved folder");
     assert_eq!(count(&mut desk), 1, "an unsaved folder is not read");
@@ -3167,13 +3167,13 @@ fn a_run_folder_that_goes_away_is_a_fault_and_not_an_empty_list() {
     desk.page
         .list_act(ListAction::Delete(run.target()), &active);
     assert_eq!(
-        (run.path.exists(), desk.page.saved_runs().unfinished_count()),
+        (run.path.exists(), desk.page.saved_runs().paused().count()),
         (false, 0)
     );
     let undo = format!("Undo delete fight “{}”", run.encounter);
     assert_eq!(desk.undo(&undo), None);
     assert_eq!(fs::read(&run.path).unwrap(), kept);
-    assert_eq!(desk.page.saved_runs().unfinished_count(), 1);
+    assert_eq!(desk.page.saved_runs().paused().count(), 1);
 }
 
 #[test]

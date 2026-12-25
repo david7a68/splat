@@ -1281,7 +1281,7 @@ impl Snapshot {
             } else {
                 "most recently closed first"
             }),
-            runs_unread: unread.map(|fault| fault.list_words(false)),
+            runs_unread: unread.map(|fault| fault.list_words()),
             history_empty: history_empty.then_some("No ended fights yet."),
             played: kept,
         };

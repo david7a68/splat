@@ -87,12 +87,6 @@ fn count(events: usize, notes: usize) -> Option<String> {
     (!both.is_empty()).then(|| both.join(" and "))
 }
 
-/// The button of the offer.
-fn button(evening: &Evening) -> Option<String> {
-    let words = count(evening.events.len(), evening.notes.notes.len())?;
-    Some(format!("Add {words}"))
-}
-
 /// The campaign's own World notes, with or without a type. Enter on a new link makes one without.
 fn world_notes(index: &ContentIndex) -> impl Iterator<Item = (Uuid, String)> {
     let items = index.items.iter().map(AsRef::<Item>::as_ref);
@@ -218,7 +212,8 @@ impl Sessions {
         let left = self.left_of(&evening, book, index).unwrap_or_default();
         evening.events = left.events.into_iter().map(|(id, _)| id).collect();
         evening.notes.notes = left.notes.into_iter().map(|(note, _)| note).collect();
-        if let Some(label) = button(&evening) {
+        if let Some(words) = count(evening.events.len(), evening.notes.notes.len()) {
+            let label = format!("Add {words}");
             let add = move |sessions: &mut Self| {
                 sessions.asks.push(Ask::Evening(evening.clone()));
             };
@@ -242,7 +237,11 @@ impl Sessions {
                 .offer(WRITE, move |sessions| sessions.write_what_happened(session));
         }
         if self.place_of(session) == Some(0) {
-            self.acts.offer(NEXT, Self::gv_start_new_session);
+            self.acts.offer(NEXT, |sessions| {
+                if let Err(why) = sessions.gv_start_new_session() {
+                    sessions.acts.refuse(why);
+                }
+            });
         }
         self.acts.ask_next();
     }

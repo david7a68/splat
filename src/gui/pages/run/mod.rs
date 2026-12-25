@@ -33,7 +33,7 @@ use gpui::{
 };
 
 pub(crate) use header::turn_reminder;
-pub(crate) use keys::{KeySource, key_listener, note_keyboard};
+pub(crate) use keys::{KeySource, key_listener, note_keyboard, sections as key_sections};
 pub(crate) use live::{beside, beside_has_keyboard};
 pub(crate) use strip::{back_label, render_strip, strip_height};
 
@@ -124,10 +124,6 @@ pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
         .collect();
 }
 
-pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
-    keys::sections()
-}
-
 fn compact(available: Pixels, whole: Pixels) -> bool {
     f32::from(available) - design::side_panel_width(f32::from(whole)) < theme::RUN_COMPACT.max_width
 }
@@ -177,7 +173,7 @@ pub(crate) fn page_keys(
     area: gpui::Stateful<gpui::Div>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
-    page_scope()
+    kit::PaneStop::new("run-page")
         .surface_in(area, "RunPage")
         .on_key_down(key_listener(cx, KeySource::Page))
 }
@@ -472,8 +468,4 @@ pub(crate) fn added(
             allow: |root| root.app.encounters.run().is_some(),
         },
     )
-}
-
-fn page_scope() -> kit::PaneStop {
-    kit::PaneStop::new("run-page")
 }

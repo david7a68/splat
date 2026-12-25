@@ -1,6 +1,6 @@
 //! Quick actions and Due notices: the trackers' own acts from a tile, with their one result.
 use super::*;
-use crate::gui::pages::trackers::tests::{change, press_in_view, value, write_ledger};
+use crate::gui::pages::trackers::tests::{change, press_in_view, typed, value, write_ledger};
 use crate::trackers::view::AskedIn;
 
 const RACE_ACTIONS: &str = r#"[
@@ -60,10 +60,6 @@ fn clock(shell: &mut Shell) -> i64 {
     value(shell, "race_clock", None)
 }
 
-fn asking(shell: &mut Shell) -> Option<String> {
-    shell.read_app(|app| Some(app.trackers.asking.as_ref()?.typed.clone()))
-}
-
 #[test]
 fn a_quick_action_is_the_trackers_own_act() {
     let mut shell = race("screen-quick", SIZES[1]);
@@ -98,9 +94,9 @@ fn a_quick_action_is_the_trackers_own_act() {
     shell.press("enter");
     shell.click("Set value: Watch");
     shell.type_text("7");
-    assert_eq!(asking(&mut shell).as_deref(), Some("7"));
+    assert_eq!(typed(&mut shell).as_deref(), Some("7"));
     shell.choose_menu("More actions for Watch", "Delete tracker");
-    assert_eq!(asking(&mut shell), None);
+    assert_eq!(typed(&mut shell), None);
     shell.press("alt-1 1");
     assert_eq!(
         clock(&mut shell),
@@ -112,19 +108,19 @@ fn a_quick_action_is_the_trackers_own_act() {
     // An amount that waits in Trackers goes when Trackers does, and the digits act again.
     shell.click(Query::under("trackers-scroll", "Fight minute…"));
     shell.type_text("7");
-    assert_eq!(asking(&mut shell).as_deref(), Some("7"));
+    assert_eq!(typed(&mut shell).as_deref(), Some("7"));
     shell.press("ctrl-k ctrl-k alt-1 1");
     assert_eq!(clock(&mut shell), 20, "a digit presses its action");
-    assert_eq!(asking(&mut shell), None);
+    assert_eq!(typed(&mut shell), None);
 
     // The amount: its digits are the field's, and the field belongs to this tile.
     let fourth = shell.expect_unclipped(SEAL);
     shell.press("3");
     shell.focus_window_again();
-    assert_eq!(asking(&mut shell).as_deref(), Some(""));
+    assert_eq!(typed(&mut shell).as_deref(), Some(""));
     shell.type_text("2");
     shell.update_app(|app| app.trackers.end_asking(&AskedIn::Trackers, false));
-    assert_eq!(asking(&mut shell).as_deref(), Some("2"));
+    assert_eq!(typed(&mut shell).as_deref(), Some("2"));
     assert_eq!(shell.expect_unclipped(SEAL), fourth, "nothing moves");
     shell.capture("screen-quick__01-amount__1920x1080");
     shell.expect_tile_text("quick", "Number keys paused", "while the field is open");
@@ -181,7 +177,7 @@ fn a_quick_action_is_the_trackers_own_act() {
     let before = taken(&mut shell);
     shell.press("alt-2 2");
     shell.type_text("5");
-    assert_eq!(asking(&mut shell).as_deref(), Some("5"));
+    assert_eq!(typed(&mut shell).as_deref(), Some("5"));
     shell.click("Party");
     shell.press("alt-left 1");
     assert_eq!(
@@ -207,7 +203,7 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     ask(&mut shell, "5");
     shell.press("enter");
     assert_eq!(
-        (clock(&mut shell), asking(&mut shell).as_deref()),
+        (clock(&mut shell), typed(&mut shell).as_deref()),
         (0, Some("5"))
     );
     assert!(footer_words(&mut shell).contains("Nothing was recorded for Fight minute."));
@@ -217,24 +213,10 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     let first = shell.selected_session().unwrap();
     let before = fs::read(&ledger).ok();
     ask(&mut shell, "6");
-    shell.update_and_notify(|root| {
-        assert!(
-            root.app
-                .sessions
-                .play_shown(newer, &root.app.timeline)
-                .is_ok()
-        )
-    });
+    shell.play_shown(newer);
     shell.press("enter");
     assert_eq!(fs::read(&ledger).ok(), before, "neither session gets it");
-    shell.update_and_notify(|root| {
-        assert!(
-            root.app
-                .sessions
-                .play_shown(first, &root.app.timeline)
-                .is_ok()
-        )
-    });
+    shell.play_shown(first);
     // The rule changes while the field is open.
     ask(&mut shell, "4");
     let minus = words.replace(
@@ -247,7 +229,7 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     });
     shell.press("enter");
     assert_eq!(
-        (clock(&mut shell), asking(&mut shell).as_deref()),
+        (clock(&mut shell), typed(&mut shell).as_deref()),
         (0, Some("4"))
     );
     assert!(footer_words(&mut shell).contains("The house rule note changed."));
@@ -257,7 +239,7 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     // The rule has no action of that name any more: the question ends, and the keys work.
     ask(&mut shell, "8");
     changed(&mut shell, &words.replace("Fight minute", "Fight round"));
-    assert_eq!(asking(&mut shell), None);
+    assert_eq!(typed(&mut shell), None);
     assert!(!shell.shows_text("Number keys paused"));
     changed(&mut shell, &words);
     // A change of grid ends the field, before the keys that follow it.
@@ -271,13 +253,13 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
         keystroke("5"),
         keystroke("enter"),
     ]);
-    assert_eq!((clock(&mut shell), asking(&mut shell)), (0, None));
+    assert_eq!((clock(&mut shell), typed(&mut shell)), (0, None));
     // A sync takes the action out of the tile: its field ends and the other keys work.
     shell.press("ctrl-1");
     ask(&mut shell, "3");
     let gone = r#"{ "tracker": "race_clock", "label": "Fight minute", "does": { "add": "ask" } },"#;
     write_screen(&mut shell, &tiles_file().replacen(gone, "", 1));
-    assert_eq!(asking(&mut shell), None);
+    assert_eq!(typed(&mut shell), None);
     shell.press("alt-1 1");
     assert_eq!(clock(&mut shell), 10);
 }
@@ -440,10 +422,7 @@ fn a_new_quick_actions_tile_keeps_its_draft() {
     shell.click("Enter room · Elapsed race time +10");
     let mut shell = shell.reopen(name);
     shell.expect_index();
-    shell.click_through(&[
-        "id:rail-saved-drafts-trigger",
-        "Table · New quick actions tile · DM screen",
-    ]);
+    shell.open_draft("Table · New quick actions tile · DM screen");
     let file = shell.screen_file();
     file.expect_bytes(empty.as_bytes(), "recovery adds no tile");
     shell.click("Save actions");

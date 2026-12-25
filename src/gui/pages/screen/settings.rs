@@ -609,7 +609,7 @@ pub(super) fn save(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
             close(root, cx);
             match (added, field) {
                 (Some(tile), _) => arrange::focus(root, &tile, window, cx),
-                (None, Field::Tab(..)) => root.place_lookup(window, cx),
+                (None, Field::Tab(..)) => root.place_lookup(),
                 _ => {}
             }
         }
@@ -645,7 +645,7 @@ fn write(
         }
         (Field::AddSection(..), Some(kind)) => {
             let new = New::tab(&field.tile().ok_or("No tile.")?.tile, kind);
-            tabs::put(root, field.grid(), new, window, cx)?;
+            tabs::put(root, field.grid(), new)?;
         }
         (Field::Tab(..), Some(kind)) => {
             let key = field.tab_key().ok_or("No tab.")?;

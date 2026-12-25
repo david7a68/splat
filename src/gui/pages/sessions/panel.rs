@@ -51,9 +51,7 @@ pub(crate) fn render(
             .action(
                 kit::Button::primary("notes-panel-new", "New session")
                     .opens_form()
-                    .on_click(kit::clicked(cx, |root| {
-                        root.app.sessions.gv_start_new_session();
-                    })),
+                    .on_click(kit::clicked(cx, super::planner::start_new_session)),
             )
             .into_any_element(),
         NotesPanel::Waits => {

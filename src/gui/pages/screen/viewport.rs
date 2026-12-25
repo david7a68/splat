@@ -237,14 +237,13 @@ impl Room {
             rows
         };
         let room = self.height - f32::from(XS * 2.);
-        self.chosen
-            .unwrap_or_else(|| RowHeight::fit(room, rows, GAP))
+        self.chosen.unwrap_or_else(|| RowHeight::fit(room, rows))
     }
 
     /// Draw tiles in reading order from the scroll `from`, which moves as far as the tile `reveal`
     /// needs.
     fn draw(&self, tiles: &[(&str, Place)], from: Point<Pixels>, reveal: Option<&str>) -> Drawn {
-        let column = screen::column_width(self.width, GAP);
+        let column = screen::column_width(self.width);
         let rows = tiles.iter().map(|(_, place)| place.end_row());
         let row = self.row(rows.max().unwrap_or(0)).px();
         let (laid, height) = super::tile_layout(tiles.to_vec(), px(self.width), row, false);

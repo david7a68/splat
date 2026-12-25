@@ -19,11 +19,11 @@ pub(crate) const ROAD: &str = "# Road\n\n## On the road\n\n<!-- splat:rolls key=
 const NOTES: &str = "Notes on this event";
 const ADD_TO: &str = "Session for new events";
 
-fn events(shell: &mut Shell) -> Vec<Event> {
+pub(crate) fn events(shell: &mut Shell) -> Vec<Event> {
     shell.read_app(|app| app.timeline.events().to_vec())
 }
 
-fn event(shell: &mut Shell, id: &str) -> Event {
+pub(crate) fn event(shell: &mut Shell, id: &str) -> Event {
     let events = events(shell);
     events.into_iter().find(|event| event.id == id).unwrap()
 }

@@ -1,7 +1,7 @@
 //! A note as lines: one list item, one paragraph or one table row each. A line that links to
 use super::each_link;
 use crate::note_draft::headings::{block_id_start, heading_of};
-use splat::content::written::{self, Fenced};
+use splat::content::written::{self, Fenced, bullet};
 use std::collections::HashMap;
 
 pub const LOG: &str = "Log";
@@ -269,11 +269,6 @@ impl Line {
         let at = crate::matching::first_found(&words, &names).map_or(0, |found| found.start);
         crate::matching::cut_around(&words, at, width)
     }
-}
-
-fn bullet(line: &str) -> Option<&str> {
-    let markers = ["- ", "* ", "+ "];
-    markers.iter().find_map(|marker| line.strip_prefix(marker))
 }
 
 fn list_marker(line: &str) -> Option<&str> {

@@ -328,7 +328,7 @@ fn result(
 fn assign(root: &SplatRoot, id: &str, check: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
     let key = part(Host::Timeline, id, &format!("assign-{check}"));
     if root.app.timeline_page.session_choices.is_empty() {
-        return super::pickers::new_session(key, cx).into_any_element();
+        return super::pickers::new_session(key, root, cx).into_any_element();
     }
     let owner = id.to_owned();
     let choose = move |root: &mut SplatRoot, to: Option<Session>| {

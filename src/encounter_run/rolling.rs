@@ -468,7 +468,7 @@ fn legendary_cost(armed: &Armed, body: &str) -> Option<usize> {
 fn item_at(paragraph: &str, line: usize) -> String {
     let lines: Vec<&str> = paragraph.lines().collect();
     let mark = |line: &str| {
-        let bullet = ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark));
+        let bullet = splat::content::written::bullet(line).is_some();
         (bullet, !rolls::numbered(line).0.is_empty())
     };
     let titled = |at: &usize| {

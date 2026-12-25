@@ -880,11 +880,11 @@ fn a_place_stays_on_the_grid_and_clear_of_other_tiles() {
 
     // The columns keep their least width in a narrow window.
     let tiles = || vec![((), party.place)];
-    let (laid, height) = lay(tiles(), 12.0 * 50.0 + 11.0 * 16.0, 72.0, 16.0);
+    let (laid, height) = lay(tiles(), 12.0 * 50.0 + 11.0 * 16.0, 72.0);
     assert_eq!((laid[0].1.width, height), (248.0, 248.0));
     assert_eq!(
-        lay(tiles(), 400.0, 72.0, 16.0),
-        lay(tiles(), MIN_GRID_WIDTH, 72.0, 16.0)
+        lay(tiles(), 400.0, 72.0),
+        lay(tiles(), MIN_GRID_WIDTH, 72.0)
     );
-    assert_eq!(cell_at(70.0, 89.0, 50.0, 72.0, 16.0), (1, 1));
+    assert_eq!(cell_at(70.0, 89.0, 50.0, 72.0), (1, 1));
 }

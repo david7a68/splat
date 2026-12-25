@@ -148,17 +148,14 @@ impl Sessions {
     }
 
     pub fn agenda_open(&self) -> bool {
-        self.agenda != Agenda::Closed && (self.panel_available() || self.gv_editing_details())
+        self.agenda && (self.panel_available() || self.gv_editing_details())
     }
 
     pub fn toggle_agenda(&mut self) {
         // An act that changed the rows while they were hidden asked for one of them. That is over.
         self.scenes.reveal = None;
-        self.agenda = match self.agenda {
-            Agenda::Closed => Agenda::Open,
-            Agenda::Open => Agenda::Closed,
-        };
-        self.scenes.opens = self.agenda == Agenda::Open;
+        self.agenda = !self.agenda;
+        self.scenes.opens = self.agenda;
     }
 
     /// The session whose notes the panel shows. There is none while play waits for the DM, or while

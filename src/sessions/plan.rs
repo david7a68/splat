@@ -5,14 +5,13 @@ use super::{
     plan_order::{Item, RowId, item_span},
 };
 use crate::{
-    design::memo::Revision,
+    design::{memo::Revision, resolved::Resolved},
     encounter_run::{DeletedRun, FightSummary, RunTarget, SavedRunInfo},
     encounters::{DraftFight, PlanFight},
     lookup::{ContentIndex, card::Destination},
-    resolved::Resolved,
     saved_runs::SavedRuns,
     sessions::{
-        ActFault, Draft, Headings, NoteUndo, PlanLine, PlanLink, add_scene, bare, change_line,
+        ActFault, Draft, Headings, NoteUndo, PlanLink, TaskLine, add_scene, bare, change_line,
         plain_links, plan_entries_in, ticked, xp_in_note,
     },
     timeline::{self, Book, checks},
@@ -176,10 +175,8 @@ pub enum What {
 }
 
 /// The rest that a task to do in the plan stands for.
-fn planned_rest(line: &PlanLine) -> Option<timeline::Kind> {
-    let PlanLine::Task(task) = line else {
-        return None;
-    };
+fn planned_rest(line: Option<&TaskLine>) -> Option<timeline::Kind> {
+    let task = line?;
     let rests = [timeline::Kind::ShortRest, timeline::Kind::LongRest];
     let mut rests = rests.into_iter().filter(|_| !task.done);
     rests.find(|rest| rest.word() == task.words)
@@ -405,8 +402,8 @@ impl Rows {
             let id = item.id(&mut seen);
             let mut rows = Vec::new();
             // A task that does not start with a fight is a scene: the note shows it.
-            let scene = matches!(entry.line, PlanLine::Task(_)) && !entry.is_fight_line(targets);
-            let rest = planned_rest(&entry.line);
+            let scene = entry.line.is_some() && !entry.is_fight_line(targets);
+            let rest = planned_rest(entry.line.as_ref());
             rows.extend(rest.map(|rest| (rest.word().to_owned(), What::Rest(rest), None)));
             for link in entry.links {
                 let Some((name, mut what)) = read(&link.name, scene) else {
@@ -809,7 +806,7 @@ impl Sessions {
     /// `note` was written while it was not open.
     pub(super) fn read_note_again(&mut self, note: Uuid, path: &Path) {
         if self.gv_note_of(note).is_some_and(|note| note.path == path) {
-            self.read_file_again(path);
+            self.read_files_again([path]);
         } else {
             self.refresh();
         }
@@ -1100,11 +1097,8 @@ impl Sessions {
     pub fn complete_rest(&mut self, session: Uuid, rest: &str) -> Result<Option<NoteUndo>, String> {
         self.words_revision(session);
         let words = self.words_of(session).unwrap_or_default();
-        let mut lines = crate::sessions::plan_lines(words).into_iter();
-        let task = lines.find_map(|line| match line {
-            PlanLine::Task(task) if !task.done && task.words == rest => Some(task),
-            _ => None,
-        });
+        let mut tasks = crate::sessions::plan_lines(words).into_iter().flatten();
+        let task = tasks.find(|task| !task.done && task.words == rest);
         let Some(task) = task else { return Ok(None) };
         let line = ticked(&task.line, true);
         let done = self.with_note(session, |draft| {

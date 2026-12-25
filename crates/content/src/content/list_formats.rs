@@ -1538,18 +1538,15 @@ pub enum PackageLine<'a> {
 
 pub fn package_line(raw: &str) -> PackageLine<'_> {
     let trimmed = raw.trim_start();
-    let listed = ["- ", "* ", "+ "]
-        .iter()
-        .any(|prefix| trimmed.starts_with(prefix));
+    let listed = super::written::bullet(trimmed);
     if raw.len() != trimmed.len()
-        && listed
-        && let Some(only) = trimmed.get(2..).and_then(|s| s.strip_prefix("Only:"))
+        && let Some(only) = listed.and_then(|words| words.strip_prefix("Only:"))
     {
         return PackageLine::Only(only);
     }
     if trimmed.is_empty() || (trimmed.starts_with("%%") && trimmed.ends_with("%%")) {
         PackageLine::Blank
-    } else if listed {
+    } else if listed.is_some() {
         PackageLine::Item(trimmed)
     } else {
         PackageLine::Prose
