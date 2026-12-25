@@ -804,6 +804,28 @@ fn a_row_that_the_dm_adds_to_an_item_stays_readable() {
 }
 
 #[test]
+fn a_creature_without_a_stat_block_takes_an_edit() {
+    let front = "---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000001\nsplat_kind: creature\nsplat_name: Moss Hound # home\n---\n";
+    let stats = map([("max_hp", map([("value", 20.into())]))]);
+    for body in [
+        "\n# Moss Hound\n\nKeep this prose.\n",
+        "Keep this prose.",
+        "\n# Moss Hound\n\n## Stat block\n\nKeep this prose.\n",
+        "",
+    ] {
+        let text = format!("{front}{body}");
+        let edit = |change| formats::patch_model(&text, &[change]).unwrap();
+        let named = edit(("splat_name", Some("Fen Hound".into())));
+        assert_eq!(named, text.replacen("Moss Hound", "Fen Hound", 1));
+        let saved = edit(("splat_stats", Some(stats.clone())));
+        assert_eq!(parse(&saved).stat("max_hp"), Some(20), "{saved}");
+        for words in body.split("\n\n") {
+            assert!(saved.starts_with(front) && saved.contains(words), "{saved}");
+        }
+    }
+}
+
+#[test]
 fn copied_roster_rows_get_their_own_slot_and_a_party_member_stays_once() {
     let row = "| enemies | 1 | [goblin warrior](splat:dnd2024:creatures/goblin_warrior) |  | HP +5 |  %% splat slot=actor_one %% |";
     for (kept, rows) in [("initial: {temp_hp: 9}", 2), ("party_slot: lead", 1)] {

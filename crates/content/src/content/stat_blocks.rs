@@ -1479,7 +1479,11 @@ pub(super) fn patch(
     let (rendered, new_extras) = section_and_extras(expected, kind)?;
     let (old_rendered, old_extras) = section_and_extras(&entry.fields, kind)?;
     let mut edits = Vec::new();
-    let section = stat_section(&after, kind);
+    if stat_section(&after, kind).is_none() {
+        let (front, body) = crate::split_note(&after).ok_or("Properties not found")?;
+        after = format!("{front}{}", insert_section(body, &rendered, kind));
+    }
+    let section = stat_section(&after, kind).ok_or("Stat section not found")?;
     let desired = stat_section(&rendered, kind).ok_or("Missing stat table")?;
     let old = stat_section(&old_rendered, kind).ok_or("Missing stat table")?;
     for head in [headers(kind)]
@@ -1488,7 +1492,7 @@ pub(super) fn patch(
     {
         let desired = desired.table(head).ok_or("Missing stat table")?;
         let old = old.table(head).ok_or("Missing stat table")?;
-        let actual = section.as_ref().and_then(|s| s.table(head));
+        let actual = section.table(head);
         let mut additions = String::new();
         let abilities = head == ABILITY_HEADERS;
         let order = if abilities {
@@ -1562,11 +1566,7 @@ pub(super) fn patch(
             }
         }
         if !additions.is_empty() {
-            let at = section
-                .as_ref()
-                .ok_or("Stat section not found")?
-                .range()
-                .end;
+            let at = section.range().end;
             let header = head.join(" | ");
             let separator = vec!["---"; head.len()].join(" | ");
             edits.push((
