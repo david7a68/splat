@@ -4468,9 +4468,9 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
     shell.click_starting("Continue processing:");
     assert_eq!(read(), own);
+    shell.expect_contains("It replaces the summary");
     // The question about its results approves nothing for another button.
     shell.click_through(&[&menu, "Process again…"]);
-    shell.expect_contains("It replaces the summary");
     shell.click_starting("Continue processing:");
     assert_eq!(read(), own);
 

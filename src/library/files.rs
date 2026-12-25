@@ -319,19 +319,9 @@ pub fn read_disk(root: &Path, relative: &str) -> Result<Option<String>, FileFaul
 }
 
 pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
-    checked_note_path(root, relative, || {
-        "The package folder is now a symbolic link. Add the folder that it leads to.".into()
-    })
-}
-
-pub(crate) fn checked_note_path(
-    root: &Path,
-    relative: &str,
-    linked_root: impl FnOnce() -> String,
-) -> Result<PathBuf, String> {
     let link = |path: &Path| fs::symlink_metadata(path).map(|meta| meta.file_type().is_symlink());
     if link(root).map_err(|error| FileFault::read(root, &error).message())? {
-        return Err(linked_root());
+        return Err("The folder is now a symbolic link. Add the folder that it leads to.".into());
     }
     if let Some(rule) = note_path_rule(relative) {
         return Err(rule.into());
@@ -471,6 +461,21 @@ fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>,
     Ok(notes)
 }
 
+fn campaign_notes(campaign: &Campaign, folder: &content::Folder) -> Result<Vec<Note>, String> {
+    let owner = Owner::Campaign(campaign.clone());
+    let mut notes = Vec::new();
+    for entry in folder.entries.iter().filter(|entry| {
+        entry.kind != "campaign" && !splat::character::campaign_package::is_manifest(entry)
+    }) {
+        let text = loaded_text(&campaign.path, folder, &entry.path)?;
+        notes.push(Note::from_entry(entry.clone(), text, owner.clone()));
+    }
+    for error in folder.errors.iter().cloned() {
+        notes.push(problem_note(&campaign.path, folder, error, owner.clone())?);
+    }
+    Ok(notes)
+}
+
 fn builtin_notes() -> Result<Vec<Note>, String> {
     let entries = content::definitions::entries()?.iter().cloned();
     let note = |entry: Entry| {
@@ -484,7 +489,7 @@ fn builtin_notes() -> Result<Vec<Note>, String> {
     entries.map(note).collect()
 }
 
-/// Read all sources. A package that cannot be read stops only itself.
+/// Read all sources. A package or a campaign that cannot be read stops only itself.
 pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loaded, String> {
     let mut notes = builtin_notes()?;
     let mut load_errors = Vec::new();
@@ -515,20 +520,8 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
         folders.push(read);
     }
     if let Some(campaign) = campaign {
-        let owner = Owner::Campaign(campaign.clone());
-        let read = content::read_folder(&campaign.path);
-        if let Ok(folder) = &read {
-            for entry in folder.entries.iter().filter(|entry| {
-                entry.kind != "campaign" && !splat::character::campaign_package::is_manifest(entry)
-            }) {
-                let text = loaded_text(&campaign.path, folder, &entry.path)?;
-                notes.push(Note::from_entry(entry.clone(), text, owner.clone()));
-            }
-            for error in folder.errors.iter().cloned() {
-                notes.push(problem_note(&campaign.path, folder, error, owner.clone())?);
-            }
-        }
-        let choices = read.and_then(|folder| {
+        let choices = content::read_folder(&campaign.path).and_then(|folder| {
+            notes.extend(campaign_notes(campaign, &folder)?);
             let document = CampaignDocument::from_folder(campaign, &folder)?;
             folders.push(Ok(folder));
             let catalogue = Catalogue::from_folders(modules, Some(campaign), folders)?;

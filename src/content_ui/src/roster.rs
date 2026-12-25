@@ -218,7 +218,10 @@ impl FightAfter<'_> {
 }
 
 pub fn change_preview(row: &Row) -> String {
-    let numbers = |text: &str| {
+    let shown = |text: &str| {
+        if ["Name", "Side", "Starting conditions", "Note"].contains(&row.label) {
+            return text.to_owned();
+        }
         let mut out = String::new();
         let mut rest = text;
         while let Some(at) = rest.find(|c: char| c.is_ascii_digit() || c == '-') {
@@ -246,9 +249,9 @@ pub fn change_preview(row: &Row) -> String {
             "Maximum HP" | "AC" | "Speed" | "Initiative bonus"
         )
     {
-        return format!("Fixed at {}{place}", numbers(base));
+        return format!("Fixed at {}{place}", shown(base));
     }
-    format!("{} → {}{place}", numbers(base), numbers(&row.changed))
+    format!("{} → {}{place}", shown(base), shown(&row.changed))
 }
 
 pub fn calendar_date(seconds: u64) -> String {

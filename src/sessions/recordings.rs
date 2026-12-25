@@ -700,7 +700,7 @@ impl Sessions {
             return self.acts.refuse(why);
         }
         self.confirm_again = None;
-        if !recording.can_continue() && replace.is_none() {
+        if recording.has(Made::Summary) && replace.is_none() {
             self.confirm_again = Some(Replace::of(&recording.path));
             return;
         }
