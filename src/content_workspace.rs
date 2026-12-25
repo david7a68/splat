@@ -2877,6 +2877,7 @@ impl CopyPlan {
             text: file.text,
             dependency_files: seen
                 .iter()
+                .filter(|id| **id != source.entry.id)
                 .filter_map(|id| catalogue.files.get(id).cloned())
                 .collect(),
             dependencies: dependencies.into_iter().collect(),
@@ -4536,5 +4537,39 @@ mod tests {
                 "{editor}: the DM reads which line to correct, and how"
             );
         }
+    }
+
+    #[test]
+    fn a_copy_says_that_its_own_source_changed() {
+        let temp = tempfile::tempdir().unwrap();
+        let source_root = temp.path().join("campaign");
+        let destination = temp.path().join("package");
+        fs::create_dir_all(&source_root).unwrap();
+        fs::create_dir_all(&destination).unwrap();
+        let text = note_text("Watch Captain", "creature", None);
+        let entry = Entry::parse("Watch Captain.md", &text).unwrap();
+        let path = source_root.join(&entry.path);
+        fs::write(&path, &text).unwrap();
+        let mut catalogue = Catalogue::default();
+        catalogue
+            .files
+            .insert(entry.id, (path.clone(), text.as_str().into()));
+        catalogue
+            .insert(entry.clone(), Uuid::new_v4(), false)
+            .unwrap();
+        let source = CopySource {
+            entry,
+            text: text.clone(),
+            root: Some(source_root),
+            campaign: None,
+        };
+        let plan = CopyPlan::prepare(&source, &destination, None, "Watch Captain", "", &catalogue)
+            .unwrap();
+        fs::write(&path, format!("{text}\nA new line.\n")).unwrap();
+        let why = plan.save().err().unwrap();
+        assert!(
+            why.starts_with("The source changed on disk."),
+            "the DM learns that the copied note changed, and not another entry: {why}"
+        );
     }
 }
