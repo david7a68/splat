@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 imbl = "7.0.2"
-jiff = { version = "1", default-features = false, features = ["std"] }
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 splat-campaign = { path = "../../crates/campaign" }
 splat-character = { path = "../../crates/character" }
 splat-content = { path = "../../crates/content" }

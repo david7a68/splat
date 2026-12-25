@@ -10,6 +10,8 @@ test-support = []
 
 [dependencies]
 base64 = "0.22"
+# The local time of the records in the Trash.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 pulldown-cmark = "0.13.6"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
@@ -20,7 +22,6 @@ tempfile = "3"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 # A rename that never replaces a file (`file_batch`): `renameat2` with NOREPLACE.
-# The system Trash (`file_batch::trash`): the user's id, and the local time of its records.
+# The system Trash (`file_batch::trash`): the user's id.
 [target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"
 rustix = { version = "1", features = ["fs", "process"] }
