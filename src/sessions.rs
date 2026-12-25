@@ -170,10 +170,7 @@ pub fn note_path(folder: &Path, number: u32, title: &str) -> PathBuf {
 
 fn scan_fault(path: &Path, error: &std::io::Error) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    format!(
-        "Not moved. {}",
-        crate::world::file_fault::FileFault::read(&*name, error).message()
-    )
+    crate::world::file_fault::FileFault::read(&*name, error).message()
 }
 
 pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
@@ -227,7 +224,7 @@ pub(crate) fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, S
     let old = folder(campaign)?;
     let new = resolve(campaign, name)?;
     let mut pairs = Vec::new();
-    for source in storage_files(&old)? {
+    for source in storage_files(&old).map_err(|why| format!("Not moved. {why}"))? {
         let target = new.join(source.strip_prefix(&old).unwrap_or(&source));
         if target.exists() {
             let target = target.display();

@@ -3109,6 +3109,20 @@ fn session_delete_and_undo() {
     });
     shell.expect_contains("No session notes yet");
     std::fs::remove_file(ford.path.with_file_name("Taken")).unwrap();
+    // One file that Splat cannot read holds the change, and the reason names it.
+    let bad = ford.path.with_file_name("Bad.md");
+    std::fs::write(&bad, [0xff, 0xfe, b'\n']).unwrap();
+    shell.update_and_notify(|root| {
+        let sessions = &mut root.app.sessions;
+        sessions.set_folder_text("Other");
+        sessions.folder_act(&root.app.timeline, crate::sessions::page::FolderAct::Move);
+        let why = sessions.folder_problem().unwrap();
+        assert!(
+            why.starts_with("Not changed. Splat cannot read Bad.md as text."),
+            "{why}"
+        );
+    });
+    std::fs::remove_file(&bad).unwrap();
     shell.update_app(|app| app.sessions.discard_folder());
     // Notes can stand in a folder that Splat cannot list.
     let shut = ford.path.with_file_name("Shut");
