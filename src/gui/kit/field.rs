@@ -793,22 +793,13 @@ impl EditorHandle {
     }
 
     pub fn select(&self, range: Range<usize>, cx: &mut App) {
-        self.select_with_direction(range, false, cx);
+        self.1
+            .update(cx, |input, cx| input.set_selected_range(range, cx));
     }
 
     pub fn selected(&self, cx: &App) -> (Range<usize>, bool) {
         let input = self.1.read(cx);
         (input.selected_range(), input.is_selection_reversed())
-    }
-
-    pub fn select_with_direction(&self, range: Range<usize>, reversed: bool, cx: &mut App) {
-        self.1.update(cx, |input, cx| {
-            input.set_selected_range_with_direction(range, reversed, cx);
-        });
-    }
-
-    pub fn shown_words(&self, cx: &App) -> SharedString {
-        self.0.read(cx).last.clone()
     }
 
     #[cfg(test)]

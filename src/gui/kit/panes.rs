@@ -7,7 +7,7 @@ use crate::gui::theme::{L, M, S};
 pub use forms::FormLayout;
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, Pixels, RenderOnce, ScrollHandle,
-    SharedString, Styled, Window, div, prelude::*, px,
+    SharedString, Styled, Window, div, prelude::*,
 };
 pub use results::message_footer;
 

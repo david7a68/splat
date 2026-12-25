@@ -177,8 +177,8 @@ pub const HAIRLINE_WIDTH: f32 = 1.0;
 pub const FOCUS_WIDTH: f32 = 2.0;
 
 pub const RAIL_WIDTH: f32 = 136.0;
-/// Past this window width the rail can afford a campaign's whole name.
 pub const RAIL_WIDE_WIDTH: f32 = 188.0;
+/// Past this window width the rail can afford a campaign's whole name.
 pub const RAIL_WIDE_FROM: f32 = 1400.0;
 /// A drag can take the rail this far, in a window with room for it.
 pub const RAIL_DRAG_MAX_WIDTH: f32 = 320.0;
@@ -238,7 +238,6 @@ pub struct RunScale {
     pub hp_max: f32,
     pub stat: f32,
     pub condition: f32,
-    pub mark: f32,
     /// The widest a roster row should be at this size, so a name stays near its HP.
     pub max_width: f32,
 }
@@ -251,7 +250,6 @@ pub const PARTY_SMALL: RunScale = RunScale {
     hp_max: 12.0,
     stat: 12.0,
     condition: 12.0,
-    mark: 12.0,
     max_width: 480.0,
 };
 /// The rows close up before a player leaves the tile.
@@ -266,7 +264,6 @@ pub const RUN_COMPACT: RunScale = RunScale {
     hp_max: 13.0,
     stat: 15.0,
     condition: 14.0,
-    mark: 12.0,
     max_width: 560.0,
 };
 pub const RUN_REGULAR: RunScale = RunScale {
@@ -276,7 +273,6 @@ pub const RUN_REGULAR: RunScale = RunScale {
     hp_max: 15.0,
     stat: 16.0,
     condition: 15.0,
-    mark: 13.0,
     max_width: 640.0,
 };
 pub const RUN_LARGE: RunScale = RunScale {
@@ -286,7 +282,6 @@ pub const RUN_LARGE: RunScale = RunScale {
     hp_max: 18.0,
     stat: 19.0,
     condition: 16.0,
-    mark: 14.0,
     max_width: 760.0,
 };
 

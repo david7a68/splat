@@ -1,14 +1,14 @@
 use crate::gui::kit;
 use crate::gui::theme::{
-    HAIRLINE_WIDTH, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt,
-    TypeFace, XS, colors,
+    HAIRLINE_WIDTH, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeFace, XS,
+    colors,
 };
 use crate::rolls::plain::{self, TileView};
 use crate::rolls::{RollSource, SpellOccurrence};
 use crate::state_context::StateContext;
 use gpui::{
     ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, prelude::FluentBuilder, px,
 };
 use splat::content::dice_text::RollLink;
 

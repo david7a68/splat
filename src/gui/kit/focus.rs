@@ -309,8 +309,6 @@ where
             }
         });
     if due {
-        #[cfg(test)]
-        super::probe::note_reveal();
         element = element.child(ask_to_be_seen());
     }
     match ring {
@@ -321,14 +319,12 @@ where
 }
 
 pub fn field_ask(focus: &FocusHandle, window: &Window, cx: &App) -> Option<impl IntoElement> {
-    due(focus, window, cx).then(|| {
-        #[cfg(test)]
-        super::probe::note_reveal();
-        ask_to_be_seen()
-    })
+    due(focus, window, cx).then(ask_to_be_seen)
 }
 
 fn ask_to_be_seen() -> impl IntoElement {
+    #[cfg(test)]
+    super::probe::note_reveal();
     super::on_prepaint(|bounds, window, cx| {
         if window.last_input_was_keyboard() {
             window.request_autoscroll(bounds);

@@ -262,12 +262,12 @@ const RULES: &[Rule] = &[
         find: By(dropdown_from_data),
         fix: "A list that grows with the campaign is a `kit::Picker`, which reads an index. A list that stays small is a decision: raise the count",
         bad: &[
-            r#"fn f() { Dropdown::new("s", "Session", labels.clone(), None); }"#,
+            r#"fn f() { Dropdown::keyed("s", "Session", labels.clone(), None); }"#,
             r#"fn f() { kit::Dropdown::keyed("k", "Kind", KINDS.iter().filter(|k| used(k)), None); }"#,
         ],
         good: &[
-            r#"fn f() { Dropdown::new("k", "Kind", ["A", "B"], None); }"#,
-            r#"fn f() { Dropdown::new("k", "Kind", &Kind::ALL.map(|k| k.word().trim()).to_vec(), None); }"#,
+            r#"fn f() { Dropdown::keyed("k", "Kind", ["A", "B"], None); }"#,
+            r#"fn f() { Dropdown::keyed("k", "Kind", &Kind::ALL.map(|k| k.word().trim()).to_vec(), None); }"#,
         ],
     },
     // The keyboard.
@@ -976,7 +976,7 @@ fn dropdown_from_data(code: &[Token]) -> Vec<usize> {
         let constant = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
         code[root - 1].text == "]" || code[root - 1].text.chars().all(constant)
     };
-    let mut found = all(code, &["Dropdown :: new (", "Dropdown :: keyed ("]);
+    let mut found = all(code, &["Dropdown :: keyed ("]);
     found.retain(|&open| !fixed(arguments(code, open)[2].clone()));
     found
 }

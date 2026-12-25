@@ -1,7 +1,5 @@
 use crate::gui::theme::{M, S, Type, colors};
-use gpui::{
-    Action, App, IntoElement, KeyBinding, Modifiers, ParentElement, SharedString, Styled, div, px,
-};
+use gpui::{Action, App, KeyBinding, Modifiers, ParentElement, SharedString, Styled, px};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

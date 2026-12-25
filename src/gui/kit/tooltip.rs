@@ -266,7 +266,9 @@ mod tests {
                     let button = kit::Button::secondary("button", WHOLE).fit();
                     kit::flex_row().child(button.on_click(press()))
                 })
-                .child(kit::Dropdown::new("menu", "Menu", [WHOLE], Some(WHOLE)).one_line())
+                .child(
+                    kit::Dropdown::keyed("menu", "Menu", [(WHOLE, WHOLE)], Some(WHOLE)).one_line(),
+                )
                 .child(kit::nav::NavItem::new("page", icon, WHOLE))
                 .child(kit::Checkbox::new("box", WHOLE, false).counted(3, px(160.)))
                 .child(kit::status(&kit::Status::new(icon, WHOLE, muted)).truncate())

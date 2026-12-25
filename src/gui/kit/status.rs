@@ -1,9 +1,9 @@
 use super::button::Press;
 use crate::gui::kit::flex_row;
-use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, TypeFace, XS, colors};
+use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XS, colors};
 use gpui::{
     App, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    SharedString, Styled, Window, div, prelude::*,
 };
 
 pub(crate) fn page_notice() -> Div {

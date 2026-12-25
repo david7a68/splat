@@ -1,9 +1,8 @@
 use crate::design::{HpState, hp_state};
-use crate::gui::icons;
+use crate::gui::kit::flex_row;
 use crate::gui::kit::motion::{self, Length};
-use crate::gui::kit::{flex_row, h_flex};
 use crate::gui::theme::TypeFace;
-use crate::gui::theme::{PARTY_SMALL, RunScale, S, Type, TypeExt, XS, colors};
+use crate::gui::theme::{PARTY_SMALL, RunScale, S, Type, TypeExt, colors};
 use gpui::{App, Div, Hsla, ParentElement, Pixels, Styled, Window, div, prelude::*, px, relative};
 
 pub fn emphasize(state: HpState) -> bool {
@@ -25,11 +24,9 @@ pub fn hp_color(state: HpState) -> Hsla {
 pub fn current_color(state: HpState) -> Hsla {
     let c = colors();
     match state {
-        HpState::Zero => c.hp.zero,
-        HpState::Bloodied => c.hp.bloodied,
-        HpState::Damaged => c.hp.damaged,
         HpState::Unknown => c.muted,
         HpState::Healthy => c.text,
+        _ => c.hp.for_state(state),
     }
 }
 
@@ -235,13 +232,8 @@ pub fn bar_moving(
 }
 
 pub fn word(hp: Option<i64>, max: Option<i64>) -> Option<(&'static str, &'static str, Hsla)> {
-    let c = colors();
-    match hp_state(hp, max) {
-        HpState::Zero => Some((icons::ZERO_HP, "0 HP", c.hp.zero)),
-        HpState::Bloodied => Some((icons::BLOODIED, "Bloodied", c.hp.bloodied)),
-        HpState::Unknown => Some((icons::WARN, "HP unknown", c.muted)),
-        _ => None,
-    }
+    let word = crate::design::hp_word(hp, max);
+    word.map(|(icon, word, color)| (icon, word, crate::gui::theme::color(color)))
 }
 
 /// `+5 temp`, or `+5` where the words around it have no room.

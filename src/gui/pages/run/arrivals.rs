@@ -236,7 +236,6 @@ pub(super) fn drop_zone(
     kit::drag::target(
         zone.id(id).rounded(theme::RADIUS_CONTROL),
         |_: &GroupDrag, _: &gpui::App| true,
-        |_| kit::drag::Mark::Into,
         on_value(cx, |run, drag: &GroupDrag| run.add_group_from_panel(drag.0)),
     )
 }

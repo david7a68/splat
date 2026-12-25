@@ -1,5 +1,5 @@
 use super::markdown::{Host, hash};
-use super::{WithTooltip as _, focus, target};
+use super::{focus, target};
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, TypeFace,
     XS, colors,

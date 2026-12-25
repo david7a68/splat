@@ -1060,7 +1060,10 @@ pub(super) fn drop_area(
             }
         }
     });
-    let mark = |_: &kit::drag::Entry| kit::drag::Mark::Into;
-    let target = kit::drag::target(layer.child(preview), |_, _| true, mark, dropped);
+    let target = kit::drag::target(
+        layer.child(preview),
+        |_: &kit::drag::Entry, _| true,
+        dropped,
+    );
     body.child(target).into_any_element()
 }

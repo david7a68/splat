@@ -179,7 +179,7 @@ fn row(
     let named = campaign.clone();
     let rename = MenuItem::new("Rename…").blocked(rename_lock(root, campaign));
     let rename = rename.on_click(kit::clicked(cx, move |r| start_rename(r, &named)));
-    let mut menu = MenuButton::icon(popup.clone(), more).item(rename);
+    let mut menu = MenuButton::new(popup.clone(), more).item(rename);
     let notice = super::archives::notice(root, campaign_id);
     let age = notice.as_ref().map(|(_, age)| *age);
     let clean = kit::clicked(cx, move |r| super::archives::open(r, campaign_id, age));

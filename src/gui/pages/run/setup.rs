@@ -393,7 +393,7 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
             }
         })
     };
-    let mut menu = kit::MenuButton::icon(row_menu_id(&p.key), more)
+    let mut menu = kit::MenuButton::new(row_menu_id(&p.key), more)
         .item(kit::MenuItem::new("Edit").on_click(correct(None, cx)))
         .item(kit::MenuItem::new("Heal").on_click(correct(Some(RowFocus::Heal), cx)))
         .item(kit::MenuItem::new("Short note").on_click(correct(Some(RowFocus::Tag), cx)));

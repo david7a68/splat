@@ -155,7 +155,7 @@ fn actions(room: &mut Room, section: &LiveSection) -> Vec<AnyElement> {
     let wide = room.spare >= super::super::tile::CONTROL * 4.;
     let button = kit::IconButton::new(room.id("sections-button"), icons::OUTLINE, "Sections");
     let button = button.hint("Choose a section of the session");
-    let menu = kit::MenuButton::icon(room.id("sections"), button);
+    let menu = kit::MenuButton::new(room.id("sections"), button);
     let list = List {
         outline: outline.clone(),
         at: Some(at),

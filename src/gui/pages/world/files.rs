@@ -196,7 +196,7 @@ pub(super) fn title_menu(
     }
     let menu = host.id(("world-file-menu", id.as_u128() as u64));
     let more = kit::IconButton::more(host.id("world-file-more"), &item.entry.name);
-    let menu = kit::MenuButton::icon(menu, more.track(trigger));
+    let menu = kit::MenuButton::new(menu, more.track(trigger));
     let items = kit::key_list::in_order(items);
     Some(items.into_iter().fold(menu, kit::MenuButton::item))
 }

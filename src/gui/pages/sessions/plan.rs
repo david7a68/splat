@@ -281,7 +281,7 @@ fn add_strip(
         }
     }
     let more = kit::IconButton::overflow("plan-add-more-button", "More to add");
-    let mut more = kit::MenuButton::icon("plan-add-more", more);
+    let mut more = kit::MenuButton::new("plan-add-more", more);
     for kind in [Kind::Day, Kind::Travel, Kind::Event] {
         let label = match kind {
             Kind::Day => root.app.timeline.start_day_label(session),
@@ -570,7 +570,7 @@ impl Line {
                 }
             }
         }
-        let menu = kit::MenuButton::icon(id(format!("plan-menu-{key}")), button);
+        let menu = kit::MenuButton::new(id(format!("plan-menu-{key}")), button);
         let menu = self.items.into_iter().fold(menu, kit::MenuButton::item);
         self.actions.push(menu.into_any_element());
         // The words stand on the line of the lead and the buttons.

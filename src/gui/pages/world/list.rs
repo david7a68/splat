@@ -932,7 +932,6 @@ fn draw(
                     let root = accepts.upgrade();
                     root.is_some_and(|root| drop_place(root.read(cx), file, id))
                 },
-                |_| kit::drag::Mark::Into,
                 move |file, _, cx| {
                     let _ = drops.update(cx, |root, cx| {
                         let page = &mut root.app.world_page;

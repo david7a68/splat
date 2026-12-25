@@ -4,14 +4,13 @@ use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::gui::theme::{Density, ICON_SLOT, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, IntoElement, ParentElement, RenderOnce, SharedString,
-    Styled, Window, div, prelude::*, px,
+    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    Window, div, px,
 };
 use splat_content::content::creature_filter::{Facet, Filter, challenge_value};
 use splat_content_ui::creature_filter::{
     chips, choose_challenge, facet_word, filter_word, range_words,
 };
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
