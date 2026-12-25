@@ -371,6 +371,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, (free, alt): (bo
         RunKey::Target
             if place == Place::Amount
                 && run.amount_is_words()
+                && !run.amount().is_empty()
                 && run.page.notes == NotesBeside::TakesWords =>
         {
             return false;

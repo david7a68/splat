@@ -213,13 +213,16 @@ impl Run {
             .is_some_and(|number| matches!(number.by, By::Typing | By::Words))
     }
 
-    /// The number in Amount can be the start of a line for the note.
+    /// The number in Amount can be the start of a line for the note. An empty Amount can too, after
+    /// the DM took such a number back.
     pub fn amount_is_words(&self) -> bool {
-        self.held().is_some_and(|number| number.by == By::Words)
+        let empty = self.page.keyboard.for_words;
+        self.held().map_or(empty, |number| number.by == By::Words)
     }
 
-    /// The DM goes to a target with the number, so it is no start of a line.
-    pub(super) fn amount_is_for_targets(&mut self) {
+    /// The DM goes to a target with the number, or presses into Amount, so it is no start of a line.
+    pub fn amount_is_for_targets(&mut self) {
+        self.page.keyboard.for_words = false;
         let held = self.dock.held;
         let mut numbers = self.numbers.iter_mut();
         let number = numbers.find(|number| Some(number.id) == held && number.by == By::Words);
@@ -623,6 +626,7 @@ impl Run {
         match (number, words.trim().is_empty()) {
             (Some(number), true) => {
                 let id = number.id;
+                self.page.keyboard.for_words = number.by == By::Words;
                 self.end_number(id);
             }
             (Some(number), false) => {
@@ -632,7 +636,13 @@ impl Run {
                 }
             }
             (None, true) => {}
-            (None, false) => self.begin_number(words, By::Typing),
+            (None, false) => {
+                let by = match self.amount_is_words() {
+                    true => By::Words,
+                    false => By::Typing,
+                };
+                self.begin_number(words, by);
+            }
         }
     }
 

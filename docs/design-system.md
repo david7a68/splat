@@ -3528,9 +3528,12 @@ the panel. With the caret in a link, or with a picker of the note open, the key 
 a link, the caret is behind it and the key goes to the next turn. A list keeps Ctrl+Enter for its alternate act
 only on a page with no fight. While the Notes panel has a note, a letter in the roster or on a button starts a
 word in the note. A number or a sign that the DM began there goes with it, also out of Amount (`3 wolves`, `- a
-cave`; `Run::amount_is_words`). While Notes has no note, these letters do nothing: they are the DM's words. After a
-number that began in Amount, and with Alt, a letter is a key of the fight beside Notes too. Beside Notes, Escape
-in Amount always goes to the roster, also when it ends a number, an action or a look at another creature first.
+cave`; `Run::amount_is_words`). When the DM takes that number back (Backspace), the keyboard stays in Amount, and
+a letter still starts a word in the note. This ends when the DM presses into Amount, goes to a target, applies
+an amount or ends the turn: then a letter in Amount is a key of the fight. While Notes has no note, the letters
+for it do nothing: they are the DM's words. After a number that began in Amount, and with Alt, a letter is a key
+of the fight beside Notes too. Beside Notes, Escape in Amount always goes to the roster, also when it ends a
+number, an action or a look at another creature first.
 The list of conditions keeps its letters. In an open find bar, Ctrl+Enter is the key of the bar. Amount takes no letter.
 
 **The keyboard after an act.** Beside a panel, an act leaves the keyboard at the place that the DM used last:
@@ -3547,10 +3550,10 @@ letter is a key (`Run::letters_are_keys`).
   sets HP and `3+4` adds. A button that says another verb than the sign refuses. Refused words stay in the
   field, with the reason.
 - Ctrl+click or Space adds a target to the same amount. Beside Notes, Space after a number that began outside
-  Amount is for the note, until Ctrl+Up, Ctrl+Down or Ctrl+click (`Run::amount_is_words`). A digit goes on after the amount that the DM types, also
-  after a new target, a visit to another page or a look at Lookup. It takes the place of a rolled one, and of
-  one that came back to Amount: after Undo, `Resume`, `Put 9 damage in Amount` or a new ruling. That number is
-  selected. Escape empties the field (`Run::amount_goes_on`). The number comes back without the button that
+  Amount is for the note, until Ctrl+Up, Ctrl+Down, Ctrl+click or a press into Amount (`Run::amount_is_words`).
+  A digit goes on after the amount that the DM types, also after a new target, a visit to another page or a look
+  at Lookup. It takes the place of a rolled one, and of one that came back to Amount: after Undo, `Resume`,
+  `Put 9 damage in Amount` or a new ruling. That number is selected. Escape empties the field (`Run::amount_goes_on`). The number comes back without the button that
   applied it: after healing or temporary HP, Enter deals it as damage. `H` halves the share of the keyboard's
   row, and the help names that row. For one plain target it is refused with the reason
   (`Run::half_refused`). Say what Enter does for several targets, for a half share and for `=`.

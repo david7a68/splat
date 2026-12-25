@@ -2959,6 +2959,41 @@ fn keys_go_to_the_pane_that_has_them() {
     let note = sessions::note_words(&mut shell);
     assert!(note.contains("2 c"), "the space bar: {note}");
     assert_eq!(fight(&mut shell), aims, "the space bar aims at nothing");
+    // The DM takes back a number that began in the list: the keyboard stays in Amount, and the next
+    // words are still for the note.
+    let begins = |shell: &mut Shell, keys: &str, left: &str| {
+        shell.click("Amount");
+        shell.press("escape");
+        shell.press(keys);
+        shell.expect_focus("Amount");
+        let now = shell.read_run(|run| (run.amount().to_owned(), run.amount_is_words()));
+        assert_eq!(now, (left.to_owned(), true), "after {keys}");
+    };
+    let ends = |shell: &mut Shell, words: &str, whole: &str| {
+        let acts = |shell: &mut Shell| {
+            let ((targets, halves, _), panel, effect) = fight(shell);
+            (targets, halves, panel, effect)
+        };
+        let before = acts(shell);
+        shell.hurry(|shell| shell.type_text(words));
+        let note = sessions::note_words(shell);
+        assert!(note.contains(whole), "{whole}: {note}");
+        assert_eq!(acts(shell), before, "{whole}");
+    };
+    begins(&mut shell, "3 backspace", "");
+    ends(&mut shell, "they left", "they left");
+    begins(&mut shell, "3 backspace 4", "4");
+    ends(&mut shell, " rats", "4 rats");
+    let here = |run: &Run| (run.state().here().count(), run.step_count());
+    let before = shell.read_run(here);
+    begins(&mut shell, "1 2 ctrl-a delete delete", "");
+    assert_eq!(shell.read_run(here), before, "Delete is a key of the field");
+    shell.press("ctrl-z");
+    assert_eq!(shell.read_run(|run| run.amount().to_owned()), "12");
+    assert_eq!(shell.read_run(here), before, "Ctrl+Z is a key of the field");
+    // The field selects again what it had selected.
+    shell.press("end");
+    ends(&mut shell, " came", "12 came");
     // A key that goes to a target makes it a number of the fight.
     shell.click("Amount");
     shell.press("escape 8 ctrl-down space");
@@ -2988,11 +3023,14 @@ fn keys_go_to_the_pane_that_has_them() {
         shell.press("escape");
         shell.expect_focus("Amount");
     };
+    begins(&mut shell, "3 backspace", "");
     shell.click("Amount");
+    in_amount(&mut shell, "a press into the empty Amount");
     shell.press("5");
     in_amount(&mut shell, "a number that began in Amount");
     assert_eq!(shell.read_run(|run| run.amount().to_owned()), "5");
     shell.press("ctrl-a backspace");
+    in_amount(&mut shell, "a number that began in Amount and is gone");
     shell.click(other);
     shell.click("Concentrate");
     in_amount(&mut shell, "a button of the card");
@@ -3017,6 +3055,13 @@ fn keys_go_to_the_pane_that_has_them() {
     assert!(!shell.notes_open());
     shell.press("ctrl-enter");
     moves(&mut shell, true, "Ctrl+Enter works after Notes");
+    let blank = sessions::run_blank(&mut shell);
+    shell.click_at(blank);
+    shell.press("3 backspace");
+    assert!(shell.read_run(Run::amount_is_words), "it began outside");
+    shell.press("c");
+    assert_eq!(panel(&mut shell), Panel::Conditions, "with Notes closed");
+    shell.press("escape");
 
     // One press on Amount closes the values of a filter and takes the keyboard.
     shell.press("ctrl-k");
