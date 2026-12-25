@@ -194,18 +194,7 @@ impl Gallery {
         self.receipt = Some(word.into());
 
         #[cfg(test)]
-        self.pressed.push(match word {
-            "Connect" => "Connect",
-            "Start fight" => "primary",
-            "Remove" => "remove",
-            "Rename" => "rename",
-            "Roll the bite" => "roll",
-            "Skip the bite" => "skip",
-            "Undo save Bridge Ambush" => "undo-save",
-            "Undo remove Ash" => "undo-ash",
-            "Undo remove Rook" => "undo-rook",
-            _ => return,
-        });
+        self.pressed.push(word);
     }
 }
 
@@ -227,8 +216,7 @@ fn undo_pane<V: Host>(
             .density(theme::Density::Read),
         kit::on_act(cx, move |root| root.gallery_mut().record(word)),
     );
-    let pane = kit::Pane::form(gpui::ElementId::Name(format!("g-pane-{id}").into()))
-        .fit()
+    let pane = kit::Pane::new(gpui::ElementId::Name(format!("g-pane-{id}").into()))
         .child(kit::button::flush_line([kit::Button::quiet(
             gpui::ElementId::Name(format!("g-in-{id}").into()),
             format!("Edit {name}"),
@@ -240,7 +228,7 @@ fn undo_pane<V: Host>(
     div()
         .w(width)
         .max_w_full()
-        .h(px(150.0))
+        .h(px(200.0))
         .child(pane)
         .into_any_element()
 }

@@ -185,6 +185,10 @@ pub fn flex_row() -> gpui::Div {
     gpui::div().flex().flex_row()
 }
 
+pub(crate) fn child(id: &gpui::ElementId, name: impl Into<SharedString>) -> gpui::ElementId {
+    gpui::ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.into())
+}
+
 pub fn wrapping_row() -> gpui::Div {
     flex_row().flex_wrap().items_center()
 }
@@ -346,15 +350,6 @@ pub(crate) fn covered<E: ParentElement>(element: E) -> E {
 }
 
 #[cfg(test)]
-pub(crate) fn layer_open(window: &gpui::Window, cx: &mut gpui::App) -> bool {
-    layer::open(window, cx)
-}
-
-pub fn window_closed(id: gpui::WindowId, cx: &mut gpui::App) {
-    layer::forget(id, cx);
-}
-
-#[cfg(test)]
 pub(crate) mod probe {
     pub(crate) mod layout;
     mod query;
@@ -374,19 +369,10 @@ pub(crate) mod probe {
 
     thread_local! {
         static REVEALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-        static ALL_REVEALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     pub(crate) fn note_reveal() {
         REVEALS.set(REVEALS.get() + 1);
-        ALL_REVEALS.set(ALL_REVEALS.get() + 1);
-    }
-
-    pub(crate) fn reveals() -> (usize, usize) {
-        (
-            REVEALS.with(std::cell::Cell::get),
-            ALL_REVEALS.with(std::cell::Cell::get),
-        )
     }
 
     type Caret = (Bounds<Pixels>, Bounds<Pixels>, Bounds<Pixels>);

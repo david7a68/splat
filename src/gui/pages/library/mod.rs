@@ -125,10 +125,6 @@ pub(crate) fn poll(root: &mut SplatRoot) {
     app.lookup.files_written(changed);
 }
 
-pub(crate) fn link_index(root: &SplatRoot) -> Option<Arc<ContentIndex>> {
-    root.ctx.get(crate::requests::LINK_INDEX)
-}
-
 const SECTIONS_WIDTH: f32 = 900.;
 /// The sections column at first, and the least that the header leaves the scope menu.
 const SCOPE_WIDTH: Pixels = px(166.0);
@@ -236,7 +232,7 @@ pub(crate) fn render(
         }
     }
     let width = f32::from(root.page_width(window, cx));
-    let index = link_index(root);
+    let index = root.ctx.get(crate::requests::LINK_INDEX);
     let header = header::render(root, index.as_ref(), window, cx);
     let body = body(root, index.as_ref(), width, window, cx);
     let rename = index.and_then(|index| super::world::files::dialog(root, &index, window, cx));

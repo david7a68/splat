@@ -47,6 +47,3 @@ test-support = ["dep:proptest", "splat-campaign/test-support", "splat-content/te
 splat-combat = { path = "../../crates/combat", features = ["test-support"] }
 # The crate's own tests read its test-support parts.
 splat-content-ui = { path = ".", features = ["test-support"] }
-splat-campaign = { path = "../../crates/campaign", features = ["test-support"] }
-splat-content = { path = "../../crates/content", features = ["test-support"] }
-splat-design = { path = "../../src/design", features = ["test-support"] }

@@ -373,18 +373,7 @@ impl RenderOnce for Segmented {
                 let mut segment = super::focus::tab_stop(segment, &focus[index], ring, window, cx);
                 let select = self.on_select.clone().filter(|_| !chosen);
                 if let Some(rename) = self.on_rename.clone() {
-                    let right = rename.clone();
-                    let opener = focus[index].clone();
                     let handle = focus[index].clone();
-                    if self.menu.is_none() {
-                        let ask =
-                            move |_: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App| {
-                                window.focus(&opener, cx);
-                                right(&index, window, cx);
-                                cx.stop_propagation();
-                            };
-                        segment = segment.on_mouse_down(gpui::MouseButton::Right, ask);
-                    }
                     segment = segment.on_click(move |event, window, cx| {
                         window.focus(&handle, cx);
                         if event.click_count() == 2 {

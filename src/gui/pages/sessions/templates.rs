@@ -113,7 +113,7 @@ fn list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let back = kit::Button::quiet("templates-back", "Sessions")
         .icon(icons::HISTORY_BACK)
         .on_click(kit::clicked(cx, |root| root.app.sessions.gv_show_notes()));
-    kit::Pane::form("template-list")
+    kit::Pane::new("template-list")
         .fixed()
         .header(kit::button::flush_toolbar(back).pb(S))
         .child(div().flex_1().min_h_0().child(list))
@@ -142,7 +142,7 @@ fn editor(
     let focus = std::mem::take(&mut root.pages.sessions.focus_template);
     let pane = if let Some(form) = new_form {
         let owns_save = super::form::owns_save(root);
-        kit::Pane::form("template").child(new_template(form, focus, owns_save, cx))
+        kit::Pane::new("template").child(new_template(form, focus, owns_save, cx))
     } else if let Some(name) = template {
         let listed = root.app.sessions.listed_template(&name).cloned();
         let world = (listed.as_ref()).is_some_and(|template| of_world(root, template));
@@ -188,7 +188,7 @@ fn editor(
         let header = kit::v_flex().gap(S).pb(S);
         kit::Pane::editor("template", header.child(kit::help(help)).child(line), words)
     } else {
-        kit::Pane::form("template")
+        kit::Pane::new("template")
     };
     pane.into_any_element()
 }

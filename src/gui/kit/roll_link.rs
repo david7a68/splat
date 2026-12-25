@@ -1,4 +1,4 @@
-use super::markdown::Host;
+use super::markdown::{Host, hash};
 use super::{WithTooltip as _, focus, target};
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, TypeFace,
@@ -11,7 +11,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use splat::content::dice_text::RollLink;
-use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
 
 /// A press belongs to its control and its roll: after a read the control can hold another roll.
@@ -49,7 +48,7 @@ pub(crate) fn leave_place(ctx: &StateContext, window: &Window, cx: &App) {
 
 /// A roll in this pane has its answer at the pane's foot. The innermost pane takes it.
 pub(super) fn place<E: InteractiveElement>(pane: E, id: &ElementId) -> E {
-    let key = place_key(id);
+    let key = hash(id);
     let here = move |cx: &App| {
         if let Some(host) = cx.try_global::<Host>() {
             rolls::set_place(&host.0, Some(key));
@@ -57,12 +56,6 @@ pub(super) fn place<E: InteractiveElement>(pane: E, id: &ElementId) -> E {
     };
     pane.capture_any_mouse_down(move |_, _, cx| here(cx))
         .capture_key_down(move |_, _, cx| here(cx))
-}
-
-fn place_key(pane: &ElementId) -> u64 {
-    let mut key = std::hash::DefaultHasher::new();
-    pane.hash(&mut key);
-    key.finish()
 }
 
 /// The last roll in this pane: whose and what, its totals and its dice.
@@ -73,7 +66,7 @@ pub(super) fn answer(
 ) -> Option<gpui::Stateful<gpui::Div>> {
     let ctx = cx.try_global::<Host>()?.0.clone();
     let roll = ctx.get(ANSWER);
-    let roll = roll.filter(|roll| roll.place == Some(place_key(pane)));
+    let roll = roll.filter(|roll| roll.place == Some(hash(pane)));
     let natural = roll.as_ref().and_then(|roll| roll.natural);
     let turn = super::d20::turn((pane.clone(), "die"), natural, window, cx);
     let roll = roll?;
@@ -135,17 +128,6 @@ pub(crate) fn result(
         let away = move |window: &mut Window| dismiss(&ctx, window);
         super::tooltip::pressable("number-result".into(), words, "Roll result", away)
     })
-}
-
-pub fn armed_line(
-    view: &ArmedView,
-    id: impl Fn(&str) -> ElementId,
-    bind: impl FnMut(super::Button, ArmedAction) -> super::Button,
-) -> gpui::Div {
-    super::v_flex()
-        .gap(XS)
-        .child(armed_hint(view))
-        .child(armed_actions(view, id, bind))
 }
 
 pub(crate) fn armed_hint(view: &ArmedView) -> gpui::Div {
@@ -279,27 +261,13 @@ pub(crate) fn modes<E: InteractiveElement + ParentElement>(
         return element;
     }
     let id = ElementId::from((owner, "roll-modes"));
-    let pointer = id.clone();
-    let keys = id.clone();
     let inspired = ask.roller.is_some() && inspired;
-    element
-        .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-            super::menu::open_popup(pointer.clone(), window, cx);
-            cx.stop_propagation();
-        })
-        .on_key_down(move |event, window, cx| {
-            let key = &event.keystroke;
-            if (key.key == "f10" && key.modifiers.shift) || key.key == "menu" {
-                super::menu::open_popup(keys.clone(), window, cx);
-                cx.stop_propagation();
-            }
-        })
-        .child(Modes {
-            id,
-            ask,
-            keyboard,
-            inspired,
-        })
+    super::menu::row_shortcuts(element, id.clone()).child(Modes {
+        id,
+        ask,
+        keyboard,
+        inspired,
+    })
 }
 
 #[derive(IntoElement)]

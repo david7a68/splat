@@ -22,10 +22,7 @@ const RESULT_ROW: gpui::Pixels = gpui::px(40.0);
 const GENERATED: &str = "LookupGeneratedNpc";
 
 pub(crate) fn generated_focused(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|context| context.contains(GENERATED))
+    kit::field::in_context(GENERATED, window)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -250,7 +247,6 @@ pub(crate) fn view(
             });
             let generate = starts.then(|| generate(root, cx)).flatten();
             kit::Pane::new("lookup-nothing")
-                .flush()
                 .children(choices)
                 .children(help)
                 .children(generate.map(|act| kit::button::flush_line([act]).pt(S)))
@@ -1240,7 +1236,6 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
         .compact();
     let column = column.child(text).pr(S).child(kit::markdown::select::end());
     kit::Pane::new(("lookup-written", at))
-        .flush()
         .scroll_ruled(&view.scroll)
         .find_in_header(&find)
         .header(name)

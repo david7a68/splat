@@ -42,7 +42,6 @@ pub(super) fn render(
 fn pane(root: &mut SplatRoot, id: uuid::Uuid) -> kit::Pane {
     let jump = &mut root.pages.lookup.jump;
     kit::Pane::new(("lookup-entry", id.as_u128() as u64))
-        .flush()
         .scroll_ruled(&jump.scroll(id))
         .foot(L)
         .find_in_header(&jump.find)

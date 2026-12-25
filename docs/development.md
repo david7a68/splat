@@ -595,8 +595,6 @@ fn library_browse() {
   when a change during layout needs another frame. Call `settle()`
   yourself only for a change outside those helpers, such as setting a scroll offset directly,
   or to check what a quiet frame does.
-  An isolated note editor (`root.pages.reader.isolated`) leaves the rail empty. After a key it uses
-  GPUI's own draw when the layout stayed still. Page tests and captures always use the full window.
 - After each input the harness checks the keyboard (`src/gui/harness/keyboard.rs`), so no test asks for it. A
   key that moves the keyboard or the caret ends with it in view: not cut off by its column, and not under the
   result bar. When a control goes away, the keyboard goes to the one that the act names or to the one before

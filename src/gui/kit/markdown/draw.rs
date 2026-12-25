@@ -102,7 +102,7 @@ impl Grounds {
     }
 }
 
-pub(super) fn hash(value: impl Hash) -> u64 {
+pub(in crate::gui::kit) fn hash(value: impl Hash) -> u64 {
     BuildHasherDefault::<DefaultHasher>::default().hash_one(value)
 }
 
@@ -200,8 +200,8 @@ impl Draw {
         self.doc.in_row || self.doc.column.is_some()
     }
 
-    pub fn part(&self, name: impl Into<String>) -> ElementId {
-        child(&self.doc.id, name.into())
+    pub fn part(&self, name: impl Into<SharedString>) -> ElementId {
+        child(&self.doc.id, name)
     }
 
     pub fn recorder(&self, at: usize) -> Option<source::Recorder> {

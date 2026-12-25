@@ -294,7 +294,6 @@ pub(super) fn view(
         } else {
             let panel = panel(beside - SCROLL_BAR_WIDTH - XS);
             let pane = kit::Pane::new(id(format!("party-stats-{selected}")))
-                .flush()
                 .header(summary)
                 .child(div().pr(XS).child(panel));
             side = Some(pane.into_any_element());
@@ -364,7 +363,7 @@ pub(super) fn view(
         let name = root.app.party.reader.member_name(&selected);
         super::sync_editor::form(host, sync, name, window, cx)
     });
-    let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")))
+    let pane = kit::Pane::new(id(format!("party-sheet-{selected}-{page}")))
         .scroll(&root.pages.party.sheet_scroll(&selected, page))
         .child(body)
         .messages(results);

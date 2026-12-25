@@ -481,7 +481,7 @@ impl NoteEditor {
                 event(&presses, window, cx, |ed| ed.pointer_down(press, down));
             })
             .on_task_press(move |act, window, cx| {
-                edit(&ticks, window, cx, |ed| ed.toggle_task(act.at()));
+                edit(&ticks, window, cx, |ed| ed.toggle_task(act.at));
             })
             .on_table_rc(links.on_table.clone())
             .selections(selection)
@@ -1003,12 +1003,10 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
 
 /// The note with the keyboard takes Ctrl with a digit for the level of a line (`keys::keys`).
 pub fn takes_level_keys(window: &Window) -> bool {
-    let stack = window.context_stack();
-    stack.iter().any(|context| context.contains(NOTE_LEVELS))
+    crate::gui::kit::field::in_context(NOTE_LEVELS, window)
 }
 
 /// An open link picker takes Escape before the page does.
 pub fn link_picker_has_keyboard(window: &Window) -> bool {
-    let stack = window.context_stack();
-    stack.iter().any(|context| context.contains(LINK_PICKER))
+    crate::gui::kit::field::in_context(LINK_PICKER, window)
 }

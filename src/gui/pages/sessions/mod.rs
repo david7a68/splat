@@ -392,7 +392,7 @@ pub(crate) fn render(
     let made = root.pages.sessions.made_note;
     let files = super::world::file_acts;
     results.extend(files(root, "session-made-note", made, false, cx));
-    let body = kit::Pane::form("session-page")
+    let body = kit::Pane::new("session-page")
         .fixed()
         .child(body)
         .messages(results);

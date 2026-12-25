@@ -85,7 +85,7 @@ pub(crate) fn render(
         false => (services, Some(keys)),
     };
     let form = layout.with_instructions(services, instructions);
-    let pane = Pane::form("recording-settings")
+    let pane = Pane::new("recording-settings")
         .header(header)
         .child(kit::v_flex().pr(S).child(form).children(keys));
     root.pages.settings.recording.reveal_key = false;

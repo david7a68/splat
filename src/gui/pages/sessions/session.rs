@@ -219,7 +219,6 @@ pub(super) fn render(
         .child(writing)
         .child(note_tools(root, NoteView::Page, window, cx));
     let draft = kit::Pane::new("session-draft")
-        .flush()
         .fixed()
         .child(draft)
         .note_column();

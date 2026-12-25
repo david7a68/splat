@@ -12,8 +12,7 @@ use theme::{Density, M, S, Type, XS, colors};
 const CONTEXT: &str = "SessionList";
 
 pub(super) fn has_keyboard(window: &Window) -> bool {
-    let stack = window.context_stack();
-    stack.iter().any(|context| context.contains(CONTEXT))
+    kit::field::in_context(CONTEXT, window)
 }
 
 fn row_height() -> Pixels {

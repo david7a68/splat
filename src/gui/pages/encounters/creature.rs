@@ -78,7 +78,6 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
         .children(back);
     let key = form.path.clone();
     let mut pane = kit::Pane::new(name_id(format!("creature-pane:{key}")))
-        .flush()
         .child(fields(form, focus, warning, cx));
     if let Some(error) = &form.error {
         pane = pane.footer(kit::Message::new(kit::Tone::Error, error.clone()));

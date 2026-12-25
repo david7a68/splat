@@ -282,7 +282,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     page = page.child(kit::gap(XS));
     if empty {
         let footer = list_footer(root, None, cx);
-        let pane = kit::Pane::form("timeline-empty").fixed();
+        let pane = kit::Pane::new("timeline-empty").fixed();
         return page.child(pane.messages(footer)).into_any_element();
     }
     let narrow = width < TWO_COLUMNS_FROM;
@@ -298,7 +298,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let mut footer = detail_footer(root, id, window, cx);
         footer.extend(list_footer(root, Some(id), cx));
         let form = detail::render(root, id, width, window, cx);
-        let pane = kit::Pane::form("timeline-detail-pane").fixed();
+        let pane = kit::Pane::new("timeline-detail-pane").fixed();
         return page
             .child(
                 details
@@ -324,7 +324,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let side = column.width(content, cx);
     let rows = list::render(root, target, window, cx);
     let footer = list_footer(root, open.as_deref(), cx);
-    let list = kit::Pane::form("timeline-list-pane").fixed();
+    let list = kit::Pane::new("timeline-list-pane").fixed();
     let rows = kit::v_flex()
         .size_full()
         .children(clock_repair(root, cx))
@@ -336,7 +336,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     };
     let footer = detail_footer(root, &id, window, cx);
     let form = detail::render(root, &id, side - L - HAIRLINE_WIDTH, window, cx);
-    let pane = kit::Pane::form("timeline-detail-pane").fixed();
+    let pane = kit::Pane::new("timeline-detail-pane").fixed();
     let detail = details
         .size_full()
         .pl(L)

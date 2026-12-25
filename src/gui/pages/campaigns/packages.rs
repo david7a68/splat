@@ -107,7 +107,7 @@ pub(crate) fn render(
         .max_h(relative(limit))
         .flex_none()
         .child(faults);
-    let mut pane = Pane::form("campaign-content").fixed();
+    let mut pane = Pane::new("campaign-content").fixed();
     if ready {
         pane = pane.header(kit::help(MEANS));
     }

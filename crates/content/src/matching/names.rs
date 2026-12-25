@@ -38,7 +38,12 @@ impl NameList {
     }
 
     pub fn holding(&self, words: &str) -> Shown {
-        let kept = self.words.containing([words]);
+        self.holding_each([words])
+    }
+
+    /// The places whose words hold each of these parts, in any order.
+    pub fn holding_each<'a>(&self, parts: impl IntoIterator<Item = &'a str>) -> Shown {
+        let kept = self.words.containing(parts);
         Shown {
             every: self.len(),
             kept: kept.map(Into::into),
@@ -193,7 +198,14 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
     }
 
     pub fn holding(&self, words: &str) -> impl Iterator<Item = &K> {
-        let found = self.index.holding(words);
+        self.holding_each([words])
+    }
+
+    pub fn holding_each<'a>(
+        &self,
+        parts: impl IntoIterator<Item = &'a str>,
+    ) -> impl Iterator<Item = &K> {
+        let found = self.index.holding_each(parts);
         (0..found.len())
             .filter_map(move |row| found.at(row))
             .map(|at| &self.keys[at])

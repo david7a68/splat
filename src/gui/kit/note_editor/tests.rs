@@ -2082,7 +2082,7 @@ fn a_part_of_a_note_keeps_the_rest() {
     };
     let shell = Shell::new("note-part", Seed::Empty);
     let mut bench = Bench::with(shell, move |window, cx| {
-        NoteHandle::part("", PartRule::Bounded(Rc::new(section)), window, cx)
+        NoteHandle::part(PartRule::Bounded(Rc::new(section)), window, cx)
     });
     let words = "## Plan\n\nMeet the ferry.\n\n## Open\n\nAsk Rowan.\n\n## Loot\n\nOne oar.";
     bench.load(words);

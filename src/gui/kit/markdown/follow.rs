@@ -1,7 +1,7 @@
 //! Where a link goes when the DM follows it, and what it says about that.
 use super::{LinkTarget, Markdown};
 use crate::lookup::card::Destination;
-use crate::markdown_view::{self, NOTE_LINK};
+use crate::markdown_view;
 use crate::requests::LINK_INDEX;
 use crate::rolls::{self, RollSource};
 use gpui::{App, Window};
@@ -59,15 +59,6 @@ pub(super) fn follow(
         }
         (LinkTarget::Lookup(words), _, _, Some(on_named)) => return on_named(words, window, cx),
         _ => {}
-    }
-    if let Some(on_link) = &doc.on_link {
-        match target {
-            LinkTarget::Note(note) => return on_link(&format!("{NOTE_LINK}{note}"), window, cx),
-            LinkTarget::Url(words) | LinkTarget::Lookup(words) => {
-                return on_link(words, window, cx);
-            }
-            _ => {}
-        }
     }
     if let LinkTarget::Url(url) = target {
         return cx.open_url(url);

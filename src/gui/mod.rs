@@ -149,7 +149,7 @@ pub fn init(cx: &mut App) {
     keys::bind(cx);
     cx.bind_keys(kit::markdown_source::bindings());
     cx.bind_keys(kit::find::bindings(cx));
-    cx.on_window_closed(|cx, window| kit::window_closed(window, cx))
+    cx.on_window_closed(|cx, window| kit::layer::forget(window, cx))
         .detach();
 }
 
@@ -1423,10 +1423,9 @@ impl SplatRoot {
             // a field beside a panel gives the keyboard to the page, so that the next Escape can
             // close the panel.
             .on_key_down(cx.listener(|root, event, window, cx| {
-                let note = |ctx: &gpui::KeyContext| ctx.contains("NoteEditor");
                 if !keys::is(keys::AppKey::Escape, event, cx)
                     || root.modal_open(window, cx)
-                    || window.context_stack().iter().any(note)
+                    || kit::field::in_context("NoteEditor", window)
                 {
                     return;
                 }

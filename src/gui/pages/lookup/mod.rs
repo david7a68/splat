@@ -108,10 +108,7 @@ pub(crate) fn has_keyboard(root: &SplatRoot, window: &Window, cx: &gpui::App) ->
     panel.contains_focused(window, cx)
         || root.app.lookup.place() == crate::lookup::Place::Tile
             && panel.is_rendered(window)
-            && window
-                .context_stack()
-                .iter()
-                .any(|context| context.contains(LOOKUP))
+            && kit::field::in_context(LOOKUP, window)
 }
 
 pub(crate) fn press_step(

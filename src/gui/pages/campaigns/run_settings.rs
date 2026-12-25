@@ -191,7 +191,7 @@ pub(crate) fn render(
     }
     let layout = kit::FormLayout::new(root.page_width(window, cx));
     let groups = layout.groups(initiative, rules);
-    let mut pane = Pane::form("run-settings")
+    let mut pane = Pane::new("run-settings")
         .children(warnings)
         .child(groups.pt(S));
     if let Some(save) = save {

@@ -39,9 +39,9 @@ pub struct SpellLine {
     pub missing: Vec<String>,
 }
 
-use splat::content::spell_list::{self, Item, list_items};
 #[cfg(test)]
 use splat::content::spell_list::list_line;
+use splat::content::spell_list::{self, Item, list_items};
 
 pub fn caster(entry: &Entry, spellcasting: &str) -> Caster {
     let data = super::creature::feature(entry, "spellcasting")

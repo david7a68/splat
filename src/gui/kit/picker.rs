@@ -1,7 +1,7 @@
 use super::field::SearchEdit;
 pub use super::menu::open_popup as open;
 use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
-use super::{KeyList, ListCommand, Row, TextField, target};
+use super::{KeyList, ListCommand, Row, TextField, child, target};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::{Density, FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, XS, colors};
@@ -1306,10 +1306,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let column = v_flex().min_h_0().children(refused).children(list);
         Some(column.children(removal).into_any_element())
     }
-}
-
-fn child(id: &ElementId, part: &str) -> ElementId {
-    (id.clone(), part.to_owned()).into()
 }
 
 #[cfg(test)]

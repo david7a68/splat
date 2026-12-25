@@ -311,10 +311,6 @@ pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
         let tab = event.keystroke.key == "tab";
         let layers = super::layer::of(window, cx);
         layers.tabbed = tab && !(mods.control || mods.alt || mods.platform);
-        // Only the Tab immediately after Escape leaves an indented text editor.
-        if !tab {
-            layers.tab_out = None;
-        }
         if menu_key(&event.keystroke, window, cx) {
             cx.stop_propagation();
         }

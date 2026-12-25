@@ -120,7 +120,6 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
     };
 
     let list = kit::Pane::new("g-list")
-        .flush()
         .fixed()
         .header(
             kit::v_flex()

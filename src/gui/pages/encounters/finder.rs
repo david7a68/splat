@@ -465,7 +465,7 @@ fn result(
             .gap(XS)
             .max_h(Type::Small.line_px() * 2.0)
             .overflow_hidden()
-            .child(small_icon(icons::WARN, c.result.warning))
+            .child(kit::icon(icons::WARN, Type::Small, c.result.warning))
             .child(
                 kit::text(Type::Small, c.result.warning, why.clone())
                     .flex_1()
@@ -678,10 +678,7 @@ pub(super) fn row_link(
 const READER: &str = "CreatureReader";
 
 fn reader_has_focus(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|key| key.contains(READER))
+    kit::field::in_context(READER, window)
 }
 
 fn back_to_results(root: &mut SplatRoot) {
@@ -774,7 +771,6 @@ pub(super) fn reader(
             .child(view)
             .child(kit::markdown::select::end());
         kit::Pane::new(key("finder-reader"))
-            .flush()
             .scroll_ruled(scroll.read(cx))
             .child(body)
             .into_any_element()

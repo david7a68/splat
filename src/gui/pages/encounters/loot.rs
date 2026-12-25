@@ -357,7 +357,7 @@ pub(super) fn picker(
         let header = kit::v_flex().child(header).child(head);
         kit::Pane::editor(list.id("picker"), header, rows)
     } else {
-        kit::Pane::form(list.id("picker"))
+        kit::Pane::new(list.id("picker"))
             .header(header)
             .child(kit::v_flex().gap(XS).child(head).child(rows))
     };
