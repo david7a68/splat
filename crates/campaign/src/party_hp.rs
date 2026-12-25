@@ -471,23 +471,6 @@ impl Carry {
             rested,
         })
     }
-
-    /// A setup of an older Splat knows only the order of the last rest. Its HP is a number that the
-    /// DM set after that rest.
-    pub fn old_mark(&self, player: Uuid, max: Option<i64>, rest: u64) -> Mark {
-        let after = Stamp {
-            id: Uuid::nil(),
-            order: rest + 1,
-            played: None,
-            hp: None,
-        };
-        let mut mark = Mark::new([None; 2], max, [true; 2]);
-        for (value, place) in mark.values.iter_mut().flatten().zip(self.places(player)) {
-            let after = Some(after);
-            value.at = Place { after, ..place };
-        }
-        mark
-    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

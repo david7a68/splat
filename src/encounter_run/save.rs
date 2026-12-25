@@ -83,7 +83,6 @@ impl Storage {
 impl Run {
     pub(super) fn saved_form(&self, campaign: Uuid, state: &State) -> SavedRun {
         SavedRun {
-            rest_order: self.old_rest,
             party: self.marks().map(|(row, mark)| (row, *mark)).collect(),
             version: 1,
             recovery: self.recovery.clone(),
