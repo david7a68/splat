@@ -1,4 +1,4 @@
-use super::links::{Inside, LinkText, NOTE_LINK, RelativePath, names_of};
+use super::links::{Inside, LinkText, NOTE_LINK, RelativePath, names_of, with_edits};
 use super::{Entry, Reference, Requirements, required_references, written::Written};
 use serde_yaml_ng::Value;
 use uuid::Uuid;
@@ -189,16 +189,10 @@ pub fn link_spans<'a>(
     })
 }
 
-pub fn map_link_words<'a>(text: &'a str, words: impl Fn(&'a str) -> &'a str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut from = 0;
-    for (range, inner) in link_spans(text, "[[") {
-        out.push_str(&text[from..range.start]);
-        out.push_str(words(inner));
-        from = range.end;
-    }
-    out.push_str(&text[from..]);
-    out
+/// The text with each `[[link]]` as the words that a reader shows.
+pub fn plain_links(text: &str) -> String {
+    let shown = |(range, inner)| (range, Inside::of(inner).shown().to_owned());
+    with_edits(text, &link_spans(text, "[[").map(shown).collect::<Vec<_>>())
 }
 
 #[cfg(test)]

@@ -16,7 +16,6 @@ pub struct NewEntry {
     pub name: String,
     pub kind: String,
     pub folder: String,
-    #[serde(default)]
     pub folder_changed: bool,
     pub destination: Option<OwnerKey>,
     pub not_used: bool,
@@ -38,15 +37,11 @@ impl NewEntry {
     }
 
     pub fn changed(&self) -> bool {
-        !self.name.is_empty() || (!self.folder.is_empty() && self.custom_folder())
-    }
-
-    pub fn custom_folder(&self) -> bool {
-        self.folder_changed || (!self.kind.is_empty() && self.folder != kind_folder(&self.kind))
+        !self.name.is_empty() || (!self.folder.is_empty() && self.folder_changed)
     }
 
     pub fn set_kind(&mut self, kind: &str) {
-        if !self.custom_folder() {
+        if !self.folder_changed {
             self.folder = kind_folder(kind).into();
         }
         self.kind = kind.to_owned();
@@ -95,13 +90,12 @@ pub struct Packages {
 pub struct NewPackage {
     pub name: String,
     pub folder: Option<PathBuf>,
-    pub folder_changed: bool,
     pub not_used: bool,
 }
 
 impl NewPackage {
     pub fn changed(&self) -> bool {
-        !self.name.is_empty() || self.folder_changed || self.not_used
+        !self.name.is_empty() || self.folder.is_some() || self.not_used
     }
 
     fn namespace(&self) -> String {
@@ -315,11 +309,8 @@ impl Library {
             return;
         }
         let name = draft.shown_name().to_owned();
-        self.acts.done(
-            NEW_ENTRY,
-            design::discarded_draft(&name),
-            format!("Undo discard of {name}"),
-            move |desk: &mut World| {
+        self.acts
+            .discarded(NEW_ENTRY, name, move |desk: &mut World| {
                 let (library, _) = desk.library();
                 if library.new_entry.changed() {
                     return Err("The form holds another new entry.".into());
@@ -327,8 +318,7 @@ impl Library {
                 library.new_entry = draft.clone();
                 library.open_new_entry();
                 Ok(())
-            },
-        );
+            });
     }
 
     /// Make the entry of the form. The form itself says why it waits.
@@ -375,7 +365,7 @@ impl Library {
         }
         let (file, label) = (root.join(&path), format!("Undo create {}", entry.name));
         self.made(entry::file_object(&file), made, (words, label), None);
-        self.wrote(root);
+        self.wrote();
         let creature = self.new_entry.kind == "creature";
         self.new_entry = NewEntry::default();
         self.form = Form::Closed;
@@ -454,12 +444,8 @@ impl Library {
         let form = &self.package.creation;
         let namespace = form.namespace();
         let folder = self.package_parent(campaigns).join(&namespace);
-        let blocked = self.page_locked().or_else(|| {
-            if form.name.trim().is_empty() {
-                return Some(NO_NAME);
-            }
-            package_path_problem(&folder, &form.name, &namespace)
-        });
+        let problem = || package_path_problem(&folder, &form.name, &namespace);
+        let blocked = self.page_locked().or_else(problem);
         (folder, blocked)
     }
 
@@ -468,11 +454,8 @@ impl Library {
         if !draft.changed() {
             return;
         }
-        self.acts.done(
-            NEW_PACKAGE,
-            design::discarded_draft("New package"),
-            "Undo discard of New package",
-            move |desk: &mut World| {
+        self.acts
+            .discarded(NEW_PACKAGE, "New package", move |desk: &mut World| {
                 let (library, _) = desk.library();
                 if library.package.creation.changed() {
                     return Err("The form holds another new package.".into());
@@ -482,8 +465,7 @@ impl Library {
                     library.open_package_form(PackageFocus::Name);
                 }
                 Ok(())
-            },
-        );
+            });
     }
 
     pub fn create_package(&mut self, campaigns: &mut Campaigns) {
@@ -504,9 +486,7 @@ impl Library {
                     );
                     self.acts.warn(package_object(module.id), words);
                 }
-                self.wrote(root);
-                let campaign = campaigns.active_campaign().map(|campaign| campaign.path);
-                self.content_changed.folders.extend(campaign);
+                self.wrote();
                 self.view.scope = Scope::Package(module.id);
                 self.package.creation = NewPackage::default();
                 if self.package.path.is_empty() {
@@ -592,9 +572,7 @@ impl Library {
         };
         self.package_registered();
         self.view.scope = Scope::All;
-        self.wrote(source);
-        let folder = campaign.as_ref().map(|open| open.path.clone());
-        self.content_changed.folders.extend(folder);
+        self.wrote();
         let object = package_object(module.id);
         let words = format!("Added “{}”{used}.", module.name);
         let mut files = copy.notes.edits.paths();
@@ -654,9 +632,7 @@ impl Library {
         *rosters = None;
         self.acts.changed(roster_object(module.id));
         self.acts.changed(unread_object(module.id));
-        self.wrote(module.path.clone());
-        let folder = copied.campaign.as_ref().map(|(_, path)| path.clone());
-        self.content_changed.folders.extend(folder);
+        self.wrote();
         Ok(())
     }
 
@@ -699,7 +675,7 @@ impl Library {
         }
         let files = edits.paths();
         *copied.rosters.borrow_mut() = Some(edits);
-        self.wrote(campaign.path);
+        self.wrote();
         let copied = Rc::clone(copied);
         self.did(
             roster_object(id),
@@ -714,8 +690,7 @@ impl Library {
                 }
                 *rosters = None;
                 library.acts.changed(unread_object(id));
-                let folder = copied.campaign.as_ref().map(|(_, path)| path.clone());
-                folder.into_iter().for_each(|folder| library.wrote(folder));
+                library.wrote();
                 Ok(())
             },
         );

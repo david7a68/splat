@@ -37,13 +37,6 @@ pub(super) fn sync_status(state: SyncState) -> kit::Status {
     kit::Status::of(&view::sync_status(state))
 }
 
-fn alone(act: super::OnClick) -> super::OnClick {
-    Box::new(move |event, window, cx| {
-        cx.stop_propagation();
-        act(event, window, cx);
-    })
-}
-
 /// Underlined words in a row with a press of their own, which does not reach the row.
 fn pressed_words(
     words: gpui::Stateful<gpui::Div>,
@@ -55,7 +48,7 @@ fn pressed_words(
         .min_h(theme::MIN_TARGET)
         .min_w(theme::MIN_TARGET)
         .cursor_pointer()
-        .on_click(alone(press))
+        .on_click(press)
         .with_tooltip(hint);
     kit::named_target(words, gpui::Role::Button, name)
 }
@@ -698,6 +691,7 @@ struct Widths {
 
 /// The states that always show, the conditions, the DM's note, whose icon has its room after them, one
 /// condition and the count, and the facts that show when there is room.
+#[derive(Default)]
 pub(super) struct States {
     first: Vec<Part>,
     conditions: Vec<Vec<Part>>,
@@ -912,12 +906,8 @@ impl States {
         let conc = run.rows()[index].concentrates().then_some(conc);
         let Self { conditions, .. } = Self::new(run, index);
         let only = Self {
-            first: Vec::new(),
             conditions,
-            note: None,
-            last: Vec::new(),
-            aimed: false,
-            struck: false,
+            ..Self::default()
         };
         conc.into_iter().chain(only.colored()).collect()
     }
@@ -1342,25 +1332,6 @@ fn show_rule(
     kit::link_card::pin(at, rule, window, cx);
 }
 
-fn read_rule(
-    root: &mut SplatRoot,
-    index: usize,
-    name: &str,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if let Some(run) = root.app.encounters.run_mut() {
-        if let Some(rule) = condition_rule(run, name) {
-            let _ = root.app.open_entry_file(&rule);
-            if let Some(handle) = crate::gui::pages::lookup::shown_focus(root) {
-                window.focus(&handle, cx);
-            }
-        } else {
-            run.conditions_for(index);
-        }
-    }
-}
-
 fn condition_rule(run: &Run, name: &str) -> Option<crate::lookup::EntryFile> {
     let content = run.content.as_deref()?;
     content.entry_file(content.condition_rule(name)?)
@@ -1405,7 +1376,7 @@ fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::IconB
     kit::IconButton::new(id, "½", format!("Half damage for {}", p.name))
         .selected(half)
         .hint(format!("{action}{key}."))
-        .on_click(alone(on_row(cx, p, in_row(Run::toggle_half))))
+        .on_click(on_row(cx, p, in_row(Run::toggle_half)))
 }
 
 fn initiative(
@@ -1474,7 +1445,7 @@ fn initiative(
     }
     let column = kit::row_control(column)
         .cursor_pointer()
-        .on_click(alone(on_row(cx, p, in_row(Run::open_initiative))))
+        .on_click(on_row(cx, p, in_row(Run::open_initiative)))
         .with_tooltip("Change initiative");
     let name = format!("Change initiative for {}", p.name);
     kit::named_target(column, gpui::Role::Button, name).into_any_element()
@@ -1483,11 +1454,7 @@ fn initiative(
 fn identity(root: &SplatRoot, run: &Run, index: usize, plan: &Plan) -> gpui::Div {
     let p = &run.rows()[index];
     let art = run.row_art(&root.ctx, p);
-    let size = px(plan
-        .picture
-        .min(plan.height - 4.0)
-        .max(16.0)
-        .min(plan.picture));
+    let size = px(plan.picture);
     let out = run.state().sits_out(index);
     let picture =
         kit::portrait(art.as_deref(), &p.name, size).when(out, |circle| circle.opacity(0.5));
@@ -1888,13 +1855,16 @@ fn row_menu(
                 .on_click(on_row(Run::toggle_turns)),
         );
     for condition in &p.conditions {
-        let name = condition.name().to_owned();
-        if condition_rule(run, &name).is_none() {
+        let name = condition.name();
+        let Some(rule) = condition_rule(run, name) else {
             continue;
-        }
+        };
         let item = kit::MenuItem::new(format!("Read {name}"));
-        let read = super::on_row(cx, p, move |root, index, window, cx| {
-            read_rule(root, index, &name, window, cx);
+        let read = super::on_row(cx, p, move |root, _, window, cx| {
+            let _ = root.app.open_entry_file(&rule);
+            if let Some(handle) = crate::gui::pages::lookup::shown_focus(root) {
+                window.focus(&handle, cx);
+            }
         });
         menu = menu.item(item.on_click(read));
     }

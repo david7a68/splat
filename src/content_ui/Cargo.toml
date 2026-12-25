@@ -2,12 +2,11 @@
 name = "splat-content-ui"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.95"
 publish = false
 
 [dependencies]
 imbl = "7.0.2"
-jiff = { version = "1", default-features = false, features = ["std"] }
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 splat-campaign = { path = "../../crates/campaign" }
 splat-character = { path = "../../crates/character" }
 splat-content = { path = "../../crates/content" }
@@ -48,6 +47,3 @@ test-support = ["dep:proptest", "splat-campaign/test-support", "splat-content/te
 splat-combat = { path = "../../crates/combat", features = ["test-support"] }
 # The crate's own tests read its test-support parts.
 splat-content-ui = { path = ".", features = ["test-support"] }
-splat-campaign = { path = "../../crates/campaign", features = ["test-support"] }
-splat-content = { path = "../../crates/content", features = ["test-support"] }
-splat-design = { path = "../../src/design", features = ["test-support"] }

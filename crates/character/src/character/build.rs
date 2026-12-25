@@ -1,20 +1,7 @@
 use super::rules::builtin;
-use crate::content::{
-    Entry,
-    adapters::{CLASSES, SUBCLASSES},
-};
+use crate::content::adapters::{CLASSES, SUBCLASSES};
 use serde_yaml_ng::Value;
 use std::{collections::BTreeMap, sync::OnceLock};
-fn rule_parameters(entry: &Entry) -> Option<&Value> {
-    entry
-        .fields
-        .get("splat_rule")
-        .and_then(|rule| rule.get("parameters"))
-}
-
-fn required_parameters(entry: &Entry) -> Result<&Value, String> {
-    rule_parameters(entry).ok_or_else(|| format!("{}: no rule parameters", entry.name))
-}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Allowed {
     Any,
@@ -37,7 +24,6 @@ pub struct ChoiceSlot {
     pub count: u32,
     pub at_level: u32,
     pub allowed: Allowed,
-    pub default: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,25 +38,12 @@ pub enum ChoiceKind {
 pub struct GrantedFeature {
     pub key: String,
     pub at_level: u32,
-    pub arcanum_spell_level: Option<u32>,
-    pub maximum_uses: Option<u32>,
 }
 
-#[derive(Debug)]
-pub struct ClassTraits {
-    pub primary_abilities: Vec<String>,
-    pub saves: Vec<String>,
-    pub weapon_proficiencies: Value,
-    pub armor_training: Value,
-    pub tool_proficiencies: Option<Value>,
-    pub starting_equipment_count: u32,
-    pub starting_equipment_options: BTreeMap<String, Value>,
-}
 #[derive(Clone, Copy, Debug)]
 pub struct Selection<'a> {
     pub class: &'a str,
     pub level: u32,
-    pub previous_level: u32,
     pub subclass: Option<&'a str>,
     pub starting: bool,
 }
@@ -80,41 +53,21 @@ pub struct ClassBuild {
     pub class: String,
     pub key: String,
     pub level: u32,
-    pub features_text: String,
     pub hit_die_sides: u32,
     pub features: Vec<GrantedFeature>,
-    pub traits: Option<&'static ClassTraits>,
+    pub saves: Option<&'static [String]>,
     pub choices: Vec<ChoiceSlot>,
-    pub selection_capacities: BTreeMap<String, Capacity>,
-    pub resource_capacities: BTreeMap<String, Capacity>,
-    pub values: BTreeMap<String, ColumnValue>,
+    pub selection_capacities: BTreeMap<String, u32>,
+    pub resource_capacities: BTreeMap<String, u32>,
     pub spell_slots: [u32; 9],
     pub pact_slots: Option<PactSlots>,
     pub problems: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Capacity {
-    pub count: u32,
-    pub eligibility: Option<String>,
-    pub recovery: Option<String>,
-    pub refills_on_level_change: Option<bool>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ColumnValue {
-    pub text: String,
-    pub unit: Option<String>,
-    pub applies_to: Option<String>,
-    pub requires: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PactSlots {
     pub count: u32,
     pub spell_level: u32,
-    pub recovery: Option<String>,
-    pub refills_on_level_change: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -122,7 +75,6 @@ pub struct Build {
     pub level: u32,
     pub proficiency_bonus: u32,
     pub classes: Vec<ClassBuild>,
-    pub spell_slots: Option<[u32; 9]>,
 }
 
 pub(super) fn add_levels(total: u32, levels: u32) -> Result<u32, &'static str> {
@@ -132,11 +84,10 @@ pub(super) fn add_levels(total: u32, levels: u32) -> Result<u32, &'static str> {
 }
 
 fn rule(key: &str) -> Result<&'static Value, String> {
-    required_parameters(
-        builtin()?
-            .get(key)
-            .ok_or_else(|| format!("Missing catalogue rule {key}"))?,
-    )
+    let entry = builtin()?.get(key);
+    entry
+        .and_then(|entry| entry.fields.get("splat_rule")?.get("parameters"))
+        .ok_or_else(|| format!("Missing catalogue rule {key}"))
 }
 fn list(v: &Value) -> &[Value] {
     v.as_sequence().map_or(&[], Vec::as_slice)
@@ -160,7 +111,7 @@ fn field<'a>(v: &'a Value, keys: &[&str]) -> &'a Value {
 struct Class {
     table: &'static Value,
     key: String,
-    traits: ClassTraits,
+    saves: Vec<String>,
     skills: ChoiceSlot,
 }
 fn class_rules(class: &str) -> Result<&'static Class, String> {
@@ -184,11 +135,6 @@ fn load(name: &str) -> Result<Class, String> {
     let t = d.get("first_class_traits").unwrap_or(d);
     let skills = &t["skill_proficiencies"];
     let options = field(skills, &["options", "choices"]);
-    let gear = &d["starting_equipment"];
-    let equipment = match &gear["options"] {
-        Value::Sequence(rows) => rows.iter().map(|v| (text(&v["id"]), v.clone())).collect(),
-        v => serde_yaml_ng::from_value(v.clone()).map_err(|e| e.to_string())?,
-    };
     if d["class"] != name || list(&table["rows"]).len() != 20 {
         return Err(format!("{name}: invalid progression"));
     }
@@ -199,7 +145,6 @@ fn load(name: &str) -> Result<Class, String> {
             kind: ChoiceKind::Skill,
             at_level: 1,
             count: number(&skills["count"]),
-            default: None,
             allowed: if options == "any_skill" {
                 Allowed::Any
             } else {
@@ -207,21 +152,10 @@ fn load(name: &str) -> Result<Class, String> {
             },
         },
         key,
-        traits: ClassTraits {
-            primary_abilities: strings(&d["primary_abilities"]),
-            saves: strings(field(
-                t,
-                &["save_proficiencies", "saving_throw_proficiencies"],
-            )),
-            weapon_proficiencies: t["weapon_proficiencies"].clone(),
-            armor_training: t["armor_training"].clone(),
-            tool_proficiencies: t
-                .get("tool_proficiencies")
-                .or_else(|| t.get("tool_proficiency_choice"))
-                .cloned(),
-            starting_equipment_count: number(field(gear, &["choose", "count"])),
-            starting_equipment_options: equipment,
-        },
+        saves: strings(field(
+            t,
+            &["save_proficiencies", "saving_throw_proficiencies"],
+        )),
     })
 }
 
@@ -239,14 +173,10 @@ pub fn build(selections: &[Selection], other_levels: u32) -> Result<Build, Strin
         .collect::<Result<Vec<_>, _>>()?;
     let proficiency_bonus =
         number(&class_rules(CLASSES[0])?.table["rows"][level as usize - 1]["proficiency_bonus"]);
-    let spell_slots = (other_levels == 0)
-        .then(|| combined_slots(&classes))
-        .transpose()?;
     Ok(Build {
         level,
         classes,
         proficiency_bonus,
-        spell_slots,
     })
 }
 
@@ -254,21 +184,18 @@ fn class_build(s: &Selection) -> Result<ClassBuild, String> {
     let Selection {
         class,
         level,
-        previous_level,
         subclass,
         starting,
     } = *s;
     let c = class_rules(class)?;
-    if !(1..=20).contains(&level) || previous_level > level {
-        return Err(format!(
-            "{class}: invalid level change {previous_level} to {level}"
-        ));
+    if !(1..=20).contains(&level) {
+        return Err(format!("{class}: invalid level {level}"));
     }
     let mut b = ClassBuild {
         class: class.into(),
         key: c.key.clone(),
         level,
-        traits: starting.then_some(&c.traits),
+        saves: starting.then_some(&c.saves),
         hit_die_sides: number(&rule(&c.key)?["hit_point_die"]["sides"]),
         ..Default::default()
     };
@@ -284,24 +211,20 @@ fn class_build(s: &Selection) -> Result<ClassBuild, String> {
     } else {
         vec![]
     };
-    if starting && previous_level == 0 {
+    if starting {
         b.choices.push(c.skills.clone())
     }
     let rows = list(&c.table["rows"]);
     let mastery = format!("dnd2024:class_features/{class}_level_1_weapon_mastery");
-    let mut masteries = vec![];
-    for row in &rows[previous_level as usize..level as usize] {
+    for row in &rows[..level as usize] {
         let at = number(&row["level"]);
         for grant in list(&row["grants"]) {
             let operation = &grant["operation"];
             if operation != "grant_selected_subclass_features" {
                 let key = text(&grant["feature"]["key"]);
-                let optional = |k: &str| grant.get(k).map(number);
                 b.features.push(GrantedFeature {
                     key: key.clone(),
                     at_level: at,
-                    arcanum_spell_level: optional("arcanum_spell_level"),
-                    maximum_uses: optional("maximum_uses"),
                 });
                 if operation == "choose_subclass" {
                     let slot = &rule(&key)?["subclass_choice"];
@@ -317,7 +240,6 @@ fn class_build(s: &Selection) -> Result<ClassBuild, String> {
                         at_level: at,
                         count: number(&slot["count"]),
                         allowed: Allowed::Only(keys),
-                        default: None,
                         kind: ChoiceKind::Subclass,
                     });
                 } else if key.ends_with("_ability_score_improvement") || key.ends_with("_epic_boon")
@@ -327,7 +249,6 @@ fn class_build(s: &Selection) -> Result<ClassBuild, String> {
                         source: key,
                         at_level: at,
                         count: number(field(slot, &["count", "count_each", "count_per_milestone"])),
-                        default: slot.get("default").map(|d| text(&d["key"])),
                         allowed: Allowed::Any,
                         kind: ChoiceKind::Feat,
                     });
@@ -338,83 +259,44 @@ fn class_build(s: &Selection) -> Result<ClassBuild, String> {
                     .extend(sub.iter().filter(|f| f.at_level == at).cloned());
             }
         }
-        if let Ok(p) = rule(&mastery) {
-            let fixed = field(p, &["mastery_choices", "mastery_choice"])
-                .get("count")
-                .filter(|v| v.is_u64());
-            let count = |at: u32| {
-                if at == 0 {
-                    0
-                } else {
-                    number(fixed.unwrap_or(&rows[at as usize - 1]["weapon_mastery"]))
-                }
-            };
-            let added = count(at).saturating_sub(count(at - 1));
-            if added > 0 {
-                masteries.push(ChoiceSlot {
-                    source: mastery.clone(),
-                    kind: ChoiceKind::WeaponMastery,
-                    count: added,
-                    at_level: at,
-                    allowed: Allowed::Any,
-                    default: None,
-                })
-            }
-        }
     }
-    b.choices.extend(masteries);
     let row = &rows[level as usize - 1];
-    b.features_text = text(&row["features_text"]);
+    if let Ok(p) = rule(&mastery) {
+        let fixed = field(p, &["mastery_choices", "mastery_choice"])
+            .get("count")
+            .filter(|v| v.is_u64());
+        b.choices.push(ChoiceSlot {
+            source: mastery,
+            kind: ChoiceKind::WeaponMastery,
+            count: number(fixed.unwrap_or(&row["weapon_mastery"])),
+            at_level: 1,
+            allowed: Allowed::Any,
+        });
+    }
     let columns = c.table["column_semantics"]
         .as_mapping()
         .ok_or("Missing columns")?;
     for (key, col) in columns {
         let name = key.as_str().ok_or("Invalid column name")?;
-        let v = &row[name];
-        let count = number(v);
-        let word = |k: &str| col[k].as_str().map(str::to_owned);
-        let recovery = word("recovery");
-        let refills_on_level_change = col["level_change_refills"].as_bool();
+        let count = number(&row[name]);
+        let word = |k: &str| col[k].as_str().unwrap_or(name).to_owned();
         match name {
-            "proficiency_bonus" | "pact_slot_level" => (),
             "pact_slots" => {
                 b.pact_slots = Some(PactSlots {
                     count,
                     spell_level: number(&row["pact_slot_level"]),
-                    recovery,
-                    refills_on_level_change,
                 })
             }
             _ if col["resource"] == "spell_slot" => {
                 b.spell_slots[number(&col["spell_level"]) as usize - 1] = count
             }
-            _ if col["kind"] == "selection_capacity" || col["kind"] == "resource_capacity" => {
-                let (target, k) = if col["kind"] == "selection_capacity" {
-                    (&mut b.selection_capacities, "selection")
-                } else {
-                    (&mut b.resource_capacities, "resource")
-                };
-                target.insert(
-                    word(k).unwrap_or_else(|| name.into()),
-                    Capacity {
-                        count,
-                        eligibility: word("eligibility"),
-                        recovery,
-                        refills_on_level_change,
-                    },
-                );
+            _ if col["kind"] == "selection_capacity" => {
+                b.selection_capacities.insert(word("selection"), count);
             }
-            _ => {
-                b.values.insert(
-                    name.into(),
-                    ColumnValue {
-                        text: scalar(v),
-                        unit: word("unit"),
-                        applies_to: word("applies_to"),
-                        requires: word("requires"),
-                    },
-                );
+            _ if col["kind"] == "resource_capacity" => {
+                b.resource_capacities.insert(word("resource"), count);
             }
+            _ => (),
         }
     }
     Ok(b)
@@ -435,54 +317,18 @@ pub fn subclass_features(key: &str, level: u32) -> Result<Vec<GrantedFeature>, S
             (at_level <= level).then(|| GrantedFeature {
                 key: text(&field(v, &["feature", "definition"])["key"]),
                 at_level,
-                arcanum_spell_level: None,
-                maximum_uses: None,
             })
         })
         .collect())
 }
-fn scalar(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Number(number) => number.to_string(),
-        Value::Bool(flag) => flag.to_string(),
-        other => format!("{other:?}"),
-    }
-}
-
-fn combined_slots(classes: &[ClassBuild]) -> Result<[u32; 9], String> {
-    let casters: Vec<_> = classes.iter().filter(|c| c.spell_slots != [0; 9]).collect();
-    if casters.len() < 2 {
-        return Ok(casters.first().map_or([0; 9], |c| c.spell_slots));
-    }
-    let p = rule("dnd2024:rules/multiclassing_spellcasting")?;
-    let weights = &p["effective_caster_level"];
-    let level: u32 = casters
-        .into_iter()
-        .map(|c| {
-            if list(&weights["half_level_classes"])
-                .iter()
-                .any(|v| v == &c.class)
-            {
-                c.level.div_ceil(2)
-            } else {
-                c.level
-            }
-        })
-        .sum();
-    let slots = &p["slots_by_effective_level"][level as usize - 1]["slots"];
-    Ok(std::array::from_fn(|i| number(&slots[(i + 1).to_string()])))
-}
-pub fn resource_column(class: &str, feature: &str) -> Result<Option<String>, String> {
-    let (Ok(c), Ok(p)) = (class_rules(class), rule(feature)) else {
-        return Ok(None);
-    };
+pub fn resource_column(class: &str, feature: &str) -> Option<String> {
+    let (c, p) = (class_rules(class).ok()?, rule(feature).ok()?);
     let mut names = vec![];
     columns_named(p, &mut names);
-    Ok(names
+    names
         .into_iter()
         .find(|k| c.table["column_semantics"][*k]["kind"] == "resource_capacity")
-        .map(str::to_owned))
+        .map(str::to_owned)
 }
 fn columns_named<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
     match value {
@@ -517,57 +363,42 @@ pub struct FeatContext {
     pub features: Vec<&'static str>,
 }
 
-pub fn feat_allowed(feat: &str, context: &FeatContext) -> Result<(), String> {
-    let entry = builtin()?
-        .get(feat)
-        .ok_or_else(|| format!("Unknown feat {feat}"))?;
-    let parameters = required_parameters(entry)?;
+pub fn feat_allowed(feat: &str, context: &FeatContext) -> bool {
+    let Ok(parameters) = rule(feat) else {
+        return false;
+    };
     let prerequisites = parameters.get("prerequisites");
-    let minimum_level = prerequisites
+    let level = prerequisites
         .and_then(|p| p.get("minimum_character_level"))
         .or_else(|| parameters.get("minimum_character_level"))
         .and_then(Value::as_u64);
-    if let Some(minimum) = minimum_level
-        && u64::from(context.level) < minimum
-    {
-        return Err(format!("{} needs character level {minimum}.", entry.name));
-    }
     let feature = prerequisites
         .and_then(|p| p.get("feature"))
         .or_else(|| parameters.get("prerequisite_feature"))
         .and_then(Value::as_str);
-    if let Some(feature) = feature
-        && !context.features.contains(&feature)
-    {
-        return Err(format!("{} needs {feature}.", entry.name));
-    }
-    if let Some(any) = prerequisites.and_then(|p| p.get("any_ability_score_minimum")) {
+    let scores = prerequisites.and_then(|p| p.get("any_ability_score_minimum"));
+    let meets = |any: &Value| {
         let minimum = any.get("minimum").and_then(Value::as_i64).unwrap_or(0);
-        let meets = any
-            .get("abilities")
+        any.get("abilities")
             .and_then(Value::as_sequence)
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .any(|ability| context.scores.get(ability).is_some_and(|s| *s >= minimum));
-        if !meets {
-            return Err(format!(
-                "{} needs an ability score of {minimum}.",
-                entry.name
-            ));
-        }
-    }
-    Ok(())
+            .any(|ability| context.scores.get(ability).is_some_and(|s| *s >= minimum))
+    };
+    level.is_none_or(|minimum| u64::from(context.level) >= minimum)
+        && feature.is_none_or(|feature| context.features.contains(&feature))
+        && scores.is_none_or(meets)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::Entry;
     fn selection(class: &str, level: u32, starting: bool) -> Selection<'_> {
         Selection {
             class,
             level,
-            previous_level: 0,
             subclass: None,
             starting,
         }
@@ -650,7 +481,7 @@ mod tests {
         }
     }
     #[test]
-    fn multiclass_uses_total_level_and_the_shared_slot_table() {
+    fn multiclass_uses_total_level() {
         let built = build(
             &[
                 selection("ranger", 4, true),
@@ -661,34 +492,25 @@ mod tests {
         .unwrap();
         assert_eq!(built.level, 7);
         assert_eq!(built.proficiency_bonus, 3);
-        assert_eq!(built.spell_slots.unwrap(), [4, 3, 2, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(
-            built.classes[0].selection_capacities["prepared_spells"].count,
-            5
-        );
-        assert_eq!(
-            built.classes[1].selection_capacities["prepared_spells"].count,
-            6
-        );
-        assert!(built.classes[0].traits.is_some());
-        assert!(built.classes[1].traits.is_none());
+        assert_eq!(built.classes[0].selection_capacities["prepared_spells"], 5);
+        assert_eq!(built.classes[1].selection_capacities["prepared_spells"], 6);
+        assert!(built.classes[0].saves.is_some());
+        assert!(built.classes[1].saves.is_none());
         let skill = |class: &ClassBuild| class.choices.iter().any(|c| c.kind == ChoiceKind::Skill);
         assert!(skill(&built.classes[0]));
         assert!(!skill(&built.classes[1]));
     }
     #[test]
-    fn pact_magic_stays_separate_and_outside_levels_hide_combined_slots() {
+    fn pact_magic_stays_separate_and_outside_levels_count() {
         let built = build(
             &[selection("warlock", 3, true), selection("wizard", 3, false)],
             0,
         )
         .unwrap();
-        assert_eq!(built.spell_slots.unwrap(), [4, 2, 0, 0, 0, 0, 0, 0, 0]);
         assert!(built.classes[0].pact_slots.is_some());
         let unknown = build(&[selection("wizard", 3, true)], 2).unwrap();
         assert_eq!(unknown.level, 5);
         assert_eq!(unknown.proficiency_bonus, 3);
-        assert_eq!(unknown.spell_slots, None);
         assert_eq!(
             build(&[selection("wizard", 3, true)], u32::MAX).unwrap_err(),
             "Character level exceeds 20"
@@ -702,18 +524,18 @@ mod tests {
             features: vec!["spellcasting"],
         };
         let improvement = "dnd2024:feats/general_feats_ability_score_improvement";
-        assert!(feat_allowed(improvement, &at(3)).is_err());
-        assert!(feat_allowed(improvement, &at(4)).is_ok());
+        assert!(!feat_allowed(improvement, &at(3)));
+        assert!(feat_allowed(improvement, &at(4)));
         let grappler = "dnd2024:feats/general_feats_grappler";
-        assert!(feat_allowed(grappler, &at(4)).is_ok());
+        assert!(feat_allowed(grappler, &at(4)));
         let mut weak = at(4);
         weak.scores.remove("dexterity");
-        assert!(feat_allowed(grappler, &weak).is_err());
+        assert!(!feat_allowed(grappler, &weak));
         let archery = "dnd2024:feats/fighting_style_feats_archery";
-        assert!(feat_allowed(archery, &at(4)).is_err());
+        assert!(!feat_allowed(archery, &at(4)));
         let recall = "dnd2024:feats/epic_boon_feats_boon_of_spell_recall";
-        assert!(feat_allowed(recall, &at(18)).is_err());
-        assert!(feat_allowed(recall, &at(19)).is_ok());
+        assert!(!feat_allowed(recall, &at(18)));
+        assert!(feat_allowed(recall, &at(19)));
     }
     #[test]
     fn barbarian_mastery_accepts_melee_weapons_only() {
@@ -727,7 +549,6 @@ mod tests {
     fn rage_takes_its_uses_from_the_rages_column() {
         assert_eq!(
             resource_column("barbarian", "dnd2024:class_features/barbarian_level_1_rage")
-                .unwrap()
                 .as_deref(),
             Some("rages")
         );

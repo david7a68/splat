@@ -589,13 +589,6 @@ impl CombatSync {
             return Err(reason);
         }
         let action = self.form.take().ok_or("No rest is set up.")?;
-        self.queue_action(action)
-    }
-
-    pub(super) fn queue_action(&mut self, action: SheetAction) -> Result<(), &'static str> {
-        if let Some(reason) = self.action_blocker() {
-            return Err(reason);
-        }
         self.action = ActionState::Queued(action);
         self.notice = None;
         Ok(())

@@ -697,10 +697,7 @@ impl Encounters {
         let last = last.flatten();
         let label = format!("Undo add {name}");
         let Some(last) = last else {
-            let many = match new.number() {
-                1 => String::new(),
-                many => format!("{many} × "),
-            };
+            let many = times(new.number());
             let words = format!("Added {many}“{name}”{place}.");
             self.append(table, vec![new], &Sides::default(), (words, label));
             return;
@@ -715,17 +712,10 @@ impl Encounters {
     }
 
     pub fn add_party(&mut self) {
-        let Some(snapshot) = &self.snapshot else {
-            return;
-        };
-        let here = |id| {
-            let mut rows = self.rows(Table::Roster).iter();
-            rows.any(|row| row.id_in(&snapshot.catalogue) == Some(id))
-        };
-        let missing = snapshot.run_party().iter().map(|member| member.entry.id);
+        let missing = self.party_choices("").into_iter();
         let rows: Vec<_> = missing
-            .filter(|id| !here(*id))
-            .map(|id| Row::slot(id, "party"))
+            .filter(|member| !member.in_roster)
+            .map(|member| Row::slot(member.id, "party"))
             .collect();
         let said = ("Added the party.".into(), "Undo add party".into());
         self.append(Table::Roster, rows, &Sides::default(), said);
@@ -767,10 +757,6 @@ impl Encounters {
 
     fn settle_group(&mut self, id: Uuid) {
         self.row_changed(Owner::Rows(Table::Group(id)), &format!("group:{id}"));
-    }
-
-    pub fn new_owned_group(&mut self) {
-        self.start_owned_group(None);
     }
 
     /// A new group for this encounter, with a copy of `source`.

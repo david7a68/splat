@@ -1,6 +1,6 @@
 //! The Lookup tile: the window's one Lookup, in the grid in place of the side panel.
 use super::*;
-use crate::gui::pages::reader::entry::assert_quiet_frame;
+use crate::gui::pages::reader::entry::quiet_frame;
 use crate::gui::pages::world::tests::{compare_stopped_save, whole_line_that_differs};
 use crate::lookup::{Place, SEARCH_NAME};
 
@@ -19,7 +19,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
     );
     shell.type_text("goblin");
     let goblin = shell.lookup_entry_name().expect("the best match opens");
-    assert_quiet_frame(&mut shell, "the Lookup tile");
+    assert_eq!(quiet_frame(&mut shell, "the Lookup tile"), Ok(()));
     shell.capture("screen-lookup__01-entry__1920x1080");
     shell.press("f6 ctrl-k");
     shell.type_text("minion");
@@ -72,7 +72,7 @@ fn the_lookup_tile_is_the_windows_lookup() {
     // Arrange shows the entry only. The shortcuts offer a way back to Play.
     shell.click("Arrange");
     shell.expect_lookup(Place::Arranged, "a preview");
-    assert!(painted_in(&mut shell, "Lookup").contains("Ashfall"));
+    shell.expect_tile_text("lookup", "Ashfall", "the preview");
     shell.expect_no_target("id:lookup-tile-back", "the preview has no Back");
     shell.press("ctrl-k");
     shell.expect_unclipped("Done and open Lookup");
@@ -114,7 +114,7 @@ fn lookup_follows_the_grid_and_the_page() {
     new_session(&mut shell);
     let line = |at| format!("Line {at}: the ferry waits at the Quillback ford.\n\n");
     let long: String = (1..=80).map(line).collect();
-    load_session(&mut shell, &format!("# Session\n\n{long}"));
+    load_note(&mut shell, &format!("# Session\n\n{long}"));
     shell.press("ctrl-2 ctrl-1");
     shell.update_and_notify(|root| root.app.lookup.set_query("quillback"));
     let scroll = |shell: &mut Shell| {

@@ -6,10 +6,12 @@ use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::kit::npc_card::UNDO_REROLL;
+use crate::gui::pages::run::tests_open::open_saved;
 use crate::gui::theme::{ICON_SLOT, MIN_TARGET, S, SCROLL_BAR_WIDTH};
 use crate::history::Step;
 use crate::lookup::panel_view::{ResultRow, Showing};
 use crate::lookup::{EntryFile, Lookup, SEARCH_NAME};
+use splat_campaign::file_batch::outside;
 
 fn rows(lookup: &Lookup) -> Vec<ResultRow> {
     let rows = 0..lookup.result_count();
@@ -636,8 +638,8 @@ fn a_long_list_keeps_its_choice_and_its_place() {
     let campaign = shell.campaign().id;
     let words = shell.read_app(|app| app.lookup.reader.texts().words(campaign, mill.id));
     assert!(words.is_some_and(|words| words.contains("The wheel turns.")));
-    let shown = shell.update(|root, window, cx| {
-        let editor = root.pages.lookup.jump.editor(campaign, mill.id, window, cx);
+    let shown = shell.update(|root, _, cx| {
+        let editor = root.pages.lookup.jump.editor(campaign, mill.id);
         editor.read(cx).words.to_string()
     });
     assert!(shown.contains("The wheel turns."), "{shown}");
@@ -684,8 +686,7 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     assert_eq!(held(&mut shell), made);
     // The card names only a template of the campaign.
     let template = shell.campaign().path.join("Sessions/Templates/NPC.md");
-    std::fs::create_dir_all(template.parent().unwrap()).unwrap();
-    std::fs::write(template, "## Rumour\n").unwrap();
+    outside::create(template, "## Rumour\n").unwrap();
     shell.reload_index(None);
     shell.expect_words("Template · NPC.md");
     shell.click("Reroll look");
@@ -982,29 +983,11 @@ fn a_missing_place_survives_recovery_until_cleared() {
         }
         shell.click("Save NPC");
         let held = shell.read_app(|app| match label {
-            "World" => app.world_page.has_generated(),
+            "World" => app.world_page.held_npc().is_some(),
             _ => app.lookup.generated().is_some(),
         });
         assert!(!held, "{label} saves the card after Clear");
     }
-}
-
-/// The fixture's run in progress, opened as Resume opens it.
-fn open_run(shell: &mut Shell) {
-    shell.update(|root, _, cx| {
-        let campaign = root.app.campaigns.active_campaign().unwrap();
-        let modules = root.app.campaigns.modules().to_vec();
-        let encounters = &mut root.app.encounters;
-        encounters.refresh_now(&campaign, &modules);
-        let runs = encounters.saved_runs();
-        let run = runs
-            .iter()
-            .find(|run| run.encounter == crate::fixtures::RUN);
-        let path = run.expect("the fixture's saved run").path.clone();
-        encounters.open_saved_run(&path, &campaign);
-        root.show_page(Page::Run, cx);
-    });
-    assert!(shell.read_app(|app| app.encounters.has_run()));
 }
 
 fn joined(shell: &mut Shell, name: &str) -> Vec<Option<i64>> {
@@ -1034,8 +1017,7 @@ fn npc_in_lookup() {
     shell.world_entry("NPCs/Tam Rook.md", "npc", "");
     // A package's entry at the same path is another note.
     let twin = shell.read_app(|app| app.campaigns.modules()[0].path.join("NPCs/Rook Ambry.md"));
-    std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
-    std::fs::write(&twin, crate::library::note_text("Pack Rook", "rule", None)).unwrap();
+    outside::create(&twin, crate::library::note_text("Pack Rook", "rule", None)).unwrap();
     shell.world_entry("NPCs/Mill Warden.md", "npc", "");
     shell.reload_index(None);
     // A fight starts from the words of the note only where it has a stat block to fight with.
@@ -1051,7 +1033,7 @@ fn npc_in_lookup() {
         shell.press("escape");
     }
     shell.update_and_notify(|root| root.app.lookup.close());
-    open_run(&mut shell);
+    open_saved(&mut shell, crate::fixtures::RUN);
     shell.press("ctrl-k");
     shell.replace_in(SEARCH_NAME, "Rook Ambry");
     for name in ["Guard", "Watch House", "Add to Log", "File and source"] {
@@ -1066,16 +1048,8 @@ fn npc_in_lookup() {
         "Done",
     ];
     // The keys alone reach the fields, and each way out ends on the menu that opened them.
-    let tab_to = |shell: &mut Shell, name: &str| {
-        for _ in 0..30 {
-            if crate::gui::kit::probe::focused().map(|(at, _)| at) == shell.bounds(name) {
-                return;
-            }
-            shell.press("tab");
-        }
-        panic!("Tab does not reach {name}");
-    };
-    tab_to(&mut shell, "id:lookup-world-file-more");
+    shell.tab_into("id:lookup-world-file-more", 30);
+    shell.expect_focus("id:lookup-world-file-more");
     let ways = ["enter", "escape", "ctrl-s"].map(|out| (out, false));
     for (out, choices) in ways.into_iter().chain([("ctrl-s", true)]) {
         for name in changes {
@@ -1087,7 +1061,8 @@ fn npc_in_lookup() {
         for name in changes {
             shell.expect_bounds(name, "a field of the NPC");
         }
-        tab_to(&mut shell, "Done");
+        shell.tab_into("Done", 30);
+        shell.expect_focus("Done");
         if choices {
             // A link to several notes shows its choices over the fields.
             shell.update_and_notify(|root| {
@@ -1260,7 +1235,7 @@ fn npc_in_lookup() {
     );
     let campaign = shell.campaign().id;
     let texts = shell.read_app(|app| app.world_page.reader.texts().clone());
-    assert!(!texts.unsaved(campaign).is_empty());
+    assert!(texts.unsaved(campaign) > 0);
 }
 
 /// The form of a new fighter keeps its stat block and initiative when the note or the run
@@ -1272,7 +1247,7 @@ fn an_npc_joins_after_a_refused_save() {
     let path = "NPCs/Mill Warden.md";
     let npc = shell.world_entry(path, "npc", "");
     shell.reload_index(Some(npc));
-    open_run(&mut shell);
+    open_saved(&mut shell, crate::fixtures::RUN);
     shell.show_page(Page::World);
     shell.update_app(|app| app.world_page.press_note(npc));
     shell.click("Add Mill Warden to the fight");
@@ -1468,8 +1443,7 @@ fn an_action_keeps_the_links_and_the_number_of_its_note() {
         let body = format!("\n# {name}\n\n{body}");
         let note = splat::content::formats::fixture(file, &fields, &body).unwrap();
         let path = shell.campaign().path.join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        splat_campaign::file_batch::outside::write(&path, note.as_bytes()).unwrap();
+        outside::create(&path, note.as_bytes()).unwrap();
     }
     shell.show_page(Page::Sessions);
     shell.press("ctrl-k");

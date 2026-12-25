@@ -2,18 +2,6 @@ use super::*;
 use crate::fixtures::{Seed, World};
 use crate::state_context::StateContext;
 
-#[test]
-fn applied_changes_reload_the_catalogue_and_failures_are_shown() {
-    campaign_content::applied_changes_reload_the_catalogue_and_failures_are_shown(|content| {
-        let app = Splat {
-            campaign_content: content,
-            ..Default::default()
-        };
-        assert_eq!(app.blocked_switch(), Some("Wait until Apply has finished."));
-        app.campaign_content
-    });
-}
-
 /// Lookup, World and a fight share one text of a note. A second window recovers it, and its
 /// close writes it below the note's header.
 #[test]
@@ -44,7 +32,7 @@ fn each_window_has_one_world_store() {
     texts.edited(campaign.id, harbour, Place::Lookup, "From Lookup");
     let shown = |app: &Splat| {
         let hosts = [
-            app.world_notes.texts(),
+            &app.world_notes,
             app.world_page.reader.texts(),
             app.lookup.reader.texts(),
             app.encounters.world_texts(),
@@ -61,7 +49,7 @@ fn each_window_has_one_world_store() {
         app.route(&ctx);
         app.world_page.follow_campaign(campaign.id);
         app.begin_draw();
-        let texts = app.world_notes.texts();
+        let texts = &app.world_notes;
         texts.view(&campaign, item(harbour), Place::World).unwrap();
     }
     let mut other = window.app();
@@ -77,18 +65,17 @@ fn each_window_has_one_world_store() {
     assert_eq!(read(harbour), format!("{header}From Lookup"));
 
     // A full disk stopped three notes. One still fails, another changed outside Splat.
-    let [broken, changed, retry, pending] = ids;
-    let texts = other.world_notes.texts().clone();
+    let [broken, changed, _, pending] = ids;
+    let texts = other.world_notes.clone();
     for id in ids {
         texts.view(&campaign, item(id), Place::World).unwrap();
         if id != pending {
             texts.edited(campaign.id, id, Place::Lookup, "High water");
-            texts.fail_writes(campaign.id, id, Some(28));
+            splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
         }
     }
     texts.save_pending();
-    texts.fail_writes(campaign.id, retry, None);
-    texts.fail_writes(campaign.id, changed, None);
+    splat_content_ui::note_draft::FAILING_WRITES.set(None);
     let failing = &splat_content_ui::note_draft::FAILING_FILE;
     failing.set(Some((path(broken), 28)));
     splat_campaign::file_batch::outside::write(path(changed), "# Beacon\nOutside").unwrap();
@@ -112,6 +99,6 @@ fn each_window_has_one_world_store() {
         let kept = texts.words(campaign.id, id);
         assert_eq!(kept.as_deref(), Some("High water"));
     }
-    let disk = texts.disk(campaign.id, changed);
-    assert_eq!(disk.as_deref(), Some("# Beacon\nOutside"));
+    let (_, _, disk) = texts.comparison(campaign.id, changed).unwrap();
+    assert_eq!(&*disk, "Outside");
 }

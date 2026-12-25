@@ -18,7 +18,8 @@ mod session;
 pub(crate) use session::navigate;
 mod templates;
 pub(crate) use crate::sessions::NoteView;
-pub(crate) use note::{edited as note_edited, stepped as note_stepped};
+pub(crate) use note::{edited as note_edited, init, stepped as note_stepped};
+pub(crate) use planner::follow_play as poll;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -89,10 +90,6 @@ pub(super) fn rename(root: &mut SplatRoot) -> bool {
         None => sessions.gv_edit_details(),
     }
     true
-}
-
-pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    note::init(root, cx);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,10 +215,6 @@ pub(crate) fn escape(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> bool 
     leaves
 }
 
-pub(crate) fn poll(root: &mut SplatRoot) {
-    planner::follow_play(root);
-}
-
 fn acts(root: &SplatRoot, id: &'static str, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     kit::acts(
         id,
@@ -247,15 +240,8 @@ pub(crate) fn with_plan<R>(
         saved_runs_revision,
         encounters.run().and_then(Run::live_info),
     );
-    let kept_runs = &mut root.pages.sessions.saved_runs;
-    let saved_runs = match kept_runs {
-        Some((was, runs)) if *was == key => runs.clone(),
-        _ => {
-            let runs = std::rc::Rc::new(encounters.saved_runs());
-            *kept_runs = Some((key, runs.clone()));
-            runs
-        }
-    };
+    let find = |_: &_| std::rc::Rc::new(encounters.saved_runs());
+    let saved_runs = crate::design::memo::kept(&mut root.pages.sessions.saved_runs, key, find);
     let blocked = encounters.plan_blocked();
     let group_blocked = encounters.plan_group_blocked();
     let arrivals_open = encounters.run_takes_arrivals();
@@ -269,7 +255,7 @@ pub(crate) fn with_plan<R>(
         fights,
         fight_of_run,
         fights_revision,
-        saved_runs: &saved_runs,
+        saved_runs,
         saved_runs_revision,
         groups,
         group_blocked,
@@ -406,7 +392,7 @@ pub(crate) fn render(
     let made = root.pages.sessions.made_note;
     let files = super::world::file_acts;
     results.extend(files(root, "session-made-note", made, false, cx));
-    let body = kit::Pane::form("session-page")
+    let body = kit::Pane::new("session-page")
         .fixed()
         .child(body)
         .messages(results);

@@ -100,17 +100,10 @@ pub struct MarkTable {
     pub marker: Marker,
 }
 
-fn words_revision(words: &str) -> u64 {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut hasher = DefaultHasher::new();
-    words.hash(&mut hasher);
-    hasher.finish()
-}
-
 pub fn mark_choice(words: &str, start: usize, marker: Marker) -> MarkTable {
     MarkTable {
         start,
-        revision: words_revision(words),
+        revision: crate::lookup::text_hash(words),
         marker,
     }
 }
@@ -119,7 +112,7 @@ pub const MARK_STALE: &str = "The note changed after its table was drawn. Nothin
 
 /// Only while they are the words that the reader drew.
 pub fn mark_table(words: &str, choice: &MarkTable) -> Result<String, String> {
-    if words_revision(words) != choice.revision {
+    if crate::lookup::text_hash(words) != choice.revision {
         return Err(MARK_STALE.to_owned());
     }
     let marker = marker_line(&choice.marker);
@@ -167,7 +160,7 @@ mod tests {
             let found = implied_marker(&table(text)).map(|marker| marker.dice);
             assert_eq!(found.as_deref(), dice, "{text}");
         }
-        let bad = table_rows("1d6", &table("d6,Gift;2 to 5,a"));
+        let bad = table_rows_at("1d6", &table("d6,Gift;2 to 5,a"));
         assert!(bad.unwrap_err().contains("not “2 to 5”"));
     }
 

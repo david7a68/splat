@@ -274,11 +274,7 @@ impl Run {
             None => String::new(),
         };
         words.push_str(&group.member_summary());
-        if group
-            .members
-            .iter()
-            .any(|member| member.overrides.changes_creature())
-        {
+        if group.changed() {
             words.push_str(&format!(" · {} Changed", design::icons::CHANGED));
         }
         words

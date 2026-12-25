@@ -145,7 +145,7 @@ fn controls(
             let button = kit::Button::quiet(trigger, words).icon(icons::FILTER);
             kit::MenuButton::new(menu, button.name(name).hint(name).selected(true))
         } else {
-            kit::MenuButton::icon(menu, kit::IconButton::new(trigger, icons::FILTER, name))
+            kit::MenuButton::new(menu, kit::IconButton::new(trigger, icons::FILTER, name))
         };
         let (input, parsed) = (edit.clone(), query.clone());
         let button = button.items_when_open(move || {

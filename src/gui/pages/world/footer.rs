@@ -36,9 +36,9 @@ pub(crate) fn protect(root: &mut SplatRoot) {
         note: Some(*id),
         ..DraftUse::in_file(path.clone(), text.clone())
     }));
-    app.world_notes.texts().set_drafts(drafts);
+    app.world_notes.set_drafts(drafts);
     app.world_page.files.npc_waits = [
-        app.world_page.has_generated(),
+        app.world_page.held_npc().is_some(),
         app.lookup.npc.is_some() || app.lookup.acts.newest_first().any(|act| !act.dismissed),
     ];
 }

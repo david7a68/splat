@@ -47,7 +47,7 @@ pub(super) struct Draw {
     pub grounds: Grounds,
 }
 
-/// What stands behind the words of a document. `Placed` paints every ground before the marks of Find
+/// What stands behind the words of a document. `PlacedRows` paints every ground before the marks of Find
 /// and of the selection, so a ground never covers a mark. A row gives its ground here, not with `bg`.
 #[derive(Clone, Default)]
 pub(super) struct Grounds(Rc<RefCell<Vec<Ground>>>);
@@ -102,7 +102,7 @@ impl Grounds {
     }
 }
 
-pub(super) fn hash(value: impl Hash) -> u64 {
+pub(in crate::gui::kit) fn hash(value: impl Hash) -> u64 {
     BuildHasherDefault::<DefaultHasher>::default().hash_one(value)
 }
 
@@ -200,8 +200,8 @@ impl Draw {
         self.doc.in_row || self.doc.column.is_some()
     }
 
-    pub fn part(&self, name: impl Into<String>) -> ElementId {
-        child(&self.doc.id, name.into())
+    pub fn part(&self, name: impl Into<SharedString>) -> ElementId {
+        child(&self.doc.id, name)
     }
 
     pub fn recorder(&self, at: usize) -> Option<source::Recorder> {
@@ -456,7 +456,7 @@ impl Draw {
                 let outside = presses.filter(|_| written && embed.interactive());
                 self.measured(div().w_full().relative())
                     .when_some(outside, |row, presses| {
-                        row.child(source::position(move |bounds| presses.ignore(bounds)))
+                        row.child(kit::on_prepaint(move |bounds, _, _| presses.ignore(bounds)))
                     })
                     .pb(self.spacing)
                     .child(self.source_block(at, element))
@@ -714,7 +714,7 @@ impl Draw {
                 .zip(self.source[at].as_ref())
                 .map(|(presses, block)| {
                     let range = block.range.clone();
-                    source::position(move |bounds| {
+                    kit::on_prepaint(move |bounds, _, _| {
                         let size = gpui::size(bounds.size.width, line);
                         presses.mark(Bounds::new(bounds.origin, size), range.clone(), stop);
                     })
@@ -799,7 +799,7 @@ impl Draw {
         {
             // An empty item takes a press and a caret on its whole line.
             let (recorder, range) = (recorder.clone(), source.range.clone());
-            let record = source::position(move |bounds| {
+            let record = kit::on_prepaint(move |bounds, _, _| {
                 recorder.row(bounds, range.clone(), start..range.end, Look::Blank);
             });
             return block.h(*line).child(record).into_any_element();

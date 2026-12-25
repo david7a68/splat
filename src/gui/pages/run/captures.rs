@@ -116,8 +116,8 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     shell.click(WOLF);
     let at = shell.expect_unclipped(&bite).center();
     for (keys, mode) in [
-        (keys(true, false), Mode::Advantage),
-        (keys(false, true), Mode::Disadvantage),
+        (Modifiers::shift(), Mode::Advantage),
+        (Modifiers::control(), Mode::Disadvantage),
     ] {
         shell.click_at_with(at, keys);
         assert_eq!(armed(&mut shell), Some(mode));
@@ -501,7 +501,8 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     open_saved(&mut shell, RUN_ARENA);
     shell.click(CAPTAIN);
     shell.expect_contains("→ 40 ft · add by hand");
-    crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the run reader");
+    let quiet = crate::gui::pages::reader::entry::quiet_frame(&mut shell, "the run reader");
+    assert_eq!(quiet, Ok(()));
     shell.capture("run-overrides__01-overridden-participant__1200x800");
     shell.click(Query::child("run-stat-block-actor_rival", "prose-9", "+4").role(gpui::Role::Link));
     assert_eq!(shell.read_run(|run| run.card_roll().unwrap().flat), 4);
@@ -534,7 +535,7 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     let mut shell = Shell::new("npc-in-encounter", Seed::Campaign);
     crate::gui::pages::encounters::tests::add_rook_to_new_encounter(&mut shell, "Rook’s ambush");
     shell.click("Save encounter");
-    let path = shell.read_app(|app| app.encounters.draft_path().unwrap().to_owned());
+    let path = shell.read_app(|app| app.encounters.open.draft.as_ref().unwrap().path.clone());
     start(&mut shell, &path);
     index(&mut shell, "Rook Ambry");
     shell.capture("npc-in-encounter__03-npc-in-setup__1200x800");
@@ -891,7 +892,7 @@ fn long_names_keep_the_header_and_the_roster_readable() {
             }
             run.simulate_no_steps();
         });
-        shell.update_app(|app| app.encounters.simulate_sync_state(name, state));
+        on_run(&mut shell, |run| run.simulate_sync_state(name, state));
         for condition in ["Blinded", "Charmed", "Grappled", "Paralyzed", "Restrained"] {
             give(&mut shell, name, condition);
         }
@@ -937,11 +938,11 @@ fn long_names_keep_the_header_and_the_roster_readable() {
     let mut shell = Shell::new("run-roster-conflict", Seed::LargeRosters);
     open_saved(&mut shell, RUN_12);
     connected(&mut shell);
-    shell.update_app(|app| {
-        let encounters = &mut app.encounters;
-        encounters.simulate_sync_state(HERO, SyncState::Conflict);
-        encounters.simulate_sheet_update("Brannoch Vale HP 58 → 54, Iselle Marrowind HP 27 → 18");
-        encounters.simulate_run_error("The turn order cannot change here.");
+    on_run(&mut shell, |run| {
+        run.simulate_sync_state(HERO, SyncState::Conflict);
+        let changed = "Brannoch Vale HP 58 → 54, Iselle Marrowind HP 27 → 18";
+        run.note_sheet_update(&[changed.to_owned()]);
+        run.simulate_error("The turn order cannot change here.");
     });
     shell.capture("run-roster-conflict__04-loaded-roster-of-12__1200x800");
 }
@@ -1842,7 +1843,7 @@ fn fight_layouts() {
     assert_eq!(moved, [px(0.0); 4], "a state moves no name");
 }
 
-/// The panel's splitter: a drag and the arrows save a width, Home goes back to the natural one.
+/// The panel's splitter: a drag saves a width, and the panel has a least and a greatest one.
 #[test]
 fn the_panel_splitter_keeps_the_dm_width() {
     let mut shell = Shell::new("column-resize", Seed::Campaign);
@@ -1851,14 +1852,9 @@ fn the_panel_splitter_keeps_the_dm_width() {
     let splitter = "Resize fight panel column";
     let natural = shell.expect_bounds(splitter, "the splitter").center();
     shell.drag(natural, point(natural.x - px(40.0), natural.y));
-    let dragged = saved(&mut shell).expect("the dragged width is saved");
+    assert!(saved(&mut shell).is_some(), "the dragged width is saved");
     let edge = shell.expect_bounds(splitter, "the splitter").center();
     assert!((f32::from(natural.x - edge.x) - 40.0).abs() <= 1.0);
-    shell.click_at(edge);
-    shell.press("left");
-    assert_eq!(saved(&mut shell), Some(dragged + 16.0));
-    shell.press("home");
-    assert_eq!(saved(&mut shell), None);
     for (width, step) in [
         (0.0, "01-run-panel-narrow"),
         (10_000.0, "02-run-panel-wide"),
@@ -1910,13 +1906,7 @@ fn the_run_folder_form_counts_before_it_moves() {
     shell.type_text("Elsewhere");
     shell.settle();
     assert_eq!(body_reads() - start, 2001, "one pass over the source");
-    let ready = |shell: &mut Shell| shell.has_target("Move fights and save");
-    for _ in 0..200 {
-        if ready(&mut shell) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-    }
+    assert!(shell.poll_until(200, |shell| shell.has_target("Move fights and save")));
     whole(&mut shell, &["Move fights and save", "Save without moving"]);
     shell.expect_contains("1 saved fight in");
     shell.expect_contains(

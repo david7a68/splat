@@ -1,5 +1,5 @@
 //! The one writer of YAML. A block that the DM can edit goes through `edit`, which keeps each comment.
-use super::{Mapping, Value};
+use super::{Mapping, Value, links::with_edits};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
@@ -57,13 +57,9 @@ fn comments_of(yaml: &str, value: &Value) -> Vec<Range<usize>> {
         tag.push('x');
     }
     let numbered = |of: &[usize]| {
-        let (mut text, mut from) = (String::with_capacity(yaml.len()), 0);
-        for (number, at) in of.iter().enumerate() {
-            text.push_str(&yaml[from..*at]);
-            text.push_str(&format!("{tag}{number}y"));
-            from = at + 1;
-        }
-        text + &yaml[from..]
+        let marks = of.iter().enumerate();
+        let edits = marks.map(|(number, &at)| (at..at + 1, format!("{tag}{number}y")));
+        with_edits(yaml, &edits.collect::<Vec<_>>())
     };
     let mut inside = HashSet::new();
     if let Some(value) = read(&numbered(&marks)) {

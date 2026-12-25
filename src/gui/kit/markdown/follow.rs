@@ -1,12 +1,13 @@
 //! Where a link goes when the DM follows it, and what it says about that.
 use super::{LinkTarget, Markdown};
 use crate::lookup::card::Destination;
-use crate::markdown_view::{self, NOTE_LINK};
+use crate::markdown_view;
 use crate::requests::LINK_INDEX;
-use crate::rolls::{self, RollSource};
+use crate::rolls;
 use gpui::{App, Window};
+use std::sync::Arc;
 
-fn roll_source(doc: &Markdown) -> RollSource {
+fn roll_source(doc: &Markdown) -> Arc<str> {
     if let Some((source, _)) = &doc.roll_source {
         return source.clone();
     }
@@ -16,7 +17,7 @@ fn roll_source(doc: &Markdown) -> RollSource {
             .to_str()
     };
     let name = doc.entry.as_ref().map(|name| name.as_ref());
-    RollSource::text(name.or_else(stem).unwrap_or("Note"))
+    name.or_else(stem).unwrap_or("Note").into()
 }
 
 pub(super) fn modes(doc: &Markdown, target: &LinkTarget) -> Option<rolls::Ask> {
@@ -59,15 +60,6 @@ pub(super) fn follow(
         }
         (LinkTarget::Lookup(words), _, _, Some(on_named)) => return on_named(words, window, cx),
         _ => {}
-    }
-    if let Some(on_link) = &doc.on_link {
-        match target {
-            LinkTarget::Note(note) => return on_link(&format!("{NOTE_LINK}{note}"), window, cx),
-            LinkTarget::Url(words) | LinkTarget::Lookup(words) => {
-                return on_link(words, window, cx);
-            }
-            _ => {}
-        }
     }
     if let LinkTarget::Url(url) = target {
         return cx.open_url(url);

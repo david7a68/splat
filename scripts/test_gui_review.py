@@ -7,13 +7,9 @@ import sys
 import tempfile
 import unittest
 
-try:
-    from PIL import Image
-except ModuleNotFoundError:
-    Image = None
+from PIL import Image
 
 
-@unittest.skipIf(Image is None, "capture review alone needs Pillow")
 class CaptureReview(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

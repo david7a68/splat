@@ -433,7 +433,7 @@ fn copy(
             return kit::Copied::file(owner.clone(), path, window, cx);
         }
         CopyNote::Words => {
-            let texts = root.app.world_notes.texts();
+            let texts = &root.app.world_notes;
             let held = texts.held_view(&campaign, &owner.file);
             super::note::card_words(item, held.as_ref()).to_owned()
         }

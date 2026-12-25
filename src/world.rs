@@ -23,6 +23,7 @@ pub mod files;
 pub mod lines;
 #[path = "world/passage.rs"]
 pub mod passage;
+pub use crate::stamp::Stamp;
 pub use passage::Passage;
 #[path = "world/properties.rs"]
 pub mod properties;
@@ -54,6 +55,7 @@ use crate::{
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 use serde_yaml_ng::{Mapping, Value};
 use splat::character::stable_id;
+use splat::content::links::with_edits;
 use splat::content::{
     Entry, Reference, art::FORMATS, overrides::Overrides, resource_key, written::Written as Read,
 };
@@ -113,7 +115,7 @@ pub enum ImageFound<'a> {
     Missing,
 }
 
-/// A path in lower case, and the same path without each of its folders in turn.
+/// A path, and the same path without each of its folders in turn.
 fn tails(path: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(Some(path), |path| Some(path.split_once('/')?.1))
 }
@@ -197,14 +199,6 @@ pub fn image_words(found: &ImageFound, target: &str, name: impl Fn(&str) -> Stri
     }
 }
 
-fn scanned(path: &Path) -> Option<fs::Metadata> {
-    if hidden(path) {
-        return None;
-    }
-    let meta = fs::symlink_metadata(path).ok()?;
-    (!meta.file_type().is_symlink()).then_some(meta)
-}
-
 fn hidden(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| name.to_string_lossy().starts_with('.'))
@@ -220,10 +214,7 @@ pub fn scan_reaches(root: &Path, folder: &Path) -> bool {
             return false;
         };
         at.push(part);
-        if hidden(&at) {
-            return false;
-        }
-        if fs::symlink_metadata(&at).is_ok() && !scanned(&at).is_some_and(|meta| meta.is_dir()) {
+        if hidden(&at) || fs::symlink_metadata(&at).is_ok_and(|meta| !meta.is_dir()) {
             return false;
         }
     }
@@ -371,10 +362,7 @@ pub(crate) fn scan_after(
     {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let extension = name.rsplit_once('.').map(|(_, tail)| tail).unwrap_or("");
-            if attach::shown_extension(extension).is_some()
-                && entry.file_type().is_ok_and(|kind| kind.is_file())
-            {
+            if is_image(&name) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
                 scan.images.add_outside(&name);
             }
         }
@@ -397,36 +385,6 @@ pub(crate) fn scan_after(
     scan
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Stamp {
-    len: u64,
-    modified: Option<std::time::SystemTime>,
-    #[cfg(unix)]
-    node: (u64, i64, i64),
-}
-
-impl Stamp {
-    pub fn of(path: &Path) -> Option<Self> {
-        fs::metadata(path)
-            .ok()
-            .map(|meta| Self::from_metadata(&meta))
-    }
-
-    fn from_metadata(meta: &fs::Metadata) -> Self {
-        #[cfg(unix)]
-        let node = {
-            use std::os::unix::fs::MetadataExt;
-            (meta.ino(), meta.ctime(), meta.ctime_nsec())
-        };
-        Self {
-            len: meta.len(),
-            modified: meta.modified().ok(),
-            #[cfg(unix)]
-            node,
-        }
-    }
-}
-
 pub fn stamps(root: &Path, into: &mut HashMap<PathBuf, Stamp>) {
     let mut files = Vec::new();
     walk(root, &mut files);
@@ -435,7 +393,7 @@ pub fn stamps(root: &Path, into: &mut HashMap<PathBuf, Stamp>) {
             || path.extension().is_some_and(|e| {
                 e == "json" || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
             });
-        if counted && let Some(stamp) = Stamp::of(&path) {
+        if counted && let Some(stamp) = Stamp::at(&path) {
             into.insert(path, stamp);
         }
     }
@@ -460,25 +418,6 @@ pub fn note_entry(path: &str, name: &str, body: String) -> Entry {
         flags: Vec::new(),
         copy: false,
     })
-}
-
-type Written = (std::ops::Range<usize>, bool, String, Option<String>);
-
-/// Copies the text, with other words for each link that `new` changes.
-fn map_links(text: &str, output: &mut String, mut new: impl FnMut(&Written) -> Option<String>) {
-    let mut copied = 0;
-    for link in each_link(text) {
-        if let Some(words) = new(&link) {
-            output.push_str(&text[copied..link.0.start]);
-            output.push_str(&words);
-            copied = link.0.end;
-        }
-    }
-    output.push_str(&text[copied..]);
-}
-
-fn name_and_heading(target: &str) -> (&str, &str) {
-    target.split_at(target.find('#').unwrap_or(target.len()))
 }
 
 /// The links that a reader draws: the place, whether it is an embed, and the target.
@@ -565,14 +504,14 @@ pub(crate) fn redirect_links(text: &str, target_id: impl Fn(&str) -> Option<Uuid
     let read = Read::of_body(text);
     let edits = read.links().filter_map(|link| {
         let target = link.inside.target.trim();
-        let (name, heading) = name_and_heading(target);
+        let (name, heading) = target.split_at(target.find('#').unwrap_or(target.len()));
         let id = target_id(name).filter(|_| !link.embed)?;
         let words = link.inside.label.map_or(target, str::trim);
         let own = link.inside.label.map(|_| link.inside.bar());
         let bar = own.unwrap_or_else(|| read.bar(link.at.start));
         Some((link.at, format!("[[{id}{heading}{bar}{words}]]")))
     });
-    splat::content::links::with_edits(text, &edits.collect::<Vec<_>>())
+    with_edits(text, &edits.collect::<Vec<_>>())
 }
 
 pub fn link_words(target: &str, names: &HashMap<String, String>) -> String {
@@ -591,12 +530,11 @@ pub fn link_words(target: &str, names: &HashMap<String, String>) -> String {
 }
 
 pub(crate) fn plain_named_links(text: &str, names: &HashMap<String, String>) -> String {
-    let mut out = String::with_capacity(text.len());
-    map_links(text, &mut out, |(_, _, target, words)| {
-        let words = words.clone();
-        Some(words.unwrap_or_else(|| link_words(target, names)))
+    let links = each_link(text).into_iter();
+    let edits = links.map(|(range, _, target, words)| {
+        (range, words.unwrap_or_else(|| link_words(&target, names)))
     });
-    out
+    with_edits(text, &edits.collect::<Vec<_>>())
 }
 
 fn before_delimiter_row(body: &str, at: usize) -> bool {
@@ -604,10 +542,7 @@ fn before_delimiter_row(body: &str, at: usize) -> bool {
         return false;
     };
     let next = body[at + end + 1..].split('\n').next().unwrap_or("").trim();
-    next.contains('-')
-        && next
-            .chars()
-            .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
+    lines::separator_row(next)
 }
 
 /// The text with each link as Markdown shows it: the name of its note, and its image or note.
@@ -617,8 +552,7 @@ pub fn with_named_links(
     names: &HashMap<String, String>,
     keep_embeds: bool,
 ) -> String {
-    let mut output = String::with_capacity(body.len());
-    let (mut copied, mut tables) = (0, 0_usize);
+    let (mut edits, mut tables) = (Vec::new(), 0_usize);
     for (event, source) in crate::note_editor::parse(body) {
         let Event::Start(Tag::Link { link_type, .. } | Tag::Image { link_type, .. }) = event else {
             tables += usize::from(matches!(event, Event::Start(Tag::Table(_))));
@@ -638,26 +572,24 @@ pub fn with_named_links(
         if keep_embeds && embed && !is_image(&target) {
             continue;
         }
-        output.push_str(&body[copied..source.start]);
-        copied = source.end;
         if embed && is_image(&target) {
             let escape = |c: char| c.is_ascii_punctuation().then_some('\\');
             let escaped = |c| escape(c).into_iter().chain([c]);
-            output.push_str(&match images.find(&target) {
+            let words = match images.find(&target) {
                 ImageFound::Found(path) => format!("[image](<{FILE_LINK}{}>)", path.display()),
                 found => image_words(&found, &target, |words| {
                     words.chars().flat_map(escaped).collect()
                 }),
-            });
+            };
+            edits.push((source, words));
             continue;
         }
         let words = words.unwrap_or_else(|| link_words(&target, names));
         let shown = words.replace('[', "\\[").replace(']', "\\]");
         let target = target.replace(['<', '>'], "");
-        output.push_str(&format!("[{shown}](<{NOTE_LINK}{target}>)"));
+        edits.push((source, format!("[{shown}](<{NOTE_LINK}{target}>)")));
     }
-    output.push_str(&body[copied..]);
-    output
+    with_edits(body, &edits)
 }
 
 pub fn headings(body: &str) -> Vec<String> {
@@ -758,9 +690,7 @@ pub fn status(entry: &Entry) -> &str {
         .unwrap_or_default()
 }
 
-pub fn aliases(entry: &Entry) -> Vec<&str> {
-    splat::content::formats::aliases(entry)
-}
+pub use splat::content::formats::aliases;
 
 pub fn when(entry: &Entry) -> Option<&str> {
     reader_field(entry, "when")?.as_str()
@@ -1142,13 +1072,8 @@ fn typed_text(
     let mut filled = fill_world(template.body?, name, &campaign.name, &stamp);
     let (front, body) = sessions::split_note(&filled).unwrap_or(("", &filled));
     let properties = properties::Properties::read(Some(front));
-    let titled = body
-        .trim_start_matches(['\r', '\n'])
-        .lines()
-        .next()
-        .and_then(|line| line.trim_end().strip_prefix("# "))
-        .is_some_and(|title| title.trim().eq_ignore_ascii_case(name));
-    if !titled {
+    let text = body.trim_start_matches(['\r', '\n']);
+    if edit::editor_body(body, name).len() == text.len() {
         let at = front.len();
         filled.insert_str(at, &format!("# {name}\n\n"));
     }
@@ -1503,11 +1428,7 @@ fn removed_creation(path: &Path, removed: batch::Written<Vec<u8>>) -> Result<(),
 }
 
 /// Removes a note that a link made, while it is as Splat wrote it.
-pub fn unmake(
-    campaign: &Campaign,
-    made: &MadeNote,
-    _texts: &texts::Texts,
-) -> Result<(), UnmakeError> {
+pub fn unmake(campaign: &Campaign, made: &MadeNote) -> Result<(), UnmakeError> {
     let boards = crate::canvas::stamps(&campaign.path).map_err(UnmakeError::Retry)?;
     let entry = Entry::parse(&made.relative, made.text())
         .unwrap_or_else(|_| note_entry(&made.relative, &made.name, String::new()));
@@ -1549,11 +1470,10 @@ pub fn entry_path_problem(index: &ContentIndex, relative: &str) -> Option<String
         .then(|| format!("{relative}{TAKEN_ENTRY_NAME}"))
 }
 
-pub fn npc_destination(index: Option<&ContentIndex>, name: &str) -> Result<String, String> {
+pub fn npc_destination(index: &ContentIndex, name: &str) -> Result<String, String> {
     if name.trim().is_empty() {
         return Err(EMPTY_ENTRY_NAME.to_owned());
     }
-    let index = index.ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
     destination(index, name, &WorldType::NPC)
 }
 
@@ -1751,8 +1671,6 @@ fn create_at(
     text: String,
 ) -> Result<MadeNote, String> {
     let path = note_path(&campaign.path, &relative)?;
-    let failed = file_fault::write_error(&relative);
-    fs::create_dir_all(path.parent().ok_or("The note has no folder.")?).map_err(&failed)?;
     #[allow(
         clippy::disallowed_methods,
         reason = "create a new World note at a free path"
@@ -1768,7 +1686,6 @@ fn create_at(
             .1
             .into_act()
     };
-    drop(failed);
     let id = if kind.is_none() {
         note_id(&relative)
     } else {

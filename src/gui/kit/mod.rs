@@ -144,10 +144,10 @@ pub use find::{FindBar, FindHandle};
 pub use fold::FoldHeading;
 pub use key_list::{KeptIndex, KeyList, Keys, ROW_KEYS, RowAction, RowCommand, RowIds, RowIndex};
 pub use key_table::{Chord, Held, KeyRow};
-pub use link::{Link, link};
-pub use list::{Listed, Row, selected_look, selected_mark, two_line_row, unsaved_mark};
+pub use link::Link;
+pub use list::{Row, selected_look, selected_mark, two_line_row, unsaved_mark};
 pub use list_input::ListCommand;
-pub use list_place::{ListPlace, ListPlaces, PlaceKey, RowKey};
+pub use list_place::{ListPlaces, PlaceKey, RowKey};
 pub use markdown::{Markdown, markdown};
 pub(crate) use markdown::{ProseSize, TileProse};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, raised};
@@ -164,7 +164,7 @@ pub use portrait::portrait;
 pub use roll_link::RollNumber;
 pub use scroll::scroll_column;
 pub use section::{QuietSection, Section};
-pub use status::{Status, StatusLink, searching, status, status_link};
+pub use status::{Status, StatusLink, reading, searching, status, status_link};
 pub use stepper::Stepper;
 pub use tabs::Segmented;
 pub use text::{
@@ -183,6 +183,16 @@ pub use gpui_base::{h_flex, v_flex};
 
 pub fn flex_row() -> gpui::Div {
     gpui::div().flex().flex_row()
+}
+
+pub(crate) fn child(id: &gpui::ElementId, name: impl Into<SharedString>) -> gpui::ElementId {
+    gpui::ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.into())
+}
+
+/// The element in an absolute box.
+pub fn placed<E: gpui::Styled>(element: E, at: gpui::Bounds<gpui::Pixels>) -> E {
+    let element = element.absolute().left(at.left()).top(at.top());
+    element.w(at.size.width).h(at.size.height)
 }
 
 pub fn wrapping_row() -> gpui::Div {
@@ -346,15 +356,6 @@ pub(crate) fn covered<E: ParentElement>(element: E) -> E {
 }
 
 #[cfg(test)]
-pub(crate) fn layer_open(window: &gpui::Window, cx: &mut gpui::App) -> bool {
-    layer::open(window, cx)
-}
-
-pub fn window_closed(id: gpui::WindowId, cx: &mut gpui::App) {
-    layer::forget(id, cx);
-}
-
-#[cfg(test)]
 pub(crate) mod probe {
     pub(crate) mod layout;
     mod query;
@@ -374,19 +375,10 @@ pub(crate) mod probe {
 
     thread_local! {
         static REVEALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-        static ALL_REVEALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     pub(crate) fn note_reveal() {
         REVEALS.set(REVEALS.get() + 1);
-        ALL_REVEALS.set(ALL_REVEALS.get() + 1);
-    }
-
-    pub(crate) fn reveals() -> (usize, usize) {
-        (
-            REVEALS.with(std::cell::Cell::get),
-            ALL_REVEALS.with(std::cell::Cell::get),
-        )
     }
 
     type Caret = (Bounds<Pixels>, Bounds<Pixels>, Bounds<Pixels>);
@@ -549,9 +541,7 @@ pub(crate) mod probe {
     }
 
     pub(crate) fn text_bounds(matches: impl Fn(&str) -> bool) -> Option<Bounds<Pixels>> {
-        PAINTED.with_borrow(|parts| {
-            query::unique(parts, |part| matches(&part.name)).map(|part| part.bounds)
-        })
+        unique_text(|name, _| matches(name)).map(|(_, bounds)| bounds)
     }
 
     #[derive(PartialEq, Debug)]
@@ -648,13 +638,7 @@ pub(crate) mod probe {
     }
 
     pub(crate) fn find_all(name: &str) -> Vec<Bounds<Pixels>> {
-        TARGETS.with_borrow(|targets| {
-            targets
-                .iter()
-                .filter(|target| target.name.as_ref() == name)
-                .map(|target| target.bounds)
-                .collect()
-        })
+        seen(name).into_iter().map(|(bounds, _)| bounds).collect()
     }
 
     pub(crate) fn unique_name(mut matches: impl FnMut(&str) -> bool) -> Option<String> {

@@ -6,8 +6,8 @@ use super::{Block, DrawnRow, words::Line};
 use crate::gui::kit::{self, spelling};
 use crate::gui::theme::{Type, XS};
 use gpui::{
-    App, Bounds, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, SharedString, Styled,
-    TextLayout, Window, point, px, size,
+    App, Bounds, FocusHandle, InteractiveElement, Pixels, Point, SharedString, TextLayout, Window,
+    point, px, size,
 };
 use splat_note_editor::table::Cell;
 use std::cell::{self, RefCell};
@@ -287,8 +287,6 @@ pub(super) struct Placement {
     pub top: Pixels,
     pub bottom: Pixels,
     pub built: Vec<Range<Pixels>>,
-    /// The next frame puts the rows at the same places.
-    pub settled: bool,
     pub layout: Rc<Layout>,
     pub rows: Rc<Vec<Row>>,
     pub heights: Rc<RefCell<Heights>>,
@@ -475,11 +473,6 @@ impl Presses {
 
     pub fn place(&self, placement: Placement) {
         *self.placement.borrow_mut() = Some(placement);
-    }
-
-    pub fn settled(&self) -> bool {
-        let placement = self.placement.borrow();
-        placement.as_ref().is_none_or(|placement| placement.settled)
     }
 
     /// The top of the row that holds a byte, also of a row that is not built.
@@ -802,8 +795,4 @@ pub(super) fn control<E: InteractiveElement>(element: E, presses: Option<&Rc<Pre
             presses.control.set(true);
         }
     })
-}
-
-pub(super) fn position(record: impl Fn(Bounds<Pixels>) + 'static) -> impl IntoElement {
-    kit::on_prepaint(move |bounds, _, _| record(bounds))
 }

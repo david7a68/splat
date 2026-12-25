@@ -239,12 +239,6 @@ impl<T: Card> OpenCard<T> {
     pub fn current(&self) -> &T {
         &self.current
     }
-    pub fn map<U>(self, convert: impl Fn(T) -> U) -> OpenCard<U> {
-        OpenCard {
-            current: convert(self.current),
-            before: self.before.map(|prior| Box::new(convert(*prior))),
-        }
-    }
     pub fn into_current(self) -> T {
         self.current
     }

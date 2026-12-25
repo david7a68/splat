@@ -3,7 +3,6 @@
 //! (`gui::kit::ListPlaces`); a page gives its rows’ ids and keeps no scroll.
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::ops::Range;
 use uuid::Uuid;
 
 /// Each search is a view with a place, so the places are bounded here.
@@ -108,21 +107,6 @@ impl Places {
             });
         }
         shown
-    }
-
-    /// A measured list moved its own scroll with a splice, so the kept number moves with it.
-    pub fn splice(&mut self, key: &PlaceKey, removed: Range<usize>, inserted: usize) {
-        if self.shown.get(key.list) != Some(key) {
-            return;
-        }
-        if let Some(at) = self.kept.iter().position(|kept| kept.key == *key) {
-            let index = &mut self.kept[at].index;
-            if removed.end <= *index {
-                *index = *index - removed.len() + inserted;
-            } else if removed.start <= *index {
-                self.kept.remove(at);
-            }
-        }
     }
 
     /// The list shows its start at its next draw under that key.
@@ -267,23 +251,14 @@ mod tests {
     }
 
     #[test]
-    fn a_quiet_frame_and_a_fold_ask_for_two_rows() {
+    fn a_quiet_frame_asks_for_two_rows() {
         let mut list = Drawn::default();
         let key = PlaceKey::new("tree", None);
-        let mut ids: Vec<u32> = (0..20_000).collect();
+        let ids: Vec<u32> = (0..20_000).collect();
         list.draw(&key, &ids);
         list.scroll(190_003.0, &key, &ids);
-        for (removed, inserted, top) in [
-            (0..0, 0, 190_003.0),
-            (1..101, 0, 189_003.0),
-            (1..1, 100, 190_003.0),
-            (19_000..19_002, 0, 190_000.0),
-        ] {
-            list.places.splice(&key, removed.clone(), inserted);
-            ids.splice(removed, 1..1 + inserted as u32);
-            list.scroll(top, &key, &ids);
-            assert!((1..=2).contains(&list.asked.get()), "{}", list.asked.get());
-        }
+        list.scroll(190_003.0, &key, &ids);
+        assert!((1..=2).contains(&list.asked.get()), "{}", list.asked.get());
     }
 
     #[test]

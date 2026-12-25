@@ -206,7 +206,7 @@ impl<'a> Sheet<'a> {
                 link: chip.link,
                 occurrence: chip.spell_occurrence,
                 ctx: Some(&self.root.ctx),
-                source: &RollSource::text(&self.record.definition.splat_name),
+                source: &self.record.definition.splat_name.as_str().into(),
             };
             return action_tile::tile(id, roll).into_any_element();
         }
@@ -348,7 +348,7 @@ impl<'a> Sheet<'a> {
         let Spell { key, facts, .. } = spell;
         let name = &spell.entry.name;
         let mut view = plain::spell_tile(name, &facts, spell.display);
-        let source = RollSource::text(&self.record.definition.splat_name);
+        let source = self.record.definition.splat_name.as_str().into();
         let roll = spell.attack.and_then(|attack| {
             let (chip, tile) = (attack.chip, attack.view);
             if chip.can_preview() && !matches!(self.host, Host::Run) {
@@ -361,10 +361,7 @@ impl<'a> Sheet<'a> {
                 });
             }
             let numbers = tile.plain_detail();
-            let parts = [numbers.as_str(), &facts]
-                .into_iter()
-                .filter(|part| !part.is_empty());
-            view.detail = parts.collect::<Vec<_>>().join(" · ");
+            view.detail = crate::design::joined([numbers.as_str(), &facts]);
             view.label = format!("{name} · {}", view.detail);
             if let plain::Rules::Spell { numbers: roll, .. } = &mut view.rules {
                 *roll = Some(numbers);

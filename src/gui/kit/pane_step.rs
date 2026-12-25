@@ -671,11 +671,7 @@ pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
             };
             if page.contains(&now, window)
                 && !no_return(window, cx)
-                && (!enter
-                    || window
-                        .context_stack()
-                        .iter()
-                        .any(|ctx| ctx.contains(READER)))
+                && (!enter || super::field::in_context(READER, window))
             {
                 #[cfg(test)]
                 super::probe::note_landed(if enter { "reader" } else { "first" });

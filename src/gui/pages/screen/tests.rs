@@ -24,7 +24,10 @@ use crate::fixtures::Seed;
 use crate::gui::SplatRoot;
 use crate::gui::harness::{Batched, Query, Shell, pointer};
 use crate::gui::kit::NoteHandle;
-use crate::gui::pages::sessions::tests::{change_note_outside, load_note_from_disk, session_file};
+use crate::gui::pages::run::tests_open::{read_fights, resume_saved};
+use crate::gui::pages::sessions::tests::{
+    change_note_outside, load_note, note_words, session_file,
+};
 use crate::gui::theme::{MIN_TARGET, Type, TypeFace, XS};
 use crate::screen::{Kind, View};
 use crate::sessions::page::play::Resume;
@@ -73,17 +76,7 @@ fn world_at(name: &str, (width, height): (f32, f32)) -> Shell {
 
 /// The fixture's saved run open, so a session is in play, then the DM screen.
 fn playing(shell: &mut Shell) {
-    shell.update_app(|app| {
-        let campaign = app.campaigns.active_campaign().expect("a campaign");
-        let modules = app.campaigns.modules().to_vec();
-        app.encounters.refresh_now(&campaign, &modules);
-        let runs = app.encounters.saved_runs();
-        let run = runs
-            .iter()
-            .find(|run| run.encounter == crate::fixtures::RUN);
-        let path = run.expect("the saved run").path.clone();
-        app.encounters.open_saved_run(&path, &campaign);
-    });
+    shell.update_app(|app| resume_saved(app, crate::fixtures::RUN));
     shell.click("DM screen");
 }
 
@@ -114,16 +107,6 @@ fn new_session(shell: &mut Shell) {
     }
 }
 
-fn session_words(shell: &mut Shell) -> String {
-    let now = shell.read_app(|app| app.sessions.gv_note_snapshot());
-    now.map(|now| now.words.to_string()).unwrap_or_default()
-}
-
-fn load_session(shell: &mut Shell, words: &str) {
-    load_note_from_disk(shell, words, session_words);
-    assert_eq!(session_words(shell), words, "the note took the words");
-}
-
 /// A later session that a sync brings: tonight's note with another id and number.
 fn synced_session(shell: &mut Shell) -> (uuid::Uuid, std::path::PathBuf) {
     let newer = uuid::Uuid::from_u128(0x5e55_0999);
@@ -137,7 +120,7 @@ fn synced_session(shell: &mut Shell) -> (uuid::Uuid, std::path::PathBuf) {
     let words: String = words.split_inclusive('\n').map(line).collect();
     let file = tonight.with_file_name("99 Synced.md");
     fs::write(&file, words).unwrap();
-    shell.update_and_notify(|root| root.app.sessions.scan_folder_now());
+    shell.update_and_notify(|root| root.app.sessions.check_files());
     (newer, file)
 }
 
@@ -178,11 +161,6 @@ impl Shell {
             shown.contains(words),
             "{why}: missing {words:?} in {id}: {shown}"
         );
-    }
-
-    #[track_caller]
-    fn expect_session_words(&mut self, expected: &str, why: &str) {
-        assert_eq!(session_words(self), expected, "{why}");
     }
 
     #[track_caller]
@@ -294,11 +272,6 @@ fn tile_box(shell: &mut Shell, id: &str) -> Bounds<Pixels> {
 
 fn words_in(shell: &mut Shell, id: &str) -> String {
     let tile = tile_box(shell, id);
-    words_in_box(shell, tile)
-}
-
-fn painted_in(shell: &mut Shell, title: &str) -> String {
-    let tile = tile(shell, title);
     words_in_box(shell, tile)
 }
 
@@ -429,19 +402,6 @@ fn row_ids(shell: &mut Shell, grid: &str, tile: &str) -> Vec<String> {
 fn row_press(shell: &mut Shell, grid: &str, tile: &str, at: usize) -> String {
     let id = &row_ids(shell, grid, tile)[at];
     format!("id:screen-row-press-{grid}-{}:{tile}-view-{id}", tile.len())
-}
-
-fn tab_state_of<R>(
-    shell: &mut Shell,
-    tile: &str,
-    tab: &str,
-    read: impl FnOnce(&super::TabState) -> R,
-) -> R {
-    shell.read(|root| {
-        let mut tabs = root.pages.screen.loaded.as_ref().unwrap().tabs.iter();
-        let found = tabs.find(|(key, _)| key.tile.tile == tile && key.tab == tab);
-        read(found.expect("the tab has shown").1)
-    })
 }
 
 /// The state of the tab in front of tile `id`.

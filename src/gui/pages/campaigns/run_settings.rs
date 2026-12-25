@@ -5,7 +5,7 @@ use crate::gui::{SplatRoot, icons};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
 };
-use splat_encounters_ui::encounter_settings::{Grouping, GroupingWords as _};
+use splat_encounters_ui::encounter_settings::{Grouping, GroupingWords as _, WEIGH_FOR_MOST};
 use splat_encounters_ui::encounters::PartyNumber;
 const INITIATIVE_HELP: &str = "Run setup starts with this choice. You can change it there for one roll. Groups that arrive later use it too.";
 const WEIGH_FOR_HELP: &str =
@@ -19,10 +19,7 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    {
-        let SplatRoot { app, ctx, .. } = root;
-        app.encounters.run_settings_prepare(ctx, &app.campaigns);
-    }
+    root.app.encounters.poll(&root.ctx, &root.app.campaigns);
     let Some(active) = root.app.campaigns.active_campaign() else {
         return div().into_any_element();
     };
@@ -115,7 +112,7 @@ pub(crate) fn render(
         let closed = stated
             .is_none()
             .then_some("Select Use a fallback party first.");
-        let (most, highest) = form.weigh_most;
+        let (most, highest) = WEIGH_FOR_MOST;
         let well = kit::stepper::well_for(window, 2);
         let number = |name: &str, field: PartyNumber, value: u64, max: u64| {
             kit::Stepper::new(
@@ -178,8 +175,7 @@ pub(crate) fn render(
             .flex_wrap()
             .children(reason.map(kit::help)),
         ));
-    }
-    if !form.house_rules.is_empty() {
+    } else {
         let mut switches = kit::v_flex().gap(XS);
         for (at, (note, name, on)) in form.house_rules.into_iter().enumerate() {
             switches = switches.child(Checkbox::new(("run-house-rule", at), name, on).on_click(
@@ -195,7 +191,7 @@ pub(crate) fn render(
     }
     let layout = kit::FormLayout::new(root.page_width(window, cx));
     let groups = layout.groups(initiative, rules);
-    let mut pane = Pane::form("run-settings")
+    let mut pane = Pane::new("run-settings")
         .children(warnings)
         .child(groups.pt(S));
     if let Some(save) = save {

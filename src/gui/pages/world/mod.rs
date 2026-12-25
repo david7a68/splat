@@ -134,15 +134,6 @@ pub(crate) type KeyHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
 pub(crate) type Handler<E> = Box<dyn Fn(&E, &mut Window, &mut App) + 'static>;
 
-pub(crate) fn on_words(
-    cx: &mut Context<SplatRoot>,
-    f: impl Fn(&mut SplatRoot, &str) + 'static,
-) -> Handler<str> {
-    Box::new(kit::on_edit(cx, move |root, words: &str| {
-        f(root, words);
-    }))
-}
-
 pub(crate) fn on_key(
     cx: &mut Context<SplatRoot>,
     f: impl Fn(&mut SplatRoot, &Campaign, &ContentIndex, &mut Window, &mut Context<SplatRoot>) + 'static,
@@ -213,7 +204,7 @@ pub(crate) fn render(
             ))
             .into_any_element();
     };
-    if root.app.world_page.view() == View::Canvases {
+    if root.app.world_page.at.view == View::Canvases {
         let canvas = panes::render(root, &campaign, &index, window, cx);
         return page
             .child(div().flex_1().min_h_0().child(canvas))
@@ -232,7 +223,7 @@ pub(crate) fn render(
             return page.child(body).into_any_element();
         }
         return page
-            .child(kit::Pane::form("world-empty").messages(footer).child(body))
+            .child(kit::Pane::new("world-empty").messages(footer).child(body))
             .into_any_element();
     }
     let dialog = files::dialog(root, &index, window, cx);
@@ -249,7 +240,7 @@ pub(crate) fn render(
             "world-reading",
             pane,
             size,
-            kit::Pane::form(("world-context", at)).child(connections),
+            kit::Pane::new(("world-context", at)).child(connections),
         )
         .into_any_element()
     } else {
@@ -292,7 +283,7 @@ fn header(
     let (count, fixing, unreadable) = index
         .map(crate::world::page::WorldPage::header_counts)
         .unwrap_or_default();
-    let canvases = root.app.world_page.view() == View::Canvases;
+    let canvases = root.app.world_page.at.view == View::Canvases;
     let count = if canvases {
         super::canvas::count(root)
     } else {

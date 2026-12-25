@@ -117,7 +117,7 @@ fn header(
     let (event, day) = (&book.events()[index], book.shape().days[index]);
     let (copied, removed) = (id.to_owned(), id.to_owned());
     let more = kit::IconButton::more(more, &event.label(day)).track(&menu_focus);
-    let menu = kit::MenuButton::icon(part(id, "menu"), more)
+    let menu = kit::MenuButton::new(part(id, "menu"), more)
         .item(
             kit::MenuItem::new(super::copy_words(false, event.kind)).on_click(cx.listener(
                 move |root, _, window, cx| {
@@ -272,7 +272,7 @@ fn form(
     if crate::timeline::checks::shown(&event) || tables.is_some_and(offered) {
         form = form.child(checks::render(root, id, cx));
     } else {
-        form = form.children(checks::setup_hint(root, id));
+        form = form.children(checks::setup_hint(root, &event));
     }
     if event.kind == Kind::LongRest {
         let (owner, restores) = (id.to_owned(), event.restores);
@@ -348,7 +348,7 @@ pub(super) fn live_log(
     words: String,
     cx: &Context<SplatRoot>,
 ) -> kit::Link {
-    kit::link(key, words)
+    kit::Link::new(key, words)
         .small()
         .wrap()
         .on_click(kit::clicked(cx, move |root| {
@@ -490,7 +490,7 @@ fn place_field(
         return kit::field("Where", None, None, field).children(link);
     }
     let more = kit::IconButton::overflow(part(id, "place-more"), "Similar places");
-    let menu = kit::MenuButton::icon(part(id, "place-names"), more).in_field(field);
+    let menu = kit::MenuButton::new(part(id, "place-names"), more).in_field(field);
     let menu = names.into_iter().fold(menu, |menu, name| {
         let input = edit.clone();
         let item = kit::MenuItem::new(name.clone());

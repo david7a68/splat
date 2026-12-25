@@ -94,7 +94,7 @@ fn escape_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Sp
 }
 
 fn close_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    root.app.timeline_page.select(None);
+    root.app.timeline_page.selected = None;
     focus_list(root, window, cx);
     cx.notify();
 }
@@ -247,7 +247,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .size_full()
         .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
             let key = &event.keystroke;
-            if key.key == "escape" && kit::drag::escape(window, cx) {
+            if key.key == "escape" && cx.stop_active_drag(window) {
                 cx.stop_propagation();
                 cx.notify();
                 return;
@@ -282,7 +282,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     page = page.child(kit::gap(XS));
     if empty {
         let footer = list_footer(root, None, cx);
-        let pane = kit::Pane::form("timeline-empty").fixed();
+        let pane = kit::Pane::new("timeline-empty").fixed();
         return page.child(pane.messages(footer)).into_any_element();
     }
     let narrow = width < TWO_COLUMNS_FROM;
@@ -298,7 +298,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let mut footer = detail_footer(root, id, window, cx);
         footer.extend(list_footer(root, Some(id), cx));
         let form = detail::render(root, id, width, window, cx);
-        let pane = kit::Pane::form("timeline-detail-pane").fixed();
+        let pane = kit::Pane::new("timeline-detail-pane").fixed();
         return page
             .child(
                 details
@@ -324,7 +324,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let side = column.width(content, cx);
     let rows = list::render(root, target, window, cx);
     let footer = list_footer(root, open.as_deref(), cx);
-    let list = kit::Pane::form("timeline-list-pane").fixed();
+    let list = kit::Pane::new("timeline-list-pane").fixed();
     let rows = kit::v_flex()
         .size_full()
         .children(clock_repair(root, cx))
@@ -336,7 +336,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     };
     let footer = detail_footer(root, &id, window, cx);
     let form = detail::render(root, &id, side - L - HAIRLINE_WIDTH, window, cx);
-    let pane = kit::Pane::form("timeline-detail-pane").fixed();
+    let pane = kit::Pane::new("timeline-detail-pane").fixed();
     let detail = details
         .size_full()
         .pl(L)
@@ -354,17 +354,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     .into_any_element()
 }
 
-fn file_links(message: kit::Message, id: &str, path: &std::path::Path) -> kit::Message {
-    use kit::OpenFile::{Edit, Show};
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let link = |message: kit::Message, (part, file): (_, kit::OpenFile)| {
-        let id = ElementId::Name(format!("timeline-{id}-{part}").into());
-        message.action(file.footer_link(id, &name))
-    };
-    let files = [("edit", Edit(path.into())), ("show", Show(path.into()))];
-    files.into_iter().fold(message, link)
-}
-
 /// What the Timeline's file needs from the DM, for each page that shows its events.
 pub(super) fn file_messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     use kit::Tone;
@@ -380,14 +369,16 @@ pub(super) fn file_messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<An
     for (at, flag) in book.flags.iter().enumerate() {
         let mut message = kit::Message::new(Tone::Warning, flag.message.clone());
         if let Some(path) = book.path().filter(|_| at + 1 == book.flags.len()) {
-            message = file_links(message, "flag", path);
+            let links = kit::OpenFile::links("timeline-flag", path);
+            message = links.into_iter().fold(message, kit::Message::action);
         }
         messages.push(message);
     }
     if let Some(copy) = &book.duplicate {
         let words = "Another timeline file exists. Compare its events with Timeline.md before removing either file.";
         let message = kit::Message::new(Tone::Warning, words);
-        messages.push(file_links(message, "copy", copy));
+        let links = kit::OpenFile::links("timeline-copy", copy);
+        messages.push(links.into_iter().fold(message, kit::Message::action));
     }
     messages
         .into_iter()
@@ -565,23 +556,22 @@ fn ready(root: &mut SplatRoot, gap: Option<(&Shape, Option<&str>)>) -> bool {
     false
 }
 
-fn place(root: &mut SplatRoot, id: &str, after: Option<&str>, order: &Shape) -> bool {
+fn place(root: &mut SplatRoot, id: &str, after: Option<&str>, order: &Shape) {
     if !ready(root, Some((order, after))) {
-        return false;
+        return;
     }
     let book = &mut root.app.timeline;
     if let Some(at) = book.position(id) {
         let before = book.events()[..at].last().map(|event| event.id.as_str());
         if after == before || after == Some(id) {
-            return false;
+            return;
         }
     }
     if let Err(why) = book.place(id, after) {
         book.acts.refuse(why);
-        return false;
+        return;
     }
     root.app.timeline_page.reveal(id, book);
-    true
 }
 
 fn insert(root: &mut SplatRoot, entry: Insertion<'_>, gap: Option<(&Shape, Option<&str>)>) {
@@ -610,13 +600,13 @@ fn clock_repair(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::D
     let order = book.shape();
     let link = if let Some(at) = first {
         let id = book.events()[at].id.clone();
-        kit::link("timeline-move-clock", "Move day 1 before the first event").on_click(
+        kit::Link::new("timeline-move-clock", "Move day 1 before the first event").on_click(
             kit::clicked(cx, move |root| {
                 place(root, &id, None, &order);
             }),
         )
     } else {
-        kit::link("timeline-start-clock", "Add day 1 before the first event").on_click(
+        kit::Link::new("timeline-start-clock", "Add day 1 before the first event").on_click(
             kit::clicked(cx, move |root| {
                 insert(root, Insertion::FirstDay(None), Some((&order, None)))
             }),
@@ -821,7 +811,7 @@ fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
     .width(DESTINATION_WIDTH)
     .chosen(name(current), current.map(Session::Named));
     let back = (current != playing).then(|| {
-        kit::link("timeline-return-to-play", format!("Use {}", name(playing))).on_click(
+        kit::Link::new("timeline-return-to-play", format!("Use {}", name(playing))).on_click(
             kit::clicked(cx, |root| root.app.sessions.follow_play_for_events()),
         )
     });

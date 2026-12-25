@@ -335,7 +335,6 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .into_any_element(),
     };
     let reader = kit::Pane::new("last-time-reader")
-        .flush()
         .scroll(&scroll)
         .child(body);
     let column = kit::v_flex()

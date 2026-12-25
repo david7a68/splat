@@ -89,8 +89,6 @@ fn only_splats(text: &str) -> bool {
 fn write(campaign: &Path, read: Option<&[u8]>, holder: &Holder) -> Result<bool, String> {
     use splat_campaign::file_batch::Refusal;
     let path = path(campaign);
-    let folder = path.parent().unwrap();
-    fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
     match splat_campaign::file_batch::write(&path, read, text_of(holder).as_bytes()) {
         Ok(()) => Ok(true),
         Err(Refusal::Changed | Refusal::Exists) => Ok(false),
@@ -185,6 +183,7 @@ mod tests {
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
     use super::*;
+    use splat_campaign::file_batch::outside;
     const A: Uuid = Uuid::from_u128(1);
     const B: Uuid = Uuid::from_u128(2);
     fn read(campaign: &Path) -> Option<Holder> {
@@ -212,8 +211,7 @@ mod tests {
         let merged = format!(
             "---\n{KEY}\n  device: {A}\n  name: Desk\n  device: {B}\n  since: 900\n  until: 1500\n  name: Laptop\n  since: 950\n  until: 1550\n---\n"
         );
-        fs::create_dir_all(path(root.path()).parent().unwrap()).unwrap();
-        fs::write(path(root.path()), merged).unwrap();
+        outside::create(path(root.path()), merged).unwrap();
         assert_eq!(
             read(root.path()),
             Some(Holder {
@@ -232,8 +230,7 @@ mod tests {
     #[test]
     fn a_note_that_is_not_splats_is_never_replaced_and_stops_automatic_saves() {
         let root = tempfile::tempdir().unwrap();
-        fs::create_dir_all(path(root.path()).parent().unwrap()).unwrap();
-        fs::write(path(root.path()), "# My own note\n").unwrap();
+        outside::create(path(root.path()), "# My own note\n").unwrap();
         assert!(matches!(
             take(root.path(), A, "Desk", 1_000),
             Turn::Unavailable(_)

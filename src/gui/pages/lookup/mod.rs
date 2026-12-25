@@ -39,10 +39,6 @@ pub struct State {
     pub(crate) room: gpui::Pixels,
 }
 
-fn panel_scope() -> kit::PaneStop {
-    kit::PaneStop::new("lookup-panel")
-}
-
 /// The open session note or event: its scroll position, and the lines that the search finds.
 pub(crate) struct WrittenView {
     key: (WrittenIn, u64, Revision, String, bool),
@@ -88,7 +84,7 @@ impl WrittenView {
             Self {
                 lines: lines.collect(),
                 key,
-                scroll: super::world::reader::recent(scrolls, visit, 32, Default::default),
+                scroll: super::world::reader::recent(scrolls, visit, 32, Default::default).clone(),
                 excerpt: None,
                 long: note.text.lines().nth(12).is_some()
                     || note.text.len() > 12 * MATCH_LINE_WIDTH,
@@ -112,10 +108,7 @@ pub(crate) fn has_keyboard(root: &SplatRoot, window: &Window, cx: &gpui::App) ->
     panel.contains_focused(window, cx)
         || root.app.lookup.place() == crate::lookup::Place::Tile
             && panel.is_rendered(window)
-            && window
-                .context_stack()
-                .iter()
-                .any(|context| context.contains(LOOKUP))
+            && kit::field::in_context(LOOKUP, window)
 }
 
 pub(crate) fn press_step(
@@ -282,7 +275,7 @@ fn frame(
         panel = panel.track_focus(focus);
     }
     if !in_tile {
-        panel = takes_input(panel, &panel_scope(), cx);
+        panel = takes_input(panel, &kit::PaneStop::new("lookup-panel"), cx);
     }
     panel.child(body).into_any_element()
 }

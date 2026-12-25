@@ -7,7 +7,7 @@ pub use splat_content_ui::note_editor::{
 use splat_content_ui::note_editor::{
     Segment, Split, callout, comments, common, floor_boundary, fresh_line_at, history, is_block,
     line_end, line_start, normalise_line_endings, normalised_at, projection, replaced_text,
-    segments, segments_with, split, web_link,
+    segments_with, split, web_link,
 };
 use std::{cell::OnceCell, ops::Range, sync::Arc};
 mod display;
@@ -90,13 +90,6 @@ pub enum LinkContext {
     Table,
 }
 
-#[derive(Default)]
-pub struct MatchEdits {
-    pub made: Option<(Edit, usize)>,
-    pub kept_cells: usize,
-    pub kept_links: usize,
-}
-
 fn owner(segments: &[Segment], at: usize) -> usize {
     segments
         .partition_point(|segment| segment.text.start <= at)
@@ -113,10 +106,6 @@ fn derived(segments: &[Segment], selection: Selection) -> Seat {
         start: NoteByte(if on_mark { first.text.start } else { words }),
         end: NoteByte(segments[owner(segments, range.end)].text.end),
     }
-}
-
-pub fn seat(source: &str, selection: Selection) -> Seat {
-    derived(&segments(source), selection.clipped(source))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1039,7 +1028,7 @@ impl NoteModel {
             selection = Selection::caret(seat.start.0 + map.caret(at));
         }
         if let Some(line) = self.fresh_line() {
-            let mut proposal = markdown_keys::markdown_key(key, "", 0..0, false)
+            let mut proposal = markdown_keys::propose(key, "", Selection::caret(0), None)
                 .filter(|proposal| reader::accepts("", proposal))
                 .ok_or(Refused::Words)?;
             let edit = &mut proposal.edit;
@@ -1140,9 +1129,9 @@ impl NoteModel {
             self.since = Since::Nested;
             return Ok(None);
         }
-        let range = self.selection().ok_or(Refused::Words)?.range();
+        let selection = self.selection().ok_or(Refused::Words)?;
         let stays = matches!(key, Nest | Unnest)
-            && markdown_keys::markdown_key(key, &self.source, range, false).is_none();
+            && markdown_keys::propose(key, &self.source, selection, None).is_none();
         stays.then_some(None).ok_or(refused)
     }
 
@@ -1205,7 +1194,7 @@ impl NoteModel {
     pub fn in_list_item(&self) -> bool {
         self.fresh_line().is_none()
             && self.selection().is_some_and(|selection| {
-                markdown_keys::in_list_item(&self.source, selection.range())
+                markdown_keys::in_list_item(&self.source, selection.range().start)
             })
     }
 
@@ -1214,7 +1203,7 @@ impl NoteModel {
         ranges: &[Range<usize>],
         with: &str,
         still: impl Fn(&str, &Range<usize>) -> bool,
-    ) -> MatchEdits {
+    ) -> Option<(Edit, usize)> {
         let with = normalise_line_endings(with);
         let window = self.window();
         let mut kept = ranges.to_vec();
@@ -1233,7 +1222,7 @@ impl NoteModel {
             keep
         });
         let literal = self.source_view;
-        let kept_links = projection::adjust_matches(&self.source, &mut kept, &with, literal);
+        projection::adjust_matches(&self.source, &mut kept, &with, literal);
         let mut safe = Vec::with_capacity(kept.len());
         for group in kept.chunk_by(|a, b| self.owner(a.start) == self.owner(b.start)) {
             if self.owner(group[0].start).kind != BlockKind::Table {
@@ -1242,18 +1231,12 @@ impl NoteModel {
                 table.keep_matches(&self.source, group, &with, &mut safe);
             }
         }
-        let made = safe.first().zip(safe.last()).map(|(first, last)| {
-            let span = first.start..last.end;
-            let text = replaced_text(&self.source, span.clone(), &safe, &with);
-            let before = self.selection().unwrap_or(Selection::caret(span.start));
-            let after = Selection::caret(span.start + text.len());
-            (Edit::exact(span, text, before, after), safe.len())
-        });
-        MatchEdits {
-            made: made.map(|(edit, count)| (self.write(edit), count)),
-            kept_cells: kept.len() - safe.len(),
-            kept_links,
-        }
+        let span = safe.first()?.start..safe.last()?.end;
+        let text = replaced_text(&self.source, span.clone(), &safe, &with);
+        let before = self.selection().unwrap_or(Selection::caret(span.start));
+        let after = Selection::caret(span.start + text.len());
+        let edit = Edit::exact(span, text, before, after);
+        Some((self.write(edit), safe.len()))
     }
 
     pub fn can_pick(&self, range: &Range<usize>) -> bool {

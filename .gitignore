@@ -3,12 +3,10 @@
 /.direnv/
 /.env
 /.env.*
-!/.env.example
 /secrets/
 __pycache__/
 *.pyc
 /artifacts/screenshots/
-/artifacts/raises/
 /artifacts/*.log
 /output/prototypes/
 

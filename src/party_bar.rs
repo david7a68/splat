@@ -130,7 +130,7 @@ impl Glance {
         }
     }
 
-    /// In the order that a DM asks for them. A narrow place leaves out the last ones ([`fullest`]).
+    /// In the order that a DM asks for them. The bar leaves out the last ones ([`fit`]).
     pub fn stats(&self) -> Vec<(&'static str, Option<i64>)> {
         let stats = [
             ("PP", self.perception),
@@ -242,11 +242,6 @@ pub const STEPS: [Step; 8] = [
 ];
 pub const LEAST: Step = STEPS[STEPS.len() - 1];
 
-/// The one answer to what a narrow place leaves out.
-pub fn fullest(fits: impl Fn(Step) -> bool) -> Option<Step> {
-    STEPS.into_iter().find(|step| fits(*step))
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Measured {
     pub first: Option<f32>,
@@ -301,7 +296,7 @@ pub fn fit(items: &[Measured], room: f32, gap: f32, more: impl Fn(usize) -> f32)
         })
     };
     let all = |step| ends(step).last().unwrap_or_default() <= room;
-    if let Some(step) = fullest(all) {
+    if let Some(step) = STEPS.into_iter().find(|step| all(*step)) {
         return (step, items.len());
     }
     let ends = Vec::from_iter(ends(LEAST));

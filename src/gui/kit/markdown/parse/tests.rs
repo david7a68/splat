@@ -797,8 +797,7 @@ fn a_paragraph_that_is_only_an_embed_draws_the_note() {
         ("Self.md", "# Self\n\n![[Self]]\n"),
     ] {
         let file = temp.path().join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, words).unwrap();
+        splat_campaign::file_batch::outside::create(file, words).unwrap();
     }
     let id = uuid::Uuid::new_v4();
     let campaign = crate::persistence::Campaign::local(id, "Test", temp.path());
@@ -858,10 +857,8 @@ fn a_paragraph_that_is_only_an_embed_draws_the_note() {
         );
         let shown = shown(&read.blocks).join(" / ");
         assert!(shown.contains(expected), "{note}: {shown}");
-        if let Block::Embed(embed) = &read.blocks[0]
-            && let Some(edit) = &embed.edit
-        {
-            assert_eq!((source, &note[edit.clone()]), (Source::Visual, "Ferry"));
-        }
+        let edit = matches!(&read.blocks[0], Block::Embed(embed)
+            if embed.edit.as_ref().is_some_and(|at| &note[at.clone()] == "Ferry"));
+        assert_eq!(edit, source == Source::Visual, "{note}");
     }
 }

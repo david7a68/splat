@@ -39,7 +39,7 @@ impl Live {
     pub(super) fn new(session: Session, campaign: u64) -> Result<Self, String> {
         Ok(Self {
             session,
-            client: crate::party_sync::client().map_err(|e| e.message)?,
+            client: crate::dndbeyond::client()?,
             campaign,
         })
     }

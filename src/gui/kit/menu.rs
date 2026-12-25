@@ -2,8 +2,7 @@ use super::{OnClick, button::element_name, target};
 use crate::gui::icons;
 use crate::gui::kit::v_flex;
 use crate::gui::theme::{
-    Density, HAIRLINE_WIDTH, ICON_SLOT, RADIUS_CONTROL, RADIUS_LAYER, S, Type, TypeExt, TypeFace,
-    XS, colors,
+    Density, HAIRLINE_WIDTH, ICON_SLOT, RADIUS_CONTROL, RADIUS_LAYER, S, Type, TypeExt, XS, colors,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
@@ -311,10 +310,6 @@ pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
         let tab = event.keystroke.key == "tab";
         let layers = super::layer::of(window, cx);
         layers.tabbed = tab && !(mods.control || mods.alt || mods.platform);
-        // Only the Tab immediately after Escape leaves an indented text editor.
-        if !tab {
-            layers.tab_out = None;
-        }
         if menu_key(&event.keystroke, window, cx) {
             cx.stop_propagation();
         }
@@ -663,7 +658,7 @@ pub struct MenuItem {
     small: bool,
     heading_before: Option<SharedString>,
     key: Option<SharedString>,
-    on_click: Option<OnClick>,
+    pub(super) on_click: Option<OnClick>,
 }
 
 impl MenuItem {
@@ -924,7 +919,7 @@ impl MenuButton {
     }
 
     pub fn more(id: impl Into<ElementId>, button: impl Into<ElementId>, subject: &str) -> Self {
-        Self::icon(id, super::IconButton::more(button, subject))
+        Self::new(id, super::IconButton::more(button, subject))
     }
 
     pub(super) fn button_trigger(&self) -> Option<&super::Button> {
@@ -939,10 +934,6 @@ impl MenuButton {
             self.trigger = MenuTrigger::Button(map(button));
         }
         self
-    }
-
-    pub(super) fn at_text_edge(self) -> Self {
-        self.map_button(super::Button::at_text_edge)
     }
 
     /// A status shows its icon alone, with its words in the hint.
@@ -982,10 +973,6 @@ impl MenuButton {
 
     pub fn link(id: impl Into<ElementId>, trigger: super::Link) -> Self {
         Self::from_trigger(id, MenuTrigger::Link(trigger))
-    }
-
-    pub fn icon(id: impl Into<ElementId>, trigger: super::IconButton) -> Self {
-        Self::new(id, trigger)
     }
 
     /// A layer of any content, on a button.
@@ -1125,18 +1112,6 @@ pub struct Dropdown<K: PartialEq + Debug + 'static> {
     locks: Vec<(K, SharedString)>,
     letters: bool,
     on_select: Option<super::OnSelect<K>>,
-}
-
-impl Dropdown<&'static str> {
-    pub fn new(
-        id: impl Into<ElementId>,
-        name: impl Into<SharedString>,
-        options: impl IntoIterator<Item = &'static str>,
-        chosen: Option<&'static str>,
-    ) -> Self {
-        let options = options.into_iter().map(|words| (words, words));
-        Self::keyed(id, name, options, chosen)
-    }
 }
 
 impl<K: PartialEq + Debug + 'static> Dropdown<K> {

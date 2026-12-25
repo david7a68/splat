@@ -66,60 +66,6 @@ def merge_fields(base, additions):
     return result
 
 
-def json_shape(value):
-    """A closed structural type for supplied parameters, not inferred semantics."""
-    if value is None:
-        return {'type': 'null'}
-    if isinstance(value, bool):
-        return {'type': 'boolean'}
-    if isinstance(value, int):
-        return {'type': 'integer'}
-    if isinstance(value, float):
-        canonical(value)  # rejects non-finite numbers
-        return {'type': 'number'}
-    if isinstance(value, str):
-        return {'type': 'string'}
-    if isinstance(value, list):
-        variants = {canonical(json_shape(item)): json_shape(item) for item in value}
-        return {'type': 'array', 'items': list(variants.values())}
-    if isinstance(value, dict) and all(isinstance(key, str) for key in value):
-        return {'type': 'object', 'properties': {key: json_shape(item) for key, item in value.items()}}
-    raise ValueError(f'Unsupported contract data type: {type(value).__name__}')
-
-
-def check_shape(value, shape, location='parameters'):
-    kind = shape['type']
-    if kind == 'object':
-        if not isinstance(value, dict) or value.keys() != shape['properties'].keys():
-            raise ValueError(f'{location}: object fields differ from its contract')
-        for key, child in shape['properties'].items():
-            check_shape(value[key], child, location+'/'+key)
-    elif kind == 'array':
-        if not isinstance(value, list):
-            raise ValueError(f'{location}: expected array')
-        for item in value:
-            for variant in shape['items']:
-                try:
-                    check_shape(item, variant, location+'[]')
-                    break
-                except ValueError:
-                    pass
-            else:
-                raise ValueError(f'{location}: array item does not match its contract')
-    elif json_shape(value)['type'] != kind:
-        raise ValueError(f'{location}: expected {kind}')
-
-
-def specification_fields(fields):
-    """Only mechanical fields enter the contract fingerprint."""
-    return {key: value for key, value in fields.items()
-            if key.startswith('splat_') and key not in {
-                'splat_schema', 'splat_id', 'splat_kind', 'splat_key', 'splat_name',
-                'splat_origin', 'splat_sources', 'splat_reading', 'splat_conversion',
-                'splat_requires_mechanics', 'splat_contracts',
-            }}
-
-
 def normalize_input(value):
     if isinstance(value, str):
         value = {'type': value, 'required': True}
@@ -130,7 +76,6 @@ def normalize_input(value):
     if value['type'] not in INPUT_TYPES or not isinstance(value['required'], bool):
         raise ValueError('Unknown contract input type: '+str(value))
     return value
-
 
 
 def expression_bindings(value):
@@ -169,7 +114,6 @@ def read_research():
                 raise ValueError('Research fields must be schema fields: '+key)
             if any(k in fields for k in ['splat_id', 'splat_key', 'splat_schema', 'splat_origin', 'splat_conversion']):
                 raise ValueError('Research may not replace definition identity/status: '+key)
-            json_shape(fields)
             if record['disposition'] == 'specified':
                 contract = record.get('contract')
                 if not isinstance(contract, dict):
@@ -194,20 +138,5 @@ def read_research():
                     raise ValueError('Implementation must be a required mechanic: '+key)
             elif record.get('requires') or record.get('contract'):
                 raise ValueError('Informational note cannot claim a required engine implementation: '+key)
-            definitions[key] = {**record, 'research_path': str(path)}
+            definitions[key] = record
     return definitions
-
-
-def contract_record(key, spec, fields):
-    """A complete source-specific contract with a closed parameter schema."""
-    data = specification_fields(fields)
-    return {
-        **spec['contract'],
-        'definition': key,
-        'source_sha256': spec['source_sha256'],
-        'research_path': spec['research_path'],
-        'citations': spec['citations'],
-        'implemented': False,
-        'specification_sha256': fingerprint(data),
-        'schema': json_shape(data),
-    }

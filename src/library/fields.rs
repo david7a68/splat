@@ -22,7 +22,7 @@ pub(super) struct Fields {
     typed: Option<Typed>,
     /// The words of each field that its table cannot hold. The draft is not whole without them.
     pub refused: BTreeMap<String, String>,
-    prose: Option<(Revision, Range<usize>)>,
+    prose: Kept<Revision, Option<Range<usize>>>,
 }
 
 impl Fields {
@@ -253,16 +253,8 @@ impl Library {
     /// The place of the words below the fields. It stays while the DM writes there, whatever the
     /// words are.
     fn words_place(&mut self) -> Option<Range<usize>> {
-        let revision = self.draft.revision();
-        if self
-            .fields
-            .prose
-            .as_ref()
-            .is_none_or(|(at, _)| *at != revision)
-        {
-            self.fields.prose = form::prose(&self.draft).map(|place| (revision, place));
-        }
-        self.fields.prose.as_ref().map(|(_, place)| place.clone())
+        let make = |_: &_| form::prose(&self.draft);
+        kept(&mut self.fields.prose, self.draft.revision(), make).clone()
     }
 
     pub fn form_words(&mut self) -> String {
@@ -276,6 +268,6 @@ impl Library {
         };
         let (text, place) = form::with_prose(&self.draft, place, words);
         self.edit_draft(&text);
-        self.fields.prose = Some((self.draft.revision(), place));
+        self.fields.prose = Some((self.draft.revision(), Some(place)));
     }
 }

@@ -21,7 +21,7 @@ Campaign copies use the [shared character content schema](character-content.md).
 - `source`: provider IDs, separate retrieval times, a source fingerprint and the
   complete raw-v5 and SCDS records. The raw record holds the modification time
   when the provider supplies it.
-- `coverage`: what was supplied, what was normalized locally, and remaining gaps.
+- `coverage`: what was normalized locally, and remaining gaps.
 
 The creature UUID derives from the provider and character ID, not the name,
 account, or campaign. Item-instance UUIDs include their character and source
@@ -144,6 +144,3 @@ final rename. Campaign/account cancellation uses the same gate as cache writes.
 Removed party members' files remain as historical copies, with their fetch time;
 only the current roster appears in the viewer. These files update when records
 are loaded or fetched, not while the app is closed.
-
-To publish an existing cache without network access:
-`cargo run --example export_campaign_characters -- <local-campaign-uuid> <ddb-campaign-id> <absolute-campaign-folder>`.

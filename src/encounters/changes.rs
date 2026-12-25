@@ -193,7 +193,7 @@ impl Row {
         problems.extend(check::starting_fault(initial, max));
         if let Some(loot) = &values.loot {
             words.push("Loot".into());
-            match crate::loot_editor::missing_in(ctx, Some(loot)).as_slice() {
+            match crate::loot_editor::missing_in(ctx, loot).as_slice() {
                 [] => (),
                 [key] => problems.push(format!("no table {key}")),
                 keys => problems.push(format!("no tables {}", keys.join(", "))),

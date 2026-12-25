@@ -2,7 +2,7 @@
 //! note to a fight.
 use super::choices::ValueChoices;
 use super::{Host, Item, SplatRoot, go, images, link_press, on_note, relationships};
-use crate::gui::pages::world::{on_key, on_words, world};
+use crate::gui::pages::world::{on_key, world};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::{ContentIndex, card::Destination};
 use crate::requests::Ask;
@@ -698,8 +698,8 @@ fn inline_field(
         host.reader(root).finish_field(key);
         host.settle(root, index);
     });
-    let mut change = |replayed| {
-        on_words(cx, move |root, words| {
+    let change = |replayed| {
+        kit::on_edit(cx, move |root, words: &str| {
             let reader = host.reader(root);
             if reader.showing() == Some(id) && reader.field(key).is_some() {
                 reader.change_field_text(key, words, replayed);
@@ -869,7 +869,7 @@ fn join_form(
     let initiative = kit::TextField::new(initiative, form.initiative)
         .name("Initiative")
         .width(theme::L * 5.0)
-        .on_change(on_words(cx, move |root, words| {
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
             edit(root, &|form| words.clone_into(&mut form.initiative));
         }))
         .on_enter(on_key(cx, move |root, _, index, _, _| {

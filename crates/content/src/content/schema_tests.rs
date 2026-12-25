@@ -37,8 +37,8 @@ fn every_builtin_note_is_schema_two_without_flags() {
     assert!(flags.is_empty(), "{}", flags.join("\n"));
 }
 
-/// Each fixture is a note model (`<kind>.fields.yaml` and `<kind>.body.md`) and the note
-/// the writer must give for it (`<kind>.md`).
+/// Each fixture is the fields of a note (`<kind>.fields.yaml`) and the note that the writer must
+/// give for them and the body (`<kind>.md`).
 #[test]
 fn writer_keeps_models_and_exact_output_for_every_note_kind() {
     let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -50,12 +50,11 @@ fn writer_keeps_models_and_exact_output_for_every_note_kind() {
             continue;
         }
         kinds += 1;
-        let read = |extension: &str| {
-            std::fs::read_to_string(path.with_extension("").with_extension(extension)).unwrap()
-        };
         let model: super::Mapping =
             serde_yaml_ng::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let (body, expected) = (&read("body.md"), read("md"));
+        let body = "\n# Fixture\n\nKeep this prose.\n";
+        let expected =
+            std::fs::read_to_string(path.with_extension("").with_extension("md")).unwrap();
         let new = super::formats::write("Fixture.md", &model, body).unwrap();
         assert_eq!(new, expected, "{}", path.display());
         let before = super::model::entry("Fixture.md", body, &model).unwrap();

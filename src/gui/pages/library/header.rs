@@ -47,7 +47,7 @@ fn issues_menu(
                 continue;
             };
             let id = ElementId::Name(format!("library-issue-{row}").into());
-            let action = kit::link(id, issue.words.clone()).small().wrap();
+            let action = kit::Link::new(id, issue.words.clone()).small().wrap();
             content = content.child(action.on_click(window.listener_for(
                 &entity,
                 move |root: &mut SplatRoot, _, window, cx| {

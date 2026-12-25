@@ -4,8 +4,8 @@ use super::refresh_next_frame;
 use crate::gui::theme::L;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Point, ScrollHandle, Window, point,
-    prelude::*, px, relative, size,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Point, ScrollHandle, Window, point, px,
+    relative, size,
 };
 use std::{cell::Cell, panic::Location, rc::Rc};
 

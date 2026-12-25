@@ -254,10 +254,10 @@ pub(super) fn run(
     });
     let Some((at, offer)) = offer else {
         let why = "This entry changed. Open its menu again.";
-        return root.app.library.report_error(why.into());
+        return root.app.library.acts.refuse(why);
     };
     if let Some(why) = offer.blocked {
-        return root.app.library.report_error(why.into());
+        return root.app.library.acts.refuse(why);
     }
     let library = &mut root.app.library;
     library.acts.take_refusal();
@@ -279,7 +279,7 @@ pub(super) fn run(
         }
         Act::AddToEncounter => {
             if let Some(why) = library.add_refused(at) {
-                return library.report_error(why);
+                return library.acts.refuse(why);
             }
             if let Some(entry) = entry {
                 add_to::ask(root, entry.id, add_to::From::Library, cx);
@@ -296,7 +296,7 @@ pub(super) fn run(
         Act::Encounters => {
             let opened = entry.map(|entry| root.app.edit_encounter(entry.id, None));
             if let Some(Err(why)) = opened {
-                root.app.library.report_error(why);
+                root.app.library.acts.refuse(why);
             }
         }
         Act::Copy => library.copy(at),
@@ -337,13 +337,13 @@ pub(super) fn run(
                 Some(note) => world::files::ask_name(root, note),
                 None => {
                     let why = "Splat still reads this campaign. Try again in a moment.";
-                    root.app.library.report_error(why.into());
+                    root.app.library.acts.refuse(why);
                 }
             }
         }
         Act::Delete => match library.delete(at) {
             Ok(()) => root.pages.library.to_list = true,
-            Err(why) => library.report_error(why),
+            Err(why) => library.acts.refuse(why),
         },
     }
 }
@@ -352,7 +352,7 @@ fn join(root: &mut SplatRoot, at: usize, fight: Fight) {
     if !matches!(fight, Fight::Start(_))
         && let Some(why) = root.app.library.add_refused(at)
     {
-        return root.app.library.report_error(why);
+        return root.app.library.acts.refuse(why);
     }
     match fight {
         Fight::Draft(key) => {
@@ -369,7 +369,7 @@ fn join(root: &mut SplatRoot, at: usize, fight: Fight) {
             if let Some(id) = fight.creature {
                 match add_to::count(root, add_to::From::Library, id) {
                     Ok(n) => fight.count = n,
-                    Err(why) => return root.app.library.report_error(why.into()),
+                    Err(why) => return root.app.library.acts.refuse(why),
                 }
             }
             root.app.start_fight_with(&fight)
@@ -379,7 +379,7 @@ fn join(root: &mut SplatRoot, at: usize, fight: Fight) {
                 return;
             };
             if let Err(why) = root.app.add_from_reader(&index, &add) {
-                return root.app.library.report_error(why);
+                return root.app.library.acts.refuse(why);
             }
             if let Some(run) = root.app.encounters.run_mut() {
                 run.say_added("library");

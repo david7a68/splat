@@ -7,8 +7,6 @@ pub mod frame_clock;
 #[path = "../../state_context.rs"]
 pub mod state_context;
 
-pub use design::{fact, layout, text_draft};
-
 #[cfg(test)]
 fn workspace() -> &'static std::path::Path {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -5,7 +5,7 @@ use crate::gui::pages::{party, reader::entry, world};
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::{ContentIndex, card::Destination};
-use crate::screen::{ENTRY_LEAST, Found, Kind, Pin, TabKey, Tile, TileKey};
+use crate::screen::{ENTRY, Found, Kind, Pin, TabKey, Tile, TileKey};
 use crate::screen::{resolve, resolve_at, resolved::Resolved};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, Window,
@@ -218,9 +218,7 @@ pub(super) fn open_key(
 pub(super) fn view(room: &mut Room, pin: &Pin) -> View {
     let key = &room.key;
     let Some(index) = room.root.app.lookup.index() else {
-        let busy = kit::icon(icons::BUSY, Type::Body, colors().connection.busy);
-        let words = kit::text(Type::Body, colors().muted, "Reading content…");
-        let row = kit::h_flex().gap(S).child(busy).child(words);
+        let row = kit::reading("Reading content…");
         return View::body(Body::Fills(row.into_any_element()));
     };
     let words = match pin.entry.resolve(&index) {
@@ -308,7 +306,7 @@ pub(crate) fn open_search(root: &mut SplatRoot, key: &TileKey, cx: &mut gpui::Ap
     let Some(tile) = root.app.screen.tile(key) else {
         return;
     };
-    if let Some(why) = tabs::too_small(tile, ENTRY_LEAST) {
+    if let Some(why) = tabs::too_small(tile, ENTRY.least) {
         let why = format!("{why} Resize the tile first.");
         root.app.screen.acts.refuse(why);
         return;

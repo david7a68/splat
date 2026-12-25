@@ -65,9 +65,9 @@ fn rests(shell: &mut Shell) -> usize {
 }
 
 /// Each sheet takes the rest on its way, but not `failing`.
-fn answer(shell: &mut Shell, failing: Option<&str>) {
+fn answer(shell: &mut Shell, failing: &[&str]) {
     for (id, _) in members(shell) {
-        let taken = match failing == Some(id.as_str()) {
+        let taken = match failing.contains(&id.as_str()) {
             true => Err(REFUSED.to_owned()),
             false => Ok(()),
         };
@@ -86,16 +86,12 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     let ask = format!(
         "Take a long rest for the party? It goes to {sheets} sheets on D&D Beyond, which cannot undo it."
     );
-    assert_eq!(
-        painted(&mut shell).matches(&ask).count(),
-        1,
-        "one ask for two tiles"
-    );
+    assert_eq!(said(&mut shell, &ask), 1, "one ask for two tiles");
     assert!(rests(&mut shell) == 0, "nothing before the answer");
     shell.capture("screen-rests__01-ask__1920x1080");
     shell.click("Take long rest");
     assert_eq!(rests(&mut shell), 1);
-    answer(&mut shell, Some(&last));
+    answer(&mut shell, &[&last]);
     let fault = format!("{name}’s sheet did not take the long rest: {REFUSED}");
     assert_eq!(painted(&mut shell).matches(&fault).count(), 1);
     shell.capture("screen-rests__02-result__1920x1080");
@@ -129,7 +125,7 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     shell.wait(std::time::Duration::from_secs(9));
     shell.expect_no_target("Window results", "it goes away by itself");
     shell.click("Take long rest");
-    answer(&mut shell, None);
+    answer(&mut shell, &[]);
     shell.update_and_notify(|root| {
         let timeline = &mut root.app.timeline;
         let rest = timeline
@@ -144,7 +140,7 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
 
     // The reason of a sheet stays through the rest of another member, and ends when it takes one.
     shell.click_through(&[LONG, "Take long rest"]);
-    answer(&mut shell, Some(&last));
+    answer(&mut shell, &[&last]);
     for (at, left) in [(0, 1), (sheets - 1, 0)] {
         let (id, name) = party[at].clone();
         // The result of the rest before can lie over the last row until it goes.
@@ -159,15 +155,7 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     }
     // Two sheets refuse: each has its reason, also in the smallest window.
     shell.click_through(&[LONG, "Take long rest"]);
-    for (at, (id, _)) in party.iter().cloned().enumerate() {
-        let taken = if at < 2 {
-            Err(REFUSED.to_owned())
-        } else {
-            Ok(())
-        };
-        shell.update_app(move |app| app.simulate_rest_answer(&id, taken));
-    }
-    shell.wait(std::time::Duration::from_millis(50));
+    answer(&mut shell, &[&party[0].0, &party[1].0]);
     shell.resize(960., 640.);
     for (_, name) in &party[..2] {
         let fault = format!("{name}’s sheet did not take the long rest: {REFUSED}");
@@ -177,7 +165,7 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     shell.resize(1920., 1080.);
     // The reason of a refused Undo ends with the next rest.
     shell.click_through(&[LONG, "Take long rest"]);
-    answer(&mut shell, None);
+    answer(&mut shell, &[]);
     let why = "The rest changed on disk.";
     shell.update_and_notify(|root| {
         let acts = &mut root.app.timeline.acts;
@@ -186,7 +174,7 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     });
     shell.expect_painted(why, "the reason of the Undo");
     shell.click_through(&[LONG, "Take long rest"]);
-    answer(&mut shell, None);
+    answer(&mut shell, &[]);
     shell.click("Undo add Long rest");
     shell.expect_absent(why, "it was the reason of an older rest");
 }
@@ -276,7 +264,7 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.capture("screen-rest-one__04-tab-menu__1920x1080");
     shell.press("escape");
     // The rest ticks its reminder in the session in play, not in the one that the DM reads.
-    load_session(&mut shell, "## Plan for tonight\n\n- [ ] Long rest\n");
+    load_note(&mut shell, "## Plan for tonight\n\n- [ ] Long rest\n");
     let played = session_file(&mut shell);
     let (read, other) = synced_session(&mut shell);
     shell.update_and_notify(move |root| root.app.sessions.select(Some(read)));

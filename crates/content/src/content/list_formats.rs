@@ -2,7 +2,7 @@
 use super::{
     DataFence, Entry, Mapping, Value, formats,
     layout::{Cell, Document, Fault, Flag, FlagKind, apply},
-    links::Inside,
+    links::{Inside, with_edits},
     package_names::{PackageNames, Unusable},
     patch_fields,
 };
@@ -177,10 +177,6 @@ fn unread_change(term: &str) -> Fault {
         format!("the change {} was not read.", super::formats::quoted(term)),
         repair,
     )
-}
-
-pub fn changes(text: &str, name: &str, note: &str) -> Result<Mapping, String> {
-    read_changes(text, name, note, None).map_err(String::from)
 }
 
 fn read_changes(
@@ -445,52 +441,7 @@ pub fn group_member_lines(text: &str, flags: &[Flag]) -> Vec<usize> {
             .map(|cell| cell.line)
             .collect();
     }
-    front_matter_member_lines(text)
-}
-
-fn front_matter_member_lines(text: &str) -> Vec<usize> {
-    let mut lines = text.lines().enumerate();
-    if lines
-        .next()
-        .is_none_or(|(_, line)| line.trim_end() != "---")
-    {
-        return Vec::new();
-    }
-    let (mut in_group, mut members, mut item) = (false, None::<usize>, None::<usize>);
-    let mut found = Vec::new();
-    for (index, line) in lines {
-        if matches!(line.trim_end(), "---" | "...") {
-            break;
-        }
-        let trimmed = line.trim_start();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let indent = line.len() - trimmed.len();
-        let is_item = trimmed == "-" || trimmed.starts_with("- ");
-        if indent == 0 && !is_item {
-            in_group = trimmed.starts_with("splat_encounter_group:");
-            (members, item) = (None, None);
-            continue;
-        }
-        if !in_group {
-            continue;
-        }
-        match members {
-            Some(at) if indent > at || (indent == at && is_item) => {
-                if is_item && *item.get_or_insert(indent) == indent {
-                    found.push(index + 1);
-                }
-            }
-            _ => {
-                (members, item) = (None, None);
-                if trimmed.starts_with("members:") {
-                    members = Some(indent);
-                }
-            }
-        }
-    }
-    found
+    Vec::new()
 }
 
 /// The links of an `Only:` line as the DM wrote them.
@@ -560,30 +511,16 @@ pub fn default_sides() -> Mapping {
     ])
 }
 
-fn with_limit_defaults(mut limits: Mapping) -> Value {
-    limits.entry(Value::from("rounds")).or_insert(20.into());
-    limits
-        .entry(Value::from("resolution_events"))
-        .or_insert(10000.into());
-    limits.into()
-}
-
 fn encounter_defaults(model: &mut Mapping) {
     model
         .entry(Value::from("sides"))
         .or_insert_with(|| default_sides().into());
-    model
-        .entry(Value::from("assumptions"))
-        .or_insert_with(|| Value::Sequence(Vec::new()));
-    model
-        .entry(Value::from("completion"))
-        .or_insert_with(|| map([("mode", "manual".into())]));
+    let limits = model.entry(Value::from("limits"));
+    if let Value::Mapping(limits) = limits.or_insert_with(|| map([])) {
+        limits.entry(Value::from("rounds")).or_insert(20.into());
+    }
 }
 
-const FOLDERS: [(&str, &str); 2] = [
-    ("splat_run_storage", "splat_run_folder"),
-    ("splat_session_storage", "splat_session_folder"),
-];
 fn take_map(fields: &mut Mapping, key: &str) -> Mapping {
     match fields.remove(key) {
         Some(Value::Mapping(data)) => data,
@@ -597,11 +534,6 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
     }
     let mut data = take_map(fields, "splat_list_data");
     if kind == "campaign" {
-        for (old, flat) in FOLDERS {
-            if let Some(value) = fields.remove(flat) {
-                fields.insert(old.into(), map([("directory", value)]));
-            }
-        }
         let packages = read_packages(text, flags);
         fields.insert("splat_packages".into(), Value::Sequence(packages));
         let mut choices = Mapping::new();
@@ -679,7 +611,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
         if let Some(rounds) = fields.remove("splat_rounds") {
             limits.insert("rounds".into(), rounds);
         }
-        model.insert("limits".into(), with_limit_defaults(limits));
+        model.insert("limits".into(), limits.into());
         if let Some(value) = fields.remove("splat_sides") {
             let sides = if let Some(names) = value.as_sequence() {
                 let saved = take_map(&mut model, "sides");
@@ -699,15 +631,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
             model.insert("sides".into(), sides);
         }
         encounter_defaults(&mut model);
-        if model
-            .remove("side_rules")
-            .is_some_and(|version| version.as_u64() != Some(1))
-        {
-            flags.push(Flag::new(
-                1,
-                "Unknown side rules. Check the encounter data.".into(),
-            ));
-        }
+        model.remove("side_rules");
     }
     let mut rows = Vec::new();
     let mut keys = BTreeSet::new();
@@ -955,17 +879,6 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
             }
         }
         front.push(("splat_rule_choices", None));
-        for (old, flat) in FOLDERS {
-            if let Some(value) = fields.get(old) {
-                if value.as_mapping().is_none_or(|m| m.len() != 1)
-                    || value["directory"].as_str().is_none()
-                {
-                    return Err(format!("{old} needs review"));
-                }
-                front.push((old, None));
-                front.push((flat, Some(value["directory"].clone())));
-            }
-        }
         return Ok((front, body, data));
     }
     let group = kind == "encounter_group";
@@ -1057,23 +970,9 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
                     (rounds.as_u64() != Some(20)).then_some(rounds),
                 ));
             }
-            if limits.get("resolution_events") == Some(&Value::from(10000)) {
-                limits.remove("resolution_events");
-            }
             if limits.is_empty() {
                 model.remove("limits");
             }
-        }
-        // Defaults have no separate source in schema 2.
-        if model.get("completion") == Some(&map([("mode", "manual".into())])) {
-            model.remove("completion");
-        }
-        if model
-            .field("assumptions")
-            .as_sequence()
-            .is_some_and(Vec::is_empty)
-        {
-            model.remove("assumptions");
         }
         if model.get("sides") == Some(&Value::Mapping(default_sides())) {
             model.remove("sides");
@@ -1083,7 +982,6 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
                 "splat_sides",
                 Some(Value::Sequence(sides.keys().cloned().collect())),
             ));
-            model.insert("side_rules".into(), 1.into());
         }
     }
     if !model.is_empty() {
@@ -1100,9 +998,6 @@ pub(super) fn canonical(fields: &Mapping) -> Mapping {
         model
             .entry(Value::from("roster"))
             .or_insert_with(|| Value::Sequence(Vec::new()));
-        model
-            .entry(Value::from("limits"))
-            .or_insert_with(|| with_limit_defaults(Mapping::new()));
     }
 
     if let Some(members) = fields
@@ -1200,10 +1095,7 @@ pub(super) fn patch_parsed(
         if original.fields.get(*key) == value.as_ref() && !needs_slot_keys {
             continue;
         }
-        if let Some((_, flat)) = FOLDERS.iter().find(|(name, _)| name == key) {
-            let folder = value.as_ref().and_then(|v| v.get("directory")).cloned();
-            after = patch_fields(&after, &[(flat, folder)])?;
-        } else if *key == "splat_rule_choices" {
+        if *key == "splat_rule_choices" {
             let empty = Mapping::new();
             let wanted = value.as_ref().and_then(Value::as_mapping).unwrap_or(&empty);
             let old = original.fields.field(key).as_mapping().unwrap_or(&empty);
@@ -1332,13 +1224,6 @@ fn resolve_reference(reference: &Value, entries: &formats::Readable) -> Result<U
         .and_then(Value::as_str)
         .ok_or("Creature reference not read")?;
     entries.resolve(raw, |_| true)
-}
-
-pub fn write_references<'a>(
-    text: &str,
-    entries: impl IntoIterator<Item = &'a Entry>,
-) -> Result<String, String> {
-    write_resolved(text, &formats::Readable::new(entries))
 }
 
 /// A generated label follows a rename. Compare it with the old path, before
@@ -1622,38 +1507,21 @@ pub fn prose(entry: &Entry) -> String {
     if !["encounter_group", "encounter"].contains(&entry.kind.as_str()) {
         return entry.body.trim().into();
     }
-    let mut body = entry.body.to_string();
-    for range in owned_ranges(&body, entry.kind == "encounter_group")
-        .into_iter()
-        .rev()
-    {
-        body.replace_range(range, "");
-    }
-    body.trim().into()
+    let owned = owned_ranges(&entry.body, entry.kind == "encounter_group").into_iter();
+    let edits: Vec<_> = owned.map(|range| (range, String::new())).collect();
+    with_edits(&entry.body, &edits).trim().into()
 }
 pub fn with_prose(text: &str, notes: &str) -> Result<String, String> {
     let normalized = crate::normalise_line_endings(text);
     let notes = crate::normalise_line_endings(notes);
     let entry = Entry::parse("note.md", &normalized)?;
-    let rest = normalized
-        .strip_prefix('\u{feff}')
-        .unwrap_or(&normalized)
-        .strip_prefix("---\n")
-        .ok_or("Missing properties")?;
-    let body_at =
-        normalized.len() - rest.len() + rest.find("\n---\n").ok_or("Missing property end")? + 5;
-    let body = &normalized[body_at..];
+    let (front, body) = crate::split_note(&normalized).ok_or("Missing properties")?;
     let owned = owned_ranges(body, entry.kind == "encounter_group")
         .into_iter()
         .map(|r| body[r].to_owned())
         .collect::<Vec<_>>()
         .join("\n\n");
-    Ok(format!(
-        "{}\n{}\n\n{}",
-        &normalized[..body_at],
-        notes.trim(),
-        owned
-    ))
+    Ok(format!("{front}\n{}\n\n{owned}", notes.trim()))
 }
 
 pub enum PackageLine<'a> {
@@ -1665,31 +1533,28 @@ pub enum PackageLine<'a> {
 
 pub fn package_line(raw: &str) -> PackageLine<'_> {
     let trimmed = raw.trim_start();
-    let listed = ["- ", "* ", "+ "]
-        .iter()
-        .any(|prefix| trimmed.starts_with(prefix));
+    let listed = super::written::bullet(trimmed);
     if raw.len() != trimmed.len()
-        && listed
-        && let Some(only) = trimmed.get(2..).and_then(|s| s.strip_prefix("Only:"))
+        && let Some(only) = listed.and_then(|words| words.strip_prefix("Only:"))
     {
         return PackageLine::Only(only);
     }
     if trimmed.is_empty() || (trimmed.starts_with("%%") && trimmed.ends_with("%%")) {
         PackageLine::Blank
-    } else if listed {
+    } else if listed.is_some() {
         PackageLine::Item(trimmed)
     } else {
         PackageLine::Prose
     }
 }
 
-struct TaskParts<'a> {
+pub struct TaskParts<'a> {
     enabled: bool,
-    name: &'a str,
-    id: &'a str,
+    pub name: &'a str,
+    pub id: &'a str,
 }
 
-fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
+pub fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
     let enabled = match item.get(2..5) {
         Some("[x]" | "[X]") => true,
         Some("[ ]") => false,
@@ -1719,11 +1584,6 @@ fn listed_task<'a>(item: &'a str, seen: &mut BTreeSet<String>) -> Result<TaskPar
     Ok(task)
 }
 
-pub fn package_task(item: &str) -> Result<(bool, &str, &str), String> {
-    let task = task_parts(item)?;
-    Ok((task.enabled, task.name, task.id))
-}
-
 struct PackageTask {
     name: String,
     id: String,
@@ -1731,10 +1591,6 @@ struct PackageTask {
     enabled: bool,
     selection: Value,
     tick: usize,
-}
-
-fn package_tasks(text: &str) -> Vec<PackageTask> {
-    task_lines(text, None)
 }
 
 fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask> {
@@ -1839,7 +1695,7 @@ fn tasks_of(
     (id, name): (Option<Uuid>, &str),
     entries: &formats::Readable,
 ) -> Vec<PackageTask> {
-    let mut tasks = package_tasks(text);
+    let mut tasks = task_lines(text, None);
     tasks.retain(|task| match (task.id.as_str(), id) {
         ("", Some(id)) => entries.can_mean(&task.name, id),
         ("", None) => task.name == name,
@@ -1861,7 +1717,7 @@ fn task_of(
 ) -> Result<Option<PackageTask>, String> {
     let mut tasks = tasks_of(text, package, &names.known);
     let named = |task: &PackageTask| task.id.is_empty();
-    let mut unknown = package_tasks(text);
+    let mut unknown = task_lines(text, None);
     unknown.retain(|task| tasks.is_empty() && !names.known.is_package(&task.name));
     for unusable in &names.unusable {
         let own = package.0 == Some(unusable.id);
@@ -2080,7 +1936,7 @@ mod iter6_b {
     #[test]
     fn unread_change_names_the_value_and_a_number_repair() {
         assert_eq!(
-            super::changes("HP lots", "", "").unwrap_err(),
+            String::from(super::read_changes("HP lots", "", "", None).unwrap_err()),
             "The change “HP lots” was not read. Use a number, such as HP +5."
         );
     }

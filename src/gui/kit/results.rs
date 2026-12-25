@@ -654,8 +654,7 @@ fn lines(window: &mut Window, cx: &mut App) -> Option<(Div, bool, FocusHandle)> 
     let earlier = (count > 0).then(|| {
         let words = match count {
             _ if additions => format!("Earlier additions ({count})"),
-            1 => "1 older result".to_owned(),
-            _ => format!("{count} older results"),
+            _ => crate::design::count(count, "older result", "older results"),
         };
         Button::quiet("older-results", format!("{count} older"))
             .name(words.clone())

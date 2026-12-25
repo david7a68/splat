@@ -1,5 +1,5 @@
-//! What the world's notes still need: the questions the DM left open, and the places where a
-use super::lines::Task;
+//! What the notes still need: open questions, and facts with no home or two. A check only reads.
+use super::{edit::editable, lines::Task};
 use crate::lookup::{ContentIndex, Item};
 use imbl::{OrdMap, OrdSet};
 use splat::content::{links::RelativePath, written::Written as Read};
@@ -198,28 +198,8 @@ impl Checks {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Page {
-    Other,
-    Unwritten,
-    Written,
-}
-
-fn page(index: &ContentIndex, item: &Item) -> Page {
-    if item.entry.kind != "world"
-        || !item.is_private()
-        || index.duplicate_world.contains_key(&item.entry.path)
-    {
-        Page::Other
-    } else if super::is_unwritten(&item.entry) {
-        Page::Unwritten
-    } else {
-        Page::Written
-    }
-}
-
-fn entry(index: &ContentIndex, item: &Item) -> bool {
-    page(index, item) != Page::Other
+fn written(index: &ContentIndex, item: &Item) -> bool {
+    editable(item, index) && !super::is_unwritten(&item.entry)
 }
 
 pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> Checks {
@@ -232,7 +212,7 @@ pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> C
         let same = kept.filter(|(_, pages)| !pages.contains(&at));
         let same = same.and_then(|(before, _)| before.sources.get(&at).cloned());
         checks.add_words(at, same.unwrap_or_else(|| Words::read(index, at)));
-        if !entry(index, item) {
+        if !editable(item, index) {
             continue;
         }
         for name in std::iter::once(item.entry.name.as_str()).chain(super::aliases(&item.entry)) {
@@ -304,7 +284,7 @@ pub(super) fn asks(line: &super::lines::Line) -> bool {
 impl Words {
     fn read(index: &ContentIndex, page: usize) -> Arc<Self> {
         let item = &index.items[page];
-        if item.entry.kind == "world" && !entry(index, item) {
+        if item.entry.kind == "world" && !editable(item, index) {
             return Arc::default();
         }
         let mut questions = Vec::new();
@@ -316,7 +296,7 @@ impl Words {
         let session = item.note_role() == Some(super::Role::Session);
         for (row, line) in item.lines.iter().enumerate() {
             let wiki = line
-                .link_targets()
+                .targets
                 .iter()
                 .filter_map(|target| wiki_request(index, &from, target));
             let markdown = line
@@ -346,7 +326,7 @@ impl Words {
                     ..found(line.words_in(index, &from))
                 });
             }
-            if line.kind == super::lines::Kind::Heading || line.in_log() {
+            if line.kind == super::lines::Kind::Heading || line.log {
                 continue;
             }
             if line.task.is_none() && asks(line) {
@@ -368,7 +348,7 @@ impl Words {
             questions: questions.into(),
             resolved: resolved.into(),
             loose_dates: dates.into(),
-            no_summary: self::page(index, item) == Page::Written && item.summary().is_empty(),
+            no_summary: written(index, item) && item.summary().is_empty(),
             ..words
         })
     }
@@ -398,7 +378,7 @@ impl Checks {
 
     fn check_alone(&mut self, index: &ContentIndex, at: usize) {
         let item = &index.items[at];
-        if page(index, item) == Page::Written
+        if written(index, item)
             && !self.related.contains(&at)
             && !index.relationships.connected(at)
             && !self.mentions_entry.contains(&at)
@@ -420,7 +400,7 @@ impl Checks {
         self.words_changed(index, at);
         if outgoing
             .iter()
-            .any(|&target| entry(index, &index.items[target]))
+            .any(|&target| editable(&index.items[target], index))
         {
             self.mentions_entry.insert(at);
         } else {
@@ -522,6 +502,7 @@ mod tests {
     )]
     use super::*;
     use crate::persistence::Campaign;
+    use splat_campaign::file_batch::outside;
     use uuid::Uuid;
 
     fn entry_note(name: &str, fields: &str, body: &str) -> String {
@@ -593,8 +574,7 @@ mod tests {
         ];
         for (path, text) in &notes {
             let path = dir.path().join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
+            outside::create(path, text).unwrap();
         }
         let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
@@ -753,12 +733,11 @@ mod tests {
 
         let file = "Sessions/Session 1.md";
         let path = dir.path().join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let session = format!(
             "---\nsession_id: {}\nsession_title: Crossing\nsession_date: 2026-01-01\nsession_number: 1\n---\n\n## What happened\n\n- [ ] Ask [[../Places/Old Ford#^ford|the keeper]].\n",
             Uuid::new_v4()
         );
-        std::fs::write(&path, &session).unwrap();
+        outside::create(&path, &session).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let checks = &index.world_checks;
         let name = "Places/Old Ford";

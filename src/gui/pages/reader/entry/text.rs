@@ -2,7 +2,6 @@
 use super::{Source, details, details::Part};
 use crate::library::{creature, presentation};
 use crate::lookup::NoteFile;
-use crate::rolls::RollSource;
 use gpui::SharedString;
 use splat::content::{Entry, Reading};
 use splat_content_ui::note_editor::comments::without_comments;
@@ -12,7 +11,7 @@ pub struct EntryText {
     pub(super) name: SharedString,
     pub(super) source: Source,
     pub(super) document: Option<NoteFile>,
-    pub(super) rolls: RollSource,
+    pub(super) rolls: std::sync::Arc<str>,
     pub(super) reading: Option<Reading>,
     pub(super) summary: Option<SharedString>,
     pub(super) skills: Option<SharedString>,
@@ -72,7 +71,7 @@ impl EntryText {
             .map(|section| section.body.to_owned().into());
         let summary = reading.as_ref().map(|reading| reading.summary.clone());
         let document = entry.map(NoteFile::of);
-        let rolls = RollSource::text(name);
+        let rolls = name.into();
         Self {
             document,
             rolls,

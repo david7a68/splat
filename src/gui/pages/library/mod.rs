@@ -16,6 +16,7 @@ use crate::gui::{SplatRoot, kit, theme};
 use crate::library::{FileId, Form, Query, Reading, World};
 use crate::lookup::ContentIndex;
 pub(crate) use acts::rename;
+pub(crate) use copy::dialog as copy_dialog;
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
     Styled, Window, div, px,
@@ -115,17 +116,13 @@ pub(crate) fn poll(root: &mut SplatRoot) {
     if let Some((id, name)) = app.library.renamed.take()
         && let Err(error) = app.campaigns.rename_module(id, name)
     {
-        app.library.report_error(error);
+        app.library.acts.refuse(error);
     }
-    let changes = std::mem::take(&mut app.library.content_changed);
-    for folder in changes.folders {
-        app.campaign_content.refresh_destination(&folder);
+    let changed = std::mem::take(&mut app.library.content_changed);
+    if changed != crate::lookup::Changed::Nothing {
+        app.campaign_content.refresh_destination();
     }
-    app.lookup.files_written(changes.lookup);
-}
-
-pub(crate) fn link_index(root: &SplatRoot) -> Option<Arc<ContentIndex>> {
-    root.ctx.get(crate::requests::LINK_INDEX)
+    app.lookup.files_written(changed);
 }
 
 const SECTIONS_WIDTH: f32 = 900.;
@@ -152,18 +149,18 @@ fn add_to_draft(
     (id, name): (Uuid, &str),
     place: &str,
     count: u64,
-) -> bool {
+) {
     let encounters = &mut root.app.encounters;
     let Some((_, draft)) = encounters.library_destination().filter(|to| to.0 == key) else {
-        return false;
+        return;
     };
     let Some(row) = encounters.add_copy_to_draft(id, name, count) else {
-        return false;
+        return;
     };
     let state = &mut root.pages.library;
     state.added.clear();
     state.added_to = Some((key, row));
-    let many = super::encounters::add_to::times(count);
+    let many = crate::encounters::times(count);
     let words = format!("Added {many}“{name}” from {place} to “{draft}”.");
     state
         .added
@@ -175,7 +172,6 @@ fn add_to_draft(
         root.app.page = Page::Encounters;
         root.app.encounters.resume_open();
     });
-    true
 }
 
 /// The results of the page, under the reader and under a form.
@@ -236,7 +232,7 @@ pub(crate) fn render(
         }
     }
     let width = f32::from(root.page_width(window, cx));
-    let index = link_index(root);
+    let index = root.ctx.get(crate::requests::LINK_INDEX);
     let header = header::render(root, index.as_ref(), window, cx);
     let body = body(root, index.as_ref(), width, window, cx);
     let rename = index.and_then(|index| super::world::files::dialog(root, &index, window, cx));
@@ -348,15 +344,7 @@ fn body(
                 .action(try_again("library-retry", cx))
                 .into_any_element(),
             None => {
-                let busy = kit::icon(
-                    crate::gui::icons::BUSY,
-                    theme::Type::Body,
-                    theme::colors().muted,
-                );
-                let reading = kit::h_flex()
-                    .gap(theme::S)
-                    .child(busy)
-                    .child(kit::body_text("Loading the Library…"));
+                let reading = kit::reading("Loading the Library…");
                 let list = &mut root.pages.library.keys;
                 list.loading(reading, window, cx).into_any_element()
             }
@@ -389,7 +377,7 @@ fn body(
         None => 260.,
     }
     .min(rest - list_min);
-    let list_limit = rest - gutter - f32::from(reader::measure());
+    let list_limit = rest - gutter - f32::from(super::reader::entry::LibraryWidth::pair());
     let list_limit = list_limit.clamp(420., crate::design::LIST_MEASURE);
     let list_width = (rest * 0.38)
         .clamp(list_min, list_limit)
@@ -418,12 +406,4 @@ fn body(
     kit::results::beside_editor(px(width - room), window, cx);
     let reader = reader::pane(root, index, room, window, cx);
     columns.detail(reader).into_any_element()
-}
-
-pub(crate) fn render_copy_dialog(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    copy::render(root, window, cx)
 }

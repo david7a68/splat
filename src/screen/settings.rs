@@ -1,5 +1,5 @@
 //! What this computer keeps for the DM screen: the row height, and the grid and tabs shown.
-use super::Screen;
+use super::{GAP, Screen};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -21,9 +21,9 @@ impl RowHeight {
 
     /// The tallest height at which `rows` rows, each with its gap, fit in `room`. In a tall room a
     /// grid of few rows has the rows of the starter, and leaves the rest free.
-    pub fn fit(room: f32, rows: u32, gap: f32) -> Self {
+    pub fn fit(room: f32, rows: u32) -> Self {
         let step = f32::from(Self::STEP);
-        let whole = |rows: u32| (((room + gap) / rows as f32 - gap) / step).floor() * step;
+        let whole = |rows: u32| (((room + GAP) / rows as f32 - GAP) / step).floor() * step;
         let most = whole(super::STARTER_ROWS).clamp(Self::ROOMY.into(), Self::MOST.into());
         Self(whole(rows).clamp(Self::LEAST.into(), most) as u16)
     }

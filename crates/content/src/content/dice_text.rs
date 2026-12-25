@@ -153,16 +153,7 @@ impl RollLink {
 
     pub fn from_destination(destination: &str) -> Option<Self> {
         let encoded = destination.strip_prefix(ROLL_LINK)?;
-        let mut json = String::with_capacity(encoded.len());
-        let mut rest = encoded;
-        while let Some(at) = rest.find('%') {
-            json.push_str(&rest[..at]);
-            let code = rest.get(at + 1..at + 3)?;
-            json.push(char::from(u8::from_str_radix(code, 16).ok()?));
-            rest = &rest[at + 3..];
-        }
-        json.push_str(rest);
-        serde_json::from_str(&json).ok()
+        serde_json::from_str(&super::links::percent_decoded(encoded)?).ok()
     }
 }
 
@@ -192,7 +183,7 @@ fn digits(text: &str) -> usize {
         .unwrap_or(text.len())
 }
 
-fn signed_number(text: &str) -> Option<(i64, usize)> {
+pub(super) fn signed_number(text: &str) -> Option<(i64, usize)> {
     let sign = text.chars().next().filter(|c| "+-−".contains(*c))?;
     let negative = sign != '+';
     let start = sign.len_utf8();
@@ -255,15 +246,6 @@ pub(crate) fn damage_kind(after: &str) -> Option<Option<String>> {
         return Some(None);
     }
     let word = |text: &str| -> String { text.chars().take_while(|c| c.is_alphabetic()).collect() };
-    let title = |word: &str| -> String {
-        let mut chars = word.chars();
-        chars.next().map_or_else(String::new, |first| {
-            first
-                .to_uppercase()
-                .chain(chars.map(|c| c.to_ascii_lowercase()))
-                .collect()
-        })
-    };
     let mut kinds = Vec::new();
     let mut tail = rest;
     loop {
@@ -271,7 +253,7 @@ pub(crate) fn damage_kind(after: &str) -> Option<Option<String>> {
         if kind.is_empty() {
             return None;
         }
-        kinds.push(title(&kind));
+        kinds.push(super::stat_blocks::capital(&kind.to_ascii_lowercase()));
         tail = tail[kind.len()..].trim_start();
         if tail.starts_with("damage") {
             break;
@@ -495,7 +477,7 @@ pub fn paragraphs(text: &str) -> impl Iterator<Item = (usize, usize, &str)> {
 }
 
 fn named_items(paragraph: &str) -> Option<Vec<&str>> {
-    let marked = |line: &str| ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark));
+    let marked = |line: &str| super::written::bullet(line).is_some();
     if !marked(paragraph) {
         return None;
     }

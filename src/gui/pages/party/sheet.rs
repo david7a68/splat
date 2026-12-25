@@ -3,14 +3,13 @@
 mod stat_block;
 mod stats;
 use super::values::Values;
-use crate::design::memo::Revision;
+use crate::design::memo::{self, Revision};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, FoldHeading, Link, Segmented, TextField};
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, L, LIST_MEASURE, M, MIN_TARGET,
     READER_MEASURE, S, SCROLL_BAR_WIDTH, Type, XS, colors,
 };
-use crate::rolls::RollSource;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
     Window, div, prelude::*, px,
@@ -21,7 +20,7 @@ use splat_content::combat::Pool;
 use splat_party::combat_sync::editor::{SheetValue, Step};
 use splat_party::combat_sync::fraction;
 use splat_party::party::{
-    BACKGROUND_PAGE, CurrentHp, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
+    BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
     casts_from_slots, definition_words, has_spells, hit_dice, overview_death_saves, plain_words,
     sheet_chips, sheet_entries, signed, skill_order, spell_dc, text, val,
 };
@@ -93,33 +92,17 @@ fn id(words: String) -> ElementId {
     ElementId::Name(words.into())
 }
 
-/// One read of one sheet.
-type Version = (Revision, Uuid, String);
-pub(super) type Kept<T> = std::cell::RefCell<Option<(Version, T)>>;
-/// The entries of each page of a sheet. Two sheets can be on screen.
-pub(super) type Entries = std::cell::RefCell<HashMap<(Uuid, usize), Kept<Arc<[SheetEntry]>>>>;
-
-fn version(root: &SplatRoot, record: &EntitySnapshot) -> Version {
-    (
-        root.app.party.reader.revision.revision(),
-        record.definition.splat_id,
-        record.source.content_hash.clone(),
-    )
-}
-
-fn kept<T: Clone>(slot: &Kept<T>, of: Version, make: impl FnOnce() -> T) -> T {
-    let mut slot = slot.borrow_mut();
-    if slot.as_ref().is_none_or(|(key, _)| *key != of) {
-        *slot = Some((of, make()));
-    }
-    slot.as_ref().unwrap().1.clone()
-}
+/// The entries of each page of a sheet, for one read of it. Two sheets can be on screen.
+type Page = memo::Kept<(Revision, String), Arc<[SheetEntry]>>;
+pub(super) type Entries = std::cell::RefCell<HashMap<(Uuid, usize), Page>>;
 
 pub(crate) fn entries(root: &SplatRoot, record: &EntitySnapshot, page: usize) -> Arc<[SheetEntry]> {
-    let make = || sheet_entries(record, page).into();
+    let revision = root.app.party.reader.revision.revision();
+    let version = (revision, record.source.content_hash.clone());
     let mut entries = root.pages.party.entries.borrow_mut();
     let slot = entries.entry((record.definition.splat_id, page));
-    kept(slot.or_default(), version(root, record), make)
+    let make = |_: &_| sheet_entries(record, page).into();
+    memo::kept(slot.or_default(), version, make).clone()
 }
 
 /// The host of a sheet, and whose sheet it is. A sheet has one search for all its tabs and widths.
@@ -310,7 +293,6 @@ pub(super) fn view(
         } else {
             let panel = panel(beside - SCROLL_BAR_WIDTH - XS);
             let pane = kit::Pane::new(id(format!("party-stats-{selected}")))
-                .flush()
                 .header(summary)
                 .child(div().pr(XS).child(panel));
             side = Some(pane.into_any_element());
@@ -380,7 +362,7 @@ pub(super) fn view(
         let name = root.app.party.reader.member_name(&selected);
         super::sync_editor::form(host, sync, name, window, cx)
     });
-    let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")))
+    let pane = kit::Pane::new(id(format!("party-sheet-{selected}-{page}")))
         .scroll(&root.pages.party.sheet_scroll(&selected, page))
         .child(body)
         .messages(results);
@@ -410,12 +392,7 @@ fn numbers(record: &EntitySnapshot) -> Numbers {
 /// Current HP, maximum HP and temporary HP.
 type Hp = (Option<i64>, Option<i64>, i64);
 
-/// The HP, which opens in its place where the DM can change it.
-pub(super) fn readout(now: &CurrentHp) -> gpui::Div {
-    numbers_of((now.hp, now.max, now.temp))
-}
-
-fn numbers_of((hp, max, temp): Hp) -> gpui::Div {
+pub(super) fn numbers_of((hp, max, temp): Hp) -> gpui::Div {
     div().child(kit::hp::readout(hp, max).temp(temp, true))
 }
 

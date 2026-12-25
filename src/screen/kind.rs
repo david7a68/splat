@@ -130,7 +130,6 @@ const fn span((cols, rows): (u16, u32)) -> Span {
 
 const ENTRY_ABOUT: &str = "An entry you pin, to read in the tile.";
 pub const ENTRY: Spec = spec("Entry", ENTRY_ABOUT, (3, 2), (4, 6));
-pub const ENTRY_LEAST: Span = ENTRY.least;
 
 const PLAIN: [(&str, Kind); 8] = [
     ("party", Kind::Party),
@@ -220,8 +219,7 @@ impl Kind {
         Some(match self {
             Self::QuickActions(actions) => match actions.len().min(QUICK_MOST) {
                 0 => "None chosen".to_owned(),
-                1 => "1 action chosen".to_owned(),
-                n => format!("{n} actions chosen"),
+                n => crate::design::count(n, "action chosen", "actions chosen"),
             },
             Self::Section(section) => section.summary(),
             Self::Unknown { why, .. } => match why {

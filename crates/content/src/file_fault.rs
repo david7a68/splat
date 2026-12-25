@@ -1,4 +1,5 @@
-use std::{borrow::Cow, io, path::Path};
+use crate::content::links::with_edits;
+use std::{io, path::Path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -50,6 +51,14 @@ impl Failed {
 
     pub fn fault(&self, path: impl AsRef<Path>) -> FileFault {
         FileFault::of(self.act, path, &self.error)
+    }
+}
+
+/// What a read gave, or nothing when there is no file.
+pub fn if_there<T>(read: io::Result<T>) -> io::Result<Option<T>> {
+    match read {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        read => read.map(Some),
     }
 }
 
@@ -263,32 +272,17 @@ pub fn system_said(system: &str) -> Option<String> {
     if words.is_empty() {
         return None;
     }
-    let mut chars = words.chars();
-    let first: String = chars.next()?.to_uppercase().collect();
-    Some(format!("(The system said: {first}{}.)", chars.as_str()))
+    let words = crate::content::stat_blocks::capital(words);
+    Some(format!("(The system said: {words}.)"))
 }
 
-fn strip_error_number(words: &str) -> Cow<'_, str> {
-    let mut out = String::new();
-    let mut rest = words;
-    let mut changed = false;
-    while let Some(at) = rest.find(" (os error ") {
-        let after = &rest[at + " (os error ".len()..];
-        let digits = after.chars().take_while(char::is_ascii_digit).count();
-        if digits > 0 && after[digits..].starts_with(')') {
-            out.push_str(&rest[..at]);
-            rest = &after[digits + 1..];
-            changed = true;
-        } else {
-            out.push_str(&rest[..at + 1]);
-            rest = &rest[at + 1..];
-        }
-    }
-    if !changed {
-        return Cow::Borrowed(words);
-    }
-    out.push_str(rest);
-    Cow::Owned(out)
+fn strip_error_number(words: &str) -> String {
+    let numbers = words.match_indices(" (os error ").filter_map(|(at, open)| {
+        let after = words[at + open.len()..].trim_start_matches(|c: char| c.is_ascii_digit());
+        let end = words.len() - after.len();
+        (end > at + open.len() && after.starts_with(')')).then(|| (at..end + 1, String::new()))
+    });
+    with_edits(words, &numbers.collect::<Vec<_>>())
 }
 
 pub fn cause(error: &io::Error) -> String {

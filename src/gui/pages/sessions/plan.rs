@@ -1,6 +1,6 @@
 //! What the session's note cannot do in its own lines: the Add strip, the session's events, then
 //! the fights and groups of its plan, in the order of the note.
-use super::with_plan;
+use super::{id, with_plan};
 use crate::encounter_run::{SavedRunInfo, Standing};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::timeline::{self, checks, detail, notes};
@@ -13,8 +13,8 @@ use crate::sessions::page::{
 };
 use crate::timeline::{Book, FightStatus, Kind, checks as travel};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, IntoElement, ParentElement, Pixels,
-    ScrollHandle, SharedString, Styled, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, IntoElement, ParentElement, Pixels, ScrollHandle,
+    SharedString, Styled, Window, div, prelude::*, px,
 };
 use std::rc::Rc;
 use uuid::Uuid;
@@ -48,14 +48,6 @@ impl Drawn {
         let column = kit::v_flex().size_full().child(self.head);
         column.child(rows.tracked(scroll))
     }
-}
-
-fn id(words: impl std::fmt::Display) -> ElementId {
-    ElementId::Name(SharedString::from(words.to_string()))
-}
-
-fn plan_scope() -> kit::PaneStop {
-    kit::PaneStop::new("session-plan")
 }
 
 type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -172,9 +164,9 @@ pub(super) fn head(
 ) -> Div {
     let strip = add_strip(root, width >= ICONS_FROM, window, cx);
     let played = root.app.plan_in_play();
-    let rests = played.map(|id| {
-        crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &plan_scope(), cx)
-    });
+    let scope = kit::PaneStop::new("session-plan");
+    let rests =
+        played.map(|id| crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &scope, cx));
     let rests = rests.into_iter().flatten().map(|(_, line)| line);
     let rests: Vec<_> = rests.collect();
     let rests = (!rests.is_empty()).then(|| {
@@ -281,7 +273,7 @@ fn add_strip(
         }
     }
     let more = kit::IconButton::overflow("plan-add-more-button", "More to add");
-    let mut more = kit::MenuButton::icon("plan-add-more", more);
+    let mut more = kit::MenuButton::new("plan-add-more", more);
     for kind in [Kind::Day, Kind::Travel, Kind::Event] {
         let label = match kind {
             Kind::Day => root.app.timeline.start_day_label(session),
@@ -570,7 +562,7 @@ impl Line {
                 }
             }
         }
-        let menu = kit::MenuButton::icon(id(format!("plan-menu-{key}")), button);
+        let menu = kit::MenuButton::new(id(format!("plan-menu-{key}")), button);
         let menu = self.items.into_iter().fold(menu, kit::MenuButton::item);
         self.actions.push(menu.into_any_element());
         // The words stand on the line of the lead and the buttons.
@@ -1147,7 +1139,7 @@ fn event_details(
         column = column.child(kit::field("Where", None, None, place));
         return Some(column.into_any_element());
     }
-    let hint = checks::setup_hint(root, &key);
+    let hint = checks::setup_hint(root, &event);
     let block = travel::shown(&event).then(|| travel_block(root, rows, at, cx));
     let title = detail::event_field(&key, "Title", |event| &mut event.title, event.title, cx);
     let notes = id(format!("plan-event-notes-{key}"));
@@ -1218,7 +1210,7 @@ fn fight_block(
         }
     };
     let c = colors();
-    let known = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
+    let known = crate::design::or_unknown;
     let cells: Vec<_> = in_party_order(&fight.rows, &party)
         .into_iter()
         .map(|row| {
@@ -1268,11 +1260,8 @@ fn fight_block(
         .on_toggle(kit::on_edit(cx, |root: &mut SplatRoot, open: &bool| {
             root.app.sessions.plan_view().show_log = *open;
         }));
-    let whole = kit::Link::new(id(format!("plan-fight-run-{key}")), "Whole run");
-    let whole = match path {
-        Some(path) => whole.on_click(go(cx, PlanAct::WholeRun(path))),
-        None => whole,
-    };
+    let whole = kit::Link::new(id(format!("plan-fight-run-{key}")), "Whole run")
+        .on_click(go(cx, PlanAct::WholeRun(path?)));
     let line = kit::Link::new(id(format!("plan-fight-timeline-{key}")), "Timeline")
         .on_click(go(cx, PlanAct::OpenEventOnTimeline(key.to_owned())));
     let links = [log.into_any_element(), whole.into_any_element()];

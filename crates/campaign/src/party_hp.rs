@@ -315,18 +315,15 @@ struct Value {
     own: Option<SetNumber>,
 }
 
-/// A number that the DM set in the setup. Files of an earlier Splat have it as a list of the first
-/// two parts, so their order stays.
+/// A number that the DM set in the setup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct SetNumber {
     hp: Option<i64>,
     at: Place,
     /// What Party gave before the DM's first change, and the maximum then. An Undo of the changes
     /// brings both back, and then Party gives the value again.
-    #[serde(default)]
     party: Option<(i64, Option<i64>)>,
     /// At the last read the setup had what Party gives, because something newer gave HP.
-    #[serde(default)]
     over: bool,
 }
 
@@ -470,23 +467,6 @@ impl Carry {
             shown,
             rested,
         })
-    }
-
-    /// A setup of an older Splat knows only the order of the last rest. Its HP is a number that the
-    /// DM set after that rest.
-    pub fn old_mark(&self, player: Uuid, max: Option<i64>, rest: u64) -> Mark {
-        let after = Stamp {
-            id: Uuid::nil(),
-            order: rest + 1,
-            played: None,
-            hp: None,
-        };
-        let mut mark = Mark::new([None; 2], max, [true; 2]);
-        for (value, place) in mark.values.iter_mut().flatten().zip(self.places(player)) {
-            let after = Some(after);
-            value.at = Place { after, ..place };
-        }
-        mark
     }
 }
 

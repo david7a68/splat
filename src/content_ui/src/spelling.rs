@@ -158,13 +158,10 @@ pub const FILE: &str = "Campaign words.txt";
 
 impl File {
     pub fn open(root: &Path) -> Self {
+        use splat_content::file_fault::{if_there, on_read};
         let path = root.join(FILE);
-        let stamp = Stamp::of(&path);
-        let read = match std::fs::read_to_string(&path) {
-            Ok(text) => Ok(Some(text)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(splat_content::file_fault::on_read(&path)(error)),
-        };
+        let stamp = Stamp::at(&path);
+        let read = if_there(std::fs::read_to_string(&path)).map_err(on_read(&path));
         let mut file = Self {
             path,
             stamp,
@@ -195,7 +192,7 @@ impl File {
     }
 
     pub fn follow(&mut self, root: &Path) -> bool {
-        if self.stamp == Stamp::of(&self.path)
+        if self.stamp == Stamp::at(&self.path)
             && (self.stamp.is_some() || matches!(self.read, Ok(None)))
         {
             return false;

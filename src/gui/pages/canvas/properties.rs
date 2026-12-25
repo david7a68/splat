@@ -155,12 +155,12 @@ fn rows(root: &SplatRoot, item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
     if !edit::editable(item, index) {
         return Vec::new();
     }
-    let mut rows = root.app.world_page.reader.value_rows(item, index);
-    rows.retain(|row| match row.key {
-        "in" => true,
-        "home" | "part_of" => !matches!(row.value, ValueShown::NotSet),
-        _ => false,
-    });
+    let mut rows = root
+        .app
+        .world_page
+        .reader
+        .value_rows_of(item, index, |key| ["in", "home", "part_of"].contains(&key));
+    rows.retain(|row| row.key == "in" || !matches!(row.value, ValueShown::NotSet));
     rows
 }
 

@@ -77,7 +77,6 @@ pub struct Stepper {
     in_layer: bool,
     focus_selected: bool,
     amounts: bool,
-    step: i64,
     report: Option<Report>,
     /// The page hears each key, and keeps the words that are no number: these, or none.
     kept: Option<Option<String>>,
@@ -104,7 +103,6 @@ impl Stepper {
             in_layer: false,
             focus_selected: false,
             amounts: false,
-            step: 1,
             report: None,
             kept: None,
         }
@@ -117,8 +115,6 @@ impl Stepper {
         /// What the number counts (`of 4 left`), as the caller shows it. Another meaning ends a typed
         /// number, as another value does.
         of(reason),
-        /// How much one press changes; 1 or more.
-        step(i64),
         on_escape(fn()),
         /// The number stands in the layer of a value. Enter with a valid number closes the layer, and
         /// so does Escape, which takes the typed number back. When a new value took the place of the
@@ -265,7 +261,7 @@ impl RenderOnce for Stepper {
                 }
                 Edit::Accept => current.filter(|_| typing).map(Ok),
                 Edit::Step(by) => current.map(|n| {
-                    let next = shown.step(n, by * field.step);
+                    let next = shown.step(n, by);
                     Ok(next.clamp(low.min(n), high.max(n)))
                 }),
                 Edit::Cancel => matches!(kept, Some(Some(_))).then_some(Ok(value)),

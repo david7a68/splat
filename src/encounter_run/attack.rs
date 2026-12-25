@@ -132,17 +132,13 @@ impl Run {
     /// The damage of the attack rolled. A miss keeps it for the DM's ruling.
     pub(super) fn deal_strike(&mut self, outcome: &Outcome) {
         self.keep_kinds(outcome);
-        let parts = rolls::plain::outcome_parts(outcome).into_iter();
-        let hovers = parts.map(|part| match part.hover {
-            Some(hover) => format!("{}: {hover}", part.words),
-            None => part.words,
-        });
+        let parts = rolls::plain::outcome_parts(outcome);
         let damage = outcome.damage.as_ref();
         let dealt = damage.map(|damage| (damage.total.max(0).to_string(), By::Roll));
         let Some(strike) = self.strike_mut() else {
             return;
         };
-        strike.detail.extend(hovers);
+        strike.detail.extend(parts);
         strike.damage.clone_from(&dealt);
         if let Some((damage, by)) = dealt.filter(|_| strike.hit != Some(false)) {
             self.deal(damage, by);

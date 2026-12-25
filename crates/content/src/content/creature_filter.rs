@@ -1,4 +1,4 @@
-use super::Entry;
+use super::{Entry, stat_blocks::title_words};
 use imbl::OrdMap;
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -375,13 +375,10 @@ impl Facets {
     }
 
     fn add(&mut self, facet: Facet, value: String) {
-        if !value.is_empty() && !self.has_exact(facet, &value) {
-            self.values.push((facet, value));
+        let value = (facet, value);
+        if !value.1.is_empty() && !self.values.contains(&value) {
+            self.values.push(value);
         }
-    }
-
-    fn has_exact(&self, facet: Facet, value: &str) -> bool {
-        self.values.iter().any(|(f, v)| *f == facet && v == value)
     }
 
     fn add_words(&mut self, facet: Facet, text: &str, known: &[&str]) {
@@ -528,38 +525,10 @@ pub fn challenge_value(text: &str) -> Option<f64> {
     }
 }
 
-fn title_words(text: &str) -> String {
-    text.split(' ')
-        .map(|word| {
-            let mut chars = word.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(chars).collect::<String>()
-            })
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 fn split_top(text: &str, separators: &[char]) -> Vec<String> {
-    let mut pieces = Vec::new();
-    let mut depth = 0usize;
-    let mut piece = String::new();
-    for c in text.chars() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        if depth == 0 && separators.contains(&c) {
-            pieces.push(piece.trim().to_owned());
-            piece.clear();
-        } else {
-            piece.push(c);
-        }
-    }
-    pieces.push(piece.trim().to_owned());
-    pieces.retain(|p| !p.is_empty());
-    pieces
+    let pieces = super::spell_list::list_items(text, separators).into_iter();
+    let pieces = pieces.map(str::trim).filter(|piece| !piece.is_empty());
+    pieces.map(str::to_owned).collect()
 }
 
 fn habitats_in(text: &str) -> Vec<String> {
@@ -796,11 +765,6 @@ impl Query {
 
 pub use crate::matching::Postings;
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub static FACT_VALUES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 #[derive(Clone, Default)]
 pub struct FactIndex {
     // None holds type tags, found in a search but absent from the menu.
@@ -876,23 +840,6 @@ impl FactIndex {
         Postings::new(values.map(|(_, ids)| ids.as_slice()).collect())
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn postings(&self) -> Vec<(String, String, Vec<u32>)> {
-        self.values
-            .iter()
-            .flat_map(|(key, values)| {
-                values
-                    .iter()
-                    .map(move |(word, ids)| (format!("{key:?}"), word.clone(), ids.to_vec()))
-            })
-            .chain(
-                self.numbers
-                    .iter()
-                    .map(|((of, value), ids)| (format!("{of:?}"), value.to_string(), ids.to_vec())),
-            )
-            .collect()
-    }
-
     pub fn filter_candidates(&self, filter: &Filter) -> Option<Postings<'_>> {
         filter
             .chosen
@@ -907,8 +854,6 @@ impl FactIndex {
                     .chain((*facet == Facet::Habitat).then_some(ANY_HABITAT))
                     .filter_map(|value| Some(group.get(&value.to_ascii_lowercase())?.as_slice()))
                     .collect::<Vec<_>>();
-                #[cfg(any(test, feature = "test-support"))]
-                FACT_VALUES_READ.with(|read| read.set(read.get() + lists.len()));
                 Postings::new(lists)
             })
             .chain(self.in_challenge(filter.challenge))

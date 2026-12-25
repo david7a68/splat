@@ -1243,7 +1243,10 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     assert!(!shell.asks_before_closing() && title(&mut shell) == "Bridge night");
 }
 
-fn add_campaigns(shell: &mut Shell, folders: impl IntoIterator<Item = (String, String)>) {
+pub(crate) fn add_campaigns(
+    shell: &mut Shell,
+    folders: impl IntoIterator<Item = (String, String)>,
+) {
     let folders: Vec<_> = folders.into_iter().collect();
     shell.update_and_notify(move |root| {
         let active = root.app.campaigns.active_campaign().expect("a campaign");
@@ -1896,10 +1899,10 @@ fn the_kit_parts_work() {
     shell.press("enter space tab");
     assert!(!shell.shows_text(reason));
     shell.click("id:g-blocked");
-    assert_eq!(pressed(&mut shell), "");
+    assert_eq!(pressed(&mut shell), "Save");
 
     shell.click("id:g-undo");
-    assert_eq!(pressed(&mut shell), "undo-save");
+    assert_eq!(pressed(&mut shell), "Undo save Bridge Ambush");
 
     let name = |shell: &mut Shell| gallery(shell, |g| g.name.clone());
     shell.type_in("Name", "Ashen");
@@ -1936,12 +1939,17 @@ fn the_kit_parts_work() {
     shell.press("backspace");
     assert_eq!(name(&mut shell), "Reset!");
     for (opener, item, keys, acted) in [
-        ("Row actions", "Skip the bite", "enter", "roll"),
-        ("Row actions", "Skip the bite", "down enter", "skip"),
+        ("Row actions", "Skip the bite", "enter", "Roll the bite"),
+        (
+            "Row actions",
+            "Skip the bite",
+            "down enter",
+            "Skip the bite",
+        ),
         ("Row actions", "Skip the bite", "escape", ""),
-        ("id:g-menu-button", "Rename", "down enter", "remove"),
-        ("id:g-menu-button", "Rename", "end up enter", "rename"),
-        ("id:g-menu-button", "Rename", "r enter", "remove"),
+        ("id:g-menu-button", "Rename", "down enter", "Remove"),
+        ("id:g-menu-button", "Rename", "end up enter", "Rename"),
+        ("id:g-menu-button", "Rename", "r enter", "Remove"),
         ("id:g-menu-button", "Rename", "escape", ""),
     ] {
         shell.click(opener);
@@ -1995,7 +2003,7 @@ fn the_kit_parts_work() {
     shell.press("escape");
     assert!(!open(&mut shell));
     shell.click("Start fight");
-    assert_eq!(pressed(&mut shell), "primary");
+    assert_eq!(pressed(&mut shell), "Start fight");
     the_picker_works(&mut shell);
 }
 
@@ -2166,13 +2174,12 @@ fn a_press_long_after_the_last_frame_keeps_its_undo() {
         let names = kit::probe::names();
         names.iter().any(|n| n.starts_with("Undo add Long rest"))
     };
-    let events = |shell: &mut Shell| shell.read_app(|app| app.timeline.events().len());
     let add = shell.scroll_into_view("Add long rest to Timeline");
     shell.hold_and_move(add, add);
     splat_design::frame_clock::set(-1000.);
     shell.release(add);
     assert!(undo());
-    let before = events(&mut shell);
+    let before = shell.event_count();
     // The pointer only gives Add the keyboard: it is released away from it.
     let add = shell.scroll_into_view("Add long rest to Timeline");
     shell.hold_and_move(add, point(add.x, px(5.)));
@@ -2180,7 +2187,7 @@ fn a_press_long_after_the_last_frame_keeps_its_undo() {
     shell.key_down("space");
     splat_design::frame_clock::set(-1000.);
     shell.key_up("space");
-    assert_eq!(events(&mut shell), before + 1);
+    assert_eq!(shell.event_count(), before + 1);
     assert!(undo());
 }
 
@@ -2345,7 +2352,7 @@ fn an_open_menu_follows_its_items() {
 fn a_program_write_keeps_the_text_undo_when_it_is_the_fields_own() {
     use kit::{EditorHandle, TextEditor};
     let mut shell = Shell::new("gpui-text-undo", Seed::Campaign);
-    let editor = shell.update(|_, window, cx| EditorHandle::new("", window, cx));
+    let editor = shell.update(|_, window, cx| EditorHandle::new(window, cx));
     let words: Rc<RefCell<String>> = Rc::default();
     let (shown, model) = (editor.clone(), words.clone());
     shell.show_preview(Rc::new(move |_, _, _| {
@@ -2383,12 +2390,7 @@ fn dialogs() {
     super::pages::library::tests::loaded(&mut shell);
     shell.click("Spells");
     shell.click_starting("Acid Arrow ·");
-    let planned = |shell: &mut Shell| {
-        shell.wait_until("the copy plan", |root| {
-            let dialog = root.app.copy_dialog.as_ref();
-            dialog.is_some_and(|dialog| dialog.plan().is_some())
-        });
-    };
+    use super::pages::library::tests::wait_for_copy_plan as planned;
     let open_copy = |shell: &mut Shell| {
         shell.click("Copy to…");
         planned(shell);
@@ -2441,9 +2443,7 @@ fn dialogs() {
     shell.expect_words("Content loading stopped.");
     assert_eq!(places(&mut shell), checking, "a check that stopped");
     shell.click("Try again");
-    shell.wait_until("the copy plan", |root| {
-        root.app.copy_dialog.as_ref().unwrap().plan().is_some()
-    });
+    planned(&mut shell);
     let drafts = |shell: &mut Shell| {
         shell.update(|root, _, _| {
             let names = root.unsaved_work().into_iter().map(|work| work.name);
@@ -2472,8 +2472,7 @@ fn dialogs() {
     shell.expect_words("Enter a note name without path separators or line breaks.");
     assert_eq!(places(&mut shell), unchanged, "a refused name");
     let taken = shell.campaign().path.join("Spells/Taken.md");
-    std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
-    std::fs::write(&taken, "Words of the DM.").unwrap();
+    splat_campaign::file_batch::outside::create(&taken, "Words of the DM.").unwrap();
     super::pages::library::tests::expect_a_taken_name(&mut shell, |shell| shell.type_text("Taken"));
     shell.capture("dialogs__03a-copy-taken__1200x800");
     std::fs::remove_file(&taken).unwrap();

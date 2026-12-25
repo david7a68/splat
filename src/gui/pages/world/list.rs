@@ -1,5 +1,5 @@
 //! The list of the World page: notes in their groups, the files to repair, and the checks under them.
-use super::{SplatRoot, on_words};
+use super::SplatRoot;
 use crate::gui::kit::RowIds as _;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::list::{TreeRow, tree_heading};
@@ -407,7 +407,7 @@ pub(super) fn render(
         cx.notify();
     }));
     let page = &root.app.world_page;
-    let selected = page.selected();
+    let selected = page.at.note;
     let open = selected.filter(|&id| page.row_selected(id));
     let open = open.map(|id| id.to_string());
     let narrowed = match layout {
@@ -459,7 +459,7 @@ pub(super) fn render(
         .clearable("world-search-clear", "Clear world search")
         .placeholder("Find a note…")
         .name("Search the world")
-        .on_change(on_words(cx, |root, words| {
+        .on_change(kit::on_edit(cx, |root, words: &str| {
             words.clone_into(&mut root.app.world_page.at.search);
         }));
     let (search, filter_bar) = filters::world(field, filter_bar, &keys, room, window, cx);
@@ -534,7 +534,7 @@ fn checks(page: &crate::world::page::WorldPage, cx: &mut Context<SplatRoot>) -> 
             .name(format!("{title} · {detail}"))
             .hint(detail)
             .density(theme::Density::Scan)
-            .selected(page.view() == view)
+            .selected(page.at.view == view)
             // The arrows go on from here to the first note.
             .on_click(cx.listener(move |root, _, window, cx| {
                 root.app.world_page.open_view(view);
@@ -932,13 +932,12 @@ fn draw(
                     let root = accepts.upgrade();
                     root.is_some_and(|root| drop_place(root.read(cx), file, id))
                 },
-                |_| kit::drag::Mark::Into,
                 move |file, _, cx| {
                     let _ = drops.update(cx, |root, cx| {
                         let page = &mut root.app.world_page;
                         if let Err(why) = page.reader.put_in(file.id, id) {
                             page.acts.refuse(why);
-                        } else if page.selected().is_none() {
+                        } else if page.at.note.is_none() {
                             // The result stands with a note.
                             page.press_note(file.id);
                         }

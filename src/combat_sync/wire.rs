@@ -745,7 +745,7 @@ fn with_sheet<T>(
     let _guard = lock.lock().map_err(|_| unavailable)?;
     send(&mut Live {
         session,
-        client: crate::party_sync::client().map_err(|error| error.message)?,
+        client: crate::dndbeyond::client()?,
         id,
         campaign,
         alive,

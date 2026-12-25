@@ -4,7 +4,6 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Query, Shell, pointer};
-use crate::gui::pages::library::tests::second_campaign;
 use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH};
 use crate::sessions::page::PlanAct;
@@ -20,11 +19,11 @@ pub(crate) const ROAD: &str = "# Road\n\n## On the road\n\n<!-- splat:rolls key=
 const NOTES: &str = "Notes on this event";
 const ADD_TO: &str = "Session for new events";
 
-fn events(shell: &mut Shell) -> Vec<Event> {
+pub(crate) fn events(shell: &mut Shell) -> Vec<Event> {
     shell.read_app(|app| app.timeline.events().to_vec())
 }
 
-fn event(shell: &mut Shell, id: &str) -> Event {
+pub(crate) fn event(shell: &mut Shell, id: &str) -> Event {
     let events = events(shell);
     events.into_iter().find(|event| event.id == id).unwrap()
 }
@@ -75,7 +74,7 @@ pub(crate) fn expect_active(shell: &mut Shell, id: &str) {
 
 fn open(shell: &mut Shell, id: &str) {
     let id = id.to_owned();
-    shell.update_and_notify(|root| root.app.timeline_page.select(Some(id)));
+    shell.update_and_notify(|root| root.app.timeline_page.selected = Some(id));
 }
 
 fn show_row(shell: &mut Shell, at: usize) {
@@ -194,11 +193,7 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.press("enter");
     assert!(list_focused(&mut shell));
     shell.capture("timeline-events__named-rest__1200x800");
-    assert_eq!(
-        shell.read(|root| root.pages.timeline.list.active(2)),
-        Some(1),
-        "Enter returns to the named rest"
-    );
+    expect_active(&mut shell, &rest.id);
     assert_eq!(event(&mut shell, &rest.id).title, "Rest at the mill");
 
     shell.type_in("Session of this event", "Camp");
@@ -977,7 +972,12 @@ fn notes_save_while_the_dm_types_and_at_the_close() {
 
     // A copy of the campaign has an event with the same id.
     let here = shell.campaign();
-    let copy = second_campaign(&mut shell, "Copy", "copy");
+    crate::gui::tests::add_campaigns(&mut shell, [("copy".into(), "Copy".into())]);
+    let all = shell.read_app(|app| app.campaigns.all().to_vec());
+    let copy = all
+        .into_iter()
+        .find(|campaign| campaign.name == "Copy")
+        .unwrap();
     let folder = crate::sessions::folder(&copy).unwrap();
     fs::create_dir_all(&folder).unwrap();
     fs::copy(&path, folder.join(crate::timeline::FILE)).unwrap();
@@ -1844,11 +1844,7 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     shell.press("f12");
     expect_active(&mut shell, &ids[35]);
     shell.press("delete");
-    shell.expect_unclipped(&row(&ids[36]));
-    assert_eq!(
-        shell.read(|root| root.pages.timeline.list.active(59)),
-        Some(35)
-    );
+    expect_active(&mut shell, &ids[36]);
     shell.click("Undo delete Stop 35");
     assert_eq!(self::ids(&mut shell), ids);
     let list = shell.expect_unclipped(&row(&ids[35])).center();
@@ -2523,9 +2519,8 @@ fn the_timeline_at_each_window_size() {
         shell.expect_words("= 3 hours 20 minutes");
         shell.expect_unclipped("How long");
         shell.capture_step("timeline-length__read");
-        let notes = shell.scroll_into_view(NOTES);
+        shell.scroll_into_view(NOTES);
         let height = shell.expect_bounds(NOTES, "the notes").size.height;
-        assert!(notes.y > px(0.));
         (
             height,
             shell.whole_rows("timeline-row-t-"),

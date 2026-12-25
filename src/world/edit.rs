@@ -1,4 +1,4 @@
-//! The text of a World note between its fields and its title, and the words of its values.
+//! The text of a World note after its title, and the words of its values.
 use super::{picked_link, reference};
 use crate::{
     lookup::{ContentIndex, Item},
@@ -10,7 +10,6 @@ use splat::content::Entry;
 pub(super) fn saved(name: &str, path: &str) -> String {
     format!("Saved “{name}” in {path}.")
 }
-pub const STATUS_HINT: &str = "E.g. alive";
 
 pub fn editable(item: &Item, index: &ContentIndex) -> bool {
     item.entry.kind == "world"

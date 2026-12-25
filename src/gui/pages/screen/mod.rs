@@ -3,10 +3,12 @@ use crate::encounter_run::{RunTarget, SavedRunInfo};
 use crate::encounters::{Encounters, ListAction};
 use crate::gui::pages::sessions::planner;
 use crate::gui::theme::{self, Density, L, S, Type, XS, colors};
-use crate::gui::{SplatRoot, icons, kit, kit::title::Action};
+use crate::gui::{SplatRoot, icons, kit};
 use crate::persistence::Campaign;
 use crate::rests::AskedIn;
-use crate::screen::{self, Grid, Kind, Place, Rect, RowHeight, ShownGrid, TabKey, Tile, TileKey};
+use crate::screen::{
+    self, GAP, Grid, Kind, Place, Rect, RowHeight, ShownGrid, TabKey, Tile, TileKey,
+};
 use crate::screen::{View, resolved::Resolved};
 use crate::sessions::page::play::OnScreen;
 use crate::world::StartFight;
@@ -202,7 +204,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         && (restored || !shows_kept_tab(root, &tile))
         && tabs::can_leave(root, &tile, window, cx)
     {
-        select_tab(root, &tile, tab, window, cx);
+        select_tab(root, &tile, tab);
     }
     if let Some(turned) = root.app.screen.turned.take()
         && root.app.page == crate::Page::Screen
@@ -449,13 +451,7 @@ fn current_tab(root: &SplatRoot, key: &TileKey) -> Option<TabKey> {
     Some(key.with(&selected(root, key, tile)?.id))
 }
 
-fn select_tab(
-    root: &mut SplatRoot,
-    key: &TileKey,
-    tab: Option<String>,
-    window: &Window,
-    cx: &gpui::App,
-) {
+fn select_tab(root: &mut SplatRoot, key: &TileKey, tab: Option<String>) {
     let Some(campaign) = root.app.campaigns.active_id() else {
         return;
     };
@@ -470,7 +466,7 @@ fn select_tab(
         tab_hidden(root, &old);
     }
     root.app.screen_kept.select_tab(campaign, key, tab);
-    root.place_lookup(window, cx);
+    root.place_lookup();
 }
 
 fn pinned_entry(
@@ -595,8 +591,6 @@ struct Gauge {
     row: f32,
 }
 
-const GAP: f32 = 16.0;
-
 fn boxed(rect: Rect) -> gpui::Div {
     let place = div().absolute().left(px(rect.x)).top(px(rect.y));
     place.w(px(rect.width)).h(px(rect.height))
@@ -604,7 +598,7 @@ fn boxed(rect: Rect) -> gpui::Div {
 
 impl Gauge {
     fn rect(self, place: Place) -> Rect {
-        screen::place_rect(place, self.column, self.row, GAP)
+        screen::place_rect(place, self.column, self.row)
     }
 }
 
@@ -701,7 +695,7 @@ fn show_link(root: &mut SplatRoot) {
     }
 }
 
-pub(crate) fn lookup_host(root: &mut SplatRoot, _: &Window, _: &gpui::App) -> crate::lookup::Host {
+pub(crate) fn lookup_host(root: &mut SplatRoot) -> crate::lookup::Host {
     use crate::lookup::Host;
     if root.app.page != crate::Page::Screen {
         return Host::Free;
@@ -748,7 +742,7 @@ pub(crate) fn render(
             (area, Some(band))
         }
     };
-    let mut results = tracker_results(root, cx);
+    let mut results = super::trackers::results(root, cx);
     if let Some(session) = root.app.sessions.gv_explicit_play() {
         results.extend(kit::acts(
             "scene-task",
@@ -780,7 +774,7 @@ pub(crate) fn render(
             None => message,
         }
     });
-    page_scope()
+    kit::PaneStop::new("screen-page")
         .surface_in(div().id("screen-page"), "DmScreen")
         .flex()
         .flex_col()
@@ -919,11 +913,11 @@ impl Paused {
 const FIGHT_WIDTH: Pixels = px(240.);
 
 /// One paused fight as a button, and more of them as a menu.
-pub(super) fn resume_part(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<Action> {
+pub(super) fn resume_part(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyElement> {
     let mut paused = Paused::all(root);
     if paused.len() < 2 {
         let button = paused.pop()?.button(cx).density(Density::Read);
-        return Some(div().max_w(FIGHT_WIDTH).child(button).into());
+        return Some(div().max_w(FIGHT_WIDTH).child(button).into_any_element());
     }
     let words = format!("Paused fights {}", paused.len());
     let button = kit::Button::secondary("play-paused", words).icon(icons::RUN);
@@ -932,7 +926,7 @@ pub(super) fn resume_part(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<A
         let name = fight.name.clone();
         fight.item(name, cx)
     });
-    Some(items.fold(menu, kit::MenuButton::item).into())
+    Some(items.fold(menu, kit::MenuButton::item).into_any_element())
 }
 
 fn resume(
@@ -992,10 +986,6 @@ fn folder_link(root: &SplatRoot) -> Option<kit::Link> {
     Some(kit::OpenFile::Folder(folder).link(OPEN_FOLDER))
 }
 
-fn page_scope() -> kit::PaneStop {
-    kit::PaneStop::new("screen-page")
-}
-
 pub(crate) fn begin_results(root: &mut SplatRoot) {
     root.pages.screen.embedded.clear();
 }
@@ -1009,10 +999,6 @@ fn encounter_result(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement
     super::run::added(root, "screen-encounter-result", "plan", cx)
 }
 
-fn tracker_results(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
-    super::trackers::results(root, cx)
-}
-
 fn screen_acts(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     kit::acts(
         "screen-acts",
@@ -1023,11 +1009,7 @@ fn screen_acts(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     )
 }
 
-pub(crate) fn pin_footer(
-    root: &mut SplatRoot,
-    _: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
+pub(crate) fn pin_footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let now = (root.app.page, root.app.screen.revision());
     let next = match root.app.sessions.on_screen() {
         OnScreen::Next(session) => Some(session),
@@ -1129,7 +1111,7 @@ fn tile_layout<T>(
     row_height: f32,
     arranging: bool,
 ) -> (Vec<(T, Rect)>, f32) {
-    let (mut laid, mut height) = screen::lay(tiles, f32::from(width), row_height, GAP);
+    let (mut laid, mut height) = screen::lay(tiles, f32::from(width), row_height);
     if stacks(width, arranging) {
         height = 0.;
         for (_, rect) in &mut laid {
@@ -1196,7 +1178,7 @@ fn grid(
     let places = order.iter().map(|(key, tile)| ((key, *tile), tile.place));
     let (laid, height) = tile_layout(places.collect(), width, row_height, arranging);
     let gauge = Gauge {
-        column: screen::column_width(f32::from(width), GAP),
+        column: screen::column_width(f32::from(width)),
         row: row_height,
     };
     if root.pages.screen.arrange.gauge.replace(gauge) != Some(gauge) {
@@ -1265,13 +1247,10 @@ fn grid(
         let words = "This grid has no tiles. Choose Arrange to add one.";
         let words = kit::text(Type::Body, colors().muted, words);
         let words = kit::v_flex().items_start().gap(S).pt(S).child(words);
-        let start = |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
-            arrange::set(root, true, window, cx);
-        };
         let start = kit::Button::secondary("screen-empty-arrange", "Arrange this grid")
             .blocked(root.app.screen.temporary().then_some(ARRANGE_WAITS))
             .density(Density::Read)
-            .on_click(cx.listener(move |root, _, window, cx| start(root, window, cx)));
+            .on_click(cx.listener(|root, _, window, cx| arrange::set(root, true, window, cx)));
         words.child(start).into_any_element()
     } else {
         let tiles = div().relative().w_full().h(px(height)).children(tiles);

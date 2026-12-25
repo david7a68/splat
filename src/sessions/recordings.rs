@@ -652,7 +652,7 @@ impl Sessions {
             "Restore the complete raw transcript before processing again."
         } else {
             let link = settings.problem(recording.audio)?;
-            return Some((link.words().to_owned(), Some(link)));
+            return Some((link.words.clone(), Some(link)));
         };
         Some((words.to_owned(), None))
     }

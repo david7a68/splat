@@ -1,5 +1,5 @@
 //! The session's note saves a moment after the DM stops and at Ctrl+S. If the file
-//! changes on disk, show the draft beside the file (`grouped_draft_comparison`).
+//! changes on disk, show the draft beside the file (`with_comparison`).
 use super::NoteView;
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::{SplatRoot, icons, kit, theme, theme::TypeFace as _};
@@ -278,7 +278,7 @@ pub(crate) fn stepped(
     root.app.sessions.gv_note_snapshot()
 }
 
-pub(super) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let this = cx.entity().downgrade();
     root.pages.sessions.note.typed_keys =
         Some(cx.intercept_keystrokes(move |event, window, cx| {
@@ -347,7 +347,6 @@ pub(super) fn render(
         .entry((campaign, session, view))
         .or_insert_with(|| match view {
             NoteView::Panel => kit::NoteHandle::part(
-                "",
                 splat_note_editor::PartRule::ToTheEnd(crate::sessions::notes_part_start),
                 window,
                 cx,

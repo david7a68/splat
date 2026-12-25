@@ -345,11 +345,7 @@ pub fn leads<I: LinkIndex>(index: &I, link: &LinkText) -> Leads<I::At> {
     if let Some(at) = index.exact(&exact) {
         return Leads::One(at);
     }
-    let found = campaign_copies_first(
-        index.named(&lower),
-        |at| index.origin(at),
-        |at| index.campaign_own(at),
-    );
+    let found = campaign_copies_first(index, index.named(&lower));
     match found.as_slice() {
         [] => Leads::Missing,
         &[at] => Leads::One(at),
@@ -357,18 +353,14 @@ pub fn leads<I: LinkIndex>(index: &I, link: &LinkText) -> Leads<I::At> {
     }
 }
 
-pub fn campaign_copies_first<At: Copy + Eq + std::hash::Hash>(
-    found: Vec<At>,
-    origin: impl Fn(At) -> Option<At>,
-    campaign_own: impl Fn(At) -> bool,
-) -> Vec<At> {
+fn campaign_copies_first<I: LinkIndex>(index: &I, found: Vec<I::At>) -> Vec<I::At> {
     if found.len() < 2 {
         return found;
     }
     let originals: std::collections::HashSet<_> = found
         .iter()
-        .filter(|&&at| campaign_own(at))
-        .filter_map(|&at| origin(at))
+        .filter(|&&at| index.campaign_own(at))
+        .filter_map(|&at| index.origin(at))
         .collect();
     found
         .into_iter()

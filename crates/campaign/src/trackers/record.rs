@@ -71,14 +71,9 @@ pub enum Act<'a> {
 
 const NOTE: &str = "Check the house rule note.";
 
-fn when<T>(held: Option<T>, else_words: &str) -> Result<T, String> {
-    held.ok_or_else(|| else_words.to_owned())
-}
-
 struct Record<'a> {
     rules: &'a Rules,
     state: State,
-    values: HashMap<Line, i64>,
     new_id: fn() -> Uuid,
 }
 
@@ -94,7 +89,6 @@ impl Act<'_> {
         let mut record = Record {
             rules,
             state: replay(rules, ledger, today),
-            values: HashMap::new(),
             new_id,
         };
         let mut entries: Vec<Entry> = record.actions(self)?.into_iter().map(Into::into).collect();
@@ -131,7 +125,7 @@ impl<'a> Record<'a> {
             Act::Press { action, asked } => {
                 let (key, instance) = (action.tracker.as_str(), action.line.as_deref());
                 let def = self.tracker(key, instance)?;
-                let quick = when(find_quick(def, action), RULES_CHANGED)?;
+                let quick = find_quick(def, action).ok_or(RULES_CHANGED)?;
                 let (changes, table) = quick.does.parts();
                 let mut done = Vec::new();
                 for change in &changes {
@@ -181,7 +175,7 @@ impl<'a> Record<'a> {
             }
             Act::Done { drawn, ticked } => {
                 let open = self.open(drawn)?;
-                let mark = when(mark_of(rules, &open), RULES_CHANGED)?;
+                let mark = mark_of(rules, &open).ok_or(RULES_CHANGED)?;
                 if mark.changes.len() != ticked.len() {
                     return Err(RULES_CHANGED.into());
                 }
@@ -213,8 +207,10 @@ impl<'a> Record<'a> {
     fn tracker(&self, key: &str, pressed: Option<&str>) -> Result<&'a Definition, String> {
         let def = self.rules.def(key);
         let def = def.ok_or_else(|| format!("No tracker in play has the key “{key}”. {NOTE}"))?;
-        let held = pressed.is_none() || def.has_line(pressed);
-        when(held.then_some(def), RULES_CHANGED)
+        match pressed.is_none() || def.has_line(pressed) {
+            true => Ok(def),
+            false => Err(RULES_CHANGED.into()),
+        }
     }
 
     fn open(&self, drawn: &Notice) -> Result<Notice, String> {
@@ -224,7 +220,8 @@ impl<'a> Record<'a> {
         let same = |open: &&Notice| {
             (&open.id, &open.key, &open.instance) == (&drawn.id, &drawn.key, &drawn.instance)
         };
-        when(self.state.due.iter().find(same).cloned(), LEDGER_CHANGED)
+        let open = self.state.due.iter().find(same).cloned();
+        open.ok_or_else(|| LEDGER_CHANGED.into())
     }
 
     fn table(&self, key: &str, typed: Option<i64>) -> Result<(String, i64, String), String> {
@@ -266,8 +263,7 @@ impl<'a> Record<'a> {
             });
         }
         let line = (key.to_owned(), instance.map(str::to_owned));
-        let before = self.values.get(&line).copied();
-        let before = before.unwrap_or_else(|| self.state.value(self.rules, key, instance));
+        let before = self.state.value(self.rules, key, instance);
         let bad_amount = || format!("{name} cannot use this amount. {NOTE}");
         let number = |value| i32::try_from(value).map_err(|_| bad_amount());
         let mut roll = None;
@@ -286,17 +282,17 @@ impl<'a> Record<'a> {
                     total
                 }
                 Add::Ask { minus } => {
-                    let typed = when(asked, "Type a whole number.")?;
+                    let typed = asked.ok_or("Type a whole number.")?;
                     if minus { typed.saturating_neg() } else { typed }
                 }
             };
             Delta::Add { add: number(add)? }
         };
-        let after = amount.value_after(before).ok_or_else(bad_amount)?;
+        let after = amount.value_after(before);
         if let Some(min) = target.min.filter(|min| after < *min && after < before) {
             return Err(format!("{name} cannot go below {min}."));
         }
-        self.values.insert(line.clone(), after);
+        self.state.values.insert(line.clone(), after);
         Ok(ValueChange {
             tracker: line.0,
             instance: line.1,
@@ -314,17 +310,15 @@ impl Notice {
     }
 
     fn next_name(&self, rules: &Rules, table: &str) -> Result<Option<String>, String> {
-        let mark = when(mark_of(rules, self), RULES_CHANGED)?;
+        let mark = mark_of(rules, self).ok_or(RULES_CHANGED)?;
         let marked = mark.tables.iter().find(|marked| marked.key() == table);
-        let names = when(marked, RULES_CHANGED)?.names();
+        let names = marked.ok_or(RULES_CHANGED)?.names();
         if names.is_empty() {
             return Ok(None);
         }
-        when(
-            names.get(self.turn(table)).cloned(),
-            "Each name has its roll.",
-        )
-        .map(Some)
+        let name = names.get(self.turn(table)).cloned();
+        name.map(Some)
+            .ok_or_else(|| "Each name has its roll.".into())
     }
 }
 
@@ -346,7 +340,8 @@ impl State {
         let Some(id) = notices.next() else {
             return Ok(None);
         };
-        let open = when(self.due.iter().find(|due| &due.id == id), LEDGER_CHANGED)?;
+        let open = self.due.iter().find(|due| &due.id == id);
+        let open = open.ok_or(LEDGER_CHANGED)?;
         let turn = if let Action::Notice {
             act: NoticeAct::Roll(roll),
             ..

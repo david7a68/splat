@@ -1255,15 +1255,7 @@ fn edited(
         }
     }
     edits.sort_by_key(|(range, _)| (range.start, range.end));
-    let mut words = String::with_capacity(text.len());
-    let mut copied = 0;
-    for (range, lines) in edits {
-        words.push_str(&text[copied..range.start]);
-        words.push_str(&lines);
-        copied = range.end;
-    }
-    words.push_str(&text[copied..]);
-    words
+    with_edits(text, &edits)
 }
 
 fn as_read(event: &Event) -> Event {

@@ -40,25 +40,19 @@ pub struct SpellLine {
 }
 
 #[cfg(test)]
-use splat::content::spell_list::item_name;
-pub use splat::content::spell_list::list_line;
+use splat::content::spell_list::list_line;
 use splat::content::spell_list::{self, Item, list_items};
 
 pub fn caster(entry: &Entry, spellcasting: &str) -> Caster {
     let data = super::creature::feature(entry, "spellcasting")
         .and_then(|feature| feature["save_dc"].as_i64());
-    let dc = data.or(dc_in(spellcasting));
+    let dc = data.or(number_after(spellcasting, "spell save DC "));
     let attack = Caster::attack_in(spellcasting).or(dc.map(|dc| dc - 8));
     numbers(entry, dc, attack)
 }
 
 fn numbers(entry: &Entry, dc: Option<i64>, attack: Option<i64>) -> Caster {
-    let proficiency = entry.shown_body().split_once("PB +").and_then(|(_, rest)| {
-        rest.split(|c: char| !c.is_ascii_digit())
-            .next()?
-            .parse::<i64>()
-            .ok()
-    });
+    let proficiency = number_after(&entry.shown_body(), "PB +");
     Caster {
         dc,
         attack,
@@ -66,8 +60,8 @@ fn numbers(entry: &Entry, dc: Option<i64>, attack: Option<i64>) -> Caster {
     }
 }
 
-fn dc_in(words: &str) -> Option<i64> {
-    let (_, rest) = words.split_once("spell save DC ")?;
+fn number_after(words: &str, phrase: &str) -> Option<i64> {
+    let (_, rest) = words.split_once(phrase)?;
     rest.split(|c: char| !c.is_ascii_digit())
         .next()?
         .parse()
@@ -321,7 +315,7 @@ fn named_cast(paragraph: &str) -> Option<(String, Vec<&str>)> {
         && let Some((base, options)) = replacement.split_once(" with ")
         && choices
             .iter()
-            .any(|name| spell_list::item_name(name).0 == base)
+            .any(|name| spell_list::item(name).is_some_and(|item| item.name == base))
     {
         choices.extend(alternatives(options.split('.').next()?.trim()));
     }
@@ -329,7 +323,7 @@ fn named_cast(paragraph: &str) -> Option<(String, Vec<&str>)> {
 }
 
 fn alternatives(names: &str) -> impl Iterator<Item = &str> {
-    list_items(names).into_iter().flat_map(|item| {
+    list_items(names, &[',']).into_iter().flat_map(|item| {
         let item = item.trim();
         item.strip_prefix("or ")
             .or_else(|| item.strip_prefix("and "))
@@ -353,7 +347,7 @@ pub fn cast_line(
     let base = groups(&entry.shown_body())
         .first()
         .map_or_else(|| caster(entry, ""), |(words, _)| caster(entry, words));
-    let caster = match dc_in(paragraph) {
+    let caster = match number_after(paragraph, "spell save DC ") {
         Some(dc) => {
             let attack = Caster::attack_in(paragraph).or(Some(dc - 8));
             numbers(entry, Some(dc), attack)
@@ -682,12 +676,13 @@ mod tests {
 
     #[test]
     fn a_list_item_gives_its_name_and_the_level_cast() {
+        let item_name = |printed| spell_list::item(printed).map(|item| (item.name, item.level));
         assert_eq!(
             item_name(" Shapechange (Beast or Humanoid form only, no HP)\\"),
-            ("Shapechange", None)
+            Some(("Shapechange", None))
         );
-        assert_eq!(item_name("*fire bolt*"), ("fire bolt", None));
-        assert_eq!(item_name("** Light"), ("Light", None));
+        assert_eq!(item_name("*fire bolt*"), Some(("fire bolt", None)));
+        assert_eq!(item_name("** Light"), Some(("Light", None)));
         assert!(!list_line(
             "Spellcasting. The mage casts one of the following spells:"
         ));

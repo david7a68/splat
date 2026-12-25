@@ -2,7 +2,6 @@
 import copy
 import re
 import json
-import uuid
 from pathlib import PurePosixPath
 import yaml
 from markdown_table import render_table
@@ -25,12 +24,7 @@ def get(row,path):
 def leaf_kind(value):
     if value is None:return 'null'
     if isinstance(value,dict):
-        if set(value) in ({'key'},{'id'}) and isinstance(next(iter(value.values())),str):
-            identity=next(iter(value.values()))
-            if 'key' in value and re.fullmatch(r'[a-z0-9_-]+:(?:[a-z0-9_-]+/)*[a-z0-9_-]+',identity):return 'reference'
-            if 'id' in value:
-                try: uuid.UUID(identity);return 'reference'
-                except ValueError:pass
+        if set(value)=={'key'} and isinstance(value['key'],str) and re.fullmatch(r'[a-z0-9_-]+:(?:[a-z0-9_-]+/)*[a-z0-9_-]+',value['key']):return 'reference'
         if set(value)=={'value','unit'} and isinstance(value['value'],(int,float)) and not isinstance(value['value'],bool) and isinstance(value['unit'],str): return 'quantity'
         if set(value)=={'count','sides','add'} and all(type(v)==int for v in value.values()): return 'dice'
     if type(value)==bool: return 'boolean'
@@ -155,21 +149,12 @@ def section_anchor(path,key):
     return '^splat-'+hashlib.sha256(path.encode()).hexdigest()[:8]+'-'+key
 
 
-RANGE_FIELDS = ('min', 'max')
-
-
-def remove_column(row, path, range_fields=RANGE_FIELDS):
-    if path == '':
-        for field in range_fields:
-            remove_path(row, field)
-    elif path:
-        remove_path(row, path)
-
-
 def unmapped_fields(row, columns):
     remainder = copy.deepcopy(row)
     for column in columns:
-        remove_column(remainder, column.get('path'))
+        path = column.get('path')
+        for field in ('min', 'max') if path == '' else (path,) if path else ():
+            remove_path(remainder, field)
     return remainder
 
 
@@ -178,17 +163,15 @@ def render(mapping,rows,names,current,render_child,depth):
     columns = mapping['columns']
     rendered_rows, remainders = [], []
     for key,row in zip(mapping['order'],rows):
-        cells=[]; remainder=copy.deepcopy(row)
+        cells=[]; remainder=unmapped_fields(row, columns.values())
         for column in columns.values():
             if column['type']=='section':
                 anchor=section_anchor(mapping['path'],key)
-                cells.append(f'[Rules](#{anchor} "section:{key}")' if unmapped_fields(row, columns.values()) else '')
+                cells.append(f'[Rules](#{anchor} "section:{key}")' if remainder else '')
                 continue
             if 'path' not in column:cells.append(inline(key));continue
             value,present=(row,True) if column['path']=='' else get(row,column['path'])
             cells.append(format_cell(value,column,names,current) if present else '')
-            if present:
-                remove_column(remainder, column['path'], column.get('fields', RANGE_FIELDS))
         rendered_rows.append(cells)
         remainders.append((key,remainder))
     result += render_table(list(columns), rendered_rows) + '\n'

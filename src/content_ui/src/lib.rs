@@ -1,12 +1,9 @@
 //! World, Lookup, Library, and Campaign screens and their shared readers.
 extern crate self as splat;
+pub use splat_campaign::file_batch;
 pub use splat_character::{character, memo};
 pub use splat_content::{content, dice};
 pub use splat_design::{design, frame_clock, state_context};
-pub mod file_act;
-pub mod file_batch {
-    pub use splat_campaign::file_batch::*;
-}
 #[path = "../../art.rs"]
 pub mod art;
 #[path = "../../auth.rs"]
@@ -23,6 +20,7 @@ pub mod copy_dialog;
 pub mod creature_filter;
 #[path = "../../dndbeyond.rs"]
 pub mod dndbeyond;
+pub mod file_act;
 #[path = "../../hermetic.rs"]
 pub mod hermetic;
 #[path = "../../history.rs"]
@@ -63,6 +61,7 @@ pub mod note_editor;
 pub mod roster;
 pub mod session_notes;
 pub mod spelling;
+pub mod stamp;
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "../../test_support.rs"]

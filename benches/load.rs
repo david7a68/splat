@@ -37,7 +37,7 @@ fn main() {
         return;
     }
     // Measure the cold load before making the editable copy.
-    library_load(None, 2065);
+    library_load(&[], 2065);
     let temp = tempfile::tempdir().unwrap();
     let module =
         library::create_module(&temp.path().join("package"), "User package", "user").unwrap();
@@ -47,7 +47,7 @@ fn main() {
             .as_path(),
         &module.path,
     );
-    library_load(Some(&module), 2066);
+    library_load(&[module], 4131);
 }
 
 #[allow(
@@ -67,20 +67,18 @@ fn copy_notes(source: &Path, destination: &Path) {
     }
 }
 
-fn library_load(module: Option<&persistence::Module>, expected: usize) {
-    let label = if module.is_some() {
-        "User package"
-    } else {
+fn library_load(modules: &[persistence::Module], expected: usize) {
+    let label = if modules.is_empty() {
         "SRD"
+    } else {
+        "User package"
     };
     for run in 0..3 {
         let start = Instant::now();
-        let loaded = library::load(module).unwrap();
+        let loaded = library::load_all(modules, None).unwrap();
         let load = start.elapsed();
         assert_eq!(loaded.notes.len(), expected);
-        if module.is_some() {
-            assert!(loaded.notes.iter().all(|note| note.entry.is_some()));
-        }
+        assert!(loaded.notes.iter().all(|note| note.entry.is_some()));
         let _ = loaded.index();
         let elapsed = start.elapsed();
         eprintln!("{label} run {run}: load={load:?}, ready={elapsed:?}");

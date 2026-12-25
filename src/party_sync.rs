@@ -3,13 +3,11 @@
 #[path = "party_support/live_rolls.rs"]
 pub mod live_rolls;
 use crate::auth::{Login, Session};
+use crate::dndbeyond::client;
 use crate::hermetic;
 use crate::sheet_writer::{self, Turn};
 use crate::state_context::StateContext;
-use reqwest::{
-    blocking::{Client, Response},
-    redirect::Policy,
-};
+use reqwest::blocking::{Client, Response};
 use serde::Deserialize;
 use serde_json::Value;
 use splat::character::{CampaignCopyError, EntitySnapshot, campaign_package::Destinations, now};
@@ -26,7 +24,6 @@ use std::{
 };
 use uuid::Uuid;
 
-const MAX_RESPONSE: u64 = 64 * 1024 * 1024;
 const INTERVAL: Duration = Duration::from_secs(15);
 const SAFETY_READ: Duration = Duration::from_secs(60);
 const PORTRAIT_HOSTS: &[&str] = &["www.dndbeyond.com", "media.dndbeyond.com"];
@@ -65,7 +62,7 @@ impl<S: Into<String>> From<S> for Failure {
     }
 }
 
-fn response(response: Response) -> Result<Vec<u8>, Failure> {
+fn response(mut response: Response) -> Result<Vec<u8>, Failure> {
     let retry = response.headers().get("Retry-After");
     let retry = retry.and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
     match response.status().as_u16() {
@@ -86,21 +83,9 @@ fn response(response: Response) -> Result<Vec<u8>, Failure> {
         _ => return Err("D&D Beyond could not complete the request.".into()),
     }
     let mut bytes = Vec::new();
-    let read = response.take(MAX_RESPONSE + 1).read_to_end(&mut bytes);
+    let read = response.read_to_end(&mut bytes);
     read.map_err(|_| "Could not read the D&D Beyond response.")?;
-    if bytes.len() as u64 > MAX_RESPONSE {
-        return Err("The D&D Beyond response is too large.".into());
-    }
     Ok(bytes)
-}
-
-pub fn client() -> Result<Client, Failure> {
-    Client::builder()
-        .timeout(Duration::from_secs(20))
-        .redirect(Policy::none())
-        .user_agent("Splat/0.1")
-        .build()
-        .map_err(|_| "Could not start the D&D Beyond client.".into())
 }
 
 pub fn send(request: reqwest::blocking::RequestBuilder) -> Result<Vec<u8>, Failure> {
@@ -620,7 +605,7 @@ impl Reader {
         let failed = self.warnings.clone();
         self.background(ctx, move |send| {
             let mut ids: Vec<_> = ids.into_iter().collect();
-            let started = client().and_then(|client| {
+            let started = client().map_err(Failure::from).and_then(|client| {
                 if full {
                     let members = fetch_roster(&client, &session, &scope.remote)?;
                     ids = members.iter().map(|member| member.id.clone()).collect();

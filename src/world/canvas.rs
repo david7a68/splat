@@ -161,8 +161,7 @@ fn relinked(
 ) -> Result<Option<String>, String> {
     let unread = |error| format!("Cannot read the canvas. {error}");
     let board: Canvas<'_> = serde_json::from_str(text).map_err(unread)?;
-    let mut out = String::new();
-    let mut copied = 0;
+    let mut edits = Vec::new();
     for card in board.nodes {
         let node: Node<'_> = serde_json::from_str(card.get()).map_err(unread)?;
         let is_file = node.kind == "file" && node.note_id.is_none_or(|note| note == id);
@@ -185,15 +184,9 @@ fn relinked(
             false => (raw.get(), new.get().to_owned()),
         };
         let start = old.as_ptr() as usize - text.as_ptr() as usize;
-        out.push_str(&text[copied..start]);
-        out.push_str(&new);
-        copied = start + old.len();
+        edits.push((start..start + old.len(), new));
     }
-    if copied == 0 {
-        return Ok(None);
-    }
-    out.push_str(&text[copied..]);
-    Ok(Some(out))
+    Ok((!edits.is_empty()).then(|| with_edits(text, &edits)))
 }
 
 /// The card of a file as a text card. Its ID, place, size and colour stay, and so do its arrows.

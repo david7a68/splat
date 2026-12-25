@@ -304,7 +304,7 @@ impl Lookup {
 
 /// The index: read in the background, and again when a file changed.
 impl Lookup {
-    pub fn with_world_notes(notes: &world::texts::WorldNotes) -> Self {
+    pub fn with_world_notes(notes: &world::texts::Texts) -> Self {
         Self {
             reader: notes.reader(),
             ..Self::default()
@@ -1784,15 +1784,10 @@ impl Lookup {
             return;
         };
         let name = card.npc.name.clone();
-        self.acts.done(
-            "npc",
-            design::discarded_draft(&name),
-            format!("Undo discard of {name}"),
-            move |lookup| {
-                lookup.keep_generated(card.clone());
-                Ok(())
-            },
-        );
+        self.acts.discarded("npc", name, move |lookup| {
+            lookup.keep_generated(card.clone());
+            Ok(())
+        });
     }
 }
 
@@ -1809,9 +1804,7 @@ fn typed_name(typed: &str) -> String {
     if name.chars().any(char::is_uppercase) {
         return name;
     }
-    let mut chars = name.chars();
-    let first = chars.next().into_iter().flat_map(char::to_uppercase);
-    first.chain(chars).collect()
+    splat::content::stat_blocks::capital(&name)
 }
 
 #[cfg(test)]

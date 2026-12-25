@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Convert the whole official SRD into a local definition catalogue.
 
-Source clauses without typed semantics remain conversion gaps. A missing engine
-adapter is a separate status, reserved for explicitly specified contracts.
+Every definition needs a reviewed specification. A missing engine adapter is a
+separate status, reserved for explicitly specified contracts.
 No third-party defaults, formulas or executable scripts are imported.
 """
 import argparse
 import collections
-import hashlib
 import json
 import re
 import subprocess
@@ -16,19 +15,16 @@ import uuid
 from pathlib import Path
 
 import yaml
-from import_srd import positioned_lines, render, PDF_SHA256, SOURCE_PDF, ATTRIBUTION, SECTIONS
-from srd_contracts import read_research, merge_fields, contract_record, fingerprint
+from import_srd import digest, positioned_lines, render, slug, PDF_SHA256, SOURCE_PDF, ATTRIBUTION
+from srd_contracts import read_research, merge_fields, fingerprint
 from markdown_content import render_note
 from markdown_table import render_table
-from mapped_tables import plan as table_plan
 from schema2_notes import read
 
 SOURCE = Path('builtin/srd-5.2.1')
 OUTPUT = Path('builtin/dnd2024-definitions')
 NAMESPACE = uuid.UUID('71871979-b5d2-59a8-81c8-2081b92bb2fe')
 ABILITIES = {'Str':'strength','Dex':'dexterity','Con':'constitution','Int':'intelligence','Wis':'wisdom','Cha':'charisma'}
-LOAD = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
-CONTRACTS = Path('scripts/srd_inputs/contracts.yaml')
 HABITATS = Path('scripts/srd_inputs/habitats.yaml')
 MONSTER_MANUAL = 'Monster Manual (2024)'
 SCHOOLS = 'Abjuration Conjuration Divination Enchantment Evocation Illusion Necromancy Transmutation'.split()
@@ -37,15 +33,7 @@ CLASSES = 'Barbarian Bard Cleric Druid Fighter Monk Paladin Ranger Rogue Sorcere
 
 def load_note(path):
     text=path.read_text()
-    _,front,body=text.split('---',2)
-    if yaml.load(front,Loader=LOAD).get('splat_schema') == 2:
-        if path.is_relative_to(SOURCE):
-            body=body.split('\n> [!note]- Splat data')[0]
-        return read(text,path)['fields'],body
-    return yaml.load(front,Loader=LOAD),body
-
-
-def slug(name):return re.sub('[^a-z0-9]+','_',name.lower()).strip('_')
+    return read(text,path)['fields'],text.split('---',2)[2].split('\n> [!note]- Splat data')[0]
 
 
 def clean(body):
@@ -54,14 +42,6 @@ def clean(body):
     body=body.replace('\\\n',' ').replace('−','-')
     body=re.sub(r'([a-z])-\s+([a-z])',r'\1\2',body)
     return re.sub(r'\s+',' ',body).strip()
-
-
-def digest(raw):
-    return hashlib.sha256(raw).hexdigest()
-
-
-def prose(body):
-    return clean(body).removeprefix('# ').strip()
 
 
 def spell_definition(body):
@@ -165,7 +145,7 @@ def named_sources():
         for path in sorted((SOURCE/category).glob('*.md')):
             meta,body=load_note(path)
             yield {'category':category,'name':meta['splat_name'],'source':meta['splat_key'],
-                   'pages':meta['splat_reference']['pages'],'body':body,'source_path':str(path),
+                   'pages':meta['splat_reference']['pages'],'body':body,
                    'source_sha256':digest(path.read_bytes()),'slug':path.stem}
 
 
@@ -289,7 +269,7 @@ an extraction inventory, not a claim that every table is semantically decoded.
         pages=sorted({l['page'] for l in span})
         yield {**context,'source':'dnd2024:reference/pages/'+f'{pages[0]:03}', 'pages':pages,
                'body':'# '+context['name']+'\n\n'+source_excerpt(context,span)+'\n',
-               'source_path':str(SOURCE_PDF),'source_sha256':PDF_SHA256,
+               'source_sha256':PDF_SHA256,
                **address,
                'positioned_lines':span}
 
@@ -328,7 +308,7 @@ def equipment_tables():
             if mass!='—':row['mass']={'value':float(Fraction(mass.split()[0])),'unit':'lb'}
             row['category']='weapon' if page==91 else 'armor'
             yield {'category':'equipment','name':name,'slug':slug(name),'source':f'dnd2024:reference/pages/{page:03}',
-                   'source_path':str(SOURCE/'source.txt'),'source_sha256':digest((SOURCE/'source.txt').read_bytes()),'pages':[page],
+                   'source_sha256':digest((SOURCE/'source.txt').read_bytes()),'pages':[page],
                    'body':'# '+name+'\n\nSource table, SRD 5.2.1 page '+str(page)+'.\n\n'+json.dumps(row,ensure_ascii=False,indent=2)+'\n',
                    'fields':{'splat_item':row}}
 
@@ -386,18 +366,15 @@ def progression_tables():
             for row in rows:
                 if row['proficiency_bonus']!=2+(row['level']-1)//4:raise ValueError('Proficiency column mismatch')
             yield {'category':'table','name':name+' Progression','slug':slug(name)+'_progression',
-                   'source':f'dnd2024:reference/pages/{page:03}','source_path':str(SOURCE/'source.txt'),
+                   'source':f'dnd2024:reference/pages/{page:03}',
                    'source_sha256':digest((SOURCE/'source.txt').read_bytes()),'pages':[page],
                    'body':'# '+name+' Progression\n\n'+progression_markdown(name,numeric[name],rows,printed)+'\n',
                    'fields':{'splat_rule':{'mechanic':'dnd2024:class_progression','parameters':{'class':name.lower(),'rows':rows}}}}
 
 
-def generate(lines, require_complete=True):
+def generate(lines):
     researched = read_research()
     readings = yaml.safe_load(Path('scripts/srd_inputs/reading.yaml').read_text())
-    registry = []
-    missing = []
-    contracts=yaml.load(CONTRACTS.read_text(),Loader=yaml.SafeLoader)
     # The SRD prints no habitat. Every creature has a reviewed value or an explicit null.
     habitats=yaml.load(HABITATS.read_text(),Loader=yaml.SafeLoader)
     outputs={};records=[];keys=set();ids=set()
@@ -419,19 +396,18 @@ def generate(lines, require_complete=True):
                 entry['body'] = entry['body'].replace('# '+old+'\n', '# '+new+'\n', 1)
     for entry in sources:
         category=entry['category']
-        folder={'creature':'creatures','spell':'spells','magic_item':'items','glossary':'glossary','equipment':'equipment','class':'classes','subclass':'subclasses','species':'species'}.get(category,category+'s')
+        folder=entry['folder']={'creature':'creatures','spell':'spells','magic_item':'items','glossary':'glossary','equipment':'equipment','class':'classes','subclass':'subclasses','species':'species'}.get(category,category+'s')
         key='dnd2024:'+folder+'/'+entry['slug']
         names[key]=entry['name']
         names['__path__'+key]=folder+'/'+entry['slug']+'.md'
     for source in sources:
         category=source['category'];name=source['name'];s=source['slug'];origin=source['source']
-        folder={'creature':'creatures','spell':'spells','magic_item':'items','glossary':'glossary','equipment':'equipment','class':'classes','subclass':'subclasses','species':'species'}.get(category,category+'s')
+        folder=source['folder']
         key='dnd2024:'+folder+'/'+s
         ident=str(uuid.uuid5(NAMESPACE,'mechanics/'+folder+'/'+s))
         if key in keys or ident in ids:raise ValueError('Duplicate definition '+key)
         keys.add(key);ids.add(ident)
         kind={'creature':'creature','spell':'spell','magic_item':'item','equipment':'item','class':'rule_group','subclass':'rule_group','background':'rule_group','species':'rule_group'}.get(category,'rule')
-        errors=[]
         body=source['body']
         try:
             if kind=='creature':fields=creature_fields(source['body'])
@@ -440,51 +416,27 @@ def generate(lines, require_complete=True):
             elif kind=='rule_group':fields={'splat_rule_group':{'category':category}}
             else:fields={'splat_rule':{'mechanic':key,'parameters':{}}}
         except ValueError as error:
-            fields={'splat_'+kind:{}};errors.append(str(error))
+            raise ValueError(f'Source extraction failed: {key}: {error}') from error
         fields.update(source.get('fields',{}))
         if source.get('aliases'):fields['aliases']=source['aliases']
         habitat=None
         if kind=='creature':
             if key not in habitats:raise ValueError('Habitat not reviewed: '+key)
             habitat=habitats[key]
-            # Before the contracts, so a reviewed contract's closed shape includes it.
             if habitat:fields['splat_creature']={**fields['splat_creature'],'habitat_text':habitat['habitat']}
-        status='partial';required=[]
-        if key in contracts:
-            spec=contracts[key]
-            if spec['source_sha256'] != source['source_sha256']: raise ValueError('Reviewed contract source changed: '+key)
-            fields.update(spec['fields'])
-            required=spec['requires'];status='specified'
-        if key in researched:
-            spec = researched[key]
-            if spec['source_sha256'] != source['source_sha256']:
-                raise ValueError('Researched source changed: '+key)
-            # Research covers the complete note. Do not retain an older action
-            # interpretation alongside its replacement source-specific contract.
-            base_fields = {k:v for k,v in fields.items() if k not in {
-                'splat_actions', 'splat_traits', 'splat_resources', 'splat_parameters',
-            }} if key in contracts else fields
-            fields = merge_fields(base_fields, spec.get('fields', {}))
-            status = spec['disposition']
-            required = spec.get('requires', [])
-            if status == 'specified':
-                record = contract_record(key, spec, fields)
-                registry.append(record)
-            if errors:
-                raise ValueError('Source extraction remains incomplete: '+key+' '+str(errors))
-        else:
-            missing.append(key)
-        conversion={'status':status,'category':category,'source_sha256':source['source_sha256'],
-                    'source_path':source['source_path'],'pages':source['pages'],
-                    'engine_gaps':required,'conversion_gaps':errors+(['source_rules'] if status=='partial' else [])}
-        if key in researched:
-            conversion['research_path'] = researched[key]['research_path']
-            # The loader (`contracts::specification`) hashes only `splat_` fields, so an alias does
-            # not change the fingerprint.
-            conversion['specification_sha256'] = fingerprint({k:v for k,v in fields.items() if k.startswith('splat_') and k != 'splat_contracts'})
+        if key not in researched:raise ValueError('No specification: '+key)
+        spec = researched[key]
+        if spec['source_sha256'] != source['source_sha256']:
+            raise ValueError('Researched source changed: '+key)
+        fields = merge_fields(fields, spec.get('fields', {}))
+        required = spec.get('requires', [])
+        # The loader (`contracts::specification`) hashes only `splat_` fields, so an alias does
+        # not change the fingerprint.
+        conversion={'status':spec['disposition'],'category':category,'pages':source['pages'],
+                    'engine_gaps':required,'conversion_gaps':[],
+                    'specification_sha256':fingerprint({k:v for k,v in fields.items() if k.startswith('splat_') and k != 'splat_contracts'})}
         if source.get('parent_name'):conversion['parent_name']=source['parent_name']
-        for field in ['line_span','line_spans']:
-            if field in source:conversion[field]=source[field]
+        if 'line_span' in source:conversion['line_span']=source['line_span']
         cited=[{'title':'SRD 5.2.1','locator':'pp. '+', '.join(map(str,source['pages'])),'url':'https://www.dndbeyond.com/srd'}]
         if habitat:cited.append({'title':MONSTER_MANUAL,'locator':f"p. {habitat['page']}, Habitat"})
         front={'splat_id':ident,'splat_kind':kind,'splat_key':key,'splat_name':name,
@@ -506,41 +458,32 @@ def generate(lines, require_complete=True):
             table=next(t for t in sources if t['name']==source['name']+' Progression')
             body+='\n\n'+table['body'].split('\n\n',1)[1].strip()
         outputs[path]=render_note(front, body, names, path)
-        records.append({'key':key,'id':ident,'path':path,'source':origin,**conversion,'sha256':digest(outputs[path].encode())})
+        records.append({'key':key,**conversion,'sha256':digest(outputs[path].encode())})
     if habitats.keys() - keys:
         raise ValueError('Habitats name unknown definitions: '+', '.join(sorted(habitats.keys() - keys)))
     if readings.keys() - keys:
         raise ValueError('Reading summaries name unknown definitions: '+', '.join(sorted(readings.keys() - keys)))
     extra = researched.keys() - keys
     if extra: raise ValueError('Research names unknown definitions: '+', '.join(sorted(extra)))
-    if require_complete and missing:
-        raise ValueError(f'Missing complete specifications for {len(missing)} definitions: '+', '.join(missing[:12]))
-    page_inventory=[]
-    for page in range(1,365):
-        page_inventory.append({'page':page,'section':next(title for start,title in reversed(SECTIONS) if page>=start),
-                               'definitions':[r['key'] for r in records if page in r['pages']],
-                               'status':'reference_only' if page<5 else 'indexed'})
-    if any(not p['definitions'] for p in page_inventory if p['page']>=5):raise ValueError('Unindexed source page')
+    if set(range(5,365))-{page for r in records for page in r['pages']}:raise ValueError('Unindexed source page')
     adjudications=yaml.load(Path('scripts/srd_inputs/adjudications.yaml').read_text(),Loader=yaml.SafeLoader)
     if any(case['key'] not in keys for case in adjudications['cases']): raise ValueError('Adjudication references unknown definition')
     report={'format':1,'source_sha256':PDF_SHA256,'counts':{'definitions':len(records),'categories':dict(sorted(collections.Counter(r['category'] for r in records).items())),
             'specified':sum(r['status']=='specified' for r in records),
             'informational':sum(r['status']=='informational' for r in records),'partial':sum(r['status']=='partial' for r in records)},
-            'adjudications':adjudications['cases'],
-            'engine_contracts':sorted({g for r in records for g in r['engine_gaps']}),'entries':records,'pages':page_inventory}
-    outputs['contracts.json']=json.dumps({'format':2,'contracts':registry},ensure_ascii=False,indent=2)+'\n'
+            'entries':records}
     outputs['coverage.json']=json.dumps(report,ensure_ascii=False,indent=2)+'\n'
     outputs['LICENSE.txt']=ATTRIBUTION+'\n\nExtracted and converted into typed rule specifications by Splat. Unimplemented engine contracts do not execute.\n'
     return outputs,report
 
 
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--check',action='store_true');ap.add_argument('--allow-partial',action='store_true',help='Development only: permit missing research specifications');args=ap.parse_args()
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--check',action='store_true');args=ap.parse_args()
     if digest(SOURCE_PDF.read_bytes())!=PDF_SHA256:raise ValueError('SRD PDF hash mismatch')
     with tempfile.TemporaryDirectory(prefix='splat-definitions-') as scratch:
         xml=Path(scratch)/'source.xml'
         subprocess.run(['pdftohtml','-xml','-hidden','-i',str(SOURCE_PDF),str(xml)],check=True,stdout=subprocess.DEVNULL)
-        outputs,report=generate(positioned_lines(xml.read_text()),require_complete=not args.allow_partial)
+        outputs,report=generate(positioned_lines(xml.read_text()))
     actual={str(p.relative_to(OUTPUT)):p.read_text() for p in OUTPUT.rglob('*') if p.is_file()}
     if args.check:
         changed=sorted(k for k in actual.keys()|outputs.keys() if actual.get(k)!=outputs.get(k))
@@ -548,7 +491,7 @@ def main():
     else:
         unexpected=actual.keys()-outputs.keys()
         old=json.loads(actual.get('coverage.json','{}'))
-        owned={r['path']:r['sha256'] for r in old.get('entries',[])}
+        owned={r['key'].removeprefix('dnd2024:')+'.md':r['sha256'] for r in old.get('entries',[])}
         unsafe=[p for p in actual if p.endswith('.md') and owned.get(p)!=digest(actual[p].encode())]
         unsafe += [p for p in unexpected if not p.endswith('.md') and owned.get(p)!=digest(actual[p].encode())]
         if unsafe:raise ValueError('Refusing to remove unknown or edited files: '+', '.join(sorted(unsafe)))

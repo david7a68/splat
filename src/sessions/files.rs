@@ -855,7 +855,7 @@ impl Sessions {
         self.saved_folder_text.clone_from(&self.folder_text);
         self.folder_saved = true;
         self.folder_error = None;
-        self.asks.push(Ask::Manifest(campaign.path));
+        self.asks.push(Ask::Manifest);
         self.acts.clear();
         self.left().clear();
         self.draft = None;

@@ -1,7 +1,6 @@
 //! The one write path of an encounter, its groups and a group alone.
 
 use super::*;
-use crate::content_workspace::CampaignDocument;
 use crate::encounter_settings::CombatFolder;
 use crate::file_batch::{Change, FileAct};
 use splat_content_ui::requests::{Ask, EncounterRenamed};
@@ -72,9 +71,7 @@ impl Doc<Team> {
 
     fn written(&self, snapshot: &Snapshot) -> Result<String, String> {
         let text = self.text(snapshot)?;
-        if Entry::parse(&self.path, &text)?.id != self.id {
-            return Err("Another note uses this group’s identity.".into());
-        }
+        Entry::parse(&self.path, &text)?;
         Ok(text)
     }
 }
@@ -125,7 +122,7 @@ impl Encounter {
                 changes.push(group.deletion(campaign, &files)?);
             }
         }
-        let act = write(campaign, &self.path, changes)?;
+        let act = write(changes)?;
         self.is_saved(text, snapshot);
         for group in &mut self.groups {
             if let Some(text) = texts.remove(&group.id) {
@@ -137,11 +134,7 @@ impl Encounter {
     }
 }
 
-fn write(campaign: &Campaign, path: &str, changes: Vec<Change>) -> Result<FileAct, String> {
-    CampaignDocument::load(campaign)?;
-    let path = note_path(&campaign.path, path)?;
-    let folder = path.parent().ok_or("This note has no folder.")?;
-    fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
+fn write(changes: Vec<Change>) -> Result<FileAct, String> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(error) = FAIL_NEXT_WRITE.with(std::cell::RefCell::take) {
         return Err(error);
@@ -349,11 +342,7 @@ impl Encounters {
         let old = group.baseline.is_some().then(|| group.saved_form());
         let was = old.filter(|old| old.more.encounter.is_none());
         let was = was.map(|old| old.name.trim().to_owned());
-        write(
-            &campaign,
-            &group.path,
-            vec![group.change(&campaign, Some(&text))?],
-        )?;
+        write(vec![group.change(&campaign, Some(&text))?])?;
         group.is_saved(text, snapshot);
         // Only the next campaign read puts the saved group on the list.
         self.reading.want();

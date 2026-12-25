@@ -127,8 +127,7 @@ impl Run {
         let back = self.back_to_sheets();
         if !back.is_empty() {
             let values = hp_words(&back);
-            let values: Vec<_> = values.iter().map(String::as_str).collect();
-            let values = splat_combat::encounter_run::some_names(&values);
+            let values = splat_campaign::name_list(&values);
             let words = if carried.saved {
                 format!("{SINCE_SAVED} Saved: {values}.")
             } else {

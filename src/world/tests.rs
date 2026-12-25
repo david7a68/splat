@@ -7,8 +7,9 @@
 use super::*;
 use crate::lookup::{NoteFile, RelativeLink};
 use crate::world::files::{Files, Note, Rename, Went};
-use crate::world::texts::{DraftUse, Place, WorldNotes};
+use crate::world::texts::{DraftUse, Place, Texts};
 use splat::content::uses;
+use splat_campaign::file_batch::outside;
 use splat_content::recovery::{Drafts, Kind};
 
 const HOB: &str = "NPCs/Hob.md";
@@ -42,15 +43,13 @@ impl Desk {
         let dir = tempfile::tempdir().unwrap();
         for (path, text) in notes {
             let path = dir.path().join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
+            outside::create(path, text).unwrap();
         }
-        let campaign = Campaign::local(Uuid::from_u128(77), "Sample", dir.path());
-        let texts = WorldNotes::default();
+        let texts = Texts::default();
         let mut desk = Self {
-            index: Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap()),
+            index: Arc::default(),
             reader: texts.reader(),
-            files: Files::new(texts.texts().clone()),
+            files: Files::new(texts.clone()),
             dir,
         };
         desk.load();
@@ -107,8 +106,7 @@ impl Desk {
 
     fn put(&self, path: &str, words: &str) {
         let path = self.dir.path().join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, words).unwrap();
+        outside::create(path, words).unwrap();
     }
 
     fn exists(&self, path: &str) -> bool {
@@ -136,10 +134,8 @@ impl Desk {
             .newest_first()
             .find(|act| act.undo.is_some());
         let id = act.ok_or("No Undo.")?.id;
-        design::acts::undo(&mut self.reader, |reader| &mut reader.acts, id);
-        let mut left = self.reader.acts.newest_first().filter(|act| act.id == id);
-        left.next()
-            .map_or(Ok(()), |act| Err(act.refused.clone().unwrap()))
+        let why = design::acts::undo(&mut self.reader, |reader| &mut reader.acts, id);
+        why.map_or(Ok(()), Err)
     }
 
     fn key(&mut self, redo: bool) -> Option<String> {
@@ -175,10 +171,8 @@ impl Desk {
     }
 
     fn undo_act(&mut self, id: design::ResultOrder) -> Result<(), String> {
-        design::acts::undo(&mut self.files, |files| &mut files.acts, id);
-        let mut left = self.files.acts.newest_first().filter(|act| act.id == id);
-        left.next()
-            .map_or(Ok(()), |act| Err(act.refused.clone().unwrap()))
+        let why = design::acts::undo(&mut self.files, |files| &mut files.acts, id);
+        why.map_or(Ok(()), Err)
     }
 
     /// The files that the newest file act names because something in them stays.
@@ -231,9 +225,9 @@ impl Desk {
             drafts.finish();
         }
         drafts.restart();
-        let notes = WorldNotes::default();
+        let notes = Texts::default();
         self.reader = notes.reader();
-        self.files = Files::new(notes.texts().clone());
+        self.files = Files::new(notes.clone());
         self.reader
             .recover(&mut drafts, Kind::WORLD_READER, campaign.id);
         self.reader.texts().recover(&mut drafts, &campaign);
@@ -1960,9 +1954,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
         Uuid::from_u128(14)
     );
     let (met, fourteen) = (met.as_str(), &*in_sessions("14.md"));
-    let campaign = campaign_note(&format!(
-        "splat_session_storage:\n  directory: '{sessions}'\n"
-    ));
+    let campaign = campaign_note(&format!("splat_session_folder: '{sessions}'\n"));
     let mut desk = Desk::new(&[
         ("Campaign.md", &campaign),
         (from, &typed(9, "East Gate", "splat_type: location", "")),
@@ -2069,7 +2061,7 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
 fn a_path_from_a_session_note_outside_the_campaign_leads_to_its_neighbour() {
     let outside = tempfile::tempdir().unwrap();
     let folder = outside.path().to_string_lossy();
-    let sessions = format!("splat_session_storage:\n  directory: '{folder}'\n");
+    let sessions = format!("splat_session_folder: '{folder}'\n");
     let mut desk = Desk::hob(&[("Campaign.md", &campaign_note(&sessions))]);
     let [before, night] = [11, 12].map(|number| format!("{folder}/{number}.md"));
     let id = Uuid::from_u128(11);
@@ -2235,7 +2227,7 @@ fn a_definition_is_a_destination_or_text_with_links() {
 fn a_path_in_a_session_note_outside_the_campaign_is_a_use() {
     let outside = tempfile::tempdir().unwrap();
     let folder = outside.path().to_string_lossy();
-    let sessions = format!("splat_session_storage:\n  directory: '{folder}'\n");
+    let sessions = format!("splat_session_folder: '{folder}'\n");
     let mut desk = Desk::hob(&[("Campaign.md", &campaign_note(&sessions))]);
     let up = "..".to_owned() + &"/..".repeat(outside.path().components().count() - 2);
     let root = desk.dir.path().to_string_lossy().into_owned();
@@ -3004,7 +2996,7 @@ fn an_undo_of_a_rename_gives_each_file_one_answer() {
 fn a_rename_names_a_session_folder_that_is_missing() {
     let gone = tempfile::tempdir().unwrap().path().join("Sessions");
     let gone = gone.to_string_lossy();
-    let folder = format!("splat_session_storage:\n  directory: '{gone}'\n");
+    let folder = format!("splat_session_folder: '{gone}'\n");
     let mut desk = Desk::hob(&[("Campaign.md", &campaign_note(&folder))]);
     desk.rename(HOB, "Rook", false).unwrap();
     let kept = desk.kept_files();

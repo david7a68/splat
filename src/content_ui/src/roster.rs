@@ -1,4 +1,5 @@
 //! An encounter's groups with their members, and the words that describe them.
+pub use crate::design::grouped_number;
 use crate::design::{self, Tone};
 use splat::content::{
     Entry,
@@ -29,7 +30,6 @@ pub struct RunGroup {
     pub xp: u64,
     pub xp_unknown: Vec<String>,
     pub unavailable: u64,
-    pub unavailable_members: Vec<(usize, u64, String)>,
     /// Every reason this group cannot be added now: first the lines of `warnings`.
     pub problem: Option<String>,
     pub warnings: Vec<MemberFault>,
@@ -64,24 +64,6 @@ impl MemberFault {
     pub fn new(kind: FaultKind, text: String) -> Self {
         Self { kind, text }
     }
-
-    pub fn tone(&self) -> Tone {
-        self.kind.tone()
-    }
-}
-
-impl std::ops::Deref for MemberFault {
-    type Target = str;
-    fn deref(&self) -> &str {
-        &self.text
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl From<&str> for MemberFault {
-    fn from(text: &str) -> Self {
-        Self::new(FaultKind::CannotJoin, text.to_owned())
-    }
 }
 
 impl RunGroup {
@@ -100,7 +82,7 @@ impl RunGroup {
     }
 
     pub fn own_problems(&self) -> Vec<&str> {
-        let members = self.warnings.iter().map(|fault| fault.lines().count());
+        let members = self.warnings.iter().map(|fault| fault.text.lines().count());
         let problem = self.problem.as_deref().unwrap_or_default();
         problem.lines().skip(members.sum()).collect()
     }
@@ -112,16 +94,15 @@ impl RunGroup {
     }
 
     pub fn facts(&self, worth: bool) -> String {
-        FightAfter {
-            side: &design::reader::human_label(&self.side),
-            members: &self.count_label(),
-            worth: &if worth {
-                self.xp_label()
-            } else {
-                String::new()
-            },
-        }
-        .facts()
+        let mut facts = vec![design::reader::human_label(&self.side), self.count_label()];
+        facts.extend(worth.then(|| self.xp_label()));
+        facts.retain(|words| !words.is_empty());
+        facts.join(" · ")
+    }
+
+    pub fn changed(&self) -> bool {
+        let mut members = self.members.iter();
+        members.any(|member| member.overrides.changes_creature())
     }
 
     pub fn heading(&self) -> String {
@@ -129,11 +110,14 @@ impl RunGroup {
             return self.facts(false);
         }
         let mut words = self.facts(true);
-        let has = |what: fn(&Overrides) -> bool| self.members.iter().any(|m| what(&m.overrides));
-        if has(Overrides::changes_creature) {
+        if self.changed() {
             words += &format!(" · {}\u{a0}Changed", design::icons::CHANGED);
         }
-        if has(|overrides| overrides.loot.is_some()) {
+        if self
+            .members
+            .iter()
+            .any(|member| member.overrides.loot.is_some())
+        {
             words += " · Loot";
         }
         words
@@ -154,7 +138,7 @@ impl RunGroup {
 
     pub fn count_label(&self) -> String {
         let all = self.joinable_count().saturating_add(self.unavailable);
-        if self.unavailable_members.is_empty() {
+        if self.warnings.is_empty() {
             design::count(all as usize, "member", "members")
         } else {
             format!("{} of {all} can join", self.joinable_count())
@@ -187,33 +171,6 @@ impl RunGroup {
             none if none.is_empty() => "Will add: none".to_owned(),
             members => format!("Will add: {members}"),
         }
-    }
-}
-
-pub fn grouped_number(number: impl ToString) -> String {
-    let text = number.to_string();
-    let digits = text.trim_start_matches('-');
-    let mut out = String::from(if digits.len() < text.len() { "−" } else { "" });
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-pub struct FightAfter<'a> {
-    pub side: &'a str,
-    pub members: &'a str,
-    pub worth: &'a str,
-}
-
-impl FightAfter<'_> {
-    pub fn facts(&self) -> String {
-        let mut facts = vec![self.side, self.members, self.worth];
-        facts.retain(|words| !words.is_empty());
-        facts.join(" · ")
     }
 }
 

@@ -182,7 +182,6 @@ pub enum RowKind {
         note: Shown,
         xp: Option<String>,
         members: String,
-        summary: String,
         warning: Option<&'static str>,
         /// Words, tone, and whether the campaign's packages repair it.
         faults: Vec<(String, Tone, bool)>,
@@ -709,7 +708,7 @@ impl Encounters {
         active: &Campaign,
     ) -> Result<ReadRun, String> {
         let saved = splat_combat::encounter_run::read_saved(&target.path, active.id)?;
-        let summary = splat_combat::encounter_run::saved_summary(&saved);
+        let summary = saved.state.summary(saved.id);
         if summary.ended != ended || Some(summary.id) != target.id {
             return Err("This saved fight changed. Press F5 to read it again.".into());
         }
@@ -826,8 +825,7 @@ impl Encounters {
                 world.can_come_back(shown.id, &shown.path).map_err(back)?;
                 act.undo().map_err(back)?;
                 world.read_after_write();
-                let kind = if shown.group { "group" } else { "encounter" };
-                world.reveal = Some(Reveal::Row(format!("{kind}:{}", shown.path)));
+                world.reveal = Some(Reveal::Row(format!("{noun}:{}", shown.path)));
                 Ok(())
             });
         self.read_after_write();
@@ -1218,25 +1216,33 @@ impl Snapshot {
         let waiting = &page.waiting;
         if !waiting.is_empty() {
             let owned: HashSet<_> = waiting.values().flat_map(Open::owned_edits).collect();
-            let plans = rows.iter().filter_map(|row| match &row.kind {
-                RowKind::Ready { note, .. } if waiting.contains_key(&note.id) => {
-                    Some((note.id, row.sessions.clone()))
+            let saved = rows.iter().enumerate();
+            let saved = saved.filter_map(|(at, row)| match &row.kind {
+                RowKind::Ready { note, .. } | RowKind::Group { note, .. } => {
+                    Some((note.id, (at, row.sessions.clone())))
                 }
                 _ => None,
             });
-            let plans: HashMap<_, _> = plans.collect();
+            let saved: HashMap<_, _> = saved.collect();
             rows.retain(|row| match &row.kind {
                 RowKind::Ready { note, .. } | RowKind::Group { note, .. } => {
                     !waiting.contains_key(&note.id) && !owned.contains(&note.id)
                 }
                 _ => true,
             });
-            let drafts = waiting.iter().map(|(&id, open)| ListRow {
-                creatures: self.creatures_of(id),
-                sessions: plans.get(&id).cloned().unwrap_or_default(),
-                ..open.list_row(id, page.start_of(open, runs))
+            let drafts = waiting.iter().map(|(&id, open)| {
+                let (place, sessions) = saved.get(&id).cloned().unzip();
+                let row = ListRow {
+                    creatures: self.creatures_of(id),
+                    sessions: sessions.unwrap_or_default(),
+                    ..open.list_row(id, page.start_of(open, runs))
+                };
+                (place, row)
             });
-            rows.splice(0..0, drafts);
+            let mut drafts: Vec<_> = drafts.collect();
+            // New drafts by name, then the others in the order of their saved rows.
+            drafts.sort_by_cached_key(|(place, row)| (*place, row.name.to_lowercase()));
+            rows.splice(0..0, drafts.into_iter().map(|(_, row)| row));
         }
         let mut past: Vec<_> = ended
             .into_iter()
@@ -1281,7 +1287,7 @@ impl Snapshot {
             } else {
                 "most recently closed first"
             }),
-            runs_unread: unread.map(|fault| fault.list_words(false)),
+            runs_unread: unread.map(|fault| fault.list_words()),
             history_empty: history_empty.then_some("No ended fights yet."),
             played: kept,
         };
@@ -1364,11 +1370,9 @@ impl Snapshot {
                     0 => String::new(),
                     xp => crate::difficulty::xp_words(xp),
                 };
-                let parts = [group.member_summary(), xp];
-                let parts = parts.into_iter().filter(|part| !part.is_empty());
                 Wave {
                     name: group.name.clone(),
-                    detail: parts.collect::<Vec<_>>().join(" · "),
+                    detail: crate::design::joined([group.member_summary(), xp]),
                     after: rating
                         .filter(|_| known)
                         .map(|rating| rating.after(hard.xp).form()),
@@ -1586,7 +1590,6 @@ impl Snapshot {
                     note,
                     xp: known.then(|| grouped_number(group.xp)),
                     members: group.count_label(),
-                    summary: group.member_summary(),
                     warning,
                     faults: faults.collect(),
                     problems: problems.collect(),
@@ -1691,7 +1694,7 @@ fn read_run(summary: FightSummary, rewards: Rewards) -> ReadRun {
 
 fn fight_lines(summary: &FightSummary) -> Vec<FightLine> {
     let muted = colors().muted;
-    let number = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
+    let number = design::or_unknown;
     let rows = summary.rows.iter().enumerate().map(|(at, row)| {
         let conditions: Vec<_> = row.conditions.iter().map(|c| c.words()).collect();
         let state = design::hp_word(row.hp, row.max_hp);

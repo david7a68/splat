@@ -333,7 +333,7 @@ fn a_press_and_a_hole_keep_the_source_places() {
         let (words, task) = (words.clone(), task.clone());
         let mut note = kit::markdown("hole", SOURCE)
             .start(from.get())
-            .on_task_press(move |act, _, _| task.set(Some(act.at())))
+            .on_task_press(move |act, _, _| task.set(Some(act.at)))
             .on_press_source(move |at, _, _, _| words.borrow_mut().extend(at));
         if let Some(range) = cut.borrow().clone() {
             note = note.hole(
@@ -816,7 +816,7 @@ fn control_state_follows_its_control_through_a_change() {
         kit::markdown("follow", shown.borrow().clone())
             .jump_in(column)
             .on_task_press(move |act, window, _| {
-                let (at, mark) = (act.at(), if act.done() { " " } else { "x" });
+                let (at, mark) = (act.at, if act.done { " " } else { "x" });
                 written.borrow_mut().replace_range(at + 1..at + 2, mark);
                 window.refresh();
             })
@@ -1065,8 +1065,7 @@ fn a_link_card_names_what_its_press_opens() {
     let campaign = shell.campaign().path;
     let write = |path: &str, text: &str| {
         let path = campaign.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+        splat_campaign::file_batch::outside::create(path, text).unwrap();
     };
     let note = |path: &str, fields: &str, body: &str| {
         let fields = format!("splat_id: {}\n{fields}", uuid::Uuid::new_v4());

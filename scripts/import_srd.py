@@ -5,10 +5,8 @@ import hashlib
 import html
 import json
 import re
-import shutil
 import subprocess
 import tempfile
-import urllib.request
 import uuid
 from collections import deque
 from pathlib import Path
@@ -132,11 +130,8 @@ but table text beside it, and its two halves must not repeat one header.
     if current:
         runs.append(current)
     blocks = []
-    others = [f for f in fragments if not f['gill']]
     for run in runs:
         joined = [row for row in run if len(row['cells']) >= 2]
-        if len(joined) < 2:
-            continue
         # A real table opens with one header row across the gutter. Two tables side by side do not.
         if not header_row(run[0]['cells']):
             continue
@@ -146,8 +141,6 @@ but table text beside it, and its two halves must not repeat one header.
             continue
         # A two-line header can have a first line on one side only.
         top = min([top]+[row['top'] for row in rows if top-30 <= row['top'] < top and all(f['semibold'] for f in row['cells'])])
-        if any(top-2 <= f['top'] <= bottom+2 and f['size'] >= 14 and not f['caption'] for f in others):
-            continue
         first = joined[0]['cells']
         left_words = {f['text'].strip() for f in first if f['left'] < middle}
         right_words = {f['text'].strip() for f in first if f['left'] >= middle}
@@ -416,20 +409,13 @@ def table_markdown(block):
             grid.append(row)
             if semibold and header_rows == len(grid)-1:
                 header_rows = len(grid)
-    used = [i for i in range(len(anchors)) if any(row[i] for row in grid)]
-    if not grid or not used:
-        return ''
-    if len(used) == 1:
-        return '\n'.join(row[used[0]].replace('|', '\\|') for row in grid if row[used[0]])
+    if len(anchors) == 1:
+        return '\n'.join(row[0].replace('|', '\\|') for row in grid)
     if not header_rows:
         grid.insert(0, ['']*len(anchors))
-    headers, *rows = ([row[i].replace('|', '\\|') for i in used] for row in grid)
+    headers, *rows = ([c.replace('|', '\\|') for c in row] for row in grid)
     prefix = ''.join(f'*{note}*\n\n' for note in notes)
     return prefix + render_table(headers, rows).removesuffix('\n') + (f'\n\n{footnote}' if footnote else '')
-
-
-def sidebar_title(line):
-    return line['role'] == 'body' and any(c for c in [line.get('smallcaps')]) and len(line['text']) > 5 and not STAT_LABELS.match(line['text'])
 
 
 def sidebar_paragraphs(block):
@@ -532,14 +518,11 @@ wording and hyphenated compounds come from the PDF."""
             block = [] if line['caption'] else [line]
             while next_is_gill_body() and all(remaining[0][k] == line[k] for k in ('page', 'band', 'col')):
                 block.append(remaining.popleft())
-            text = []
-            if caption:
-                text.append(f'**{caption}**')
-            if block and is_sidebar(block) and not caption:
-                text.extend(sidebar_paragraphs(block))
+            chunk = [f'**{caption}**'] if caption else []
+            if not caption and is_sidebar(block):
+                chunk.extend(sidebar_paragraphs(block))
             elif block:
-                text.append(table_markdown(block))
-            chunk = [t for t in text if t]
+                chunk.append(table_markdown(block))
             # A table or sidebar can stand in the middle of a sentence on the page.
             if words and not re.search(r'[.!?:”)]$', words):
                 held.extend(chunk)
@@ -549,7 +532,7 @@ wording and hyphenated compounds come from the PDF."""
                 out.extend(chunk)
             previous = None
             continue
-        if line.get('smallcaps') and sidebar_title(line):
+        if line.get('smallcaps'):
             title = '### '+line['text']
             if words and not re.search(r'[.!?:”)]$', words):
                 held.append(title)
@@ -576,10 +559,6 @@ wording and hyphenated compounds come from the PDF."""
         # A long title can wrap, and then its second line is titled too.
         titled = line['titled'] and (not words or re.search(r'[.!?:”)]$', words) or (words.startswith('•') and RUN_IN.match(text)) or ' = ' in text)
         new_block = line['raw'].startswith('  ') or titled or text.startswith('•') or (re.match(r'^\d+[.:]\s', text) and (not words or re.search(r'[.!?:”)]$', words))) or (gap is not None and gap >= 22)
-        if not words and label_lines and not labelled:
-            new_block = True
-        if gap is None and previous is not None and re.search(r'[.!?]$', words) and 'Optima' in line['family'] and RUN_IN.match(text):
-            new_block = True
         if labelled and (label_lines or words):
             if not label_lines and len(words.split()) > 14:
                 flush()
@@ -596,21 +575,16 @@ wording and hyphenated compounds come from the PDF."""
         words = joined(words, text)
         previous = line
     flush()
-    return '\n\n'.join(part for part in out if part.strip()).strip()
+    return '\n\n'.join(out)
 
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--pdf',type=Path,help='Use a local copy of the pinned official PDF')
     ap.add_argument('--output',type=Path,default=Path('builtin/srd-5.2.1'))
-    ap.add_argument('--pdf-output',type=Path,default=SOURCE_PDF,help='Where to keep the PDF, outside the package the app embeds')
     ap.add_argument('--check',action='store_true',help='Regenerate in memory/temp and compare without edits')
     args=ap.parse_args()
     with tempfile.TemporaryDirectory(prefix='splat-srd-') as scratch:
-        temp=Path(scratch);pdf=temp/'source.pdf'
-        if args.pdf:shutil.copyfile(args.pdf,pdf)
-        else:
-            with urllib.request.urlopen(URL,timeout=60) as response:pdf.write_bytes(response.read())
+        temp=Path(scratch);pdf=SOURCE_PDF
         if digest(pdf.read_bytes())!=PDF_SHA256:raise ValueError('Official source hash differs from pinned SRD 5.2.1')
         subprocess.run(['pdftotext','-layout','-enc','UTF-8',str(pdf),str(temp/'source.txt')],check=True)
         subprocess.run(['pdftohtml','-xml','-hidden','-i',str(pdf),str(temp/'source.xml')],check=True,stdout=subprocess.DEVNULL)
@@ -621,18 +595,18 @@ def main():
         lines=positioned_lines((temp/'source.xml').read_text())
         for patch in PATCHES:
             if patch['find'] not in pages[patch['page']-1]:raise ValueError('Transcription patch not found: '+patch['entry'])
-        files={'source.txt':text.encode(),'transcription_patches.json':PATCH_FILE.read_bytes(),
+        files={'source.txt':text.encode(),
                'LICENSE.txt':(ATTRIBUTION+'\n\nExtracted and reformatted as Markdown by Splat. Source PDF is unmodified.'+CHANGES+'\n').encode()}
         records=[]
-        def add(path,content,category,page_numbers):
+        def add(path,content):
             raw=content.encode();files[path]=raw
-            records.append({'path':path,'sha256':digest(raw),'category':category,'pages':page_numbers})
+            records.append({'path':path,'sha256':digest(raw)})
         for n,page in enumerate(pages,1):
             section=next(title for start,title in reversed(SECTIONS) if n>=start)
             headings=[l['text'] for l in lines if l['page']==n and l['role']!='body']
             body=f'# {section} — page {n}\n\nFull extracted page layout; use the bundled source PDF for original typography.\n\n```text\n'+'\n'.join(line.rstrip() for line in patched(n,page).rstrip().splitlines())+'\n```\n'
             ref={'source':'SRD 5.2.1','category':'page','pages':[n],'section':section,'headings':headings,'executable':False}
-            add(f'pages/{n:03}.md',yaml_note(f'reference/pages/{n:03}',f'{section} — {n}','reference',{'splat_reference':ref},body),'page',[n])
+            add(f'pages/{n:03}.md',yaml_note(f'reference/pages/{n:03}',f'{section} — {n}','reference',{'splat_reference':ref},body))
         groups=[('spell',lambda l:107<=l['page']<=175 and l['role']=='entry',339),
                 ('magic_item',lambda l:209<=l['page']<=253 and l['role']=='entry',258),
                 ('creature',lambda l:l['role']=='stat',336),
@@ -656,18 +630,17 @@ def main():
                 if path in files:raise ValueError(f'Duplicate entry name {category}/{name}')
                 ref={'source':'SRD 5.2.1','category':category,'pages':pnums,'executable':False}
                 body='# '+name+'\n\n'+render(span[1:])+'\n\nOriginal layout: '+', '.join(f'[[../pages/{p:03}|page {p}]]' for p in pnums)+'.\n'
-                add(path,yaml_note(key,name,'reference',{'splat_reference':ref},body),category,pnums)
+                add(path,yaml_note(key,name,'reference',{'splat_reference':ref},body))
         manifest=yaml_note('package/srd','System Reference Document 5.2.1','package',
-                           {'splat_namespace':'dnd2024','splat_reference':{'source':'SRD 5.2.1','category':'package','pages':list(range(1,365)),'executable':False}},
+                           {'splat_namespace':'dnd2024','splat_reference':{'source':'SRD 5.2.1','category':'package','executable':False}},
                            '# System Reference Document 5.2.1\n\n'+ATTRIBUTION+'\n\nComplete source-reference package. No executable mechanics are inferred from prose.'+CHANGES+'\n')
-        add('Package.md',manifest,'package',list(range(1,365)))
+        add('Package.md',manifest)
         audit={'format':1,'source_url':URL,'source_sha256':PDF_SHA256,'source_text_sha256':digest(text.encode()),
                'pages':364,'counts':counts,'files':sorted(records,key=lambda r:r['path'])}
         files['inventory.json']=(json.dumps(audit,ensure_ascii=False,indent=2)+'\n').encode()
         if args.check:
             actual={str(p.relative_to(args.output)):p.read_bytes() for p in args.output.rglob('*') if p.is_file()}
             changed=sorted(k for k in set(actual)|set(files) if actual.get(k)!=files.get(k))
-            if not args.pdf_output.is_file() or args.pdf_output.read_bytes()!=pdf.read_bytes():changed.append(str(args.pdf_output))
             if changed:raise ValueError('Regeneration differs: '+', '.join(changed[:20]))
         else:
             args.output.mkdir(parents=True,exist_ok=True)
@@ -676,7 +649,6 @@ def main():
             if stale:raise ValueError('Unexpected files in output: '+', '.join(sorted(stale)))
             for name,data in files.items():
                 dest=args.output/name;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(data)
-            args.pdf_output.write_bytes(pdf.read_bytes())
         print(json.dumps({'pages':364,'entries':counts,'markdown_notes':len(records),'source_sha256':PDF_SHA256,'checked':args.check}))
 
 if __name__=='__main__':main()

@@ -122,9 +122,7 @@ const FOCUS_ENDS: &str = ", concentration ends";
 
 fn said(label: impl Into<StepWords>, detail: &str) -> Did {
     let label = label.into();
-    let mut letters = label.whole.chars();
-    let first = letters.next().map(|c| c.to_uppercase().to_string());
-    let mut line = format!("{}{}{detail}", first.unwrap_or_default(), letters.as_str());
+    let mut line = splat::content::stat_blocks::capital(&label.whole) + detail;
     if !line.ends_with(['.', '!', '?']) {
         line.push('.');
     }
@@ -309,11 +307,7 @@ impl Run {
                 let count = added.len();
                 let names: Vec<_> = added.iter().map(|p| p.name.as_str()).collect();
                 let added = names.join(", ");
-                let times = if by_hand && count > 1 {
-                    format!("{count} × ")
-                } else {
-                    String::new()
-                };
+                let times = crate::encounters::times(if by_hand { count as u64 } else { 1 });
                 let label = format!("add {times}{}", group.name);
                 let line = if by_hand && count == 1 {
                     let row = &next.participants[first];
@@ -386,9 +380,8 @@ fn turn_words(before: &State, next: &State, ties: bool) -> String {
         let names: Vec<_> = rows
             .map(|row| next.participants[row].shown_name())
             .collect();
-        let names: Vec<_> = names.iter().map(String::as_str).collect();
         let act = if names.len() == 1 { "acts" } else { "act" };
-        let who = splat_combat::encounter_run::some_names(&names);
+        let who = splat_campaign::name_list(&names);
         (!names.is_empty()).then(|| format!(" {who} {act} {when}."))
     };
     let turns = [words(true, "again this round"), words(false, "next round")];
@@ -546,7 +539,7 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             (label, String::new())
         }
         C::TempHp(_, amount) => {
-            p.set_temporary_hp(amount)?;
+            p.temporary_hp = amount;
             (did(format!("{amount} temporary HP"), "on"), String::new())
         }
         C::Damage(_, amount) | C::Hit(_, amount, _) => {
@@ -670,17 +663,11 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             (label, ends.unwrap_or_default())
         }
         C::DeathSaves(_, successes, failures) => {
-            if successes > 3 || failures > 3 {
-                return Err("Death save counts must be from zero to three.".into());
-            }
             p.set_death_saves(successes, failures);
             let words = format!("successes {successes}, failures {failures}");
             (did("death saves".into(), "of"), format!(": {words}"))
         }
         C::Note(_, note) => {
-            if note.trim().is_empty() {
-                return Err("Enter a note.".into());
-            }
             append_note(&mut p.notes, &note);
             (did("note".into(), "on"), format!(": {}", note.trim()))
         }
@@ -992,7 +979,6 @@ pub(crate) fn keyed(existing: &[Participant], rows: Vec<(Participant, u64)>) -> 
                 .chain((2..).map(|again: u64| format!("{first}_{again}")));
             let key = keys.find(|key| taken.insert(key.clone()));
             let mut copy = one.clone();
-            copy.slot = Some(one.key.clone());
             copy.key = key.unwrap_or(first);
             made.push(copy);
         }

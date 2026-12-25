@@ -1,8 +1,6 @@
 use super::{NameList, Shown};
 use imbl::{HashMap, Vector};
-use std::{cmp::Ordering, hash::Hash, sync::Arc};
-
-type Compare<K> = Arc<dyn Fn(&K, &K) -> Ordering + Send + Sync>;
+use std::hash::Hash;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -26,8 +24,6 @@ pub enum ChoiceDetail {
 #[derive(Clone)]
 pub struct ChoiceList<K> {
     entries: Vector<Entry<K>>,
-    display: Vector<usize>,
-    compare: Option<Compare<K>>,
     by_key: HashMap<K, usize>,
     count: HashMap<String, usize>,
     names: NameList,
@@ -44,8 +40,6 @@ impl<K> Default for ChoiceList<K> {
     fn default() -> Self {
         Self {
             entries: Vector::new(),
-            display: Vector::new(),
-            compare: None,
             by_key: HashMap::new(),
             count: HashMap::new(),
             names: NameList::default(),
@@ -106,8 +100,6 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
             .map(|(place, entry)| (entry.key.clone(), place))
             .collect();
         Self {
-            display: (0..entries.len()).collect(),
-            compare: None,
             entries,
             by_key,
             count,
@@ -126,9 +118,6 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
             return Self::new(rows);
         }
         let mut list = before.clone();
-        if list.compare.take().is_some() {
-            list.display = (0..rows.len()).collect();
-        }
         for (place, (key, words, file)) in rows.into_iter().enumerate() {
             list.entries[place].file = file;
             list.set_words(&key, words);
@@ -140,56 +129,18 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
         self.entries.is_empty()
     }
 
-    pub fn put_by(
-        &mut self,
-        key: K,
-        words: String,
-        file: Option<String>,
-        compare: impl Fn(&K, &K) -> Ordering + Send + Sync + 'static,
-    ) {
-        if let Some(place) = self.place(&key) {
-            let doc = self.display.remove(place);
-            self.entries[doc].file = file;
-            self.set_words(&key, words);
-        } else {
-            let doc = self.entries.len();
-            self.names.rename(doc, &words);
-            self.by_key.insert(key.clone(), doc);
-            *self.count.entry(words.to_lowercase()).or_default() += 1;
-            self.entries.push_back(Entry {
-                key: key.clone(),
-                words,
-                file,
-            });
-        }
-        let entries = &self.entries;
-        self.display.insert_ord_by(self.by_key[&key], |&a, &b| {
-            compare(&entries[a].key, &entries[b].key)
-        });
-        self.compare = Some(Arc::new(compare));
-    }
-
-    fn display_position(&self, doc: usize) -> usize {
-        let Some(compare) = self.compare.as_ref() else {
-            return doc;
-        };
-        self.display
-            .binary_search_by(|&other| compare(&self.entries[other].key, &self.entries[doc].key))
-            .unwrap_or_else(|slot| slot)
-    }
-
     pub fn place(&self, key: &K) -> Option<usize> {
-        self.by_key.get(key).map(|&doc| self.display_position(doc))
+        self.by_key.get(key).copied()
     }
 
     pub fn key_at(&self, place: usize) -> Option<&K> {
-        Some(&self.entries[*self.display.get(place)?].key)
+        Some(&self.entries.get(place)?.key)
     }
 
     fn row(&self, place: usize) -> ChoiceRow<K> {
         #[cfg(any(test, feature = "test-support"))]
         ROWS_GIVEN.with(|count| count.set(count.get() + 1));
-        let entry = &self.entries[self.display[place]];
+        let entry = &self.entries[place];
         let shared = self
             .count
             .get(&entry.words.to_lowercase())
@@ -231,10 +182,7 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
     pub fn find(&self, words: &str, leave_out: &[K]) -> Found {
         #[cfg(any(test, feature = "test-support"))]
         SEARCHES.with(|count| count.set(count.get() + 1));
-        let mut shown = self.names.holding(words);
-        if self.compare.is_some() {
-            shown.in_display_order(|doc| self.display_position(doc));
-        }
+        let shown = self.names.holding(words);
         let mut skip: Vec<usize> = leave_out
             .iter()
             .filter_map(|key| self.place(key))
@@ -247,7 +195,7 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
 
     /// The first row that starts with these words, which are in lower case.
     pub fn starting(&self, found: &Found, words: &str) -> Option<usize> {
-        let starts = |place| self.names.starts(self.display[place], words);
+        let starts = |place| self.names.starts(place, words);
         (0..found.len()).find(|&row| found.place(row).is_some_and(starts))
     }
 

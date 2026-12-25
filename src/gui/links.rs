@@ -7,7 +7,7 @@ use crate::lookup::{Changed, ContentIndex, EntryFile, IndexRead, NoteFile, card:
 use crate::persistence::Campaign;
 use crate::sessions::StoryTask;
 use crate::timeline::EventNames;
-use crate::world::{SuggestedPlace, UnmakeError, WorldType, attach, world_type};
+use crate::world::{SuggestedPlace, UnmakeError, WorldType, attach, indexed_path, world_type};
 use crate::{Page, Splat};
 use gpui::{App, Context, WeakEntity, Window};
 use kit::note_editor::{EntryName, NamePlace, NpcAction, NpcCard};
@@ -593,7 +593,7 @@ fn make(
     Ok(made)
 }
 
-fn note_written(root: &mut SplatRoot, campaign: Uuid, relative: &str) {
+pub(crate) fn note_written(root: &mut SplatRoot, campaign: Uuid, relative: &str) {
     let lookup = &mut root.app.lookup;
     lookup.files_written(Changed::note(campaign, relative));
     lookup.files_changed = true;
@@ -619,7 +619,7 @@ fn unmake(
             "“{name}” has unsaved changes, so it stays."
         )));
     }
-    crate::world::unmake(campaign, made, app.world_notes.texts())?;
+    crate::world::unmake(campaign, made)?;
     note_written(root, campaign.id, &made.relative);
     root.pages.world.made.changed(made.id);
     let went = &mut root.app.world_page.files.went;
@@ -636,7 +636,7 @@ fn unmake_linked(
     [link, replaced]: &[String; 2],
 ) -> Result<(), String> {
     let index = root.app.lookup.index().ok_or(LOADING)?;
-    let texts = root.app.world_notes.texts().clone();
+    let texts = root.app.world_notes.clone();
     let mut linked = None;
     if let Some(at) = index.position(host) {
         let entry = &index.items[at].entry;
@@ -664,10 +664,6 @@ fn unmake_linked(
         note_written(root, campaign.id, path);
     }
     Ok(())
-}
-
-fn slashed(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
 }
 
 /// Save `image` where the campaign keeps the images of `note`, and name that folder. An image that
@@ -717,7 +713,7 @@ pub(crate) fn attach(
     } else if folder == campaign {
         "the campaign folder".to_owned()
     } else {
-        slashed(folder.strip_prefix(campaign).unwrap_or(&folder))
+        indexed_path(campaign, &folder)
     };
     Ok((made.embed.clone(), Some((made, words))))
 }
@@ -814,11 +810,10 @@ pub(crate) fn written_link(
 pub(crate) fn written_entry_link(
     index: &ContentIndex,
     file: &EntryFile,
-    shown: Option<&str>,
     context: LinkContext,
 ) -> Result<NoteLink, String> {
     let note = index.at_entry_file(file)?;
-    write_target(index, note, file.heading.as_deref(), shown, context)
+    write_target(index, note, file.heading.as_deref(), None, context)
 }
 
 fn write_target(
@@ -975,7 +970,7 @@ impl CampaignLinks {
             Host::World(id) => {
                 let campaign = root.app.campaigns.active_id();
                 let campaign = campaign.ok_or_else(UnmakeError::host_changed)?;
-                root.app.world_notes.texts().check_link(campaign, *id, base)
+                root.app.world_notes.check_link(campaign, *id, base)
             }
         }
     }
@@ -1061,13 +1056,8 @@ impl CampaignLinks {
         link.ok_or_else(|| GONE.to_owned())
     }
 
-    pub fn entry_link(
-        &self,
-        entry: &EntryFile,
-        shown: Option<&str>,
-        context: LinkContext,
-    ) -> Result<NoteLink, String> {
-        written_entry_link(&*self.loaded()?, entry, shown, context)
+    pub fn entry_link(&self, entry: &EntryFile, context: LinkContext) -> Result<NoteLink, String> {
+        written_entry_link(&*self.loaded()?, entry, context)
     }
 
     pub fn plan(&self, made: Made, context: LinkContext, cx: &mut App) -> Result<NewNote, String> {
@@ -1149,8 +1139,7 @@ impl CampaignLinks {
         let Some((made, folder)) = made else {
             return Ok(kit::Attached { embed, made: None });
         };
-        let inside = made.path.strip_prefix(&campaign.path);
-        let written = Changed::note(campaign.id, &inside.map(slashed).unwrap_or_default());
+        let written = Changed::note(campaign.id, &indexed_path(&campaign.path, &made.path));
         let _ = self.in_root(cx, |root| {
             root.app.lookup.files_written(written.clone());
             Ok(())
@@ -1302,7 +1291,7 @@ impl CampaignLinks {
     }
 
     pub fn npc_destination(&self, name: &str) -> Result<String, String> {
-        crate::world::npc_destination(self.index().as_deref(), name)
+        crate::world::npc_destination(&*self.loaded()?, name)
     }
 
     pub fn npc_tables(&self) -> Result<Tables, String> {
@@ -1488,9 +1477,9 @@ mod tests {
         ];
         for file in files {
             let path = dir.join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let name = path.file_stem().unwrap().to_string_lossy();
-            std::fs::write(&path, format!("# {name}\n\nWords.\n")).unwrap();
+            splat_campaign::file_batch::outside::create(&path, format!("# {name}\n\nWords.\n"))
+                .unwrap();
         }
         shell.reload_index(None);
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));

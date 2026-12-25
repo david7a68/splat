@@ -54,7 +54,7 @@ fn difference(wanted: &Bytes, now: &Bytes) -> Option<String> {
 pub(super) fn autosave(root: &mut SplatRoot) {
     root.app.sessions.save_pending();
     root.app.timeline.save_pending();
-    root.app.world_notes.texts().save_pending();
+    root.app.world_notes.save_pending();
 }
 
 /// `now` after an Undo, against the bytes from before the act. A roll and an outcome of a fight
@@ -83,10 +83,9 @@ pub(super) fn undone(before: &Bytes, now: &Bytes) -> Option<String> {
 impl Shell {
     /// Two seconds with no act: the typed words go to their files, and the forms to the drafts.
     fn idle(&mut self) {
-        self.update(|root, _, cx| {
+        self.update_and_notify(|root| {
             autosave(root);
             root.checkpoint();
-            cx.notify();
         });
     }
 

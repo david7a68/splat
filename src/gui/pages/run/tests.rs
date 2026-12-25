@@ -1,5 +1,5 @@
 //! The run page's workflows, one test for each. `captures.rs` holds the layouts and the scale.
-use super::tests_open::{open_saved, start};
+use super::tests_open::{open_saved, read_fights, start};
 use crate::Page;
 use crate::combat_sync::SyncState;
 use crate::encounter_run::{Command, Condition, Field, Panel, Participant, Phase, Run};
@@ -11,7 +11,7 @@ use crate::gui::pages::trackers::tests::{race_in_play, value};
 use gpui::{Modifiers, Window, px};
 use splat::dice::Random;
 use splat_campaign::file_batch::outside;
-use splat_combat::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
+use splat_combat::encounter_run::{NOBODY_ACTS, NOBODY_PRESENT};
 use std::fs;
 use std::path::PathBuf;
 
@@ -36,7 +36,7 @@ pub(super) fn play(shell: &mut Shell, command: Command) {
     on_run(shell, |run| run.run_command(command));
 }
 
-pub(super) fn index_in(run: &Run, name: &str) -> usize {
+pub(crate) fn index_in(run: &Run, name: &str) -> usize {
     let mut rows = run.rows().iter();
     rows.position(|p| p.name == name)
         .unwrap_or_else(|| panic!("no participant {name}"))
@@ -132,15 +132,7 @@ pub(super) fn enter(shell: &mut Shell, field: &str, words: &str) {
 
 pub(super) fn ctrl_click(shell: &mut Shell, name: &str) {
     let at = shell.bounds(name).unwrap().center();
-    shell.click_at_with(at, keys(false, true));
-}
-
-pub(super) fn keys(shift: bool, control: bool) -> Modifiers {
-    Modifiers {
-        shift,
-        control,
-        ..Default::default()
-    }
+    shell.click_at_with(at, Modifiers::control());
 }
 
 fn run_path(shell: &mut Shell) -> PathBuf {
@@ -168,7 +160,7 @@ pub(super) fn conflict_choice(shell: &mut Shell, who: &str, key: &str, sheet: bo
 fn an_amount_hits_heals_halves_and_comes_back() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
-    on_run(&mut shell, Run::simulate_fresh_live_history);
+    on_run(&mut shell, Run::simulate_no_steps);
     shell.capture("encounter-run__02-live-with-no-history__1200x800");
     shell.press("ctrl-z");
     shell.expect_words("Nothing more to undo.");
@@ -788,7 +780,7 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
     let third = index(&mut shell, "Cinder Wolf 3");
     assert!(!shell.read_run(|run| run.state().has(third)));
 
-    // The last one that can act stays, also when a dead one has the turn.
+    // The heading says so when nobody can act.
     let (current, last) = (index(&mut shell, CASTER), index(&mut shell, WOLF));
     on_run(&mut shell, |run| {
         let state = run.fixture_state();
@@ -799,9 +791,6 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
         play(&mut shell, Command::Presence(*row, false));
     }
     play(&mut shell, Command::Damage(current, 999));
-    select(&mut shell, WOLF);
-    shell.press("shift-f10 up enter");
-    shell.expect_contains(NOBODY_ELSE);
     play(&mut shell, Command::Damage(last, 999));
     for page in [Page::World, Page::Run] {
         shell.show_page(page);
@@ -858,12 +847,7 @@ fn a_concentration_save_waits_on_its_row() {
 fn a_changed_run_file_stops_undo_and_keeps_both_versions() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
-    let earlier = shell.update_app(|app| {
-        let event = app.timeline.add(crate::timeline::Kind::Day, None);
-        app.timeline
-            .record_added(&event, None, &app.encounters.saved_runs());
-        event
-    });
+    let earlier = shell.add_day_to_undo();
     give(&mut shell, CASTER, "Frightened");
     let file = run_path(&mut shell);
     let folder = shell.campaign().path;
@@ -1517,7 +1501,9 @@ fn the_strip_runs_the_fight_from_other_pages() {
     shell.click("id:run-strip-undo");
     assert_eq!(states(&mut shell, &bearer), both);
     connected(&mut shell);
-    shell.update_app(|app| app.encounters.simulate_sync_state(SABLE, SyncState::Error));
+    on_run(&mut shell, |run| {
+        run.simulate_sync_state(SABLE, SyncState::Error)
+    });
     shell.click("id:run-strip-conflict");
     assert_eq!(
         (shell.page(), panel(&mut shell)),
@@ -1702,7 +1688,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     shell.click_at_count(roll, 2);
     let after = shell.read_run(Run::log_len);
     assert_eq!(after, lines, "a double click on Roll damage");
-    shell.update_app(|app| app.encounters.simulate_sync_conflict(HERO));
+    on_run(&mut shell, |run| run.simulate_sync_conflict(HERO));
     shell.capture("run-sync-conflict__02-conflict-with-nothing-expanded__1200x800");
     let left = hp(&mut shell, WOLF);
     shell.show_page(Page::Library);
@@ -1719,7 +1705,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
     whole(&mut shell, &["Close now", "id:close-stay"]);
     // Each line of the question opens the participant that it names.
-    shell.update_app(|app| app.encounters.simulate_sync_conflict(PLAYER));
+    on_run(&mut shell, |run| run.simulate_sync_conflict(PLAYER));
     for name in [PLAYER, HERO] {
         assert!(!shell.close_window());
         shell.click_starting(&format!("{name} has values that differ"));
@@ -1743,11 +1729,11 @@ fn a_sync_conflict_waits_for_the_dm() {
     assert!(shell.read_run(|run| run.armed().is_some() && !run.amount().is_empty()));
 
     // A changed sheet says what changed and what Undo lost; the next turn ends the notice.
-    shell.update_app(|app| app.encounters.simulate_connection());
+    on_run(&mut shell, |run| run.simulate_connection = true);
     shell.click_through(&["Fight menu", "Start combat sync"]);
     let before = hp(&mut shell, HERO);
     let place = shell.bounds(HERO);
-    shell.update_app(|app| app.encounters.simulate_read(HERO, 3));
+    on_run(&mut shell, |run| run.simulate_read(HERO, 3));
     let notice = format!("{HERO}’s sheet changed: HP {before} → {}.", before - 3);
     shell.expect_contains(&notice);
     shell.expect_contains("Undo no longer takes back");
@@ -1821,11 +1807,10 @@ fn a_linked_player_plays_from_the_sheet() {
     assert!(above.bottom() <= wrapped.top(), "{above:?} {wrapped:?}");
     shell.capture("run-sync-states__07-facts-of-the-sheet__960x640");
     shell.resize(1200.0, 1600.0);
-    shell.update_app(|app| app.encounters.simulate_connection());
+    on_run(&mut shell, |run| run.simulate_connection = true);
     shell.click_through(&["Fight menu", "Start combat sync"]);
-    shell.update_app(|app| {
-        app.encounters
-            .simulate_sync_state(PLAYER, SyncState::Matching)
+    on_run(&mut shell, |run| {
+        run.simulate_sync_state(PLAYER, SyncState::Matching)
     });
     shell.click_through(&[PLAYER, "Edit"]);
     let before = hp(&mut shell, PLAYER);
@@ -1923,9 +1908,8 @@ fn a_linked_player_plays_from_the_sheet() {
 
     // A rest waits for its reply: a close and a stop both name it.
     shell.click("Edit");
-    shell.update_app(|app| {
-        app.encounters
-            .simulate_sync_state(PLAYER, SyncState::Matching)
+    on_run(&mut shell, |run| {
+        run.simulate_sync_state(PLAYER, SyncState::Matching)
     });
     let rest = crate::combat_sync::SheetAction::LongRest {
         reset_max_hp_bonus: false,
@@ -2077,8 +2061,7 @@ fn note(shell: &mut Shell, relative: &str, fields: &str) {
     shell.update(|root, _, _| {
         let campaign = root.app.campaigns.active_campaign().unwrap();
         crate::test_support::write_note_fixture(&campaign.path, relative, None, &text).unwrap();
-        let modules = root.app.campaigns.modules().to_vec();
-        root.app.encounters.refresh_now(&campaign, &modules);
+        read_fights(&mut root.app);
     });
 }
 

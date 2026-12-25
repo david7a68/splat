@@ -3,7 +3,7 @@
 use super::{RECORDINGS, body_of, file_stem, path_name};
 use crate::design::{Status, colors, icons};
 use crate::processing::{self as made, AudioPlan};
-use splat_campaign::file_batch::{self, Identity, Print, Refusal, Seen, trash::Bin};
+use splat_campaign::file_batch::{self, Identity, Print, Refusal, Seen, owned::Owned, trash::Bin};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -134,15 +134,11 @@ pub struct Recording {
     pub markers: Vec<Arc<Suggestion>>,
 }
 
-fn status_path(recording: &Path) -> PathBuf {
-    recording.with_extension("state.txt")
-}
-
 impl Recording {
     pub fn read(path: &Path, session: Uuid) -> Self {
         let bytes = fs::metadata(path).ok().map(|metadata| metadata.len());
         let warning = fs::read_to_string(made::warning_path(path)).ok();
-        let status = fs::read_to_string(status_path(path)).ok();
+        let status = fs::read_to_string(Owned::RecordingState { recording: path }.path()).ok();
         let checked =
             !(warning.as_ref()).is_some_and(|words| words.contains(made::NO_CHECK_WARNING));
         let mut texts = Made::ALL.to_vec();
@@ -327,7 +323,7 @@ impl RecordingShown {
         let texts = Made::ALL.map(|made| (made.word(), made.path(path)));
         let notes = [
             ("Warning", made::warning_path(path)),
-            ("Status", status_path(path)),
+            ("Status", Owned::RecordingState { recording: path }.path()),
         ];
         let texts = texts.into_iter().chain(notes).map(|(label, path)| {
             let bytes = fs::read(&path).ok();

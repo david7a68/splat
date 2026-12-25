@@ -1269,7 +1269,7 @@ fn plan_links(
         if moves.is_some() && item.map_or(true, |item| item.property_fault().is_some()) {
             let after = renames.changed(path, &text);
             let (_, front, _) = link_rename::parts(after.as_ref().unwrap_or(&text));
-            if holds_name(front, old_stem) {
+            if crate::lookup::names_word(front, old_stem) {
                 edits.keep(path, link_rename::PROPERTIES_STAY.to_owned());
             }
         }
@@ -1378,15 +1378,8 @@ fn file_name(path: &str) -> &str {
 
 fn retitled(text: &str, item: &Item, name: &str, to: &str) -> Result<String, String> {
     let old = &item.entry.name;
-    let mut after = splat_content::normalise_line_endings(text).into_owned();
-    let body = sessions::split_note(&after)
-        .map_or_else(|| after.trim_start_matches('\u{feff}'), |(_, body)| body)
-        .trim_start_matches('\n');
-    let first = body.lines().next().unwrap_or_default().trim_end();
-    if (first.strip_prefix("# ")).is_some_and(|title| title.trim().eq_ignore_ascii_case(old)) {
-        let start = after.len() - body.len();
-        after.replace_range(start..start + first.len(), &format!("# {name}"));
-    }
+    let after = splat_content::normalise_line_endings(text).into_owned();
+    let mut after = crate::content_workspace::rename_first_heading(after, old, name);
     if !item.is_note() {
         after = patch_fields(&after, &[("splat_name", Some(name.to_owned().into()))])?;
         let changed = Entry::parse(to, &after)?;
@@ -1404,17 +1397,6 @@ pub fn path_and_stem(path: &str) -> (&str, &str) {
         .filter(|(_, ext)| ext.eq_ignore_ascii_case("md"))
         .map_or(path, |(base, _)| base);
     (path, path.rsplit('/').next().unwrap_or(path))
-}
-
-/// Whether the words hold this name, and not as a part of a longer word.
-fn holds_name(words: &str, name: &str) -> bool {
-    let (words, name) = (words.to_lowercase(), name.to_lowercase());
-    words.match_indices(&name).any(|(at, name)| {
-        let before = words[..at].chars().next_back();
-        let after = words[at + name.len()..].chars().next();
-        let mut beside = before.into_iter().chain(after);
-        !beside.any(char::is_alphanumeric)
-    })
 }
 
 /// The session notes in a folder outside the campaign. The index does not follow their files.
@@ -1654,7 +1636,7 @@ impl Returns for NoteLinks<'_> {
                 let value = self.is_value(Place { path, key }, new);
                 self.leads(then, path, name, value.unwrap_or_default())
             }
-            (To::Markdown(to, _), _) => self.leads_by_path(then, path, to),
+            (To::Markdown(to, _), _) => note_by_path(then, path, to) == Some(self.at),
             (To::Card(card), _) => card == file,
             (To::Name(..), None) => false,
         }
@@ -1850,10 +1832,6 @@ impl<'a> NoteLinks<'a> {
         })
     }
 
-    fn leads_by_path(&self, index: &ContentIndex, path: &str, destination: &str) -> bool {
-        note_by_path(index, path, destination) == Some(self.at)
-    }
-
     fn markdown(&self, path: &str, destination: &str, angled: bool) -> Follows {
         if let Some(note) = destination.strip_prefix(NOTE_LINK) {
             let (name, section) = note.split_at(note.find('#').unwrap_or(note.len()));
@@ -1872,7 +1850,8 @@ impl<'a> NoteLinks<'a> {
                 false => format!("<{NOTE_LINK}{new}{section}>"),
             }));
         }
-        let leads = |index, destination: &str| self.leads_by_path(index, path, destination);
+        let leads =
+            |index, destination: &str| note_by_path(index, path, destination) == Some(self.at);
         let Some(Moves { then, to, .. }) = &self.moves else {
             let link = RelativePath::of(destination).filter(|_| leads(self.now, destination));
             return Ok(link.map(|link| self.shown(&link.path)));
@@ -1939,9 +1918,7 @@ fn no_way(to: &str, link: &str) -> String {
 pub fn valid_note_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('.')
-        && !name.contains([
-            '/', '\\', ':', '*', '?', '"', '<', '>', '|', '#', '^', '[', ']',
-        ])
+        && !name.contains(|c| crate::session_notes::FORBIDDEN_IN_FILE.contains(c))
 }
 
 pub fn renamed_path(path: &str, name: &str) -> Option<String> {

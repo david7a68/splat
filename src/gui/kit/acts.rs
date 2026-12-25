@@ -7,7 +7,7 @@ use crate::gui::icons;
 use crate::gui::theme::{Density, S, Type, TypeFace, XS};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    SharedString, Styled, Window, div, prelude::FluentBuilder,
 };
 
 pub(crate) fn control(id: &str, part: &str, order: crate::design::ResultOrder) -> SharedString {
@@ -22,18 +22,13 @@ pub fn acts<'a, W: ?Sized + 'static>(
     world: fn(&mut SplatRoot) -> &mut W,
     store: fn(&mut W) -> &mut Acts<W>,
 ) -> Vec<AnyElement> {
-    guarded(
-        id,
-        acts,
-        cx,
-        world,
-        store,
-        Guard {
-            blocked: None,
-            allow: |_| true,
-        },
-    )
+    guarded(id, acts, cx, world, store, OPEN)
 }
+
+const OPEN: Guard = Guard {
+    blocked: None,
+    allow: |_| true,
+};
 
 pub struct Guard {
     pub blocked: Option<&'static str>,
@@ -71,10 +66,7 @@ fn lines<'a, W: ?Sized + 'static>(
     guard: Option<Guard>,
 ) -> Vec<AnyElement> {
     let dialog = guard.is_none();
-    let Guard { blocked, allow } = guard.unwrap_or(Guard {
-        blocked: None,
-        allow: |_| true,
-    });
+    let Guard { blocked, allow } = guard.unwrap_or(OPEN);
     let mut shown = Vec::new();
     for act in acts {
         let order = act.id;
@@ -225,9 +217,7 @@ impl RenderOnce for SaveBar {
         let mut save = Button::primary_when(ready && self.key, part("save"), self.label)
             .key_when("Ctrl+S", self.key)
             .blocked(self.blocked.clone());
-        if let Some(on_save) = self.on_save {
-            save = save.on_click(move |event, window, cx| on_save(event, window, cx));
-        }
+        save.press.on_click = self.on_save;
         let discard = self
             .discard
             .zip(self.on_discard)

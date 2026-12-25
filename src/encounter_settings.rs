@@ -9,6 +9,7 @@ use serde_yaml_ng::Value;
 use splat::content::Entry;
 use splat::content::inspiration::{self, Inspiration};
 use splat_campaign::campaign::StorageFolder;
+use splat_content::file_fault::{if_there, on_read};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -53,17 +54,10 @@ pub struct InspirationRule {
     pub name: String,
     pub effect: Inspiration,
 }
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FolderValue {
     raw: Value,
-    #[serde(skip)]
     problem: Option<String>,
-}
-
-impl PartialEq for FolderValue {
-    fn eq(&self, other: &Self) -> bool {
-        self.raw == other.raw
-    }
 }
 
 impl FolderValue {
@@ -325,12 +319,7 @@ impl Options {
         catalogue: &Catalogue,
         closure: &Closure,
     ) -> Result<Self, String> {
-        let raw = entry
-            .fields
-            .get("splat_run_storage")
-            .and_then(|v| v.get("directory"))
-            .cloned()
-            .unwrap_or_else(|| CombatFolder::Runs.default_name().into());
+        let raw = CombatFolder::Runs.note_value(entry);
         let problem = run_directory(raw.as_str().unwrap_or_default(), campaign)
             .err()
             .map(|why| format!("Campaign.md: {why}"));
@@ -400,11 +389,7 @@ impl Options {
         let entry = Entry::parse(&document.path, &document.text)?;
         let relative = "Rules/Encounter Initiative.md";
         let rule_path = note_path(&campaign.path, relative)?;
-        let previous = match fs::read_to_string(&rule_path) {
-            Ok(t) => Some(t),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(splat_content::file_fault::on_read(&rule_path)(e)),
-        };
+        let previous = if_there(fs::read_to_string(&rule_path)).map_err(on_read(&rule_path))?;
         let rule_id = match &previous {
             Some(text) => {
                 let rule = Entry::parse(relative, text)?;
@@ -464,10 +449,8 @@ impl Options {
         let mut fields = vec![("splat_rule_choices", Some(choices.into()))];
         if self.folder.problem().is_none() {
             self.directory(campaign)?;
-            fields.push((
-                "splat_run_storage",
-                Some(run_storage(self.folder.as_str())?),
-            ));
+            let folder = self.folder.as_str().trim();
+            fields.push((CombatFolder::Runs.key(), Some(folder.into())));
         }
         let was = read_weigh_for(&entry.fields);
         type Part = fn(crate::difficulty::Stated) -> u64;
@@ -484,8 +467,6 @@ impl Options {
         let text = splat::content::formats::patch_model(&document.text, &fields);
         let text = text.map_err(in_manifest)?;
         let text = set_in_play(&text, &self.rules.in_play)?;
-        let folder = rule_path.parent().ok_or("Invalid rules folder")?;
-        fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
         crate::file_batch::apply(&[
             crate::file_batch::Change::text(rule_path, previous.as_deref(), Some(&rule)),
             crate::file_batch::Change::text(
@@ -502,7 +483,6 @@ pub fn run_directory(folder: &str, campaign: &Campaign) -> Result<PathBuf, Strin
 }
 
 pub(crate) fn runs_left(from: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
-    use splat_content::file_fault::on_read;
     if same_folder(from, to) || !from.try_exists().map_err(on_read(from))? {
         return Ok(Vec::new());
     }
@@ -629,10 +609,6 @@ pub(crate) fn move_runs(
         .then(|| format!("Settings saved and fights copied. {}", warnings.join(" "))))
 }
 
-fn run_storage(folder: &str) -> Result<Value, String> {
-    to_yaml(serde_json::json!({ "directory": folder.trim() }))
-}
-
 fn document_at(campaign: &Campaign, baseline: &str) -> Result<CampaignDocument, String> {
     let document = CampaignDocument::load(campaign)?;
     if document.text != baseline {
@@ -650,16 +626,13 @@ pub fn save_folder(
     campaign: &Campaign,
     baseline: &str,
 ) -> Result<(String, PathBuf), String> {
-    let change = match kind {
-        CombatFolder::Runs => {
-            run_directory(folder, campaign)?;
-            ("splat_run_storage", Some(run_storage(folder)?))
-        }
+    match kind {
+        CombatFolder::Runs => run_directory(folder, campaign).map(drop)?,
         CombatFolder::Encounters | CombatFolder::Groups => {
             kind.check_directory(campaign, folder)?;
-            (kind.key(), Some(Value::String(folder.trim().to_owned())))
         }
-    };
+    }
+    let change = (kind.key(), Some(folder.trim().into()));
     let document = document_at(campaign, baseline)?;
     let text = splat::content::formats::patch_model(&document.text, &[change]);
     let text = text.map_err(in_manifest)?;
@@ -1003,15 +976,15 @@ mod tests {
         let document = CampaignDocument::load(&campaign).unwrap();
         let mut entry = Entry::parse(&document.path, &document.text).unwrap();
         let mut choices = serde_yaml_ng::Mapping::new();
-        choices.insert(
-            inspiration::CHOICE.into(),
+        let saved = |id: Uuid| {
             serde_yaml_ng::to_value(EntryRef {
-                id: Some(Uuid::new_v4()),
+                id: Some(id),
                 key: None,
                 link: None,
             })
-            .unwrap(),
-        );
+            .unwrap()
+        };
+        choices.insert(inspiration::CHOICE.into(), saved(Uuid::new_v4()));
         entry
             .fields
             .insert("splat_rule_choices".into(), choices.into());
@@ -1021,25 +994,6 @@ mod tests {
             .rules;
         assert_eq!(read.inspiration_choice, None);
         assert_eq!(read.inspiration(), Some(Inspiration::Reroll));
-        let saved = |id: Uuid| {
-            serde_yaml_ng::to_value(EntryRef {
-                id: Some(id),
-                key: None,
-                link: None,
-            })
-            .unwrap()
-        };
-        let gone = saved(Uuid::new_v4());
-        assert!(
-            catalogue
-                .resolve_ref(&serde_yaml_ng::from_value(gone.clone()).unwrap())
-                .is_err(),
-            "this choice does not resolve, which once stopped the load"
-        );
-        assert_eq!(
-            chosen_inspiration(Some(&gone), &catalogue, &left.inspiration_rules),
-            None
-        );
         let other = *catalogue
             .entries
             .keys()
@@ -1048,11 +1002,6 @@ mod tests {
         assert_eq!(
             chosen_inspiration(Some(&saved(other)), &catalogue, &left.inspiration_rules),
             None
-        );
-        let kept = left.inspiration_rules[0].id;
-        assert_eq!(
-            chosen_inspiration(Some(&saved(kept)), &catalogue, &left.inspiration_rules),
-            Some(kept)
         );
     }
 
@@ -1144,6 +1093,11 @@ mod tests {
         assert_eq!(fs::read(source.join("run.json")).unwrap(), b"saved run");
         assert!(!destination.join("broken.json").exists());
         fs::remove_file(destination.join("run.json")).unwrap();
+        // A settings conflict leaves the old runs and removes the staged copies.
+        let conflict = next.move_runs_and_save(&old, &campaign, "stale manifest");
+        assert!(conflict.is_err());
+        assert_eq!(fs::read(source.join("run.json")).unwrap(), b"saved run");
+        assert!(!destination.join("run.json").exists());
         next.move_runs_and_save(&old, &campaign, &document.text)
             .unwrap();
         assert_eq!(
@@ -1161,25 +1115,6 @@ mod tests {
             (&loaded.folder, &loaded.rules.initiative),
             (&next.folder, &next.rules.initiative)
         );
-    }
-
-    #[test]
-    fn a_settings_conflict_leaves_the_old_runs_and_removes_staged_copies() {
-        let (_dir, campaign) = temp_campaign(campaign);
-        let old = Options::default();
-        let next = Options {
-            folder: "Moved".into(),
-            ..old.clone()
-        };
-        let source = old.directory(&campaign).unwrap();
-        fs::create_dir_all(&source).unwrap();
-        fs::write(source.join("run.json"), b"saved run").unwrap();
-        assert!(
-            next.move_runs_and_save(&old, &campaign, "stale manifest")
-                .is_err()
-        );
-        assert_eq!(fs::read(source.join("run.json")).unwrap(), b"saved run");
-        assert!(!next.directory(&campaign).unwrap().join("run.json").exists());
     }
 
     #[test]

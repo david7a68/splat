@@ -3,9 +3,6 @@ use super::{ContentIndex, Folder, NoteFile};
 use splat_content::{combat::CONDITIONS, content::links::Inside};
 use std::ops::Range;
 
-/// What the glossary adds to a name: `Prone [Condition]`.
-const TAGS: [&str; 5] = ["", " [condition]", " [action]", " [hazard]", " [attitude]"];
-
 impl ContentIndex {
     /// The rules that `text` names, each with the target of its link: a condition with its capital
     /// letter, and the names after `See also`. The rule of `from` does not link to itself.
@@ -14,12 +11,10 @@ impl ContentIndex {
         let own = own.map(|at| self.items[at].lower.as_str());
         let mut found: Vec<(Range<usize>, String)> = Vec::new();
         for (_, name) in CONDITIONS {
-            let ends = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
             let mut places = text
                 .match_indices(name)
                 .map(|(at, _)| at..at + name.len())
-                .filter(|at| ends(text[..at.start].chars().next_back()))
-                .filter(|at| ends(text[at.end..].chars().next()))
+                .filter(|at| crate::matching::whole_words_at(text, at.clone()))
                 .peekable();
             if places.peek().is_none() {
                 continue;
@@ -82,7 +77,8 @@ impl ContentIndex {
     fn printed_rule(&self, name: &str, from: Option<&NoteFile>) -> Option<usize> {
         let lower = name.to_lowercase();
         let tagged = |tag| self.printed_rules(&format!("{lower}{tag}"), from);
-        let rules: Vec<usize> = TAGS.into_iter().flat_map(tagged).collect();
+        let tags = [""].into_iter().chain(super::search::KIND_TAGS);
+        let rules: Vec<usize> = tags.flat_map(tagged).collect();
         let glossary = rules.iter().copied().filter(|&at| self.page(at).is_none());
         only(glossary).or_else(|| only(rules.iter().copied()))
     }

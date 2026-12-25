@@ -1,7 +1,5 @@
 use crate::gui::theme::{M, S, Type, colors};
-use gpui::{
-    Action, App, IntoElement, KeyBinding, Modifiers, ParentElement, SharedString, Styled, div, px,
-};
+use gpui::{Action, App, KeyBinding, Modifiers, ParentElement, SharedString, Styled, px};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,12 +31,7 @@ fn key_words(key: &str) -> String {
     match key {
         "pagedown" => "PageDown".to_owned(),
         "pageup" => "PageUp".to_owned(),
-        key => {
-            let mut chars = key.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(chars).collect()
-            })
-        }
+        key => splat::content::stat_blocks::capital(key),
     }
 }
 

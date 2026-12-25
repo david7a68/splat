@@ -2,7 +2,8 @@ use super::*;
 use crate::fixtures::{RUN, Seed};
 use crate::gui::harness::{Exit, Shell};
 use crate::unsaved::matches_key;
-use pages::{run::tests_open::open_saved, sessions::tests::new_session_on_page};
+use pages::run::{tests::on_run, tests_open::open_saved};
+use pages::sessions::tests::new_session_on_page;
 
 const CHANGES: &str = "Save or discard your changes to change campaigns.";
 
@@ -196,7 +197,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             open_saved(shell, RUN);
             shell.click_through(&["Ember Cultist", "Edit"]);
             shell.type_in("Note", "Watch the door");
-            shell.update_app(|app| app.encounters.simulate_sync_conflict("Brannoch Vale"));
+            on_run(shell, |run| run.simulate_sync_conflict("Brannoch Vale"));
             Case {
                 lock: Some("Pause the fight to change campaigns."),
                 close: &["Brannoch Vale has values that differ from the sheet."],

@@ -321,6 +321,18 @@ impl<W: ?Sized> Acts<W> {
         self.done_at(ResultOrder::step(HasUndo::Now), object, words, label, undo);
     }
 
+    /// The result of a draft that the DM discarded.
+    pub fn discarded(
+        &mut self,
+        object: impl ToString,
+        name: impl AsRef<str>,
+        undo: impl FnMut(&mut W) -> Result<(), String> + 'static,
+    ) {
+        let name = name.as_ref();
+        let label = format!("Undo discard of {name}");
+        self.done(object, super::discarded_draft(name), label, undo);
+    }
+
     pub fn done_at(
         &mut self,
         id: ResultOrder,

@@ -1,6 +1,6 @@
 //! Rename and delete, in the menu of a row and of the title, and the rename dialog. The Library uses
 //! the dialog for the entries of the campaign.
-use super::{SplatRoot, footer::protect, on_key, on_words, reader::Host};
+use super::{SplatRoot, footer::protect, on_key, reader::Host};
 use crate::gui::{kit::key_list::Place as Order, pages::canvas};
 use crate::lookup::{ContentIndex, Item};
 use crate::world::files::{Note, Rename};
@@ -75,7 +75,7 @@ fn choices(root: &SplatRoot, id: uuid::Uuid) -> Option<[Command; 2]> {
 
 /// F2 on the page: the open note, or why it waits.
 pub(crate) fn rename(root: &mut SplatRoot) -> bool {
-    let canvas = root.app.world_page.view() == crate::world::page::View::Canvases;
+    let canvas = root.app.world_page.at.view == crate::world::page::View::Canvases;
     let open = super::reading(root).filter(|_| !canvas);
     let choices = open.and_then(|id| choices(root, id));
     let Some([command, _]) = choices else {
@@ -196,7 +196,7 @@ pub(super) fn title_menu(
     }
     let menu = host.id(("world-file-menu", id.as_u128() as u64));
     let more = kit::IconButton::more(host.id("world-file-more"), &item.entry.name);
-    let menu = kit::MenuButton::icon(menu, more.track(trigger));
+    let menu = kit::MenuButton::new(menu, more.track(trigger));
     let items = kit::key_list::in_order(items);
     Some(items.into_iter().fold(menu, kit::MenuButton::item))
 }
@@ -223,15 +223,14 @@ pub(crate) fn dialog(
     let field = kit::TextField::new("world-rename-name", form.words.clone())
         .name("New name")
         .focus_selected(focus)
-        .on_change(on_words(cx, |root, words| {
+        .on_change(kit::on_edit(cx, |root, words: &str| {
             let files = &mut root.app.world_page.files;
             files.error = None;
             if let Some(form) = &mut files.rename {
                 words.clone_into(&mut form.words);
             }
         }))
-        .on_enter(on_key(cx, move |root, _, _, _, _| submit(root, keeps_name)))
-        .on_escape(on_key(cx, |root, _, _, _, _| close(root)));
+        .on_enter(on_key(cx, move |root, _, _, _, _| submit(root, keeps_name)));
     let result = match (&files.error, &status) {
         (Some(reason), _) => kit::Message::new(kit::Tone::Error, reason.clone())
             .small()

@@ -1,4 +1,4 @@
-use super::build::{self, Build, ChoiceKind, ChoiceSlot, ClassBuild, FeatContext, Selection};
+use super::build::{self, Build, ChoiceKind, ClassBuild, FeatContext, Selection};
 use super::rules::{self, source_id};
 use super::{EntitySnapshot, list, string};
 use crate::content::Entry;
@@ -141,7 +141,6 @@ fn review_with(record: &EntitySnapshot, entry: &Entry, links: &Links) -> Result<
         .map(|class| Selection {
             class: &class.link.class,
             level: class.level,
-            previous_level: 0,
             subclass: class.subclass.map(|option| option.value.as_str()),
             starting: class.source["isStartingClass"] == true,
         })
@@ -180,8 +179,9 @@ fn compare_spell_slots(record: &EntitySnapshot, built: &Build, review: &mut Revi
         .iter()
         .find_map(|class| class.pact_slots.as_ref());
     let casts = built
-        .spell_slots
-        .is_some_and(|slots| slots.iter().any(|count| *count > 0));
+        .classes
+        .iter()
+        .any(|class| class.spell_slots != [0; 9]);
     if list(&record.source.raw["classes"]).len() > 1 {
         if casts || pact.is_some() {
             review.add(
@@ -191,9 +191,9 @@ fn compare_spell_slots(record: &EntitySnapshot, built: &Build, review: &mut Revi
         }
         return;
     }
-    if let Some(slots) = built.spell_slots {
+    if let Some(class) = built.classes.first() {
         let expected: BTreeMap<i64, i64> = (1..)
-            .zip(slots)
+            .zip(class.spell_slots)
             .filter(|(_, count)| *count > 0)
             .map(|(level, count)| (level, i64::from(count)))
             .collect();
@@ -266,7 +266,7 @@ fn compare_class(
         }
         ids
     };
-    if let Some(traits) = built.traits {
+    if let Some(expected) = built.saves {
         let core = sources(&built.key, None);
         let what = format!("{name} saving throws");
         if core.is_empty() {
@@ -286,11 +286,7 @@ fn compare_class(
                     saves.insert(save);
                 }
             }
-            r.compare(
-                &what,
-                saves,
-                traits.saves.iter().map(String::as_str).collect(),
-            );
+            r.compare(&what, saves, expected.iter().map(String::as_str).collect());
         }
     }
     let spell_rules = &definition["spellRules"];
@@ -300,11 +296,10 @@ fn compare_class(
         ("prepared_spells", "levelPreparedSpellMaxes"),
     ] {
         if let Some(expected) = built.selection_capacities.get(capacity) {
-            let expected = expected.count;
             r.compare(
                 &format!("{name} {}", capacity.replace('_', " ")),
                 spell_rules[column].get(level).and_then(Value::as_u64),
-                Some(u64::from(expected)),
+                Some(u64::from(*expected)),
             );
         }
     }
@@ -339,7 +334,7 @@ fn compare_class(
         r.matched.push(format!("{name} features"))
     }
     for grant in &built.features {
-        if let Some(column) = build::resource_column(&built.class, &grant.key)?
+        if let Some(column) = build::resource_column(&built.class, &grant.key)
             && let Some(capacity) = built.resource_capacities.get(&column)
             && let Some(entry) = catalogue.get(&grant.key)
             && let Some(binding) = sheet
@@ -349,16 +344,12 @@ fn compare_class(
             && let Some(pool) = record.definition.splat_resources.get(&binding.pool)
         {
             let what = column.replace('_', " ");
-            r.compare(
-                &format!("{name} {what}"),
-                pool.max,
-                i64::from(capacity.count),
-            );
+            r.compare(&format!("{name} {what}"), pool.max, i64::from(*capacity));
         }
     }
     let link = class.link;
     let choices = &raw["choices"];
-    for slot in &merged_slots(&built.choices) {
+    for slot in &built.choices {
         let level = slot.at_level;
         let (options, what) = match slot.kind {
             ChoiceKind::Skill => (&link.skills, "skill"),
@@ -423,7 +414,7 @@ fn compare_class(
             if !slot.allowed.permits(value)
                 || !match slot.kind {
                     ChoiceKind::WeaponMastery => build::mastery_allows(&slot.source, value)?,
-                    ChoiceKind::Feat => build::feat_allowed(value, feats).is_ok(),
+                    ChoiceKind::Feat => build::feat_allowed(value, feats),
                     _ => true,
                 }
             {
@@ -459,19 +450,6 @@ fn compare_class(
         }
     }
     Ok(())
-}
-fn merged_slots(slots: &[ChoiceSlot]) -> Vec<ChoiceSlot> {
-    let mut merged: Vec<ChoiceSlot> = Vec::new();
-    for slot in slots {
-        match merged
-            .iter_mut()
-            .find(|m| slot.kind == ChoiceKind::WeaponMastery && m.kind == slot.kind)
-        {
-            Some(first) => first.count += slot.count,
-            None => merged.push(slot.clone()),
-        }
-    }
-    merged
 }
 fn feat_context(record: &EntitySnapshot, all: &Build) -> FeatContext {
     FeatContext {
@@ -674,7 +652,6 @@ mod tests {
         Selection {
             class,
             level,
-            previous_level: 0,
             subclass: None,
             starting: true,
         }

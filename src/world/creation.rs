@@ -169,8 +169,8 @@ pub(super) struct PlannedNote {
     name: String,
     kind: WorldType,
     text: String,
-    /// The name of that place.
-    within: Option<String>,
+    /// The name of the place that the new note is in.
+    pub(super) within: Option<String>,
 }
 
 impl PlannedNote {
@@ -204,10 +204,6 @@ impl PlannedNote {
             text,
         };
         Ok((link, planned))
-    }
-
-    pub(super) fn within(&self) -> Option<&str> {
-        self.within.as_deref()
     }
 
     /// What the result says of the new note. The DM sees where it went.

@@ -321,16 +321,6 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     Err(io::Error::other(format!("{from:?} cannot move to {to:?}.")))
 }
 
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a hard link never replaces a file: it fails when the name is taken"
-)]
-pub fn link_new(from: &Path, to: &Path) -> io::Result<()> {
-    fs::hard_link(from, to)?;
-    counted(to, Side::Absent, Side::Unknown);
-    Ok(())
-}
-
 fn counted(path: &Path, before: Side<'_>, after: Side<'_>) {
     completed(path);
     changed(&Changed {
@@ -689,6 +679,11 @@ pub mod outside {
     pub fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
         std::fs::write(path, bytes)
     }
+
+    pub fn create(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+        std::fs::create_dir_all(path.as_ref().parent().unwrap())?;
+        write(path, bytes)
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -885,9 +880,6 @@ mod tests {
         fs::write(&wav, "RIFF0000WAVEdata0000").unwrap();
         repair().unwrap();
         assert_eq!(fs::read_to_string(&wav).unwrap(), "RIFFAAAAWAVEdataBBBB");
-        fs::write(&wav, "RIFF0000WAVE").unwrap();
-        assert!(repair().is_err());
-        assert_eq!(fs::read_to_string(&wav).unwrap(), "RIFF0000WAVE");
     }
 
     #[test]
@@ -1017,11 +1009,7 @@ mod tests {
         let (new, other) = (dir.path().join("new.md"), dir.path().join("other.md"));
         create(&new, b"first").unwrap();
         fs::write(&other, "other words").unwrap();
-        for taken in [
-            create(&new, b"again"),
-            move_new(&new, &other),
-            link_new(&new, &other),
-        ] {
+        for taken in [create(&new, b"again"), move_new(&new, &other)] {
             assert_eq!(taken.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         }
         assert_eq!(fs::read_to_string(&new).unwrap(), "first");

@@ -4,13 +4,13 @@ use super::markdown::found::{Match, Place, in_words};
 use super::{Button, Chord, IconButton, MenuButton, MenuItem, TextField, target};
 use crate::design::memo::{Revised, Revision};
 use crate::gui::icons;
-use crate::gui::theme::{CONTROL_HEIGHT, LIST_MEASURE, S, XS, colors};
+use crate::gui::theme::{LIST_MEASURE, S, XS, colors};
 use crate::lookup::panel_view::ReaderMatch;
 use crate::matching::FindOptions;
 use gpui::{
-    Action, AnyElement, AnyWindowHandle, App, Bounds, Element, ElementId, Entity, EntityId,
-    FocusHandle, Focusable as _, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
-    ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div, prelude::*, px, relative,
+    Action, AnyElement, App, Bounds, Element, ElementId, Entity, EntityId, FocusHandle,
+    Focusable as _, GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement,
+    Pixels, RenderOnce, SharedString, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::input::InputState;
 use std::cell::{Cell, OnceCell, RefCell, RefMut};
@@ -55,15 +55,7 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
 }
 
 pub fn bar_has_keyboard(window: &Window) -> bool {
-    let contexts = window.context_stack();
-    contexts.iter().any(|context| context.contains(BAR))
-}
-
-pub fn matches(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize>> {
-    if query.is_empty() {
-        return Vec::new();
-    }
-    Needle::new(query).matches(text, within)
+    super::field::in_context(BAR, window)
 }
 
 pub(super) type Query = Rc<Revised<Needle>>;
@@ -1107,7 +1099,7 @@ impl FindBar {
         case.match_case ^= true;
         let mut whole = options;
         whole.whole_word ^= true;
-        let mut menu = MenuButton::icon(self.child("options-menu"), trigger);
+        let mut menu = MenuButton::new(self.child("options-menu"), trigger);
         for (label, checked, changed) in [
             ("Match case", options.match_case, case),
             ("Whole word", options.whole_word, whole),

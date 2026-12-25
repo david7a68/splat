@@ -1,5 +1,6 @@
 //! The checks, saves, skills and field notes that stay beside the sheet's pages.
 use super::*;
+use crate::design::ordinal;
 use crate::gui::theme::{HAIRLINE_WIDTH, LINE_GAP};
 
 const SCORE: Pixels = px(46.);
@@ -102,7 +103,7 @@ impl Stats<'_> {
         let link = RollLink::d20(what, bonus, crate::design::reader::human_label(name));
         let (words, source) = (
             crate::design::signed(bonus),
-            RollSource::text(&self.record.definition.splat_name),
+            self.record.definition.splat_name.as_str().into(),
         );
         let number = kit::RollNumber::new(self.id(part), words, Type::Numeral, link, source);
         Some(number.roller(self.roller).in_column())
@@ -371,16 +372,6 @@ impl Stats<'_> {
         let facts = slots.into_iter().chain(dice).chain(pools).chain(other_uses);
         facts.chain(companions).collect()
     }
-}
-
-fn ordinal(n: i64) -> String {
-    let end = match n {
-        1 => "st",
-        2 => "nd",
-        3 => "rd",
-        _ => "th",
-    };
-    format!("{n}{end}")
 }
 
 fn skill_ability(skill: &str) -> &'static str {

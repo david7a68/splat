@@ -194,18 +194,7 @@ impl Gallery {
         self.receipt = Some(word.into());
 
         #[cfg(test)]
-        self.pressed.push(match word {
-            "Connect" => "Connect",
-            "Start fight" => "primary",
-            "Remove" => "remove",
-            "Rename" => "rename",
-            "Roll the bite" => "roll",
-            "Skip the bite" => "skip",
-            "Undo save Bridge Ambush" => "undo-save",
-            "Undo remove Ash" => "undo-ash",
-            "Undo remove Rook" => "undo-rook",
-            _ => return,
-        });
+        self.pressed.push(word);
     }
 }
 
@@ -227,8 +216,7 @@ fn undo_pane<V: Host>(
             .density(theme::Density::Read),
         kit::on_act(cx, move |root| root.gallery_mut().record(word)),
     );
-    let pane = kit::Pane::form(gpui::ElementId::Name(format!("g-pane-{id}").into()))
-        .fit()
+    let pane = kit::Pane::new(gpui::ElementId::Name(format!("g-pane-{id}").into()))
         .child(kit::button::flush_line([kit::Button::quiet(
             gpui::ElementId::Name(format!("g-in-{id}").into()),
             format!("Edit {name}"),
@@ -240,7 +228,7 @@ fn undo_pane<V: Host>(
     div()
         .w(width)
         .max_w_full()
-        .h(px(150.0))
+        .h(px(200.0))
         .child(pane)
         .into_any_element()
 }
@@ -281,7 +269,12 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
             .more(kit::MenuItem::new("Rare act").on_click(press(cx, "Rare act")));
     } else {
         let kind = root.gallery().kind.or(Some(KINDS[0]));
-        let scope = kit::Dropdown::new("g-scope", "What the page shows", KINDS, kind);
+        let scope = kit::Dropdown::keyed(
+            "g-scope",
+            "What the page shows",
+            KINDS.map(|kind| (kind, kind)),
+            kind,
+        );
         let scope = scope
             .small()
             .on_select(kit::on_edit(cx, |root, kind: &&str| {
@@ -374,11 +367,16 @@ fn controls<V: Host>(
         .on_change(kit::on_edit(cx, |root, words: &str| {
             words.clone_into(&mut root.gallery_mut().name)
         }));
-    let kind = kit::Dropdown::new("g-kind", "Kind", KINDS, gallery.kind)
-        .placeholder("Choose a kind")
-        .on_select(kit::on_edit(cx, |root, kind: &&str| {
-            root.gallery_mut().kind = Some(*kind)
-        }));
+    let kind = kit::Dropdown::keyed(
+        "g-kind",
+        "Kind",
+        KINDS.map(|kind| (kind, kind)),
+        gallery.kind,
+    )
+    .placeholder("Choose a kind")
+    .on_select(kit::on_edit(cx, |root, kind: &&str| {
+        root.gallery_mut().kind = Some(*kind)
+    }));
     let fights = kit::Picker::new("g-picker", "Fight", Fights, cx)
         .chosen(
             gallery
@@ -513,6 +511,7 @@ fn controls<V: Host>(
             ),
         )
         .child(filter)
+        .child(kit::reading("Reading content…"))
         .child(
             kit::Checkbox::new("g-remember", "Remember my sign-in", gallery.remember)
                 .on_click(toggle(|g| &mut g.remember)),

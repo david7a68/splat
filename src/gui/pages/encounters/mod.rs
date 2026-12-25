@@ -214,10 +214,6 @@ fn on_row<V: ?Sized, T>(
     page_edit(cx, move |page, value: &V| edit(page, &key, value))
 }
 
-fn small_icon(glyph: &'static str, color: gpui::Hsla) -> Div {
-    kit::icon(glyph, Type::Small, color)
-}
-
 fn narrow(root: &SplatRoot) -> bool {
     let room = root.pages.encounters.room.get();
     room.is_some_and(|room| room < editor::NARROW)
@@ -354,7 +350,7 @@ fn detail_line(detail: &str, status: bool) -> Div {
     kit::flex_row()
         .items_start()
         .min_w_0()
-        .children(status.then(|| small_icon(icons::RUN, colors().muted).mr(XS)))
+        .children(status.then(|| kit::icon(icons::RUN, Type::Small, colors().muted).mr(XS)))
         .child(words.flex_1().min_w_0())
 }
 

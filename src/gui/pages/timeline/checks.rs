@@ -3,7 +3,7 @@ use crate::gui::theme::{Density, L, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::roll_table::Table;
 use crate::timeline::checks::{self as logic, Act, Planned, View};
-use crate::timeline::{Check, Kind, page::DetailReveal, page::Session};
+use crate::timeline::{Check, Event, Kind, page::DetailReveal, page::Session};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
@@ -56,9 +56,7 @@ fn press(
     kit::clicked(cx, move |root| act(root, host, &owner, action.clone()))
 }
 
-pub(crate) fn setup_hint(root: &SplatRoot, id: &str) -> Option<gpui::Div> {
-    let book = &root.app.timeline;
-    let event = &book.events()[book.position(id)?];
+pub(crate) fn setup_hint(root: &SplatRoot, event: &Event) -> Option<gpui::Div> {
     let index = root.app.lookup.index();
     let tables = index.is_some_and(|index| !index.loot_sources().tables.is_empty());
     let wanted = event.kind == Kind::Travel && !logic::shown(event) && !tables;

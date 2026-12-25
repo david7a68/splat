@@ -300,38 +300,3 @@ uses:
   count: 1
   recovery: long_rest
 ```
-
-#### Damage resolution
-
-<!-- splat:values path=splat_rule/parameters/damage_resolution -->
-
-| Field | Value |
-| --- | --- |
-| ` choice ` | ` ["printed_average", "roll_expression"] ` |
-| ` chooser ` | ` controller ` |
-| ` exclusive ` | ` true ` |
-
-#### Spellcasting defaults
-
-<!-- splat:yaml path=splat_rule/parameters/spellcasting_defaults -->
-
-```yaml
-cast_level: lowest_possible_unless_overridden
-upcast_allowed: only_explicit_cast_level_overrides
-required_material_components_available: true
-casting_time_at_least_1_minute:
-  uses_normal_time: true
-  magic_action_each_turn: true
-  concentration_required: true
-other_components: spell_definition_unless_waived
-```
-
-#### Spatial resolution
-
-<!-- splat:values path=splat_rule/parameters/spatial_resolution -->
-
-| Field | Value |
-| --- | --- |
-| ` provider ` | ` caller ` |
-| ` required_facts ` | ` ["distance", "area_membership", "visibility", "occupancy", "movement_path"] ` |
-| ` validate_against_typed_constraints ` | ` true ` |

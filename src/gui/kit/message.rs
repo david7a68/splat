@@ -62,7 +62,7 @@ impl MessageAction for Button {
 
 impl MessageAction for MenuButton {
     fn at_text_edge(self) -> Self {
-        MenuButton::at_text_edge(self)
+        self.map_button(super::Button::at_text_edge)
     }
 
     fn hang(&self) -> Pixels {
@@ -418,10 +418,8 @@ pub fn undo_choice(label: &str) -> String {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum DraftRisk {
-    /// Both choices can be undone.
+    /// A discard can be undone, and so can a reload where there is a file.
     Undo,
-    /// No file to reload. A discard can be undone.
-    Missing,
     /// Only a reload can be undone.
     Write,
 }

@@ -7,7 +7,7 @@ use crate::encounter_run::{
 use crate::gui::kit::WithTooltip;
 use crate::gui::pages::party::sync_editor;
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::rolls::{self, Ask};
+use crate::rolls::Ask;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
     div, prelude::*, px,
@@ -391,7 +391,7 @@ fn death_parts(
         .hint(death_help(run))
         .on_click(on_run(cx, move |run| {
             let save = RollLink::d20(D20::DeathSave, 0, "");
-            let entry = rolls::RollSource::text(&name);
+            let entry = name.as_str().into();
             let ask = Ask::action(None, &entry, save, None);
             run.roll_link(Ask {
                 roller: Some(index),

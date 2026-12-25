@@ -1,7 +1,7 @@
 //! Campaign encounters and groups: the list, the open drafts, and the fights they start.
 
 use crate::content_workspace::{Catalogue, EntryRef, note_id};
-use crate::design::memo::{Changed, Memo, Revised, Revision};
+use crate::design::memo::{Changed, Kept, Memo, Revised, Revision, kept};
 use crate::design::{self, Acts, Tone, colors, icons};
 use crate::encounter_run::{Carry, FaultKind, RunGroup};
 use crate::library::note_path;
@@ -25,8 +25,6 @@ use splat_content_ui::note_draft::NoteBody;
 use splat_content_ui::requests::Ask;
 use splat_session_records::encounters::{PlannedIn, Template, Templates};
 pub use splat_session_records::saved_runs::SavedRuns;
-#[cfg(any(test, feature = "test-support"))]
-pub use splat_session_records::walks::rows_walked;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -35,6 +33,14 @@ use std::{
     sync::{Arc, OnceLock},
 };
 use uuid::Uuid;
+
+/// The number of creatures in a result, when it is more than one.
+pub fn times(count: u64) -> String {
+    match count {
+        1 => String::new(),
+        count => format!("{count} × "),
+    }
+}
 
 mod add_to;
 mod changes;
@@ -59,7 +65,7 @@ mod testing;
 mod tests;
 mod view;
 
-use check::{NameIndex, member_problem, shown_as, unread_member_name};
+use check::{NameIndex, member_problem, unread_member_name};
 use doc::{GroupSetup, Setup, changed_name, is_roll, notes_and_loot};
 use plan::{GroupList, PlanKept, claimed_groups, group_list, plan_offer};
 use reading::{Basis, Reading};
@@ -163,7 +169,7 @@ pub struct Encounters {
     row_words: KeyedNames<String>,
 
     settings: settings::Settings,
-    run_folder_focus: bool,
+    pub run_folder_focus: bool,
 
     // What the app does next.
     pub go_to_run: Option<RunEntry>,
@@ -171,9 +177,9 @@ pub struct Encounters {
 }
 
 impl Encounters {
-    pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
+    pub fn with_world_notes(notes: &crate::world::texts::Texts) -> Self {
         Self {
-            world_texts: notes.texts().clone(),
+            world_texts: notes.clone(),
             ..Self::default()
         }
     }
@@ -234,7 +240,7 @@ impl Encounters {
         }
     }
 
-    pub fn refresh_content(&mut self, _: &StateContext, campaigns: &Campaigns, _: &Path) {
+    pub fn refresh_content(&mut self, campaigns: &Campaigns) {
         let active = campaigns.active_campaign();
         let same = |own: &Campaign| {
             active
@@ -447,10 +453,6 @@ impl Encounters {
         self.leave_for_list();
         self.asks
             .extend(session.map(|session| Ask::BackToSession(session, file)));
-    }
-
-    pub fn draft_path(&self) -> Option<&str> {
-        self.open.draft.as_ref().map(|draft| draft.path.as_str())
     }
 
     pub fn toggle_row(&mut self, key: &str) {

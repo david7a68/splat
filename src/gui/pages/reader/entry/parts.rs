@@ -1,19 +1,15 @@
 //! The Reader's typographic parts: rules, an identity line and labelled detail rows.
 use crate::design::reader::human_label;
 use crate::gui::kit;
+pub(crate) use crate::gui::kit::child;
 use crate::gui::theme::{LINE_GAP, S, Type, TypeExt, XL, XS, colors};
 use gpui::{
-    AnyElement, Div, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, Window,
-    div, px,
+    AnyElement, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div, px,
 };
 
 const LABEL_WIDTH: Pixels = px(112.0);
 const DETAIL_MEASURE: Pixels = px(330.0);
 pub const VALUE_LEAST: Pixels = px(160.0);
-
-pub fn child(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
-    ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.into())
-}
 
 pub fn item(content: impl IntoElement) -> Div {
     kit::v_flex().pb(LINE_GAP).child(content)
@@ -43,17 +39,12 @@ pub(super) fn words(text: impl Into<SharedString>) -> Div {
     shown
 }
 
-pub fn detail_row(
-    label: &str,
-    line: Pixels,
-    value: impl IntoElement,
-    window: &Window,
-) -> AnyElement {
+pub fn detail_row(label: &str, value: impl IntoElement, window: &Window) -> AnyElement {
     let label = human_label(label);
     let wide = kit::measure::exact_width(window, Type::StatLabel, &label) > LABEL_WIDTH - XS;
     let label = words(label)
         .ty(Type::StatLabel)
-        .line_height(line)
+        .line_height(XL)
         .text_color(colors().text);
     if wide {
         let row = kit::v_flex().pb(px(2.0)).child(item(label));
@@ -98,5 +89,5 @@ pub fn stat_detail(
     } else {
         part(value)
     };
-    detail_row(label, XL, shown, window)
+    detail_row(label, shown, window)
 }

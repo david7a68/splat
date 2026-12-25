@@ -95,11 +95,6 @@ impl Row {
         self
     }
 
-    pub fn listed(mut self, listed: Listed) -> Self {
-        self.listed = Some(listed);
-        self
-    }
-
     pub fn bind<V: 'static>(
         self,
         keys: &super::Keys<V>,
@@ -116,7 +111,7 @@ impl Row {
         })
     }
 
-    properties! { height(Pixels), grows, steady, only_words(bool), selected(bool), unsaved(bool), }
+    properties! { height(Pixels), listed(Listed), grows, steady, only_words(bool), selected(bool), unsaved(bool), }
     properties! { in press: on_click(fn(&gpui::ClickEvent)), }
 
     pub fn object(

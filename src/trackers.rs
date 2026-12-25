@@ -310,7 +310,6 @@ impl Trackers {
     pub fn due_incomplete(&self) -> bool {
         !self.rules.problems.is_empty()
             || !self.state.missing_lines.is_empty()
-            || !self.state.overflowed.is_empty()
             || !self.state.too_many_days.is_empty()
     }
 

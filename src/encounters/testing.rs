@@ -2,20 +2,7 @@
 
 use super::*;
 use crate::encounter_run::ad_hoc::RunCreatures;
-use crate::encounter_run::{Condition, Run, SavedRunInfo, Standing};
-
-fn plain(path: String, id: Uuid, name: String) -> Template {
-    Template {
-        path,
-        id,
-        name,
-        summary: None,
-        difficulty: Default::default(),
-        repeatable: false,
-        seen: None,
-        changed: 0,
-    }
-}
+use crate::encounter_run::{SavedRunInfo, Standing};
 
 impl Encounters {
     #[cfg(feature = "test-support")]
@@ -81,46 +68,6 @@ impl Encounters {
         self.snapshot.as_mut().expect("a read of the encounters")
     }
 
-    fn own_run(&mut self) -> &mut Run {
-        self.run.as_mut().expect("an open run")
-    }
-
-    pub fn simulate_sync_conflict(&mut self, name: &str) {
-        self.own_run().simulate_sync_conflict(name);
-    }
-
-    pub fn simulate_connection(&mut self) {
-        self.own_run().simulate_connection();
-    }
-
-    pub fn simulate_sync_state(&mut self, name: &str, state: crate::combat_sync::SyncState) {
-        self.own_run().simulate_sync_state(name, state);
-    }
-
-    pub fn simulate_untimed(&mut self) -> Vec<Vec<Condition>> {
-        self.own_run().simulate_untimed()
-    }
-
-    pub fn simulate_conditions(&mut self, conditions: Vec<Vec<Condition>>) {
-        self.own_run().simulate_conditions(conditions);
-    }
-
-    pub fn simulate_rename(&mut self, name: &str, to: &str) {
-        self.own_run().simulate_rename(name, to);
-    }
-
-    pub fn simulate_read(&mut self, name: &str, more_damage: i64) {
-        self.own_run().simulate_read(name, more_damage);
-    }
-
-    pub fn simulate_run_error(&mut self, message: &str) {
-        self.own_run().simulate_error(message);
-    }
-
-    pub fn simulate_sheet_update(&mut self, name: &str) {
-        self.own_run().note_sheet_update(&[name.to_owned()]);
-    }
-
     pub fn simulate_run_creatures(&mut self, names: impl Iterator<Item = String>) {
         let snapshot = self.read();
         let mut rows = snapshot.run_creatures().rows().to_vec();
@@ -133,7 +80,6 @@ impl Encounters {
                 lower: entry.name.to_lowercase(),
                 entry: Arc::new(entry),
                 npc_stat: None,
-                source: None,
                 detail: wolf.detail.clone(),
             })
         }));
@@ -181,8 +127,14 @@ impl Encounters {
             };
             snapshot.previews.insert(path.clone(), preview);
             templates.push(Template {
+                path,
+                id,
+                name,
+                summary: None,
+                difficulty: Default::default(),
+                repeatable: false,
                 seen: Some(crate::file_batch::Print::of(notes.as_bytes())),
-                ..plain(path, id, name)
+                changed: 0,
             });
         }
         let now = crate::hermetic::now();

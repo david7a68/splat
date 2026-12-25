@@ -293,7 +293,6 @@ changes:
   use: u-77aa01
   roll: "1d6: [4]"
   row: A healing potion
-  event: t-08a07eb0ec
 - id: c-6f7a8b9c
   notice: {change: c-1a2b3c4d, at: 1}
   roll: {table: rival_track, for: Old Guard, value: 4, row: Takes a seal.}
@@ -319,11 +318,9 @@ A tracker change has exactly one of `add` and `set`. Each amount must fit betwee
 or `dismissed: true`. Splat refuses to write a ledger with conflicting actions. It keeps extra properties
 on the ledger and its entries.
 
-A change can also have `for`, `why`, `roll`, `row`, `use`, `session` and `event`. `why` is the quick action's label, so the
+A change can also have `for`, `why`, `roll`, `row`, `use` and `session`. `why` is the quick action's label, so the
 history can name the act after a restart. `use` joins the changes of
-one press, which undo together. `event`
-is the latest Timeline event when the change was written, once the clock exists. If that event is gone, the
-row shows no time.
+one press, which undo together.
 
 - **The value is a plain sum.** It is `start`, then every change in ledger order. Limits apply at the click and
   never in replay. A value below `min` shows as a problem. So a change that the DM forced stays exactly what

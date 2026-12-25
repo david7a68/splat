@@ -20,14 +20,14 @@ mod viewer;
 mod words;
 
 pub(crate) use card::{CardHits, card};
-pub(super) use draw::dots;
-pub(crate) use found::Match;
+pub(super) use draw::{dots, hash};
 pub(crate) use jump::Excerpt;
 pub use jump::{Landing, PaneJump};
 pub(crate) use page::heading_type;
 pub(crate) use parse::{Rules, relative_note};
 pub(crate) use previews::{AtEnd, DrawnTask, Preview, PreviewContent, Previews, TaskEnd, Visual};
-pub(crate) use roll::{ADD_TO_ROLL_TABLES, ROLL_RESULT, TABLE, YOUR_ROLL};
+#[cfg(test)]
+pub(crate) use roll::{ROLL_RESULT, TABLE};
 #[cfg(test)]
 pub(crate) use tests::*;
 pub(crate) use tile::{ProseSize, TileProse};
@@ -37,20 +37,19 @@ pub use viewer::{PictureForm, image_preview};
 pub(crate) use viewer::{framed_image, picture};
 
 use super::find::{FindHandle, Found, Marks, Query, Replacer};
-use super::v_flex;
+use super::{child, v_flex};
 use crate::design::memo::{Revised, Revision};
 use crate::gui::theme::{LINE_GAP, NOTE_MEASURE, READER_MEASURE};
 use crate::lookup::card::Destination;
 use crate::lookup::{ContentIndex, NoteFile};
 pub use crate::markdown_view::LinkTarget;
 use crate::roll_table::TableAct;
-use crate::rolls::RollSource;
 use crate::state_context::StateContext;
 use draw::Draw;
 use gpui::{
     AnyElement, App, AppContext, Bounds, ElementId, Entity, FocusHandle, InteractiveElement,
     IntoElement, MouseDownEvent, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString,
-    Styled, Window, canvas, div, prelude::*, px,
+    Styled, Window, canvas, prelude::*, px,
 };
 use parse::{Block, Control, Mode};
 use rows::Row;
@@ -60,7 +59,7 @@ use splat_content_ui::note_editor::folds::{FoldOwner, NoteFolds};
 use splat_content_ui::note_editor::history::Snapshot;
 use splat_note_editor::table::Cell;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::{Deref, DerefMut, Range};
 use std::rc::Rc;
@@ -73,7 +72,7 @@ type OnPressSource = Rc<dyn Fn(Option<usize>, &MouseDownEvent, &mut Window, &mut
 type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnTarget = Rc<dyn Fn(&LinkTarget, &mut Window, &mut App)>;
 pub type OnNote = Rc<dyn Fn(&Destination, &mut Window, &mut App)>;
-type Resolve = Rc<dyn Fn(&LinkTarget, Option<&NoteFile>, &App) -> Option<Destination>>;
+pub(crate) type Resolve = Rc<dyn Fn(&LinkTarget, Option<&NoteFile>, &App) -> Option<Destination>>;
 pub(crate) type OnHeadingFold = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
 pub(crate) type OnOpenFolds = Rc<dyn Fn(Vec<usize>, &mut Window, &mut App)>;
 
@@ -82,25 +81,15 @@ pub(crate) const FOCUSED: &str = "Focus: ";
 /// A press on a task box: the byte of its `[` and the state it was drawn in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TaskAct {
-    at: usize,
-    done: bool,
-}
-
-impl TaskAct {
-    pub fn at(self) -> usize {
-        self.at
-    }
-
-    pub fn done(self) -> bool {
-        self.done
-    }
+    pub at: usize,
+    pub done: bool,
 }
 
 pub struct Host(pub StateContext);
 
 impl gpui::Global for Host {}
 
-fn host(cx: &App) -> Option<StateContext> {
+pub(crate) fn host(cx: &App) -> Option<StateContext> {
     cx.try_global::<Host>().map(|host| host.0.clone())
 }
 
@@ -145,7 +134,6 @@ pub struct Options {
     still: bool,
     file: Option<NoteFile>,
     rolls: Option<Uuid>,
-    on_link: Option<OnLink>,
     on_target: Option<OnTarget>,
     on_note: Option<OnNote>,
     on_own_note: Option<OnLink>,
@@ -170,7 +158,7 @@ pub struct Options {
     landing: Option<Landing>,
     entry: Option<SharedString>,
     rules: Option<Rules>,
-    roll_source: Option<(RollSource, Option<usize>)>,
+    roll_source: Option<(Arc<str>, Option<usize>)>,
     managed: Option<Managed>,
     find: Option<FindHandle>,
     find_input: Option<found::Input>,
@@ -266,10 +254,6 @@ impl SourceProbe {
 
     pub fn at(&self, position: gpui::Point<Pixels>) -> Option<usize> {
         self.ask(|presses| presses.source_at_point(position))
-    }
-
-    pub fn settled(&self) -> bool {
-        self.ask(|presses| Some(presses.settled())) != Some(false)
     }
 
     pub fn document_extent(&self) -> Option<(Pixels, Pixels)> {
@@ -439,7 +423,6 @@ impl Markdown {
         self
     }
 
-    event_handler!(on_link(&str));
     event_handler!(on_note(&Destination));
     event_handler!(on_own_note(&str));
     event_handler!(on_named(&str));
@@ -470,10 +453,6 @@ impl Markdown {
             nested,
         });
         self
-    }
-
-    pub fn selection(self, range: Option<Range<usize>>) -> Self {
-        self.selections(range)
     }
 
     pub fn selections(mut self, ranges: impl IntoIterator<Item = Range<usize>>) -> Self {
@@ -518,7 +497,7 @@ impl Markdown {
         self
     }
 
-    pub(crate) fn roll_source(mut self, source: RollSource, roller: Option<usize>) -> Self {
+    pub(crate) fn roll_source(mut self, source: Arc<str>, roller: Option<usize>) -> Self {
         self.roll_source = Some((source, roller));
         self
     }
@@ -1036,10 +1015,6 @@ fn moved(old: &[u8], new: &[u8]) -> impl Fn(usize) -> Option<usize> + use<> {
         let end = (from_end <= after.min(least - before)).then(|| new - from_end);
         if kept { Some(at) } else { end }
     }
-}
-
-fn child(id: &ElementId, name: String) -> ElementId {
-    ElementId::NamedChild(Arc::new(id.clone()), name.into())
 }
 
 impl RenderOnce for Markdown {

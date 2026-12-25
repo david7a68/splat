@@ -174,13 +174,13 @@ pub(super) fn render(
             .into_any_element();
     }
     let mut actions = Vec::new();
-    actions.extend(record.map(kit::title::Action::from));
+    actions.extend(record.map(IntoElement::into_any_element));
     if let Some(id) = acts.filter(|_| can_play) {
         actions.extend(planner::play_controls(root, id, compact, cx));
     }
     if !editing {
         let menu = action_menu(root, open, no_folder, cx);
-        actions.push(kit::layer::column_menu(menu, columns.menu_columns(page)).into());
+        actions.push(kit::layer::column_menu(menu, columns.menu_columns(page)).into_any_element());
     }
 
     let stage = acts.and_then(|id| root.app.sessions.stage(id, &root.app.timeline));

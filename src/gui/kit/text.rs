@@ -1,11 +1,11 @@
 use crate::gui::kit::flex_row;
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{HAIRLINE_WIDTH, L, Type, TypeExt, XL, XS, colors};
-use gpui::{Div, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, div, px};
+use gpui::{Div, Hsla, ParentElement, Pixels, SharedString, Styled, div, px};
 
 pub fn text(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
     let words = words.into();
-    let words = if ty.capitals() {
+    let words = if ty == Type::Label {
         SharedString::from(tracked(&words.to_uppercase()))
     } else {
         words
@@ -171,8 +171,6 @@ pub fn rule() -> Div {
 pub fn gap(height: Pixels) -> Div {
     div().h(height).w(px(0.0)).flex_none()
 }
-
-pub use super::measure::exact_width as width;
 
 pub fn lines(ty: Type, color: Hsla, words: impl Into<SharedString>, lines: usize) -> Div {
     text(ty, color, words).line_clamp(lines).text_ellipsis()

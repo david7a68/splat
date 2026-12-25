@@ -77,15 +77,12 @@ pub const TAG_LIMIT: usize = 16;
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Participant {
     pub key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slot: Option<String>,
     pub npc: bool,
     pub initiative_group: Option<String>,
     pub initiative_mode: i8,
     pub name: String,
     pub side: String,
     pub definition: Arc<Entry>,
-    pub initial: Mapping,
     pub max_hp: Option<i64>,
     /// Only `set_hp` changes it.
     hp: Option<i64>,
@@ -378,12 +375,10 @@ impl Participant {
                 overrides: overrides.clone(),
             }),
             added_from: None,
-            slot: None,
             tag: String::new(),
             initiative_by: InitiativeBy::Roll,
             hp_by: HpBy::Average,
             definition: Arc::new(entry),
-            initial,
         })
     }
     /// `take`: the values that Party gives.
@@ -455,18 +450,7 @@ impl Participant {
         self.hp = hp;
     }
 
-    pub fn set_temporary_hp(&mut self, amount: i64) -> Result<(), &'static str> {
-        if amount < 0 {
-            return Err("Temporary HP cannot be negative.");
-        }
-        self.temporary_hp = amount;
-        Ok(())
-    }
-
     pub fn damage(&mut self, amount: i64) -> Result<(i64, i64), &'static str> {
-        if amount < 0 {
-            return Err("Damage cannot be negative.");
-        }
         let hp = self.hp.ok_or("Set current HP first.")?;
         let absorbed = amount.min(self.temporary_hp);
         let remaining = hp.saturating_sub(amount - absorbed).max(0);
@@ -476,9 +460,6 @@ impl Participant {
     }
 
     pub fn heal(&mut self, amount: i64) -> Result<i64, &'static str> {
-        if amount < 0 {
-            return Err("Healing cannot be negative.");
-        }
         let hp = self.hp.ok_or("Set current HP first.")?;
         let max = self.max_hp.ok_or("Set maximum HP first.")?;
         let remaining = hp.saturating_add(amount).min(max);
@@ -492,19 +473,6 @@ impl Participant {
 
     pub fn ready(&self) -> bool {
         self.fit_for_combat() && (!self.present || self.initiative.is_some())
-    }
-}
-
-pub fn some_names(names: &[&str]) -> String {
-    const SHOWN: usize = 3;
-    if names.len() > SHOWN {
-        format!(
-            "{} and {} more",
-            names[..SHOWN].join(", "),
-            names.len() - SHOWN
-        )
-    } else {
-        splat_campaign::and_list(names)
     }
 }
 
@@ -552,7 +520,7 @@ pub struct State {
     pub round: u64,
     /// The initiative count that the round reached: the total at which the last turn started, or
     /// `i64::MIN` for no total. It only falls in a round, whatever the DM does to the totals. None
-    /// in Setup. A file from before this field gets it when it is read (`SavedRun::reopen`).
+    /// in Setup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<i64>,
     /// The reminders at a count that the start of this turn said. The next turn replaces them.
@@ -627,7 +595,7 @@ impl State {
         let rows = self.participants.iter().filter(|p| lacks(p));
         let names: Vec<&str> = rows.map(|p| p.name.as_str()).collect();
         let verb = if names.len() == 1 { "needs" } else { "need" };
-        (!names.is_empty()).then(|| format!("{} {verb} {what}.", some_names(&names)))
+        (!names.is_empty()).then(|| format!("{} {verb} {what}.", splat_campaign::name_list(&names)))
     }
 
     pub fn unfit_for_combat(&self) -> Option<String> {
@@ -982,9 +950,6 @@ pub struct Recovery {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedRun {
-    /// Only in a setup of an older Splat, until it reads Party: the order of the last rest.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rest_order: Option<u64>,
     /// How far this setup has read Party, by row.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub party: BTreeMap<usize, Mark>,
@@ -1006,7 +971,7 @@ pub struct SavedRun {
 
 impl SavedRun {
     pub fn reopen(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
-        let mut saved: Self =
+        let saved: Self =
             serde_json::from_slice(bytes).map_err(|error| format!("Invalid saved run: {error}"))?;
         let other = campaign.is_some_and(|campaign| saved.campaign != campaign);
         if saved.version != 1 || other || saved.id.is_nil() {
@@ -1014,44 +979,6 @@ impl SavedRun {
         }
         if !valid_state(&saved.state) {
             return Err("Saved run state is invalid; its file has not been changed.".into());
-        }
-        let state = &mut saved.state;
-        // Before runs kept outcomes, only the log held the earlier endings.
-        if state.past_outcomes.is_empty() {
-            let outcomes = Arc::make_mut(&mut state.past_outcomes);
-            let mut current = if let Phase::Ended { outcome } = &state.phase
-                && !outcome.is_empty()
-            {
-                outcomes.insert(outcome.clone());
-                Some(outcome.as_str())
-            } else {
-                None
-            };
-            for line in state.log.iter().rev() {
-                let Some((round, words)) = line
-                    .strip_prefix("Ended in round ")
-                    .and_then(|rest| rest.split_once(". Outcome: "))
-                else {
-                    continue;
-                };
-                if round.parse::<u64>().is_err() || words.is_empty() {
-                    continue;
-                }
-                let bare = words.strip_suffix('.').filter(|s| log_adds_period(s));
-                // The phase gives the exact spelling of the last ending.
-                if let Some(exact) = current.take()
-                    && (words == exact || bare == Some(exact))
-                {
-                    continue;
-                }
-                outcomes.insert(words.to_owned());
-                if let Some(bare) = bare {
-                    outcomes.insert(bare.to_owned());
-                }
-            }
-        }
-        if state.phase != Phase::Setup && state.count.is_none() {
-            state.count = Some(state.total(state.order[state.cursor]));
         }
         Ok(saved)
     }
@@ -1137,10 +1064,6 @@ impl From<&Participant> for FightRow {
     }
 }
 
-pub fn check_saved_text(text: &str) -> Result<(), String> {
-    SavedRun::reopen(text.as_bytes(), None).map(drop)
-}
-
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static BODY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1154,14 +1077,7 @@ pub fn body_reads() -> usize {
 pub fn read_saved_bytes(path: &Path) -> Result<Vec<u8>, String> {
     #[cfg(any(test, feature = "test-support"))]
     BODY_READS.set(BODY_READS.get() + 1);
-    let fault = splat_content::file_fault::on_read(path);
-    match fs::metadata(path) {
-        Ok(file) if file.len() > 64 * 1024 * 1024 => {
-            Err("Saved run exceeds the size limit.".into())
-        }
-        Ok(_) => fs::read(path).map_err(fault),
-        Err(error) => Err(fault(error)),
-    }
+    fs::read(path).map_err(splat_content::file_fault::on_read(path))
 }
 
 pub fn read_saved(path: &Path, campaign: Uuid) -> Result<SavedRun, String> {
@@ -1175,10 +1091,6 @@ pub fn reopen_file(path: &Path, bytes: &[u8], campaign: Uuid) -> Result<SavedRun
     })
 }
 
-pub fn party_at_end(path: &Path, campaign: Uuid) -> Result<BTreeMap<Uuid, (i64, i64)>, String> {
-    Ok(party_hp(&read_saved(path, campaign)?.state))
-}
-
 pub fn party_hp(state: &State) -> BTreeMap<Uuid, (i64, i64)> {
     state
         .participants
@@ -1188,19 +1100,7 @@ pub fn party_hp(state: &State) -> BTreeMap<Uuid, (i64, i64)> {
         .collect()
 }
 
-pub fn fight_summary(path: &Path, campaign: Uuid) -> Result<FightSummary, String> {
-    let run = read_saved(path, campaign)?;
-    Ok(saved_summary(&run))
-}
-
-pub fn saved_summary(run: &SavedRun) -> FightSummary {
-    run.state.summary(run.id)
-}
-
 impl Participant {
-    pub fn row_key(&self) -> &str {
-        self.slot.as_deref().unwrap_or(&self.key)
-    }
     pub fn loot_lines(&self) -> Vec<String> {
         self.changes
             .as_ref()

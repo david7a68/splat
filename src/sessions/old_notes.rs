@@ -354,10 +354,7 @@ impl Sessions {
             why = fault;
         } else {
             let count = step.files.lock().map_or(0, |files| files.files().len());
-            let words = match count {
-                1 => "1 note is now a session.".to_owned(),
-                n => format!("{} are now sessions.", design::count(n, "note", "notes")),
-            };
+            let words = design::count(count, "note is now a session.", "notes are now sessions.");
             let (id, undo) = (
                 step.id,
                 Step {

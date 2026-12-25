@@ -7,7 +7,7 @@ use crate::gui::theme::{L, M, S};
 pub use forms::FormLayout;
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, Pixels, RenderOnce, ScrollHandle,
-    SharedString, Styled, Window, div, prelude::*, px,
+    SharedString, Styled, Window, div, prelude::*,
 };
 pub use results::message_footer;
 
@@ -24,10 +24,8 @@ pub struct Pane {
     /// The place that the page keeps. The keyboard can then stop on the body and scroll it.
     scroll: Option<ScrollHandle>,
     ruled: bool,
-    fit: bool,
     foot: Pixels,
-    /// At the sides, and at the top and the foot.
-    padding: (Pixels, Pixels),
+    padding: Pixels,
     find: Option<(super::FindHandle, Option<SharedString>)>,
     reads: bool,
     rolls_of: Option<ElementId>,
@@ -45,17 +43,12 @@ impl Pane {
             fixed: false,
             scroll: None,
             ruled: false,
-            fit: false,
             foot: Pixels::ZERO,
-            padding: (M, Pixels::ZERO),
+            padding: Pixels::ZERO,
             find: None,
             reads: false,
             rolls_of: None,
         }
-    }
-
-    pub fn form(id: impl Into<ElementId>) -> Self {
-        Self::new(id).flush()
     }
 
     pub fn editor(
@@ -63,14 +56,13 @@ impl Pane {
         header: impl IntoElement,
         body: impl IntoElement,
     ) -> Self {
-        Self::form(id)
+        Self::new(id)
             .fixed()
             .header(header)
             .child(div().flex_1().min_h_0().child(body))
     }
 
     properties! {
-        fit,
         fixed,
         /// `ScrollColumn::foot` of the body.
         foot(Pixels),
@@ -129,12 +121,7 @@ impl Pane {
     }
 
     pub fn inset(mut self) -> Self {
-        self.padding = (M, M);
-        self
-    }
-
-    pub fn flush(mut self) -> Self {
-        self.padding = (Pixels::ZERO, Pixels::ZERO);
+        self.padding = M;
         self
     }
 }
@@ -153,7 +140,7 @@ impl RenderOnce for Pane {
         if let Some(section) = self.review {
             lines.insert(0, section.into_any_element());
         }
-        let compact = self.fit || !self.fixed && !lines.is_empty();
+        let compact = !self.fixed && !lines.is_empty();
         let mut lane = Pixels::ZERO;
         let body = if self.fixed {
             body.size_full().into_any_element()
@@ -186,14 +173,12 @@ impl RenderOnce for Pane {
         let rolled = super::roll_link::answer(rolls, window, cx);
         let compared = self.compared.map(|texts| results::compared(texts, window));
         let footer = results::footer(self.id, lines, compared);
-        let (sides, ends) = self.padding;
-        pane.px(sides)
-            .py(ends)
+        pane.p(self.padding)
             .flex()
             .flex_col()
             .relative()
             .w_full()
-            .when(!self.fit, |pane| pane.h_full())
+            .h_full()
             .min_h_0()
             .when_some(reader, |pane, focus| pane.track_focus(&focus))
             .when_some(find, |pane, find| {

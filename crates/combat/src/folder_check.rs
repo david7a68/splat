@@ -1,5 +1,5 @@
 //! `splat check`: every file of a campaign folder that Splat cannot read, or reads in part.
-use crate::encounter_run::{check_saved_text, read_saved_bytes};
+use crate::encounter_run::{SavedRun, read_saved_bytes};
 use serde_json::Value;
 use splat_campaign::timeline;
 use splat_content::content::{self, Entry};
@@ -13,8 +13,8 @@ use std::{
 fn run_folders(root: &Path, entries: &[Entry]) -> Vec<PathBuf> {
     let campaigns = entries.iter().filter(|entry| entry.kind == "campaign");
     let folders = campaigns.map(|entry| {
-        let storage = entry.fields.get("splat_run_storage");
-        let folder = storage.and_then(|storage| storage.get("directory")?.as_str());
+        let folder = entry.fields.get("splat_run_folder");
+        let folder = folder.and_then(|folder| folder.as_str());
         let manifest = root.join(&entry.path);
         manifest.with_file_name(folder.unwrap_or("Encounter Runs"))
     });
@@ -46,7 +46,7 @@ fn check_run(path: &Path) -> Result<Vec<String>, String> {
     let mut problems = Vec::new();
     check_entries(&value, &mut problems);
     if problems.is_empty() {
-        check_saved_text(&text)?;
+        SavedRun::reopen(text.as_bytes(), None)?;
     }
     Ok(problems)
 }

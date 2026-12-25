@@ -58,7 +58,6 @@ impl Files {
             let path = file.path();
             if path.extension().is_some_and(|ext| ext == "json") {
                 self.update(&path, campaign, now);
-                self.paths.insert(path.clone());
                 present.insert(path);
             }
         }
@@ -81,12 +80,8 @@ impl Files {
     }
 
     fn update(&mut self, path: &Path, campaign: Uuid, now: SystemTime) {
-        let meta = std::fs::symlink_metadata(path);
-        let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
-        if meta.as_ref().is_err_and(gone) {
-            return self.remove(path);
-        }
-        let meta = meta.ok().filter(std::fs::Metadata::is_file);
+        let meta = std::fs::symlink_metadata(path).ok();
+        let meta = meta.filter(std::fs::Metadata::is_file);
         let stamp = meta.as_ref().map(Stamp::of);
         let kept = self.listing.runs.observed_file(path);
         if stamp.is_some() && kept.and_then(|file| file.stamp) == stamp {
@@ -216,8 +211,8 @@ fn closing_a_fight_reads_only_new_or_changed_files() {
 
     let folder = tempfile::tempdir().unwrap();
     let directory = folder.path();
-    let campaign = Uuid::new_v4();
-    let mut run = super::tests::started_run_in(directory, campaign);
+    let mut run = super::tests::started();
+    let campaign = super::tests::stored(&mut run, directory);
     let mut saved = read_saved(run.path().unwrap(), campaign).unwrap();
     let write = |name: &str, saved: &splat_combat::encounter_run::SavedRun| {
         outside::write(directory.join(name), serde_json::to_vec(saved).unwrap()).unwrap();
@@ -264,7 +259,7 @@ fn closing_a_fight_reads_only_new_or_changed_files() {
     // A file that now holds another run's identity is found before an action on it.
     saved.id = Uuid::from_u128(1999);
     write("2000.json", &saved);
-    assert!(listed.runs.recheck(directory, campaign, saved.id).is_err());
+    assert!(super::check_run(directory, campaign, saved.id, &listed.runs).is_err());
     let mut files = run.run_index.files();
     files.refresh(directory, campaign, later).unwrap();
     files.folder(directory);

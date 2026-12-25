@@ -1,6 +1,9 @@
 //! What the Timeline page shows: its filters, its rows and the open event.
 use super::{Book, Event, FightStatus, Kind, checks, choices};
-use crate::design::{self, Color, Status, colors, icons, memo::Revision};
+use crate::design::{
+    self, Color, Status, colors, icons,
+    memo::{Kept, Revision, kept},
+};
 use crate::saved_runs::SavedRuns;
 use splat_content::matching::{LiteralIndex, shelf::has_words};
 use std::{collections::HashSet, path::Path, sync::Arc};
@@ -177,7 +180,7 @@ pub struct TimelinePage {
     opened: bool,
     pub narrow: bool,
     campaign: Option<Uuid>,
-    place_help: Option<(u64, String, PlaceHelp)>,
+    place_help: Kept<(u64, String), PlaceHelp>,
     pub tables: Option<Arc<splat_campaign::loot::Sources>>,
     pub plan_names: PlanNames,
     pub reveal_detail: Option<(String, DetailReveal)>,
@@ -344,23 +347,18 @@ impl TimelinePage {
         words
     }
 
-    pub fn select(&mut self, selected: Option<String>) {
-        self.selected = selected;
-    }
-
     pub fn open_match(&mut self, id: String, book: &Book) {
-        let search = self.filters.search.trim().to_lowercase();
         let event = book.position(&id).map(|at| &book.events()[at]);
-        let target = event.and_then(|event| matching_passage(event, &search));
+        let target = event.and_then(|event| matching_passage(event, &self.filters.search));
         self.reveal_detail = target.map(|(target, _)| (id.clone(), target));
         self.focus_title = false;
-        self.select(Some(id));
+        self.selected = Some(id);
     }
 
     /// Keep new events and events opened from another page visible until the filters change.
     pub fn reveal(&mut self, id: &str, book: &mut Book) {
         book.reveal = book.position(id).map(|_| id.to_owned());
-        self.select(book.reveal.clone());
+        self.selected.clone_from(&book.reveal);
         if book.reveal.is_some() {
             self.include(id);
         }
@@ -382,7 +380,7 @@ impl TimelinePage {
         };
         if book.position(&id).is_none() {
             if self.selected.as_ref() == Some(&id) {
-                self.select(None);
+                self.selected = None;
             }
             return None;
         }
@@ -432,21 +430,16 @@ impl TimelinePage {
         let Some(index) = index.filter(|_| !place.is_empty()) else {
             return PlaceHelp::None;
         };
-        if let Some((seen, words, help)) = &self.place_help
-            && *seen == index.generation()
-            && words == place
-        {
-            return help.clone();
-        }
-        let lower = place.to_lowercase();
-        let help = if let Some(entry) = index.place_named(&lower) {
-            PlaceHelp::Exact(entry.id, entry.name.clone())
-        } else {
+        let key = (index.generation(), place.to_owned());
+        let find = |_: &_| {
+            let lower = place.to_lowercase();
+            if let Some(entry) = index.place_named(&lower) {
+                return PlaceHelp::Exact(entry.id, entry.name.clone());
+            }
             let names = index.place_suggestions(&lower).take(5);
             PlaceHelp::Close(names.map(str::to_owned).collect())
         };
-        self.place_help = Some((index.generation(), place.to_owned(), help.clone()));
-        help
+        kept(&mut self.place_help, key, find).clone()
     }
 
     pub fn act_on_checks(

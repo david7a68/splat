@@ -2,7 +2,6 @@
 
 > Character storage update: the [implemented character cache](character-cache.md)
 > supersedes earlier memory-only restrictions for D&D Beyond character records.
-> Encounter run state and encounter integration remain separate future work.
 
 Status: completed candidate field contract for the note model, for the agreed scope.
 Documentation only; existing settings, credentials and campaign folders are
@@ -112,7 +111,7 @@ The optional text properties `splat_encounter_folder` and `splat_group_folder` i
 campaign, outside `Campaign Package`. The saved run location is `splat_run_folder`
 (default `Encounter Runs`). See [Combat folders](../encounters-and-runs.md#combat-folders).
 
-`splat_encounter` contains `roster`, `sides`, `assumptions`, `completion`, `limits`,
+`splat_encounter` contains `roster`, `sides`, `limits`
 and optional `phases`, `containers`, `objects`, and `strategies`.
 
 An encounter's optional `combat_sync` defaults to true. With it true, linked party members start
@@ -250,8 +249,7 @@ if both sides are hostile, both declare it. Same-side participants are allies
 unless a source-specific relation says otherwise; different-side participants
 not declared hostile are neutral. For XP, Enemies always count as foes. A custom side
 counts if its own `hostile_to` includes `party`. New custom sides start this way.
-The folded encounter data records `side_rules: 1` for custom sides. An empty
-`hostile_to` list means the side is neutral. Side changes are explicit and do
+An empty `hostile_to` list means the side is neutral. Side changes are explicit and do
 not infer party membership. A strategy selects among legal relations, not name strings.
 
 `containers` is an ordered list `{key, setup: EntryRef}` for standalone container
@@ -412,9 +410,8 @@ tags under Splat fields are included. Display renames must not change mechanics.
 A roster slot's `overrides` are part of its projection, in whole. This is a stated exception
 to excluding labels and prose: `name` and `note` count too, so any changed override changes
 the fingerprint. A slot with no overrides adds nothing, so its digest stays as it was and the
-format name does not change. `content::overrides::roster_fingerprint` computes this roster
-component. No seed writer exists yet, so nothing calls it at runtime. An encounter group added
-by hand is not a seed input, because manual encounters cannot be regenerated from a seed alone.
+format name does not change. No seed writer exists yet. An encounter group added by hand is not
+a seed input, because manual encounters cannot be regenerated from a seed alone.
 
 Normalize finite decimal measurements to exact reduced rationals in canonical
 units (kg, l, feet, seconds), preserving unknown as a typed unknown rather than

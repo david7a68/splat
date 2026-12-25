@@ -2,7 +2,6 @@
 name = "splat-design"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.95"
 publish = false
 
 [features]
@@ -10,10 +9,8 @@ test-support = []
 
 [dependencies]
 similar = "2.7"
-splat-campaign = { path = "../../crates/campaign" }
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
-splat-campaign = { path = "../../crates/campaign", features = ["test-support"] }
 proc-macro2.workspace = true
 syn = { version = "2.0.119", features = ["full", "visit", "extra-traits"] }

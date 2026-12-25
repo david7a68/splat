@@ -9,8 +9,8 @@ use crate::gui::kit::{find, refresh_next_frame, reveal, v_flex};
 use crate::gui::theme::{S, Type, colors};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Display, Element, ElementId, FlexDirection,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point,
-    Style, Styled, Window, fill, point, px, relative, size,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Style,
+    Styled, Window, fill, point, px, relative, size,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -288,8 +288,6 @@ pub(super) struct PlacedRows {
 #[derive(Clone)]
 pub(crate) struct PlacedReport {
     pub bounds: Bounds<Pixels>,
-    pub visible: Range<Pixels>,
-    pub rows: Vec<(usize, Option<usize>, Pixels)>,
     /// With `CHECK_EVERY_ROW`, the document's height with each row laid out alone.
     pub fresh: Option<Pixels>,
 }
@@ -299,17 +297,10 @@ impl PlacedRows {
     fn report(
         &self,
         bounds: Bounds<Pixels>,
-        visible: &Range<Pixels>,
         (layout, built): (&Layout, &BTreeSet<usize>),
         window: &mut Window,
         cx: &mut App,
     ) {
-        let top = bounds.top();
-        let row = |slot: &Slot| self.draw.rows[slot.row].source.start;
-        let slots = built.iter().map(|slot| &layout.slots[*slot]);
-        let rows = slots
-            .filter(|slot| !slot.hole)
-            .map(|slot| (slot.row, Some(row(slot)), top + slot.top));
         let fresh = super::CHECK_EVERY_ROW.get().then(|| {
             let room = size(
                 AvailableSpace::Definite(bounds.size.width),
@@ -329,12 +320,7 @@ impl PlacedRows {
                 (built.len(), self.draw.rows.len()),
             )
         });
-        super::LAST_PLACED.set(Some(PlacedReport {
-            bounds,
-            visible: top + visible.start..top + visible.end,
-            rows: rows.collect(),
-            fresh,
-        }));
+        super::LAST_PLACED.set(Some(PlacedReport { bounds, fresh }));
     }
 
     fn row(&self, row: &Row, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -577,14 +563,14 @@ impl Element for PlacedRows {
             top,
             bottom: top + layout.total,
             built: Vec::new(),
-            settled: complete,
             layout: layout.clone(),
             rows: self.draw.rows.clone(),
             heights: self.heights.clone(),
         };
-        let built = self.built(&layout, visible.clone(), mask.size.height);
+        let mut settled = complete;
+        let built = self.built(&layout, visible, mask.size.height);
         #[cfg(test)]
-        self.report(bounds, &visible, (&layout, &built), window, cx);
+        self.report(bounds, (&layout, &built), window, cx);
         for slot in built {
             let place = &layout.slots[slot];
             let bounds_y = top + place.top..top + layout.end(slot);
@@ -600,7 +586,7 @@ impl Element for PlacedRows {
             let mut heights = self.heights.borrow_mut();
             if complete && heights.measured(place, height) {
                 heights.layout = None;
-                placement.settled = false;
+                settled = false;
             }
             drop(heights);
             element.prepaint_at(point(bounds.left(), top + place.top), window, cx);
@@ -610,7 +596,7 @@ impl Element for PlacedRows {
             self.marks = line.marks();
         }
         if complete {
-            if !placement.settled {
+            if !settled {
                 refresh_next_frame(window);
             }
             self.land(top, &layout, above, window, cx);

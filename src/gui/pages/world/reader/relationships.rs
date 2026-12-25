@@ -4,7 +4,7 @@ use super::choices::ValueChoices;
 use super::values::{NOT_FOUND, SEVERAL, link_key};
 use super::{Host, SplatRoot, kit, link_press, new_place_choices, on_note, theme};
 use crate::gui::icons;
-use crate::gui::pages::world::{Handler, on_words};
+use crate::gui::pages::world::Handler;
 use crate::lookup::{ContentIndex, card::Destination};
 use crate::world::{self, Creation, FieldCreation, Part};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window};
@@ -228,7 +228,7 @@ pub(super) fn form(
         .placeholder("E.g. Mentor of")
         .width(theme::XXL * 5.0)
         .focus(focus)
-        .on_change(on_words(cx, move |root, words| {
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
             let form = host.reader(root).relating.as_mut();
             if let Some(form) = form.filter(|form| form.note == id) {
                 words.clone_into(&mut form.word);

@@ -16,10 +16,6 @@ pub(super) const FOLDER_HELP: &str =
     "Choose a folder or type a new one. Splat creates it with the entry.";
 const WHOLE: &str = "Uses every entry in this package, also the ones that you add later.";
 
-fn named(words: String) -> ElementId {
-    ElementId::Name(words.into())
-}
-
 fn use_box(
     id: &'static str,
     checked: bool,
@@ -203,7 +199,7 @@ pub(super) fn folder_combo(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let menu = named(format!("{id}-menu"));
+    let menu = ElementId::from(format!("{id}-menu"));
     let kept = &mut root.pages.library.folders;
     let open = kit::menu::is_open(&menu, window, cx);
     match place.filter(|_| open) {
@@ -221,11 +217,11 @@ pub(super) fn folder_combo(
     let query = value.to_lowercase();
     let folders = folders.filter(|folder| value == usual || folder.to_lowercase().contains(&query));
     let words = "Suggestions for Folder";
-    let button = kit::IconButton::new(named(format!("{id}-suggest")), icons::DOWN, words);
+    let button = kit::IconButton::new(format!("{id}-suggest"), icons::DOWN, words);
     let main = [("Main folder", "")].into_iter();
     let choices = main.chain(folders.map(|folder| (folder.as_str(), folder.as_str())));
     let suggestions = choices.fold(
-        kit::MenuButton::icon(menu, button),
+        kit::MenuButton::new(menu, button),
         |menu, (label, folder)| {
             let (set, chosen) = (set.clone(), folder.to_owned());
             menu.item(
@@ -373,10 +369,7 @@ fn new_package(
         let library = &mut root.app.library;
         // A path compares equal with and without its last slash.
         if folder.as_os_str() != library.package_parent(&root.app.campaigns).as_os_str() {
-            library.edit_new_package(|form| {
-                form.folder = Some(folder.to_owned());
-                form.folder_changed = true;
-            });
+            library.edit_new_package(|form| form.folder = Some(folder.to_owned()));
         }
     };
     let parent = library.package_parent(campaigns).display().to_string();
@@ -445,14 +438,9 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
             library.form = Form::Closed;
             library.choose_scope(library::Scope::Package(id));
         };
-        let show = quiet(
-            named(format!("library-show-{id}")),
-            "Show entries",
-            show,
-            cx,
-        )
-        .name(format!("Show the entries of {label}"));
-        let id = named(format!("library-unregister-{id}"));
+        let show = quiet(format!("library-show-{id}"), "Show entries", show, cx)
+            .name(format!("Show the entries of {label}"));
+        let id = format!("library-unregister-{id}");
         let button = quiet(id, "Remove from Splat", unregister, cx)
             .name(format!("Remove {label} from Splat"))
             .blocked(library.page_locked());
@@ -479,8 +467,5 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
             root.back_from_form(window, cx);
             cx.notify();
         }));
-    div()
-        .id("library-package-form")
-        .child(form.child(kit::button::line([close])))
-        .into_any_element()
+    form.child(kit::button::line([close])).into_any_element()
 }

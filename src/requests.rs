@@ -57,7 +57,7 @@ pub enum Ask {
     NpcMade(Campaign, MadeNote),
     Copy(CopySource),
     /// This campaign's settings file changed.
-    Manifest(PathBuf),
+    Manifest,
     CampaignWritten,
     ReadFiles,
     ReadRuns,

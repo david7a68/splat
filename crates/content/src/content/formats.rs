@@ -318,14 +318,10 @@ pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
         }
     }
     let line = |key: &str| {
-        text.lines()
-            .position(|s| {
-                !s.starts_with([' ', '\t'])
-                    && s.split_once(':').is_some_and(|(k, _)| {
-                        serde_yaml_ng::from_str::<Value>(k).is_ok_and(|v| v.as_str() == Some(key))
-                    })
-            })
-            .map_or(1, |i| i + 1)
+        let at = text
+            .lines()
+            .position(|line| super::line_key(line).as_deref() == Some(key));
+        at.map_or(1, |at| at + 1)
     };
     list_formats::read(text, fields, &mut flags);
     let kind = fields.field("splat_kind").as_str().unwrap_or("").to_owned();
@@ -509,7 +505,7 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
         &original.kind,
         original.fields.contains_key("splat_character"),
     ) {
-        stat_blocks::data_roots(&original.kind)
+        stat_blocks::roots(&original.kind)
     } else {
         &[]
     };
@@ -605,16 +601,6 @@ pub fn one_or_many(value: &Value) -> Vec<&str> {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub static READABLE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-#[cfg_attr(not(any(test, feature = "test-support")), allow(unused_variables))]
-fn visited(entries: usize) {
-    #[cfg(any(test, feature = "test-support"))]
-    READABLE_VISITS.with(|count| count.set(count.get() + entries));
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Readable {
     entries: Vec<Entry>,
@@ -627,7 +613,6 @@ pub struct Readable {
 impl Readable {
     pub fn new<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
         let entries: Vec<Entry> = entries.into_iter().cloned().collect();
-        visited(entries.len());
         let mut index = Self::default();
         fn add(map: &mut HashMap<String, Vec<usize>>, key: String, at: usize) {
             let list = map.entry(key).or_default();
@@ -667,7 +652,6 @@ impl Readable {
         let Some(places) = map.get(&fold(name)) else {
             return vec![];
         };
-        visited(places.len());
         places
             .iter()
             .map(|&i| &self.entries[i])
@@ -702,7 +686,6 @@ impl Readable {
 
     pub fn entry(&self, id: Uuid) -> Option<&Entry> {
         let at = *self.by_id.get(&id)?.first()?;
-        visited(1);
         Some(&self.entries[at])
     }
 
@@ -765,7 +748,6 @@ impl Readable {
                 self.found(&self.by_file, target, &keep)
             } else {
                 for at in self.identities(raw) {
-                    visited(1);
                     let entry = &self.entries[at];
                     if keep(entry) {
                         return Ok(entry.id);
@@ -907,7 +889,7 @@ pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String>
         .then(|| stat_blocks::section_and_extras(&entry.fields, kind))
         .transpose()?;
     let table_roots = match stats {
-        Some(_) => stat_blocks::data_roots(kind),
+        Some(_) => stat_blocks::roots(kind),
         None => &[],
     };
     let mut changes: Vec<_> = table_roots.iter().map(|root| (*root, None)).collect();

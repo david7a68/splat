@@ -11,7 +11,10 @@ pub use text::EntryText;
 use crate::design::memo::{Memo, Revision};
 use crate::design::reader::human_label;
 use crate::gui::kit;
-use crate::gui::kit::{event_handler, markdown::FOCUSED};
+use crate::gui::kit::{
+    event_handler,
+    markdown::{FOCUSED, Resolve, host},
+};
 use crate::gui::pages::party::Member;
 use crate::gui::theme::{L, M, READER_MEASURE, S, Type, XL, XXL, colors};
 use crate::library::spells::{Resolved, SpellTile};
@@ -33,7 +36,6 @@ pub use crate::gui::kit::markdown::OnNote;
 type OnOpen = Rc<dyn Fn(&EntryLink, &mut Window, &mut App)>;
 pub type OnNamed = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnFixLine = Rc<dyn Fn(&usize, &mut Window, &mut App)>;
-type Resolve = Rc<dyn Fn(&LinkTarget, Option<&NoteFile>, &App) -> Option<Destination>>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntryLink {
@@ -414,11 +416,6 @@ impl RenderOnce for EntryView {
         let links = self.links.clone();
         self.build(&*links, 1, window, cx).0
     }
-}
-
-fn host(cx: &App) -> Option<StateContext> {
-    cx.try_global::<kit::markdown::Host>()
-        .map(|host| host.0.clone())
 }
 
 type Keys = Rc<std::cell::RefCell<HashMap<String, FocusHandle>>>;
@@ -900,12 +897,7 @@ pub(crate) fn lookup_subtitle(item: &Item, member: Option<String>) -> AnyElement
     let read = external.and_then(|sheet| sheet.get("fetched_at")?.as_u64());
     let read = read.map(|read| crate::hermetic::now().saturating_sub(read));
     let read = read.map(|age| format!("Character · Sheet read {}", fetch_age(age)));
-    let spell = item.entry.fields.get("splat_spell");
-    let mut subtitle = crate::library::rule_kind(
-        &item.subtitle,
-        spell.and_then(crate::library::spell_kind),
-        item.is_builtin(),
-    );
+    let mut subtitle = crate::library::rule_kind(&item.subtitle, item.is_builtin());
     if !item.is_builtin() && !item.owner.is_empty() {
         subtitle.push_str(&format!(" · {}", item.owner));
     }
@@ -976,13 +968,6 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
 mod tests;
 
 #[cfg(test)]
-pub(crate) fn assert_quiet_frame(shell: &mut crate::gui::harness::Shell, host: &str) {
-    if let Err(loud) = quiet_frame(shell, host) {
-        panic!("{loud}");
-    }
-}
-
-#[cfg(test)]
 pub(crate) fn quiet_frame(
     shell: &mut crate::gui::harness::Shell,
     host: &str,
@@ -996,7 +981,7 @@ pub(crate) fn quiet_frame(
     };
     Err(format!(
         "{host}: a frame where nothing changed did work over an entry's words, in two frames: \
-         {first:?} and {second:?} ([parse, reading, text, resolve, compare])"
+         {first:?} and {second:?} ([parse, reading, text, compare, scope, rank, closure, user])"
     ))
 }
 

@@ -3,6 +3,7 @@ use super::{FoldMark, FoldOf, Inputs, Source};
 use crate::lookup::{ContentIndex, MISSING_LINK, NoteFile, WikiLink};
 use crate::markdown_view::NOTE_LINK;
 use pulldown_cmark::{CowStr, Event, HeadingLevel, LinkType, Tag, TagEnd};
+pub(super) use splat_content::content::written::holds as commented;
 use splat_content_ui::note_editor::addresses::with_addresses;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -244,13 +245,6 @@ pub(crate) fn relative_note(
         Ok(note) => format!("{NOTE_LINK}{note}"),
         Err(missing) => format!("{MISSING_LINK}{missing}"),
     })
-}
-
-pub(super) fn commented(comments: &[Range<usize>], at: usize) -> bool {
-    let next = comments.partition_point(|comment| comment.end <= at);
-    comments
-        .get(next)
-        .is_some_and(|comment| comment.contains(&at))
 }
 
 pub(super) fn outside(range: &Range<usize>, comments: &[Range<usize>]) -> Vec<Range<usize>> {

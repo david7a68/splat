@@ -84,24 +84,22 @@ fn pick(root: &mut SplatRoot, matches: &Matches, row: usize, window: &Window) {
     {
         return super::error(root, why);
     }
-    let entry = &matches.index.items[matches.rows[row]].entry;
-    let now = super::super::world::world(root).filter(|(_, now)| {
-        now.campaign == matches.index.campaign && now.generation() == matches.index.generation()
+    // The rows are of this read, so their notes are still the same.
+    let index = &matches.index;
+    let same = super::super::world::world(root).is_some_and(|(_, now)| {
+        now.campaign == index.campaign && now.generation() == index.generation()
     });
-    let item = now.as_ref().and_then(|(campaign, now)| {
-        let item = &now.items[now.campaign_file(campaign.id, &entry.path)?];
-        (item.entry.id == entry.id && world::is_world(item)).then_some(item)
-    });
-    match (item, &now) {
-        (Some(item), Some((_, now))) if now.duplicate_copies(item).is_some() => super::error(
+    let item = &index.items[matches.rows[row]];
+    if !same {
+        super::error(root, "The note changed. Choose it again.".into());
+    } else if index.duplicate_copies(item).is_some() {
+        let path = &item.entry.path;
+        super::error(
             root,
-            format!(
-                "{} shares an ID with another file. Repair the copies in World first.",
-                entry.path
-            ),
-        ),
-        (Some(item), _) => super::place_note(root, item, Some(placement), window),
-        _ => super::error(root, "The note changed. Choose it again.".into()),
+            format!("{path} shares an ID with another file. Repair the copies in World first."),
+        );
+    } else {
+        super::place_note(root, item, Some(placement), window);
     }
 }
 
@@ -385,9 +383,7 @@ fn create(
     }
     let place = root.pages.canvas.search().place.as_ref();
     let made = world::create_placed(&campaign, Some(&index), place, &name, kind, "")?;
-    let changed = crate::lookup::Changed::note(campaign.id, &made.relative);
-    root.app.lookup.files_written(changed);
-    root.app.lookup.files_changed = true;
+    crate::gui::links::note_written(root, campaign.id, &made.relative);
     if let Some(board) = super::board_focus(root) {
         window.focus(&board, cx);
     }

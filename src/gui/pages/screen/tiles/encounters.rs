@@ -2,7 +2,7 @@
 //! are still to come, and the ended ones.
 use super::super::listed_fight;
 use super::super::tile::{Control, Room, RowAct, RowContent, RowControls, View};
-use crate::encounter_run::{Run, RunGroup, RunTarget, Standing};
+use crate::encounter_run::{CONTINUE_DISK_CHANGED, Run, RunGroup, RunTarget, Standing};
 use crate::encounters::ListAction;
 use crate::gui::pages::sessions::with_plan;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeFace as _, XS, colors};
@@ -27,7 +27,7 @@ pub(super) fn view(room: &mut Room) -> View {
         let rows = sessions.plan_rows(shown, book, plan.files(), index);
         let coming = rows.map(|rows| coming(&rows, book, plan, index));
         // A fight that ended goes on by the Timeline.
-        let unsettled = book.conflict().then_some(Run::UNSETTLED);
+        let unsettled = book.conflict().then_some(CONTINUE_DISK_CHANGED);
         (coming, plan.blocked.or(unsettled).map(str::to_owned))
     });
     let Some((coming, blocked)) = found else {
@@ -38,10 +38,7 @@ pub(super) fn view(room: &mut Room) -> View {
         Err(fault) => return View::missing(fault.words, Some(fault.next)),
     };
     if coming.is_empty() {
-        let open = room.link("plan", "Open Session", |root, _, cx| {
-            open_plan(root);
-            root.show_page(crate::Page::Sessions, cx);
-        });
+        let open = room.link("plan", "Open Session", |root, _, _| read(root, None));
         return View::empty(NOTHING_LEFT, Some(open.into_any_element()));
     }
     let run = room.root.app.encounters.run().map(Run::id);
@@ -281,15 +278,11 @@ fn read(root: &mut SplatRoot, id: Option<Uuid>) {
         root.app.lookup.open_id(id);
         super::super::show_link(root);
     } else {
-        open_plan(root);
+        let sessions = &mut root.app.sessions;
+        if sessions.gv_go_to_shown().is_ok() && !sessions.gv_locked() && !sessions.agenda_open() {
+            sessions.toggle_agenda();
+        }
         root.app.page = crate::Page::Sessions;
-    }
-}
-
-fn open_plan(root: &mut SplatRoot) {
-    let sessions = &mut root.app.sessions;
-    if sessions.gv_go_to_shown().is_ok() && !sessions.gv_locked() && !sessions.agenda_open() {
-        sessions.toggle_agenda();
     }
 }
 

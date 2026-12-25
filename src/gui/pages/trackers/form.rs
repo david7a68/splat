@@ -118,7 +118,7 @@ pub(super) fn menu(
             }
         })
     };
-    let menu = kit::MenuButton::icon(name_id(format!("tracker-menu-{key}")), button)
+    let menu = kit::MenuButton::new(name_id(format!("tracker-menu-{key}")), button)
         .item(kit::MenuItem::new("Edit tracker…").on_click(action(false)))
         .item(
             kit::MenuItem::new("Open note")
@@ -195,7 +195,6 @@ pub(crate) fn dialog(
         .on_change(kit::on_edit(cx, move |root, text: &str| {
             root.app.tracker_forms.type_in(field, text)
         }))
-        .on_escape(kit::on_act(cx, close))
         .on_enter(kit::on_act(cx, save));
         div()
             .flex_1()

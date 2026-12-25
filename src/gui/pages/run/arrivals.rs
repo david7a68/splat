@@ -236,7 +236,6 @@ pub(super) fn drop_zone(
     kit::drag::target(
         zone.id(id).rounded(theme::RADIUS_CONTROL),
         |_: &GroupDrag, _: &gpui::App| true,
-        |_| kit::drag::Mark::Into,
         on_value(cx, |run, drag: &GroupDrag| run.add_group_from_panel(drag.0)),
     )
 }
@@ -253,11 +252,7 @@ fn group_row(
     let name = run.arrival_offer.label(group);
     let blocked = run.group_waits(group);
     let blank = run.group_blank_initiative(group);
-    let changed = group
-        .members
-        .iter()
-        .any(|member| member.overrides.changes_creature());
-    let changed = if changed { ". Changed." } else { "" };
+    let changed = if group.changed() { ". Changed." } else { "" };
     let (grip_name, color) = match &blocked {
         Some(reason) => {
             let words = format!("{name} cannot join now{changed} {reason}");

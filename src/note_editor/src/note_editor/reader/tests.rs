@@ -1,15 +1,16 @@
 use super::*;
+use crate::note_editor::Selection;
 use crate::note_editor::markdown_keys::MarkdownKey::{
     Emphasis, Enter, Level, Nest, Strong, Unmark, Unnest,
 };
-use crate::note_editor::markdown_keys::{MarkdownKey, markdown_key};
+use crate::note_editor::markdown_keys::{MarkdownKey, propose};
 
 /// `‸` is the caret, `«` and `»` the ends of a selection.
 fn press(key: MarkdownKey, marked: &str) -> Option<String> {
     let words = marked.replace(['‸', '«', '»'], "");
     let start = marked.find(['‸', '«']).unwrap();
     let end = marked.find('»').map_or(start, |end| end - '«'.len_utf8());
-    let proposal = markdown_key(key, &words, start..end, false)?;
+    let proposal = propose(key, &words, Selection::of(start..end, false), None)?;
     if !accepts(&words, &proposal) {
         return None;
     }

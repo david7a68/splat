@@ -22,10 +22,7 @@ const RESULT_ROW: gpui::Pixels = gpui::px(40.0);
 const GENERATED: &str = "LookupGeneratedNpc";
 
 pub(crate) fn generated_focused(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|context| context.contains(GENERATED))
+    kit::field::in_context(GENERATED, window)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -127,10 +124,7 @@ pub(crate) fn view(
         );
     }
     let Some(index) = lookup.index() else {
-        let busy = kit::h_flex()
-            .gap(S)
-            .child(kit::icon(icons::BUSY, Type::Body, colors().connection.busy))
-            .child(kit::text(Type::Body, colors().muted, "Reading content…"));
+        let busy = kit::reading("Reading content…");
         return column
             .children(lookup.error.is_none().then_some(busy))
             .into_any_element();
@@ -250,7 +244,6 @@ pub(crate) fn view(
             });
             let generate = starts.then(|| generate(root, cx)).flatten();
             kit::Pane::new("lookup-nothing")
-                .flush()
                 .children(choices)
                 .children(help)
                 .children(generate.map(|act| kit::button::flush_line([act]).pt(S)))
@@ -463,11 +456,7 @@ fn open_page(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     if let Some(found) = state.jump.find.current_match() {
         if let Some(campaign) = root.app.campaigns.active_id()
             && let Some(bytes) = found.source.clone()
-            && let Some(snapshot) = root
-                .app
-                .world_notes
-                .texts()
-                .snapshot(campaign, open.file.id)
+            && let Some(snapshot) = root.app.world_notes.snapshot(campaign, open.file.id)
         {
             open.passage = crate::world::Passage::found(&snapshot.words, bytes);
         }
@@ -555,9 +544,8 @@ fn results(
                 root.pages.lookup.creating = !creating;
             }))
     });
-    let form = create.is_some() && creating;
     let line = result_line(all, kinds, create, width, window, cx);
-    let form = form.then(|| creation(root, window, cx)).flatten();
+    let form = creating.then(|| creation(root, window, cx)).flatten();
     kit::v_flex()
         .child(list)
         .child(line)
@@ -596,8 +584,7 @@ fn result_line(
         });
         let button = Button::quiet(id.clone(), words.clone())
             .hint("Show only these")
-            .density(Density::Read)
-            .on_click(show);
+            .density(Density::Read);
         room -= button.width(window);
         // The last kind needs no room for the menu.
         let kept = if at + 1 == kinds.len() {
@@ -606,12 +593,9 @@ fn result_line(
             more(true).width(window)
         };
         if menu.is_none() && room >= kept {
-            acts.push(button);
+            acts.push(button.on_click(show));
             continue;
         }
-        let show = kit::clicked(cx, move |root: &mut SplatRoot| {
-            root.app.lookup.show_kind(kind)
-        });
         let rest = menu.unwrap_or_else(|| kit::MenuButton::new("lookup-kinds", more(at > 0)));
         menu = Some(rest.item(kit::MenuItem::keyed(id, words).on_click(show)));
     }
@@ -922,7 +906,7 @@ fn result_commands(
         file.as_ref().and_then(|file| {
             let index = root.app.lookup.index()?;
             let context = splat_note_editor::LinkContext::Prose;
-            let link = crate::gui::links::written_entry_link(&index, file, None, context).ok()?;
+            let link = crate::gui::links::written_entry_link(&index, file, context).ok()?;
             Some(("Copy link", link.text().to_owned()))
         })
     };
@@ -1086,7 +1070,7 @@ fn card(
     let name_error = lookup.here.create_error.as_ref();
     let destination = match name_error.filter(|error| crate::world::entry_name_error(error)) {
         Some(reason) => Err(reason.clone()),
-        None => crate::world::npc_destination(Some(&index), &held.npc.name),
+        None => crate::world::npc_destination(&index, &held.npc.name),
     };
     let place = reader::creation_place(
         "lookup-generated-place",
@@ -1245,7 +1229,6 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
         .compact();
     let column = column.child(text).pr(S).child(kit::markdown::select::end());
     kit::Pane::new(("lookup-written", at))
-        .flush()
         .scroll_ruled(&view.scroll)
         .find_in_header(&find)
         .header(name)

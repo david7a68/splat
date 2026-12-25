@@ -160,7 +160,6 @@ struct Scope {
 
 pub struct Header {
     name: SharedString,
-    title: Option<(AnyElement, Pixels)>,
     scope: Option<Scope>,
     tabs: Option<Segmented>,
     count: Option<SharedString>,
@@ -177,7 +176,6 @@ impl Header {
     pub fn new(name: impl Into<SharedString>) -> Self {
         Self {
             name: name.into(),
-            title: None,
             scope: None,
             tabs: None,
             count: None,
@@ -189,12 +187,6 @@ impl Header {
             main: None,
             more: Vec::new(),
         }
-    }
-
-    /// A control in place of the name, and its width.
-    pub fn title(mut self, title: impl IntoElement, width: Pixels) -> Self {
-        self.title = Some((title.into_any_element(), width));
-        self
     }
 
     /// What the page shows: a menu directly after the name. When every other part gave way, it
@@ -300,10 +292,7 @@ impl Header {
             let line = line.with_tooltip(words.clone());
             kit::named_target(line, gpui::Role::Status, words)
         });
-        let (title, _) = self.title.unwrap_or_else(|| {
-            let words = kit::text(Type::Title, colors().text, self.name.clone());
-            (words.truncate().into_any_element(), px(0.0))
-        });
+        let title = kit::text(Type::Title, colors().text, self.name.clone()).truncate();
         let beside = match self.tabs.is_some() || self.switch.is_some() {
             true => Type::Body,
             false => Type::Title,
@@ -391,10 +380,7 @@ impl Header {
 
     /// The most that `room` can show in one line. Below that, the title is cut.
     fn fit(&self, room: Pixels, window: &Window) -> Shown {
-        let title = match &self.title {
-            Some((_, width)) => *width,
-            None => kit::measure::width(window, Type::Title, &self.name),
-        };
+        let title = kit::measure::width(window, Type::Title, &self.name);
         let scope = self.scope.as_ref().map_or(px(0.0), |scope| M + scope.whole);
         let count = self.count.as_ref();
         let count = count.map(|words| kit::measure::width(window, Type::Small, words));
@@ -488,16 +474,8 @@ fn ruled(row: Div) -> Div {
         .child(kit::gap(L))
 }
 
-pub struct Action(AnyElement);
-
-impl<T: IntoElement> From<T> for Action {
-    fn from(control: T) -> Self {
-        Self(control.into_any_element())
-    }
-}
-
 /// The header of a session while it records or while its form is open. It can take more lines.
-pub fn header(heading: Div, actions: Vec<Action>, held: Option<StatusLink>) -> Div {
+pub fn header(heading: Div, actions: Vec<AnyElement>, held: Option<StatusLink>) -> Div {
     framed(wrapping_row(), heading, actions, held.map(beside_acts))
 }
 
@@ -505,7 +483,7 @@ pub fn header(heading: Div, actions: Vec<Action>, held: Option<StatusLink>) -> D
 /// link to an unsaved form is only its mark.
 pub fn header_line(
     heading: Div,
-    actions: Vec<Action>,
+    actions: Vec<AnyElement>,
     held: Option<StatusLink>,
     tight: bool,
 ) -> Div {
@@ -521,7 +499,7 @@ fn beside_acts(link: StatusLink) -> Div {
 }
 
 /// The link to an unsaved form stands last, because it comes and goes and the acts stay.
-fn framed(row: Div, heading: Div, actions: Vec<Action>, held: Option<Div>) -> Div {
+fn framed(row: Div, heading: Div, actions: Vec<AnyElement>, held: Option<Div>) -> Div {
     let mut row = row.min_h(Density::Scan.control()).gap_y(XS).child(heading);
     if !actions.is_empty() {
         row = row.gap_x(L).child(action_group(actions));
@@ -529,12 +507,12 @@ fn framed(row: Div, heading: Div, actions: Vec<Action>, held: Option<Div>) -> Di
     ruled(row.children(held))
 }
 
-pub fn action_group(actions: Vec<Action>) -> Div {
+pub fn action_group(actions: Vec<AnyElement>) -> Div {
     wrapping_row()
         .flex_none()
         .max_w_full()
         .gap(px(design::ACTION_GAP))
-        .children(actions.into_iter().map(|action| action.0))
+        .children(actions)
 }
 
 #[cfg(test)]

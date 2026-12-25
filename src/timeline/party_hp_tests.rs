@@ -410,46 +410,13 @@ impl Desk {
         let file = splat::content::yaml::words(&self.setups[at].heroes).unwrap();
         self.setups[at].heroes = serde_yaml_ng::from_str(&file).unwrap();
         self.setups[at].undo.clear();
-        let old = self.below(4) == 0 && self.of_an_older_splat(page, at);
-        let which = if old { "old setup" } else { "setup" };
-        format!("{which} {at} opens")
+        format!("setup {at} opens")
     }
 
     fn joins(&mut self, at: usize, hero: usize) {
         let sheet = [self.sheet(hero).hp, Some(SHEET.temp)];
         let mark = Mark::new(sheet, SHEET.max, [true; 2]);
         self.setups[at].heroes[hero] = Some((sheet, mark));
-    }
-
-    /// The file of this setup knows only the order of the last rest.
-    fn of_an_older_splat(&mut self, page: usize, at: usize) -> bool {
-        let rest = self
-            .model
-            .view(page)
-            .into_iter()
-            .rfind(|did| did.what == Rest);
-        let event = rest.as_ref().map(|rest| &rest.event);
-        // The order of a rest that waits can still grow.
-        let mut waiting = self.model.waiting.iter();
-        if self.model.by_hand().is_some() || waiting.any(|rest| Some(&rest.event) == event) {
-            return false;
-        }
-        let order = event.map_or(0, |event| {
-            let at = self.book.position(event).unwrap();
-            self.book.events[at].starting_hp_order()
-        });
-        let party = [0, 1].map(|hero| (id(hero), self.sheet(hero), [self.own[hero], None]));
-        let carry = self.story(page).carry(party.into_iter());
-        for hero in 0..HEROES {
-            let Some((now, mark)) = &mut self.setups[at].heroes[hero] else {
-                continue;
-            };
-            *mark = carry.old_mark(id(hero), SHEET.max, order);
-            let hp = now[0];
-            let time = (self.model).place_after(rest.clone(), Where::Setup(at), hero, None);
-            self.model.in_setup(page, time, at, hero, hp);
-        }
-        true
     }
 
     /// The sync of the setup stops, and the setup goes to its file.

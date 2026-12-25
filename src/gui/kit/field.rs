@@ -752,7 +752,6 @@ enum Surface {
 
 #[derive(Default)]
 struct EditorSettings {
-    placeholder: SharedString,
     name: Option<SharedString>,
     /// 4 when the page gives none.
     rows: Option<usize>,
@@ -766,7 +765,6 @@ struct EditorSettings {
     text_type: Option<Type>,
     read_only: bool,
     links: Option<Links>,
-    indent: bool,
 }
 
 #[derive(Clone, Default)]
@@ -780,9 +778,8 @@ pub(super) struct Links {
 pub struct EditorHandle(Entity<FieldState<TextareaMode>>, Entity<TextareaState>);
 
 impl EditorHandle {
-    pub fn new(placeholder: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Self {
-        let placeholder = placeholder.into();
-        let input = cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder));
+    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        let input = cx.new(|cx| TextareaState::new(window, cx));
         let state = cx.new(|cx| FieldState::create(input.clone(), window, cx));
         Self(state, input)
     }
@@ -796,27 +793,13 @@ impl EditorHandle {
     }
 
     pub fn select(&self, range: Range<usize>, cx: &mut App) {
-        self.select_with_direction(range, false, cx);
-    }
-
-    #[cfg(test)]
-    pub fn selection(&self, cx: &App) -> Range<usize> {
-        self.selected(cx).0
+        self.1
+            .update(cx, |input, cx| input.set_selected_range(range, cx));
     }
 
     pub fn selected(&self, cx: &App) -> (Range<usize>, bool) {
         let input = self.1.read(cx);
         (input.selected_range(), input.is_selection_reversed())
-    }
-
-    pub fn select_with_direction(&self, range: Range<usize>, reversed: bool, cx: &mut App) {
-        self.1.update(cx, |input, cx| {
-            input.set_selected_range_with_direction(range, reversed, cx);
-        });
-    }
-
-    pub fn shown_words(&self, cx: &App) -> SharedString {
-        self.0.read(cx).last.clone()
     }
 
     #[cfg(test)]
@@ -835,17 +818,8 @@ impl EditorHandle {
         });
     }
 
-    #[cfg(test)]
-    pub(crate) fn input(&self) -> Entity<TextareaState> {
-        self.1.clone()
-    }
-
     pub fn bounds_at(&self, at: usize, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
         self.1.read(cx).range_to_bounds(&(at..at))
-    }
-
-    pub fn caret_bounds(&self, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
-        self.bounds_at(self.caret(cx), cx)
     }
 
     pub fn focused(&self, window: &Window, cx: &App) -> bool {
@@ -885,14 +859,12 @@ impl TextEditor {
 
     properties! {
         in set:
-        indent(bool),
         read_only(bool),
         focus(bool),
         mono,
         name(text),
         rows(usize),
         text_type(Type),
-        placeholder(impl Into<SharedString>),
         on_change(fn(&str)),
     }
 
@@ -937,7 +909,7 @@ impl RenderOnce for TextEditor {
             Some(handle) => handle.0.clone(),
             None => window.use_keyed_state(self.id.clone(), cx, |window, cx| {
                 let input = cx.new(|cx| {
-                    let input = TextareaState::new(window, cx).placeholder(set.placeholder.clone());
+                    let input = TextareaState::new(window, cx);
                     if set.wrapped_line.is_some() {
                         input.auto_grow(rows, 4)
                     } else {
@@ -965,7 +937,7 @@ impl RenderOnce for TextEditor {
         let focused = keyboard.is_focused(window);
         let plain = if set.mono { Type::Mono } else { Type::Body };
         let ty = set.text_type.unwrap_or(plain);
-        let name = set.name.unwrap_or_else(|| set.placeholder.clone());
+        let name = set.name.unwrap_or_default();
         let height = ty.line_px() * rows as f32;
         let area = Textarea::new(&input)
             .appearance(false)
@@ -1021,7 +993,7 @@ impl RenderOnce for TextEditor {
             let whole = field_link_at(&input, links.from.clone());
             frame = follow_links_in(frame, &input, links, whole, None);
         }
-        frame = replays(tab_keys(frame, set.indent), &state);
+        frame = replays(tab_keys(frame), &state);
         let frame = frame.children(super::focus::field_ask(&keyboard, window, cx));
         let frame = super::control_as(frame, &self.id, name, gpui::Role::TextInput);
         target(frame, element_name(&self.id))
@@ -1034,26 +1006,16 @@ pub(super) fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pi
     (now.x - at.x).abs().max((now.y - at.y).abs()) > CLICK_SLOP
 }
 
-fn tab_keys(frame: Div, indent: bool) -> Div {
-    let moves = move |back: bool, window: &mut Window, cx: &mut App| {
-        let out = super::layer::of(window, cx).tab_out.take();
-        if indent && !out.is_some_and(|focus| focus.is_focused(window)) {
-            return;
-        }
-        if back {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
-        }
-        cx.stop_propagation();
-    };
-    use gpui_component::input::{Escape, IndentInline, OutdentInline};
+fn tab_keys(frame: Div) -> Div {
+    use gpui_component::input::{IndentInline, OutdentInline};
     frame
-        .capture_action(move |_: &IndentInline, window, cx| moves(false, window, cx))
-        .capture_action(move |_: &OutdentInline, window, cx| moves(true, window, cx))
-        .capture_action(|_: &Escape, window, cx| {
-            let focus = window.focused(cx);
-            super::layer::of(window, cx).tab_out = focus;
+        .capture_action(|_: &IndentInline, window, cx| {
+            window.focus_next(cx);
+            cx.stop_propagation();
+        })
+        .capture_action(|_: &OutdentInline, window, cx| {
+            window.focus_prev(cx);
+            cx.stop_propagation();
         })
 }
 
@@ -1378,10 +1340,7 @@ pub(crate) fn moves_caret(key: &gpui::Keystroke, window: &Window) -> bool {
 }
 
 pub fn typing(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|context| context.contains(TYPING) || context.contains("NoteEditor"))
+    in_context(TYPING, window) || in_context("NoteEditor", window)
 }
 
 pub(super) fn in_note(window: &Window) -> bool {
@@ -1478,7 +1437,7 @@ mod tests {
         shell.expect_index();
         let text = format!("Ride to [[Verori|The home country]]\n{MARK}\n");
         let model = Rc::new(RefCell::new(text.clone()));
-        let handle = shell.update(|_, window, cx| EditorHandle::new("", window, cx));
+        let handle = shell.update(|_, window, cx| EditorHandle::new(window, cx));
         let shown = handle.clone();
         let words = model.clone();
         shell.show_preview(Rc::new(move |_, _, _| {

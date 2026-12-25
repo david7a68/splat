@@ -145,7 +145,7 @@ Use the default Rust test output. If the filter matches several tests, give the 
 with `--test`. Both clean runs must pass the same tests with the same executables. Only
 the named test may fail on the changed build. Its panic must contain the words given to
 `--expect`. A missing test, a compiler error or a failure elsewhere rejects the run.
-On success the command prints a row for the PR. The log in
+On success the command prints the test, its words, the patch and the log. The log in
 `artifacts/screenshots/red-<label>.log` records the host, compiler, command, commit,
 patch digest, source trees, executables and exit codes. The label defaults to the patch name.
 
@@ -276,8 +276,8 @@ focus handles. Logic stays in the state types. The view reads the state and call
 
 **The context.** Some state methods take the state context (`state_context::StateContext`, in
 `src/state_context.rs`) for data only. It has typed slots (`Slot<T>`: requests that one page leaves for
-another, listed in `src/requests.rs`, and values a part keeps for one view), the pass (`begin_pass` moves
-the frame clock and counts passes) and repaint requests. The root keeps it as `root.ctx` and pages pass
+another, listed in `src/requests.rs`, and values a part keeps for one view), the frame clock
+(`tick_clock` moves it) and repaint requests. The root keeps it as `root.ctx` and pages pass
 `&root.ctx` to those methods. It is a cheap handle for the UI thread; a background thread takes its
 `Waker` (`ctx.waker()`) and asks for a frame with it, which wakes the GPUI window. A state method's colour
 is a `design::Color` token: `theme::color` turns it into a GPUI colour, and `kit::Status::of` turns a
@@ -299,7 +299,7 @@ window: GPUI multiplies the scale of the screen by it, so `window.viewport_size(
 a page does nothing for it. The touchpad speed (Settings → Campaigns and account →
 This computer) scales every touchpad scroll in the window (`gui::touchpad`), so a page does nothing for it.
 
-On Session, `PanelState` tracks the left panel and `Agenda` tracks **Events**
+On Session, `PanelState` tracks the left panel and `agenda` tracks **Events**
 in the draft. The list and title picker both use `choose_draft` so changing notes keeps
 the list open. Every view uses the same left column and splitter. The two full
 editors use separate handles (`NoteView::Left` and `NoteView::Page`) for the same
@@ -556,7 +556,7 @@ the narrowest size. An identical image can still contain a layout fault.
 
 `gui::harness::Shell` (`src/gui/harness.rs`) runs the whole app in a headless window over a fixture
 (`crate::fixtures::Seed`). It has only Splat's fonts, so text is deterministic, including Hack for
-monospace (`splat_assets::MONO`). It uses the real Vulkan renderer at scale 1. On Linux each open window has its
+monospace (`family::MONO` in `src/gui/theme.rs`). It uses the real Vulkan renderer at scale 1. On Linux each open window has its
 own renderer. When the last window handle releases it, another test can reuse its
 pipelines and buffers. The harness clears every glyph and image first.
 
@@ -595,8 +595,6 @@ fn library_browse() {
   when a change during layout needs another frame. Call `settle()`
   yourself only for a change outside those helpers, such as setting a scroll offset directly,
   or to check what a quiet frame does.
-  An isolated note editor (`root.pages.reader.isolated`) leaves the rail empty. After a key it uses
-  GPUI's own draw when the layout stayed still. Page tests and captures always use the full window.
 - After each input the harness checks the keyboard (`src/gui/harness/keyboard.rs`), so no test asks for it. A
   key that moves the keyboard or the caret ends with it in view: not cut off by its column, and not under the
   result bar. When a control goes away, the keyboard goes to the one that the act names or to the one before

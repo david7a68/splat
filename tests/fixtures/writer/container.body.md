@@ -1,4 +1,0 @@
-
-# Fixture
-
-Keep this prose.

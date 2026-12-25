@@ -234,14 +234,9 @@ impl Store {
     }
 
     fn read(&self) -> Result<Option<Vec<u8>>, String> {
-        match fs::read(&self.path) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => {
-                let why = splat_content::file_fault::on_read(&self.path)(error);
-                Err(format!("Could not read {}. {why}", self.path.display()))
-            }
-        }
+        use splat_content::file_fault::{if_there, on_read};
+        let read = if_there(fs::read(&self.path)).map_err(on_read(&self.path));
+        read.map_err(|why| format!("Could not read {}. {why}", self.path.display()))
     }
 
     /// Read local registrations only. Campaigns reads their names and links from the manifests.
@@ -280,8 +275,6 @@ impl Store {
         mut changes: Vec<crate::file_batch::Change>,
     ) -> Result<(), String> {
         self.check_save(data)?;
-        let parent = self.path.parent().ok_or("Invalid settings directory.")?;
-        fs::create_dir_all(parent).map_err(|_| "Could not create the settings directory.")?;
         let mut bytes =
             serde_json::to_vec_pretty(data).map_err(|_| "Could not encode settings.")?;
         bytes.push(b'\n');

@@ -102,6 +102,22 @@ pub fn signed(value: i64) -> String {
     }
 }
 
+pub fn or_unknown(value: Option<i64>) -> String {
+    value.map_or_else(|| "?".to_owned(), |value| value.to_string())
+}
+
+/// `1st`, `12th`, `21st`.
+pub fn ordinal(value: i64) -> String {
+    let end = match (value % 100, value % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    format!("{value}{end}")
+}
+
 /// A value, with a true minus sign: `3`, `−1`.
 pub fn whole(value: i64) -> String {
     match value < 0 {
@@ -110,17 +126,18 @@ pub fn whole(value: i64) -> String {
     }
 }
 
-/// `2,310`
-pub fn grouped_number(n: usize) -> String {
-    let digits = n.to_string();
-    let mut grouped = String::new();
-    for (i, digit) in digits.chars().enumerate() {
+/// A whole number with commas and a true minus sign: `2,310`, `−1,000`.
+pub fn grouped_number(number: impl ToString) -> String {
+    let text = number.to_string();
+    let digits = text.trim_start_matches('-');
+    let mut out = String::from(if digits.len() < text.len() { "−" } else { "" });
+    for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            grouped.push(',');
+            out.push(',');
         }
-        grouped.push(digit);
+        out.push(c);
     }
-    grouped
+    out
 }
 
 /// `1,204 of 2,310 entries chosen`: the one form of a count of chosen things.
@@ -132,14 +149,23 @@ pub fn chosen_count(chosen: usize, total: usize, unit: &str) -> String {
 
 /// The first words of a text that has no name of its own, to name it in a list.
 pub fn short_name(words: &str, unnamed: &str) -> String {
-    const LONGEST: usize = 40;
     let mut lines = words.lines().map(str::trim);
     let line = lines.find(|line| !line.is_empty()).unwrap_or(unnamed);
-    let line = line.replace("[[", "").replace("]]", "");
-    match line.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", line[..end].trim_end()),
-        None => line,
+    start_of(&line.replace("[[", "").replace("]]", ""), 40)
+}
+
+/// The start of a text, with an ellipsis when it goes on.
+pub fn start_of(words: &str, most: usize) -> String {
+    match words.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", words[..end].trim_end()),
+        None => words.to_owned(),
     }
+}
+
+/// The parts that have words, with ` · ` between them.
+pub fn joined<T: std::borrow::Borrow<str>>(parts: impl IntoIterator<Item = T>) -> String {
+    let parts = parts.into_iter().filter(|part| !part.borrow().is_empty());
+    parts.collect::<Vec<_>>().join(" · ")
 }
 
 /// `1 entry`, `2 entries`, and nothing for none.

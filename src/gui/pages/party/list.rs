@@ -405,7 +405,7 @@ impl<'a> Member<'a> {
             conditions,
             attention: attention(root, &glance.id),
             kind: match by_hand {
-                Some(member) if member.guest => Some("Guest"),
+                Some(member) if member.form.guest => Some("Guest"),
                 Some(_) if !party.reader.members.is_empty() => Some("By hand"),
                 _ => None,
             },

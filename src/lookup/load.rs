@@ -2,7 +2,8 @@
 use super::*;
 use crate::library::{FileId, OwnerKey};
 use crate::matching::shelf::RoaringBitmap;
-use splat::content::{Requirements, links, required_references};
+use splat::content::links::{self, LinkIndex as _};
+use splat::content::{Requirements, required_references};
 
 type NameOrder = (Vec<(String, u64)>, String, Uuid);
 
@@ -88,7 +89,7 @@ impl Item {
             words.change(&self.entry, !self.is_private(), add);
         }
         // The DM knows a name that a note links, also before that name has a note.
-        for name in self.lines.iter().flat_map(Line::links) {
+        for name in self.lines.iter().flat_map(|line| &line.links) {
             words.take(name.rsplit('/').next().unwrap_or(name), add);
         }
     }
@@ -687,7 +688,7 @@ impl ContentIndex {
         {
             return None;
         }
-        let stamp = world::Stamp::of(&file).filter(|_| !external);
+        let stamp = world::Stamp::at(&file).filter(|_| !external);
         match stamp {
             Some(stamp) => seen.insert(file.clone(), stamp),
             None => seen.remove(&file),

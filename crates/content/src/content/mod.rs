@@ -188,7 +188,6 @@ pub struct Diagnostic {
 pub struct Report {
     pub entries: usize,
     pub reference_only: usize,
-    pub executable_entries: usize,
     pub errors: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
     pub limitations: Vec<String>,
@@ -409,10 +408,6 @@ impl Entry {
 
     pub fn parse(path: &str, text: &str) -> Result<Self, String> {
         Self::read(path, text).map_err(|failed| failed.message)
-    }
-
-    pub fn parse_generated(path: &str, text: &str) -> Result<Self, String> {
-        Self::parse(path, text)
     }
 
     pub fn read(path: &str, text: &str) -> Result<Self, Failed> {
@@ -774,7 +769,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
         Reference::Key(k) => keys.get(k).copied(),
     };
     validate_contents(entries, resolve, &mut report);
-    report.limitations.push("Read-only structural/reference validation. Nested mechanics, ownership, rule selection, and runtime semantics are not fully validated. This structural check does not compile or execute mechanics; executable_entries is zero.".into());
+    report.limitations.push("Read-only structural/reference validation. Nested mechanics, ownership, rule selection, and runtime semantics are not fully validated. This structural check does not compile or execute mechanics.".into());
     report
 }
 
@@ -798,6 +793,14 @@ pub fn validate_contents<'a>(
             .field("splat_item")
             .get("containment")
             .is_some()
+    };
+    let setup_item = |setup: &Entry| {
+        let mut items = Vec::new();
+        references(setup.fields.get("splat_item")?, &mut items).ok()?;
+        match items.as_slice() {
+            [item] => resolve(item),
+            _ => None,
+        }
     };
     for &e in entries {
         let mut error = |message| report.error(e, message);
@@ -827,11 +830,8 @@ pub fn validate_contents<'a>(
             && let Ok(group) = encounter_group::EncounterGroup::of(e)
         {
             for member in &group.members {
-                if resolve(&member.creature).is_some_and(|entry| entry.kind != "creature") {
-                    error(format!(
-                        "{} must reference a creature entry",
-                        member.creature
-                    ));
+                if resolve(member).is_some_and(|entry| entry.kind != "creature") {
+                    error(format!("{member} must reference a creature entry"));
                 }
             }
             if let Some(owner) = group.encounter
@@ -914,11 +914,7 @@ pub fn validate_contents<'a>(
                 continue;
             };
             if item.kind == "container" {
-                let mut underlying = Vec::new();
-                if let Some(value) = item.fields.get("splat_item") {
-                    let _ = references(value, &mut underlying);
-                }
-                let Some(definition) = underlying.first().and_then(&resolve) else {
+                let Some(definition) = setup_item(item) else {
                     continue;
                 };
                 item = definition;
@@ -964,18 +960,7 @@ pub fn validate_contents<'a>(
         if setup_cycle(entry, &resolve, &mut cycles) {
             report.error(entry, "Container setup reference cycle".into());
         }
-        let mut underlying = Vec::new();
-        if let Some(value) = entry.fields.get("splat_item")
-            && let Err(message) = references(value, &mut underlying)
-        {
-            report.error(entry, message);
-        }
-        if underlying.len() != 1
-            || underlying
-                .first()
-                .and_then(&resolve)
-                .is_none_or(|e| e.kind != "item" || !has_containment(e))
-        {
+        if setup_item(entry).is_none_or(|e| e.kind != "item" || !has_containment(e)) {
             report.error(
                 entry,
                 "Container setup must reference one item with containment".into(),
@@ -1276,11 +1261,7 @@ impl Folder {
 }
 
 fn unless_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, String> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(crate::file_fault::cause(&error)),
-    }
+    crate::file_fault::if_there(result).map_err(|error| crate::file_fault::cause(&error))
 }
 
 pub struct WalkFault<'a> {

@@ -142,8 +142,7 @@ fn end_dialog(run: &Run, window: &mut Window, cx: &mut Context<SplatRoot>) -> An
     .on_change(on_value(cx, |run, words: &str| {
         words.clone_into(&mut run.outcome);
     }))
-    .on_enter(on_run_plain(cx, end))
-    .on_escape(on_run_plain(cx, Run::dismiss_dialog));
+    .on_enter(on_run_plain(cx, end));
     kit::Dialog::new("run-end-dialog", "End fight?")
         .child(kit::secondary_text("Outcome (optional)"))
         .child(super::run_field(field))

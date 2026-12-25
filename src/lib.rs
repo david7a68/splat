@@ -125,7 +125,7 @@ struct Splat {
     sessions: sessions::page::Sessions,
     timeline: timeline::Book,
     timeline_page: timeline::page::TimelinePage,
-    world_notes: world::texts::WorldNotes,
+    world_notes: world::texts::Texts,
     world_page: world::page::WorldPage,
     processing: processing::settings::ProcessingSettings,
     /// Where Close fight goes.
@@ -165,7 +165,7 @@ impl library::Desk for Splat {
 
 impl Default for Splat {
     fn default() -> Self {
-        let world_notes = world::texts::WorldNotes::default();
+        let world_notes = world::texts::Texts::default();
         Self {
             page: Default::default(),
             campaign_tabs: Default::default(),
@@ -213,8 +213,6 @@ impl Default for Splat {
         }
     }
 }
-
-pub(crate) const NO_FIGHT_OPEN: &str = "No fight open";
 
 #[derive(
     Clone, Copy, Default, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize,
@@ -646,7 +644,7 @@ impl Splat {
         ] {
             refresh.add(std::mem::take(changed));
         }
-        let texts = self.world_notes.texts();
+        let texts = &self.world_notes;
         refresh.add(texts.poll(std::time::Instant::now()));
         if texts.timer_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
@@ -789,7 +787,7 @@ impl Splat {
     /// Everything that reads the content folder `root` reads it again.
     fn folder_changed(&mut self, root: &Path) {
         self.library.refresh_destination(root);
-        self.campaign_content.refresh_destination(root);
+        self.campaign_content.refresh_destination();
         self.lookup.refresh();
     }
 
@@ -836,7 +834,7 @@ impl Splat {
     /// The path comes before the id: two packages can hold one id.
     pub(crate) fn open_library_file(&mut self, file: &lookup::EntryFile) {
         if let Err(reason) = self.open_entry_file(file) {
-            self.library.report_error(reason);
+            self.library.acts.refuse(reason);
         }
     }
 
@@ -979,7 +977,7 @@ impl Splat {
         self.world_page
             .files
             .follow(campaign, index.as_ref(), written);
-        self.world_notes.texts().begin_draw();
+        self.world_notes.begin_draw();
     }
 
     fn around_library(&self) -> library::SeenAround {
@@ -1068,7 +1066,7 @@ impl Splat {
         }
         let mut written = self.sessions.take_index_change();
         let characters = self.party.by_hand.take_changed();
-        if let Some(campaign) = self.campaign_id() {
+        if let Some(campaign) = self.campaigns.active_id() {
             self.lookup.files_changed |= !characters.is_empty();
             for path in characters {
                 written.add(lookup::Changed::note(campaign, &path));
@@ -1223,8 +1221,8 @@ impl Splat {
                 let dialog = self.copy_drafts.open(source, &self.campaigns, ctx);
                 self.show_copy_dialog(Some(dialog));
             }
-            Ask::Manifest(root) => {
-                self.campaign_content.refresh_destination(&root);
+            Ask::Manifest => {
+                self.campaign_content.refresh_destination();
                 self.timeline.open(None);
             }
             Ask::CampaignWritten => {
@@ -1293,7 +1291,7 @@ impl Splat {
 
     fn edit_run_folder(&mut self) {
         self.open_campaign(CampaignTab::Link);
-        self.encounters.want_run_folder_focus();
+        self.encounters.run_folder_focus = true;
     }
 
     /// The service that `link` names, else the recording input.
@@ -1337,7 +1335,7 @@ impl Splat {
     }
 
     fn show_generated(&mut self) {
-        if self.world_page.has_generated() {
+        if self.world_page.held_npc().is_some() {
             if let Some(name) = self.lookup.generated().map(|npc| npc.name.as_str()) {
                 self.world_page.refuse_lookup_npc(name);
             }
@@ -1377,7 +1375,7 @@ impl Splat {
         } else if !self.library.draft_stays() {
             self.page = Page::Library;
             self.library
-                .read_from_lookup(Some(open.file), &open.entry, campaign, open.find);
+                .read_from_lookup(open.file, &open.entry, campaign, open.find);
             self.lookup.close();
         }
     }
@@ -1556,20 +1554,12 @@ impl Splat {
         let members = &mut self.party.by_hand;
         members.find_portraits(generation, |text| index.as_ref()?.portrait(text));
         if std::mem::take(&mut self.lookup.files_changed) {
-            let modules = self
-                .campaigns
-                .modules()
-                .iter()
-                .map(|module| module.path.clone());
-            let own = self
-                .campaigns
-                .active_campaign()
-                .map(|campaign| campaign.path);
-            for root in modules.chain(own).collect::<Vec<_>>() {
-                self.library.refresh_destination(&root);
-                self.campaign_content.refresh_destination(&root);
-                self.encounters.refresh_content(ctx, &self.campaigns, &root);
+            let modules = self.campaigns.modules().iter();
+            for root in modules.map(|module| &*module.path).chain(root) {
+                self.library.refresh_destination(root);
             }
+            self.campaign_content.refresh_destination();
+            self.encounters.refresh_content(&self.campaigns);
         }
         ctx.put(requests::LINK_INDEX, index);
         self.encounters.poll(ctx, &self.campaigns);
@@ -1579,7 +1569,6 @@ impl Splat {
         let closing = self.sessions.running.is_some() && running.is_none();
         let closing = closing.then(|| self.sessions.run_destination());
         self.sessions.running = running;
-        let open = self.campaigns.active_campaign();
         self.processing.poll(ctx);
         self.processing.recording_now = self.sessions.recording();
         self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);

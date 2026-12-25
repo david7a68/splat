@@ -24,10 +24,6 @@ const WORDS: Pixels = px(400.);
 /// The lines of the words below the values, when both share one column.
 const ROWS: usize = 16;
 
-fn named(words: String) -> ElementId {
-    ElementId::Name(words.into())
-}
-
 fn value(
     library: &Library,
     field: &form::Field,
@@ -45,7 +41,7 @@ fn value(
     let refused = typed.is_some_and(|(_, refused)| refused);
     let warning = refused.then(|| REFUSED.into()).or_else(flag);
     let id = format!("library-field-{label}");
-    let input = kit::TextField::new(named(id.clone()), shown.to_owned())
+    let input = kit::TextField::new(id.clone(), shown.to_owned())
         .focus(focus)
         .disabled(field.fixed)
         .on_change(kit::on_edit(cx, move |root, words: &str| {
@@ -57,8 +53,8 @@ fn value(
     }
     let input = input.name(label).warning(warning.clone());
     let words = format!("Suggestions for {label}");
-    let button = kit::IconButton::new(named(format!("{id}-suggest")), icons::DOWN, words);
-    let menu = kit::MenuButton::icon(named(format!("{id}-menu")), button);
+    let button = kit::IconButton::new(format!("{id}-suggest"), icons::DOWN, words);
+    let menu = kit::MenuButton::new(format!("{id}-menu"), button);
     let menu = field.choices.iter().fold(menu, |menu, choice| {
         let set = kit::clicked(cx, |root: &mut SplatRoot| {
             root.app.library.set_field(label, choice);
@@ -131,7 +127,7 @@ pub(super) fn form(
         }
         None => {}
     }
-    let id = named(format!("library-words-{key}"));
+    let id = ElementId::from(format!("library-words-{key}"));
     let revision = library.draft.revision();
     let draft = library.parsed();
     let entry = draft.as_ref().and_then(|draft| draft.entry.as_ref().ok());

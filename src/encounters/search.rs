@@ -109,8 +109,8 @@ pub(super) struct Finder {
     found: Arc<Found>,
     choices: Memo<(Revision, Revision), Arc<content::creature_filter::Choices>>,
     unlinked: Revised<bool>,
-    replacing: Option<(Revision, String, Creatures)>,
-    repairs: Option<(u64, String, Arc<Vec<DuplicateRepair>>)>,
+    replacing: Kept<(Revision, String), Creatures>,
+    repairs: Kept<(u64, String), Arc<Vec<DuplicateRepair>>>,
     groups: Memo<Revision, NameList>,
 }
 
@@ -411,16 +411,12 @@ impl Encounters {
         }
     }
 
-    pub fn add_dropped(&mut self, roster: Roster, file: &EntryFile) -> bool {
+    pub fn add_dropped(&mut self, roster: Roster, file: &EntryFile) {
         match self.drop_adds(roster, file) {
             Ok(id) => {
                 self.add_creature(roster, id, false);
-                true
             }
-            Err(why) => {
-                self.open.row_acts.refuse(why);
-                false
-            }
+            Err(why) => self.open.row_acts.refuse(why),
         }
     }
 
@@ -490,13 +486,9 @@ impl Encounters {
         let Some(snapshot) = &self.snapshot else {
             return (Vec::new(), 0, 0);
         };
-        let words = words.trim().to_lowercase();
-        let kept = self.finder.replacing.take();
-        let kept = kept.filter(|(list, old, _)| *list == snapshot.revision && *old == words);
-        let (.., all) = self.finder.replacing.insert(kept.unwrap_or_else(|| {
-            let found = Arc::new(snapshot.replacements(&words));
-            (snapshot.revision, words, found)
-        }));
+        let key = (snapshot.revision, words.trim().to_lowercase());
+        let find = |(_, words): &(_, String)| Arc::new(snapshot.replacements(words));
+        let all = kept(&mut self.finder.replacing, key, find);
         let start = if start < all.len() { start } else { 0 };
         let page = all.iter().skip(start).take(size);
         let rows = page.map(|creature| ResultRow {
@@ -614,14 +606,9 @@ impl Encounters {
         let Some(index) = index.filter(|index| index.campaign.is_some()) else {
             return Arc::default();
         };
-        let words = self.search.trim().to_lowercase();
-        let kept = self.finder.repairs.take();
-        let kept = kept.filter(|(load, old, _)| *load == index.generation() && *old == words);
-        let (.., repairs) = self.finder.repairs.insert(kept.unwrap_or_else(|| {
-            let found = Arc::new(duplicate_repairs(&index, &words));
-            (index.generation(), words, found)
-        }));
-        Arc::clone(repairs)
+        let key = (index.generation(), self.search.trim().to_lowercase());
+        let find = |(_, words): &(_, String)| Arc::new(duplicate_repairs(&index, words));
+        kept(&mut self.finder.repairs, key, find).clone()
     }
 
     /// Give the note of one of two files with the same identity an identity of its own.

@@ -72,19 +72,16 @@ impl SplatRoot {
             self.draft_review.refused = true;
             return;
         };
-        self.draft_review.acts.done(
-            &seen.id,
-            format!("Discarded the draft of “{}”.", seen.label),
-            format!("Undo discard of {}", seen.label),
-            move |root| {
+        self.draft_review
+            .acts
+            .discarded(&seen.id, &seen.label, move |root| {
                 if !undo(root) {
                     return Err("The draft changed. Splat could not restore it.".to_owned());
                 }
                 root.show_review(View::Closed);
                 root.checkpoint();
                 Ok(())
-            },
-        );
+            });
         self.show_discarded_drafts();
         self.checkpoint();
     }

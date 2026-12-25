@@ -349,7 +349,8 @@ pub(super) fn action_text(
 fn armed(out: &Out<'_>, id: &gpui::ElementId, chips: &[&Chip]) -> Option<gpui::Div> {
     let ctx = out.ctx.as_ref()?;
     let view = plain::armed_under(ctx, chips)?;
-    Some(kit::roll_link::armed_line(
+    let hint = kit::roll_link::armed_hint(&view);
+    let actions = kit::roll_link::armed_actions(
         &view,
         |words| parts::child(id, format!("armed-{words}")),
         |button, action| {
@@ -359,7 +360,8 @@ fn armed(out: &Out<'_>, id: &gpui::ElementId, chips: &[&Chip]) -> Option<gpui::D
                 window.refresh();
             })
         },
-    ))
+    );
+    Some(kit::v_flex().gap(XS).child(hint).child(actions))
 }
 
 fn spell_tiles(out: &mut Out<'_>, tiles: &[SpellTile]) {
@@ -689,7 +691,7 @@ pub(super) fn detail_rows(out: &mut Out<'_>, entry: &Entry, speed: bool) -> Vec<
                     .entry_markdown(kit::Markdown::new(id, words).skills().full_width())
                     .when_some(out.view.jump.as_ref(), kit::Markdown::jump_in)
                     .when_some(out.view.landing.as_ref(), kit::Markdown::lands);
-                detail_row(label, XL, skills, out.window)
+                detail_row(label, skills, out.window)
             }
             None => stat_detail(label, text, color, out.window),
         };

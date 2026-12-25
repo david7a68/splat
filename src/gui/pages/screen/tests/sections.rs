@@ -87,7 +87,7 @@ fn a_section_is_a_window_on_its_note() {
         ("threads", 6, 0, 6, 4, threads),
     ];
     write_screen(&mut shell, &sections_file(&file));
-    load_session(&mut shell, WORDS);
+    load_note(&mut shell, WORDS);
     let start = WORDS.find("Wolves").unwrap();
     let end = WORDS.find("\n## Open").unwrap();
     let shown = words_in(&mut shell, "happened");
@@ -106,14 +106,14 @@ fn a_section_is_a_window_on_its_note() {
         shell.press(key);
         assert_eq!(read(&mut shell, "happened").0, selection, "{key}");
     }
-    shell.expect_session_words(WORDS, "no key of these writes");
+    shell.expect_note(WORDS, "no key of these writes");
     shell.capture("screen-section-edges__01-focused__1920x1080");
 
     // A heading typed in the window ends it there. The caret's block stays in view.
     shell.type_text("## Later");
     shell.press("enter enter");
     shell.type_text("Rain at dusk.");
-    let now = session_words(&mut shell);
+    let now = note_words(&mut shell);
     assert!(
         now.contains("cut.\n\n## Later\n\nRain at dusk.\n\n## Open threads"),
         "{now:?}"
@@ -150,12 +150,12 @@ fn notes_on_the_screen_go_to_its_log_and_back() {
             { "id": "view", "kind": "section", "heading": "What happened" } ] } ] } ] }"#;
     write_screen(&mut shell, tiles);
     let words = "## What happened\n\nThe ropes were cut.\n\n## Open threads\n\nWho?\n";
-    load_session(&mut shell, words);
+    load_note(&mut shell, words);
     let mut now = words.to_owned();
     let mut writes = |shell: &mut Shell, typed: &str, why: &str| {
         shell.type_text(typed);
         now = now.replacen("\n\n## Open", &format!("\n\n{typed}\n\n## Open"), 1);
-        shell.expect_session_words(&now, why);
+        shell.expect_note(&now, why);
         assert!(!shell.notes_open(), "{why}: no panel");
     };
     shell.press("alt-1 ctrl-j");
@@ -177,20 +177,20 @@ fn notes_on_the_screen_go_to_its_log_and_back() {
     // A press without words changes nothing, also with no line under the heading.
     let bare = "## What happened\n## Open threads\n\nWho?\n";
     for words in [bare, words] {
-        load_session(&mut shell, words);
+        load_note(&mut shell, words);
         shell.press("alt-1 ctrl-j");
-        shell.expect_session_words(words, "no word yet");
+        shell.expect_note(words, "no word yet");
         shell.press("ctrl-j");
         shell.expect_tile_focus("party", "back");
-        shell.expect_session_words(words, "nothing stays");
+        shell.expect_note(words, "nothing stays");
     }
-    load_session(&mut shell, bare);
+    load_note(&mut shell, bare);
     shell.press("ctrl-j");
     shell.type_text("Fog.");
     let typed = "## What happened\nFog.\n## Open threads\n\nWho?\n";
-    shell.expect_session_words(typed, "the first word brings its line");
+    shell.expect_note(typed, "the first word brings its line");
     shell.press("ctrl-z");
-    shell.expect_session_words(bare, "Undo takes the line too");
+    shell.expect_note(bare, "Undo takes the line too");
 
     // From another tab of the tile, the second press gives that tab and its caret back.
     shell.click("tab Open threads");
@@ -201,7 +201,7 @@ fn notes_on_the_screen_go_to_its_log_and_back() {
     shell.press("ctrl-j");
     shell.expect_tab_of("log", "Open threads", "the tab from before");
     shell.type_text("B");
-    let now = session_words(&mut shell);
+    let now = note_words(&mut shell);
     assert!(now.contains("AB"), "its editor has the keyboard: {now}");
     let search = tiles.replace(r#""rows": 5"#, r#""rows": 6"#).replace(
         r#""id": "rolls", "kind": "rolls""#,
@@ -250,13 +250,13 @@ fn notes_on_the_screen_go_to_its_log_and_back() {
     shell.press("ctrl-pageup");
     assert!(!shell.notes_open(), "the log takes them");
     shell.type_text("Sun.");
-    let now = session_words(&mut shell);
+    let now = note_words(&mut shell);
     assert!(now.contains("Hail.\n\nSun."), "{now}");
     shell.press("ctrl-pagedown");
     assert!(shell.notes_open(), "the panel comes back");
     shell.press("ctrl-j ctrl-pageup");
     write_screen(&mut shell, &search);
-    load_session(&mut shell, "## Open threads\n\nWho?\n");
+    load_note(&mut shell, "## Open threads\n\nWho?\n");
     panel(&mut shell, false, "no heading");
     shell.click("Arrange");
     shell.press("ctrl-j");
@@ -270,17 +270,17 @@ fn a_table_in_a_section_opens_in_its_cells() {
     write_screen(&mut shell, &sections_file(&people));
     let words = "## People\n\n| Name | Race | Features |\n|------|------|----------|\n\
         | Gale | Elf | A silver ring |\n| Guard | Human | |\n## Plans\n\nWait.\n";
-    load_session(&mut shell, words);
+    load_note(&mut shell, words);
     // Enter goes to the end of the section. As with Ctrl+End, that is a line under its last table.
     shell.press("alt-1 enter");
     shell.type_text("Rest.");
     let words = words.replace("| |\n## Plans", "| |\n\nRest.\n\n## Plans");
-    shell.expect_session_words(&words, "the line under the table");
+    shell.expect_note(&words, "the line under the table");
     let human = shell.text_bounds(|text| text == "Human").expect("the row");
     shell.click_at(human.center());
     shell.press("tab");
     shell.type_text("Tall");
-    shell.expect_session_words(
+    shell.expect_note(
         &words.replace("Human | |", "Human |Tall |"),
         "the last cell",
     );
@@ -291,7 +291,7 @@ fn a_table_in_a_section_opens_in_its_cells() {
 #[test]
 fn section_tiles_share_the_notes_one_draft() {
     let mut shell = plain_session_screen("screen-section-draft", SIZES[1]);
-    load_session(&mut shell, WORDS);
+    load_note(&mut shell, WORDS);
     let (path, relative) = session_paths(&mut shell);
     let tiles = [
         ("a", 0, 0, 4, 5, tonight("What happened")),
@@ -317,15 +317,15 @@ fn section_tiles_share_the_notes_one_draft() {
     shell.capture("screen-section-draft__01-one-edit__1920x1080");
 
     // A fold is the view's own.
-    let folded = session_words(&mut shell).replace("Hobb", "### At the ford\n\nHobb");
-    load_session(&mut shell, &folded);
+    let folded = note_words(&mut shell).replace("Hobb", "### At the ford\n\nHobb");
+    load_note(&mut shell, &folded);
     shell.click(Query::under(
         "screen-tile-notes-a2-box",
         "Section: At the ford",
     ));
     assert!(!shows(&mut shell, "a2").contains("Hobb paid"));
     assert!(shows(&mut shell, "a").contains("Hobb paid"));
-    shell.expect_session_words(&folded, "a fold writes nothing");
+    shell.expect_note(&folded, "a fold writes nothing");
 
     // Ctrl+Z in A takes back the note's last step, made in B.
     let file = saved(&mut shell);
@@ -337,7 +337,7 @@ fn section_tiles_share_the_notes_one_draft() {
         "no view writes the file"
     );
     shell.press("alt-1 enter ctrl-z");
-    shell.expect_session_words(&folded, "one history");
+    shell.expect_note(&folded, "one history");
     assert!(
         !shows(&mut shell, "b").contains("Ask Hobb."),
         "B's words go back too"
@@ -356,20 +356,20 @@ fn section_tiles_share_the_notes_one_draft() {
     shell.hold_files(over, &[ford.as_str()]);
     let b = tile_box(&mut shell, "b").center();
     shell.release_files(b);
-    let now = session_words(&mut shell);
+    let now = note_words(&mut shell);
     let embed = now.find("/Ford.png]]").expect("the embed");
     assert!(
         embed > now.find("## Open threads").unwrap(),
         "in B's section: {now:?}"
     );
     shell.click("Undo add “Ford.png”");
-    shell.expect_session_words(&folded, "Undo takes the embed back");
+    shell.expect_note(&folded, "Undo takes the embed back");
 
     // An outside change under unsaved words. The draft and the file both stay.
     let file = saved(&mut shell);
     shell.press("alt-3 enter");
     shell.type_text("Fog.");
-    let draft = session_words(&mut shell);
+    let draft = note_words(&mut shell);
     let changed = file.replace("Wolves", "Crows");
     let conflict = shell.update(|root, _, cx| {
         fs::write(&path, &changed).unwrap();
@@ -388,7 +388,7 @@ fn section_tiles_share_the_notes_one_draft() {
     shell.type_text(" Mist.");
     shell.press("ctrl-s");
     let more = draft.replace("Fog.", "Fog. Mist.");
-    shell.expect_session_words(&more, "typing goes on in the draft");
+    shell.expect_note(&more, "typing goes on in the draft");
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         changed,
@@ -407,7 +407,7 @@ fn a_composition_ends_in_the_words_it_began_in() {
     write_screen(&mut shell, &sections_file(&tiles));
 
     // A sync changes lines around the sentence.
-    load_session(&mut shell, WORDS);
+    load_note(&mut shell, WORDS);
     shell.press("alt-1 enter");
     let after = WORDS.find("were cut.").unwrap() + "were cut.".len();
     let note = editor(&mut shell, "a").unwrap();
@@ -416,7 +416,7 @@ fn a_composition_ends_in_the_words_it_began_in() {
     let synced = WORDS
         .replace("Wolves", "Crows")
         .replace("Who cut the ropes?", "Who paid?");
-    load_session(&mut shell, &synced);
+    load_note(&mut shell, &synced);
     commit(&mut shell, "a", "楓");
     let expected = synced.replace("were cut.", "were cut.楓");
     let file = saved(&mut shell);
@@ -436,7 +436,7 @@ fn a_composition_ends_in_the_words_it_began_in() {
     shell.expect_tile_text("a", words, "only then the tile says it is gone");
 
     // The DM switches play to a synced session.
-    load_session(&mut shell, WORDS);
+    load_note(&mut shell, WORDS);
     let first = shell.selected_session();
     let file = saved(&mut shell);
     shell.press("alt-1 enter");
@@ -446,14 +446,7 @@ fn a_composition_ends_in_the_words_it_began_in() {
     let other = fs::read_to_string(&other_file).unwrap();
     let played = shell.update_app(|app| app.sessions.gv_played());
     assert_eq!(played, first, "a sync alone does not switch play");
-    shell.update_and_notify(|root| {
-        assert!(
-            root.app
-                .sessions
-                .play_shown(newer, &root.app.timeline)
-                .is_ok()
-        )
-    });
+    shell.play_shown(newer);
     assert_eq!(shell.selected_session(), first, "while the DM composes");
     commit(&mut shell, "a", "楓");
     assert_eq!(shell.selected_session(), Some(newer), "then it follows");
@@ -479,7 +472,7 @@ fn the_whole_note_leaves_the_log_to_its_tile() {
     let words = format!(
         "# {name}\n\nFog.\n\n## What happened\n\nThe ropes were cut.\n\n## Open threads\n\nWho?\n"
     );
-    load_session(&mut shell, &words);
+    load_note(&mut shell, &words);
     for part in [
         "Whole note",
         "Fog.",
@@ -515,7 +508,7 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     let words = "## Dock\n\n- [ ] Find the key.\n\n## What happened\n\nThe ropes were cut.\n\n- [ ] Count the ropes.\n\n## Rewards\n";
     let mut shell = plain_session_screen("screen-before-play", SIZES[1]);
     write_screen(&mut shell, TILES);
-    load_session(&mut shell, words);
+    load_note(&mut shell, words);
     let session = shell.selected_session();
     let path = session_file(&mut shell);
     shell.choose_menu("Choose section", "Dock");
@@ -558,7 +551,7 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     let refuses = |shell: &mut Shell, open: &std::path::Path, why: &str| {
         let kept = |shell: &mut Shell| {
             let files = [&*path, open].map(|file| fs::read(file).unwrap());
-            (files, session_words(shell))
+            (files, note_words(shell))
         };
         let before = kept(shell);
         for tile in ["alt-2 enter", "alt-3 enter"] {
@@ -647,14 +640,7 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     // The question about that note takes a line under the page before play and in play.
     shell.click("DM screen");
     let log = tile_box(&mut shell, "log");
-    shell.update_and_notify(|root| {
-        assert!(
-            root.app
-                .sessions
-                .play_shown(session.unwrap(), &root.app.timeline)
-                .is_ok()
-        )
-    });
+    shell.play_shown(session.unwrap());
     assert_eq!(tile_box(&mut shell, "log"), log, "play moves no tile");
     reads(&mut shell);
     let waits = "The note open in Session has unsaved changes.";
@@ -693,48 +679,48 @@ fn a_heading_that_is_not_there_can_be_added() {
         ("happened", 4, 0, 4, 4, tonight("What happened")),
     ];
     write_screen(&mut shell, &sections_file(&tiles));
-    load_session(&mut shell, WORDS);
+    load_note(&mut shell, WORDS);
     let words = "No “NPCs” heading in this session’s note.";
     shell.expect_tile_text("npcs", words, "the tile says what is missing");
     shell.capture("screen-section-missing__01-no-heading__1920x1080");
     shell.click_through(&["Choose heading…", "Open threads"]);
-    shell.expect_session_words(WORDS, "a choice changes only the tab");
+    shell.expect_note(WORDS, "a choice changes only the tab");
     let undo = undo_named(&mut shell, "Undo change to settings");
     shell.click(&undo);
     shell.click("Add the heading");
     shell.type_text("Hobb.");
-    let now = session_words(&mut shell);
+    let now = note_words(&mut shell);
     assert!(now.starts_with(WORDS) && now.ends_with("## NPCs\nHobb."));
     shell.press("ctrl-z ctrl-z");
-    shell.expect_session_words(WORDS, "the words, then the heading");
+    shell.expect_note(WORDS, "the words, then the heading");
 
     // The note ends in an open code block: a heading there would be code.
-    load_session(&mut shell, "## What happened\n\n```\nlet x = 1;\n");
+    load_note(&mut shell, "## What happened\n\n```\nlet x = 1;\n");
     shell.expect_tile_text("npcs", "Splat cannot add it", "the reason");
     shell.expect_no_target("Add the heading", "no way to add it");
 
     // The section's only line goes while the DM writes in it.
-    load_session(&mut shell, "## NPCs\nRook\n## Loot\nGold\n");
+    load_note(&mut shell, "## NPCs\nRook\n## Loot\nGold\n");
     shell.press("alt-1 enter");
-    load_session(&mut shell, "## NPCs\n## Loot\nGold\n");
+    load_note(&mut shell, "## NPCs\n## Loot\nGold\n");
     shell.type_text("x");
-    shell.expect_session_words("## NPCs\nx\n## Loot\nGold\n", "never the next heading");
-    load_session(&mut shell, "## What happened\n## Loot\nGold\n");
+    shell.expect_note("## NPCs\nx\n## Loot\nGold\n", "never the next heading");
+    load_note(&mut shell, "## What happened\n## Loot\nGold\n");
     shell.expect_tile_text("happened", "Nothing under “What happened” yet", "empty");
     let words = shell.text_bounds(|text| text.starts_with("Nothing under “What happened”"));
     shell.click_at(words.unwrap().center());
     shell.type_text("Fog.");
-    shell.expect_session_words(
+    shell.expect_note(
         "## What happened\nFog.\n## Loot\nGold\n",
         "a click opens it",
     );
-    load_session(&mut shell, "## What happened\n## Loot\nGold\n");
+    load_note(&mut shell, "## What happened\n## Loot\nGold\n");
     shell.press("alt-1 alt-2 enter");
     shell.type_text("Fog.");
-    shell.expect_session_words("## What happened\nFog.\n## Loot\nGold\n", "Write here");
+    shell.expect_note("## What happened\nFog.\n## Loot\nGold\n", "Write here");
     // The events so far go in with one press while the section is empty and the caret elsewhere.
     shell.press("alt-1");
-    load_session(&mut shell, "## What happened\n## Loot\nGold\n");
+    load_note(&mut shell, "## What happened\n## Loot\nGold\n");
     shell.update_app(|app| {
         let session = app.sessions.gv_played();
         app.timeline.add(crate::timeline::Kind::LongRest, session);
@@ -751,12 +737,12 @@ fn a_heading_that_is_not_there_can_be_added() {
     }
     shell.click("Done");
     shell.click("Add the events so far");
-    let now = session_words(&mut shell);
+    let now = note_words(&mut shell);
     let words = crate::sessions::section_text(&now, "What happened");
     assert_eq!(words.unwrap().trim(), "- Road to the ford\n- Long rest");
     // The Session page is hidden: the first press names the change.
     shell.press("ctrl-z ctrl-z");
-    shell.expect_session_words("## What happened\n## Loot\nGold\n", "one step");
+    shell.expect_note("## What happened\n## Loot\nGold\n", "one step");
     // A rest that went in during play does not stand for the next one.
     shell.click("Add the events so far");
     shell.update_app(|app| {
@@ -768,7 +754,7 @@ fn a_heading_that_is_not_there_can_be_added() {
     shell.expect_unclipped("Prepare the next session");
     shell.capture("screen-section-missing__03-after-play__1200x800");
     shell.resize(1920., 1080.);
-    let now = session_words(&mut shell);
+    let now = note_words(&mut shell);
     let words = crate::sessions::section_text(&now, "What happened");
     let rests = "- Road to the ford\n- Long rest\n- Long rest";
     assert_eq!(words.unwrap().trim(), rests);
@@ -777,7 +763,7 @@ fn a_heading_that_is_not_there_can_be_added() {
     shell.click("DM screen");
 
     // The tile shows the session in play, whatever Sessions has open.
-    load_session(&mut shell, WORDS);
+    load_note(&mut shell, WORDS);
     saved(&mut shell);
     let old = shell.selected_session();
     new_session(&mut shell);
@@ -800,7 +786,7 @@ fn a_session_note_that_does_not_open_is_named() {
         ("c", 4, 0, 4, 5, of_note(&relative, "Open threads")),
     ];
     write_screen(&mut shell, &sections_file(&tiles));
-    load_session(&mut shell, WORDS);
+    load_note(&mut shell, WORDS);
     saved(&mut shell);
     let played = shell.selected_session().unwrap();
     shell.update_app(|app| {
@@ -812,7 +798,7 @@ fn a_session_note_that_does_not_open_is_named() {
     shell.settle();
     // The index and the scan of the folder both leave the broken file out.
     shell.reload_index(None);
-    shell.update_and_notify(|root| root.app.sessions.scan_folder_now());
+    shell.update_and_notify(|root| root.app.sessions.check_files());
     let now = shell.update_app(|app| app.sessions.played_session());
     assert_eq!(now, Played::Session(played));
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -831,13 +817,12 @@ fn three_notes(name: &str) -> (Shell, std::path::PathBuf) {
     playing(&mut shell);
     new_session(&mut shell);
     let ferry = shell.campaign().path.join(FERRY);
-    fs::create_dir_all(ferry.parent().unwrap()).unwrap();
     let words = format!(
         "---\nsplat_schema: 2\nsplat_id: {FERRYMAN}\nsplat_kind: world\nsplat_name: Ferryman\n\
          splat_world: {{type: npc, status: alive}}\n---\n\n# Ferryman\n\n## Crossings\n\n\
          The ferry runs at dawn.\n\n## Tolls\n\nTwo coppers a head.\n"
     );
-    fs::write(&ferry, words).unwrap();
+    splat_campaign::file_batch::outside::create(&ferry, words).unwrap();
     shell.reload_index(Some(FERRYMAN));
     let tiles = [
         ("happened", 0, 0, 4, 5, tonight("What happened")),
@@ -846,7 +831,7 @@ fn three_notes(name: &str) -> (Shell, std::path::PathBuf) {
         ("trips-2", 0, 5, 4, 6, of_note(GATE, "Forced trips")),
     ];
     write_screen(&mut shell, &sections_file(&tiles));
-    load_session(&mut shell, WORDS);
+    load_note(&mut shell, WORDS);
     (shell, ferry)
 }
 
@@ -864,7 +849,7 @@ fn sections_of_two_notes_keep_their_own_steps_and_rolls() {
     shell.press("alt-2 enter");
     shell.type_text("Fast.");
     shell.press("alt-1 enter ctrl-z");
-    shell.expect_session_words(WORDS, "Undo of A");
+    shell.expect_note(WORDS, "Undo of A");
     assert!(
         !shows(&mut shell, "happened").contains("Rain."),
         "on screen too"
@@ -884,7 +869,7 @@ fn sections_of_two_notes_keep_their_own_steps_and_rolls() {
     assert_eq!(results().len(), 1);
     shell.click(Query::under("screen-tile-notes-trips-2-box", "Roll 1d20"));
     assert_eq!(results().len(), 2);
-    shell.update_app(|app| app.world_notes.texts().save_pending());
+    shell.update_app(|app| app.world_notes.save_pending());
     assert_eq!(fs::read(&gate).unwrap(), before);
     shell.capture("screen-section-notes__01-two-rolls__1920x1080");
 
@@ -893,7 +878,7 @@ fn sections_of_two_notes_keep_their_own_steps_and_rolls() {
         let words = fs::read_to_string(file).unwrap();
         fs::write(file, format!("{words}\n\n## {heading}\n\nAnother place.\n")).unwrap();
     }
-    shell.update_app(|app| app.world_notes.texts().check_next_poll());
+    shell.update_app(|app| app.world_notes.check_next_poll());
     shell.reload_index(Some(FERRYMAN));
     shell.click("Show file: NPCs/Ferryman.md");
     let trips = Query::under(
@@ -910,17 +895,17 @@ fn sections_of_two_notes_keep_their_own_steps_and_rolls() {
 fn a_world_section_keeps_words_that_are_not_saved() {
     let (mut shell, ferry) = three_notes("screen-section-world");
     let campaign = shell.campaign();
-    let texts = shell.read_app(|app| app.world_notes.texts().clone());
+    let texts = shell.read_app(|app| app.world_notes.clone());
     shell.press("alt-2 enter");
     shell.type_text("Beacon.");
-    texts.fail_writes(campaign.id, FERRYMAN, Some(28));
+    splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
     shell.press("ctrl-s");
     let failed = shows(&mut shell, "crossings");
     assert!(
         failed.contains("Disk is full") && failed.contains("Beacon."),
         "{failed}"
     );
-    texts.fail_writes(campaign.id, FERRYMAN, None);
+    splat_content_ui::note_draft::FAILING_WRITES.set(None);
     shell.press("ctrl-s");
     let saved = fs::read_to_string(&ferry).unwrap();
     assert!(saved.contains("Beacon."), "Ctrl+S tries again");
@@ -971,21 +956,21 @@ fn a_plain_section_follows_the_draft_in_lookup() {
     write_screen(&mut shell, &sections_file(&tiles));
     let campaign = shell.campaign();
     let path = campaign.path.join(GATE);
-    let texts = shell.read_app(|app| app.world_notes.texts().clone());
+    let texts = shell.read_app(|app| app.world_notes.clone());
     let index = shell.read_app(|app| app.lookup.index().unwrap());
     let gate = &index.items[index.at_path(GATE).unwrap()];
     let id = gate.entry.id;
     texts.view(&campaign, gate, Host::Lookup).unwrap();
     let draft = "## Forced trips\n\nCross at dusk.\n\n## New rules\n\nBring a lantern.\n";
     texts.edited(campaign.id, id, Host::Lookup, draft);
-    texts.fail_writes(campaign.id, id, Some(28));
+    splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
     texts.save_now(campaign.id, id);
     shell.update_and_notify(|_| {});
     shell.expect_tile_text("trips", "Cross at dusk.", "the live words");
     shell.expect_tile_text("trips", "Disk is full", "and their fault");
     shell.expect_tile_text("rules", "Bring a lantern.", "a new heading");
     assert!(editor(&mut shell, "trips").is_none(), "read-only");
-    texts.fail_writes(campaign.id, id, None);
+    splat_content_ui::note_draft::FAILING_WRITES.set(None);
     texts.step(campaign.id, id, Host::Lookup, true);
     texts.save_now(campaign.id, id);
     shell.update_and_notify(|_| {});
@@ -1017,7 +1002,7 @@ fn the_link_picker_and_the_section_form() {
         "## Recap\n\n\n{}",
         WORDS.replace("Hobb", &format!("{long}Hobb"))
     );
-    load_session(&mut shell, &words);
+    load_note(&mut shell, &words);
     shell.capture("screen-section-states__01-states__960x1080");
     shell.new_index_in_one_frame();
     shell.settle();
@@ -1036,7 +1021,7 @@ fn the_link_picker_and_the_section_form() {
     shell.expect_unclipped("Link picker");
     shell.press("ctrl-2 ctrl-1");
     shell.expect_no_target("Link picker", "a change of grid ends the picker");
-    assert!(session_words(&mut shell).contains("]] /"), "the words stay");
+    assert!(note_words(&mut shell).contains("]] /"), "the words stay");
 
     // The wheel scrolls the section, and at its end the grid.
     let body = tab_state(&mut shell, "happened", |tab| tab.body.clone());
@@ -1083,7 +1068,7 @@ fn the_link_picker_and_the_section_form() {
 fn overwrite_after_a_pick_writes_the_picked_heading() {
     let mut shell = plain_session_screen("section-pick-overwrite", SIZES[0]);
     let words = "## What happened\n\nWolves.\n\n## Open threads\n\n- Who?\n\n## Recap\n\nRain.\n";
-    load_session(&mut shell, words);
+    load_note(&mut shell, words);
     let at = |heading: &str| sections_file(&[("note", 0, 0, 6, 6, tonight(heading))]);
     write_screen(&mut shell, &at("What happened"));
     shell.click("Change section…");

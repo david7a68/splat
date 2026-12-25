@@ -18,7 +18,7 @@ pub(super) fn pane(root: &SplatRoot) -> AnyElement {
         .gap(S)
         .child(help)
         .child(tables);
-    let pane = kit::Pane::form("party-compare-pane").child(body);
+    let pane = kit::Pane::new("party-compare-pane").child(body);
     kit::target(pane, "Party comparison").into_any_element()
 }
 

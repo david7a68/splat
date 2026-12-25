@@ -2,7 +2,7 @@
 //! play action changes the session that receives notes and events.
 use super::super::screen::{Paused, placement, resume_part};
 use super::plan::action;
-use crate::gui::kit::{list::TreeRow, note_outline::HeadingOrder, title::Action};
+use crate::gui::kit::{list::TreeRow, note_outline::HeadingOrder};
 use crate::gui::{
     SplatRoot, icons,
     kit::{self, RowIds as _},
@@ -549,7 +549,7 @@ pub(super) fn play_controls(
     id: Uuid,
     words_only: bool,
     cx: &mut Context<SplatRoot>,
-) -> Vec<Action> {
+) -> Vec<AnyElement> {
     // Of these acts, the one that the DM came to do has the frame.
     let main = |words: &'static str| {
         let button = kit::Button::secondary("session-play", words).density(Density::Read);
@@ -565,8 +565,8 @@ pub(super) fn play_controls(
         let blocked = sessions.resume_blocked(id);
         let resume = resume_button(main(RESUME).blocked(blocked), offer, true, cx);
         return vec![
-            end_button("session-end-play", root, cx).into(),
-            resume.into(),
+            end_button("session-end-play", root, cx).into_any_element(),
+            resume.into_any_element(),
         ];
     }
     let press = cx.listener(move |root, _: &gpui::ClickEvent, _, cx| go(root, id, false, cx));
@@ -575,19 +575,19 @@ pub(super) fn play_controls(
             true => main("Return").name("Return to play").hint("Return to play"),
             false => main("Return to play"),
         };
-        let back = back.on_click(press).into();
+        let back = back.on_click(press).into_any_element();
         let end = playing == Some(id);
-        let end = end.then(|| end_button("session-end-play", root, cx).into());
+        let end = end.then(|| end_button("session-end-play", root, cx).into_any_element());
         return end.into_iter().chain([back]).collect();
     }
     let play = main("Play session").hint("Start play on the DM screen");
     let play = play.blocked(sessions.resume_blocked(id));
     let asks = root.app.sessions.play_question(id, &root.app.timeline);
     let Some(asks) = asks else {
-        return vec![play.on_click(press).into()];
+        return vec![play.on_click(press).into_any_element()];
     };
     let question = question(root, id, asks, cx);
-    vec![kit::MenuButton::popover(PLAY_POPUP, play, question).into()]
+    vec![kit::MenuButton::popover(PLAY_POPUP, play, question).into_any_element()]
 }
 
 /// `Play session` starts at once, but for a session that was played and while the play of
@@ -865,7 +865,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
 
 /// Follow the live heading before the window takes its UI-state snapshot, including
 /// edits made in Prep. Reading a different draft never moves the live position.
-pub(super) fn follow_play(root: &mut SplatRoot) {
+pub(crate) fn follow_play(root: &mut SplatRoot) {
     let state = &mut root.pages.sessions.planner;
     let campaign = root.app.campaigns.active_id();
     if state.campaign != campaign {
@@ -970,8 +970,7 @@ fn end_button(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> ki
 
 fn end_play(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let app = &mut root.app;
-    let place = app.sessions.live_place().or(app.sessions.resume_offer());
-    let ended = place.map(|place| place.session);
+    let ended = app.sessions.in_play();
     if app.sessions.gv_end_play() {
         if let Some(ended) = ended {
             let index = app.lookup.index();
@@ -1168,7 +1167,9 @@ pub(crate) fn play_bar(
     let Some(id) = on.session() else {
         let words = kit::text::one_line(Type::Strong, colors().text, NO_SESSION);
         let actions = resume_part(root, cx).into_iter();
-        let actions = actions.chain([new_session(root, cx).into()]).collect();
+        let actions = actions
+            .chain([new_session(root, cx).into_any_element()])
+            .collect();
         let bar = kit::h_flex().min_h(Density::Read.control()).child(words);
         return play_line(bar.child(at_end(actions)), None, cx);
     };
@@ -1209,8 +1210,8 @@ pub(crate) fn play_bar(
                     root.app.sessions.stop_recording(&root.ctx)
                 }))
         });
-        actions.extend(stop.map(Action::from));
-        actions.push(end_button("play-end", root, cx).into());
+        actions.extend(stop.map(IntoElement::into_any_element));
+        actions.push(end_button("play-end", root, cx).into_any_element());
     } else {
         let waits = root.app.sessions.resume_offer().is_some();
         let stage = root.app.sessions.stage(id, &root.app.timeline);
@@ -1228,7 +1229,7 @@ pub(crate) fn play_bar(
         actions.extend(controls.drain(if compact { first.. } else { 0.. }));
     }
     if compact || !playing {
-        actions.extend(more_menu(root, playing, compact, cx).map(Action::from));
+        actions.extend(more_menu(root, playing, compact, cx).map(IntoElement::into_any_element));
     }
     play_line(bar.child(at_end(actions)), blocked, cx)
 }
@@ -1236,7 +1237,7 @@ pub(crate) fn play_bar(
 pub(crate) const NO_SESSION: &str = "No session yet";
 pub(crate) const NO_NOTE: &str = "The session note is missing";
 
-fn at_end(actions: Vec<Action>) -> gpui::Div {
+fn at_end(actions: Vec<AnyElement>) -> gpui::Div {
     kit::title::action_group(actions).gap(S).ml_auto()
 }
 

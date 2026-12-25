@@ -1,5 +1,5 @@
 //! The questions of the campaign's notes, and the things to check in them, each in one list.
-use super::{SplatRoot, act, on_words};
+use super::{SplatRoot, act};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
@@ -159,7 +159,7 @@ pub(super) fn render(
     footer: Vec<AnyElement>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let pane = kit::Pane::form("world-checks").messages(footer);
+    let pane = kit::Pane::new("world-checks").messages(footer);
     let page = &root.app.world_page;
     let Some(checks) = page.checks().cloned() else {
         return pane.into_any_element();
@@ -560,7 +560,7 @@ fn answer_editor(
         .name(named("Your"))
         .placeholder("What did you decide?")
         .focus(focus)
-        .on_change(on_words(cx, move |root, words| {
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
             root.app.world_page.edit_answer(id, words);
         }))
         .on_enter(kit::on_window_act(cx, save));

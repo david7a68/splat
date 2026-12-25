@@ -93,10 +93,6 @@ impl Button {
         &self.press.id
     }
 
-    pub(super) fn has_key(&self) -> bool {
-        matches!(self.key, Some((_, true)))
-    }
-
     pub(crate) fn mark(mut self, mark: impl IntoElement) -> Self {
         self.mark = Some(mark.into_any_element());
         self
@@ -327,10 +323,8 @@ impl From<Button> for super::MenuItem {
         if let Some(on) = button.selected {
             item = item.checked(on);
         }
-        match button.press.on_click {
-            Some(press) => item.on_click(move |event, window, cx| press(event, window, cx)),
-            None => item,
-        }
+        item.on_click = button.press.on_click;
+        item
     }
 }
 
@@ -518,11 +512,11 @@ impl RenderOnce for Button {
             button.child(words.child(label))
         };
         button = button.children(self.icon_after.map(|icon| glyph(icon).pl(XS)));
-        let suffix = self.suffix.take().map(|words| (words, true, XS));
-        let key = self.key.take().map(|(key, visible)| (key, visible, S));
+        let suffix = self.suffix.take().map(|words| (words, XS));
         // A key that does not act now keeps its room, and the words stand in the middle of it.
-        let key = key.filter(|(_, visible, _)| *visible);
-        for (key, visible, gap) in suffix.into_iter().chain(key) {
+        let key = self.key.take().filter(|(_, visible)| *visible);
+        let key = key.map(|(key, _)| (key, S));
+        for (key, gap) in suffix.into_iter().chain(key) {
             let ink = if primary {
                 words.opacity(KEY_ON_ACCENT_OPACITY)
             } else {
@@ -530,9 +524,8 @@ impl RenderOnce for Button {
             };
             let shown = div().pl(gap).ty(Type::Small).text_color(ink);
             #[cfg(test)]
-            let shown = shown.when(visible, |hint| super::shown_text(hint, &key));
+            let shown = super::shown_text(shown, &key);
             // The hint is no part of a text that the DM selects.
-            let shown = shown.when(!visible, |hint| hint.invisible());
             button = button.child(shown.child(key));
         }
         if enabled {

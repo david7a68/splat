@@ -93,13 +93,10 @@ impl ValueChoices {
         index: &'a ContentIndex,
     ) -> (&'a ChoiceList<Uuid>, Option<(usize, &'static str)>) {
         let lists = &index.world_lists;
+        let asked = crate::world::field_creation(self.key).map(|new| new.kind());
         let (two, others) = match self.key {
-            "in" | "home" | "connected_locations" | "territory" | "relevant_locations" => {
-                (&lists.places, "Your own types")
-            }
-            "part_of" | "controlled_by" | "allies" | "rivals" | "involved_parties" => {
-                (&lists.groups, "Other notes")
-            }
+            _ if asked == Some(WorldType::LOCATION) => (&lists.places, "Your own types"),
+            _ if asked == Some(WorldType::ORGANIZATION) => (&lists.groups, "Other notes"),
             "new_parent" => return (&lists.parents, None),
             "creature" => return (&lists.creatures, None),
             "member" => return (&lists.members, None),

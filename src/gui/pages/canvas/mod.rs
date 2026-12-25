@@ -1213,7 +1213,7 @@ fn jump(root: &mut SplatRoot, from: Option<&str>, to: &str) {
     {
         let source = card_visit(root, tab, from);
         let destination = card_visit(root, tab, Some(to));
-        root.places.visit_card(Some(source), destination);
+        root.places.visit_card(source, destination);
     }
     go_to(root, to);
 }
@@ -1495,7 +1495,7 @@ pub(crate) fn shows_property(root: &SplatRoot, owner: &str) -> bool {
 pub(crate) fn shown(root: &SplatRoot) -> bool {
     beside_draft(root)
         || root.app.page == crate::Page::World
-            && root.app.world_page.view() == crate::world::page::View::Canvases
+            && root.app.world_page.at.view == crate::world::page::View::Canvases
 }
 
 pub(crate) fn board_focus(root: &SplatRoot) -> Option<gpui::FocusHandle> {

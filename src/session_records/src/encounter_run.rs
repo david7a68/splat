@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-pub use splat_combat::encounter_run::{FightRow, FightSummary, fight_summary};
+pub use splat_combat::encounter_run::{FightRow, FightSummary};
 pub use splat_content_ui::roster::{RunGroup, grouped_number};
 
 pub const KEEP_ONE_SAVE: &str = "Keep one file for this fight.";
@@ -27,7 +27,7 @@ impl FindRunFault {
     }
 }
 
-pub(crate) fn check_run(
+pub fn check_run(
     directory: &Path,
     campaign: Uuid,
     id: Uuid,
@@ -98,13 +98,10 @@ pub enum RunFolderFault {
 
 impl RunFolderFault {
     pub fn read(folder: &Path) -> Result<fs::ReadDir, Self> {
-        match fs::metadata(folder) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Err(Self::Missing(folder.to_path_buf()))
-            }
-            Err(error) => Err(Self::unreadable(folder, &error)),
-            Ok(_) => fs::read_dir(folder).map_err(|error| Self::unreadable(folder, &error)),
-        }
+        fs::read_dir(folder).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => Self::Missing(folder.to_path_buf()),
+            _ => Self::unreadable(folder, &error),
+        })
     }
 
     pub fn unreadable(folder: &Path, error: &std::io::Error) -> Self {
@@ -128,18 +125,13 @@ impl RunFolderFault {
         }
     }
 
-    pub fn list_words(&self, ended: bool) -> String {
+    pub fn list_words(&self) -> String {
         let cause = match self {
             Self::Missing(_) => "Splat cannot find the run folder",
             Self::Unreadable { .. } => "Splat cannot read the run folder",
             Self::Setting(_) => "Splat has no run folder to read",
         };
-        let rows = if ended {
-            "ended fights"
-        } else {
-            "unfinished runs"
-        };
-        format!("{cause}, so it cannot show {rows}.")
+        format!("{cause}, so it cannot show unfinished runs.")
     }
 }
 
@@ -229,7 +221,7 @@ impl RunTarget {
         let id = self.id.ok_or_else(changed)?;
         let directory = directory.ok_or_else(changed)?;
         let bytes = read_saved_bytes(&self.path)?;
-        let path = runs.recheck(directory, campaign, id);
+        let path = check_run(directory, campaign, id, runs);
         let path = path.map_err(FindRunFault::message)?;
         let row = runs.at(&self.path).ok_or_else(changed)?;
         if row.target() != *self

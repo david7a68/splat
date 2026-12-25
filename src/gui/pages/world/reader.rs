@@ -8,9 +8,8 @@ mod sections;
 pub(super) mod values;
 pub(in crate::gui::pages) mod visits;
 
-use super::panes::conflict_message;
-use super::{SplatRoot, act, on_key, on_words};
-use crate::design::SaveWord;
+use super::{SplatRoot, act, on_key};
+use crate::design::{OVERWRITE_DRAFT, RELOAD_DRAFT, SaveWord};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::encounters::add_to;
 use crate::gui::pages::party;
@@ -114,7 +113,7 @@ pub(super) fn render(
     let (body, stopped) = render_reader(root, Host::World, at, index, campaign, window, cx);
     footer.splice(0..0, stopped.message);
     let jump = &mut root.pages.world.jump;
-    let pane = kit::Pane::form(("world-reader", id.as_u128() as u64))
+    let pane = kit::Pane::new(("world-reader", id.as_u128() as u64))
         .scroll(&jump.scroll(id))
         .foot(theme::L)
         .find(&jump.find, "Find in note")
@@ -168,12 +167,12 @@ impl Host {
                 let page = &mut root.app.world_page;
                 let follow = match nav {
                     Nav::Item(_) => true,
-                    Nav::Show(id) => page.selected() != Some(id),
+                    Nav::Show(id) => page.at.note != Some(id),
                     Nav::Missing(_) => false,
                 };
                 page.take_nav(nav, index);
                 if follow {
-                    root.pages.world.jump.resume_text = page.selected();
+                    root.pages.world.jump.resume_text = page.at.note;
                 }
             }
             Host::Lookup => root.app.lookup.follow_nav(nav),
@@ -264,16 +263,7 @@ struct Visit {
     target: Option<Passage>,
 }
 
-pub(in crate::gui::pages) fn recent<K: Eq, V: Clone>(
-    items: &mut Vec<(K, V)>,
-    key: K,
-    limit: usize,
-    new: impl FnOnce() -> V,
-) -> V {
-    recent_mut(items, key, limit, new).clone()
-}
-
-fn recent_mut<K: Eq, V>(
+pub(in crate::gui::pages) fn recent<K: Eq, V>(
     items: &mut Vec<(K, V)>,
     key: K,
     limit: usize,
@@ -299,7 +289,7 @@ impl Jump {
     fn visit(&mut self, id: Uuid) -> &mut Visit {
         let key = (self.campaign, id, self.passage);
         let limit = crate::places::KEPT + 1;
-        recent_mut(&mut self.visits, key, limit, Default::default)
+        recent(&mut self.visits, key, limit, Default::default)
     }
 
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
@@ -307,13 +297,7 @@ impl Jump {
     }
 
     #[cfg(test)]
-    pub(crate) fn editor(
-        &self,
-        campaign: Uuid,
-        id: Uuid,
-        _window: &mut Window,
-        _cx: &mut gpui::App,
-    ) -> kit::NoteHandle {
+    pub(crate) fn editor(&self, campaign: Uuid, id: Uuid) -> kit::NoteHandle {
         let (key, handle) = self.editors.current().expect("reader has a note");
         assert_eq!(*key, (campaign, id, self.passage));
         handle.clone()
@@ -401,7 +385,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) ->
         return false;
     };
     match edit {
-        Keyboard::Text(campaign, note) => root.app.world_notes.texts().save_now(campaign, note),
+        Keyboard::Text(campaign, note) => root.app.world_notes.save_now(campaign, note),
         Keyboard::Own | Keyboard::Choice => return false,
         Keyboard::Field(field) => host.reader(root).finish_field(field),
         Keyboard::Form => host.reader(root).save_values(),
@@ -819,7 +803,7 @@ pub(crate) fn text_edited(
     edit: Edit,
     cx: &mut Context<SplatRoot>,
 ) -> Option<kit::EditAnswer> {
-    let texts = root.app.world_notes.texts();
+    let texts = &root.app.world_notes;
     let applied = texts.edit(campaign, id, place, base, edit);
     cx.notify();
     let now = texts.snapshot(campaign, id)?;
@@ -834,7 +818,7 @@ pub(crate) fn text_stepped(
     back: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Option<Snapshot> {
-    let texts = root.app.world_notes.texts();
+    let texts = &root.app.world_notes;
     texts.step(campaign, id, place, back);
     cx.notify();
     texts.snapshot(campaign, id)
@@ -923,7 +907,7 @@ fn text_editor(
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Stopped) {
     let (id, campaign_id, place) = (item.entry.id, campaign.id, host.place());
-    let texts = root.app.world_notes.texts().clone();
+    let texts = root.app.world_notes.clone();
     let view = match texts.view(campaign, item, place) {
         Ok(view) => view,
         Err(error) => {
@@ -1121,19 +1105,31 @@ fn stopped_save(
         Host::Lookup => "lookup-world-text",
     };
     let words = format!("{name} changed on disk. Your draft is safe until you choose.");
-    let choose = move |root: &mut SplatRoot, campaign: &Campaign, overwrite: bool| {
-        let texts = root.app.world_notes.texts();
-        if !texts.same_conflict(campaign.id, id, seen_at, revision) {
-            let changed = "The note changed again. Look at both versions, then choose.";
-            host.reader(root).acts.refuse(changed);
-        } else if overwrite {
-            host.reader(root).overwrite_text(id);
-        } else {
-            host.reader(root).reload_text(id, &name);
-        }
-        host.jump(root).resume_text = Some(id);
+    let part = |name| SharedString::from(format!("{part}-conflict-{name}"));
+    let mut choice = |key, label, overwrite| {
+        let name = name.clone();
+        let choose = act(cx, move |root, campaign, _, _, _| {
+            let texts = &root.app.world_notes;
+            if !texts.same_conflict(campaign.id, id, seen_at, revision) {
+                let changed = "The note changed again. Look at both versions, then choose.";
+                host.reader(root).acts.refuse(changed);
+            } else if overwrite {
+                host.reader(root).overwrite_text(id);
+            } else {
+                host.reader(root).reload_text(id, &name);
+            }
+            host.jump(root).resume_text = Some(id);
+        });
+        kit::Button::secondary(part(key), label)
+            .density(theme::Density::Read)
+            .on_click(choose)
     };
-    let message = conflict_message(words, part, draft, false, Some(toggle), cx, choose);
+    // No line says that Undo takes a choice back: it would hide the choices in a small tile.
+    let message = kit::Message::new(kit::Tone::Warning, words)
+        .action(toggle)
+        .copy_draft(part("copy"), draft)
+        .action(choice("reload", RELOAD_DRAFT, false))
+        .action(choice("overwrite", OVERWRITE_DRAFT, true));
     Stopped {
         message: Some(message.into_any_element()),
         compared,
@@ -1459,7 +1455,7 @@ fn log_field(
         .name(view.name)
         .focus_selected(view.select)
         .focus(view.focus && !view.select)
-        .on_change(on_words(cx, move |root, words| {
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
             let reader = host.reader(root);
             if reader.showing() == Some(id) {
                 reader.set_log_words(words);
@@ -1608,13 +1604,11 @@ fn type_menu(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let id = item.entry.id;
-    let action = match item.is_world_note() {
-        true => kit::world_type::Action::Change("Plain note".into(), "Give this note a type"),
-        false => {
-            let kind = crate::world::type_label(&crate::world::world_type(&item.entry));
-            kit::world_type::Action::Change(kind, "Change type")
-        }
+    let label = match item.is_world_note() {
+        true => "Give this note a type",
+        false => "Change type",
     };
+    let action = kit::world_type::Action::Change(type_words(item), label);
     kit::world_type::menu_for(
         type_menu_id(host),
         action,

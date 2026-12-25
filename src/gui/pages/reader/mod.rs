@@ -1,5 +1,4 @@
-//! The Reader: entries and notes shown as reference (`src/markdown_view.rs`,
-//! `src/markdown_source.rs`, `src/content_ui/`). Its Markdown view is `kit::markdown`; the
+//! The Reader: entries and notes shown as reference.
 pub mod entry;
 
 use crate::gui::SplatRoot;
@@ -9,7 +8,6 @@ use gpui::{Context, Window};
 #[derive(Default)]
 pub struct State {
     pub(crate) preview: Option<Preview>,
-    pub(crate) isolated: bool,
 }
 
 #[cfg(test)]

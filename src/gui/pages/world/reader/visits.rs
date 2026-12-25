@@ -1,4 +1,4 @@
-//! A reader's place follows a visit. Keep the two most recent editors, plus
+//! A reader keeps its two latest editors and each one with a result. An older visit keeps its selection.
 use crate::gui::kit;
 use gpui::{App, Window};
 use splat_content_ui::note_editor::history::Snapshot;
