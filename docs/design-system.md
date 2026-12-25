@@ -3618,11 +3618,12 @@ Words read `Bless 9`, `Bless · last round`, `Bless · time is up`, `Legendary a
 counter that is full does not show in the roster. The row's menu has the same moves under `Counters`.
 
 The first roll of an action with a recharge or with uses per day spends one, and that of an action under
-`Legendary Actions` spends a legendary use, or as many as `(Costs 2 Actions)` says (`Run::uses_of`). The counter
-`Legendary actions` can be from the stat block or typed by the DM. One Undo step has the uses and the concentration
-that the roll starts. In one turn, a spell, a save or a legendary action spends its use one time, also when the DM
-arms it again. An attack with uses per day (`Spear (2/Day)`) spends one for each attack. A spell that its caster still
-holds spends no more, but a legendary action that casts it does.
+`Legendary Actions` spends a legendary use, or as many as its own item says: `(Costs 2 Actions)`, `(Costs 2 Uses)` or
+`(Recharge 5–6; Costs Two Actions)` (`Run::uses_of`). The counter `Legendary actions` can be from the stat block or
+typed by the DM. One Undo step has the uses and the concentration that the roll starts. In one turn, a spell, a save
+or a legendary action spends its use one time, also when the DM arms it again. An attack with uses per day
+(`Spear (2/Day)`) spends one for each attack. A spell that its caster still holds spends no more, but a legendary
+action that casts it does.
 The card shows `Ready` or `Spent` on the line of the action's name. At the start of the turn the header's reminder says the
 roll: `Fire Breath: rolled 3, still spent`. For that turn the row says `recharged` or `still spent` (`spent` in a narrow row) in place of
 `ready` or `spent`, and the card says `Recharged` or `Still spent` (`effect::rolled_now`). After damage to a row that concentrates, each hit adds one save,
@@ -3682,6 +3683,8 @@ numbers, `Use 10 in Amount: it holds` and `Use 20 in Amount: it does not`. Typin
 **Questions.** When a part of the damage has a condition that Splat cannot answer, a menu at the target asks
 `Which applies?`, with the dice of each answer and `Cancel`. An attack asks only after a hit. The menu
 has the keyboard, and Amount gets it back. `None applies` is the first answer, because Enter takes the first one.
+After an answer with no dice for an attack, Undo asks again (`Undo: answer for Cinder Wolf 2`). It does so only
+until Enter, a typed number, a miss or the next turn.
 
 **Concentration.** Arming a spell changes nothing. The first roll, or a recorded hit, miss or save, starts
 concentration and ends the earlier spell. `Cast` does it for a spell that rolls nothing (Alt+S).

@@ -157,6 +157,13 @@ impl Run {
         }
     }
 
+    /// The DM answered. An answer with no dice leaves the hit without damage.
+    pub(super) fn end_question_of_strike(&mut self) {
+        if let Some(strike) = self.strike_mut() {
+            strike.asks.clear();
+        }
+    }
+
     /// The armed action deals this number, in place of the one before.
     pub(super) fn deal(&mut self, damage: String, by: By) {
         self.end_own_number();

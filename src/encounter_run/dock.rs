@@ -259,7 +259,7 @@ impl Run {
 
     /// The whole number is in Amount, for the row that the panel names. The one that was there
     /// waits on its own row.
-    fn hold(&mut self, number: Number) {
+    pub(super) fn hold(&mut self, number: Number) {
         self.leave_amount();
         self.end_number(number.id);
         self.dock.held = Some(number.id);
