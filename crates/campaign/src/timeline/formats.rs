@@ -621,6 +621,8 @@ fn joined(parts: &[String], gone: &[Of], last: bool) -> (String, Vec<usize>) {
             words.pop();
         }
         ends.push(words.len());
+        // The blank line can come from a part before the last one.
+        ends.iter_mut().for_each(|end| *end = words.len().min(*end));
         words.push_str(&parts[at]);
     }
     (words, ends)
@@ -640,9 +642,11 @@ fn parts_of(
         return Some(parts.to_vec());
     }
     (0..parts.len()).find_map(|at| {
-        let from = at.checked_sub(1).map_or(0, |before| ends[before]);
+        // A place that is not in the words is not known, and must not stop Splat.
+        let from = if at == 0 { 0 } else { *ends.get(at - 1)? };
         let to = ends.get(at).copied().unwrap_or(was.len());
-        let own = words.strip_prefix(&was[..from])?.strip_suffix(&was[to..])?;
+        let own = words.strip_prefix(was.get(..from)?)?;
+        let own = own.strip_suffix(was.get(to..)?)?;
         let own = Some(own).filter(|own| own.is_empty() || own.ends_with('\n'))?;
         ["", "\n"].iter().find_map(|blank| {
             let mut parts = parts.to_vec();
@@ -1259,6 +1263,30 @@ mod tests {
         now.put_back(rest, hole);
         let story = now;
         assert!(words(&story).contains("New words.\n- Long rest ^t-rest\n"));
+
+        // Two events go, with a blank line each, and another program writes at their place.
+        let text = "---\ntimeline_version: 3\n---\n\n- Event: **Gate** ^t-gate\n\n\n- Event: **Mill** ^t-mill\n- Event: **Ferry** ^t-ferry\n";
+        for new in [
+            "New words.\n",
+            "\nNew words.\n\n",
+            "\n\n\nNew words.\n",
+            "\n",
+            "\n\n\n",
+        ] {
+            let mut story = read(text, None).story;
+            let ferry = story.remove(2, false);
+            let mill = story.remove(1, false);
+            let outside = words(&story) + new;
+            let mut now = read(&outside, None).story;
+            now.carry(&story);
+            assert_eq!(words(&now), outside);
+            now.put_back(mill.0, mill.1);
+            now.put_back(ferry.0, ferry.1);
+            let ids: Vec<_> = now.pieces.iter().map(|piece| &*piece.event.id).collect();
+            assert_eq!(ids, ["t-gate", "t-mill", "t-ferry"], "{new:?}");
+            let kept = words(&now).matches("New words.").count();
+            assert_eq!(kept, new.matches("New words.").count(), "{new:?}");
+        }
     }
 
     #[test]
