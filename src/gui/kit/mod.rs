@@ -350,15 +350,6 @@ pub(crate) fn covered<E: ParentElement>(element: E) -> E {
 }
 
 #[cfg(test)]
-pub(crate) fn layer_open(window: &gpui::Window, cx: &mut gpui::App) -> bool {
-    layer::open(window, cx)
-}
-
-pub fn window_closed(id: gpui::WindowId, cx: &mut gpui::App) {
-    layer::forget(id, cx);
-}
-
-#[cfg(test)]
 pub(crate) mod probe {
     pub(crate) mod layout;
     mod query;

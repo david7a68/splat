@@ -130,17 +130,6 @@ pub(crate) fn result(
     })
 }
 
-pub fn armed_line(
-    view: &ArmedView,
-    id: impl Fn(&str) -> ElementId,
-    bind: impl FnMut(super::Button, ArmedAction) -> super::Button,
-) -> gpui::Div {
-    super::v_flex()
-        .gap(XS)
-        .child(armed_hint(view))
-        .child(armed_actions(view, id, bind))
-}
-
 pub(crate) fn armed_hint(view: &ArmedView) -> gpui::Div {
     let c = colors();
     super::flex_row()

@@ -481,7 +481,7 @@ impl NoteEditor {
                 event(&presses, window, cx, |ed| ed.pointer_down(press, down));
             })
             .on_task_press(move |act, window, cx| {
-                edit(&ticks, window, cx, |ed| ed.toggle_task(act.at()));
+                edit(&ticks, window, cx, |ed| ed.toggle_task(act.at));
             })
             .on_table_rc(links.on_table.clone())
             .selections(selection)

@@ -601,11 +601,11 @@ pub(super) fn tick_scene(
     let Some((now, _)) = now else {
         return Ok(());
     };
-    let edit = Edit::task(act.at(), !act.done());
+    let edit = Edit::task(act.at, !act.done);
     let answer = NoteDraft::Session(session).edited(root, now.revision, edit, cx);
     if let Some(answer) = answer.filter(|answer| answer.now.revision != now.revision) {
         let sessions = &mut root.app.sessions;
-        sessions.ticked_scene(session, act.at(), &now, &answer.now);
+        sessions.ticked_scene(session, act.at, &now, &answer.now);
     }
     Ok(())
 }

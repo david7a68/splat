@@ -228,34 +228,25 @@ pub(crate) fn character_cache() -> PathBuf {
 }
 
 const CACHE_PREFIX: &str = "splat-gpui-cache-";
-const CACHE_STAGING: &str = ".splat-gpui-cache-new-";
 const CACHE_LOCK: &str = "owner.lock";
 
-/// The kernel lets go of `owner.lock` when the process ends. The folder is locked before it gets
-/// its name, so no running process has an unlocked folder.
+/// The kernel lets go of `owner.lock` when the process ends.
 #[allow(
     clippy::disallowed_methods,
     reason = "the cache folder of a test process, in the temp folder, outside every campaign"
 )]
 fn owned_cache(temp: &std::path::Path) -> (PathBuf, std::fs::File) {
-    let staging = tempfile::Builder::new()
-        .prefix(CACHE_STAGING)
+    let root = tempfile::Builder::new()
+        .prefix(CACHE_PREFIX)
         .tempdir_in(temp)
         .expect("the character cache")
         .keep();
     let lock = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(staging.join(CACHE_LOCK))
+        .open(root.join(CACHE_LOCK))
         .expect("the cache lock");
     lock.try_lock().expect("a new lock is free");
-    let name = staging
-        .file_name()
-        .and_then(|name| name.to_str())
-        .and_then(|name| name.strip_prefix(CACHE_STAGING))
-        .expect("a staging name");
-    let root = temp.join(format!("{CACHE_PREFIX}{name}"));
-    std::fs::rename(&staging, &root).expect("the character cache");
     (root, lock)
 }
 

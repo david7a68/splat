@@ -316,7 +316,7 @@ pub(super) fn raised_mark() -> impl IntoElement {
     super::on_paint(|_, window, cx| of(window, cx).raised = true)
 }
 
-pub(super) fn open(window: &Window, cx: &mut App) -> bool {
+pub(crate) fn open(window: &Window, cx: &mut App) -> bool {
     super::menu::any_open(window, cx)
         || super::dialog::any_open(window, cx)
         || super::find::layer_drawn(window, cx)
@@ -326,7 +326,7 @@ pub fn raised_drawn(window: &Window, cx: &App) -> bool {
     get(window, cx).is_some_and(|layers| layers.raised)
 }
 
-pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
+pub(crate) fn forget(id: gpui::WindowId, cx: &mut App) {
     if cx.has_global::<Windows>() {
         cx.global_mut::<Windows>().0.remove(&id);
     }

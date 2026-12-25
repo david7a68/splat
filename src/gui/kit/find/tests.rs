@@ -47,10 +47,7 @@ fn matches_keep_whole_characters_and_words() {
             vec!["Ghost-lit"],
         ),
     ] {
-        let ranges = match query {
-            "" => matches(text, 0..text.len(), query),
-            _ => Needle::with_options(query, options).matches(text, 0..text.len()),
-        };
+        let ranges = Needle::with_options(query, options).matches(text, 0..text.len());
         let words: Vec<_> = ranges.into_iter().map(|range| &text[range]).collect();
         assert_eq!(words, found, "{query:?} in {text:?}");
     }

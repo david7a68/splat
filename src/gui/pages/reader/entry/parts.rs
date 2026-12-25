@@ -4,8 +4,7 @@ use crate::gui::kit;
 pub(crate) use crate::gui::kit::child;
 use crate::gui::theme::{LINE_GAP, S, Type, TypeExt, XL, XS, colors};
 use gpui::{
-    AnyElement, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, Window,
-    div, px,
+    AnyElement, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div, px,
 };
 
 const LABEL_WIDTH: Pixels = px(112.0);

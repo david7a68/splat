@@ -1896,10 +1896,10 @@ fn the_kit_parts_work() {
     shell.press("enter space tab");
     assert!(!shell.shows_text(reason));
     shell.click("id:g-blocked");
-    assert_eq!(pressed(&mut shell), "");
+    assert_eq!(pressed(&mut shell), "Save");
 
     shell.click("id:g-undo");
-    assert_eq!(pressed(&mut shell), "undo-save");
+    assert_eq!(pressed(&mut shell), "Undo save Bridge Ambush");
 
     let name = |shell: &mut Shell| gallery(shell, |g| g.name.clone());
     shell.type_in("Name", "Ashen");
@@ -1936,12 +1936,17 @@ fn the_kit_parts_work() {
     shell.press("backspace");
     assert_eq!(name(&mut shell), "Reset!");
     for (opener, item, keys, acted) in [
-        ("Row actions", "Skip the bite", "enter", "roll"),
-        ("Row actions", "Skip the bite", "down enter", "skip"),
+        ("Row actions", "Skip the bite", "enter", "Roll the bite"),
+        (
+            "Row actions",
+            "Skip the bite",
+            "down enter",
+            "Skip the bite",
+        ),
         ("Row actions", "Skip the bite", "escape", ""),
-        ("id:g-menu-button", "Rename", "down enter", "remove"),
-        ("id:g-menu-button", "Rename", "end up enter", "rename"),
-        ("id:g-menu-button", "Rename", "r enter", "remove"),
+        ("id:g-menu-button", "Rename", "down enter", "Remove"),
+        ("id:g-menu-button", "Rename", "end up enter", "Rename"),
+        ("id:g-menu-button", "Rename", "r enter", "Remove"),
         ("id:g-menu-button", "Rename", "escape", ""),
     ] {
         shell.click(opener);
@@ -1995,7 +2000,7 @@ fn the_kit_parts_work() {
     shell.press("escape");
     assert!(!open(&mut shell));
     shell.click("Start fight");
-    assert_eq!(pressed(&mut shell), "primary");
+    assert_eq!(pressed(&mut shell), "Start fight");
     the_picker_works(&mut shell);
 }
 

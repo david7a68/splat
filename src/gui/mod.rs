@@ -149,7 +149,7 @@ pub fn init(cx: &mut App) {
     keys::bind(cx);
     cx.bind_keys(kit::markdown_source::bindings());
     cx.bind_keys(kit::find::bindings(cx));
-    cx.on_window_closed(|cx, window| kit::window_closed(window, cx))
+    cx.on_window_closed(|cx, window| kit::layer::forget(window, cx))
         .detach();
 }
 

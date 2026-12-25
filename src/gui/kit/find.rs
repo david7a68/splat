@@ -58,13 +58,6 @@ pub fn bar_has_keyboard(window: &Window) -> bool {
     super::field::in_context(BAR, window)
 }
 
-pub fn matches(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize>> {
-    if query.is_empty() {
-        return Vec::new();
-    }
-    Needle::new(query).matches(text, within)
-}
-
 pub(super) type Query = Rc<Revised<Needle>>;
 pub(super) type Found = Rc<Revised<Vec<Match>>>;
 

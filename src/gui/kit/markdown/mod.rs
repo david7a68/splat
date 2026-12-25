@@ -82,18 +82,8 @@ pub(crate) const FOCUSED: &str = "Focus: ";
 /// A press on a task box: the byte of its `[` and the state it was drawn in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TaskAct {
-    at: usize,
-    done: bool,
-}
-
-impl TaskAct {
-    pub fn at(self) -> usize {
-        self.at
-    }
-
-    pub fn done(self) -> bool {
-        self.done
-    }
+    pub at: usize,
+    pub done: bool,
 }
 
 pub struct Host(pub StateContext);
@@ -145,7 +135,6 @@ pub struct Options {
     still: bool,
     file: Option<NoteFile>,
     rolls: Option<Uuid>,
-    on_link: Option<OnLink>,
     on_target: Option<OnTarget>,
     on_note: Option<OnNote>,
     on_own_note: Option<OnLink>,
@@ -266,10 +255,6 @@ impl SourceProbe {
 
     pub fn at(&self, position: gpui::Point<Pixels>) -> Option<usize> {
         self.ask(|presses| presses.source_at_point(position))
-    }
-
-    pub fn settled(&self) -> bool {
-        self.ask(|presses| Some(presses.settled())) != Some(false)
     }
 
     pub fn document_extent(&self) -> Option<(Pixels, Pixels)> {
@@ -439,7 +424,6 @@ impl Markdown {
         self
     }
 
-    event_handler!(on_link(&str));
     event_handler!(on_note(&Destination));
     event_handler!(on_own_note(&str));
     event_handler!(on_named(&str));

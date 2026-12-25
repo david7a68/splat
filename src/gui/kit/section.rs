@@ -21,7 +21,6 @@ pub struct Section {
     blocked: Option<SharedString>,
     on_toggle: Option<OnToggle>,
     warning: bool,
-    focus: bool,
     body: Vec<AnyElement>,
     later: Option<Later>,
 }
@@ -49,13 +48,12 @@ impl Section {
             blocked: None,
             on_toggle: None,
             warning: false,
-            focus: false,
             body: Vec::new(),
             later: None,
         }
     }
 
-    properties! { open(bool), blocked(reason), warning, focus(bool), }
+    properties! { open(bool), blocked(reason), warning, }
 
     pub fn children_when_open(
         mut self,
@@ -85,9 +83,6 @@ impl RenderOnce for Section {
         let held = find.clone().filter(|find| find.holds(&self.id));
         let open = held.is_some() || kept.as_ref().map_or(self.open, |kept| *kept.read(cx));
         let keyboard = super::focus::own_handle(&self.id, window, cx);
-        if self.focus {
-            window.focus(&keyboard, cx);
-        }
         let on_toggle = self.on_toggle;
         let c = colors();
         let heading = FoldHeading::new(self.id.clone(), self.title.clone(), open)
@@ -130,11 +125,6 @@ impl RenderOnce for Section {
                     Some(find) => super::find::fold(find, self.id, open, body),
                     None => body.into_any_element(),
                 })
-            })
-            .when(self.focus, |section| {
-                section
-                    .relative()
-                    .child(super::reveal::reveal(super::reveal::Align::Top))
             })
     }
 }
