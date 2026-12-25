@@ -997,23 +997,22 @@ fn hits(source: &str, word: &str) -> Vec<Range<usize>> {
     found.map(|(at, _)| at..at + word.len()).collect()
 }
 
-/// Replace `word` where it stands in `source`, and give the new words with the counts kept.
-fn replaced(source: &str, literal: bool, word: &str, with: &str) -> (String, usize, usize) {
+/// Replace `word` where it stands in `source`, and give the new words.
+fn replaced(source: &str, literal: bool, word: &str, with: &str) -> String {
     let mut doc = Doc::new(source);
     doc.model.set_selection(select(0..source.len(), false));
     if literal {
         doc.model.toggle_source();
     }
     let hits = hits(source, word);
-    let edits = doc.model.replace_matches(&hits, with, |_, _| true);
-    if let Some((edit, _)) = edits.made {
+    if let Some((edit, _)) = doc.model.replace_matches(&hits, with, |_, _| true) {
         doc.hand(edit);
         assert_eq!(doc.words.steps(), (1, 0));
         let new = doc.words.to_string();
         assert!(doc.step(true) && doc.words.as_str() == source && doc.step(false));
-        return (new, edits.kept_cells, edits.kept_links);
+        return new;
     }
-    (source.to_owned(), edits.kept_cells, edits.kept_links)
+    source.to_owned()
 }
 
 #[test]
@@ -1022,7 +1021,7 @@ fn replace_keeps_destinations_cells_and_marks() {
         "[[Gate]] [Gate][] [Gate](path) ![[Gate|Gate]] <https://Gate.org> Gate\n\n[Gate]: Gate.md";
     let kept =
         "[[Gate]] [Gate][] [Door](path) ![[Gate|Door]] <https://Gate.org> Door\n\n[Gate]: Gate.md";
-    assert_eq!(replaced(links, false, "Gate", "Door").0, kept);
+    assert_eq!(replaced(links, false, "Gate", "Door"), kept);
     let boat = "The **last boat** left";
     for (source, word, with, new) in [
         ("[Gate](path)", "Gate", "A]", "[Gate](path)"),
@@ -1033,19 +1032,19 @@ fn replace_keeps_destinations_cells_and_marks() {
         (boat, "last boat", "", "The  left"),
         ("**MaraMara**", "Mara", "", ""),
     ] {
-        assert_eq!(replaced(source, false, word, with).0, new);
+        assert_eq!(replaced(source, false, word, with), new);
     }
     let links = "[](/Jon) ![](Jon.png) <Jon@example.org> [[Jon]]";
-    assert_eq!(replaced(links, false, "Jon", "Sam").0, links);
+    assert_eq!(replaced(links, false, "Jon", "Sam"), links);
     let new = links.replace("Jon", "Sam").replace("[[Sam", "[[Jon");
-    assert_eq!(replaced(links, true, "Jon", "Sam").0, new);
+    assert_eq!(replaced(links, true, "Jon", "Sam"), new);
     let table = "[[Ford|Mara]]\n\n| Name | Promise |\n| --- | --- |\n| Mara | [Mara](Mara.md) |";
     let alias = table.replacen("Mara", "Mara|Mist", 1);
-    assert_eq!(replaced(table, false, "Mara", "Mara|Mist"), (alias, 2, 1));
+    assert_eq!(replaced(table, false, "Mara", "Mara|Mist"), alias);
     // Without a leading bar, a word can make the row another block.
     let plain = "Count|Promise\n---|---\nFive|Return the key";
     for with in ["", "Five\\", "> 5"] {
-        assert_eq!(replaced(plain, false, "Five", with), (plain.into(), 1, 0));
+        assert_eq!(replaced(plain, false, "Five", with), plain);
     }
     // A section's Replace stays in the section.
     let body = "Jon above.\n\nStart here.\n\n[Boat](Jon.md)\n\nBelow Jon.";

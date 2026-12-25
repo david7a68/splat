@@ -255,7 +255,7 @@ impl Ed<'_, '_> {
         let replaced = self.dm(|model| {
             model.replace_matches(ranges, with, |text, at| text.get(at.clone()) == Some(word))
         });
-        self.edited(replaced.made.map(|(edit, _)| edit));
+        self.edited(replaced.map(|(edit, _)| edit));
         self.keyboard_to_note();
         self.cx.notify();
     }

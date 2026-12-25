@@ -90,13 +90,6 @@ pub enum LinkContext {
     Table,
 }
 
-#[derive(Default)]
-pub struct MatchEdits {
-    pub made: Option<(Edit, usize)>,
-    pub kept_cells: usize,
-    pub kept_links: usize,
-}
-
 fn owner(segments: &[Segment], at: usize) -> usize {
     segments
         .partition_point(|segment| segment.text.start <= at)
@@ -1214,7 +1207,7 @@ impl NoteModel {
         ranges: &[Range<usize>],
         with: &str,
         still: impl Fn(&str, &Range<usize>) -> bool,
-    ) -> MatchEdits {
+    ) -> Option<(Edit, usize)> {
         let with = normalise_line_endings(with);
         let window = self.window();
         let mut kept = ranges.to_vec();
@@ -1233,7 +1226,7 @@ impl NoteModel {
             keep
         });
         let literal = self.source_view;
-        let kept_links = projection::adjust_matches(&self.source, &mut kept, &with, literal);
+        projection::adjust_matches(&self.source, &mut kept, &with, literal);
         let mut safe = Vec::with_capacity(kept.len());
         for group in kept.chunk_by(|a, b| self.owner(a.start) == self.owner(b.start)) {
             if self.owner(group[0].start).kind != BlockKind::Table {
@@ -1242,18 +1235,12 @@ impl NoteModel {
                 table.keep_matches(&self.source, group, &with, &mut safe);
             }
         }
-        let made = safe.first().zip(safe.last()).map(|(first, last)| {
-            let span = first.start..last.end;
-            let text = replaced_text(&self.source, span.clone(), &safe, &with);
-            let before = self.selection().unwrap_or(Selection::caret(span.start));
-            let after = Selection::caret(span.start + text.len());
-            (Edit::exact(span, text, before, after), safe.len())
-        });
-        MatchEdits {
-            made: made.map(|(edit, count)| (self.write(edit), count)),
-            kept_cells: kept.len() - safe.len(),
-            kept_links,
-        }
+        let span = safe.first()?.start..safe.last()?.end;
+        let text = replaced_text(&self.source, span.clone(), &safe, &with);
+        let before = self.selection().unwrap_or(Selection::caret(span.start));
+        let after = Selection::caret(span.start + text.len());
+        let edit = Edit::exact(span, text, before, after);
+        Some((self.write(edit), safe.len()))
     }
 
     pub fn can_pick(&self, range: &Range<usize>) -> bool {
