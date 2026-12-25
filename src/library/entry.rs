@@ -1574,23 +1574,17 @@ impl Library {
         }
         self.wrote(root.clone());
         let label = format!("Undo delete {name}");
-        self.did(
-            file_object(&path),
-            vec![path],
-            words,
-            label,
-            move |library, campaigns| {
-                if let OwnerKey::Campaign(id) = key.owner {
-                    campaigns.still_open(&Some((id, key.root.clone())))?;
-                } else if !key.current(campaigns) {
-                    return Err("Add the package to Splat again, then undo.".into());
-                }
-                act.undo()?;
-                library.wrote(key.root.clone());
-                library.read_file(file.clone(), campaigns.active_id());
-                Ok(())
-            },
-        );
+        self.deleted(path, words, label, move |library, campaigns| {
+            if let OwnerKey::Campaign(id) = key.owner {
+                campaigns.still_open(&Some((id, key.root.clone())))?;
+            } else if !key.current(campaigns) {
+                return Err("Add the package to Splat again, then undo.".into());
+            }
+            act.undo()?;
+            library.wrote(key.root.clone());
+            library.read_file(file.clone(), campaigns.active_id());
+            Ok(())
+        });
         Ok(())
     }
 }

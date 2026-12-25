@@ -1,5 +1,6 @@
 //! Changes an encounter roster slot or encounter group member builds in to a creature.
 use super::{Entry, stat_blocks::signed};
+use crate::combat::exhaustion;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::BTreeSet;
@@ -55,6 +56,11 @@ pub struct Base {
 
 pub fn same_condition(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// `poisoned` and `Poisoned` are one condition, and so are two levels of Exhaustion.
+pub fn one_condition(a: &str, b: &str) -> bool {
+    (exhaustion(a).is_some() && exhaustion(b).is_some()) || same_condition(a, b)
 }
 
 pub fn condition_names(value: &Value) -> Vec<String> {
@@ -460,7 +466,7 @@ impl Overrides {
                 all.join(", ")
             };
             for condition in &self.conditions {
-                if !all.iter().any(|c| same_condition(c, condition)) {
+                if !all.iter().any(|c| one_condition(c, condition)) {
                     all.push(condition.clone());
                 }
             }

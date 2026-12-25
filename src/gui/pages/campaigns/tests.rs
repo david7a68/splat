@@ -1239,3 +1239,27 @@ fn list_formats_campaign() {
         ))));
     }
 }
+
+#[test]
+fn another_campaign_opens_its_packages_with_all_kinds() {
+    let mut shell = campaign("slop-bug-package-kind");
+    shell.expect_campaign_content();
+    shell.click_starting("Creatures ");
+    let kind = shell.read_app(|app| app.campaign_content.kind);
+    assert_eq!(kind, crate::library::Section::Creatures);
+    let first = shell.campaign().id;
+    let other = shell.read_app(|app| {
+        let mut all = app.campaigns.all().iter();
+        all.find(|campaign| campaign.id != first).unwrap().id
+    });
+    shell.update_and_notify(|root| root.app.campaigns.choose(Some(other)));
+    assert_eq!(shell.campaign().id, other);
+    shell.expect_campaign_content();
+    assert!(shell.read_app(|app| app.campaign_content.ready()));
+    let kind = shell.read_app(|app| app.campaign_content.kind);
+    assert_eq!(
+        kind,
+        crate::library::Section::All,
+        "the packages of another campaign show all their entries"
+    );
+}

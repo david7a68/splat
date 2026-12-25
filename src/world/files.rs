@@ -830,7 +830,8 @@ impl Files {
             words.push_str(&format!(" {files} the name as text."));
         }
         let undo = format!("Undo delete {name}");
-        self.acts.done(object, words, undo, move |files| {
+        // Another file at this path does not end the Undo: it holds the only copy of the words.
+        self.acts.checked(object, words, undo, move |files| {
             let (campaign, index) = files.fresh()?;
             writable(&campaign.path, &path)?;
             if let Some(at) = index.position(id) {

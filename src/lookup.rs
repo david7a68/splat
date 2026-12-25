@@ -1218,14 +1218,8 @@ impl ContentIndex {
     }
 
     pub fn condition_rule(&self, condition: &str) -> Option<usize> {
-        let name = condition.split(" (").next()?.trim().to_lowercase();
-        if !splat_content::combat::CONDITIONS
-            .iter()
-            .any(|(_, official)| official.eq_ignore_ascii_case(&name))
-        {
-            return None;
-        }
-        let wanted = format!("{name} [condition]");
+        let name = splat_content::combat::official_condition(condition)?;
+        let wanted = format!("{} [condition]", name.to_lowercase());
         self.titled(&wanted).next()
     }
 

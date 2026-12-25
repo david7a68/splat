@@ -261,7 +261,7 @@ fn parts(text: &str) -> (BTreeMap<String, String>, Lines, Vec<(String, Lines)>) 
             .trim()
             .to_owned(),
     };
-    let properties = serde_yaml_ng::from_str::<Mapping>(front)
+    let properties = serde_yaml_ng::from_str::<Mapping>(front.trim_matches('-'))
         .unwrap_or_default()
         .into_iter()
         .filter_map(|(key, value)| Some((key.as_str()?.to_owned(), shown(value))))

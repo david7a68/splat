@@ -9,24 +9,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The timelines and the JSON files, which `content` does not read.
-fn other_files(folder: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
-    for child in fs::read_dir(folder).map_err(on_read(folder))? {
-        let child = child.map_err(on_read(folder))?;
-        let (path, name) = (child.path(), child.file_name());
-        let kind = child.file_type().map_err(on_read(&path))?;
-        if kind.is_symlink() || name.to_string_lossy().starts_with('.') {
-            continue;
-        }
-        if kind.is_dir() {
-            other_files(&path, files)?;
-        } else if name == timeline::FILE || path.extension().is_some_and(|end| end == "json") {
-            files.push(path);
-        }
-    }
-    Ok(())
-}
-
 /// The folders where the campaigns under `root` keep their runs.
 fn run_folders(root: &Path, entries: &[Entry]) -> Vec<PathBuf> {
     let campaigns = entries.iter().filter(|entry| entry.kind == "campaign");
@@ -90,7 +72,12 @@ pub fn check(root: &Path) -> Result<(Vec<String>, usize), String> {
     let mut count = entries.len();
     let runs = run_folders(root, &entries);
     let mut files = Vec::new();
-    other_files(root, &mut files)?;
+    // The timelines and the JSON files, which `content` does not read. It named the faults.
+    let other = |path: &PathBuf| {
+        path.ends_with(timeline::FILE) || path.extension().is_some_and(|end| end == "json")
+    };
+    content::walk_files(root, &mut |found| files.extend(found.ok().filter(other)))
+        .map_err(on_read(root))?;
     for path in files {
         let found = if path.ends_with(timeline::FILE) {
             match fs::read_to_string(&path) {

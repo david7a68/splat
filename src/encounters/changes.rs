@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::encounter_run::party_member;
-use splat::content::overrides::{Base, Change, same_condition};
+use splat::content::overrides::{Base, Change, one_condition};
 use std::ops::RangeInclusive;
 
 pub struct Stat {
@@ -126,7 +126,7 @@ impl Encounters {
     pub fn toggle_condition(&mut self, key: &str, name: &str) {
         self.change(key, |values| {
             let before = values.conditions.len();
-            values.conditions.retain(|c| !same_condition(c, name));
+            values.conditions.retain(|c| !one_condition(c, name));
             if values.conditions.len() == before && !name.trim().is_empty() {
                 values.conditions.push(name.trim().to_owned());
             }
