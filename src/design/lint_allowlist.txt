@@ -1,8 +1,8 @@
 # `path rule count`, each a decision with its reason. See src/design/lint.rs.
 
 # Each suppression of a ban gives its reason in the code: the files of `file_batch`, the writers
-# outside every campaign folder, one parse of Markdown, one writer of YAML, and the owners of an
-# open draft or a new note.
+# outside every campaign folder, one parse of Markdown, one writer of YAML, one loader of pictures,
+# and the owners of an open draft or a new note.
 crates/campaign/src/file_batch.rs ban-allow 4
 crates/campaign/src/file_batch/owned.rs ban-allow 2
 crates/campaign/src/file_batch/trash.rs ban-allow 1
@@ -14,6 +14,7 @@ src/content_ui/src/file_act.rs ban-allow 2
 src/content_workspace.rs ban-allow 1
 src/encounters/creature.rs ban-allow 1
 src/encounters/list.rs ban-allow 1
+src/gui/kit/portrait.rs ban-allow 1
 src/hermetic.rs ban-allow 1
 src/library/entry.rs ban-allow 1
 src/library/files.rs ban-allow 1
@@ -116,6 +117,8 @@ src/gui/kit/edge.rs window-state 1
 src/gui/kit/markdown/mod.rs window-state 1
 # Who asked for less motion: the person or the desktop, so it is the same in every window.
 src/gui/kit/motion.rs window-state 1
+# Every window shares GPUI's cache of pictures, so the stamps of those pictures too.
+src/gui/kit/portrait.rs window-state 1
 
 # The start of a timer, and the update that ends it.
 src/gui/recovery.rs frame-clock 2

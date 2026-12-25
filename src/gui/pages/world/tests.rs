@@ -7128,3 +7128,44 @@ fn a_new_place_is_not_made_in_the_place_that_was_left() {
         None
     );
 }
+
+/// The DM crops a portrait in another program and saves it under the same name.
+#[test]
+fn a_changed_picture_shows_its_new_pixels() {
+    let mut shell = world("changed-picture", default_size());
+    let root = shell.campaign().path;
+    std::fs::create_dir(root.join("Art")).unwrap();
+    let paint = |color: [u8; 3]| {
+        let picture = image::RgbImage::from_pixel(480, 320, image::Rgb(color));
+        picture.save(root.join("Art/Isaura.png")).unwrap();
+    };
+    let ink = |shell: &mut Shell| {
+        let at = shell.expect_unclipped("Isaura.png").center();
+        let shot = shell.screenshot();
+        let scale = shot.width() as f32 / f32::from(shell.size().width);
+        let x = (f32::from(at.x) * scale) as u32;
+        let y = (f32::from(at.y) * scale) as u32;
+        shot.get_pixel(x, y).0
+    };
+    paint([200, 40, 40]);
+    let npc = "splat_type: npc";
+    let words = "Keeps the quay.\n\n![[Isaura.png]]\n";
+    let isaura = shell.flat_note("NPCs/Lady Isaura.md", npc, words);
+    shell.open_note(isaura);
+    shell.settle();
+    let before = ink(&mut shell);
+    assert!(
+        before[0] > 180 && before[2] < 70,
+        "the first picture: {before:?}"
+    );
+    paint([40, 40, 200]);
+    // The next read of the campaign finds a new note too.
+    shell.flat_note("NPCs/Odo.md", npc, "Waits.\n");
+    shell.reload_index(None);
+    shell.settle();
+    let after = ink(&mut shell);
+    assert!(
+        after[2] > 180 && after[0] < 70,
+        "the title shows the picture that is on disk now: {after:?}"
+    );
+}

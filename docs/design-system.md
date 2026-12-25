@@ -1605,7 +1605,9 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   an entry (`##` and `###`) are `Section` with a rule.
 - **Figures.** Local art stands in place, found as Obsidian finds it. It is as wide as the pane at most, 520 px
   high at most, and has `S` below it. A press, or Enter, opens it full size. When no image shows, the
-  words say why, muted: it is not found, several files have its name, or it lies outside the campaign folder.
+  words say why, muted: it is not found, several files have its name, it lies outside the campaign folder, or
+  Splat cannot read it. A picture file that changes on disk shows its new pixels with the next read of the
+  campaign.
 - **Callouts** (`> [!kind] Title`). A bar, the kind in muted words, then the title in strong prose
   (`Warning · Bridge out`). The words of a callout stand upright, and those of a plain quote are italic. Three
   families have an icon beside the title and stand on the raised ground (`markdown::page::Quote`):

@@ -1117,6 +1117,11 @@ impl ContentIndex {
         })
     }
 
+    /// The stamp that a file of the campaign or a package had at this read.
+    pub fn stamp_of(&self, file: &std::path::Path) -> Option<world::Stamp> {
+        self.files_seen.get(file).copied()
+    }
+
     fn link_words(&self) -> &matching::LiteralIndex {
         self.link_words.get_or_init(|| {
             matching::LiteralIndex::new(self.items.len(), |at, add| {

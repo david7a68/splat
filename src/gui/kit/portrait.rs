@@ -1,33 +1,85 @@
 use crate::gui::theme::{Type, TypeExt, colors};
+use crate::world::Stamp;
 use gpui::{
-    App, Div, ImageCacheError, IntoElement, ObjectFit, ParentElement, Pixels, RenderImage, Styled,
-    StyledImage, Window, div, img,
+    App, Div, ImageCacheError, Img, ImgResourceLoader, IntoElement, ObjectFit, ParentElement,
+    Pixels, RenderImage, Styled, StyledImage, Window, div, img,
 };
+use image::ImageDecoder;
+use image::metadata::Orientation;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// A picture cut to a square of so many pixels. A list shows many portraits, and the whole pictures
-/// would fill the memory.
-enum Face {}
+type Loaded = Result<Arc<RenderImage>, ImageCacheError>;
 
-impl gpui::Asset for Face {
-    type Source = (PathBuf, u32);
-    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+/// A whole picture, or one cut to a square of so many pixels. A list shows many portraits, and the
+/// whole pictures would fill the memory.
+enum Picture {}
+
+impl gpui::Asset for Picture {
+    type Source = (PathBuf, Option<u32>);
+    type Output = Loaded;
 
     fn load(
         (path, side): Self::Source,
-        _: &mut App,
+        cx: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
-        cut(path, side)
+        let whole = ImgResourceLoader::load(path.as_path().to_owned().into(), cx);
+        async move {
+            match side {
+                Some(side) => cut(&path, side),
+                None => whole.await,
+            }
+        }
     }
 }
 
-async fn cut(path: PathBuf, side: u32) -> Result<Arc<RenderImage>, ImageCacheError> {
-    use image::ImageDecoder as _;
+/// The stamp that the content index had of each loaded picture.
+#[derive(Default)]
+struct Stamps(HashMap<(PathBuf, Option<u32>), Stamp>);
+
+impl gpui::Global for Stamps {}
+
+/// The one way to load a picture file, whole or cut to a square. A new index with another stamp of
+/// the file loads it again.
+pub(super) fn load(
+    path: &Path,
+    side: Option<u32>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Loaded> {
+    let key = (path.to_path_buf(), side);
+    let now = super::markdown::link_index_of(cx).and_then(|index| index.stamp_of(path));
+    let before = cx.try_global::<Stamps>().and_then(|kept| kept.0.get(&key));
+    if let Some(now) = now
+        && before != Some(&now)
+    {
+        if before.is_some() {
+            cx.remove_asset::<Picture>(&key);
+        }
+        cx.default_global::<Stamps>().0.insert(key.clone(), now);
+    }
+    window.use_asset::<Picture>(&key, cx)
+}
+
+/// The element of a picture file. `side` gives the square to cut it to.
+#[expect(clippy::disallowed_methods, reason = "it loads with `load`")]
+pub(super) fn image(path: PathBuf, side: impl Fn(&Window) -> Option<u32> + 'static) -> Img {
+    img(move |window: &mut Window, cx: &mut App| load(&path, side(window), window, cx))
+}
+
+/// Reads the format from the bytes, because a file can have the extension of another one. Gives the
+/// turn of a photo too.
+pub(super) fn decoder(path: &Path) -> image::ImageResult<(impl ImageDecoder, Orientation)> {
+    let reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    let mut decoder = reader.into_decoder()?;
+    let turned = decoder.orientation()?;
+    Ok((decoder, turned))
+}
+
+fn cut(path: &Path, side: u32) -> Loaded {
     let fault = |error: image::ImageError| ImageCacheError::Other(Arc::new(error.into()));
-    let reader = image::ImageReader::open(&path)?.with_guessed_format()?;
-    let mut decoder = reader.into_decoder().map_err(fault)?;
-    let turned = decoder.orientation().map_err(fault)?;
+    let (decoder, turned) = decoder(path).map_err(fault)?;
     let mut picture = image::DynamicImage::from_decoder(decoder).map_err(fault)?;
     picture.apply_orientation(turned);
     let filter = image::imageops::FilterType::Triangle;
@@ -75,9 +127,8 @@ pub fn portrait(path: Option<&Path>, name: &str, size: Pixels) -> Div {
             let path = path.to_path_buf();
             let (failed, loading) = (initial.clone(), initial.clone());
             disc.child(
-                img(move |window: &mut Window, cx: &mut App| {
-                    let side = f32::from(size) * window.scale_factor();
-                    window.use_asset::<Face>(&(path.clone(), side.ceil() as u32), cx)
+                image(path, move |window| {
+                    Some((f32::from(size) * window.scale_factor()).ceil() as u32)
                 })
                 .size(size)
                 .rounded_full()
