@@ -814,6 +814,12 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
         play(&mut shell, Command::Presence(row, false));
     }
     shell.expect_words(NOBODY_PRESENT);
+    let why = shell.text_bounds(|text| text == NOBODY_PRESENT).unwrap();
+    let next = shell.expect_bounds("Next turn", "it waits");
+    assert!(
+        why.right() < next.left(),
+        "the reason stays beside: {why:?} {next:?}"
+    );
     shell.capture("fight-dead__01-nobody-present__1200x800");
 }
 
