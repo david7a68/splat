@@ -2639,6 +2639,7 @@ mod tests {
         sides.set("Bridge watch", false);
         run.set_sides(sides.clone());
         begin(&mut run);
+        run.play(Command::Condition(2, "Lair action at 17".into()));
         run.play(Command::Damage(0, 5));
         run.play(Command::Next);
         run.play(Command::Note(0, "Wait until Bob's turn.".into()));
@@ -2656,7 +2657,7 @@ mod tests {
         assert_eq!(reopened.initiative().grouping, Grouping::BySide);
         // The log keeps each line byte for byte: Splat's curly marks, the DM's straight ones.
         for line in [
-            "Round 1: Guard 2’s turn.",
+            "Round 1: Guard 2’s turn. Lair action at 17.",
             "Note on Guard 1: Wait until Bob's turn.",
         ] {
             assert!(
@@ -2672,61 +2673,10 @@ mod tests {
         let twice = close_and_reopen(&mut reopened, campaign);
         for read in [&reopened, &twice] {
             assert_eq!(json(read), json(&run));
+            assert_eq!(read.state().said, ["Lair action at 17"]);
         }
         let external = fs::read(&path).unwrap();
         let mut broken: serde_json::Value = serde_json::from_slice(&external).unwrap();
-        // A fight from before the campaign's rule for monsters at 0 HP has neither of its fields,
-        // and no count of the round. It goes on as it was: the dead keep their turns, also one that
-        // dies now.
-        let mut old = broken.clone();
-        let rule = old["initiative"].as_object_mut().unwrap();
-        assert!(
-            !rule.contains_key("dead_keep_turns"),
-            "the default is not written"
-        );
-        for row in old["state"]["participants"].as_array_mut().unwrap() {
-            row.as_object_mut().unwrap().remove("out_at_zero");
-        }
-        let count = old["state"].as_object_mut().unwrap().remove("count");
-        assert_eq!(count, Some(15.into()));
-        assert_eq!(
-            old["state"].get("said"),
-            None,
-            "an empty list is not written"
-        );
-        fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
-        let mut old = Run::open(&path, campaign).unwrap();
-        assert!(old.state().said.is_empty());
-        for hurt in [false, true] {
-            if hurt {
-                old.play(Command::Damage(0, 99));
-            }
-            let turns = (old.state().listed(), old.current(), old.next_up());
-            assert_eq!(turns, (vec![0, 1, 2], Some(1), Some(2)), "{hurt:?}");
-        }
-        // Its count is the total of the file, whatever the DM changes before the first step.
-        for count in ["Rally at 17", "Lair action at 15", "Horn at 10"] {
-            old.play(Command::Condition(2, count.into()));
-        }
-        let lair = "Ka'ar’s turn. Lair action at 15.";
-        let cases: [(i64, &[&str]); 3] = [
-            (12, &[lair]),
-            (18, &[lair]),
-            (5, &[lair, "Guard 2’s turn. Horn at 10."]),
-        ];
-        for (total, turns) in cases {
-            old.play(Command::Initiative(1, Some(total)));
-            for turn in turns {
-                next_turns(&mut old, 1);
-                assert_eq!(*old.last_log(), format!("Round 1: {turn}"), "to {total}");
-                let said = turn.split("turn. ").nth(1).unwrap().trim_end_matches('.');
-                let read = close_and_reopen(&mut old, campaign);
-                assert_eq!(read.state().said, [said], "to {total}, read again");
-            }
-            (0..=turns.len()).for_each(|_| old.undo());
-        }
-        (0..3).for_each(|_| old.undo());
-        assert_eq!(next_turns(&mut old, 3), [(1, 2), (2, 0), (2, 1)]);
         broken["state"]["order"][1] = broken["state"]["order"][0].clone();
         let broken = serde_json::to_vec(&broken).unwrap();
         fs::write(&path, &broken).unwrap();
@@ -5003,70 +4953,17 @@ mod tests {
         let path = temp.path().join(FILE);
         let ended = fs::read_to_string(&path).unwrap();
         let saved = fs::read(&b).unwrap();
-        // Before runs kept outcomes, only the last ending was in the phase.
-        let mut older = Run::open(&b, campaign).unwrap();
-        assert_eq!(
-            older.state.log.pop().unwrap(),
-            "Ended in round 1. Outcome: Won."
-        );
-        older.state.phase = Phase::Running;
-        older.play(Command::End("Victory!".into()));
-        older.unend(&mut book);
-        assert!(!older.ended());
-        while older.state().round < 2 {
-            older.play(Command::Next);
-        }
-        older.play(Command::End("Truce".into()));
-        let mut file = older.saved_form(campaign, older.state());
-        file.state.past_outcomes = Default::default();
-        let older = serde_json::to_vec(&file).unwrap();
-        // Both spellings put “Truce.” in the log. The phase tells them apart.
-        for (outcome, correction) in [("Truce.", "Truce"), ("Truce", "Truce.")] {
-            file.state.phase = Phase::Ended {
-                outcome: outcome.into(),
-            };
-            fs::write(&b, serde_json::to_vec(&file).unwrap()).unwrap();
-            let edited = format!("{correction}, round 2");
-            fs::write(&path, ended.replace("Won, round 1", &edited)).unwrap();
-            let mut book = open();
-            let mut run = Run::open(&b, campaign).unwrap();
-            let mut said = run.timeline_fact();
-            run.unend(&mut book);
-            assert!(!run.ended());
-            tell(&mut book, &mut said, &mut run);
-            assert_eq!(result(&open(), &run), edited, "keep the DM’s period edit");
-        }
-        fs::write(&b, &saved).unwrap();
-        fs::write(&path, &ended).unwrap();
-        // After Continue, the period in the log is the only trace of the bare “Truce”.
-        let line = file.state.continue_fight().unwrap();
-        file.state.log.push(line);
-        let bytes = serde_json::to_vec(&file).unwrap();
-        let continued = SavedRun::reopen(&bytes, Some(campaign)).unwrap();
-        assert!(continued.state.past_outcomes.contains("Truce"));
         #[derive(Debug, PartialEq)]
         enum Way {
             Continue,
             UndoEnd,
             UndoEndThenUndoRedoContinue,
             Restart,
-            OlderFile,
         }
         use Way::*;
-        for way in [
-            Continue,
-            UndoEnd,
-            UndoEndThenUndoRedoContinue,
-            Restart,
-            OlderFile,
-        ] {
+        for way in [Continue, UndoEnd, UndoEndThenUndoRedoContinue, Restart] {
             let undo = matches!(way, UndoEnd | UndoEndThenUndoRedoContinue);
-            let outcome = match way {
-                OlderFile => "Victory!",
-                _ if undo => "Truce",
-                _ => "Won",
-            };
-            let round = if way == OlderFile { 2 } else { 1 };
+            let outcome = if undo { "Truce" } else { "Won" };
             let punctuated = format!("{outcome}.");
             for (old, automatic) in [
                 (outcome, true),
@@ -5074,16 +4971,12 @@ mod tests {
                 (&punctuated, false),
             ] {
                 for end in [None, Some(outcome), Some("Fled")] {
-                    if way == OlderFile {
-                        fs::write(&b, &older).unwrap();
-                        fs::write(&path, ended.replace("Won, round 1", "Truce, round 2")).unwrap();
-                    }
                     let mut book = open();
                     let mut run = Run::open(&b, campaign).unwrap();
                     let mut said = run.timeline_fact();
                     run.unend(&mut book);
                     tell(&mut book, &mut said, &mut run);
-                    assert_eq!(result(&open(), &run), format!("Round {round}"));
+                    assert_eq!(result(&open(), &run), "Round 1");
                     if undo {
                         run.play(Command::End(outcome.into()));
                         tell(&mut book, &mut said, &mut run);
@@ -5110,8 +5003,7 @@ mod tests {
                     fs::write(&path, synced).unwrap();
                     assert!(book.read_if_changed());
                     assert_eq!(result(&book, &run), format!("{old}, round 1"));
-                    let next = round + 1;
-                    while run.state().round < next {
+                    while run.state().round < 2 {
                         run.play(Command::Next);
                     }
                     if let Some(words) = end {
@@ -5120,19 +5012,13 @@ mod tests {
                     tell(&mut book, &mut said, &mut run);
                     let expected = if automatic {
                         end.map_or_else(
-                            || format!("Round {next}"),
-                            |words| format!("{words}, round {next}"),
+                            || "Round 2".to_owned(),
+                            |words| format!("{words}, round 2"),
                         )
                     } else {
                         format!("{old}, round 1")
                     };
                     assert_eq!(result(&open(), &run), expected, "{way:?} {old} {end:?}");
-                    if way == OlderFile {
-                        let read = Run::open(&b, campaign).unwrap();
-                        let outcomes = &read.state().past_outcomes;
-                        assert!(outcomes.contains("Victory!") && outcomes.contains("Truce"));
-                        assert!(!outcomes.contains("Truce."));
-                    }
                     fs::write(&b, &saved).unwrap();
                     fs::write(&path, &ended).unwrap();
                 }

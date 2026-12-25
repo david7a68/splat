@@ -525,7 +525,7 @@ pub struct State {
     pub round: u64,
     /// The initiative count that the round reached: the total at which the last turn started, or
     /// `i64::MIN` for no total. It only falls in a round, whatever the DM does to the totals. None
-    /// in Setup. A file from before this field gets it when it is read (`SavedRun::reopen`).
+    /// in Setup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<i64>,
     /// The reminders at a count that the start of this turn said. The next turn replaces them.
@@ -979,7 +979,7 @@ pub struct SavedRun {
 
 impl SavedRun {
     pub fn reopen(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
-        let mut saved: Self =
+        let saved: Self =
             serde_json::from_slice(bytes).map_err(|error| format!("Invalid saved run: {error}"))?;
         let other = campaign.is_some_and(|campaign| saved.campaign != campaign);
         if saved.version != 1 || other || saved.id.is_nil() {
@@ -987,44 +987,6 @@ impl SavedRun {
         }
         if !valid_state(&saved.state) {
             return Err("Saved run state is invalid; its file has not been changed.".into());
-        }
-        let state = &mut saved.state;
-        // Before runs kept outcomes, only the log held the earlier endings.
-        if state.past_outcomes.is_empty() {
-            let outcomes = Arc::make_mut(&mut state.past_outcomes);
-            let mut current = if let Phase::Ended { outcome } = &state.phase
-                && !outcome.is_empty()
-            {
-                outcomes.insert(outcome.clone());
-                Some(outcome.as_str())
-            } else {
-                None
-            };
-            for line in state.log.iter().rev() {
-                let Some((round, words)) = line
-                    .strip_prefix("Ended in round ")
-                    .and_then(|rest| rest.split_once(". Outcome: "))
-                else {
-                    continue;
-                };
-                if round.parse::<u64>().is_err() || words.is_empty() {
-                    continue;
-                }
-                let bare = words.strip_suffix('.').filter(|s| log_adds_period(s));
-                // The phase gives the exact spelling of the last ending.
-                if let Some(exact) = current.take()
-                    && (words == exact || bare == Some(exact))
-                {
-                    continue;
-                }
-                outcomes.insert(words.to_owned());
-                if let Some(bare) = bare {
-                    outcomes.insert(bare.to_owned());
-                }
-            }
-        }
-        if state.phase != Phase::Setup && state.count.is_none() {
-            state.count = Some(state.total(state.order[state.cursor]));
         }
         Ok(saved)
     }
