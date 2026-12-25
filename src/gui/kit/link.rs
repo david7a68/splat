@@ -97,7 +97,7 @@ impl Link {
         self
     }
 
-    properties! { in press: hint(text), name(words), }
+    properties! { in press: hint(text), name(words), blocked(reason), }
 
     pub fn object(
         id: impl Into<ElementId>,

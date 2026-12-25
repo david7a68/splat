@@ -34,7 +34,6 @@ use std::ops::Range;
 const LIST_WIDTH: Pixels = px(216.0);
 const LIST_MIN: Pixels = px(170.0);
 const NO_FOLDER: &str = "The session folder is not available.";
-const SWITCH_BLOCKED: &str = "Other sessions wait until you choose what to keep.";
 const LIST_MAX: Pixels = px(420.0);
 const TWO_COLUMNS_FROM: Pixels = px(640.0);
 
@@ -69,8 +68,8 @@ fn id(words: impl std::fmt::Display) -> gpui::ElementId {
 }
 
 /// Why no other session can open now.
-fn locked(root: &SplatRoot) -> Option<&'static str> {
-    root.app.sessions.gv_locked().then_some(SWITCH_BLOCKED)
+pub(super) fn locked(root: &SplatRoot) -> Option<&'static str> {
+    root.app.sessions.others_wait()
 }
 
 /// Why the open session cannot be renamed or deleted now.
@@ -186,8 +185,11 @@ pub(super) fn new_item(root: &mut SplatRoot) {
         return sessions.acts.refuse(NO_FOLDER);
     }
     // On Templates the header has the key, for its menu.
-    if !sessions.gv_templates_shown() && !sessions.gv_locked() && !sessions.gv_form_open() {
-        sessions.gv_open_form();
+    if !sessions.gv_templates_shown() && !sessions.gv_form_open() {
+        match sessions.others_wait() {
+            Some(why) => sessions.acts.refuse(why),
+            None => sessions.gv_open_form(),
+        }
     }
 }
 

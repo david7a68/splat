@@ -289,9 +289,9 @@ fn two_files_of_one_session_stop_play_until_the_dm_chooses() {
     assert_eq!(shell.explicit_play(), session);
 }
 
-/// The question before a second play offers a new session. While a note waits, that button says why.
+/// Each way to a new session says why it waits while a note does, and opens no form.
 #[test]
-fn new_session_in_the_played_question_says_why_it_waits() {
+fn a_new_session_says_why_it_waits() {
     let mut shell = at("screen-waits-played", SIZES[0]);
     shell.click_through(&["DM screen", "New session"]);
     shell.type_in("Session title", "Harbor raid");
@@ -314,4 +314,20 @@ fn new_session_in_the_played_question_says_why_it_waits() {
     shell.press("escape ctrl-n");
     assert_eq!(shell.page(), Page::Screen);
     shell.expect_words(why);
+    shell.click("Session");
+    shell.press("ctrl-n");
+    shell.expect_words(why);
+    shell.click("Prepare the next session");
+    // With its only file gone, the Timeline has no session to offer.
+    let file = session_file(&mut shell);
+    fs::remove_file(file).unwrap();
+    shell.update_app(|app| app.sessions.check_files());
+    shell.click("Timeline");
+    let new = shell
+        .expect_unclipped("id:timeline-create-session")
+        .center();
+    shell.hint_at(new, why);
+    shell.click_at(new);
+    assert_eq!(shell.page(), Page::Timeline);
+    assert!(shell.read_app(|app| app.sessions.form.is_none()));
 }
