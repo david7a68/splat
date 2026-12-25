@@ -135,19 +135,12 @@ impl<const RANKED: bool> Index<RANKED> {
             .unwrap_or_default()
     }
 
-    /// The rows with each of these words, or none when more than `limit` rows can have them.
-    pub fn containing<'a>(
-        &self,
-        parts: impl IntoIterator<Item = &'a str>,
-        limit: usize,
-    ) -> Option<Vec<u32>> {
+    /// The rows with each of these words, or none when no word is asked for.
+    pub fn containing<'a>(&self, parts: impl IntoIterator<Item = &'a str>) -> Option<Vec<u32>> {
         let parts = parts.into_iter().filter(|part| !part.is_empty());
         let parts: Vec<_> = parts.collect();
         let found = parts.iter().map(|part| self.possible(part));
         let found = found.reduce(|a, b| a & b)?;
-        if found.len() >= limit as u64 {
-            return None;
-        }
         took(found.len() as usize);
         // The four bytes of a key are the whole test. Keys can occur out of order.
         let long: Vec<_> = parts.into_iter().filter(|part| part.len() > 4).collect();
@@ -170,20 +163,8 @@ impl<const RANKED: bool> Index<RANKED> {
 
     /// The rows with each of these parts.
     pub fn holding_all<'a>(&self, parts: impl IntoIterator<Item = &'a str>) -> Vec<usize> {
-        let found = self.containing(parts, usize::MAX).unwrap_or_default();
+        let found = self.containing(parts).unwrap_or_default();
         found.into_iter().map(|at| at as usize).collect()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn postings(&self) -> Vec<String> {
-        let mut out: Vec<_> = self
-            .sets
-            .iter()
-            .map(|(k, v)| format!("{k} {:?}", v.iter().collect::<Vec<_>>()))
-            .collect();
-        out.sort_unstable();
-        out.extend(self.rows.iter().map(|r| r.to_string()));
-        out
     }
 }
 

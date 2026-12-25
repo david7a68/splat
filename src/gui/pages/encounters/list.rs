@@ -1006,7 +1006,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
         return div().into_any_element();
     };
     let ledger = Arc::clone(&column.ledger);
-    let terms = crate::matching::search_terms(&column.words, false);
+    let terms = crate::matching::search_terms(&column.words);
     let row = match column.lines.get(at) {
         None => return div().into_any_element(),
         Some(Line::Issues) => return issues(&ledger.issues, root, cx).into_any_element(),
