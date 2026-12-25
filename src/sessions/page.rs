@@ -1894,6 +1894,20 @@ mod tests {
             let offered = sessions.event_link_offer(&book, id).is_some();
             assert_eq!(offered, changes, "day link {words}");
         }
+        // The new title has a blank, which ends a definition. The one below it stays.
+        book.renamed_links
+            .insert(first.clone(), vec!["Ford".into()]);
+        let note = |label: &str, gap: &str| {
+            format!(
+                "See [the map][map].\n\n[^1]: [[Timeline#^{first}|{label}]]\n{gap}[map]: Maps/Keep.md\n"
+            )
+        };
+        let words = |sessions: &Sessions| sessions.draft.as_ref().unwrap().body.as_str().to_owned();
+        sessions.gv_note_set(&note("Ford", ""));
+        sessions.update_event_links(&book, &first);
+        assert_eq!(words(&sessions), note("Day 1: The ford", "\n"));
+        assert_eq!(undo(&mut sessions, label), None);
+        assert_eq!(words(&sessions), note("Ford", ""));
     }
 
     pub(super) fn bridge_fight(run: Uuid) -> timeline::RunFact {

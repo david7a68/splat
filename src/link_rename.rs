@@ -6,7 +6,7 @@ use splat::content::{
     links::{
         Edit, Inside, LinkText, NOTE_LINK, RelativePath, percent_decoded, same_name, with_edits,
     },
-    written::Written as Read,
+    written::{Written as Read, first_lost, keep_leads},
 };
 use splat_content::markdown_events::only_a_name;
 use std::{
@@ -228,8 +228,15 @@ impl Asked {
         (label == old && own).then_some(new)
     }
 
+    /// Fills the lines of a whole file, and names a link that leads nowhere after `edits`.
+    pub(crate) fn file(&mut self, text: &str, edits: &[Edit]) {
+        self.lines(0, text, edits);
+        self.stays
+            .extend(first_lost(text, edits).map(leads_nowhere));
+    }
+
     /// Fills the lines of the links from `first` on, which `edits` changes in `words`.
-    pub(crate) fn lines(&mut self, first: usize, words: &str, edits: &[Edit]) {
+    fn lines(&mut self, first: usize, words: &str, edits: &[Edit]) {
         for shown in &mut self.shown[first..] {
             let start = words[..shown.at].rfind('\n').map_or(0, |line| line + 1);
             let end = words[shown.at..].find('\n');
@@ -299,6 +306,8 @@ impl Renames<'_> {
         let first = asked.shown.len();
         let edits = self.in_words(path, words, Read::of_body, asked);
         asked.lines(first, words, &edits);
+        let (edits, lost) = keep_leads(words, edits);
+        asked.stays.extend(lost.map(leads_nowhere));
         edits
     }
 
@@ -574,7 +583,8 @@ pub fn rename_links_with(
 ) -> (String, usize) {
     let new = |name: &str, _: Option<&str>, _: &Range<usize>| Some((new_name(name)?, None));
     let edits = link_edits(&Read::of_body(words), false, &|_| false, new);
-    (with_edits(words, &edits), edits.len())
+    let count = edits.len();
+    (with_edits(words, &keep_leads(words, edits).0), count)
 }
 
 /// The words with each `[[link]]` to `old` at the file `target`. A link with no label keeps the
@@ -595,7 +605,8 @@ pub fn relink(words: &str, old: &str, target: &str) -> (String, usize) {
             at.end = end;
         }
     }
-    (with_edits(words, &edits), edits.len())
+    let count = edits.len();
+    (with_edits(words, &keep_leads(words, edits).0), count)
 }
 
 /// A name or a path as the destination of a Markdown link.
@@ -769,6 +780,13 @@ pub(crate) fn escaped_paths(body: &str, add: &mut dyn FnMut(&str)) {
 }
 
 pub(crate) const PROPERTIES_STAY: &str = "Its properties have the name, and Splat could not change them so that they still read. Change them in Obsidian.";
+
+/// `link`: the words of the file from a link on.
+fn leads_nowhere(link: &str) -> String {
+    let start: String = link.chars().take(40).collect();
+    let more = if start.len() < link.len() { "…" } else { "" };
+    format!("After this change, “{start}{more}” no longer works as a link. Check that line.")
+}
 
 const WORDS_STAY: &str =
     "A link there still shows the new name, because its line changed since the rename.";

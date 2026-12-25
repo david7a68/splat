@@ -2055,6 +2055,12 @@ mod tests {
                 "[[Cinder Pack#Members|the pack]] `[[Ash Pack]]`\n```md\n[[Ash Pack]]\n```\n[[Places/Ash Pack]]\nAsh Pack\n- [[Ash Packs]]\n[[Ash Pack",
             ),
             (
+                "Crew",
+                "Ash Crew",
+                "[the map][map]\n\n[^1]: [[Crew]]\n[map]: Maps/Keep.md\n",
+                "[the map][map]\n\n[^1]: [[Ash Crew]]\n\n[map]: Maps/Keep.md\n",
+            ),
+            (
                 "Timeline",
                 "Day",
                 "[[Timeline]] [[Timeline#^t|A]]",

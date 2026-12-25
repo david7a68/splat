@@ -6,6 +6,7 @@ use crate::sessions::{NewName, NoteUndo};
 use crate::timeline::page::SessionLink;
 use crate::world::{Go, files::note_by_path, texts::DraftUse};
 use splat::content::links::{Inside, fold, with_edits};
+use splat::content::written::keep_leads;
 use splat_content_ui::library::{LISTED_NAMES, name_list};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -70,7 +71,8 @@ fn links_for_event(body: &str, book: &Book, at: usize, title: &str) -> (String, 
             edits.push((start..end, link));
         }
     });
-    (with_edits(body, &edits), edits.len())
+    let count = edits.len();
+    (with_edits(body, &keep_leads(body, edits).0), count)
 }
 
 /// What the last session depends on: the campaign, the notes and the Timeline, the read of the

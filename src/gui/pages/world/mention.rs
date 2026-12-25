@@ -4,9 +4,13 @@ use crate::matching::{FindOptions, Needle};
 use crate::world::{aliases, edit, lines::Line, lines::SourceLine};
 use gpui::Context;
 use pulldown_cmark::{Event, Tag, TagEnd};
+use splat::content::{links::with_edits, written::keep_leads};
 use splat_note_editor::{NoteModel, parse};
 use std::ops::Range;
 use uuid::Uuid;
+
+const BREAKS_A_LINK: &str =
+    "A link here would break another link in this note. Open the note to edit this mention.";
 
 /// The first name in the line that the DM saw: its words, its place and the heading above it.
 fn name_range(body: &str, title: &str, seen: &Line, names: &[&str]) -> Option<Range<usize>> {
@@ -103,10 +107,14 @@ pub(crate) fn link_mention(
                 .ok_or("Open the note to edit this mention.")?;
             let link =
                 crate::gui::links::written_link(&index, to, Some(&body[hit.clone()]), context)?;
-            let mut after = body.to_owned();
-            after.replace_range(hit.clone(), link.text());
+            let edits = vec![(hit.clone(), link.text().to_owned())];
+            let (edits, lost) = keep_leads(body, edits);
+            if lost.is_some() {
+                return Err(BREAKS_A_LINK.to_owned());
+            }
+            let after = with_edits(body, &edits);
             passage = Some(crate::world::Passage::Excerpt(
-                line.replaced(&after, link.text().len(), hit.len()),
+                line.after(&after, &edits),
                 Some(body[hit].to_owned()),
             ));
             Ok(after)
