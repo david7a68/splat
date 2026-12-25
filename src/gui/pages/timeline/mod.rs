@@ -94,7 +94,7 @@ fn escape_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Sp
 }
 
 fn close_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    root.app.timeline_page.select(None);
+    root.app.timeline_page.selected = None;
     focus_list(root, window, cx);
     cx.notify();
 }
@@ -556,23 +556,22 @@ fn ready(root: &mut SplatRoot, gap: Option<(&Shape, Option<&str>)>) -> bool {
     false
 }
 
-fn place(root: &mut SplatRoot, id: &str, after: Option<&str>, order: &Shape) -> bool {
+fn place(root: &mut SplatRoot, id: &str, after: Option<&str>, order: &Shape) {
     if !ready(root, Some((order, after))) {
-        return false;
+        return;
     }
     let book = &mut root.app.timeline;
     if let Some(at) = book.position(id) {
         let before = book.events()[..at].last().map(|event| event.id.as_str());
         if after == before || after == Some(id) {
-            return false;
+            return;
         }
     }
     if let Err(why) = book.place(id, after) {
         book.acts.refuse(why);
-        return false;
+        return;
     }
     root.app.timeline_page.reveal(id, book);
-    true
 }
 
 fn insert(root: &mut SplatRoot, entry: Insertion<'_>, gap: Option<(&Shape, Option<&str>)>) {

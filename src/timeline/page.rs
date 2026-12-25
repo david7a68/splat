@@ -347,23 +347,18 @@ impl TimelinePage {
         words
     }
 
-    pub fn select(&mut self, selected: Option<String>) {
-        self.selected = selected;
-    }
-
     pub fn open_match(&mut self, id: String, book: &Book) {
-        let search = self.filters.search.trim().to_lowercase();
         let event = book.position(&id).map(|at| &book.events()[at]);
-        let target = event.and_then(|event| matching_passage(event, &search));
+        let target = event.and_then(|event| matching_passage(event, &self.filters.search));
         self.reveal_detail = target.map(|(target, _)| (id.clone(), target));
         self.focus_title = false;
-        self.select(Some(id));
+        self.selected = Some(id);
     }
 
     /// Keep new events and events opened from another page visible until the filters change.
     pub fn reveal(&mut self, id: &str, book: &mut Book) {
         book.reveal = book.position(id).map(|_| id.to_owned());
-        self.select(book.reveal.clone());
+        self.selected.clone_from(&book.reveal);
         if book.reveal.is_some() {
             self.include(id);
         }
@@ -385,7 +380,7 @@ impl TimelinePage {
         };
         if book.position(&id).is_none() {
             if self.selected.as_ref() == Some(&id) {
-                self.select(None);
+                self.selected = None;
             }
             return None;
         }

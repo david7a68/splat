@@ -1147,7 +1147,7 @@ fn event_details(
         column = column.child(kit::field("Where", None, None, place));
         return Some(column.into_any_element());
     }
-    let hint = checks::setup_hint(root, &key);
+    let hint = checks::setup_hint(root, &event);
     let block = travel::shown(&event).then(|| travel_block(root, rows, at, cx));
     let title = detail::event_field(&key, "Title", |event| &mut event.title, event.title, cx);
     let notes = id(format!("plan-event-notes-{key}"));

@@ -272,7 +272,7 @@ fn form(
     if crate::timeline::checks::shown(&event) || tables.is_some_and(offered) {
         form = form.child(checks::render(root, id, cx));
     } else {
-        form = form.children(checks::setup_hint(root, id));
+        form = form.children(checks::setup_hint(root, &event));
     }
     if event.kind == Kind::LongRest {
         let (owner, restores) = (id.to_owned(), event.restores);

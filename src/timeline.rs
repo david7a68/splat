@@ -802,11 +802,7 @@ impl Book {
 
     pub fn retry_save(&mut self) {
         self.error = None;
-        if self.gone() {
-            self.save_again();
-        } else {
-            self.save();
-        }
+        self.save();
     }
 
     /// Write the file again where it is gone.
@@ -919,18 +915,11 @@ impl Book {
     pub fn attention_status(&self) -> Option<crate::design::Status<'static>> {
         let colors = crate::design::colors().document;
         let (icon, word, color) = match self.conflict() {
-            true => (icons::WARN, "Timeline changed on disk", colors.external),
+            true => (icons::WARN, "Timeline changed", colors.external),
             false => (icons::ERROR, "Timeline not saved", colors.invalid),
         };
         self.not_saved()
             .then_some(crate::design::Status { icon, word, color })
-    }
-
-    pub fn rail_word(&self) -> &'static str {
-        match self.conflict() {
-            true => "Timeline changed",
-            false => "Timeline not saved",
-        }
     }
 
     pub fn unreadable(&self) -> Option<&str> {
@@ -2576,7 +2565,7 @@ mod tests {
         book.save_pending();
         assert!(!campaign.file().exists() && book.not_saved());
         assert_eq!(ids(&book)[..4], ["t-day", "t-fight", "t-ferry", "t-mill"]);
-        book.retry_save();
+        book.save_again();
         assert!(campaign.read().contains("Hold the bridge."));
         assert!(campaign.read().contains("Round 3"));
         assert!(!book.unsaved());
