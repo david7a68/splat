@@ -31,7 +31,9 @@ pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>)
         let Err(problem) = Entry::parse(path, text) else {
             return (None, None);
         };
+        let text = splat_content::normalise_line_endings(text);
         let front = text
+            .trim_start_matches('\u{feff}')
             .strip_prefix("---\n")
             .and_then(|text| text.split_once("\n---"));
         let Some((yaml, error)) =
@@ -4517,5 +4519,22 @@ mod tests {
                 "Old/Campaign.md is the file of another campaign. Move its folder out of this campaign folder."
             ]
         );
+    }
+
+    #[test]
+    fn the_repair_words_do_not_depend_on_the_line_ends() {
+        let text = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
+        let expected = repair_problem("Rook.md", text);
+        assert_eq!(expected.1, Some(3));
+        for (editor, other) in [
+            ("line ends of Windows", text.replace('\n', "\r\n")),
+            ("a byte order mark", format!("\u{feff}{text}")),
+        ] {
+            assert_eq!(
+                repair_problem("Rook.md", &other),
+                expected,
+                "{editor}: the DM reads which line to correct, and how"
+            );
+        }
     }
 }
