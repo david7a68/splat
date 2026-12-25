@@ -936,7 +936,7 @@ impl Library {
                 kept_links(
                     &mut library.acts,
                     links_object(&renamed.path),
-                    undone.1.words(),
+                    undone.words(),
                 );
                 library.say_links(Rc::clone(&renamed));
                 Ok(())

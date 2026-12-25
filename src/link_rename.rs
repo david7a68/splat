@@ -68,10 +68,6 @@ pub fn kept_links<W: ?Sized>(acts: &mut Acts<W>, owner: String, why: String) {
 }
 
 impl LinkReport {
-    pub(crate) fn len(&self) -> usize {
-        self.kept.len()
-    }
-
     pub(crate) fn details(&self) -> impl Iterator<Item = String> + '_ {
         self.kept
             .iter()
@@ -85,7 +81,7 @@ impl LinkReport {
     /// The first file that stays, and how many more.
     pub(crate) fn short(&self) -> Option<String> {
         let first = self.details().next()?;
-        Some(match self.len() - 1 {
+        Some(match self.kept.len() - 1 {
             0 => first,
             more => format!("{first} {more} more."),
         })
@@ -93,7 +89,7 @@ impl LinkReport {
 
     /// A line for each file, when the short words name only one of them.
     pub(crate) fn list(&self) -> Option<String> {
-        (self.len() > 1).then(|| self.details().collect::<Vec<_>>().join("\n"))
+        (self.kept.len() > 1).then(|| self.details().collect::<Vec<_>>().join("\n"))
     }
 }
 
@@ -889,12 +885,6 @@ impl LinkEdits {
             .sum()
     }
 
-    pub fn plan(files: Vec<Linking>, renames: Renames<'_>) -> PlannedEdits {
-        let mut edits = PlannedEdits::default();
-        edits.plan(files, renames);
-        edits
-    }
-
     pub fn files(&self) -> usize {
         self.written.len()
     }
@@ -975,23 +965,18 @@ impl LinkEdits {
         Ok(back)
     }
 
-    pub fn undo(&self) -> Result<(Vec<PathBuf>, LinkReport), LinkReport> {
+    pub fn undo(&self) -> Result<LinkReport, LinkReport> {
         let mut kept = Vec::new();
-        let mut restored = Vec::new();
         for file in &self.written {
             let path = under(&file.root, &file.path);
-            match file_act::restore_entry(&file.undo.by_words(), &file.root, path) {
-                Ok(()) => restored.push(file.undo.path().to_owned()),
-                Err(reason) => kept.push(Kept {
-                    path: file.path.clone(),
-                    reason,
-                }),
+            if let Err(reason) = file_act::restore_entry(&file.undo.by_words(), &file.root, path) {
+                let path = file.path.clone();
+                kept.push(Kept { path, reason });
             }
         }
-        if restored.is_empty() && !self.written.is_empty() {
-            return Err(LinkReport { kept });
-        }
-        Ok((restored, LinkReport { kept }))
+        let none = !kept.is_empty() && kept.len() == self.written.len();
+        let report = LinkReport { kept };
+        if none { Err(report) } else { Ok(report) }
     }
 }
 
@@ -1147,7 +1132,9 @@ mod tests {
             paths.iter().map(file).collect::<Vec<_>>()
         };
         let rename = |files, old: &str, new: &str| {
-            LinkEdits::plan(files, Renames::names(&by_name(old, new))).write()
+            let mut edits = PlannedEdits::default();
+            edits.plan(files, Renames::names(&by_name(old, new)));
+            edits.write()
         };
         let kept = |report: &LinkReport| {
             report
@@ -1176,7 +1163,7 @@ mod tests {
         );
         // Undo leaves a file that changed since.
         put("B.md", "B meets [[New#^gate]] by boat.\n");
-        let left = edits.undo().unwrap().1;
+        let left = edits.undo().unwrap();
         assert_eq!(
             (on_disk("A.md"), kept(&left)),
             (a.into(), vec!["B.md".into()])
@@ -1204,7 +1191,7 @@ mod tests {
             "Z: [[New]].\n",
         )
         .unwrap();
-        assert_eq!(kept(&first.undo().unwrap().1), ["X.md"]);
+        assert_eq!(kept(&first.undo().unwrap()), ["X.md"]);
         assert_eq!(on_disk("X.md"), "X: [[New]] by [[Den]].\n");
         assert_eq!(on_disk("Y.md"), "Y: [[Old]].\n");
         assert_eq!(on_disk("Z.md"), "Z: [[Old]].\n", "the same words are back");
