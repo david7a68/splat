@@ -229,6 +229,7 @@ pub(crate) struct FoldMark {
     pub control: Control,
     pub key: FoldOf,
     pub open: bool,
+    /// The end of the callout or of the heading's own line.
     end: usize,
 }
 

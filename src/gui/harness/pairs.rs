@@ -14,7 +14,7 @@ use crate::timeline::{self, Kind};
 use crate::world::files::{Note, Rename};
 use splat_campaign::file_batch::outside;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use uuid::Uuid;
@@ -451,16 +451,10 @@ impl Pairs {
         if !self.button(second)? {
             return Ok(Stays);
         }
-        let now = self.state(reload);
-        let Err(why) = same(&start, &now) else {
-            return Ok(AnyOrder);
-        };
-        match same(&lines(start), &lines(now)) {
-            Ok(()) => Ok(Moved),
-            Err(_) => Err(format!(
-                "after Undo of the first, then of the second: {why}"
-            )),
-        }
+        // Also a fault: the same events in another order (#1489).
+        same(&start, &self.state(reload))
+            .map_err(|why| format!("after Undo of the first, then of the second: {why}"))?;
+        Ok(AnyOrder)
     }
 
     /// The Undo button of an act that stands. False when the act refused, and changed nothing.
@@ -505,8 +499,6 @@ enum Done {
     AnyOrder,
     /// Each Undo is exact, and the first act waits for the Undo of the second.
     InOrder,
-    /// The first act went back, then the second. The events are the same, in another order.
-    Moved,
     /// The first act went back, and then the second one refuses, with nothing changed.
     Stays,
     /// Each Undo is exact. An act has no Redo.
@@ -520,26 +512,9 @@ enum Done {
     Waits,
 }
 
-/// The same files, with the lines of the Timeline sorted.
-fn lines(mut all: Bytes) -> Bytes {
-    for name in [TIMELINE, EVENTS] {
-        if let Some(bytes) = all.get_mut(Path::new(name)) {
-            let mut lines: Vec<_> = bytes.split(|byte| *byte == b'\n').collect();
-            lines.retain(|line| !line.is_empty());
-            lines.sort_unstable();
-            *bytes = lines.join(&b'\n');
-        }
-    }
-    all
-}
-
 fn same(wanted: &Bytes, now: &Bytes) -> Result<(), String> {
     exact::undone(wanted, now).map_or(Ok(()), Err)
 }
-
-/// These pairs end in another order of the events, when the DM takes back the first act by its button
-/// and then the second one (#1489). Take a pair out when it is repaired.
-const KNOWN: [[&str; 2]; 0] = [];
 
 /// Does these pairs in the shells of some workers, and fails with each pair that breaks a rule.
 #[track_caller]
@@ -569,9 +544,7 @@ fn check(pairs: &[[&'static Act; 2]], workers: usize) -> HashMap<Done, usize> {
     });
     let ends = ends.into_inner().unwrap();
     println!("{} pairs in {:?}", ends.len(), started.elapsed());
-    let all = [
-        AnyOrder, InOrder, Moved, Stays, NoRedo, One, Nothing, Ended, Waits,
-    ];
+    let all = [AnyOrder, InOrder, Stays, NoRedo, One, Nothing, Ended, Waits];
     let counts = all.map(|done| {
         let names = ends.iter().filter(|(_, end)| *end == Ok(done));
         let names: Vec<_> = names.map(|(names, _)| names).collect();
@@ -583,19 +556,13 @@ fn check(pairs: &[[&'static Act; 2]], workers: usize) -> HashMap<Done, usize> {
     });
     let mut faults = Vec::new();
     for (names, end) in &ends {
-        let known = KNOWN.contains(names);
-        match end {
-            Err(why) => faults.push(format!("{names:?}: {why:.400}")),
-            Ok(Moved) if !known => {
-                faults.push(format!("{names:?}: the events end in another order"))
-            }
-            Ok(done) if known && *done != Moved => faults.push(format!("{names:?} is repaired")),
-            Ok(_) => {}
+        if let Err(why) = end {
+            faults.push(format!("{names:?}: {why:.400}"));
         }
     }
     let both = |name| {
         let mut with = ends.iter().filter(|(names, _)| names.contains(&name));
-        with.any(|(_, end)| matches!(end, Ok(AnyOrder | InOrder | Moved | Stays | NoRedo)))
+        with.any(|(_, end)| matches!(end, Ok(AnyOrder | InOrder | Stays | NoRedo)))
     };
     let acts = ACTS.iter().flat_map(|area| area.iter());
     let idle = acts.filter(|act| act.name != SAVE && !both(act.name));

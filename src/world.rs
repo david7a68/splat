@@ -1225,23 +1225,6 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
 pub(crate) struct TypeFolders(imbl::OrdMap<WorldType, imbl::OrdMap<String, usize>>);
 
 impl TypeFolders {
-    pub(crate) fn change(&mut self, path: &str, kind: WorldType, add: bool) {
-        if kind.is_none() {
-            return;
-        }
-        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let folders = self.0.entry(kind.clone()).or_default();
-        let count = folders.get(folder).copied().unwrap_or(0);
-        match (add, count) {
-            (true, _) => folders.insert(folder.to_owned(), count + 1),
-            (false, 0 | 1) => folders.remove(folder),
-            (false, _) => folders.insert(folder.to_owned(), count - 1),
-        };
-        if folders.is_empty() {
-            self.0.remove(&kind);
-        }
-    }
-
     pub(crate) fn kinds(&self) -> impl Iterator<Item = &WorldType> {
         self.0.keys()
     }
@@ -1255,11 +1238,13 @@ impl TypeFolders {
 }
 
 pub(crate) fn type_folders<'a>(entries: impl Iterator<Item = (&'a str, WorldType)>) -> TypeFolders {
-    let mut folders = TypeFolders::default();
-    for (path, kind) in entries {
-        folders.change(path, kind, true);
+    let mut types = TypeFolders::default();
+    for (path, kind) in entries.filter(|(_, kind)| !kind.is_none()) {
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let folders = types.0.entry(kind).or_default();
+        *folders.entry(folder.to_owned()).or_default() += 1;
     }
-    folders
+    types
 }
 
 pub fn repair_name(name: &str, from: Option<&crate::lookup::NoteFile>) -> String {

@@ -12,6 +12,7 @@ use gpui::{
     Action, App, ClipboardItem, Div, Entity, InteractiveElement as _, Pixels, Window, point, px,
 };
 use gpui_component::input as library;
+use splat_content_ui::note_editor::line_start;
 use splat_note_editor::markdown_keys::MarkdownKey;
 use splat_note_editor::table::{Cell, Insert, Move};
 use splat_note_editor::{
@@ -602,10 +603,9 @@ impl NoteState {
 /// A line up or down by its column of letters, for a block that is not laid out yet.
 fn hard_line(model: &NoteModel, toward: Toward) -> Option<NoteByte> {
     let (source, head) = (model.source(), model.selection()?.head.get());
-    let line_start = |at: usize| source[..at].rfind('\n').map_or(0, |newline| newline + 1);
-    let start = line_start(head);
+    let start = line_start(source, head);
     let to = match toward {
-        Toward::Start => line_start(start.checked_sub(1)?),
+        Toward::Start => line_start(source, start.checked_sub(1)?),
         Toward::End => head + source[head..].find('\n')? + 1,
     };
     let line = source[to..].split('\n').next()?;
