@@ -38,34 +38,42 @@ pub(crate) struct State {
     preview: Option<Scene>,
     prep: Option<Uuid>,
     outline: kit::KeyList,
-    model: Option<Rc<Outline>>,
+    /// The outline drawn last is at the end. The others hold the sections above, so that these
+    /// follow what happens to their note while the outline of another session is open.
+    models: Vec<Rc<Outline>>,
     error: Option<String>,
 }
 
 impl State {
     fn outline(&mut self, session: Uuid, note: &Snapshot) -> Rc<Outline> {
-        let old = self.model.take();
+        let of = |model: &Rc<Outline>| model.session == session;
+        if self.models.last().is_some_and(|last| !of(last)) {
+            self.outline.reset();
+            self.error = None;
+        }
+        let old = self.models.iter().position(of);
+        let old = old.map(|at| self.models.remove(at));
         if let Some(kept) = old
             .as_ref()
             .filter(|old| old.note.revision == note.revision)
         {
-            self.model = old.clone();
+            self.models.push(kept.clone());
             return kept.clone();
         }
         self.error = None;
         let model = Rc::new(Outline::new(session, note));
+        let mut scenes = [&mut self.chosen, &mut self.live, &mut self.preview];
         // The sections follow a rename through the editor's log.
-        if let Some(old) = old.as_ref().filter(|old| old.session == session) {
+        if let Some(old) = old {
             let steps = history::path(note, old.note.revision, None);
-            let scenes = [&mut self.chosen, &mut self.live, &mut self.preview];
-            for scene in scenes.into_iter().flatten() {
+            for scene in scenes.iter_mut().filter_map(|scene| scene.as_mut()) {
                 let Some(at) = old.find(Some(scene)) else {
                     continue;
                 };
                 let changes = steps
                     .as_ref()
                     .map(|steps| steps.iter().map(|(change, _)| change));
-                match model.followed(old, at, changes) {
+                match model.followed(&old, at, changes) {
                     Some(now) => *scene = model.scene(now),
                     // Another program can bring back a section that has its own name.
                     None if steps.is_none() && old.twins(at).len() == 1 => {}
@@ -73,10 +81,13 @@ impl State {
                 }
             }
         }
-        if old.is_some_and(|old| old.session != session) {
-            self.outline.reset();
-        }
-        self.model.insert(model).clone()
+        let held = |model: &Rc<Outline>| {
+            let mut held = scenes.iter().filter_map(|scene| scene.as_ref());
+            held.any(|scene| scene.session == model.session)
+        };
+        self.models.retain(held);
+        self.models.push(model.clone());
+        model
     }
 
     /// The section that the DM screen shows: the one that the DM took there, else the place of the

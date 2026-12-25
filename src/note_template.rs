@@ -229,22 +229,25 @@ pub fn fill_world(mut template: String, title: &str, campaign: &str, stamp: &str
     fill(&template, &Values { own, ..now })
 }
 
-/// A name that is the whole value of a property, with quotes when YAML needs them:
-/// `campaign: {{campaign}}` in the campaign `Emberfall: The Return`.
-fn property(words: String) -> String {
-    match serde_yaml_ng::from_str::<Value>(&words) {
-        Ok(Value::Number(_) | Value::Bool(_)) => words,
-        Ok(Value::String(read)) if read == words => words,
-        _ => {
-            splat::content::yaml::words(&words).map_or(words, |quoted| quoted.trim_end().to_owned())
+/// The words that a name in a template stands for. `None` when Splat does not know it.
+fn named_words(name: &str, values: &Values<'_>) -> Option<String> {
+    match name.split_once(':') {
+        None if name == "title" => Some(values.title.trim().to_owned()),
+        None if name == "date" => Some(values.date_words.to_owned()),
+        None if name == "time" => format("HH:mm", None, values.time),
+        None => {
+            let own = values.own.iter().find(|(own, _)| *own == name);
+            own.map(|(_, words)| words.clone())
         }
+        Some(("date" | "time", words)) => format(words.trim(), values.date, values.time),
+        Some(_) => None,
     }
 }
 
-pub fn fill(template: &str, values: &Values<'_>) -> String {
-    let front = crate::session_notes::split_note(template).map_or(0, |(front, _)| front.len());
-    let mut out = String::with_capacity(template.len());
-    let mut rest = template;
+/// The text with `put` of its words in place of each name.
+fn with_names(text: &str, values: &Values<'_>, mut put: impl FnMut(String) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
     while let Some(start) = rest.find("{{") {
         out.push_str(&rest[..start]);
         let inner = &rest[start + 2..];
@@ -253,32 +256,100 @@ pub fn fill(template: &str, values: &Values<'_>) -> String {
             rest = inner;
             continue;
         };
-        let name = inner[..end].trim();
-        let filled = match name.split_once(':') {
-            None if name == "title" => Some(values.title.trim().to_owned()),
-            None if name == "date" => Some(values.date_words.to_owned()),
-            None if name == "time" => format("HH:mm", None, values.time),
-            None => {
-                let own = values.own.iter().find(|(own, _)| *own == name);
-                own.map(|(_, words)| words.clone())
-            }
-            Some(("date" | "time", words)) => format(words.trim(), values.date, values.time),
-            Some(_) => None,
-        };
-        let after = &inner[end + 2..];
-        let line = out.rsplit('\n').next().unwrap_or_default();
-        let whole = template.len() - rest.len() + start < front
-            && (line.ends_with(": ") || line.trim_start() == "- ")
-            && after.trim_start_matches(' ').starts_with(['\r', '\n']);
-        match filled {
-            Some(words) if whole => out.push_str(&property(words)),
-            Some(words) => out.push_str(&words),
+        match named_words(inner[..end].trim(), values) {
+            Some(words) => out.push_str(&put(words)),
             None => out.push_str(&rest[start..start + 2 + end + 2]),
         }
-        rest = after;
+        rest = &inner[end + 2..];
     }
-    out.push_str(rest);
-    out
+    out + rest
+}
+
+pub fn fill(template: &str, values: &Values<'_>) -> String {
+    let front = crate::session_notes::split_note(template).map_or(0, |(front, _)| front.len());
+    let (front, body) = template.split_at(front);
+    let as_is = |text| with_names(text, values, |words| words);
+    let front = filled_front(front, values).unwrap_or_else(|| as_is(front));
+    front + &as_is(body)
+}
+
+/// The properties with their names filled in. Each value then reads as the words that it shows:
+/// `of: {{campaign}}, {{date}} # home` in the campaign `Emberfall: The Return`. A letter that nobody
+/// types stands for each name first, so YAML says which value the name is in. `None`: not read.
+fn filled_front(front: &str, values: &Values<'_>) -> Option<String> {
+    let mut names = Vec::new();
+    let mut text = with_names(front, values, |words| {
+        let letter = char::from_u32(0xF0000 + names.len() as u32).unwrap_or_default();
+        names.push((letter, words));
+        letter.into()
+    });
+    let read = |text: &str| match Properties::read(Some(text)) {
+        Properties::Read(fields) => Some(Value::Mapping(fields)),
+        _ => None,
+    };
+    let mut fields = read(&text)?;
+    for (letter, words) in names {
+        let (mut as_text, mut typed, mut shown) = (fields.clone(), fields, None);
+        each_text(&mut as_text, &mut |value, of| {
+            if of.contains(letter) {
+                *value = of.replace(letter, &words).into();
+                shown = Some(of);
+            }
+        });
+        // `number: {{number}}` stays a number.
+        each_text(&mut typed, &mut |value, of| {
+            if of.contains(letter)
+                && let Ok(own @ (Value::Number(_) | Value::Bool(_))) =
+                    serde_yaml_ng::from_str(&of.replace(letter, &words))
+            {
+                *value = own;
+            }
+        });
+        let at = text.find(letter)?;
+        let name = at..at + letter.len_utf8();
+        let single = |words: &str| words.replace('\'', "''");
+        let double = words.replace('\\', "\\\\").replace('"', "\\\"");
+        let mut ways = vec![
+            (name.clone(), words.clone()),
+            (name.clone(), single(&words)),
+            (name, double),
+        ];
+        // A value without quotes gets them when its words need them.
+        if let Some(shown) = shown
+            && let Some(start) = at.checked_sub(shown.find(letter)?)
+            && text[start..].starts_with(&shown)
+        {
+            let quoted = format!("'{}'", single(&shown.replace(letter, &words)));
+            ways.push((start..start + shown.len(), quoted));
+        }
+        (text, fields) = ways.into_iter().find_map(|(place, new)| {
+            let mut next = text.clone();
+            next.replace_range(place, &new);
+            let now = read(&next).filter(|now| *now == as_text || *now == typed)?;
+            Some((next, now))
+        })?;
+    }
+    Some(text)
+}
+
+/// Each text in a value, also the name of a property.
+fn each_text(value: &mut Value, act: &mut impl FnMut(&mut Value, String)) {
+    match value {
+        Value::String(words) => {
+            let words = words.clone();
+            act(value, words);
+        }
+        Value::Sequence(items) => items.iter_mut().for_each(|item| each_text(item, act)),
+        Value::Mapping(fields) => {
+            let old = std::mem::take(fields).into_iter();
+            fields.extend(old.map(|(mut key, mut value)| {
+                each_text(&mut key, act);
+                each_text(&mut value, act);
+                (key, value)
+            }));
+        }
+        _ => {}
+    }
 }
 
 pub fn note_from(filled: &str, own: &Mapping, name: &str) -> Result<String, String> {
@@ -428,5 +499,49 @@ mod tests {
         );
         let front = "of: 'Rook: Returned'\nnumber: 12\nby: \"Rook: Returned\"\n";
         assert_eq!(filled, format!("---\n{front}---\nOf: Rook: Returned\n"));
+        // A name can be a part of a value, with quotes, a comment or a list around it.
+        let own = [
+            ("campaign", "Emberfall: \"The Return\"".to_owned()),
+            ("number", "12".to_owned()),
+        ];
+        let values = Values {
+            own: &own,
+            ..Values::now("Nerava's Rest, #2", "2026-11-01 19-05")
+        };
+        for (line, filled_in) in [
+            (
+                "{{campaign}} # {{title}}",
+                "'Emberfall: \"The Return\"' # Nerava's Rest, #2",
+            ),
+            (
+                "{{campaign}}, {{date}}",
+                "'Emberfall: \"The Return\", 2026-11-01'",
+            ),
+            ("'{{title}}' # home", "'Nerava''s Rest, #2' # home"),
+            ("'It''s {{title}}'", "'It''s Nerava''s Rest, #2'"),
+            (
+                "\"{{title}} in {{campaign}}\"",
+                "\"Nerava's Rest, #2 in Emberfall: \\\"The Return\\\"\"",
+            ),
+            ("Of {{title}}", "'Of Nerava''s Rest, #2'"),
+            (
+                "[{{title}}, npc, {by: {{campaign}}}]",
+                "['Nerava''s Rest, #2', npc, {by: 'Emberfall: \"The Return\"'}]",
+            ),
+            (
+                "\n  - {{campaign}}\n  - At {{title}}",
+                "\n  - 'Emberfall: \"The Return\"'\n  - 'At Nerava''s Rest, #2'",
+            ),
+            ("Part {{number}} # {{number}}", "Part 12 # 12"),
+            ("{{number}} # of 20", "12 # of 20"),
+            (
+                "|\n  {{campaign}} # {{number}}",
+                "|\n  Emberfall: \"The Return\" # 12",
+            ),
+            ("{{tale}}, {{date}}", "{{tale}}, 2026-11-01"),
+        ] {
+            let filled = fill(&format!("---\nof: {line}\n---\n"), &values);
+            assert_eq!(filled, format!("---\nof: {filled_in}\n---\n"), "{line}");
+        }
     }
 }

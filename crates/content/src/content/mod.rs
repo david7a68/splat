@@ -327,7 +327,8 @@ fn front(text: &str) -> Result<Front<'_>, String> {
         .ok_or(
             "The properties at the top of this file do not end. Put a line of --- after them.",
         )?;
-    let value: Value = serde_yaml_ng::from_str(&rest[..end])
+    // With the line end of the last property: a text has the same value there as in the middle.
+    let value: Value = serde_yaml_ng::from_str(&rest[..=end])
         .map_err(|e| format!("Splat cannot read the properties: {e}"))?;
     let Value::Mapping(fields) = value else {
         return Err("The properties must be names with values, as in splat_name: Goblin.".into());
@@ -1066,7 +1067,9 @@ pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Str
     let prefix = &text[..text.len() - raw.len()];
     let raw = raw.strip_prefix("---\n").ok_or("Missing frontmatter")?;
     let (front, _) = raw.split_once("\n---").ok_or("Missing frontmatter end")?;
-    let original: Value = serde_yaml_ng::from_str(front).map_err(|e| e.to_string())?;
+    // The last property has its line end too, so its text stays the same when another one goes.
+    let read = |front: &str| serde_yaml_ng::from_str::<Value>(&format!("{front}\n"));
+    let original = read(front).map_err(|e| e.to_string())?;
     let source = original
         .as_mapping()
         .ok_or("Frontmatter must be a mapping")?;
@@ -1151,8 +1154,7 @@ pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Str
     let (next, _) = output[prefix.len() + 4..]
         .split_once("\n---")
         .ok_or("Missing frontmatter end")?;
-    let checked: Mapping = serde_yaml_ng::from_str(next).map_err(|e| e.to_string())?;
-    if checked != expected {
+    if read(next).map_err(|e| e.to_string())? != Value::Mapping(expected) {
         return Err("Edit changed another property. The file was kept.".into());
     }
     let keys: Vec<_> = changes.iter().map(|(key, _)| *key).collect();
