@@ -192,13 +192,12 @@ class MarkdownLayoutTests(unittest.TestCase):
                 self.assertNotIn('\n', payload)
 
     def test_notes_have_one_body_specification_and_no_embedded_reports(self):
-        from markdown_content import IDENTITY, REPORT_FIELDS
+        from markdown_content import IDENTITY
         report = json.loads((OUTPUT/'coverage.json').read_text())
         for record in report['entries']:
             front, body = (OUTPUT/(record['key'].removeprefix('dnd2024:')+'.md')).read_text().split('\n---\n', 1)
             meta = yaml.safe_load(front)
             self.assertLessEqual(meta.keys(), IDENTITY)
-            self.assertFalse(meta.keys() & REPORT_FIELDS)
             self.assertIn('## Description' if meta['splat_kind'] == 'spell' else '## Source text', body)
 
 

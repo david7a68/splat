@@ -10,7 +10,7 @@ cargo build --locked --bin format-notes
 python3 scripts/import_srd.py
 # The pins of the last run go back to the committed notes, which the next step compares.
 git checkout -- scripts/srd_inputs
-python3 scripts/repin_srd_sources.py HEAD
+python3 scripts/repin_srd_sources.py
 python3 scripts/convert_srd_definitions.py > /dev/null
 python3 scripts/import_srd.py --check > /dev/null
 python3 scripts/convert_srd_definitions.py --check > /dev/null

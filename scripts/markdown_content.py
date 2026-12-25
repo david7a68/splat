@@ -10,7 +10,6 @@ from functools import partial
 DUMP = getattr(yaml, 'CSafeDumper', yaml.SafeDumper)
 IDENTITY = {'splat_schema', 'splat_id', 'splat_kind', 'splat_key', 'splat_name',
             'splat_origin', 'splat_sources', 'splat_reading', 'tags', 'aliases'}
-REPORT_FIELDS = {'splat_conversion', 'splat_contracts'}
 
 
 def compact(value):
@@ -21,17 +20,13 @@ def compact(value):
 def cell(value):
     # JSON is a YAML subset. Quote strings only when needed to preserve their
     # type or Markdown syntax. Code spans prevent Markdown interpreting values.
-    if isinstance(value, str) and value and value.strip() == value and not any(c in value for c in ['\n', '|', '\\', '`']):
+    encoded = json.dumps(value, ensure_ascii=False)
+    if isinstance(value, str) and value.strip() == value and not any(c in value for c in ['\n', '|', '\\', '`']):
         try:
-            plain = yaml.safe_load(value)
+            if yaml.safe_load(value) == value:
+                encoded = value
         except yaml.YAMLError:
-            plain = None
-        if plain == value and isinstance(plain, str):
-            encoded = value
-        else:
-            encoded = json.dumps(value, ensure_ascii=False)
-    else:
-        encoded = json.dumps(value, ensure_ascii=False)
+            pass
     encoded = encoded.replace('|', r'\u007c')
     fence = '`' * (max([len(s) for s in re.findall(r'`+', encoded)] or [0]) + 1)
     return fence + ' ' + encoded + ' ' + fence
@@ -115,7 +110,7 @@ def render_value(path, value, depth=2, *, names=None, current=""):
 
 def render_note(front, body, names=None, current=""):
     meta = {k:v for k,v in front.items() if k in IDENTITY or not k.startswith('splat_')}
-    fields = {k:v for k,v in front.items() if k not in meta and k not in REPORT_FIELDS}
+    fields = {k:v for k,v in front.items() if k not in meta}
     implementation = fields.get('splat_rule', {}).get('implementation')
     if implementation and fields.get('splat_requires_mechanics') == [implementation]:
         del fields['splat_requires_mechanics']

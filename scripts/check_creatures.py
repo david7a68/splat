@@ -21,7 +21,6 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -195,7 +194,6 @@ def check(
             partial.rename(verdict)
             (verdicts / f"{record.stem}.error.txt").unlink(missing_ok=True)
             return "checked"
-    return "failed"
 
 
 def report(dump_dir: Path, verdicts: Path, out: Path) -> tuple[int, int, int]:
@@ -244,7 +242,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
         "--packages",
-        default=os.environ.get("SPLAT_CREATURE_PACKAGES", ""),
+        default="",
         help="package folders to load beside the built-in content, separated by ':'",
     )
     parser.add_argument("--out", type=Path, required=True, help="folder for the dump and verdicts")
@@ -256,49 +254,47 @@ def main() -> int:
     parser.add_argument("--only", help="only creatures whose name contains these words")
     parser.add_argument("--limit", type=int, help="check at most this many creatures")
     parser.add_argument("--no-dump", action="store_true", help="reuse the dump in --out")
-    parser.add_argument("--report-only", action="store_true", help="only merge the verdicts")
     args = parser.parse_args()
 
     dump_dir = args.out / "dump"
     verdicts = args.out / "verdicts"
     verdicts.mkdir(parents=True, exist_ok=True)
-    if not (args.no_dump or args.report_only):
+    if not args.no_dump:
         if dump_dir.exists() or any(verdicts.iterdir()):
             parser.error("Choose a new --out folder or use --no-dump to resume.")
         dump(args.packages, dump_dir)
-    if not args.report_only:
-        schema = args.out / "schema.json"
-        schema.write_text(json.dumps(SCHEMA, indent=2), encoding="utf-8")
-        records = []
-        for path in sorted(dump_dir.glob("*.json")):
-            record = json.loads(path.read_text(encoding="utf-8"))
-            if args.owner and record.get("owner") not in args.owner:
-                continue
-            if args.only and args.only.lower() not in record["name"].lower():
-                continue
-            records.append(path)
-        records = records[: args.limit] if args.limit else records
-        if not records:
-            parser.error("No creatures match. Check the dump and filters.")
-        print(f"Checking {len(records)} creatures with {args.model}, {args.jobs} at once.")
-        done = 0
-        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            futures = {
-                pool.submit(
-                    check, path, verdicts, schema, args.model, args.effort, args.timeout
-                ): path
-                for path in records
-            }
-            for future in concurrent.futures.as_completed(futures):
-                done += 1
-                try:
-                    status = future.result()
-                except subprocess.TimeoutExpired:
-                    status = "timed out"
-                    (verdicts / f"{futures[future].stem}.error.txt").write_text(
-                        f"No verdict within {args.timeout} s.\n", encoding="utf-8"
-                    )
-                print(f"[{done}/{len(records)}] {futures[future].stem}: {status}", flush=True)
+    schema = args.out / "schema.json"
+    schema.write_text(json.dumps(SCHEMA, indent=2), encoding="utf-8")
+    records = []
+    for path in sorted(dump_dir.glob("*.json")):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if args.owner and record.get("owner") not in args.owner:
+            continue
+        if args.only and args.only.lower() not in record["name"].lower():
+            continue
+        records.append(path)
+    records = records[: args.limit] if args.limit else records
+    if not records:
+        parser.error("No creatures match. Check the dump and filters.")
+    print(f"Checking {len(records)} creatures with {args.model}, {args.jobs} at once.")
+    done = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures = {
+            pool.submit(
+                check, path, verdicts, schema, args.model, args.effort, args.timeout
+            ): path
+            for path in records
+        }
+        for future in concurrent.futures.as_completed(futures):
+            done += 1
+            try:
+                status = future.result()
+            except subprocess.TimeoutExpired:
+                status = "timed out"
+                (verdicts / f"{futures[future].stem}.error.txt").write_text(
+                    f"No verdict within {args.timeout} s.\n", encoding="utf-8"
+                )
+            print(f"[{done}/{len(records)}] {futures[future].stem}: {status}", flush=True)
     checked, faulty, failed = report(dump_dir, verdicts, args.out)
     print(f"{checked} checked, {faulty} with problems, {failed} not checked: {args.out / 'report.md'}")
     return 1 if failed or not checked else 0

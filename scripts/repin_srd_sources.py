@@ -7,7 +7,6 @@ import hashlib
 import json
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 SOURCE = Path('builtin/srd-5.2.1')
@@ -24,10 +23,9 @@ def words(text):
 
 
 def main():
-    base = sys.argv[1] if len(sys.argv) > 1 else 'HEAD'
     mapping, changed = {}, []
     for path in sorted(SOURCE.rglob('*.md')):
-        old = subprocess.run(['git', 'show', f'{base}:{path}'], capture_output=True, check=True).stdout
+        old = subprocess.run(['git', 'show', f'HEAD:{path}'], capture_output=True, check=True).stdout
         new = path.read_bytes()
         if old == new:
             continue
@@ -44,7 +42,7 @@ def main():
         if result != text:
             target.write_text(result)
             replaced += 1
-    print(json.dumps({'notes_changed': len(mapping), 'files_repinned': replaced, 'word_changes': len(changed)}))
+    print(json.dumps({'notes_changed': len(mapping), 'files_repinned': replaced}))
 
 
 if __name__ == '__main__':

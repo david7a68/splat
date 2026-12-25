@@ -98,10 +98,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .into_iter()
                 .map(|chip| chip.label)
                 .collect::<Vec<_>>(),
-            "references": references
-                .iter()
-                .map(|found| found.as_ref().ok().map(|(_, name)| name.clone()))
-                .collect::<Vec<_>>(),
             "body": entry.body,
         });
         let slug = format!("{} {}", entry.name, &entry.id.to_string()[..8])
