@@ -118,8 +118,8 @@ pub(crate) fn poll(root: &mut SplatRoot) {
         app.library.report_error(error);
     }
     let changes = std::mem::take(&mut app.library.content_changed);
-    for folder in changes.folders {
-        app.campaign_content.refresh_destination(&folder);
+    if !changes.folders.is_empty() {
+        app.campaign_content.refresh_destination();
     }
     app.lookup.files_written(changes.lookup);
 }

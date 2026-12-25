@@ -1,10 +1,9 @@
 //! Where a link goes, and what its card says (`kit::link_card`).
 //! A link's host finds its [`Destination`] once, by the rule that its press follows.
 use super::{ContentIndex, Item, RelativeLink};
-use crate::library::presentation;
+use crate::library::{creature, presentation};
 use crate::world::Go;
 use crate::world::lines::{Kind, Line, lines, visible};
-use serde_yaml_ng::Value;
 use splat::content::links::LinkText;
 use uuid::Uuid;
 
@@ -239,7 +238,7 @@ impl Facts {
 
     fn of(item: &Item) -> Self {
         let entry = &item.entry;
-        let creature = entry.fields.get("splat_creature");
+        let has_creature = entry.fields.contains_key("splat_creature");
         if let Some(spell) = entry.spell() {
             return Self {
                 line: spell_line(spell.description),
@@ -249,8 +248,8 @@ impl Facts {
                 )
             };
         }
-        let (kind, facts) = if let Some(creature) = creature.filter(|_| entry.kind == "creature") {
-            ("Creature".to_owned(), creature_facts(entry, creature))
+        let (kind, facts) = if has_creature && entry.kind == "creature" {
+            ("Creature".to_owned(), creature_facts(entry))
         } else if let Some(item) = crate::library::reader::item_summary(entry) {
             let kind = Some(item.identity).filter(|words| !words.is_empty());
             (kind.unwrap_or_else(|| "Item".to_owned()), item.facts)
@@ -273,30 +272,17 @@ impl Facts {
     }
 }
 
-fn shown(value: Option<&Value>) -> Option<String> {
-    crate::library::reader::shown(value?)
-}
-
-fn stat(entry: &splat::content::Entry, name: &str) -> Option<String> {
-    let stat = entry.fields.get("splat_stats")?.get(name)?;
-    let value = shown(stat.get("value"))?;
-    Some(match shown(stat.get("unit")) {
-        Some(unit) => format!("{value} {unit}"),
-        None => value,
-    })
-}
-
-fn creature_facts(entry: &splat::content::Entry, creature: &Value) -> Vec<(String, String)> {
+fn creature_facts(entry: &splat::content::Entry) -> Vec<(String, String)> {
     let cr = presentation::challenge_text(entry)
         .and_then(|text| text.split_whitespace().next())
         .map(str::to_owned);
-    let hp = stat(entry, "max_hp").or_else(|| shown(creature.get("hit_points_text")));
-    let speed = shown(creature.get("movement_text")).or_else(|| stat(entry, "speed"));
+    let stat = |key| creature::stat(entry, key).map(|value| value.to_string());
+    let hp = stat("max_hp").or_else(|| creature::detail(entry, "hit_points_text"));
     [
         ("CR", cr),
-        ("AC", stat(entry, "armor_class")),
+        ("AC", stat("armor_class")),
         ("HP", hp),
-        ("Speed", speed),
+        ("Speed", creature::detail(entry, "movement_text")),
     ]
     .into_iter()
     .filter_map(|(label, value)| Some((label.to_owned(), value?)))
@@ -310,14 +296,14 @@ pub(super) fn result_line(item: &Item) -> String {
     if let Some(spell) = entry.spell() {
         return spell_line(spell.description);
     }
-    let creature = entry.fields.get("splat_creature");
-    let creature = creature.filter(|_| entry.fields.get("splat_external").is_none());
+    let has_creature =
+        entry.fields.contains_key("splat_creature") && !entry.fields.contains_key("splat_external");
     let mut words = Vec::new();
     let facts = if let Some(item) = crate::library::reader::item_summary(entry) {
         words.push(item.identity);
         item.facts
-    } else if let Some(creature) = creature.filter(|_| entry.kind == "creature") {
-        creature_facts(entry, creature)
+    } else if has_creature && entry.kind == "creature" {
+        creature_facts(entry)
     } else {
         Vec::new()
     };
