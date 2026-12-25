@@ -116,8 +116,8 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     shell.click(WOLF);
     let at = shell.expect_unclipped(&bite).center();
     for (keys, mode) in [
-        (keys(true, false), Mode::Advantage),
-        (keys(false, true), Mode::Disadvantage),
+        (Modifiers::shift(), Mode::Advantage),
+        (Modifiers::control(), Mode::Disadvantage),
     ] {
         shell.click_at_with(at, keys);
         assert_eq!(armed(&mut shell), Some(mode));

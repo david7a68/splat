@@ -442,7 +442,7 @@ fn row(
     let waits = waits.then_some("Finish or clear the pending roll first.");
     match (&parsed, catalogue) {
         (Loot::Roll { times, key }, _) if editing.is_none() => {
-            let table = catalogue.and_then(|catalogue| catalogue.table(key));
+            let table = catalogue.and_then(|catalogue| catalogue.sources.table(key));
             below = catalogue.and_then(|_| match table {
                 Some(table) => table.fault(),
                 None => Some(no_table(key)),
@@ -990,7 +990,7 @@ fn table_title(table: Option<&Table>, key: &str) -> String {
 
 fn rolled(root: &SplatRoot, key: &str, count: usize) -> Result<Vec<(i64, String)>, String> {
     let catalogue = loot_editor::catalogue(&root.ctx);
-    let table = catalogue.as_ref().and_then(|c| c.table(key));
+    let table = catalogue.as_ref().and_then(|c| c.sources.table(key));
     loot_editor::draw(&root.ctx, table.ok_or_else(|| no_table(key))?, count as u32)
 }
 
@@ -1059,7 +1059,7 @@ fn tables(
         (roll.table, roll.times, roll.wrong, roll.replace.is_some());
     let results = roll.results.into_iter().take(times as usize);
     let results: Vec<_> = results.collect();
-    let table = catalogue.table(&key);
+    let table = catalogue.sources.table(&key);
     let choose = kit::Button::secondary(list.id("change-table"), table_title(table, &key))
         .name("Choose a different roll table")
         .icon_after(icons::DOWN)

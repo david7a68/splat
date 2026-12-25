@@ -3381,16 +3381,8 @@ fn an_encounters_own_groups() {
     shell.click_through(&["Add creatures to Ash Hounds", "Save encounter"]);
     shell.expect_no_target("Group name: Ash Hounds", "the move took effect");
     shell.expect_no_target("Undo move Ash Hounds", "Save ended Undo");
-    let saved = shell.read_app(|app| {
-        let campaign = app.campaigns.active_campaign().unwrap();
-        std::fs::read_dir(campaign.path.join("Encounter Groups"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
-            .find(|text| text.contains("splat_name: Ash Hounds"))
-            .unwrap_or_default()
-    });
+    let note = shell.note("Encounter Groups/Ash Hounds.md");
+    let saved = std::fs::read_to_string(note).unwrap();
     assert!(
         saved.contains(&second.to_string()),
         "the group belongs to the second Watch Post by its id: {saved}"

@@ -40,7 +40,6 @@ pub struct Catalogue {
     pub sources: Arc<Sources>,
     pub choices: Choices,
     tables: NameList,
-    by_key: HashMap<String, usize>,
     by_name: HashMap<String, Option<usize>>,
     by_link: HashMap<String, usize>,
     shelf: Shelf,
@@ -112,12 +111,6 @@ impl Catalogue {
         Self {
             generation,
             tables: NameList::new(sources.tables.iter().map(|t| t.key.as_str())),
-            by_key: sources
-                .tables
-                .iter()
-                .enumerate()
-                .map(|(i, t)| (t.key.clone(), i))
-                .collect(),
             by_name,
             by_link,
             shelf: Shelf {
@@ -138,10 +131,6 @@ impl Catalogue {
             all: Arc::new(all),
             sources,
         }
-    }
-
-    pub fn table(&self, key: &str) -> Option<&Table> {
-        self.sources.tables.get(*self.by_key.get(key)?)
     }
 
     pub fn item(&self, line: &str) -> Option<&Item> {

@@ -1,5 +1,5 @@
 //! `splat check`: every file of a campaign folder that Splat cannot read, or reads in part.
-use crate::encounter_run::{check_saved_text, read_saved_bytes};
+use crate::encounter_run::{SavedRun, read_saved_bytes};
 use serde_json::Value;
 use splat_campaign::timeline;
 use splat_content::content::{self, Entry};
@@ -46,7 +46,7 @@ fn check_run(path: &Path) -> Result<Vec<String>, String> {
     let mut problems = Vec::new();
     check_entries(&value, &mut problems);
     if problems.is_empty() {
-        check_saved_text(&text)?;
+        SavedRun::reopen(text.as_bytes(), None)?;
     }
     Ok(problems)
 }

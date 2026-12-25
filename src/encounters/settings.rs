@@ -676,14 +676,6 @@ impl Encounters {
         Some(edit.and_then(|edit| edit.now.as_str()).unwrap_or(file))
     }
 
-    pub fn want_run_folder_focus(&mut self) {
-        self.run_folder_focus = true;
-    }
-
-    pub fn take_run_folder_focus(&mut self) -> bool {
-        std::mem::take(&mut self.run_folder_focus)
-    }
-
     pub fn set_folder(&mut self, kind: CombatFolder, words: &str) {
         if kind == CombatFolder::Runs
             && !self.folder_unsaved(kind)

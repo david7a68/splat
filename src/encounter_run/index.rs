@@ -216,8 +216,8 @@ fn closing_a_fight_reads_only_new_or_changed_files() {
 
     let folder = tempfile::tempdir().unwrap();
     let directory = folder.path();
-    let campaign = Uuid::new_v4();
-    let mut run = super::tests::started_run_in(directory, campaign);
+    let mut run = super::tests::started();
+    let campaign = super::tests::stored(&mut run, directory);
     let mut saved = read_saved(run.path().unwrap(), campaign).unwrap();
     let write = |name: &str, saved: &splat_combat::encounter_run::SavedRun| {
         outside::write(directory.join(name), serde_json::to_vec(saved).unwrap()).unwrap();

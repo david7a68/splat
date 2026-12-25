@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-pub use splat_combat::encounter_run::{FightRow, FightSummary, fight_summary};
+pub use splat_combat::encounter_run::{FightRow, FightSummary};
 pub use splat_content_ui::roster::{RunGroup, grouped_number};
 
 pub const KEEP_ONE_SAVE: &str = "Keep one file for this fight.";

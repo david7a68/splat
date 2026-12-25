@@ -149,14 +149,9 @@ fn resolve_group(entry: &Entry, snapshot: &Snapshot, campaign: Uuid) -> Option<A
                 let shown = changed_name(&row.overrides).map(|name| name.trim().to_owned());
                 let shown = shown.or_else(|| base.clone());
                 let shown = shown.unwrap_or_else(|| "Unknown creature".into());
-                let name = match resolved {
-                    Some(_) => shown_as(&shown, base.as_deref()),
-                    None => shown.clone(),
-                };
                 let line = lines.get(index).copied();
                 let words = member_fault(&shown, base.as_deref(), line, &cause);
                 group.warnings.push(MemberFault::new(kind, words));
-                group.unavailable_members.push((index, count, name));
                 group.unavailable = group.unavailable.saturating_add(count);
             }
         }
@@ -173,8 +168,6 @@ fn resolve_group(entry: &Entry, snapshot: &Snapshot, campaign: Uuid) -> Option<A
             .push(MemberFault::new(FaultKind::Unreadable, words));
         let count = member.count.unwrap_or(1);
         group.unavailable = group.unavailable.saturating_add(count);
-        let name = format!("{shown} (not read)");
-        group.unavailable_members.push((member.before, count, name));
     }
     let faults: Vec<_> = group
         .warnings

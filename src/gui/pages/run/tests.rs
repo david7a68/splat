@@ -132,15 +132,7 @@ pub(super) fn enter(shell: &mut Shell, field: &str, words: &str) {
 
 pub(super) fn ctrl_click(shell: &mut Shell, name: &str) {
     let at = shell.bounds(name).unwrap().center();
-    shell.click_at_with(at, keys(false, true));
-}
-
-pub(super) fn keys(shift: bool, control: bool) -> Modifiers {
-    Modifiers {
-        shift,
-        control,
-        ..Default::default()
-    }
+    shell.click_at_with(at, Modifiers::control());
 }
 
 fn run_path(shell: &mut Shell) -> PathBuf {

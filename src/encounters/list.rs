@@ -709,7 +709,7 @@ impl Encounters {
         active: &Campaign,
     ) -> Result<ReadRun, String> {
         let saved = splat_combat::encounter_run::read_saved(&target.path, active.id)?;
-        let summary = splat_combat::encounter_run::saved_summary(&saved);
+        let summary = saved.state.summary(saved.id);
         if summary.ended != ended || Some(summary.id) != target.id {
             return Err("This saved fight changed. Press F5 to read it again.".into());
         }

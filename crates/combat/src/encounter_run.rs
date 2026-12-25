@@ -1110,10 +1110,6 @@ impl From<&Participant> for FightRow {
     }
 }
 
-pub fn check_saved_text(text: &str) -> Result<(), String> {
-    SavedRun::reopen(text.as_bytes(), None).map(drop)
-}
-
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static BODY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1148,10 +1144,6 @@ pub fn reopen_file(path: &Path, bytes: &[u8], campaign: Uuid) -> Result<SavedRun
     })
 }
 
-pub fn party_at_end(path: &Path, campaign: Uuid) -> Result<BTreeMap<Uuid, (i64, i64)>, String> {
-    Ok(party_hp(&read_saved(path, campaign)?.state))
-}
-
 pub fn party_hp(state: &State) -> BTreeMap<Uuid, (i64, i64)> {
     state
         .participants
@@ -1159,15 +1151,6 @@ pub fn party_hp(state: &State) -> BTreeMap<Uuid, (i64, i64)> {
         .filter(|p| is_player(p))
         .filter_map(|p| Some((p.definition.id, (p.hp?, p.temporary_hp))))
         .collect()
-}
-
-pub fn fight_summary(path: &Path, campaign: Uuid) -> Result<FightSummary, String> {
-    let run = read_saved(path, campaign)?;
-    Ok(saved_summary(&run))
-}
-
-pub fn saved_summary(run: &SavedRun) -> FightSummary {
-    run.state.summary(run.id)
 }
 
 impl Participant {

@@ -656,7 +656,7 @@ fn ledger_body(
     if !same {
         let jump = typed && wanted.is_none() && !words.trim().is_empty();
         let found = root.app.encounters.find_rows(&ledger, &words);
-        let column = Column::new(ledger, words.clone(), found, section, jump);
+        let column = Column::new(Arc::clone(&ledger), words.clone(), found, section, jump);
         root.app.encounter_section = column.section;
         // The row that is chosen now went away: its neighbour takes its place, never a row of
         // another section.
@@ -734,18 +734,10 @@ fn ledger_body(
     let active = keys.active(root);
     let state = &mut root.pages.encounters.list;
     state.emptied &= active.is_none();
-    let ledger = state
-        .column
-        .as_ref()
-        .map(|column| Arc::clone(&column.ledger));
     let row = active.and_then(|at| match lines.get(at)? {
-        Line::Row(at) => Some(*at),
+        Line::Row(at) => Some(&ledger.rows[*at]),
         _ => None,
     });
-    let row = ledger
-        .as_ref()
-        .zip(row)
-        .map(|(ledger, at)| &ledger.rows[at]);
     // The DM's own choice comes back after the search.
     if !state.keys.suggested() {
         state.chosen[section as usize] = row.map(|row| row.id.clone());
@@ -886,19 +878,10 @@ fn file_commands(root: &SplatRoot, row: &ListRow) -> Vec<kit::RowCommand<SplatRo
                 },
             ));
         }
-        let id = SharedString::from(row.id.clone());
-        Some(kit::RowCommand::keyed(
-            kit::RowAction::CopyLink,
-            "Copy link",
-            move |root: &mut SplatRoot, window, cx| {
-                root.pages.encounters.list.keys.copy_link(
-                    id.clone(),
-                    index.link_to(at),
-                    window,
-                    cx,
-                );
-            },
-        ))
+        let (id, link) = (row.id.clone().into(), index.link_to(at));
+        Some(kit::RowCommand::copy(id, link, |root: &mut SplatRoot| {
+            &mut root.pages.encounters.list.keys
+        }))
     });
     commands.push(link.unwrap_or_else(kit::RowCommand::unavailable_link));
     commands.extend(placement::pin_command(root, note.id));

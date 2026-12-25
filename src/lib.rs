@@ -1293,7 +1293,7 @@ impl Splat {
 
     fn edit_run_folder(&mut self) {
         self.open_campaign(CampaignTab::Link);
-        self.encounters.want_run_folder_focus();
+        self.encounters.run_folder_focus = true;
     }
 
     /// The service that `link` names, else the recording input.

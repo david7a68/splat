@@ -39,10 +39,10 @@ use save::{Fault, Storage};
 pub(crate) use splat_combat::encounter_run::CarryHp;
 #[cfg(test)]
 use splat_combat::encounter_run::Changes;
+pub use splat_combat::encounter_run::FightSummary;
 pub use splat_combat::encounter_run::{
     AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, Participant, Phase,
 };
-pub use splat_combat::encounter_run::{FightSummary, fight_summary, party_at_end};
 use splat_combat::encounter_run::{Mark, Recovery, SheetShadow, read_saved_bytes};
 pub use splat_combat::encounter_run::{is_player, party_member};
 use step::Step;
@@ -75,7 +75,7 @@ impl UnreadRunFile {
             words: words.into(),
             detail: detail.into(),
             foreign: fs::read_to_string(path)
-                .is_ok_and(|text| splat_combat::encounter_run::check_saved_text(&text).is_ok()),
+                .is_ok_and(|text| SavedRun::reopen(text.as_bytes(), None).is_ok()),
         }
     }
 }
@@ -1420,17 +1420,6 @@ impl Run {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-fn fixture_run_id(campaign: Uuid, directory: &Path, name: &str) -> Result<Uuid, String> {
-    let id = splat::character::stable_id(&format!("visual:run:{campaign}:{name}"));
-    if directory.join(format!("{id}.json")).exists() {
-        return Err(format!(
-            "The fixture has two runs named {name:?} in one campaign. Give each run its own name."
-        ));
-    }
-    Ok(id)
-}
-
-#[cfg(any(test, feature = "test-support"))]
 pub fn write_in_progress_run(
     campaign: Uuid,
     directory: &Path,
@@ -1442,7 +1431,7 @@ pub fn write_in_progress_run(
 ) -> Result<(), String> {
     let (participants, initiatives): (Vec<_>, Vec<_>) = participants.into_iter().unzip();
     let mut run = Run::new(source, name.into(), participants, details.to_owned())?;
-    run.id = fixture_run_id(campaign, directory, name)?;
+    run.id = splat::character::stable_id(&format!("visual:run:{campaign}:{name}"));
     run.inspiration = Some(Inspiration::Reroll);
     run.fixture_state().random = Random::seeded(20_260_101);
     for (index, total) in initiatives.into_iter().enumerate() {
@@ -1484,7 +1473,7 @@ pub fn write_ended_run(
 ) -> Result<crate::timeline::RunFact, String> {
     let count = participants.len();
     let mut run = Run::new(source, name.into(), participants, details.to_owned())?;
-    run.id = fixture_run_id(campaign, directory, name)?;
+    run.id = splat::character::stable_id(&format!("visual:run:{campaign}:{name}"));
     run.fixture_state().random = Random::seeded(20_260_101);
     for index in 0..count {
         run.apply(Command::Initiative(index, Some(10 + index as i64)))?;
@@ -2793,18 +2782,11 @@ mod tests {
         Run::open(run.path().unwrap(), campaign).unwrap()
     }
 
-    pub(super) fn started_run_in(directory: &Path, campaign: Uuid) -> Run {
-        let mut run = started();
-        run.configure_storage(campaign, directory, Initiative::default())
-            .unwrap();
-        run
-    }
-
     /// Change the saved file behind the run's back, as a vault sync tool would.
     fn run_with_changed_file() -> (tempfile::TempDir, Run, PathBuf, Vec<u8>, Uuid) {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Uuid::new_v4();
-        let mut run = started_run_in(dir.path(), campaign);
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
         let path = run.path().unwrap().to_path_buf();
         let mut other = Run::open(&path, campaign).unwrap();
         other.play(Command::Next);
@@ -2885,9 +2867,9 @@ mod tests {
     #[test]
     fn undo_and_redo_write_the_file_first_and_keep_words_from_outside() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Uuid::new_v4();
         let encounter = Uuid::new_v4();
-        let mut run = started_run_in(dir.path(), campaign);
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
         run.source = encounter;
         run.changed();
         run.save().unwrap();
@@ -2955,8 +2937,8 @@ mod tests {
     #[test]
     fn a_planned_groups_undo_puts_back_the_file_first() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Uuid::new_v4();
-        let mut run = started_run_in(dir.path(), campaign);
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
         let path = run.path().unwrap().to_path_buf();
         let undo = |run: &mut Run| {
             let act = run.added.of("plan").expect("the add's result").id;
@@ -2994,8 +2976,8 @@ mod tests {
     #[test]
     fn a_run_file_that_does_not_read_stays_and_blocks_only_itself() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Uuid::new_v4();
-        let run = started_run_in(dir.path(), campaign);
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
         let path = run.path().unwrap();
         let whole = fs::read(path).unwrap();
         let mut no_definition: serde_json::Value = serde_json::from_slice(&whole).unwrap();
@@ -3014,13 +2996,11 @@ mod tests {
             fs::write(path, &bytes).unwrap();
             let error = Run::open(path, campaign).err().unwrap();
             assert!(error.contains(why), "{error}");
-            assert!(fight_summary(path, campaign).is_err());
             assert_eq!(fs::read(path).unwrap(), bytes);
         }
         // Another campaign's run, no run at all, and a file the system does not give.
         fs::write(path, &whole).unwrap();
-        let mine = Uuid::new_v4();
-        started_run_in(dir.path(), mine);
+        let mine = stored(&mut started(), dir.path());
         fs::write(dir.path().join("initiative-backup.json"), "{}").unwrap();
         fs::create_dir(dir.path().join("folder.json")).unwrap();
         let folder = Run::list(dir.path(), mine).unwrap();
@@ -3040,8 +3020,8 @@ mod tests {
     #[test]
     fn the_last_closed_run_is_first_and_a_copy_keeps_its_name_and_number() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Uuid::new_v4();
-        let mut run = started_run_in(dir.path(), campaign);
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
         let (first, original) = (run.id, run.path().unwrap().to_path_buf());
         fs::write(
             &original,
@@ -3085,8 +3065,8 @@ mod tests {
     #[test]
     fn a_deleted_run_comes_back_as_it_was() {
         let dir = tempfile::tempdir().unwrap();
-        let campaign = Uuid::new_v4();
-        let run = started_run_in(dir.path(), campaign);
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
         let path = run.path().unwrap().to_path_buf();
         let before = fs::read(&path).unwrap();
         let time = || fs::metadata(&path).unwrap().modified().unwrap();
@@ -4289,23 +4269,15 @@ mod tests {
             run.fixture_row(1).initiative = Some(12);
             run.fixture_row(2).initiative = Some(12);
             run.fixture_state().order = vec![0, 2, 1];
-            let mut played = close_copy(&run);
+            // A tie out of roster order is no change to wait for: each acts once a round.
+            assert_eq!(next_turns(&mut run, 4), [(1, 2), (1, 1), (2, 0), (2, 2)]);
+            (0..4).for_each(|_| run.undo());
             run.play(Command::Initiative(2, Some(12)));
             assert_eq!(
                 (run.state().order.as_slice(), run.current()),
                 (&order[..], Some(0))
             );
-            // A tie out of roster order is no change to wait for: each acts once a round.
-            assert_eq!(next_turns(&mut played, 4), [(1, 2), (1, 1), (2, 0), (2, 2)]);
         }
-    }
-
-    /// The same fight, read from its saved form with no steps.
-    fn close_copy(run: &Run) -> Run {
-        let state = serde_json::from_value(json(run)).unwrap();
-        let mut copy = Run::from_state(run.id, run.source, run.name.clone(), state, String::new());
-        copy.initiative = run.initiative.clone();
-        copy
     }
 
     #[test]
@@ -4546,6 +4518,11 @@ mod tests {
         Entry::parse("Hero.md", &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {id}\nsplat_kind: creature\nsplat_name: Hero\nsplat_creature: {{size: medium}}\nsplat_external: {{provider: test}}\nsplat_stats:\n  max_hp: {{value: 41}}\n  initiative: {{value: 3}}\nsplat_initial:\n  hp: 11\n"), "").expect("schema-2 fixture")).unwrap()
     }
 
+    fn next_fight(id: Uuid) -> Run {
+        let rows = rows_of([hero(id), creature()]);
+        Run::new(Uuid::new_v4(), "Next".into(), rows, String::new()).unwrap()
+    }
+
     fn carry(rest_order: u64, id: Uuid) -> Carry {
         let shrine = Told {
             fight: Some(("the shrine", None)),
@@ -4563,13 +4540,7 @@ mod tests {
     fn a_player_starts_from_the_last_fight_and_the_sheet_is_one_press_back() {
         let id = Uuid::new_v4();
         let (last_fight, rest) = (carry(0, id), carry(1, id));
-        let mut run = Run::new(
-            Uuid::new_v4(),
-            "Next".into(),
-            rows_of([hero(id), creature()]),
-            String::new(),
-        )
-        .unwrap();
+        let mut run = next_fight(id);
         let guard = health(&run, 1);
         run.starting_hp(vec![(1, CarryHp::Both)], &last_fight);
         let nothing = run.last_log().clone();
@@ -4653,13 +4624,7 @@ mod tests {
     fn a_setup_follows_party_after_an_undo_and_after_a_sync() {
         let id = Uuid::new_v4();
         let (last_fight, rest) = (carry(0, id), carry(1, id));
-        let mut run = Run::new(
-            Uuid::new_v4(),
-            "Next".into(),
-            rows_of([hero(id), creature()]),
-            String::new(),
-        )
-        .unwrap();
+        let mut run = next_fight(id);
         run.starting_hp(vec![(0, CarryHp::Both)], &last_fight);
         let sheet = Sheet {
             max: Some(41),
@@ -4696,8 +4661,7 @@ mod tests {
     #[test]
     fn a_number_that_the_dm_sets_stays_when_party_gave_the_same_one_before() {
         let id = Uuid::new_v4();
-        let rows = rows_of([hero(id), creature()]);
-        let mut run = Run::new(Uuid::new_v4(), "Next".into(), rows, String::new()).unwrap();
+        let mut run = next_fight(id);
         let sheet = Sheet {
             max: Some(41),
             hp: Some(41),
@@ -4716,8 +4680,7 @@ mod tests {
 
         let party = std::iter::once((id, Sheet::default(), [None; 2]));
         let bridge = Told::fight(1, 1, "the bridge", &[(id, (7, 5))]);
-        let rows = rows_of([hero(id), creature()]);
-        let mut run = Run::new(Uuid::new_v4(), "Next".into(), rows, String::new()).unwrap();
+        let mut run = next_fight(id);
         run.starting_hp(
             vec![(0, CarryHp::Both)],
             &told(&[bridge], true).carry(party),

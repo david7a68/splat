@@ -135,7 +135,16 @@ pub(super) fn pane(
             open,
             ..
         } => {
-            let line = actions().child(resume(row, cx));
+            let resume = open_state(row, "detail-resume", cx).unwrap_or_else(|| {
+                let id = name_id(format!("detail-resume:{}", target.path.display()));
+                kit::Button::primary(id, RESUME_FIGHT)
+                    .name(format!("{RESUME_FIGHT}, {}, {}", row.name, row.detail))
+                    .icon(icons::RUN)
+                    .blocked(blocked.clone())
+                    .on_click(act(cx, ListAction::Resume(target.clone())))
+                    .into_any_element()
+            });
+            let line = actions().child(resume);
             let line = line.children(encounter.as_ref().map(|path| edit(path, cx)));
             body = body.child(title(&row.name, &row.detail));
             body = body.child(line.child(more(root, row, &[], cx)));
@@ -235,25 +244,6 @@ pub(super) fn open_state(
     let id = name_id(format!("{part}-open:{}", target.path.display()));
     let link = kit::status_link(id, status).on_click(act(cx, ListAction::BackToRun));
     Some(link.into_any_element())
-}
-
-fn resume(row: &ListRow, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let RowKind::Run {
-        target, blocked, ..
-    } = &row.kind
-    else {
-        return div().into_any_element();
-    };
-    if let Some(open) = open_state(row, "detail-resume", cx) {
-        return open;
-    }
-    let id = name_id(format!("detail-resume:{}", target.path.display()));
-    kit::Button::primary(id, RESUME_FIGHT)
-        .name(format!("{RESUME_FIGHT}, {}, {}", row.name, row.detail))
-        .icon(icons::RUN)
-        .blocked(blocked.clone())
-        .on_click(act(cx, ListAction::Resume(target.clone())))
-        .into_any_element()
 }
 
 fn plan_links(plans: &std::sync::Arc<[(String, Uuid)]>, cx: &mut Context<SplatRoot>) -> Div {

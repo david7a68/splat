@@ -29,7 +29,6 @@ pub struct RunGroup {
     pub xp: u64,
     pub xp_unknown: Vec<String>,
     pub unavailable: u64,
-    pub unavailable_members: Vec<(usize, u64, String)>,
     /// Every reason this group cannot be added now: first the lines of `warnings`.
     pub problem: Option<String>,
     pub warnings: Vec<MemberFault>,
@@ -154,7 +153,7 @@ impl RunGroup {
 
     pub fn count_label(&self) -> String {
         let all = self.joinable_count().saturating_add(self.unavailable);
-        if self.unavailable_members.is_empty() {
+        if self.warnings.is_empty() {
             design::count(all as usize, "member", "members")
         } else {
             format!("{} of {all} can join", self.joinable_count())

@@ -950,7 +950,7 @@ impl Sessions {
                 return Err(format!("{path} changed. Reload the saved fights."));
             }
             let saved = runs::reopen_file(&path, &bytes, campaign)?;
-            Ok(runs::saved_summary(&saved))
+            Ok(saved.state.summary(saved.id))
         };
         let summary =
             Rc::new(read().map_err(|why| format!("This fight’s run cannot be read. {why}")));
