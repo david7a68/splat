@@ -474,6 +474,9 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   before restoring them.
 - **Delete event** lists the session notes that still link to the event. You can
   open each one. Its Undo restores that event, even after another deletion.
+- You can write your own text below an event in `Timeline.md`. Indent it by four spaces, also after
+  an empty line. It moves with the event. **Delete event** deletes it too and tells you so, and
+  Undo restores it. Text that is not indented stays where it is.
 
 ## Resolve a changed or missing file
 

@@ -145,7 +145,7 @@ fn header(
         .on_click(cx.listener(|root, _, window, cx| super::close_details(root, window, cx)));
     let caption = kit::text::one_line(Type::Heading, c.text, caption);
     let icon = crate::timeline::kind_icon(event.kind);
-    let unsaved = book.event_unsaved(id);
+    let unsaved = book.event_marked(id);
     kit::h_flex()
         .gap(S)
         .min_h(Density::Read.control())
