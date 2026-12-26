@@ -374,10 +374,14 @@ impl Sessions {
 
     pub fn rename_links(&mut self, old: &str, new: &str) {
         if let Some(campaign) = &self.campaign {
-            let entries = splat::content::read_directory(&campaign.path);
+            let entries = campaign.read_folder();
             let folder = self.folder.as_deref().unwrap_or(&campaign.path);
-            let notes = crate::world::scan(&campaign.path, folder).notes;
-            if entries.is_ok_and(|(all, _)| all.iter().any(|entry| same_name(&entry.name, old)))
+            let others = entries
+                .as_ref()
+                .map(|found| found.other_campaigns.clone())
+                .unwrap_or_default();
+            let notes = crate::world::scan_after(&campaign.path, folder, &others, None).notes;
+            if entries.is_ok_and(|all| all.entries.iter().any(|entry| same_name(&entry.name, old)))
                 || notes.iter().any(|note| same_name(&note.name, old))
             {
                 return self.acts.refuse(format!(

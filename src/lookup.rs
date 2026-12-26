@@ -343,6 +343,7 @@ impl EntryFile {
 pub struct ContentIndex {
     pub spelling: crate::spelling::Vocabulary,
     pub campaign: Option<Campaign>,
+    other_campaigns: Arc<splat::content::OtherCampaigns>,
     manifest: Option<Result<String, String>>,
     pub(crate) timeline_folder: Option<PathBuf>,
     modules: Vec<Module>,
