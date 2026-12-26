@@ -324,11 +324,10 @@ fn head(
         let plan = plan.filter(|_| !changed);
         let button = kit::Button::quiet("encounter-plan", words)
             .blocked(plan.is_none().then_some("Save the encounter first."));
-        let button = match plan {
+        match plan {
             Some(plan) => button.on_click(list::act(cx, ListAction::Plan(plan))),
             None => button,
-        };
-        div().flex_none().py(XS).child(button)
+        }
     });
     let review = fault.filter(|_| state.changed);
     let review = review.and_then(|fault| row::fault_button(fault, cx));
@@ -341,25 +340,22 @@ fn head(
         let status = kit::Status::new(icons::RUN, words, colors().muted);
         kit::status(&status)
     });
-    let actions = kit::h_flex()
-        .flex_1()
-        // On the line of Back only when the save state has room beside its button.
-        .min_w(PANEL_MIN_WIDTH + S)
-        .items_start()
-        .gap(S)
-        .child(div().flex_1().min_w_0().child(bar))
-        .children(plan)
-        .children(start.map(|start| start_buttons(&start, state.changed, cx)));
-    let toolbar = kit::wrapping_row()
-        .items_center()
-        .gap_x(S)
-        .gap_y(XS)
-        .child(kit::button::flush_toolbar(back))
-        .children(running);
+    // Reserve room for the save state and its button. The fight buttons can wrap together.
+    let toolbar = |name: Option<Div>| {
+        kit::wrapping_row()
+            .gap_x(S)
+            .gap_y(XS)
+            .child(kit::button::flush_toolbar(back))
+            .children(running)
+            .children(name)
+            .child(div().flex_1().min_w(PANEL_MIN_WIDTH).child(bar))
+            .children(plan)
+            .children(start.map(|start| start_buttons(&start, changed, cx)))
+    };
     let name = div().min_w_0().child(name);
     let head = match layout {
         Layout::Beside(_) => {
-            let toolbar = toolbar.child(name.w(READER_MEASURE)).child(actions);
+            let toolbar = toolbar(Some(name.w(READER_MEASURE)));
             // Split the padding so a result clears the name as well as the rule below.
             let gap = XS / 2.;
             kit::v_flex()
@@ -382,7 +378,7 @@ fn head(
             kit::v_flex()
                 .gap(XS)
                 .pb(XS)
-                .child(toolbar.child(actions))
+                .child(toolbar(None))
                 .child(title)
         }
     };
@@ -418,7 +414,6 @@ fn start_buttons(start: &Start, changed: bool, cx: &mut Context<SplatRoot>) -> D
     kit::h_flex()
         .flex_none()
         .gap(S)
-        .py(XS)
         .child(first)
         .children(another)
 }
