@@ -880,6 +880,11 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
     }
     shell.expect_words(NOBODY_PRESENT);
     let why = shell.text_bounds(|text| text == NOBODY_PRESENT).unwrap();
+    let number = shell.expect_unclipped("Round number");
+    assert!(
+        why.right() < number.left(),
+        "the reason overlaps the round number: {why:?} {number:?}"
+    );
     let next = shell.expect_bounds("Next turn", "it waits");
     assert!(
         why.right() < next.left(),
