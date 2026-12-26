@@ -4556,12 +4556,23 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
 
 - **Fight.** The row shows the roster and the [difficulty](#the-encounter-ledger-and-editor). **Start fight** is primary on the first
   planned fight. A saved fight offers **Resume fight**; **Start another fight** and **Delete the saved fight** are
-  in the menu. An open run shows its state and offers the way back on its line during setup,
-  then on its event. A fight started without choosing a line uses the first line for its encounter
-  that has no setup. Use that line for its travel day and for completion. If every line has a setup,
-  take no day and complete no line. Keep that decision at round one. Deleting an older setup or
+  in the menu. Number repeated fights in plan order on both **Events** and the DM screen.
+  **Setup** and **Resume fight** stay with the chosen line until the fight has an event. Then the event
+  offers the way back. **Start another fight** on that row also completes the row at round one.
+  A fight started without choosing a line uses the first line for its encounter that has no setup.
+  Use that line for its travel day and for completion. If every line has a setup, take no day
+  and complete no line. Keep that decision at round one. Deleting an older setup or
   moving a line cannot transfer a completed fight to a different line. Undo of round one releases
   the automatic choice. Redo restores it. Other lines keep their own actions.
+  Ignore ticks in the line and its directions. Edits keep a fight that appears just once in the
+  whole plan and has no travel mark or block ID. A repeated fight needs the same line, even if
+  only one is left to play. Another line keeps its roster and **Start fight**.
+  Each **Carry over** keeps **Resume fight** on the matching or newly inserted link. A completed parent,
+  a heading or a played fight on the same line can drop out. The other links keep their
+  own state. Playing the copied fight takes only its line, even after another carry.
+  Starting in a different session without carrying the plan takes neither session’s line.
+  A continuation can use an exact match in that session only if the line has no setup of its own.
+  The fallback for a single edited line applies only within the plan that chose the fight.
   An open row lists the members. An encounter with only its party says `No creatures yet.` and has
   **Edit** in place of **Start fight**, which is then in its menu.
 - **Played fight.** The row shows the outcome and the last round, then on opening the party's HP, the log, where

@@ -2,7 +2,7 @@
 //! are still to come, and the ended ones.
 use super::super::listed_fight;
 use super::super::tile::{Control, Room, RowAct, RowContent, RowControls, View};
-use crate::encounter_run::{CONTINUE_DISK_CHANGED, Run, RunGroup, RunTarget, Standing};
+use crate::encounter_run::{CONTINUE_DISK_CHANGED, PlanPlace, Run, RunGroup, RunTarget, Standing};
 use crate::encounters::ListAction;
 use crate::gui::pages::sessions::with_plan;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeFace as _, XS, colors};
@@ -161,7 +161,7 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
             [saved] => {
                 let goes_on = rows.continues == Some(at);
                 let (rank, act) = match saved.standing {
-                    Standing::Unfinished => (1, Some(Act::Resume(saved.target()))),
+                    Standing::Unfinished => (1, Some(Act::Resume(saved.target(), None))),
                     Standing::Ended if goes_on => (2, Some(Act::Continue(saved.target()))),
                     Standing::Ended => (4, None),
                 };
@@ -193,8 +193,8 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
                 name = shown.name;
                 let act = match (shown.open, shown.saved) {
                     (Some(open), _) => Act::Back(open.back),
-                    (None, Some(saved)) => Act::Resume(saved.target()),
-                    (None, None) => Act::Start(fight.path.clone()),
+                    (None, Some(saved)) => Act::Resume(saved.target(), Some(shown.place?.session)),
+                    (None, None) => Act::Start(fight.path.clone(), shown.place?),
                 };
                 (
                     "fight",
@@ -211,7 +211,11 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
             What::Rest(_) => return None,
         };
         let row = Coming {
-            key: format!("{kind}-{}", row.name.to_lowercase()),
+            key: format!(
+                "{kind}-{}-{}",
+                row.name.to_lowercase(),
+                row.place.as_ref()?.key
+            ),
             name,
             what,
         };
@@ -226,8 +230,8 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
 #[derive(Clone)]
 enum Act {
     Continue(RunTarget),
-    Resume(RunTarget),
-    Start(String),
+    Resume(RunTarget, Option<Uuid>),
+    Start(String, PlanPlace),
     Back(&'static str),
     Join(Uuid, Arc<RunGroup>),
     Group(Uuid),
@@ -251,8 +255,8 @@ impl Act {
     fn word(&self) -> &'static str {
         match self {
             Self::Continue(_) => "Continue fight",
-            Self::Resume(_) => crate::encounters::RESUME_FIGHT,
-            Self::Start(_) => "Start fight",
+            Self::Resume(..) => crate::encounters::RESUME_FIGHT,
+            Self::Start(..) => "Start fight",
             Self::Back(label) => label,
             Self::Join(..) => "Add to fight now",
             Self::Group(_) => "Edit group",
@@ -262,9 +266,13 @@ impl Act {
 
     fn press(self, root: &mut SplatRoot) -> Result<(), String> {
         match self {
-            Self::Continue(run) => listed_fight(root, ListAction::ContinueFight(run)),
-            Self::Resume(run) => listed_fight(root, ListAction::Resume(run)),
-            Self::Start(path) => listed_fight(root, ListAction::Run(path)),
+            Self::Continue(run) => listed_fight(root, None, ListAction::ContinueFight(run)),
+            Self::Resume(run, from) => listed_fight(root, from, ListAction::Resume(run)),
+            Self::Start(path, place) => listed_fight(
+                root,
+                Some(place.session),
+                ListAction::StartPlanned(path, place),
+            ),
             Self::Back(_) => {
                 root.app.plan_act(PlanAct::BackToRun);
                 Ok(())
@@ -321,8 +329,8 @@ fn button(room: &Room, row: &Coming, blocked: Option<&str>, run: Option<Uuid>) -
     let act = Act::of(row, run)?;
     let encounters = &room.root.app.encounters;
     let held = match (&row.what, &act) {
-        (ComingWhat::Fight(id, ..), Act::Start(_)) => encounters.fight_blocked(*id, None),
-        (_, Act::Resume(target)) => encounters.resume_blocked(target, false),
+        (ComingWhat::Fight(id, ..), Act::Start(..)) => encounters.fight_blocked(*id, None),
+        (_, Act::Resume(target, _)) => encounters.resume_blocked(target, false),
         (_, Act::Continue(_)) => blocked.map(str::to_owned),
         _ => None,
     };

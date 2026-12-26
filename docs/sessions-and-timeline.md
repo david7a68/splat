@@ -160,6 +160,21 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   The link opens the file in Obsidian. You can also use a path with `.md`,
   the encounter ID or a unique name. Each link plans one fight.
 - Select **Start fight** to enter setup or **Resume fight** to open a paused fight.
+  If the plan uses the same encounter twice, the numbers follow the order in the note.
+  Start either one first. The other stays in the plan. Ticking a task under a fight
+  keeps its place. You can edit directions for a fight that appears once. For repeated
+  fights, give each line a unique block ID such as `^dusk` before you start setup.
+  If you remove one of two identical lines, the other can stay pending even after play.
+  You can use **Carry over** several times before you resume a paused fight or setup.
+  If you wrote the same item once in each plan, **Carry over** can use the line you
+  wrote. It keeps separate setups on separate lines. If you continue a fight in another
+  session without using **Carry over**, it can complete a matching line there. The words
+  must match and the line must have no setup of its own. If you choose **Start another
+  fight** on a row, playing the new fight completes that row. The earlier setup stays in
+  **Encounters**. If you start from **Encounters**, Splat uses the first line for that
+  encounter that has no setup. The fight takes that line’s travel day. If all the
+  lines have setups, the fight follows the last event and each line stays in the plan.
+  Once you start round one, deleting an older setup cannot change which line you played.
   **Pause fight** on the run page returns to the page where you opened it.
   In setup, choose **Close fight** in the **Fight** menu. After the fight ends, choose it beside the title.
 - Open a row to read the event's title, length, place and notes or the
