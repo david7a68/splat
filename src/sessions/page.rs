@@ -19,7 +19,7 @@ use splat_content::recovery::key as draft_key;
 use splat_content::recovery::{Checkpoint, Kind as DraftKind};
 use splat_content_ui::note_draft::BackupRevision;
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Joining, Snapshot};
-use splat_content_ui::requests::Ask;
+use splat_content_ui::requests::{Ask, LINK_INDEX};
 pub use splat_content_ui::session_notes::FolderFault;
 use splat_session_records::encounters::PlannedGroups;
 use std::{
@@ -376,6 +376,19 @@ impl Sessions {
         if due(self.last_scan, SCAN_EVERY) {
             self.last_scan = Some(now);
             self.scan_folder();
+            if let (Some(campaign), Some(folder)) = (&self.campaign, &self.folder)
+                && matches!(self.folder_error, None | Some(FolderFault::NotSaved(_)))
+                && let Some(index) = ctx.get(LINK_INDEX)
+            {
+                let files = self
+                    .templates
+                    .iter()
+                    .filter_map(|file| Some((file.path.as_deref()?, file.body.as_ref().err())));
+                if index.templates_changed(campaign, folder, files) {
+                    self.index_change
+                        .add(crate::lookup::Changed::templates(campaign.id));
+                }
+            }
         }
         self.link_book(book);
         book.poll(ctx);

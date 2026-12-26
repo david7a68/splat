@@ -7,7 +7,9 @@ use crate::lookup::{Changed, ContentIndex, EntryFile, IndexRead, NoteFile, card:
 use crate::persistence::Campaign;
 use crate::sessions::StoryTask;
 use crate::timeline::EventNames;
-use crate::world::{SuggestedPlace, UnmakeError, WorldType, attach, indexed_path, world_type};
+use crate::world::{
+    CreateError, MadeNote, SuggestedPlace, UnmakeError, WorldType, attach, indexed_path, world_type,
+};
 use crate::{Page, Splat};
 use gpui::{App, Context, WeakEntity, Window};
 use kit::note_editor::{EntryName, NamePlace, NpcAction, NpcCard};
@@ -547,8 +549,8 @@ fn make(
     root: &mut SplatRoot,
     new: &NewNote,
     source: Option<&Host>,
-) -> Result<crate::world::MadeNote, String> {
-    let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
+    campaign: &Campaign,
+) -> Result<MadeNote, CreateError> {
     let index = root.app.lookup.index();
     let index = index.as_deref();
     let none = WorldType::NONE;
@@ -580,7 +582,7 @@ fn make(
             };
             let words = match source {
                 Some(Host::Session(Some(id))) if !summary.is_empty() => {
-                    let to = crate::world::planned_entry(&campaign, index, name, kind)?;
+                    let to = crate::world::planned_entry(campaign, index, name, kind)?;
                     moved_words(&mut root.app, &campaign.path, *id, summary, &to)?
                 }
                 _ => summary.clone(),
@@ -588,12 +590,27 @@ fn make(
             (name, kind, words, place)
         }
     };
-    let made = crate::world::create_placed(&campaign, index, place.as_ref(), name, kind, &words)?;
-    note_written(root, campaign.id, &made.relative);
-    Ok(made)
+    let made = crate::world::create_placed(campaign, index, place.as_ref(), name, kind, &words);
+    note_created(root, campaign.id, made)
 }
 
-pub(crate) fn note_written(root: &mut SplatRoot, campaign: Uuid, relative: &str) {
+/// A card or link may discover a changed template between the preview and the write.
+pub(crate) fn note_created(
+    root: &mut SplatRoot,
+    campaign: Uuid,
+    made: Result<MadeNote, CreateError>,
+) -> Result<MadeNote, CreateError> {
+    match &made {
+        Ok(note) => note_written(root, campaign, &note.relative),
+        Err(CreateError::Template(..)) => {
+            root.app.lookup.files_written(Changed::templates(campaign))
+        }
+        Err(CreateError::Other(_)) => {}
+    }
+    made
+}
+
+fn note_written(root: &mut SplatRoot, campaign: Uuid, relative: &str) {
     let lookup = &mut root.app.lookup;
     lookup.files_written(Changed::note(campaign, relative));
     lookup.files_changed = true;
@@ -1064,12 +1081,14 @@ impl CampaignLinks {
         self.in_root(cx, |root| plan(root, made, context))
     }
 
-    pub fn make(&self, new: &NewNote, cx: &mut App) -> Result<kit::MadeFile, String> {
+    pub fn make(&self, new: &NewNote, cx: &mut App) -> Result<kit::MadeFile, CreateError> {
         let (made, campaign) = self.in_root(cx, |root| {
             let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
-            let made = make(root, new, self.owner.as_ref().map(|(host, _)| host))?;
+            let source = self.owner.as_ref().map(|(host, _)| host);
+            let made = make(root, new, source, &campaign);
             Ok((made, campaign))
         })?;
+        let made = made?;
         let root = self.root.clone();
         let name = made.name.clone();
         let made = Rc::new(made);
@@ -1371,11 +1390,10 @@ pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<S
         kit::Pick::Row(NoteKey::Event { .. } | NoteKey::Canvas { .. }) => Err(GONE.to_owned()),
         kit::Pick::Create(name) => {
             let new = plan(root, Made::Note { name, shown: None }, LinkContext::Prose)?;
-            let made = make(root, &new, None)?;
-            if let Some(campaign) = root.app.campaigns.active_campaign() {
-                let id = root.app.world_page.files.record(&campaign, made, None);
-                root.pages.sessions.made_note = Some(id);
-            }
+            let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
+            let made = make(root, &new, None, &campaign)?;
+            let id = root.app.world_page.files.record(&campaign, made, None);
+            root.pages.sessions.made_note = Some(id);
             Ok(new.link)
         }
         kit::Pick::Clear => Err(String::new()),

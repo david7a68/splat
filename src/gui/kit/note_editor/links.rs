@@ -866,8 +866,13 @@ impl Ed<'_, '_> {
                 if let Some(open) = &mut self.picker.open {
                     open.range = range;
                     open.focus_field = true;
+                    // The destination preview follows template repairs.
+                    open.error = match error {
+                        crate::world::CreateError::Template(..) => None,
+                        crate::world::CreateError::Other(why) => Some(why),
+                    };
                 }
-                self.links_error(error);
+                self.cx.notify();
             }
         }
     }
