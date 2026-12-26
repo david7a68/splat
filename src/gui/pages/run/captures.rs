@@ -314,9 +314,21 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     shell.expect_unclipped("Roll for them");
     assert_eq!(amount(&mut shell), "");
 
-    // A turn can pass while this same creature and its action stay on the card.
+    // Enter belongs to the roll menu even with damage ready in Amount.
     shell.press("escape");
     shell.click(WOLF);
+    shell.type_in("Amount", "1");
+    shell.expect_focus("Amount");
+    assert_eq!(amount(&mut shell), "1");
+    let before = hp(&mut shell, WOLF);
+    shell.right_click(&bite);
+    shell.expect_unclipped("Roll with advantage");
+    shell.press("enter");
+    assert_eq!(hp(&mut shell, WOLF), before);
+    assert_eq!(armed(&mut shell), Some(Mode::Normal));
+    shell.press("escape");
+
+    // A turn can pass while this same creature and its action stay on the card.
     let wolf = index(&mut shell, WOLF);
     shell.right_click(&bite);
     shell.expect_unclipped("Roll with advantage");
