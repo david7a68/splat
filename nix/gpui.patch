@@ -5,7 +5,7 @@
  edition = "2024"
  name = "gpui"
 -version = "0.3.0"
-+version = "0.3.0+splat.6"
++version = "0.3.0+splat.7"
  build = "build.rs"
  publish = true
  autolib = false
@@ -360,7 +360,18 @@
              bounds_observers: SingleSubscriberSet::new(),
              appearance,
              appearance_observers: SingleSubscriberSet::new(),
-@@ -3453,16 +3482,22 @@ impl Window {
+@@ -3066,3 +3095,4 @@ impl Window {
+         self.end_composition_before_focusing_native_view(handle.id, cx);
++        self.a11y.nodes.clear_focus();
+         self.focus = Some(handle.id);
+         self.sync_native_view_focus();
+@@ -3084,4 +3114,5 @@ impl Window {
+             self.focus_generation = self.focus_generation.wrapping_add(1);
+         }
++        self.a11y.nodes.clear_focus();
+         self.focus = None;
+         self.sync_native_view_focus();
+@@ -3453,16 +3484,22 @@ impl Window {
      /// the platform window, then notifies observers. Normally called automatically
      /// by the platform's resize callback, but exposed publicly for test infrastructure.
      pub fn bounds_changed(&mut self, cx: &mut App) {
@@ -386,7 +397,7 @@
  
          self.refresh();
  
-@@ -3547,6 +3582,25 @@ impl Window {
+@@ -3547,6 +3584,25 @@ impl Window {
          self.platform_window.insets()
      }
  
@@ -412,7 +423,7 @@
      /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
      /// This does not present the frame to screen - useful for visual testing where we want
      /// to capture what would be rendered without displaying it or requiring the window to be visible.
-@@ -3625,7 +3679,7 @@ impl Window {
+@@ -3625,7 +3681,7 @@ impl Window {
      /// During drawing this is a consistent frame snapshot. Outside drawing it
      /// reflects the latest platform sample, not a synchronous geometry query.
      pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
@@ -421,7 +432,7 @@
      }
  
      /// Returns a conservative rectangle avoiding platform-known obscured content.
-@@ -3686,7 +3740,7 @@ impl Window {
+@@ -3686,7 +3742,7 @@ impl Window {
  
      /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
      pub fn show_window_menu(&self, position: Point<Pixels>) {
@@ -430,7 +441,7 @@
      }
  
      /// Handle window movement for Linux and macOS.
-@@ -3700,7 +3754,7 @@ impl Window {
+@@ -3700,7 +3756,7 @@ impl Window {
      /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
      pub fn set_client_inset(&mut self, inset: Pixels) {
          self.client_inset = Some(inset);
@@ -439,7 +450,7 @@
      }
  
      /// Sets the client-drawn corner radii so platform effects can match the window's shape.
-@@ -3819,6 +3873,21 @@ impl Window {
+@@ -3819,6 +3875,21 @@ impl Window {
          self.scale_factor
      }
  
@@ -461,7 +472,7 @@
      /// Overrides the display scale factor for tests.
      #[cfg(any(test, feature = "test-support"))]
      pub fn set_scale_factor(&mut self, scale_factor: f32) {
-@@ -6590,7 +6659,9 @@ impl Window {
+@@ -6590,7 +6661,9 @@ impl Window {
          let old_modality = self.last_input_modality;
          self.last_input_modality = match &event {
              PlatformInput::KeyDown(_) => InputModality::Keyboard,
@@ -472,7 +483,7 @@
              PlatformInput::Touch(_) => InputModality::Touch,
              _ => self.last_input_modality,
          };
-@@ -6636,6 +6707,7 @@ impl Window {
+@@ -6636,6 +6709,7 @@ impl Window {
              PlatformInput::MouseDown(mouse_down) => {
                  self.mouse_position = mouse_down.position;
                  self.modifiers = mouse_down.modifiers;
@@ -480,7 +491,7 @@
                  PlatformInput::MouseDown(mouse_down)
              }
              PlatformInput::MouseUp(mouse_up) => {
-@@ -7689,6 +7761,7 @@ impl Window {
+@@ -7689,6 +7763,7 @@ impl Window {
          self.on_next_frame(|window, cx| {
              if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                  if let Some(bounds) = input_handler.selected_bounds(window, cx) {
@@ -488,3 +499,22 @@
                      window.platform_window.update_ime_position(bounds);
                  }
                  window.platform_window.set_input_handler(input_handler);
+--- a/src/window/a11y.rs
++++ b/src/window/a11y.rs
+@@ -233,3 +233,3 @@ impl A11y {
+-    /// Must only be called once per frame.
++    /// Only one node may report focus until the window moves it.
+     pub(crate) fn set_focus(&mut self, node_id: NodeId) {
+         // A focused node must have been registered as focusable this frame.
+@@ -488,5 +488,11 @@ impl A11yNodeBuilder {
+         self.ids_stack.push(ROOT_NODE_ID);
+         self.nodes_stack.push(root_node);
++        self.clear_focus();
++    }
++
++    /// A deferred layer can take focus after the opener has already reported
++    /// it. Its descendants no longer speak for the window either.
++    pub(crate) fn clear_focus(&mut self) {
+         self.focus = None;
+         self.active_descendant = None;
+     }

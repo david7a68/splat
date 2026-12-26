@@ -19,7 +19,9 @@ exposes the headless platform callbacks below and lets a test window attach a re
 before its first screenshot. A list made with `ListState::new_with_height_hint` reuses the
 initial height estimates on resize until a reset or splice changes its rows. The later presses of a
 double click act only on the element that took the first press. A file from another program counts as a
-move of the pointer, so a drop directly after a key reaches its target. The [GPUI Kit patch](../nix/gpui-base.patch)
+move of the pointer, so a drop directly after a key reaches its target. When a menu or field takes
+focus while the window draws, the screen reader follows it. Only one node can report focus
+for the same keyboard owner. The [GPUI Kit patch](../nix/gpui-base.patch)
 uses those same families when it measures line breaks. It also exposes Kit's word, line, drag
 and caret functions so the note editor can use them across blocks. It keeps clicks and drags in a
 text area on whole character boundaries. It passes a field’s warning to the accessible description
