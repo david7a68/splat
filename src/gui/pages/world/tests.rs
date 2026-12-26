@@ -6151,12 +6151,61 @@ fn identical_questions_can_be_corrected_from_recent_actions() {
     shell.reload_index(Some(id));
     shell.click_starting("Tasks and questions ·");
     shell.type_in("Filter tasks and questions", "Who sent Ira");
-    let first = |name| {
+    let row = |name, at: usize| {
         let mut pair = probe::find_all(name);
         assert_eq!(pair.len(), 2, "two controls named {name}");
         pair.sort_by_key(|at| at.top());
-        pair[0].center()
+        pair[at].center()
     };
+    let first = |name| row(name, 0);
+    shell.click_at(first("Resolve: Who sent Ira?"));
+    shell.reload_index(None);
+    shell.settle();
+    shell.click("Resolve: Who sent Ira?");
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(
+        &path,
+        &before.replace("[ ]", "[x]"),
+        "both lines are ticked",
+    );
+    shell.click("Recent actions");
+    let earlier = "Undo tick “Who sent Ira?” (1 of 2) in Docks";
+    let later = "Undo tick “Who sent Ira?” (2 of 2) in Docks";
+    shell.expect_unclipped(earlier);
+    shell.expect_unclipped(later);
+    shell.capture("world-identical-answers__00-ticks__960x640");
+    shell.click(later);
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(&path, &before.replacen("[ ]", "[x]", 1), "the second tick");
+    shell.press("ctrl-z");
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(&path, &before, "the first tick");
+
+    let captain = "Undo discard of Who sent Ira? (1 of 2) · The captain";
+    let ferryman = "Undo discard of Who sent Ira? (2 of 2) · The ferryman";
+    for (at, answer) in ["The captain", "The ferryman"].into_iter().enumerate() {
+        shell.click_at(row("Answer Who sent Ira?", at));
+        shell.insert_text(answer);
+        shell.press("escape");
+        shell.click("Discard answer to Who sent Ira?");
+    }
+    shell.click("Recent actions");
+    shell.expect_unclipped(captain);
+    shell.expect_unclipped(ferryman);
+    shell.capture("world-identical-answers__00-discards__960x640");
+    for (label, answer) in [(captain, "The captain"), (ferryman, "The ferryman")] {
+        shell.click(label);
+        shell.settle();
+        shell.click("Your answer to Who sent Ira?");
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(answer));
+        shell.press("ctrl-a backspace escape");
+    }
+    expect_disk(&path, &before, "Undo discard does not submit an answer");
+
     shell.click_at(first("Answer Who sent Ira?"));
     shell.insert_text("The captain");
     shell.press("enter");

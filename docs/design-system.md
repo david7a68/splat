@@ -3037,6 +3037,9 @@ Every write needs the line to be as it was read. If it is not, say `This questio
 A note shows its own questions in a closed section, **Answer questions (N)**, above its text. It shows the first
 eight, with **All questions** for the rest. The list and the note share one draft per question. When a question
 with a draft changed or went, show the answer above the list with **Move to another question** and **Discard**.
+Undo of a discard restores the answer to its question when the place is free. If a tick or a saved answer
+still closes the question, or its place is unclear, keep the words under **Unfinished answer**. Only the
+DM can choose an open question for those words. Keep any newer draft in place.
 
 **Things to check** is one list of advice, so its row says `suggestions`. It has `Dates outside events`,
 `Notes to write` (names that links use and no note has), `No summary`, `Nothing points here`,
