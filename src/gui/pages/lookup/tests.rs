@@ -787,23 +787,25 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     std::fs::write(&template, "## Rumour\n").unwrap();
     let quay = shell.campaign().path.join("Places/Quay.md");
     outside::create(&quay, [0xff]).unwrap();
+    let originals = ["NPCs/Fenna.md", "NPCs/Senna.md"].map(|path| {
+        shell.world_entry(path, "npc", "");
+        shell.campaign().path.join(path)
+    });
     shell.focus_window_again();
     shell.expect_words("Template · NPC.md");
     // A sync tool changes the template while the window stays active. Only Quay stays broken.
     shell.expect_unclipped("1 content issue to repair");
     shell.expect_contains("Places/Quay.md");
     shell.click("NPC name");
-    let sync = |shell: &mut Shell, bytes: &[u8], broken: bool| {
+    let quay_only = ("1 note cannot be read", "1 content issue to repair");
+    let broken = ("2 notes cannot be read", "2 content issues to repair");
+    let duplicate = (quay_only.0, broken.1);
+    let sync = |shell: &mut Shell, bytes: &[u8], (lookup, content): (&str, &str)| {
         std::fs::write(&template, bytes).unwrap();
         shell.advance_clock(std::time::Duration::from_secs(6));
         shell.settle();
         assert_eq!(held(shell), made);
         shell.expect_unclipped("NPC name");
-        let (lookup, content) = if broken {
-            ("2 notes cannot be read", "2 content issues to repair")
-        } else {
-            ("1 note cannot be read", "1 content issue to repair")
-        };
         shell.expect_words(lookup);
         let index = shell.read_app(|app| app.lookup.index().unwrap());
         assert!(
@@ -820,12 +822,25 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
         }
     };
     let good = b"## Rumour\n";
-    sync(&mut shell, &[0xff], true);
+    sync(&mut shell, &[0xff], broken);
     shell.expect_contains("NPC.md as text.");
     shell.capture("lookup-npc__two-unreadable__1200x800");
-    sync(&mut shell, good, false);
+    sync(&mut shell, good, quay_only);
     shell.expect_words("Template · NPC.md");
     shell.capture("lookup-npc__only-quay__1200x800");
+
+    // Copying a typed note into Templates creates a duplicate, not a read failure.
+    // A second copy changes which note is affected without changing either count.
+    let [fenna, senna] = originals
+        .each_ref()
+        .map(|path| std::fs::read(path).unwrap());
+    sync(&mut shell, &fenna, duplicate);
+    shell.expect_contains("NPCs/Fenna.md");
+    shell.capture("lookup-npc__duplicate-template__1200x800");
+    sync(&mut shell, &senna, duplicate);
+    shell.expect_contains("NPCs/Senna.md");
+    sync(&mut shell, good, quay_only);
+    shell.expect_words("Template · NPC.md");
 
     // Valid UTF-8 can still have unreadable properties. The template name stays the same.
     shell.show_page(Page::Campaign);
@@ -833,7 +848,7 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     sync(
         &mut shell,
         b"---\nsplat_schema: 2\nsplat_id: [\n---\n",
-        true,
+        broken,
     );
     shell.expect_words("Template · NPC.md");
     shell.capture("lookup-npc__campaign-properties__1200x800");
@@ -845,11 +860,14 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
         shell.index_generation(),
         "the same fault needs no new read"
     );
-    sync(&mut shell, good, false);
+    sync(&mut shell, good, quay_only);
+    sync(&mut shell, &fenna, duplicate);
+    shell.expect_contains("NPCs/Fenna.md");
+    sync(&mut shell, good, quay_only);
     shell.show_page(Page::World);
-    sync(&mut shell, &[0xff], true);
+    sync(&mut shell, &[0xff], broken);
     shell.capture("lookup-npc__world-unreadable__1200x800");
-    sync(&mut shell, good, false);
+    sync(&mut shell, good, quay_only);
     assert!(
         !shell
             .campaign()
@@ -857,7 +875,9 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
             .join(format!("NPCs/{name}.md"))
             .exists()
     );
-    std::fs::remove_file(quay).unwrap();
+    for file in originals.into_iter().chain([quay]) {
+        std::fs::remove_file(file).unwrap();
+    }
     shell.show_page(Page::Encounters);
     shell.reload_index(None);
     shell.click("Reroll look");

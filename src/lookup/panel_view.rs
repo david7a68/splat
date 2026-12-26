@@ -465,12 +465,13 @@ impl Lookup {
         }
         self.reader.many = None;
         if index.last_full_read == index.generation {
-            // A Session scan can discover an outside repair before the window gets focus.
-            // Encounters and Campaign each keep a catalogue of their own.
+            // A Session scan can consume an outside change before focus returns.
+            // Even readable templates can add or clear a duplicate ID.
             if let Some(old) = &self.index
                 && old.campaign.as_ref().map(Campaign::place)
                     == index.campaign.as_ref().map(Campaign::place)
-                && old.broken_world != index.broken_world
+                && (old.broken_world != index.broken_world
+                    || old.template_hints.catalogue != index.template_hints.catalogue)
             {
                 self.files_changed = true;
             }
