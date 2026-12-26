@@ -226,6 +226,7 @@ pub struct Book {
     /// The sessions that are not to come, of those with a rest that waits.
     pub over: Vec<Uuid>,
     pub duplicate: Option<PathBuf>,
+    copies: Copies,
     last_check: Option<f64>,
     checked: Option<Stamp>,
     pub renamed_links: BTreeMap<String, Vec<String>>,
@@ -470,9 +471,66 @@ impl Shape {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static FOLDERS_LISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COPIES_OPENED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn settled_stamp(path: &Path, now: SystemTime) -> Option<Stamp> {
     let stamp = Stamp::at(path)?;
     stamp.settled(now).then_some(stamp)
+}
+
+#[derive(Default)]
+struct Copies {
+    folder: Option<Stamp>,
+    // An edit in place can change a candidate without changing its folder.
+    files: BTreeMap<PathBuf, Option<(Stamp, bool)>>,
+}
+
+impl Copies {
+    /// Find a second timeline in the folder, as a sync conflict names it.
+    /// Only a timed poll can reuse the names or the answer from a settled file.
+    fn first(&mut self, folder: &Path, poll: Option<SystemTime>) -> Option<PathBuf> {
+        let stamp = |path: &Path| poll.and_then(|now| settled_stamp(path, now));
+        let listed = stamp(folder);
+        if listed.is_none() || listed != self.folder {
+            self.folder = None;
+            self.files.clear();
+            #[cfg(test)]
+            FOLDERS_LISTED.set(FOLDERS_LISTED.get() + 1);
+            let entries = fs::read_dir(folder).ok()?;
+            self.folder = listed;
+            for entry in entries {
+                let Ok(file) = entry else {
+                    self.folder = None;
+                    continue;
+                };
+                let name = file.file_name().to_string_lossy().to_lowercase();
+                if file.file_name() != FILE && name.contains("timeline") && name.ends_with(".md") {
+                    self.files.insert(file.path(), None);
+                }
+            }
+        }
+        self.files.iter_mut().find_map(|(path, checked)| {
+            let current = stamp(path);
+            if let Some((seen, found)) = *checked
+                && Some(seen) == current
+            {
+                return found.then(|| path.clone());
+            }
+            *checked = None;
+            #[cfg(test)]
+            COPIES_OPENED.set(COPIES_OPENED.get() + 1);
+            let text = fs::read_to_string(path).ok()?;
+            let found = text
+                .lines()
+                .any(|line| line.starts_with("timeline_version:"));
+            *checked = current.map(|stamp| (stamp, found));
+            found.then(|| path.clone())
+        })
+    }
 }
 
 impl Book {
@@ -521,27 +579,14 @@ impl Book {
         let gone =
             self.duplicate.as_deref() == Some(path) && matches!(path.try_exists(), Ok(false));
         if gone {
-            self.check_copies();
+            self.check_copies(None);
         }
         gone
     }
 
-    /// Find a second timeline in the folder, as a sync conflict names it.
-    fn check_copies(&mut self) {
-        let copy = |file: io::Result<fs::DirEntry>| {
-            let file = file.ok()?;
-            let name = file.file_name().to_string_lossy().to_lowercase();
-            let named =
-                file.file_name() != FILE && name.contains("timeline") && name.ends_with(".md");
-            let text = fs::read_to_string(named.then(|| file.path())?).ok()?;
-            let mut lines = text.lines();
-            lines
-                .any(|line| line.starts_with("timeline_version:"))
-                .then(|| file.path())
-        };
+    fn check_copies(&mut self, poll: Option<SystemTime>) {
         let folder = self.path.as_deref().and_then(Path::parent);
-        let files = folder.and_then(|folder| fs::read_dir(folder).ok());
-        self.duplicate = files.and_then(|files| files.filter_map(copy).min());
+        self.duplicate = folder.and_then(|folder| self.copies.first(folder, poll));
     }
 
     pub fn retry_read(&mut self) {
@@ -559,7 +604,7 @@ impl Book {
     }
 
     fn read_now(&mut self) {
-        self.check_copies();
+        self.check_copies(None);
         match self.path.clone() {
             Some(path) => {
                 let stamp = settled_stamp(&path, SystemTime::now());
@@ -1039,15 +1084,19 @@ impl Book {
         let due = |at: f64| now - at >= CHECK_DISK_EVERY;
         if self.last_check.is_none_or(due) {
             self.last_check = Some(now);
-            self.check_copies();
-            if !self.unsaved() || self.conflict() {
-                self.follow(Some(SystemTime::now()));
-            }
+            self.poll_files(SystemTime::now());
+        }
+    }
+
+    fn poll_files(&mut self, now: SystemTime) {
+        self.check_copies(Some(now));
+        if !self.unsaved() || self.conflict() {
+            self.follow(Some(now));
         }
     }
 
     pub fn read_if_changed(&mut self) -> bool {
-        self.check_copies();
+        self.check_copies(None);
         self.follow(None);
         !self.conflict() && !self.misses_unsaved()
     }
@@ -3534,6 +3583,37 @@ mod tests {
             fs::remove_file(&copy).unwrap();
             assert!(book.missing_copy(&copy) && book.duplicate.is_none());
         }
+
+        let first = campaign.0.path().join("A timeline draft.md");
+        let last = campaign.0.path().join("Z timeline conflict.MD");
+        fs::write(campaign.0.path().join("Session.md"), STORY).unwrap();
+        fs::write(&first, "An outline").unwrap();
+        fs::write(&last, STORY).unwrap();
+        let scan = |book: &mut Book, found: &Path| {
+            FOLDERS_LISTED.set(0);
+            COPIES_OPENED.set(0);
+            book.poll_files(SystemTime::now() + Duration::from_secs(5));
+            assert_eq!(book.duplicate.as_deref(), Some(found));
+            (FOLDERS_LISTED.get(), COPIES_OPENED.get())
+        };
+        assert_eq!(scan(&mut book, &last), (1, 2));
+        assert_eq!(scan(&mut book, &last), (0, 0), "a quiet poll read siblings");
+        // An edit in place does not change the parent folder.
+        fs::write(&first, STORY).unwrap();
+        assert_eq!(scan(&mut book, &first), (0, 1));
+        fs::write(&first, "A revised outline").unwrap();
+        assert_eq!(scan(&mut book, &last), (0, 1));
+        let next = campaign.0.path().join("B timeline.md");
+        fs::rename(&last, &next).unwrap();
+        assert_eq!(scan(&mut book, &next).0, 1);
+        assert_eq!(scan(&mut book, &next), (0, 0));
+        assert!(book.read_if_changed());
+        assert_eq!(
+            (FOLDERS_LISTED.get(), COPIES_OPENED.get()),
+            (1, 2),
+            "an explicit read checks the files again"
+        );
+        assert_eq!(book.duplicate.as_deref(), Some(next.as_path()));
     }
 
     #[test]
