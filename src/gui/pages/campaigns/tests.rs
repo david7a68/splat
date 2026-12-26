@@ -116,6 +116,73 @@ fn link_and_folder() {
     assert!(shell.shows_text(&fault));
 }
 
+#[test]
+fn a_replacement_folder_needs_consent_and_keeps_the_way_back() {
+    let sizes = crate::gui::harness::layouts("create-folder", Seed::Campaign, |shell| {
+        const CREATE: &str = "Create campaign folder";
+        const CHOOSE: &str = "Choose the new folder…";
+        let active = shell.campaign();
+        let moved = active.path.with_file_name("Moved campaign");
+        let original = std::fs::read(active.path.join("Campaign.md")).unwrap();
+        std::fs::rename(&active.path, &moved).unwrap();
+        shell.click("Campaign");
+        shell.screen_reader();
+        shell.expect_unclipped(CHOOSE);
+        shell.click(CREATE);
+        assert!(
+            !active.path.exists(),
+            "creating an empty folder must ask first"
+        );
+        shell.capture_layout("campaign-confirm-empty-folder");
+        shell.expect_words("You cannot undo this.");
+        shell.expect_words("This will not restore your notes.");
+        shell.expect_focus(Query::menu("Cancel"));
+        shell.expect_accessible_focus("Cancel");
+        shell.accessible(
+            "MenuItem",
+            "Create empty folder. This will not restore your notes.",
+        );
+        shell.expect_unclipped(Query::menu("Create empty folder"));
+        shell.press("enter");
+        shell.expect_focus(CREATE);
+        assert!(!active.path.exists());
+        shell.press("enter down enter");
+        shell.expect_campaign_content();
+        assert_eq!(std::fs::read_dir(&active.path).unwrap().count(), 0);
+        shell.expect_unclipped(CHOOSE);
+        shell.expect_unclipped("Write Campaign.md again");
+        shell.capture_layout("campaign-empty-folder");
+        shell.click("Link and folder");
+        shell.expect_words("Campaign.md missing");
+        let choose = shell.expect_unclipped(CHOOSE);
+        shell.capture_layout("campaign-link-empty-folder");
+        let runs = shell.expect_bounds(&format!("id:run_folder-{}", active.id), "run folder");
+        shell.click("id:nav-settings");
+        shell.expect_words("Campaign.md missing");
+        let find = shell.expect_unclipped(CHOOSE);
+        shell.capture_layout("settings-empty-folder");
+        let reload = shell.expect_bounds("Reload from disk", "the computer settings");
+        crate::hermetic::closed::next_folder(moved.clone());
+        shell.click(CHOOSE);
+        assert_eq!(shell.campaign().path, moved.canonicalize().unwrap());
+        assert_eq!(std::fs::read(moved.join("Campaign.md")).unwrap(), original);
+        shell.expect_no_target(CHOOSE, "Splat has the original folder again");
+        (
+            runs.left() > choose.right(),
+            reload.left() > find.right(),
+            runs.size.width,
+        )
+    });
+    for (beside, split, _) in [sizes.minimum, sizes.narrow] {
+        assert!(!beside && !split);
+    }
+    for (beside, split, _) in [sizes.compact, sizes.desktop, sizes.tall, sizes.full_4k] {
+        assert!(beside && split);
+    }
+    assert!(sizes.compact.2 < sizes.desktop.2);
+    assert_eq!(sizes.full_4k.2, sizes.desktop.2);
+}
+
 fn expect_mixed_package(shell: &mut Shell) {
     shell.screen_reader();
     let choice = shell.accessible("CheckBox", "Use Ashen Marches");

@@ -269,8 +269,6 @@ impl Message {
         file: Option<SharedString>,
         replace: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let id = write.element_id().clone();
-        let confirm = ElementId::NamedChild(Arc::new(id), "confirm".into());
         let item = MenuItem::new("Replace file")
             .destructive()
             .on_click(replace);
@@ -278,8 +276,15 @@ impl Message {
             Some(file) => item.detail(file),
             None => item,
         };
+        self.confirm_action(write, item)
+    }
+
+    /// A choice with no Undo. Enter cancels until the DM selects the action.
+    pub fn confirm_action(self, button: Button, item: MenuItem) -> Self {
+        let id = button.element_id().clone();
+        let confirm = ElementId::NamedChild(Arc::new(id), "confirm".into());
         self.action(
-            MenuButton::new(confirm, write)
+            MenuButton::new(confirm, button)
                 .heading("You cannot undo this.")
                 .item(MenuItem::new("Cancel").on_click(|_, _, _| {}))
                 .item(item),
