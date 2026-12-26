@@ -13,6 +13,48 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
 
+type Stop = Option<(gpui::FocusHandle, bool)>;
+
+fn with_stop(row: gpui::Stateful<gpui::Div>, stop: Stop) -> gpui::Stateful<gpui::Div> {
+    row.when_some(stop, |row, (focus, due)| {
+        super::focus::tab_stop_due(row, &focus, super::focus::Ring::None, due)
+    })
+}
+
+/// A list chooses its one Tab stop after it knows the visible rows. Keep the name
+/// and the control together until then, even inside a tooltip or drag target.
+pub struct Item {
+    pub(super) name: Option<SharedString>,
+    pub(super) draw: Box<dyn FnOnce(Stop) -> AnyElement>,
+}
+
+impl Item {
+    /// A row of controls that has no `Row` of its own.
+    pub fn custom(name: impl Into<SharedString>, row: gpui::Stateful<gpui::Div>) -> Self {
+        let name = name.into();
+        let row = row.role(gpui::Role::ListBoxOption).aria_label(name.clone());
+        Self {
+            name: Some(name),
+            draw: Box::new(move |stop| with_stop(row, stop).into_any_element()),
+        }
+    }
+
+    /// A heading or message the arrows skip.
+    pub fn heading(heading: impl IntoElement) -> Self {
+        let heading = heading.into_any_element();
+        Self {
+            name: None,
+            draw: Box::new(move |_| heading),
+        }
+    }
+}
+
+impl From<Row> for Item {
+    fn from(row: Row) -> Self {
+        row.wrap(std::convert::identity)
+    }
+}
+
 /// What a row takes from its list.
 #[derive(Clone)]
 pub struct Listed {
@@ -22,6 +64,7 @@ pub struct Listed {
     /// The row whose button stands with no pointer on it, and the place of this row.
     open: OpenRow,
     at: Option<usize>,
+    stop: Stop,
 }
 
 /// The list writes its row with the keyboard or an open menu here before the row is drawn.
@@ -36,11 +79,12 @@ impl Listed {
             menu,
             open,
             at,
+            stop: None,
         }
     }
 
     /// A row of a list that does not use `Keys`.
-    pub fn by_hand() -> Self {
+    fn by_hand() -> Self {
         Self::in_list(false, false, OpenRow::default())
     }
 }
@@ -55,7 +99,7 @@ pub struct Row {
     grows: bool,
     steady: bool,
     only_words: bool,
-    raised: bool,
+    picker: bool,
     listed: Option<Listed>,
     children: Vec<AnyElement>,
     object: Option<(super::link_card::Destination, bool)>,
@@ -77,7 +121,7 @@ impl Row {
             grows: false,
             steady: false,
             only_words: false,
-            raised: false,
+            picker: false,
             listed: None,
             children: Vec::new(),
             object: None,
@@ -90,9 +134,21 @@ impl Row {
         self
     }
 
-    pub(super) fn raised(mut self) -> Self {
-        self.raised = true;
-        self
+    pub(super) fn in_picker(mut self, active: bool) -> Self {
+        self.picker = true;
+        self.listed(Listed::by_hand()).selected(active)
+    }
+
+    /// Put a tooltip or drag target around this row without taking its name or focus.
+    pub fn wrap<E: IntoElement>(mut self, wrap: impl FnOnce(Self) -> E + 'static) -> Item {
+        let name = self.press.name.clone();
+        Item {
+            name: Some(name),
+            draw: Box::new(move |stop| {
+                self.listed.get_or_insert_with(Listed::by_hand).stop = stop;
+                wrap(self).into_any_element()
+            }),
+        }
     }
 
     pub fn bind<V: 'static>(
@@ -101,8 +157,6 @@ impl Row {
         at: usize,
         owner: gpui::WeakEntity<V>,
     ) -> Self {
-        #[cfg(test)]
-        super::key_list::keys_move::bind(keys.number(), at, self.press.name.clone());
         let keys = keys.clone();
         let mut listed = keys.listed();
         listed.at = Some(at);
@@ -140,7 +194,7 @@ impl ParentElement for Row {
 
 impl RenderOnce for Row {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let hover = if self.raised {
+        let hover = if self.picker {
             colors().raised_hover
         } else {
             colors().hover
@@ -172,12 +226,16 @@ impl RenderOnce for Row {
             .when(self.selected, selected_look)
             .when(!self.selected, |row| row.hover(move |s| s.bg(hover)))
             .aria_selected(self.selected)
+            .when(self.picker && self.selected, |row| {
+                row.aria_active_descendant()
+            })
             .children(self.children)
             .child(super::on_prepaint(super::menu::passes))
             .when(self.unsaved, |row| {
                 row.child(unsaved_mark((id.clone(), "unsaved")))
             });
-        if let Some(Listed { tree, .. }) = &self.listed {
+        if let Some(Listed { tree, stop, .. }) = &mut self.listed {
+            row = with_stop(row, stop.take());
             self.press.role = gpui::Role::ListBoxOption;
             if let Some((level, open)) = *tree {
                 self.press.role = gpui::Role::TreeItem;
@@ -253,13 +311,12 @@ impl TreeRow {
         }
     }
 
-    pub fn show(self, width: Pixels, depth: usize, row: impl FnOnce(Pixels) -> Row) -> AnyElement {
+    pub fn show(self, width: Pixels, depth: usize, row: impl FnOnce(Pixels) -> Row) -> Row {
         let room = Row::title_detail_width(width) - MIN_TARGET;
         let fits = self.fitted_inset(Self::LEVELS, S) <= room;
         let step = if fits { S } else { XS };
         let inset = self.fitted_inset(depth, step);
         self.inside(row(width - inset), depth, inset)
-            .into_any_element()
     }
 
     pub fn compact(self, row: Row, depth: usize) -> Row {

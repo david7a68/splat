@@ -1789,7 +1789,15 @@ fn every_way_to_a_member_makes_it_current() {
             .collect::<Vec<_>>()
     });
     let [ana, bex] = [0, 1].map(|at| hands[at].to_string());
+    shell.screen_reader();
     let keyboard_on = |shell: &mut Shell, id: &str, why: &str| {
+        let name = if id == ana { "Ana Hand" } else { "Bex Hand" };
+        let spoken = shell.target_starting(&format!("{name} · "));
+        shell.expect_accessible_focus(&spoken);
+        for member in ["Ana Hand", "Bex Hand"] {
+            let row = shell.target_starting(&format!("{member} · "));
+            shell.accessible("Button", &format!("More actions for {row}"));
+        }
         let row = shell.expect_bounds(&format!("id:party-member-{id}"), why);
         let ring = shell.expect_bounds("Keyboard row", why);
         assert!(row.contains(&ring.center()), "{why}: {row:?} {ring:?}");
@@ -4004,8 +4012,8 @@ fn the_party_shows_the_fights_values_until_it_ends() {
     shell.expect_member("9100002", "the member that Lookup showed");
     assert!(!shell.read_app(|app| app.lookup.open));
     // Only a character made by hand has commands that change it.
-    shell.expect_no_target("More actions for the selected row", "nothing to choose");
     let card = shell.target_starting("Iselle Marrowind · ");
+    shell.expect_no_target(&format!("More actions for {card}"), "nothing to choose");
     shell.right_click(&card);
     shell.capture("party-bar-crowded__05-linked-menu__1200x800");
     shell.expect_words(
@@ -4026,8 +4034,8 @@ fn the_party_shows_the_fights_values_until_it_ends() {
     shell.press("down enter");
     shell.expect_words("Made by hand");
     shell.press("ctrl-k escape");
-    shell.expect_unclipped("More actions for the selected row");
     let brenna = shell.target_starting("Brenna · Guest · ");
+    shell.expect_unclipped(&format!("More actions for {brenna}"));
     assert!(
         brenna.contains("HP 17/24") && brenna.contains("the open fight"),
         "{brenna}"

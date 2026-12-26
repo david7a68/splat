@@ -1084,6 +1084,8 @@ fn a_row_is_deleted_renamed_and_planned() {
     assert_eq!(under(&mut shell, "Shrine of Cinders"), "Next session");
     assert_eq!(under(&mut shell, "Mill Raid"), "Other encounters");
     shell.click("Select Mill Raid");
+    shell.screen_reader();
+    shell.expect_accessible_focus("Select Mill Raid");
     shell.press("shift-f10");
     shell.capture("encounter-row-acts__04-row-menu__1200x800");
     shell.click("Plan in Session 8");
@@ -2856,6 +2858,12 @@ fn group_finder_with_eligibility_and_members() {
         |shell| {
             shell.expect_unclipped("Add Lost Patrol");
             shell.expect_unclipped("Keep Lost Patrol as a later wave");
+            shell.screen_reader();
+            shell.tab_to_active_row("Find a group");
+            shell.press("home");
+            shell.expect_accessible_focus("Goblin Wave");
+            shell.press("down");
+            shell.expect_accessible_focus("Lost Patrol");
             shell.expect_unclipped("Matching groups").size
         },
     );
@@ -2884,6 +2892,10 @@ fn a_low_row_of_the_finder_stays_under_the_pointer() {
     let whole = shell.whole_rows("add:");
     assert!(whole > 2 && found.rows.len() > whole, "{whole}");
     let name = found.rows[whole - 1].name.clone();
+    shell.screen_reader();
+    shell.tab_to_active_row("Find a creature or party member");
+    shell.press("home down");
+    shell.expect_accessible_focus(&found.rows[1].name);
     let at = shell.expect_unclipped(&format!("Add {name}")).center();
     for count in 1..=3 {
         shell.click_at(at);

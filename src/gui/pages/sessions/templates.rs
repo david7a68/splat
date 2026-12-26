@@ -104,8 +104,8 @@ fn list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     })
     .menus_on(move |name| own.iter().any(|own| own == name));
     let lines = lines.into_iter().enumerate().map(|(at, line)| match line {
-        Ok(row) => row.bind(&keys, at, cx.weak_entity()).into_any_element(),
-        Err(heading) => heading.into_any_element(),
+        Ok(row) => row.bind(&keys, at, cx.weak_entity()).into(),
+        Err(heading) => kit::list::Item::heading(heading),
     });
     let lines = lines.collect();
     let list = keys.column("template-list", "Templates", root, lines, window, cx);

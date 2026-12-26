@@ -2066,6 +2066,16 @@ fn the_picker_works(shell: &mut Shell) {
     shell.press("down enter");
     assert_eq!(picked(shell), Some(Pick::Clear));
     shell.click("Change next fight");
+    shell.screen_reader();
+    shell.expect_accessible_focus("Find in Next fight");
+    shell.press("tab up up");
+    shell.expect_unclipped("Fight 39");
+    shell.expect_accessible_focus("Fight 39");
+    shell.press("down");
+    shell.expect_accessible_focus("Clear value");
+    shell.press("enter");
+    assert_eq!(picked(shell), Some(Pick::Clear));
+    shell.click("Change next fight");
     shell.insert_text("fight 7");
     shell.expect_no_target("Clear value", "words look for another fight");
     shell.press("escape escape");

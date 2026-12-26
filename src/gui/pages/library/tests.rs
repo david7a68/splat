@@ -1874,13 +1874,22 @@ fn remove_package_in_use() {
     let bar = shell.expect_unclipped("Window results");
     let end = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1e6)));
     shell.scroll(gpui::point(px(450.), px(400.)), end, Default::default());
-    let rows = || crate::gui::kit::probe::find_all("More row actions");
-    let last = *rows().last().expect("the rows");
+    let name = shell.read_app(|app| {
+        let library = &app.library;
+        let last = library.found().unwrap().len() - 1;
+        library
+            .entry_row(last, None, &[])
+            .expect("the last entry")
+            .name
+    });
+    let subject = shell.target_starting(&format!("{name} · "));
+    let menu = format!("More actions for {subject}");
+    let last = shell.expect_unclipped(&menu);
     assert!(last.bottom() <= bar.top(), "{bar:?} over {last:?}");
     shell.capture("remove-package-in-use__03-last-row-clear__1200x800");
     shell.wait(std::time::Duration::from_secs(9));
     shell.expect_no_target("Window results", "its time is over");
-    assert_eq!(rows().last(), Some(&last));
+    assert_eq!(shell.expect_unclipped(&menu), last);
     shell.click("Recent actions");
     shell.click("Undo remove Ashen Marches");
     loaded(&mut shell);
@@ -2124,7 +2133,17 @@ fn library_keys() {
     };
     // The first row of a list of all kinds is a heading.
     let initial = name(&mut shell, 2);
-    shell.press("home down enter");
+    shell.screen_reader();
+    shell.press("home");
+    let first = name(&mut shell, 1);
+    let [one, two] = [&first, &initial].map(|name| shell.target_starting(&format!("{name} · ")));
+    shell.expect_accessible_focus(&one);
+    shell.press("down");
+    shell.expect_accessible_focus(&two);
+    for row in [&one, &two] {
+        shell.accessible("Button", &format!("More actions for {row}"));
+    }
+    shell.press("enter");
     shell.expect_entry_after(&initial, "the loaded list takes keys before a click");
     shell.expect_focus("Read");
     scope(&mut shell, "Ashen Marches");
@@ -2135,6 +2154,7 @@ fn library_keys() {
     shell.wait(pause);
     shell.expect_entry_after(&second, "the reader followed Down");
     shell.expect_focus("id:library-search");
+    shell.expect_accessible_focus("Search the Library");
     shell.press("enter");
     shell.expect_entry_after(&second, "Enter opens the row Down reached");
     shell.expect_focus("id:library-search");
@@ -3438,6 +3458,7 @@ fn the_active_row_shows_when_the_keyboard_comes() {
         }),
     ];
     shell.click("Sort by CR");
+    shell.screen_reader();
     for (way, name, act) in ways {
         shell.update(|root, _, cx| {
             use crate::gui::kit::edge;
@@ -3452,6 +3473,8 @@ fn the_active_row_shows_when_the_keyboard_comes() {
         let row = row_of(&mut shell, name);
         assert_eq!(shell.bounds(&row).is_some(), way == "Back", "{way}");
         let ring = shell.tab_to_active_row("id:library-search");
+        let spoken = shell.target_starting(&format!("{name} · "));
+        shell.expect_accessible_focus(&spoken);
         let shown = shell.expect_unclipped(row.as_str());
         assert!(
             ring.contains(&shown.center()),

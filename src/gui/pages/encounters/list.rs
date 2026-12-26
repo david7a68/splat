@@ -974,37 +974,43 @@ fn column_names(section: Section, compact: bool) -> Div {
         .child(div().w((kit::IconButton::SIZE + S) * buttons - S))
 }
 
-fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn line(
+    root: &mut SplatRoot,
+    at: usize,
+    compact: bool,
+    cx: &mut Context<SplatRoot>,
+) -> kit::list::Item {
+    use kit::list::Item;
     let Some(column) = &root.pages.encounters.list.column else {
-        return div().into_any_element();
+        return Item::heading(div());
     };
     let ledger = Arc::clone(&column.ledger);
     let terms = crate::matching::search_terms(&column.words);
     let place = match column.lines.get(at) {
-        None => return div().into_any_element(),
-        Some(Line::Issues) => return issues(&ledger.issues, root, cx).into_any_element(),
+        None => return Item::heading(div()),
+        Some(Line::Issues) => return Item::heading(issues(&ledger.issues, root, cx)),
         Some(Line::Heading { title, count }) => {
-            return kit::group_heading(title, *count, at == 0).into_any_element();
+            return Item::heading(kit::group_heading(title, *count, at == 0));
         }
-        Some(Line::Words(words)) => return kit::secondary_text(words.clone()).into_any_element(),
+        Some(Line::Words(words)) => return Item::heading(kit::secondary_text(words.clone())),
         Some(Line::NoMatches(words)) => {
             let things = ["encounters", "groups", "fights"][column.section as usize];
-            return kit::NoMatches::new(SEARCH, things, words).into_any_element();
+            return Item::heading(kit::NoMatches::new(SEARCH, things, words));
         }
-        Some(Line::Columns) => return column_names(column.section, compact).into_any_element(),
+        Some(Line::Columns) => return Item::heading(column_names(column.section, compact)),
         Some(Line::NewGroup) => {
             let new = new_button(root, "encounters-tab-group", true, cx);
             let new = new.name("Create a first group");
-            return kit::button::flush_line([new]).into_any_element();
+            return Item::heading(kit::button::flush_line([new]));
         }
-        Some(Line::Divider) => return div().pt(S).pb(L).child(kit::rule()).into_any_element(),
+        Some(Line::Divider) => return Item::heading(div().pt(S).pb(L).child(kit::rule())),
         Some(Line::Row(place)) => *place,
     };
     let row = &ledger.rows[place];
     if let RowKind::Unread(file) = &row.kind {
         // The link is taller than its line: it stays clear of the next row.
         let message = div().py(LINE_GAP).child(unread_file(file));
-        return message.into_any_element();
+        return Item::heading(message);
     }
     let c = colors();
     let keys = keys(column.lines.len());
@@ -1178,7 +1184,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             cx.notify();
         }))
         .children(content)
-        .into_any_element()
+        .into()
 }
 
 fn unread_file(file: &crate::encounter_run::UnreadRunFile) -> kit::Message {

@@ -1504,8 +1504,7 @@ fn tools(
             kit::IconButton::new(id, icon, label.clone())
                 .hint(format!("{label}. More actions{key}"))
         }
-        None if selected => kit::IconButton::more(id, &shown),
-        None => kit::IconButton::overflow(id, "More row actions"),
+        None => kit::IconButton::more(id, &shown),
     };
     let button = button
         .row_menu(&opener, window, cx)

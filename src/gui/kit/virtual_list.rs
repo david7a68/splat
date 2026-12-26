@@ -11,15 +11,12 @@ use gpui::{
 };
 use std::{cell::Cell, ops::Range, rc::Rc};
 
-pub fn visible_rows<V: 'static, R: IntoElement + 'static>(
+pub fn visible_rows<V: 'static, R: 'static>(
     cx: &Context<V>,
     row: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> Option<R> + 'static,
 ) -> impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static {
     cx.processor(move |view, range: Range<usize>, window, cx| {
-        let mut row = |at| row(view, at, window, cx);
-        #[cfg(test)]
-        let mut row = |at| super::key_list::keys_move::row(at, || row(at));
-        range.filter_map(&mut row).collect()
+        range.filter_map(|at| row(view, at, window, cx)).collect()
     })
 }
 

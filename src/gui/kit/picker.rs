@@ -1033,10 +1033,8 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         };
         let press = self.clone();
         let item = Row::new(child(&self.choices.id, &id), name.clone())
-            .raised()
-            .listed(super::list::Listed::by_hand())
+            .in_picker(active)
             .height(self.choices.row_height())
-            .selected(active)
             .on_click(move |_, window, cx| {
                 press.choose(choice.clone(), window, cx);
             })
@@ -1291,20 +1289,23 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             enter.update(cx, |state, cx| state.list.enter(count, window, cx));
         };
         let name = format!("{} choices", self.choices.name).into();
-        let list = (listed > 0).then(|| {
-            self.state.update(cx, |state, cx| {
-                state.list.draw(
-                    (child(&self.choices.id, "list"), name),
-                    row_height,
-                    (listed, page - usize::from(layout.removal)),
-                    move |range, window, cx| rows.rows(range, window, cx),
-                    (handler, enter),
-                    cx,
-                )
-            })
+        let list = self.state.update(cx, |state, cx| {
+            state.list.draw(
+                (child(&self.choices.id, "list"), name),
+                row_height,
+                (listed, page - usize::from(layout.removal), removal),
+                move |range, window, cx| rows.rows(range, window, cx),
+                (handler, enter),
+                cx,
+            )
         });
-        let column = v_flex().min_h_0().children(refused).children(list);
-        Some(column.children(removal).into_any_element())
+        Some(
+            v_flex()
+                .min_h_0()
+                .children(refused)
+                .child(list)
+                .into_any_element(),
+        )
     }
 }
 

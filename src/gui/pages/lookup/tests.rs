@@ -616,7 +616,9 @@ fn a_long_list_keeps_its_choice_and_its_place() {
             // The button stands at the right edge of the window, and the menu stays in the window.
             let row = shell.expect_unclipped("id:lookup-result-1");
             shell.hint_at(row.center(), "");
-            let more = shell.expect_unclipped("More row actions");
+            let title = shell.read_app(|app| app.lookup.result_row(1).unwrap().title);
+            let subject = shell.target_starting(&format!("{title} · "));
+            let more = shell.expect_unclipped(&format!("More actions for {subject}"));
             shell.click_at(more.center());
             shell.expect_unclipped(Query::menu("Copy link"));
             shell.capture("lookup-escape__02-row-menu__960x640");
