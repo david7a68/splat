@@ -1922,13 +1922,16 @@ type Wait = fn(&mut crate::Splat);
 /// The reads on other threads that `settle` waits for, whether each is in flight, and how to
 /// block until the next frame can take its result. A new read whose result changes what a page
 /// shows goes here.
-fn background_reads(app: &crate::Splat) -> [(bool, Wait); 8] {
+fn background_reads(app: &crate::Splat) -> [(bool, Wait); 9] {
     let packages = app.page == crate::Page::Campaign
         && app.campaign_tab() == crate::CampaignTab::Packages
         && app.campaign_content.reading_packages(&app.campaigns);
     // Only the Library page takes its load.
     let library = app.page == crate::Page::Library && app.library.busy();
     let encounters = app.encounters.busy() && !app.encounters.hold_reads;
+    let timeline = app.page == crate::Page::Timeline
+        && app.campaigns.active_id().is_some()
+        && app.timeline_page.building_index();
     [
         (app.campaigns.checking_folder(), |app| {
             app.campaigns.wait_for_folder()
@@ -1944,6 +1947,7 @@ fn background_reads(app: &crate::Splat) -> [(bool, Wait); 8] {
         (app.lookup.busy(), |app| _ = app.lookup.wait_for_load()),
         (app.art.busy(), |app| app.art.wait_for_load()),
         (encounters, |app| app.encounters.wait_for_load()),
+        (timeline, |app| app.timeline_page.wait_for_index()),
     ]
 }
 

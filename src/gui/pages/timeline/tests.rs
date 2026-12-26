@@ -2012,6 +2012,17 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
         assert_eq!(selected(&mut shell), None, "the list is alone");
         shell.press("enter");
         assert!(width(&mut shell) < wide);
+
+        // The first key uses the index made when the Timeline opened.
+        use splat_content::matching::DOCUMENTS_TOKENISED;
+        DOCUMENTS_TOKENISED.set(0);
+        shell.replace_in("Search the timeline", "s");
+        let indexed = DOCUMENTS_TOKENISED.get();
+        assert_eq!(rows(&mut shell).len(), count, "each title contains Stop");
+        assert_eq!(
+            indexed, 0,
+            "the first letter indexed events on the window thread"
+        );
         visits
     };
     let few = visits(5_000);

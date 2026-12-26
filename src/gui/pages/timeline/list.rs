@@ -211,6 +211,9 @@ pub(crate) fn render(
         if root.app.timeline.unreadable().is_some() {
             return div().into_any_element();
         }
+        if root.app.timeline_page.searching() {
+            return kit::reading("Searching events…").into_any_element();
+        }
         let all = kit::Link::new("timeline-show-all", "Show all events").on_click(kit::clicked(
             cx,
             |root| {
