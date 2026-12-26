@@ -290,6 +290,61 @@ fn check_campaign_saves(compare: bool) {
         check().expect("the repaired file belongs to the open campaign");
     }
 
+    // Either a full read or a write can be first to see a damaged opening.
+    let mut released = Vec::new();
+    for first in ["\n---", "--- ", "x---", "--", " ---", "\u{feff}\n --- \r"] {
+        let damaged = other.replacen("---", first, 1);
+        assert!(Entry::parse("Archive/Game.md", &damaged).is_err());
+        for read_first in [false, true] {
+            fs::write(&nested, &other).unwrap();
+            assert!(read().note(extra).is_none());
+            fs::write(&nested, &damaged).unwrap();
+            let visible = read_first && read().note(extra).is_some();
+            let save = check().is_ok();
+            let delete = batch().is_ok();
+            if visible || save || delete || read().note(extra).is_some() {
+                released.push((first, read_first));
+            }
+            fs::write(&nested, "The quay.").unwrap();
+            check().expect("ordinary words release the folder");
+            assert!(read().note(extra).is_some());
+            batch().unwrap();
+        }
+    }
+    assert!(
+        released.is_empty(),
+        "a damaged manifest cannot release the folder: {released:?}"
+    );
+
+    // The ID survives white space around the opening, even on first load.
+    for first in ["\n---", "--- ", "\u{feff}\n --- \r"] {
+        let damaged = other.replacen("---", first, 1);
+        assert!(another_campaign(owner, "Archive/Game.md", &damaged));
+        assert!(!another_campaign(visitor, "Archive/Game.md", &damaged));
+        fs::write(&nested, damaged).unwrap();
+        assert!(read().note(extra).is_none());
+        assert!(batch().is_err());
+        fs::write(&nested, "---\ntitle: The quay\n---\nMy campaign.").unwrap();
+        assert!(read().note(extra).is_some());
+        check().unwrap();
+    }
+
+    // If only one identifying line remains, keep a known claim. With no
+    // history, a line of example text in an ordinary note claims nothing.
+    for line in ["splat_kind: campaign", "splat_id: broken"] {
+        let words = format!("An example\n{line}\n");
+        fs::write(&nested, &words).unwrap();
+        assert!(read().note(extra).is_some());
+        fs::write(&nested, &other).unwrap();
+        assert!(check().is_err());
+        fs::write(&nested, &words).unwrap();
+        assert!(batch().is_err());
+        assert!(read().note(extra).is_none());
+        fs::write(&nested, "A different note.").unwrap();
+        assert!(read().note(extra).is_some());
+        check().unwrap();
+    }
+
     // The broken file can arrive before any read, with no usable ID.
     fs::remove_file(&nested).unwrap();
     read();

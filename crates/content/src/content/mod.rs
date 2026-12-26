@@ -1187,7 +1187,7 @@ impl Manifest {
             return None;
         }
         match splat_fields(text) {
-            Ok(false) => last.filter(|_| Self::incomplete(text)),
+            Ok(false) => Self::plain(text, last),
             Ok(true) => match Entry::parse(path, text) {
                 Ok(entry) => Self::of(&entry),
                 Err(_) => Self::damaged(text, last),
@@ -1196,10 +1196,21 @@ impl Manifest {
         }
     }
 
-    // A sync can truncate a known file before it fills in the properties.
-    fn incomplete(text: &str) -> bool {
-        let trimmed = text.trim_start_matches('\u{feff}').trim();
-        trimmed.is_empty() || (trimmed.starts_with("---") && !trimmed.contains("\n---"))
+    // A damaged opening line can make a manifest look like plain Markdown.
+    // White space still lets us read its ID on a first load. For other
+    // damage, keep a known claim until the identifying lines are gone.
+    fn plain(text: &str, last: Option<Self>) -> Option<Self> {
+        let text = text.trim_start_matches('\u{feff}').trim_start();
+        if text.starts_with("---") && text.contains("splat_kind:") {
+            return Self::damaged(text, last);
+        }
+        last.filter(|_| {
+            text.is_empty()
+                || (text.starts_with("---") && !text.contains("\n---"))
+                || text
+                    .lines()
+                    .any(|line| line.starts_with("splat_id:") || line.starts_with("splat_kind:"))
+        })
     }
 
     // The file can still identify a campaign even when another field is broken.
@@ -1208,10 +1219,10 @@ impl Manifest {
             Ok(front) => front.fields.field("splat_kind").as_str() == Some("campaign"),
             Err(_) => {
                 let mut lines = text.trim_start_matches('\u{feff}').lines();
-                if lines.next() != Some("---") {
+                if lines.next().map(str::trim) != Some("---") {
                     return last;
                 }
-                lines.take_while(|line| *line != "---").any(|line| {
+                lines.take_while(|line| line.trim() != "---").any(|line| {
                     line.strip_prefix("splat_kind:").is_some_and(|value| {
                         serde_yaml_ng::from_str::<String>(value)
                             .is_ok_and(|kind| kind == "campaign")
@@ -1683,12 +1694,14 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
         walked.extend(errors);
         let old = previous.and_then(|p| p.by_path.get(&name).map(|&i| (&p.texts[i].1, &p.uses[i])));
         let stored = if plain {
-            if let Some(&last) = claims
-                .as_ref()
-                .and_then(|p| p.manifests.get(Path::new(&name)))
-                && Manifest::incomplete(&text)
-            {
-                manifests.insert(PathBuf::from(&name), last);
+            if owner.is_some() {
+                let last = claims
+                    .as_ref()
+                    .and_then(|p| p.manifests.get(Path::new(&name)))
+                    .copied();
+                if let Some(claim) = Manifest::plain(&text, last) {
+                    manifests.insert(PathBuf::from(&name), claim);
+                }
             }
             Text::plain(&text)
         } else {
