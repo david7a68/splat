@@ -686,10 +686,7 @@ fn suggestions(
         .find(catalogue, state.mode, &typed, &state.filter);
     let mut rows = Vec::new();
     let times = loot_editor::typed_times(&typed);
-    let tables = found
-        .tables
-        .iter()
-        .flat_map(|shown| (0..shown.len()).map_while(|at| shown.at(at)));
+    let tables = found.tables.iter().flat_map(|shown| shown.places());
     for table in tables.take(loot_editor::MOST_TABLES) {
         let table = &catalogue.sources.tables[table];
         let key = table.key.clone();

@@ -358,11 +358,10 @@ impl EventNames {
     /// The places with a name that holds `words`, and how well each name fits.
     pub fn find(&self, words: &str) -> Vec<((u8, usize), usize)> {
         let shown = self.names.holding(words);
-        let fit = |row| {
-            let at = shown.at(row)?;
-            Some((self.names.name_fit(at, words)?, at))
-        };
-        (0..shown.len()).filter_map(fit).collect()
+        shown
+            .places()
+            .filter_map(|at| Some((self.names.name_fit(at, words)?, at)))
+            .collect()
     }
 
     pub fn event(&self, at: usize) -> Option<&EventName> {
