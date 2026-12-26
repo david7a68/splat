@@ -474,6 +474,11 @@ fn the_rail_shows_every_fault_and_draft() {
                 .map(|name| shell.expect_unclipped(name))
         };
         let [live, lookup, settings] = fixed(&mut shell);
+        shell.expect_contains("0:00 · Check mute");
+        assert!(
+            live.bottom() < lookup.top(),
+            "the recording stays over Lookup"
+        );
         let fault = shell.expect_bounds("Timeline not readable", "an unsupported file");
         let drafts = shell.expect_bounds(DRAFTS, "the drafts menu");
         assert!(fault.bottom() <= drafts.top());

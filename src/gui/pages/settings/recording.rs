@@ -4,7 +4,8 @@ use crate::gui::theme::TypeFace;
 use crate::gui::theme::{FORM_WIDTH, L, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::processing::settings::{
-    KeyRow, Press, ProcessingSettings, Prompt, Question, ServiceChoice, ServiceEdit, Setting,
+    KeyRow, Press, ProcessingSettings, Prompt, Question, ServiceChoice, ServiceEdit, ServiceFocus,
+    Setting,
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
 #[derive(Default)]
@@ -334,7 +335,12 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
                 .then_some("Looking for recording devices."),
         )
         .on_click(kit::clicked(cx, |root| root.app.processing.look_again()));
-    let words = root.app.processing.sound_status();
+    let processing = &root.app.processing;
+    let words = if processing.recording_now {
+        processing.sound_lock()
+    } else {
+        processing.sound_status()
+    };
     let check = root.app.processing.tool().map(|_| {
         Button::quiet("recording-check", "Check input")
             .hint("Listen for two seconds on this computer. No audio is saved or sent.")
@@ -370,7 +376,12 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
     column.into_any_element()
 }
 
-fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn setting_field(
+    root: &SplatRoot,
+    setting: Setting,
+    focus: bool,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let (name, address) = match setting {
         Setting::SpeechUrl => ("Speech address", true),
         Setting::LlmUrl => ("Transcript and summary address", true),
@@ -394,17 +405,16 @@ fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>
     let blocks = root.app.processing.setting_is_blank(setting);
     let field = TextField::new(name, value)
         .name(name)
+        .focus(focus)
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             let change = ServiceEdit::Text(setting, words.to_owned());
             root.app.processing.edit_service(change);
         }));
-    field
-        .field(label, blocks.then(|| reason.into()), help.map(Into::into))
-        .into_any_element()
+    let field = field.field(label, blocks.then(|| reason.into()), help.map(Into::into));
+    kit::reveal::revealed(field, focus.then_some(kit::reveal::Align::Least))
 }
 
 fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let processing = &root.app.processing;
     let (id, heading, name, intro, (url, model), key_label) = match slot {
         KeySlot::Speech => (
             "speech_service",
@@ -423,12 +433,20 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
             "Transcript and summary API key",
         ),
     };
+    let target = root.app.processing.take_service_focus(slot, [url, model]);
+    let focus_service = match target {
+        Some(ServiceFocus::Choice) => true,
+        Some(ServiceFocus::Mismatch(_)) => !root.pages.settings.recording.shown,
+        _ => false,
+    };
+    let section =
+        |column| kit::reveal::revealed(column, focus_service.then_some(kit::reveal::Align::Least));
+    let processing = &root.app.processing;
     let current = processing.selected_service(slot);
     let custom = (slot == KeySlot::Speech && current.custom())
         .then_some("The custom service must support the OpenAI audio/transcriptions API.");
-    let mismatch = processing.key_mismatch(slot);
     let service = Dropdown::keyed(id, name, ServiceChoice::menu(slot), Some(current))
-        .focus(mismatch.is_some() && !root.pages.settings.recording.shown)
+        .focus(focus_service)
         .on_select(kit::on_edit(cx, move |root, choice: &ServiceChoice| {
             root.pages.settings.recording.other_open[slot as usize] = None;
             root.app
@@ -440,20 +458,22 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
         .child(kit::group_heading(heading, 0, false))
         .child(div().pb(S).child(kit::help(intro)))
         .child(kit::field("Service", custom.map(Into::into), None, service));
-    if let Some(words) = mismatch {
-        return column
-            .child(
-                Message::new(Tone::Warning, words).action(
-                    Button::secondary(format!("{id}-keep-draft"), "Edit draft service")
-                        .on_click(kit::clicked(cx, |root| root.app.processing.clear_focus())),
-                ),
-            )
-            .into_any_element();
+    if let Some(ServiceFocus::Mismatch(words)) = target {
+        let edit = Button::secondary(format!("{id}-keep-draft"), "Edit draft service")
+            .on_click(kit::clicked(cx, |root| root.app.processing.clear_focus()));
+        return section(column.child(Message::new(Tone::Warning, words).action(edit)));
     }
     let blank = |setting| root.app.processing.setting_is_blank(setting);
     let asks = current.custom() || blank(model) || !codex && blank(url);
     // An empty field stays while the DM fills it.
     let shown = &mut root.pages.settings.recording.other_open[slot as usize];
+    let focus = match target {
+        Some(ServiceFocus::Field(field)) => Some(field),
+        _ => None,
+    };
+    if focus.is_some() {
+        *shown = Some(true);
+    }
     let open = asks && *shown.get_or_insert(true) || *shown == Some(true);
     let other = {
         let value = |setting| root.app.processing.setting(setting).trim();
@@ -478,10 +498,10 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
     };
     let mut fields = Vec::new();
     if open && !codex {
-        fields.push(setting_field(root, url, cx));
+        fields.push(setting_field(root, url, focus == Some(url), cx));
     }
     if open {
-        fields.push(setting_field(root, model, cx));
+        fields.push(setting_field(root, model, focus == Some(model), cx));
     }
     let other = other.children(fields);
     if codex {
@@ -498,13 +518,14 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
             API_KEY
         };
         // The key is what the DM must give. The rest has a value already.
-        let key = key_row(root, slot, key_label, caption, cx);
+        let focus_key = matches!(target, Some(ServiceFocus::Key));
+        let key = key_row(root, slot, key_label, caption, focus_key, cx);
         column = match current.custom() {
             true => column.child(other).child(key),
             false => column.child(key).child(other),
         };
     }
-    column.into_any_element()
+    section(column)
 }
 
 fn prompts(
@@ -578,6 +599,7 @@ fn key_row(
     slot: KeySlot,
     label: &'static str,
     caption: &'static str,
+    focus: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -585,7 +607,7 @@ fn key_row(
     let empty = key.typing.trim().is_empty();
     let held = key.remove.as_ref().is_some_and(|row| row.temporary);
     let resumed = (held || !empty) && std::mem::take(&mut root.pages.settings.recording.reveal_key);
-    let focus = root.app.processing.take_focus_key(slot) || resumed;
+    let focus = focus || resumed;
     let id = match slot {
         KeySlot::Speech => "speech_api_key",
         KeySlot::Llm => "llm_api_key",

@@ -5,6 +5,7 @@ use crate::sessions::clip::{CANCELLED, FAILED, NO_MICROPHONE};
 use crate::sessions::{Made, RecordingShown, Suggestion};
 
 const RECORDED_CONTEXT: &str = "the recorded session’s name, notes and events";
+const SILENCE_ADVICE: &str = "Check mute. Speak into the mic.";
 const NO_FOLDER: &str = "Session folder is gone. Edit the session folder before recording.";
 const DRAFT_WARNING: &str = "> This is a draft from an LLM. Check it against your own memory.\n";
 
@@ -18,6 +19,17 @@ impl Live {
     pub fn length(&self) -> String {
         processing::elapsed(self.recorder.seconds())
     }
+
+    pub fn restart_question(&self, settings: &ProcessingSettings) -> String {
+        consent(&format!("Record “{}” in a new file?", self.label), settings)
+    }
+}
+
+fn consent(subject: &str, settings: &ProcessingSettings) -> String {
+    format!(
+        "{subject} Ask everyone first. Start only if everyone agrees. Microphone: {}. Audio stays in Recordings until you choose Process. Press Ctrl+Shift+R to stop.",
+        settings.recording_input_label()
+    )
 }
 
 /// How a recording or its job ended. It belongs to that recording, and ends by an act on it, by
@@ -61,6 +73,16 @@ pub struct Reading {
 }
 
 impl Reading {
+    fn near(&mut self, left: &Self) {
+        if let Some(time) = part_seconds(&left.parts[left.part].0) {
+            let parts = self.parts.iter().enumerate();
+            let near = parts
+                .filter_map(|(part, (at, _))| Some((part_seconds(at)?.abs_diff(time), part)))
+                .min();
+            self.show(near.map_or(0, |(_, part)| part));
+        }
+    }
+
     fn show(&mut self, part: usize) {
         let (time, text) = &self.parts[part];
         let mut body = text.replace(DRAFT_WARNING, "");
@@ -353,8 +375,7 @@ impl Sessions {
     }
 
     pub fn run_notice(&self) -> Option<&'static str> {
-        (self.live_clip() == Some(Clip::Silent))
-            .then_some("Recording silence. Check the input in Settings.")
+        (self.live_clip() == Some(Clip::Silent)).then_some(SILENCE_ADVICE)
     }
 
     pub fn microphone_words(&self) -> Option<&'static str> {
@@ -366,7 +387,7 @@ impl Sessions {
                 "Check the session folder"
             }
             Health::Stalled | Health::Stopped(_) => "Check the microphone",
-            Health::Silent => "Silent for over a minute",
+            Health::Silent => SILENCE_ADVICE,
             Health::Hearing if recorder.heard_just_now() => "Hearing sound",
             Health::Hearing => "Quiet",
         })
@@ -450,10 +471,7 @@ impl Sessions {
                 None => format!("Record “{label}”."),
             },
         };
-        Some(format!(
-            "{other} Tell everyone first. Microphone: {}. Audio stays in Recordings until you choose Process. Press Ctrl+Shift+R to stop.",
-            settings.recording_input_label()
-        ))
+        Some(consent(&other, settings))
     }
 
     pub fn answer_record_request(
@@ -476,7 +494,6 @@ impl Sessions {
 
     pub fn record_again(&mut self, settings: &ProcessingSettings, ctx: &StateContext) {
         let Some(live) = &self.live else {
-            self.asks_to_record = true;
             return;
         };
         let session = live.session;
@@ -777,12 +794,10 @@ impl Sessions {
             None => owned::remove(state).ok(),
         };
         self.raise(clip, session, words, &path);
-        let reading = self.reading.as_mut();
-        if let Some(reading) = reading.filter(|reading| reading.recording == path) {
-            reading.places = Default::default();
-        }
         if self.selected == Some(session) {
             self.refresh_recordings();
+            // Even a failed or cancelled job can have written some files.
+            self.refresh_reading(&path);
         }
     }
 
@@ -817,9 +832,7 @@ impl Sessions {
 
     pub fn read_made(&mut self, path: &Path, made: Made) {
         let left = self.reading.take().filter(|left| left.recording == path);
-        let file = made.path(path);
-        let text = fs::read_to_string(&file).map_err(splat_content::file_fault::on_read(&file));
-        let mut reading = Self::reading_of(path, made, text);
+        let mut reading = Self::load_reading(path, made);
         if let Some(left) = left {
             reading.places = left.places;
             reading.places[left.made as usize] = Some(left.part);
@@ -827,15 +840,41 @@ impl Sessions {
             {
                 reading.show(kept);
                 reading.fresh = false;
-            } else if let Some(time) = part_seconds(&left.parts[left.part].0) {
-                let parts = reading.parts.iter().enumerate();
-                let near = parts
-                    .filter_map(|(part, (at, _))| Some((part_seconds(at)?.abs_diff(time), part)))
-                    .min();
-                reading.show(near.map_or(0, |(_, part)| part));
+            } else {
+                reading.near(&left);
             }
         }
         self.reading = Some(reading);
+    }
+
+    fn load_reading(path: &Path, made: Made) -> Reading {
+        let file = made.path(path);
+        let text = fs::read_to_string(&file).map_err(splat_content::file_fault::on_read(&file));
+        Self::reading_of(path, made, text)
+    }
+
+    /// Keep Find and the exact scroll for unchanged words. A replaced file starts near the
+    /// same time, with no match or marker left over from the previous text.
+    fn refresh_reading(&mut self, path: &Path) {
+        let Some(old) = self.reading.as_mut().filter(|old| old.recording == path) else {
+            return;
+        };
+        if !self
+            .recordings
+            .iter()
+            .any(|row| row.path == path && row.has(old.made))
+        {
+            self.reading = None;
+            self.reveal_recording = Some(path.to_owned());
+            return;
+        }
+        let mut new = Self::load_reading(path, old.made);
+        if old.full_text == new.full_text && old.markers == new.markers && old.error == new.error {
+            old.short_of = new.short_of;
+        } else {
+            new.near(old);
+            *old = new;
+        }
     }
 
     fn reading_of(path: &Path, made: Made, text: Result<String, String>) -> Reading {
@@ -885,11 +924,30 @@ impl Sessions {
         }
     }
 
-    pub fn summary_to_notes(&mut self) {
-        let reading = self.reading.as_ref();
-        if let Some(summary) = reading.and_then(|reading| reading.summary.clone()) {
-            self.add_to_note(&summary, "Recording summary".to_owned());
+    pub fn summary_to_notes(&mut self, shown: &Arc<str>) {
+        let Some(reading) = self
+            .reading
+            .as_ref()
+            .filter(|reading| reading.summary.is_some() && Arc::ptr_eq(&reading.full_text, shown))
+        else {
+            return;
+        };
+        let path = reading.recording.clone();
+        if self.job_of(&path).is_some() {
+            return;
         }
+        self.refresh_reading(&path);
+        let current = self
+            .reading
+            .as_ref()
+            .filter(|reading| Arc::ptr_eq(&reading.full_text, shown));
+        let Some(summary) = current.and_then(|reading| reading.summary.clone()) else {
+            let name = crate::sessions::path_name(&Made::Summary.path(&path));
+            return self.acts.refuse(format!(
+                "{name} changed. Check the summary before adding it."
+            ));
+        };
+        self.add_to_note(&summary, "Recording summary".to_owned());
     }
 
     pub fn ask_to_delete_recording(&mut self, path: &Path) {

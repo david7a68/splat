@@ -559,12 +559,13 @@ pub(super) fn alerts(
             .child(end)
             .into_any_element()
     });
-    let recording = run.recording_notice.map(|whole| {
-        let status = kit::Status::new(icons::WARN, "Recording silence", colors().result.warning);
-        let status = div()
-            .id("run-recording-silence")
-            .child(kit::status(&status));
-        status.with_tooltip(whole).into_any_element()
+    let recording = run.recording_notice.map(|advice| {
+        let status = crate::gui::pages::sessions::clip_status(crate::sessions::Clip::Silent);
+        kit::wrapping_row()
+            .gap_x(theme::S)
+            .child(kit::status(&status))
+            .child(kit::secondary_text(advice))
+            .into_any_element()
     });
     let alert = sync_alert(run, width - theme::ICON_SLOT - theme::XL, window, cx);
     let alert = alert.map(IntoElement::into_any_element);

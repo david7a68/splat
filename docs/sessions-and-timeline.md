@@ -600,7 +600,7 @@ folder before creating more files.
 
 ## Record and process a session
 
-1. Tell the table before you record.
+1. Ask everyone at the table before you record. Start only if everyone agrees.
 2. Select **Record** on the session. Check the microphone. Choose
    **Start recording**. If a different session is in play, choose **Record
    active session** or **Switch and record**. During combat, choose **Pause
@@ -610,7 +610,8 @@ folder before creating more files.
    and the service for **Transcript and summary**. Paste the keys each service
    needs. Select **Save settings** (Ctrl+S). Confirm any key replacements.
 4. Choose **Recordings** from the left panel menu. On the recording’s row, check which service will receive the
-   audio and text before you select **Process**. You can keep working.
+   audio and text before you select **Process**. If a setting is missing, select
+   the message to go to that field. You can keep working during processing.
 5. Select **Summary** or **Transcript** on the row to read the result. **Working files**
    holds the raw transcript and the steps between. Review the generated text and
    suggested events. Use **Add** beside a suggestion to put it on the Timeline. You can still use **Undo add** on
@@ -619,10 +620,19 @@ folder before creating more files.
 Splat sends audio for processing when you select **Process**. It uses
 `pw-record`, `parecord`, or `arecord` to write 16 kHz mono WAV files under
 `Sessions/Recordings/<session id>/`. If Splat closes unexpectedly, its recorder
-stops and the file stays. A recording failure appears on its row. Hover for the
-recorder's message. If the input is missing, choose **Choose an input**. If the
-input is available, use **Record again**. When the WAV is missing, its results
-stay listed as **Audio removed**. To listen, choose **Open audio** in the row's menu or **Open audio** while reading the text. In **Find**, select **Go to
+stops and the file stays.
+
+After a minute of silence, check whether the microphone is muted and speak into
+it. The time keeps running. **Hearing sound** means the microphone picked up
+sound again. If your recorder lets you choose the next input, use **Change
+input**. Stop recording before you test an input or switch to it.
+
+A recording failure appears on its row. Hover for the recorder's message.
+If the input is missing, choose **Choose an input**. If the input is available,
+use **Record again**. Check that everyone still agrees before you start the
+new file. When the WAV is missing, its results stay listed as **Audio removed**.
+To listen, choose **Open audio** in the row's menu or **Open audio** while
+reading the text. In **Find**, select **Go to
 match** to read that part or add the matched event. Escape returns to your
 previous place. Choose **Show in folder** in the row menu
 to find a saved recording or open its folder if the file has moved.
@@ -630,7 +640,10 @@ to find a saved recording or open its folder if the file has moved.
 If processing stops, select **Continue processing**. To replace a result,
 choose **Process again…** and review the confirmation. This requires the
 complete saved transcript. Splat reuses it without sending audio again or
-asking for a speech key.
+asking for a speech key. If you are reading a result, Splat updates it when
+processing ends, even if only part of the work finished. If the result is gone,
+Splat shows the recording’s row. Check the new summary before you select
+**Add to notes**.
 
 ### What processing sends and saves
 

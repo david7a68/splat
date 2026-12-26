@@ -4134,6 +4134,14 @@ fn recorder_health(shell: &mut Shell, health: Health) {
     shell.update_and_notify(|root| root.app.sessions.simulate_recorder_health(health));
 }
 
+#[track_caller]
+fn expect_consent(shell: &mut Shell) {
+    shell.expect_focus("Not now");
+    shell.expect_contains("Start only if everyone agrees.");
+    shell.expect_contains("Microphone");
+    shell.expect_contains("until you choose Process");
+}
+
 /// Record asks first, on the keyboard too, and names the input.
 #[test]
 fn record_asks_first_and_stop_is_always_in_reach() {
@@ -4148,7 +4156,7 @@ fn record_asks_first_and_stop_is_always_in_reach() {
     tab_to(&mut shell, "Record this session");
     shell.press("enter");
     shell.expect_contains("Table microphone");
-    shell.expect_contains("until you choose Process");
+    expect_consent(&mut shell);
     shell.capture("recording__01-consent__1200x800");
     shell.press("escape");
     shell.expect_no_target("Start recording", "Escape closes the question");
@@ -4211,6 +4219,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
     let draft = note_words(&mut shell);
     shell.expect_no_target("Switch and record", "a fight is still running");
     shell.expect_contains("Ferry");
+    expect_consent(&mut shell);
     shell.capture("record-other-session__1200x800");
     shell.click("Not now");
     assert!(!is_recording(&mut shell));
@@ -4228,6 +4237,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
     shell.press("ctrl-s");
     shell.click("id:nav-Session");
     shell.expect_contains("Desk microphone");
+    expect_consent(&mut shell);
     shell.click("Record active session");
     shell.update(|root, _, cx| root.show_page(crate::Page::Run, cx));
     shell.type_in("Ember Cultist", "1");
@@ -4239,6 +4249,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
     shell.click_through(&["Session", "Record", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run() || app.sessions.recording()));
     assert_eq!(shell.played_session(), Some(ferry));
+    expect_consent(&mut shell);
     shell.click("Switch and record");
     assert_eq!(label(&mut shell), "Session 2: Tower");
     shell.click("Stop recording");
@@ -4286,7 +4297,19 @@ fn a_live_recording_survives_outside_changes() {
         app.processing.set_input(Some("desk.mic".into()));
     });
     recorder_health(&mut shell, Health::Stalled);
+    let stalled = first_recording(&mut shell).0;
+    shell.click("World");
+    shell.click("Record again");
+    expect_consent(&mut shell);
+    shell.press("enter");
+    assert!(stalled.exists(), "Enter keeps the stalled recording");
+    shell.click("Session");
     shell.click_starting("Record again:");
+    expect_consent(&mut shell);
+    shell.expect_contains("Table microphone");
+    shell.capture("recording__09-restart__1200x800");
+    shell.click("Start recording");
+    assert!(!stalled.exists(), "the first WAV has been put in its place");
     assert!(shell.read_app(|app| app.sessions.simulated_recording_input() == Some("table.mic")));
     shell.press("ctrl-shift-r");
     shell.expect_note("Keep this draft.", "a restart keeps the draft");
@@ -4352,6 +4375,7 @@ fn a_recorder_that_stops_says_why() {
         for end in ["Not now", "escape", "enter", "Start recording"] {
             shell.click(&retry);
             assert!(!is_recording(&mut shell), "it asks each time");
+            expect_consent(&mut shell);
             match end {
                 "escape" | "enter" => shell.press(end),
                 _ => shell.click(end),
@@ -4566,6 +4590,28 @@ fn a_synced_summary_survives_process_again_and_delete() {
     let summary = crate::processing::summary_path(&recording);
     let read = || std::fs::read_to_string(&summary).unwrap();
     shell.expect_contains("“Session 1: The Bridge” is processed.");
+    // The DM can read the previous result while the new one is being made.
+    let draft = note_words(&mut shell);
+    shell.update_and_notify(|root| review_job(root, 5));
+    shell.click("Summary");
+    shell.click("Add to notes");
+    shell.expect_note(&draft, "an earlier result cannot be added while processing");
+    let revised = "The revised recap.";
+    std::fs::write(&summary, revised).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.simulate_job_end(Ok(None)));
+    shell.settle();
+    shell.expect_contains(revised);
+    shell.capture("recording__10-revised__1200x800");
+    let synced = "The new words from the vault.";
+    std::fs::write(&summary, synced).unwrap();
+    shell.click("Add to notes");
+    shell.expect_note(&draft, "the changed file must be read before adding it");
+    shell.expect_contains(synced);
+    shell.click("Add to notes");
+    shell.expect_in_note(synced, "the reviewed summary");
+    shell.click("Undo add Recording summary");
+    shell.expect_note(&draft, "Undo restores the earlier draft");
+    shell.click("Back to recordings");
     shell.click_through(&[&menu, "Process again…"]);
     std::fs::write(&summary, "The synced summary.").unwrap();
     shell.click("Replace the results");

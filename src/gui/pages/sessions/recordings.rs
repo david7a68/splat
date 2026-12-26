@@ -285,11 +285,15 @@ fn row(
         if !stalled || blocked.is_none() {
             let again = button("Record again", primary && !choose && blocked.is_none());
             why = blocked.clone();
-            let again = again.blocked(blocked).on_click(kit::clicked(cx, |root| {
-                let app = &mut root.app;
-                app.sessions.record_again(&app.processing, &root.ctx);
-            }));
-            line.push(again.into_any_element());
+            let again = again.blocked(blocked);
+            line.push(match live {
+                Some(live) => super::session::restart(root, live, again, cx).into_any_element(),
+                None => again
+                    .on_click(kit::clicked(cx, |root| {
+                        root.app.sessions.asks_to_record = true
+                    }))
+                    .into_any_element(),
+            });
         }
     }
     let mut details = None;
@@ -593,16 +597,20 @@ fn reading(
             let listed = kit::Status::new(icons::OK, "In notes", c.document.saved);
             return kit::status(&listed).into_any_element();
         }
+        let shown = reading.full_text.clone();
+        let processing = sessions.job_of(&path).is_some();
         kit::Button::secondary("reading-add-to-notes", "Add to notes")
             .density(Density::Read)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.summary_to_notes()
+            .blocked(processing.then_some("Check the summary when processing finishes."))
+            .on_click(kit::clicked(cx, move |root| {
+                root.app.sessions.summary_to_notes(&shown)
             }))
             .into_any_element()
     });
     let row = sessions.recordings.iter().find(|row| row.path == path);
     let clip = row.map(|row| sessions.clip_of(row));
-    let clip = clip.filter(|clip| clip.needs_dm() || *clip == Clip::Warned);
+    let clip =
+        clip.filter(|clip| clip.needs_dm() || matches!(clip, Clip::Warned | Clip::Processing));
     let title = &reading.title;
     let owner = id(format!("reading-{title}-{}-{part}", made as usize));
     let search = find.clone();

@@ -240,27 +240,32 @@ impl Config {
     }
 
     pub fn problem(&self, plan: AudioPlan) -> Option<String> {
+        self.field_problem(plan).map(|(_, words)| words)
+    }
+
+    fn field_problem(&self, plan: AudioPlan) -> Option<(settings::Setting, String)> {
+        use settings::Setting::*;
         let (speech, llm) = (plan.sends_audio(), self.provider != Provider::CodexCli);
         let needed = [
-            (speech, &self.speech_url, "speech service’s address"),
-            (speech, &self.speech_model, "speech model’s name"),
-            (
-                llm,
-                &self.llm_url,
-                "transcript and summary service’s address",
-            ),
-            (true, &self.llm_model, "transcript and summary model’s name"),
+            (speech, SpeechUrl, "speech service’s address"),
+            (speech, SpeechModel, "speech model’s name"),
+            (llm, LlmUrl, "transcript and summary service’s address"),
+            (true, LlmModel, "transcript and summary model’s name"),
         ];
         let blank = needed
-            .iter()
-            .find(|(needed, text, _)| *needed && text.trim().is_empty());
-        if let Some((.., what)) = blank {
-            return Some(format!("Enter the {what} in Settings."));
+            .into_iter()
+            .find(|(needed, field, _)| *needed && self.setting(*field).trim().is_empty());
+        if let Some((_, field, what)) = blank {
+            return Some((field, format!("Enter the {what} in Settings.")));
         }
-        [(speech, &self.speech_url), (llm, &self.llm_url)]
+        [(speech, SpeechUrl), (llm, LlmUrl)]
             .into_iter()
             .filter(|(needed, _)| *needed)
-            .find_map(|(_, url)| service_url(url).err())
+            .find_map(|(_, field)| {
+                service_url(self.setting(field))
+                    .err()
+                    .map(|why| (field, why))
+            })
     }
 }
 

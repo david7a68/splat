@@ -152,10 +152,10 @@ and T14.4-replay.
 
 ### W12. Record a session and process it later
 
-With the table's consent, start and stop recording and check that the audio
-is safe. Later, use the DM's chosen services to transcribe the recording,
-clean up the text and draft a summary. The DM decides which suggested events
-go on the timeline.
+Ask everyone at the table before recording. Start only if everyone agrees.
+Check that the audio is safe and stop in one action. Later, use the DM's
+chosen services to transcribe the recording, clean up the text and draft a
+summary. The DM decides which suggested events go on the timeline.
 
 **Targets** T11.5 to T11.7.
 
@@ -454,7 +454,7 @@ judging the timings. A count of rows drawn cannot establish speed.
 | T11.2 | From Session, record a long rest on the Timeline in ≤ 2. Count opening Events if needed. Recording alone leaves HP unchanged. Separately test applying the rest now and confirming before sending it to D&D Beyond |
 | T11.3 | Prepare one session while playing another. Opening setup from Encounters adds no event. `Start round 1` adds the fight to the Timeline for the session in play. From the DM screen test `Start fight`, a different destination, cancellation and resume after restart. Only the chosen session gets the fight |
 | T11.4 | An event has a reference. A note can link it, reads as its words, and the event lists the note |
-| T11.5 | Recording needs a stated step, and its true state stays in view on every page, including a stall or a stop. Stop keeps the file |
+| T11.5 | Each start or restart asks for everyone’s agreement in one confirmation that names the microphone. Not now has focus when the question opens. The state stays visible on every page, including silence with elapsed time, a stall or a stop. Stop takes one action and keeps the file |
 | T11.6 | Process states what is missing, and where audio and words go, before anything is sent. A failure stays in view on every page |
 | T11.7 | A marker reaches the timeline only when the DM adds it. What the second pass changed can be read |
 | T11.8 | From a run, press Ctrl+J and type a note beside the roster in ≤ 2. Check the words in the session being played. Enter for another line costs 1 more |

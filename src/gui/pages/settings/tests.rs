@@ -837,6 +837,55 @@ fn recording_tab() {
     shell.press("ctrl-s");
     assert_eq!(input(&mut shell).as_deref(), Some("table.mic"));
 }
+
+#[test]
+fn process_opens_the_missing_service_field() {
+    let mut shell = Shell::small("recording-repair", Seed::Campaign);
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "The ferry");
+    shell.click_through(&["Record", "Start recording", "Stop recording"]);
+    shell.choose_menu("Left panel view", "Recordings");
+    shell.click("Save an OpenAI key in Settings");
+    shell.expect_focus("Speech API key");
+    // Closing a section must not hide the field that the repair link names.
+    shell.click_through(&["Speech service", "Groq", "Other service"]);
+    shell.expect_no_target("Speech model", "the DM closed the section");
+    shell.press("ctrl-s");
+    shell.click_through(&["Session", "Enter the speech model’s name in Settings."]);
+    shell.expect_focus("Speech model");
+    shell.capture("recording-repair__01-speech__960x640");
+    shell.type_text("example");
+    shell.click_through(&["Transcript and summary service", "Another service"]);
+    shell.click("id:llm_service-other");
+    shell.press("ctrl-s");
+    shell.click_through(&[
+        "Session",
+        "Enter the transcript and summary service’s address in Settings.",
+    ]);
+    shell.expect_focus("Transcript and summary address");
+    shell.capture("recording-repair__02-address__960x640");
+    // A draft can hide the saved service's field. Keep the draft and let the DM decide.
+    shell.click("Transcript and summary service");
+    shell.click_starting("Codex CLI");
+    shell.click_through(&[
+        "Session",
+        "Enter the transcript and summary service’s address in Settings.",
+    ]);
+    shell.expect_focus("Transcript and summary service");
+    shell.expect_contains("Your draft uses a different service.");
+    assert!(shell.read_app(|app| app.processing.uses_codex()));
+    shell.capture("recording-repair__03-draft__960x640");
+    shell.click_through(&["Transcript and summary service", "Another service"]);
+    shell.expect_focus("Transcript and summary address");
+    shell.type_text("https://example.test");
+    shell.click("id:llm_service-other");
+    shell.press("ctrl-s");
+    shell.click_through(&[
+        "Session",
+        "Enter the transcript and summary model’s name in Settings.",
+    ]);
+    shell.expect_focus("Transcript and summary model");
+}
+
 #[test]
 fn recording_keys_and_conflicts() {
     use crate::credentials::KeySlot;
