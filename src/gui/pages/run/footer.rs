@@ -92,12 +92,18 @@ pub(super) fn notes(
                     message = message.dismiss(close.on_click(press(fix)));
                     continue;
                 }
-                let button = if fix == Fix::Replace {
-                    kit::Button::destructive(id, words)
+                if let Fix::Replace(file) = &fix {
+                    // Keep its keyboard target when a failed save adds a message ahead of it.
+                    let replace = kit::Button::destructive("run-replace-file", words);
+                    message = message.confirm_replace(
+                        replace.density(Density::Read),
+                        Some(file.name.clone().into()),
+                        press(fix),
+                    );
                 } else {
-                    kit::Button::secondary(id, words)
-                };
-                message = message.action(button.density(Density::Read).on_click(press(fix)));
+                    let button = kit::Button::secondary(id, words).density(Density::Read);
+                    message = message.action(button.on_click(press(fix)));
+                }
             }
             message.into_any_element()
         })

@@ -576,6 +576,18 @@ fn controls<V: Host>(
                             .on_click(press(cx, "Close without saving")),
                     ),
             ),
+        )
+        .child(
+            kit::Message::new(kit::Tone::Warning, "Bridge.json changed on disk.")
+                .action(
+                    kit::Button::secondary("g-copy-fight", "Save as a new file")
+                        .on_click(press(cx, "Save as a new file")),
+                )
+                .confirm_replace(
+                    kit::Button::destructive("g-replace-fight", "Replace the file with this fight"),
+                    Some("Bridge.json".into()),
+                    press(cx, "Replace file"),
+                ),
         );
     let players = gallery.layouts.players;
     let set_players = || {

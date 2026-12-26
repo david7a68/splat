@@ -841,6 +841,8 @@ fn a_concentration_save_waits_on_its_row() {
     assert!(!row(&mut shell, CASTER).concentrates());
 }
 
+const REPLACE_FIGHT: &str = "Replace the file with this fight";
+
 /// A sync writes the run file while a fight is open: a press keeps the sync's bytes, says why,
 /// and offers the choices. Then Undo of the first act leaves an unrelated note alone.
 #[test]
@@ -861,8 +863,10 @@ fn a_changed_run_file_stops_undo_and_keeps_both_versions() {
     });
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.press("ctrl-z");
-    let refusal = "“add Frightened on Ember Cultist” was not undone. The run file changed on disk.";
-    shell.expect_contains(refusal);
+    let name = file.file_name().unwrap().to_string_lossy();
+    let refusal =
+        format!("“add Frightened on Ember Cultist” was not undone. {name} changed on disk.");
+    shell.expect_contains(&refusal);
     assert!(
         shell.read_root_window(|root, _, _| root.undo.notice.is_none()),
         "the footer keeps the file choices in view"
@@ -874,14 +878,88 @@ fn a_changed_run_file_stops_undo_and_keeps_both_versions() {
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.undo_day_after_refusal(&earlier);
     shell.show_page(Page::Run);
-    shell.click("Replace the file with this fight");
+    shell.screen_reader();
+    shell.tab_into(REPLACE_FIGHT, 80);
+    shell.press("enter");
+    shell.expect_focus(Query::menu("Cancel"));
+    shell.expect_accessible_focus("Cancel");
+    shell.press("enter");
+    shell.expect_focus(REPLACE_FIGHT);
+    assert_eq!(fs::read(&file).unwrap(), synced);
+
+    // A second sync arrives with the menu open. Keep both versions and ask again.
+    shell.press("space");
+    shell.expect_focus(Query::menu("Cancel"));
+    let mut again: serde_json::Value = serde_json::from_slice(&synced).unwrap();
+    again["name"] = "Bridge Ambush from a later sync".into();
+    let again = serde_json::to_vec_pretty(&again).unwrap();
+    outside::write(&file, &again).unwrap();
+    shell.press("down");
+    shell.expect_accessible_focus(&format!("Replace file. {name}"));
+    shell.press("enter");
+    shell.expect_focus(REPLACE_FIGHT);
+    assert_eq!(fs::read(&file).unwrap(), again);
+    assert!(states(&mut shell, CASTER).contains("Frightened"));
+    shell.expect_contains(&format!("{name} changed again"));
+    shell.capture("encounter-run__07c-changed-again__1200x800");
+    shell.press("enter down enter");
+    shell.expect_focus("Amount");
+    assert!(!shell.read_run(Run::has_disk_conflict));
+    assert_eq!(
+        state(&mut shell),
+        serde_json::from_slice::<serde_json::Value>(&fs::read(&file).unwrap()).unwrap()["state"]
+    );
     let note = folder.join("Notes/Emberfall Rumours.md");
     let words = fs::read_to_string(&note).unwrap() + "\nThe bell rang twice at dusk.\n";
     outside::write(&note, &words).unwrap();
     shell.press("ctrl-z");
     assert!(!states(&mut shell, CASTER).contains("Frightened"));
-    assert!(!shell.has_text(|text| text.contains(refusal)));
+    assert!(!shell.has_text(|text| text.contains(&refusal)));
     assert_eq!(fs::read_to_string(&note).unwrap(), words);
+}
+
+fn change_run_file(shell: &mut Shell, path: &std::path::Path) -> String {
+    let text = fs::read_to_string(path).unwrap() + "\n";
+    outside::write(path, &text).unwrap();
+    shell.type_in(HERO, "1");
+    shell.press("enter");
+    assert!(shell.poll_until(100, |shell| shell.read_run(Run::has_disk_conflict)));
+    text
+}
+
+#[test]
+fn a_changed_run_file_asks_before_replacing_it() {
+    use crate::gui::theme::{HAIRLINE_WIDTH, L};
+
+    let roster = crate::gui::harness::layout(
+        "run-replace",
+        Seed::Campaign,
+        |shell| {
+            open_saved(shell, RUN);
+            let path = run_path(shell);
+            let outside = change_run_file(shell, &path);
+            shell.click(REPLACE_FIGHT);
+            shell.settle();
+            assert_eq!(fs::read_to_string(&path).unwrap(), outside, "it asks first");
+        },
+        |shell| {
+            // The probe measures inside each frame. Measure the gap between the frames.
+            let [copy, replace] = ["Save as a new file", REPLACE_FIGHT]
+                .map(|name| shell.expect_unclipped(name).dilate(HAIRLINE_WIDTH));
+            assert_eq!(replace.left() - copy.right(), L);
+            shell.expect_contains("You cannot undo this.");
+            shell.expect_focus(Query::menu("Cancel"));
+            shell.expect_unclipped(Query::menu("Replace file"));
+            let path = run_path(shell);
+            shell.expect_words(&path.file_name().unwrap().to_string_lossy());
+            shell.read(|root| root.pages.run.roster_scroll.bounds().size)
+        },
+    );
+    assert!(roster.minimum.height < roster.narrow.height);
+    assert!(roster.compact.height < roster.desktop.height);
+    assert!(roster.desktop.height < roster.tall.height);
+    assert!(roster.narrow.width < roster.desktop.width);
+    assert!(roster.tall.width < roster.full_4k.width);
 }
 
 /// Every way out of a fight whose file changed keeps the file and the fight.
@@ -890,15 +968,7 @@ fn a_changed_run_file_is_kept_at_every_close() {
     let mut shell = Shell::new("run-edge-states", Seed::Campaign);
     open_saved(&mut shell, RUN);
     let path = run_path(&mut shell);
-    let change = |shell: &mut Shell, path: &PathBuf| {
-        let text = fs::read_to_string(path).unwrap() + "\n";
-        outside::write(path, &text).unwrap();
-        shell.type_in(HERO, "1");
-        shell.press("enter");
-        assert!(shell.poll_until(100, |shell| shell.read_run(Run::has_disk_conflict)));
-        text
-    };
-    change(&mut shell, &path);
+    let changed = change_run_file(&mut shell, &path);
     let trace = format!("\u{2212}1 HP for {HERO}");
     shell.expect_unclipped(Query::under("run-roster", &trace));
     shell.capture("run-edge-states__06-changed-on-disk__1200x800");
@@ -914,14 +984,35 @@ fn a_changed_run_file_is_kept_at_every_close() {
     assert!(shell.read_run(|run| run.has_disk_conflict() && run.closing()));
     sessions::move_run_outside(&moved, directory);
     shell.press("escape");
-    shell.click("Replace the file with this fight");
+    shell.click(REPLACE_FIGHT);
+    shell.settle();
+    assert!(shell.read_run(Run::has_disk_conflict), "Replace asks first");
+    shell.press("escape");
+    shell.expect_focus(REPLACE_FIGHT);
+    shell.click(REPLACE_FIGHT);
+    splat_campaign::file_batch::fail_read(Some(&path));
+    shell.click(Query::menu("Replace file"));
+    splat_campaign::file_batch::fail_read(None);
+    shell.settle();
+    shell.expect_contains("Fix the run folder");
+    shell.expect_focus(REPLACE_FIGHT);
+    shell.expect_unclipped("Save as a new file");
+    shell.capture("run-edge-states__07-replace-failed__1200x800");
+    assert!(shell.read_run(Run::has_disk_conflict));
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        changed,
+        "no automatic retry"
+    );
+    shell.choose_menu(REPLACE_FIGHT, "Replace file");
+    shell.expect_focus("Amount");
     assert!(!shell.read_run(Run::has_disk_conflict));
 
-    let first = change(&mut shell, &path);
+    let first = change_run_file(&mut shell, &path);
     shell.click("Save as a new file");
     let copy = run_path(&mut shell);
     assert!(copy != path && copy.exists());
-    let second = change(&mut shell, &copy);
+    let second = change_run_file(&mut shell, &copy);
     shell.click_through(&[
         "Fight menu",
         "Pause fight",
@@ -943,7 +1034,7 @@ fn a_changed_run_file_is_kept_at_every_close() {
     let mut shell = Shell::new("run-close-copy", Seed::Campaign);
     open_saved(&mut shell, RUN);
     let (path, campaign) = (run_path(&mut shell), shell.campaign().id);
-    let text = change(&mut shell, &path);
+    let text = change_run_file(&mut shell, &path);
     let left = hp(&mut shell, HERO);
     let files = || fs::read_dir(path.parent().unwrap()).unwrap().count();
     let before = files();

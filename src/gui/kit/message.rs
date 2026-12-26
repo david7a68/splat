@@ -61,6 +61,10 @@ impl MessageAction for Button {
 }
 
 impl MessageAction for MenuButton {
+    fn is_destructive(&self) -> bool {
+        self.button_trigger().is_some_and(Button::is_destructive)
+    }
+
     fn at_text_edge(self) -> Self {
         self.map_button(super::Button::at_text_edge)
     }
@@ -243,8 +247,7 @@ impl Message {
         let button = |id: ElementId, label: SharedString| {
             Button::secondary(id, label).density(Density::Read)
         };
-        let id: ElementId = keep.0.into();
-        let write = button(id.clone(), keep.1.into());
+        let write = button(keep.0.into(), keep.1.into());
         let replace = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             keep_choose(&DraftChoice::Keep, window, cx);
         };
@@ -256,16 +259,30 @@ impl Message {
         if risk != DraftRisk::Write {
             return message.action(write.on_click(replace));
         }
+        message.confirm_replace(write, None, replace)
+    }
+
+    /// A file replacement with no Undo. The owner checks the version behind this choice.
+    pub fn confirm_replace(
+        self,
+        write: Button,
+        file: Option<SharedString>,
+        replace: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let id = write.element_id().clone();
         let confirm = ElementId::NamedChild(Arc::new(id), "confirm".into());
-        message.action(
+        let item = MenuItem::new("Replace file")
+            .destructive()
+            .on_click(replace);
+        let item = match file {
+            Some(file) => item.detail(file),
+            None => item,
+        };
+        self.action(
             MenuButton::new(confirm, write)
                 .heading("You cannot undo this.")
                 .item(MenuItem::new("Cancel").on_click(|_, _, _| {}))
-                .item(
-                    MenuItem::new("Replace file")
-                        .destructive()
-                        .on_click(replace),
-                ),
+                .item(item),
         )
     }
 

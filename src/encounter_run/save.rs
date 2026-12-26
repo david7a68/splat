@@ -1,4 +1,5 @@
 //! The run's file, its steps, and Undo and Redo.
+use super::notes::ChangedFile;
 use super::*;
 use splat_campaign::file_batch::{self, Print, Refusal};
 
@@ -13,7 +14,7 @@ pub(super) struct Storage {
 
 #[derive(Clone)]
 pub(super) enum Fault {
-    Changed,
+    Changed { file: ChangedFile, again: bool },
     Gone,
     Failed(String),
 }
@@ -21,13 +22,18 @@ pub(super) enum Fault {
 impl Fault {
     fn words(&self) -> String {
         match self {
-            Self::Changed => {
-                "The run file changed on disk. Choose how to keep this run first.".into()
+            Self::Changed { file, again } => {
+                let name = &file.name;
+                if *again {
+                    format!("{name} changed again. No file was replaced.")
+                } else {
+                    format!("{name} changed on disk. Choose how to keep this fight.")
+                }
             }
+            Self::Failed(words) => words.clone(),
             Self::Gone => {
                 "The run file is gone. Save it again, or close the fight without it.".into()
             }
-            Self::Failed(words) => words.clone(),
         }
     }
 }
@@ -56,23 +62,34 @@ impl Storage {
         self.baseline.as_ref().map(|(_, seen)| seen)
     }
 
-    fn write(&self, bytes: &[u8]) -> Result<(), Fault> {
+    fn write(&self, bytes: &[u8], confirmed: Option<&Print>) -> Result<(), Fault> {
         let failed = |words: String| {
             Fault::Failed(format!("{words} Fix the run folder outside Splat first."))
         };
         // Only the first write makes the folder: one that went stays the DM's to put back.
-        let written = match &self.baseline {
-            Some((_, seen)) => file_batch::replace_seen(&self.path, seen, bytes),
+        let written = match confirmed.or_else(|| self.seen()) {
+            Some(seen) => file_batch::replace_seen(&self.path, seen, bytes),
             None => file_batch::write(&self.path, None, bytes),
         };
         match written {
             Ok(()) => Ok(()),
-            Err(Refusal::Changed) if matches!(self.path.try_exists(), Ok(false)) => {
-                Err(Fault::Gone)
-            }
-            Err(Refusal::Changed | Refusal::Exists) => Err(Fault::Changed),
+            Err(Refusal::Changed | Refusal::Exists) => Err(self.conflict(confirmed.is_some())),
             Err(refusal) => Err(failed(refusal.words(&self.path))),
         }
+    }
+
+    /// Record the outside version for the next decision. It is never a baseline for Save or Undo.
+    fn conflict(&self, again: bool) -> Fault {
+        let bytes = match fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Fault::Gone,
+            Err(e) => return Fault::Failed(splat_content::file_fault::on_read(&self.path)(e)),
+        };
+        let file = ChangedFile {
+            name: splat_content::file_fault::shown(&self.path),
+            seen: Print::of(&bytes),
+        };
+        Fault::Changed { file, again }
     }
 }
 
@@ -100,6 +117,15 @@ impl Run {
         state: &State,
         kept: Option<Arc<[u8]>>,
     ) -> Result<(), String> {
+        self.write_checked(state, kept, None)
+    }
+
+    fn write_checked(
+        &mut self,
+        state: &State,
+        kept: Option<Arc<[u8]>>,
+        confirmed: Option<Print>,
+    ) -> Result<(), String> {
         let Some(storage) = &self.storage else {
             return Ok(());
         };
@@ -107,15 +133,23 @@ impl Run {
             Some(bytes) => bytes,
             None => file_bytes(&self.saved_form(storage.campaign, state))?.into(),
         };
-        if let Err(fault) = storage.write(&bytes) {
-            let words = fault.words();
-            let blocked = self.has_disk_conflict();
-            if let Fault::Changed = fault {
+        if let Err(fault) = storage.write(&bytes, confirmed.as_ref()) {
+            if matches!(fault, Fault::Changed { .. }) {
                 self.dock.chosen.clear();
+                // A retry of Undo must refer to the outstanding decision.
+                if confirmed.is_none()
+                    && let Some(shown @ Fault::Changed { .. }) = &self.fault
+                {
+                    return Err(shown.words());
+                }
             }
-            match &fault {
-                Fault::Changed if blocked => {}
-                Fault::Gone | Fault::Failed(_) if blocked || !self.unsaved => {}
+            let words = fault.words();
+            match (&fault, confirmed) {
+                // A failed write leaves the choice open. Never retry a replacement on autosave.
+                (Fault::Failed(_), Some(_)) => self.copy_failure = Some(words.clone()),
+                (_, Some(_)) => (self.error, self.fault) = (None, Some(fault)),
+                (Fault::Gone | Fault::Failed(_), None)
+                    if self.has_disk_conflict() || !self.unsaved => {}
                 _ => self.fault = Some(fault),
             }
             return Err(words);
@@ -179,8 +213,15 @@ impl Run {
         }
     }
 
+    pub(super) fn changed_file(&self) -> Option<&ChangedFile> {
+        match &self.fault {
+            Some(Fault::Changed { file, .. }) => Some(file),
+            _ => None,
+        }
+    }
+
     pub fn has_disk_conflict(&self) -> bool {
-        matches!(self.fault, Some(Fault::Changed))
+        self.changed_file().is_some()
     }
 
     /// The words for `Fix::SaveAsNew`: a new file has a new identity, also when the old one is
@@ -216,21 +257,15 @@ impl Run {
         self.save()
     }
 
-    pub fn keep_this_run(&mut self) -> Result<(), String> {
+    pub(crate) fn keep_this_run(&mut self) -> Result<(), String> {
+        let seen = self
+            .changed_file()
+            .ok_or("The fight has no file conflict.")?
+            .seen;
         self.copy_failure = None;
-        let storage = self.storage.as_mut();
-        let storage = storage.ok_or("This run has no save location.")?;
-        match fs::read(&storage.path) {
-            Ok(bytes) => storage.holds(bytes.into()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return self.save_as_new_run(),
-            Err(e) => {
-                let words = splat_content::file_fault::on_read(&storage.path)(e);
-                self.copy_failure = Some(words.clone());
-                return Err(words);
-            }
-        }
-        (self.unsaved, self.fault, self.error) = (true, None, None);
-        self.save()
+        // A refused Undo can leave no unsaved step. The DM has now asked to save this fight.
+        self.unsaved = true;
+        self.write_checked(&self.state.clone(), None, Some(seen))
     }
 
     pub fn save_as_new_run(&mut self) -> Result<(), String> {
@@ -268,7 +303,7 @@ impl Run {
             ..self.saved_form(copy.campaign, &self.state)
         })?
         .into();
-        copy.write(&bytes).map_err(|fault| fault.words())?;
+        copy.write(&bytes, None).map_err(|fault| fault.words())?;
         copy.holds(bytes);
         copy.logged = self.state.log.len();
         self.copied = copy.path.parent().map(|folder| {

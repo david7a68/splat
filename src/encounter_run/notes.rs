@@ -13,10 +13,17 @@ pub struct Note {
     pub choices: Vec<(String, Fix)>,
 }
 
+/// The file named by the warning and by its confirmation menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub name: String,
+    pub(super) seen: splat_campaign::file_batch::Print,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fix {
     SaveAsNew,
-    Replace,
+    Replace(ChangedFile),
     Dismiss,
     Show(Draft),
     Unapplied(bool),
@@ -60,12 +67,14 @@ impl Run {
         let refused = self.error.as_ref().filter(says);
         if let Some(problem) = &problem {
             let words = refused.unwrap_or(problem);
-            let note = Note::new(Tone::Error, words);
             let keep = |note: Note| note.choice(self.save_fix(), Fix::SaveAsNew);
-            notes.push(match self.fault {
-                Some(Fault::Failed(_)) => note.dismiss(),
-                Some(Fault::Gone) => keep(note),
-                _ => keep(note).choice("Replace the file with this fight", Fix::Replace),
+            notes.push(match &self.fault {
+                Some(Fault::Changed { file, .. }) => keep(Note::new(Tone::Warning, words)).choice(
+                    "Replace the file with this fight",
+                    Fix::Replace(file.clone()),
+                ),
+                Some(Fault::Gone) => keep(Note::new(Tone::Error, words)),
+                _ => Note::new(Tone::Error, words).dismiss(),
             });
         }
         if let Some(error) = self.error.as_ref().filter(|_| refused.is_none()) {
@@ -190,8 +199,13 @@ impl Run {
             Fix::SaveAsNew => {
                 let _ = self.save_as_new_run();
             }
-            Fix::Replace => {
-                let _ = self.keep_this_run();
+            Fix::Replace(shown) => {
+                if self.changed_file() == Some(&shown)
+                    && self.keep_this_run().is_ok()
+                    && self.state.phase == Phase::Running
+                {
+                    self.follow_with_keyboard();
+                }
             }
             Fix::Dismiss => {
                 self.fault
