@@ -5295,12 +5295,23 @@ fn a_pasted_image_has_its_own_undo() {
         b"RIFF\x04\0\0\0WEBPfirst".as_slice(),
         b"RIFF\x04\0\0\0WEBPsecond",
     ];
-    for bytes in bytes {
+    for (bytes, name) in bytes.into_iter().zip([&first, &second]) {
         let image = gpui::Image::from_bytes(gpui::ImageFormat::Webp, bytes.to_vec());
         shell.update(move |_, _, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
         });
-        shell.press("ctrl-v");
+        shell.in_window(|window, cx| {
+            let key = gpui::Keystroke::parse_with_os("ctrl-v", cx.platform_info().os).unwrap();
+            window.dispatch_keystroke(key.clone(), cx);
+            window.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: key }),
+                cx,
+            );
+            assert!(
+                !folder.join(name).exists(),
+                "paste must return before the save"
+            );
+        });
     }
     let both = format!("Map:\n![[{inside}/{first}]]![[{inside}/{second}]]");
     assert_eq!(note_words(&mut shell), both);

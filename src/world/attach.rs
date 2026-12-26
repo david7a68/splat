@@ -2,6 +2,7 @@
 use super::file_fault::FileFault;
 use splat::content::art::FORMATS;
 use splat_campaign::file_batch as batch;
+use std::collections::HashSet;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -238,13 +239,33 @@ pub struct MadeImage {
     print: batch::Print,
 }
 
-pub fn save(
+pub struct PreparedImage {
+    file: batch::Creation,
+    name: String,
+    embed: String,
+}
+
+impl PreparedImage {
+    pub fn publish(self) -> Result<MadeImage, String> {
+        let (path, print) = self.file.publish().map_err(|fault| fault.message())?;
+        Ok(MadeImage {
+            name: self.name,
+            path,
+            embed: self.embed,
+            print,
+        })
+    }
+}
+
+/// Choose a name in order, including earlier images of the same drop that are still waiting.
+pub fn prepare(
     campaign_root: &Path,
     folder: &Path,
     stem: &str,
     extension: &str,
     bytes: &[u8],
-) -> Result<MadeImage, String> {
+    taken: &mut HashSet<PathBuf>,
+) -> Result<PreparedImage, String> {
     let failed = |path: &Path, error: &io::Error| FileFault::write(path, error).message();
     let stem: String = stem
         .trim()
@@ -264,19 +285,13 @@ pub fn save(
             count => format!("{stem} {count}.{extension}"),
         };
         let path = folder.join(&name);
-        let embed = embed_for(campaign_root, &path)?;
-        match batch::create(&path, bytes) {
-            Ok(()) => {
-                return Ok(MadeImage {
-                    name,
-                    path,
-                    embed,
-                    print: batch::Print::of(bytes),
-                });
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(failed(&path, &error)),
+        if taken.contains(&path) || path.symlink_metadata().is_ok() {
+            continue;
         }
+        let embed = embed_for(campaign_root, &path)?;
+        let file = batch::Creation::prepare(&path, bytes).map_err(|error| failed(&path, &error))?;
+        taken.insert(path);
+        return Ok(PreparedImage { file, name, embed });
     }
     Err(format!(
         "Splat found no free name for “{stem}.{extension}” in {}.",
@@ -296,6 +311,17 @@ mod tests {
     )]
     use super::*;
     use std::fs;
+
+    fn save(
+        campaign: &Path,
+        folder: &Path,
+        stem: &str,
+        extension: &str,
+        bytes: &[u8],
+    ) -> Result<MadeImage, String> {
+        let mut taken = HashSet::new();
+        prepare(campaign, folder, stem, extension, bytes, &mut taken)?.publish()
+    }
 
     fn app_json(vault: &Path, folder: Option<&str>) {
         fs::create_dir_all(vault.join(".obsidian")).unwrap();
@@ -374,6 +400,16 @@ mod tests {
         let folder = campaign.join("Art");
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("map.png"), b"theirs").unwrap();
+        // A sync can take the chosen name while the note waits to accept the copy.
+        let mut taken = HashSet::new();
+        let pending = prepare(campaign, &folder, "chart", "png", PNG, &mut taken).unwrap();
+        let next = prepare(campaign, &folder, "chart", "png", PNG, &mut taken).unwrap();
+        let chart = folder.join("chart.png");
+        assert!(!chart.exists());
+        fs::write(&chart, b"new map").unwrap();
+        assert!(pending.publish().is_err());
+        assert_eq!(fs::read(&chart).unwrap(), b"new map");
+        assert_eq!(next.publish().unwrap().name, "chart 1.png");
         let made = save(campaign, &folder, "map", "png", PNG).unwrap();
         assert_eq!(made.name, "map 1.png");
         assert_eq!(made.embed, "![[Art/map 1.png]]");
