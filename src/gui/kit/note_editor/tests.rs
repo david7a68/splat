@@ -3085,6 +3085,38 @@ fn pictures_and_entries_go_where_they_are_dropped() {
     // A move before the save finishes must not replace either the old or the new selection.
     bench.type_then_press_unsettled("", "ctrl-v left");
     bench.expect("Map: ‸here");
+    bench.expect_contains("The note or the selection changed.");
+    // The next words and the keyboard both belong to the DM.
+    let paste = |window: &mut Window, cx: &mut App| {
+        let key = gpui::Keystroke::parse_with_os("ctrl-v", cx.platform_info().os).unwrap();
+        window.dispatch_keystroke(key, cx);
+    };
+    bench.in_window(|window, cx| {
+        paste(window, cx);
+        let caption = gpui::Keystroke {
+            modifiers: Modifiers::default(),
+            key: "ford".into(),
+            key_char: Some("Ford ".into()),
+        };
+        window.dispatch_keystroke(caption, cx);
+    });
+    bench.expect("Map: Ford ‸here");
+    bench.expect_contains("The note or the selection changed.");
+    bench.set("Map: ‸here");
+    let next = bench.expect_unclipped("Next control").center();
+    bench.in_window(|window, cx| {
+        paste(window, cx);
+        for input in pointer::click(next, MouseButton::Left, Modifiers::default(), 1) {
+            window.dispatch_event(input, cx);
+        }
+    });
+    bench.expect_words("Map: here");
+    bench.expect_contains("The keyboard moved away from the note.");
+    assert!(
+        !bench.focused(),
+        "the paste must not take the keyboard back"
+    );
+    bench.capture("note-image-focus__1200x800");
     assert!(!notes.join("Mill 1.png").exists(), "no stray copy");
     assert_eq!(std::fs::read(notes.join("Mill.png")).unwrap(), png);
     bench.select(5..9, false);
