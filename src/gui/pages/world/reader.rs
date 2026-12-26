@@ -117,7 +117,7 @@ pub(super) fn render(
         .scroll(&jump.scroll(id))
         .foot(theme::L)
         .find(&jump.find, "Find in note")
-        .reads()
+        .reads(index.reader_title(item).to_owned())
         .messages(footer)
         .compared(stopped.compared)
         .child(body);

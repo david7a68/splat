@@ -108,13 +108,13 @@ impl Passage {
 }
 
 #[derive(Default)]
-pub struct Visits<V = u64> {
+pub struct Visits<V = u64, K = uuid::Uuid> {
     next: u64,
-    last: std::collections::HashMap<(Option<uuid::Uuid>, uuid::Uuid), V>,
+    last: std::collections::HashMap<(Option<uuid::Uuid>, K), V>,
 }
 
-impl<V: Clone + Default + PartialEq> Visits<V> {
-    pub fn resume(&self, campaign: Option<uuid::Uuid>, note: uuid::Uuid) -> V {
+impl<V: Clone + Default + PartialEq, K: Eq + std::hash::Hash> Visits<V, K> {
+    pub fn resume(&self, campaign: Option<uuid::Uuid>, note: K) -> V {
         self.last
             .get(&(campaign, note))
             .cloned()
@@ -124,7 +124,7 @@ impl<V: Clone + Default + PartialEq> Visits<V> {
     pub fn jump(
         &mut self,
         campaign: Option<uuid::Uuid>,
-        note: uuid::Uuid,
+        note: K,
         visit: impl FnOnce(u64) -> V,
     ) -> V {
         self.next += 1;
@@ -133,7 +133,7 @@ impl<V: Clone + Default + PartialEq> Visits<V> {
         visit
     }
 
-    pub fn restore(&mut self, campaign: Option<uuid::Uuid>, note: uuid::Uuid, visit: V) {
+    pub fn restore(&mut self, campaign: Option<uuid::Uuid>, note: K, visit: V) {
         if visit == V::default() {
             self.last.remove(&(campaign, note));
         } else {

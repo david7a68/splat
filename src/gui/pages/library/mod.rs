@@ -28,6 +28,16 @@ use uuid::Uuid;
 /// The place whose folders a form offers: the field, the root and the usual folder of the entry.
 type FolderKey = (&'static str, PathBuf, &'static str);
 
+type Visit = (Option<Uuid>, FileId, u64);
+
+#[derive(PartialEq, Eq)]
+struct EditorVisit {
+    campaign: Option<Uuid>,
+    key: String,
+    entry: Option<Uuid>,
+    passage: u64,
+}
+
 #[derive(Default)]
 pub struct State {
     /// The result of an addition to the open encounter draft. It ends with the new row there.
@@ -40,8 +50,8 @@ pub struct State {
     scroll: ScrollHandle,
     /// Where the columns of a stat block stand.
     columns: kit::ColumnsTop,
-    /// Where each entry was read to, the newest last.
-    places: Vec<(Option<Uuid>, FileId, ScrollHandle)>,
+    /// One scroll position per visit, even across two headings of the same file.
+    places: Vec<(Visit, ScrollHandle)>,
     pub(crate) asked: kit::markdown::PaneJump<Reading>,
     pub(crate) find: kit::FindHandle,
     /// Ctrl+F in the search field goes on in this entry.
@@ -52,22 +62,17 @@ pub struct State {
     /// What the list shows, and whether its search still reads the text.
     query: Option<(Query, bool)>,
     folders: Option<(FolderKey, Vec<String>)>,
-    /// The editor, with its file and the id of the entry in it.
-    editor: Option<((String, Option<Uuid>), kit::EditorHandle)>,
+    /// Keep a single editor and its Undo. A visit keeps only its caret.
+    editor: Option<(EditorVisit, kit::EditorHandle)>,
+    carets: Vec<(EditorVisit, usize)>,
 }
 
 impl State {
-    fn show_file(&mut self, campaign: Option<Uuid>, file: &FileId) {
-        let known = |(id, key, _): &(_, _, _)| *id == campaign && key == file;
-        let place = match self.places.iter().position(known) {
-            Some(at) => self.places.remove(at),
-            None => (campaign, file.clone(), ScrollHandle::new()),
-        };
-        if self.places.len() == 32 {
-            self.places.remove(0);
-        }
-        self.scroll = place.2.clone();
-        self.places.push(place);
+    fn show_file(&mut self, campaign: Option<Uuid>, file: &FileId, passage: u64) {
+        let key = (campaign, file.clone(), passage);
+        let limit = crate::places::KEPT + 1;
+        self.scroll =
+            super::world::reader::recent(&mut self.places, key, limit, ScrollHandle::new).clone();
     }
 }
 

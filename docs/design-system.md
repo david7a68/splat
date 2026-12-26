@@ -322,7 +322,7 @@ Read the part's doc comment and its callers. See
 | Keep a double click to one control | The window does it: the later presses of a double click act only on the control that took the first press, not on one that came to its place. Quick presses on one control (**Next turn**, a stepper) each act | When the id is a place in a list and the act takes its line out, name the line with [`Button::of_line`](../src/gui/kit/button.rs), also on a `Checkbox`. [`kit::once`](../src/gui/kit/mod.rs) makes a double click one act where the button stays and a second act is not meant: a rest, an add button of the Timeline |
 | Give a short effect beside a button label | [`Button::suffix`](../src/gui/kit/button.rs) shows the amount in small muted type, separate from the shortcut | Give the full effect in the hint |
 | Change a value where the DM reads it | [`Button::value`](../src/gui/kit/button.rs) shows words in the text colour and opens a field or a menu in their place. [`Picker::on_value`](../src/gui/kit/picker.rs) keeps a link and opens the choices under it from a small button | Draw the field at the height of the value, and close it when the keyboard leaves |
-| Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, options, match marks, navigation, Edit match and Replace | Which documents share the same `FindHandle` |
+| Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, options, match marks, navigation, Edit match and Replace. [`Pane::reads`](../src/gui/kit/panes.rs) names the document when the reader takes the keyboard. `panes::on_read` reports when the DM uses a preview | The title of the open document, which documents share the same `FindHandle` and when a preview counts as a visit |
 | Show copy confirmation | [`Button::copied`](../src/gui/kit/button.rs) reserves both labels and keeps the action name. [`Copied`](../src/gui/kit/copied.rs) writes the text or the file and times the confirmation | Supply the owner and the text or file |
 | Adjust column width | [`EdgeColumn`](../src/gui/kit/edge.rs) and [`ListDetail`](../src/gui/kit/panes.rs) support drag, arrows, Home and double-click. They keep the automatic width until the edge moves | Supply a column, its natural width and its range |
 | Switch pages with tabs or a picker | [Tabs](../src/gui/kit/tabs.rs) keeps Ctrl+Tab and Ctrl+Shift+Tab in the same scope with either control | Give the row its choices, current index and action. Use `on_rename` for names the DM can change and `menus` for all actions of a tab |
@@ -514,7 +514,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Two columns of one text (`columns`) | `columns(pieces, (width, gap), &ColumnsTop, &ScrollHandle)` | The parts of a long text that have different heights, such as a stat block. A `Piece` stays in one column, and says whether a section starts there. Keep the `ColumnsTop` in the page's state. The pieces are not lazy, so give it one entry, never a list |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). Use `measured(&key, &state, rebuilt, ids)` for a measured list. It reads the order only on a rebuild |
 | Key table (`key_table`) | `key_table::actions! { pub(super) Action, KEYS { Next [Chord::Ctrl("enter")] => "Next turn", } }` or `KeyRow::new(action, chords, words)`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| .., cx)` for GPUI actions; `Section::new(heading, KEYS)`, `::in_mode(heading, when, KEYS)` or `::in_field(heading, when, KEYS)` for the Keys panel | Keys as tables: each row is an action, its chords and its words. A key exists only as a row: the dispatch and the Keys panel read the same rows. The design lint refuses a `KeyBinding` made elsewhere (`key-by-hand`). `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections. A test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`). The app's Escape and Ctrl+Z rows give the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash |
-| Panes (`panes`) | `Pane::new(id)` or `Pane::editor(id, header, body)`, then `.header(..).find(&handle, placeholder).footer(element).messages(lines).compared(texts).child(..)`; `.fixed()`, `.foot(px)`, `.reads()`, `.scroll(&ScrollHandle)`, `.scroll_ruled(&ScrollHandle)`, `.note_column()`, `.inset()`; `ListDetail::new(id, EdgeColumn, list).detail(reader)` | Task columns with splitters, and messages in the footer. The scrolling body leaves room for the first roll when a number gets the keyboard. `.fixed()` is for a body that owns its scroll. `.reads()` is for a reader that another page can give the keyboard (`FindHandle::focus_reader`). `.note_column()` is for an editor that fills the width its neighbours leave. See [Panes and footers](#panes-and-footers) |
+| Panes (`panes`) | `Pane::new(id)` or `Pane::editor(id, header, body)`, then `.header(..).find(&handle, placeholder).footer(element).messages(lines).compared(texts).child(..)`; `.fixed()`, `.foot(px)`, `.reads(title)`, `.find_in_header(&handle, title)`, `.scroll(&ScrollHandle)`, `.scroll_ruled(&ScrollHandle)`, `.note_column()`, `.inset()`; `panes::on_read(reader, cx, read)`, `ListDetail::new(id, EdgeColumn, list).detail(reader)` | Task columns with splitters, and messages in the footer. The scrolling body leaves room for the first roll when a number gets the keyboard. `.fixed()` is for a body that owns its scroll. `.reads(title)` names the document that takes the keyboard (`FindHandle::focus_reader`). `find_in_header` names it when the header holds the find bar. `on_read` reports a press, scroll or reading key in the reader before a link opens. `.note_column()` is for an editor that fills the width its neighbours leave. See [Panes and footers](#panes-and-footers) |
 | Form layout (`panes`) | `FormLayout::new(width)`, then `.groups(first, second)`, `.groups_width()` for a fixed save row, `.with_instructions(fields, instructions)`; `FormLayout::pair(first, second)` | Use groups for a single scroll and pairs for related fields |
 | Edge column (`edge`) | `EdgeColumn::new(ColumnId, Side, natural, min..=max).page_keeps(px).spans(px)`, `EdgeColumn::list(ColumnId, natural, min..max)`, `.width(room, cx)`, `.render(room, content, window, cx)` | A side column with a splitter on its inner edge. It follows the window until the edge moves, then keeps the DM's width after a restart. A saved column is the harness target `column <key>`. See [Columns and side panels](#columns-and-side-panels) |
 | Pane steps (`pane_step`) | `pane_step::list_home(list, window, cx)`, `home(handle, window, cx)`, `home_action(act, window, cx)`, `request(id, window, cx)`, `neighbor(at, count)`, `stop(name, element)`, `leave(page, window, cx)`, `form(context, leave)`, `page_form(context, leave)`, `saved_page_form()`, `held_form(id, kind, name, show)`, `held_row(what, name, link)` | A held form is one link in the page header with its kind and name. After a search field or picker takes its own Escape, the next Escape leaves the inline form. F6 and Shift+F6 go through every `Pane`, every column of `ListDetail` and `EdgeColumn` and every `PaneStop` surface, in the Tab order of their first stops. F6 gives back the control it left in a pane while that is still a Tab stop, else the pane's first stop, never a splitter. It waits while a raised layer shows. When a form, a dialog or a panel closes, the keyboard goes back to the control that had it before, if that control is still drawn. A dialog that the run page draws (setup, fight and results) gives it to the page, whose keys play the fight. When only one control goes away, the latest before it in the same part of the window gets the keyboard, but never a text that the DM left. Another page ends the return. Call `list_home` for the list of the page each draw, and `home` for a document: Escape goes back only to a list. Use `home_action` when the page must choose which editor gets the keyboard. Otherwise `Segmented` offers its selected tab. Only a button or field with the requested ID takes the keyboard on this draw |
@@ -1436,9 +1436,9 @@ of a place.
 buttons step through the places the DM visited in this window.
 
 - A place is a page with its open World note and passage, session, saved encounter or group, run, Library
-  entry, event, sheet or inventory, or its World, Campaign, Settings or Encounters tab. The first note that
-  opens in a World tab replaces the visit of the empty tab. The window records the place that it shows, so
-  every way to move counts. Scrolling, moving the caret and a preview do not. One search in the Library is
+  entry and passage, event, sheet or inventory, or its World, Campaign, Settings or Encounters tab. The first
+  note that opens in a World tab replaces the visit of the empty tab. The window records the place that it
+  shows, so every way to move counts. Scrolling, moving the caret and a preview do not. One search in the Library is
   one visit while the DM types. Walking through a list with the keys is one visit.
   Back returns to the place before the walk. Forward returns to the last row the reader showed.
 - A place in Party has the current member, and whether the DM opened the sheet. Back opens no sheet that the DM
@@ -1458,8 +1458,9 @@ buttons step through the places the DM visited in this window.
 - Lookup keeps its own history. The keys step Lookup's while the keyboard is in Lookup, and the mouse's
   buttons while the pointer is over it. The arrows in the rail always step the window's.
 
-World and Lookup keep a reading position for each campaign, note and passage, and Back restores the scroll
-position and the selection. Each canvas card keeps its own caret. The typing Undo of the last 32 edited World
+World, Lookup and Library keep a reading position for each campaign, note and passage. Back restores the scroll
+position and the selection in World and Lookup, or the scroll position and caret in Library.
+Each canvas card keeps its own caret. The typing Undo of the last 32 edited World
 notes stays after their editors close, and all readers of one note share it. When the file holds other words
 on return, that history ends.
 
@@ -1963,7 +1964,8 @@ A copy waits to open while the Library reads its files again. When the DM opens 
 another campaign, asks for other rows or undoes the copy in that time, the copy stays closed.
 
 Back and Forward put back the file, the scope, the section with its order, the filters, the search, the group
-`Recent` and the place in the list.
+`Recent` and the place in the list. A link to a heading or block starts a new visit even within the same file.
+Each visit keeps the reader’s scroll position and the editor’s caret.
 
 **Files to fix.** The header's `<N> files need fixing` opens a menu with a link to each problem, five on a
 page with `Page <N>`, no wider than `READER_MEASURE`. A file counts once, however many faults it has, and a
@@ -2125,7 +2127,9 @@ The words stay until the DM changes them. A link leaves them with `Show <N> resu
 then opens the best match. `Clear` empties the search and leaves the open entry. A closed Lookup opens again
 with the entry that the DM chose and no list (`Seen::chosen`). The next Ctrl+K shows the list.
 
-With no words, list under `Recent` the last five entries and notes that Lookup showed. While an entry is
+With no words, list under `Recent` the last five distinct entries and notes the DM read. Back and Forward
+count as visits. A new link after Back keeps those visits in `Recent`. Skip previews while typing.
+Using the reader counts as a visit even while the results stay open. While an entry is
 open, fold them into `Recent (<N>)`. From the search, Up, Down and Enter move in the open list, as in the
 results. Down opens a folded list, this one or `Show <N> results`. Another campaign starts Lookup again with its own `Recent`. The UI state keeps ten for each campaign,
 so `Recent` is there after a restart.

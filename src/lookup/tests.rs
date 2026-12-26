@@ -1630,6 +1630,15 @@ fn back_and_forward_return_to_what_was_on_screen() {
     let index = lookup.index().unwrap();
     let [bay, qorvax] = ["Bay.md", "Qorvax.md"].map(|path| index.at_path(path).unwrap());
     lookup.open_position(bay);
+    let saved = lookup.recent_to_keep();
+    lookup.set_query("qorvax");
+    assert_eq!(place(&lookup), "Qorvax");
+    assert_eq!(lookup.recent_to_keep(), saved, "a preview is not a visit");
+    lookup.set_query("veldrin");
+    assert!(lookup.accept_search());
+    assert_eq!(lookup.recent().len(), 1);
+    assert_eq!(lookup.recent()[0].1, "Bay");
+    lookup.open_position(bay);
     lookup.open_position(qorvax);
     // The letters of one search are one step, also when its first match is open already.
     for words in ["qorvax", "qorvax l", "qorvax landing"] {
@@ -1701,7 +1710,13 @@ fn back_and_forward_return_to_what_was_on_screen() {
         "another entry ends the way forward"
     );
     let recent: Vec<_> = lookup.recent().into_iter().map(|row| row.1).collect();
-    assert_eq!(recent, ["Veldrin", "Qorvax Landing", "Bay"]);
+    assert_eq!(recent, ["Veldrin", "Bay", "Qorvax Landing"]);
+    let saved = lookup.recent_to_keep();
+    let mut reopened = lookup_in(load(&campaign), &campaign);
+    reopened.set_written(notes());
+    reopened.restore_recent(&saved);
+    let recent: Vec<_> = reopened.recent().into_iter().map(|row| row.1).collect();
+    assert_eq!(recent, ["Qorvax", "Veldrin", "Bay", "Qorvax Landing"]);
     // A choice of two notes is no place. Back takes it away.
     let index = lookup.index().unwrap();
     let twins = [bay, qorvax].map(|at| NoteFile::of(&index.items[at].entry));

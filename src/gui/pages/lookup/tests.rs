@@ -18,6 +18,15 @@ fn rows(lookup: &Lookup) -> Vec<ResultRow> {
     rows.map(|row| lookup.result_row(row).unwrap()).collect()
 }
 
+fn expect_document(shell: &mut Shell, name: &str) {
+    shell.settle();
+    let tree = shell.accessibility_tree();
+    let id = tree["gpui_focus"].as_str().expect("GPUI reader focus");
+    let focus = &tree["nodes"][id]["aria"];
+    assert_eq!(focus["role"], "Document", "{name}");
+    assert_eq!(focus["label"], name);
+}
+
 /// The file of the open entry.
 fn open_file(shell: &mut Shell) -> Option<EntryFile> {
     shell.read_app(|app| match app.lookup.showing() {
@@ -157,8 +166,21 @@ fn a_search_by_keys_and_the_way_back() {
     };
     let place = entry(&mut shell).center();
     let down = gpui::ScrollDelta::Lines(gpui::point(0.0, -1.0));
+    let saved = |shell: &mut Shell| shell.read_app(|app| app.lookup.recent_to_keep());
+    assert!(
+        saved(&mut shell).is_empty(),
+        "typing only previews the match"
+    );
+    let read = open_file(&mut shell).unwrap();
     shell.scroll(place, down, gpui::Modifiers::default());
     assert!(shell.read_app(|app| app.lookup.results_shown()));
+    assert_eq!(
+        saved(&mut shell).get(&shell.campaign().id),
+        Some(&vec![crate::lookup::panel_view::Kept::Entry(
+            read.id, read.path
+        )]),
+        "scrolling the preview counts as reading it"
+    );
     shell.press("down");
     assert_ne!(
         shell.lookup_entry_name(),
@@ -298,6 +320,15 @@ fn a_search_by_keys_and_the_way_back() {
     shell.expect_index();
     assert!(shell.read_app(|app| app.lookup.error.is_none()));
     let home = shell.campaign().id;
+    // Back leaves Moonbeam in Recent, even after the next search replaces Forward.
+    for name in ["Levitate", "Moonbeam"] {
+        shell.press("ctrl-k");
+        shell.type_text(name);
+        shell.press("enter");
+        shell.expect_entry(name, "read a rule");
+    }
+    shell.press("alt-left");
+    shell.expect_entry("Levitate", "Back");
     // Of two files with one id, Recent keeps the one that the DM opened.
     let (wolf, _) = conflict_wolf(&mut shell);
     shell.update_and_notify(|root| {
@@ -311,6 +342,7 @@ fn a_search_by_keys_and_the_way_back() {
     let recent = open.into_iter().chain(recent.into_iter().map(|row| row.1));
     let recent: Vec<String> = recent.take(5).collect();
     assert!(!recent.is_empty());
+    assert_eq!(&recent[1..3], ["Levitate", "Moonbeam"]);
     choose_other_campaign(&mut shell);
     assert!(shell.lookup_query().is_empty());
     assert!(shell.read_app(|app| app.lookup.recent().is_empty()
@@ -371,6 +403,7 @@ fn a_search_by_keys_and_the_way_back() {
 #[test]
 fn each_way_to_an_entry_shows_the_words_that_go_with_it() {
     let mut shell = Shell::new("ways-to-an-entry", Seed::Campaign);
+    shell.screen_reader();
     shell.expect_index();
     let guard = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
@@ -427,6 +460,7 @@ press alt-right              | [storm notes] Acid Arrow, no row, entry",
         shell.type_text(name);
         shell.click("id:lookup-open");
         assert_eq!((shell.page(), shell.lookup_open()), (to, false));
+        expect_document(&mut shell, name);
         shell.press("ctrl-f");
         shell.expect_target("Find", name);
         shell.expect_unclipped("Find");
@@ -479,6 +513,14 @@ fn follow_ways(shell: &mut Shell, table: &str) {
             ),
         });
         let open = open.unwrap_or_else(|| "-".to_owned());
+        if on.ends_with("enter") || on.starts_with("id:lookup-result-") {
+            if page == Page::Library {
+                // Enter from Library search keeps typing there. Ctrl+F goes to the open entry.
+                shell.expect_focus("id:library-search");
+            } else {
+                expect_document(shell, &open);
+            }
+        }
         let row = row.map_or("no row".to_owned(), |row| format!("row {row}"));
         // Ctrl+F finds in the entry when the entry has the keyboard, else it goes to the search.
         shell.press("ctrl-f");
@@ -656,6 +698,12 @@ fn a_long_list_keeps_its_choice_and_its_place() {
     shell.press("enter");
     let showing = shell.read_app(|app| app.lookup.showing());
     assert!(matches!(showing, Showing::Written(_)));
+    shell.screen_reader();
+    let name = shell.read_app(|app| match showing {
+        Showing::Written(at) => app.lookup.written_at(at).unwrap().title.clone(),
+        _ => unreachable!(),
+    });
+    expect_document(&mut shell, &name);
     let scrolled = shell.update(|root, _, _| {
         let view = root.pages.lookup.written.as_ref();
         view.expect("the open event").scroll.offset().y
@@ -1094,6 +1142,11 @@ fn npc_in_lookup() {
     for link in ["Guard", "Watch House"] {
         shell.click(link);
         assert_eq!(shell.lookup_entry_name().as_deref(), Some(link));
+        if link == "Watch House" {
+            let recent = shell.read_app(|app| app.lookup.recent());
+            let names: Vec<_> = recent.iter().take(2).map(|row| row.1.as_str()).collect();
+            assert_eq!(names, ["Rook Ambry", "Guard"]);
+        }
         shell.press("alt-left");
         shell.expect_entry("Rook Ambry", "Alt+Left after a link is Lookup's");
     }

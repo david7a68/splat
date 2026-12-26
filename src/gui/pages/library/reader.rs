@@ -566,11 +566,14 @@ fn entry(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let campaign = root.app.campaigns.active_id();
-    root.pages.library.show_file(campaign, &file);
     let library = &mut root.app.library;
     if let Some((_, found)) = library.lookup_match.take_if(|(at, _)| *at == file) {
+        library.jump(&file);
         root.pages.library.find.restore_match(found, window, cx);
     }
+    root.pages
+        .library
+        .show_file(campaign, &file, library.passage(&file));
     let head = head(root, width, window, cx);
     let library = &root.app.library;
     let (source, editable) = (library.source, library.editable());
@@ -600,14 +603,7 @@ fn entry(
     let duplicates = duplicates(root, &file, cx);
     let mut footer = corrections(root, index, cx);
     footer.extend(results(root, cx));
-    let body = div()
-        .w_full()
-        .when(fixed, |view| view.h_full())
-        .on_mouse_down(
-            gpui::MouseButton::Left,
-            cx.listener(|root, _, _, _| root.app.library.use_reader()),
-        )
-        .child(body);
+    let body = div().w_full().when(fixed, |view| view.h_full()).child(body);
     let id = format!("library-reader-{:?}-{}", file.0, file.1);
     let mut pane = kit::Pane::new(id)
         .header(head)
@@ -621,12 +617,17 @@ fn entry(
         false => pane.scroll(&root.pages.library.scroll),
     };
     let pane = pane
-        .find_in_header(&root.pages.library.find)
+        .find_in_header(&root.pages.library.find, root.app.library.title())
         .messages(footer);
     let reader = kit::layer::scroll_room(pane.note_column(), px(0.));
+    let reader = kit::panes::on_read(reader, cx, |root| {
+        if root.app.library.use_reader() {
+            // A link can leave this visit before another frame draws it.
+            root.places.observe_from(&root.app, None);
+        }
+    });
     kit::tabs::scope(reader, "library-mode")
         .when_some(span.limit(), |reader, limit| reader.max_w(limit))
-        .on_scroll(cx.listener(|root, _, _, _| root.app.library.use_reader()))
         .min_h_0()
         .into_any_element()
 }
@@ -635,6 +636,7 @@ fn entry(
 pub(super) fn editor_handle(
     root: &mut SplatRoot,
     key: &str,
+    words: &SharedString,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (kit::EditorHandle, bool) {
@@ -642,14 +644,40 @@ pub(super) fn editor_handle(
     // A new entry can take the path of one that is gone. It gets its own history.
     let note = root.app.library.open_note();
     let id = note.and_then(|note| Some(note.entry.as_ref()?.id));
-    let kept = state.editor.take().filter(|((kept, of), _)| {
-        let other = of.zip(id).is_some_and(|(of, id)| of != id);
-        *kept == key && !other
+    let (campaign, _, passage) = state.places.last().expect("an editor has a visit").0;
+    let mut now = super::EditorVisit {
+        campaign,
+        key: key.to_owned(),
+        entry: id,
+        passage,
+    };
+    let kept = state.editor.take().and_then(|(old, handle)| {
+        let other = old.entry.zip(id).is_some_and(|(of, id)| of != id);
+        let reuse = old.campaign == campaign && old.key == key && !other;
+        if reuse {
+            now.entry = id.or(old.entry);
+        }
+        // Saving a repair can give the open file its id without starting another visit.
+        let same = reuse && old.passage == passage;
+        if !same {
+            let limit = crate::places::KEPT + 1;
+            *crate::gui::pages::world::reader::recent(
+                &mut state.carets,
+                old,
+                limit,
+                usize::default,
+            ) = handle.caret(cx);
+        }
+        reuse.then_some((handle, same))
     });
-    let returning = kept.is_some();
-    let ((_, of), handle) =
-        kept.unwrap_or_else(|| ((String::new(), id), kit::EditorHandle::new(window, cx)));
-    state.editor = Some(((key.to_owned(), id.or(of)), handle.clone()));
+    let (handle, mut returning) =
+        kept.unwrap_or_else(|| (kit::EditorHandle::new(window, cx), false));
+    if !returning && let Some((_, at)) = state.carets.iter().find(|(at, _)| *at == now) {
+        handle.show_words(words.clone(), window, cx);
+        handle.set_caret(*at, cx);
+        returning = true;
+    }
+    state.editor = Some((now, handle.clone()));
     (handle, returning)
 }
 
@@ -661,9 +689,9 @@ fn editor(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let key = format!("{:?}-{}", file.0, file.1);
-    let (handle, returning) = editor_handle(root, &key, window, cx);
+    let draft = SharedString::from(root.app.library.draft.shared());
+    let (handle, returning) = editor_handle(root, &key, &draft, window, cx);
     let library = &mut root.app.library;
-    let draft = library.draft.shared();
     if let Some(focus) = library.focus.take() {
         handle.show_words(draft.clone(), window, cx);
         handle.focus(window, cx);
@@ -891,7 +919,13 @@ fn land_link(root: &mut SplatRoot, id: Uuid, heading: Option<String>) {
         && reading.id == id
     {
         let state = &mut root.pages.library;
-        state.show_file(root.app.campaigns.active_id(), &reading.file);
+        let library = &mut root.app.library;
+        let passage = if heading.is_some() {
+            library.jump(&reading.file)
+        } else {
+            library.passage(&reading.file)
+        };
+        state.show_file(root.app.campaigns.active_id(), &reading.file, passage);
         let column = state.scroll.clone();
         state.asked.ask(reading, id, heading, &column);
     }

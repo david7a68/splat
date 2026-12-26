@@ -76,6 +76,9 @@ impl View {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Place {
     pub file: FileId,
+    /// An explicit jump can leave and enter the same file.
+    #[serde(skip)]
+    pub passage: u64,
     /// The entry in the file, if it could be read.
     pub id: Option<Uuid>,
     pub view: View,
@@ -95,6 +98,7 @@ impl Place {
         let (scope, section) = (self.view.scope, self.view.section);
         Self {
             file: self.file.clone(),
+            passage: 0,
             id: self.id,
             view: View {
                 scope,
@@ -447,12 +451,14 @@ impl Library {
         self.best_opens = self.view.searching() && !self.draft_holds();
     }
 
-    /// The DM reads the entry that the list opened, so it is the DM's own choice now.
-    pub fn use_reader(&mut self) {
-        if self.opened_by == OpenedBy::Preview {
-            self.opened_by = OpenedBy::Dm;
-            self.count_recent();
+    /// True when the DM starts reading the entry that the list opened.
+    pub fn use_reader(&mut self) -> bool {
+        if self.opened_by != OpenedBy::Preview {
+            return false;
         }
+        self.opened_by = OpenedBy::Dm;
+        self.count_recent();
+        true
     }
 
     pub fn choose_scope(&mut self, scope: Scope) {

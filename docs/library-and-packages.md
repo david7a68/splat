@@ -48,7 +48,8 @@ For a link by name, a campaign copy takes the place of its original when
 both match. If several entries still match, choose one. A link by ID keeps
 its destination. Use Alt+Left and Alt+Right
 to go back and forward. These keys follow Lookup’s history while the keyboard
-is in Lookup. Elsewhere they follow the window’s history.
+is in Lookup. Elsewhere they follow the window’s history. In Library, use
+Alt+Left after a link to a heading to return to your place, even in the same entry.
 
 Use **Open in Lookup** to keep one entry in view as you browse others
 in Library. The menu of a row (right-click or Shift+F10) has the same acts as
