@@ -54,6 +54,7 @@ pub(crate) struct Gallery {
     layouts: layouts::Samples,
     receipt: Option<gpui::SharedString>,
     pub name: String,
+    sample_code: Option<String>,
     pub remember: bool,
     pub sync: bool,
     filter: Filter,
@@ -414,9 +415,27 @@ fn controls<V: Host>(
             kit::Answer::Took
         });
     let value = kit::Button::value("g-value", "watch captain").name("Change occupation");
+    let code = kit::TextField::new(
+        "g-code",
+        gallery
+            .sample_code
+            .clone()
+            .unwrap_or_else(|| "sample-code".into()),
+    )
+    .name("Sample code")
+    .masked("sample code")
+    .on_change(kit::on_edit(cx, |root, words: &str| {
+        root.gallery_mut().sample_code = Some(words.to_owned())
+    }));
     let values = row()
         .child(value.on_click(press(cx, "Change occupation")))
-        .child(next);
+        .child(next)
+        .child(
+            kit::h_flex()
+                .gap(S)
+                .child(kit::secondary_text("Sample code"))
+                .child(div().w(px(240.)).child(code)),
+        );
     let rematch = {
         let picker = kit::Picker::new("g-picker-rematch", "Rematch", Fights, cx);
         match gallery.rematch {

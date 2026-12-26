@@ -120,10 +120,14 @@ pub(super) fn render(
         column = column.child(help).child(kit::help(
             "Keep your cookie private. Splat sends it only to D&D Beyond. Sign in for this session or select Remember to save the cookie in your password manager.",
         ));
-        let field = TextField::new("session_cookie", settings.cookie().to_owned())
-            .placeholder("Paste sign-in cookie")
+        let (paste, hint) = match settings.pasted_cookie() {
+            Some(paste) => (paste, "Paste sign-in cookie"),
+            None => ("", "Paste a new cookie to replace it"),
+        };
+        let field = TextField::new("session_cookie", paste.to_owned())
+            .placeholder(hint)
             .name("Paste sign-in cookie")
-            .masked()
+            .masked("sign-in cookie")
             .disabled(busy)
             .focus(focus_cookie && !busy)
             .on_enter(kit::on_act(cx, connect))

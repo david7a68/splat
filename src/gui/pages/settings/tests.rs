@@ -7,6 +7,69 @@ use crate::gui::harness::{MouseInput, Shell};
 use crate::settings::Account;
 use crate::{Page, SettingsTab};
 use gpui::px;
+
+fn expect_show_button(shell: &mut Shell, field: &str, show: &str) {
+    use crate::gui::theme::MIN_TARGET;
+    let input = shell.expect_unclipped(field);
+    let button = shell.expect_unclipped(show);
+    assert!(button.size.width >= MIN_TARGET && button.size.height >= MIN_TARGET);
+    assert!(input.right() < button.left() && input.center().y == button.center().y);
+}
+
+/// Called after any layout capture. A shown paste must stay out of pictures.
+#[track_caller]
+fn expect_long_paste(shell: &mut Shell, field: &str, hide: &str) -> String {
+    shell.screen_reader();
+    let long = "a3B8-Wx9".repeat(20);
+    shell.click(field);
+    shell.press("ctrl-a");
+    shell.insert_text(&long);
+    let masked = crate::gui::kit::field::field_mask();
+    let visible = crate::gui::kit::field::visible_paste();
+    assert!(shell.inspect(&masked));
+    let caret_x = || {
+        let (caret, room, _) = crate::gui::kit::probe::caret().expect("caret in the paste field");
+        assert!(room.contains(&caret.center()));
+        caret.left() - room.left()
+    };
+    let editing = caret_x();
+    shell.press("tab space end");
+    shell.expect_accessible_focus(hide);
+    let last = shell.inspect(&visible);
+    assert_eq!(last.end, long.len(), "End shows the last character");
+    assert!(last.start > long.len() / 2);
+    shell.press("home");
+    let first = shell.inspect(&visible);
+    assert_eq!(first.start, 0, "Home shows the first character");
+    assert!(first.end < long.len() / 2);
+    let mut view = first;
+    while view.end < long.len() {
+        shell.press("right");
+        let next = shell.inspect(&visible);
+        assert!(next.start > view.start && next.start < view.end && next.end > view.end);
+        view = next;
+    }
+    assert_eq!(view, last);
+    shell.press("left");
+    let previous = shell.inspect(&visible);
+    assert!(previous.start < view.start && previous.end > view.start);
+    shell.expect_accessible_focus(hide);
+    assert!(!shell.accessibility_tree().to_string().contains(&long));
+    shell.press("enter");
+    assert!(shell.inspect(&masked));
+    shell.press("space");
+    assert_eq!(
+        shell.inspect(&visible).start,
+        0,
+        "Show starts at the beginning"
+    );
+    shell.press("shift-tab");
+    shell.expect_accessible_focus(field);
+    assert!(shell.inspect(&masked));
+    assert_eq!(caret_x(), editing);
+    long
+}
+
 #[track_caller]
 fn expect_local_draft(shell: &mut Shell) {
     assert!(shell.read_app(|app| {
@@ -123,6 +186,28 @@ fn account_states() {
     shell.press("enter");
     shell.expect_accessible_focus("Paste sign-in cookie");
     shell.type_text("synthetic-not-a-real-cookie");
+    let masked = crate::gui::kit::field::field_mask();
+    assert!(shell.inspect(&masked));
+    shell.press("tab");
+    shell.expect_accessible_focus("Show sign-in cookie");
+    shell.press("enter");
+    shell.expect_accessible_focus("Hide sign-in cookie");
+    assert!(!shell.inspect(&masked));
+    shell.accessible("PasswordInput", "Paste sign-in cookie");
+    assert!(
+        !shell
+            .accessibility_tree()
+            .to_string()
+            .contains("synthetic-not-a-real-cookie")
+    );
+    shell.press("space");
+    assert!(shell.inspect(&masked));
+    shell.press("enter");
+    assert!(!shell.inspect(&masked));
+    shell.focus_window_again();
+    assert!(shell.inspect(&masked));
+    shell.press("shift-tab");
+    shell.expect_accessible_focus("Paste sign-in cookie");
     shell.press("enter");
     assert!(shell.poll_until(200, |shell| {
         shell.read_app(|app| app.settings.account() == Account::Failed)
@@ -203,6 +288,58 @@ fn account_states() {
     shell.update_app(|app| app.settings.simulate(Account::NotConnected));
     assert!(shell.read_app(|app| app.party.sync_stopped));
 }
+
+#[test]
+fn a_previous_sign_in_is_never_in_the_paste_field() {
+    let mut shell = settings("settings-expired", Seed::Campaign);
+    shell.update_app(|app| app.settings.simulate_expiry());
+    assert!(
+        shell.read_app(|app| app.settings.connect_ready() && app.settings.saved_change().is_none())
+    );
+    shell.expect_no_target("Show sign-in cookie", "only a fresh paste can be shown");
+    shell.expect_unclipped("Hint for Paste sign-in cookie: Paste a new cookie to replace it");
+    shell.capture("settings__03-expired-sign-in__1200x800");
+    shell.type_in("Paste sign-in cookie", "replacement");
+    shell.expect_unclipped("Show sign-in cookie");
+    assert!(
+        shell.read_app(|app| app.settings.cookie() == "replacement"
+            && app.settings.saved_change() == Some(true))
+    );
+    shell.press("ctrl-z");
+    assert!(shell.read_app(|app| app.settings.pasted_cookie().unwrap_or_default().is_empty()));
+    assert!(
+        shell.read_app(|app| app.settings.connect_ready() && app.settings.saved_change().is_none())
+    );
+    shell.expect_no_target("Show sign-in cookie", "Undo restores only the retry");
+    shell.expect_unclipped("Hint for Paste sign-in cookie: Paste a new cookie to replace it");
+    shell.press("ctrl-shift-z");
+    assert!(shell.read_app(|app| app.settings.saved_change() == Some(true)));
+    shell.expect_unclipped("Show sign-in cookie");
+    shell.press("ctrl-a backspace");
+    shell.expect_no_target(
+        "Show sign-in cookie",
+        "clearing the replacement restores the retry",
+    );
+    shell.expect_unclipped("Hint for Paste sign-in cookie: Paste a new cookie to replace it");
+    assert!(
+        shell.read_app(|app| app.settings.connect_ready() && app.settings.saved_change().is_none())
+    );
+    shell.click("id:account-remember");
+    shell.click("Connect");
+    shell.expect_unclipped("Remove and connect");
+    shell.click("Keep the sign-in");
+    shell.click("Cancel sign-in");
+    shell.click("Connect…");
+    shell.press("ctrl-z");
+    assert!(
+        shell.read_app(|app| !app.settings.connect_ready() && app.settings.cookie().is_empty())
+    );
+    shell.expect_no_target(
+        "Show sign-in cookie",
+        "Cancel clears the paste and the retry",
+    );
+}
+
 #[test]
 fn a_campaign_gets_its_name_in_its_row() {
     let mut shell = settings("settings", Seed::Campaign);
@@ -702,6 +839,7 @@ fn campaign_and_account_layout() {
         |shell| {
             shell.expect_primary("Connect");
             let cookie = shell.expect_unclipped("Paste sign-in cookie");
+            expect_show_button(shell, "Paste sign-in cookie", "Show sign-in cookie");
             let cancel = shell.expect_unclipped("Cancel sign-in");
             let connect = shell.expect_unclipped("Connect");
             assert!(cancel.right() < connect.left() && connect.right() < cookie.right());
@@ -713,12 +851,57 @@ fn campaign_and_account_layout() {
             let folder = shell.expect_unclipped("Folder");
             let add = shell.expect_unclipped("id:campaign-add");
             assert!(name.bottom() < folder.top() && folder.bottom() < add.top());
+            let long = expect_long_paste(shell, "Paste sign-in cookie", "Hide sign-in cookie");
+            assert!(
+                shell.read_app(|app| app.settings.pasted_cookie() == Some(long.as_str())
+                    && app.settings.account() == Account::NotConnected)
+            );
             (cookie.left() >= name.right(), name.size.width)
         },
     );
     assert!(!sizes.minimum.0 && !sizes.narrow.0);
     assert!(sizes.desktop.0 && sizes.tall.0 && sizes.full_4k.0);
 }
+
+#[test]
+fn pasted_keys_layout() {
+    let widths = crate::gui::harness::layout(
+        "settings-pasted-keys",
+        Seed::Campaign,
+        |shell| {
+            shell.click_through(&[
+                "Settings",
+                "Recording and processing",
+                "Transcript and summary service",
+                "Anthropic",
+            ]);
+            shell.type_in("Speech API key", "speech-fixture");
+            shell.type_in("Transcript and summary API key", "text-fixture");
+        },
+        |shell| {
+            expect_show_button(
+                shell,
+                "Transcript and summary API key",
+                "Show Transcript and summary API key",
+            );
+            shell.click("Speech API key");
+            shell.press("tab");
+            expect_show_button(shell, "Speech API key", "Show Speech API key");
+            let width = shell.expect_unclipped("Speech API key").size.width;
+            let long = expect_long_paste(shell, "Speech API key", "Hide Speech API key");
+            assert!(shell.read_app(|app| {
+                app.processing
+                    .key_view(crate::credentials::KeySlot::Speech)
+                    .typing
+                    == long
+            }));
+            width
+        },
+    );
+    assert!(widths.minimum < widths.compact);
+    assert!(widths.desktop <= widths.full_4k);
+}
+
 #[test]
 fn recording_tab() {
     let mut shell = settings("settings-recording", Seed::Campaign);
@@ -904,8 +1087,50 @@ fn recording_keys_and_conflicts() {
     assert_eq!(local_keys, 2);
     shell.click("Discard");
     shell.click_through(&["Transcript and summary service", "Anthropic"]);
+    let long = expect_long_paste(
+        &mut shell,
+        "Transcript and summary API key",
+        "Hide Transcript and summary API key",
+    );
+    assert!(shell.read_app(|app| {
+        let key = app.processing.key_view(KeySlot::Llm);
+        key.typing == long && key.pending.is_none() && !key.saved
+    }));
+    shell.press("ctrl-a backspace");
     shell.type_in("Speech API key", "speech-fixture");
+    let speech = crate::gui::kit::field::field_mask();
     shell.type_in("Transcript and summary API key", "text-fixture");
+    let text = crate::gui::kit::field::field_mask();
+    assert!(shell.inspect(&speech) && shell.inspect(&text));
+    shell.press("tab");
+    shell.expect_accessible_focus("Show Transcript and summary API key");
+    shell.press("space");
+    let hide = "Hide Transcript and summary API key";
+    shell.expect_accessible_focus(hide);
+    assert_eq!(shell.accessible("Button", hide)["toggled"], "True");
+    shell.accessible("Button", "Show Speech API key");
+    shell.accessible("PasswordInput", "Transcript and summary API key");
+    assert!(shell.inspect(&speech) && !shell.inspect(&text));
+    assert!(
+        !shell
+            .accessibility_tree()
+            .to_string()
+            .contains("text-fixture")
+    );
+    shell.press("enter");
+    assert!(shell.inspect(&text));
+    shell.click("Speech API key");
+    shell.press("tab");
+    shell.expect_accessible_focus("Show Speech API key");
+    let show = shell.expect_unclipped("Show Speech API key");
+    shell.press("enter");
+    assert_eq!(shell.expect_unclipped("Hide Speech API key"), show);
+    assert!(!shell.inspect(&speech) && shell.inspect(&text));
+    shell.click("Show Transcript and summary API key");
+    assert!(shell.inspect(&speech) && !shell.inspect(&text));
+    shell.press("shift-tab");
+    shell.expect_accessible_focus("Transcript and summary API key");
+    assert!(shell.inspect(&text));
     let typing = |shell: &mut Shell| {
         shell.read_app(|app| {
             [KeySlot::Speech, KeySlot::Llm].map(|slot| app.processing.key_view(slot).typing)
@@ -935,6 +1160,10 @@ fn recording_keys_and_conflicts() {
     shell.click("Save settings");
     let remove = "Remove transcript and summary key (Anthropic): Transcript and summary API key";
     assert!(shell.poll_until(200, |shell| shell.has_target(remove)));
+    shell.expect_no_target(
+        "Show Transcript and summary API key",
+        "a saved key stays private",
+    );
     shell.type_in("Transcript and summary API key", "second");
     shell.press("ctrl-s");
     shell.expect_unclipped("Replace and save");

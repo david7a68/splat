@@ -615,7 +615,10 @@ folder before creating more files.
    **Stop recording** in the header to finish.
 3. In **Settings → Recording and processing**, choose the speech service
    and the service for **Transcript and summary**. Paste the keys each service
-   needs. Select **Save settings** (Ctrl+S). Confirm any key replacements.
+   needs. To check a paste, press Tab and then Space on **Show**.
+   Use Left and Right to scroll. Home and End go to the first and last characters.
+   The key hides when you leave the button. You cannot show a saved key.
+   Select **Save settings** (Ctrl+S). Confirm any key replacements.
 4. Choose **Recordings** from the left panel menu. On the recording’s row, check which service will receive the
    audio and text before you select **Process**. If a setting is missing, select
    the message to go to that field. You can keep working during processing.

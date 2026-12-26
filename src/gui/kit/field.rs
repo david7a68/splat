@@ -12,7 +12,9 @@ use gpui::{
 };
 use gpui_base::input::{InputBaseState, InputMode, InputModeKind, TextareaMode};
 use gpui_component::Sizable as _;
-use gpui_component::input::{Input, InputEvent, InputState, Redo, Textarea, TextareaState, Undo};
+use gpui_component::input::{
+    Input, InputContentType, InputEvent, InputState, Redo, Textarea, TextareaState, Undo,
+};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -303,7 +305,7 @@ struct FieldSettings {
     placeholder: SharedString,
     name: Option<SharedString>,
     warning: Option<SharedString>,
-    masked: bool,
+    masked: Option<SharedString>,
     disabled: bool,
     width: Option<gpui::Pixels>,
     on_change: Option<OnChange>,
@@ -396,7 +398,7 @@ impl TextField {
     }
 
     fn state(&self, window: &mut Window, cx: &mut App) -> Entity<FieldState<InputMode>> {
-        let (placeholder, masked) = (self.set.placeholder.clone(), self.set.masked);
+        let (placeholder, masked) = (self.set.placeholder.clone(), self.set.masked.is_some());
         window.use_keyed_state(self.id.clone(), cx, |window, cx| {
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
@@ -421,7 +423,7 @@ impl TextField {
         in set:
         search,
         tight,
-        masked,
+        masked(text),
         keeps_on_escape,
         keys_edit,
         name(text),
@@ -489,16 +491,104 @@ impl TextField {
         id: impl Into<ElementId>,
         configure: impl FnOnce(super::Button) -> super::Button,
     ) -> Div {
-        super::h_flex()
-            .gap(S)
-            .child(div().flex_1().min_w_0().child(self))
-            .child(configure(super::Button::quiet(id, "Browse…")))
+        with_button(self, configure(super::Button::quiet(id, "Browse…")))
     }
 
     pub fn clearable(mut self, id: impl Into<ElementId>, name: &'static str) -> Self {
         self.clear = Some((id.into(), name));
         self
     }
+}
+
+fn with_button(field: impl IntoElement, button: super::Button) -> Div {
+    super::h_flex()
+        .gap(S)
+        .child(div().flex_1().min_w_0().child(field))
+        .child(button)
+}
+
+/// A paste is visible only while its own button has the keyboard. A new paste starts hidden.
+fn mask_button(
+    id: ElementId,
+    subject: SharedString,
+    input: &Entity<InputState>,
+    available: bool,
+    replaced: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<super::Button> {
+    let keyboard = super::focus::own_stop(&id, window, cx);
+    let was_shown = !input.read(cx).presentation().is_masked();
+    let shown = was_shown
+        && available
+        && !replaced
+        && keyboard.is_focused(window)
+        && window.is_window_active();
+    // Dots and letters have different widths. Check the paste from its start and
+    // give the editor its own view back unless the DM clicked a different letter.
+    let position = window.use_keyed_state((id.clone(), "masked-position"), cx, |_, _| {
+        (0, gpui::Point::default())
+    });
+    let input = input.clone();
+    let toggle = move |window: &mut Window, cx: &mut App| {
+        input.update(cx, |input, cx| {
+            if input.presentation().is_masked() {
+                position.update(cx, |at, _| *at = (input.cursor(), input.scroll_offset()));
+                input.set_scroll_offset(Default::default(), cx);
+            } else {
+                let (caret, offset) = *position.read(cx);
+                if !replaced && input.cursor() == caret {
+                    input.set_scroll_offset(offset, cx);
+                }
+            }
+            input.toggle_masked(window, cx);
+        });
+    };
+    if was_shown && !shown {
+        toggle(window, cx);
+    }
+    if !available {
+        return None;
+    }
+    let (verb, other) = if shown {
+        ("Hide", "Show")
+    } else {
+        ("Show", "Hide")
+    };
+    Some(
+        super::Button::secondary(id, verb)
+            .reserve_label(other)
+            .name(format!("{verb} {subject}"))
+            .selected(shown)
+            .track(&keyboard)
+            .on_click(move |_, window, cx| {
+                window.focus(&keyboard, cx);
+                toggle(window, cx);
+                window.refresh();
+            }),
+    )
+}
+
+/// The button keeps focus. Each move overlaps the previous view, even for a narrow field.
+fn read_paste(row: Div, input: Entity<InputState>) -> Div {
+    row.on_key_down(move |event, _, cx| {
+        let field = input.read(cx);
+        if field.presentation().is_masked() || event.keystroke.modifiers.modified() {
+            return;
+        }
+        let mut offset = field.scroll_offset();
+        let half = field.input_bounds().size.width / 2.;
+        // The input clamps this offset to its laid-out text.
+        offset.x = match event.keystroke.key.as_str() {
+            "home" => gpui::Pixels::ZERO,
+            "end" => gpui::Pixels::MIN,
+            "left" => offset.x + half,
+            "right" => offset.x - half,
+            _ => return,
+        };
+        input.update(cx, |input, cx| input.set_scroll_offset(offset, cx));
+        cx.stop_propagation();
+    })
 }
 
 /// Clear takes the words out of a field and leaves the keyboard in it.
@@ -532,6 +622,7 @@ impl RenderOnce for TextField {
             .clone()
             .unwrap_or_else(|| self.state(window, cx));
         let (value, set) = (self.value, self.set);
+        let replaced = set.masked.is_some() && state.read(cx).last != value;
         let left = set.on_blur.clone();
         state.update(cx, |state, cx| {
             state.on_blur = set.on_blur;
@@ -586,9 +677,24 @@ impl RenderOnce for TextField {
         if let Some(reason) = set.warning {
             element = element.aria_description(reason);
         }
-        if set.masked {
-            element = element.mask_toggle();
-        }
+        let button = if let Some(subject) = set.masked {
+            // A focused input is always masked. Keep the value private for screen readers
+            // when the button reveals it, without inviting password autofill while typing.
+            if !focused {
+                element = element.content_type(InputContentType::Password);
+            }
+            mask_button(
+                (self.id.clone(), "visibility").into(),
+                subject,
+                &input,
+                !value.is_empty() && !set.disabled,
+                replaced,
+                window,
+                cx,
+            )
+        } else {
+            None
+        };
         let inset = if set.tight { XS } else { S };
         let mut frame = frame(focused, CONTROL_HEIGHT, false)
             .h(CONTROL_HEIGHT)
@@ -731,7 +837,11 @@ impl RenderOnce for TextField {
             frame
         };
         let frame = super::control_as(frame, &self.id, name, gpui::Role::TextInput);
-        target(frame, element_name(&self.id))
+        let frame = target(frame, element_name(&self.id));
+        match button {
+            Some(button) => read_paste(with_button(frame, button), input),
+            None => frame,
+        }
     }
 }
 
@@ -1269,12 +1379,43 @@ thread_local! {
 }
 
 #[cfg(test)]
+fn focused_input() -> Entity<InputState> {
+    FOCUSED_INPUT
+        .with(|kept| kept.borrow().clone())
+        .expect("a field with the keyboard")
+}
+
+/// Read the actual mask of this field after the keyboard has moved to a button.
+#[cfg(test)]
+pub(crate) fn field_mask() -> impl Fn(&App) -> bool {
+    let input = focused_input();
+    move |cx| input.read(cx).presentation().is_masked()
+}
+
+/// Which whole characters of a shown paste fit in the field, without returning its words.
+#[cfg(test)]
+pub(crate) fn visible_paste() -> impl Fn(&App) -> Range<usize> {
+    let input = focused_input();
+    move |cx| {
+        let input = input.read(cx);
+        assert!(!input.presentation().is_masked());
+        let room = input.input_bounds();
+        let words = input.value();
+        let mut visible = words.char_indices().filter_map(|(start, ch)| {
+            let bytes = start..start + ch.len_utf8();
+            let at = input.range_to_bounds(&bytes)?;
+            (at.size.width > gpui::px(0.) && at.left() >= room.left() && at.right() <= room.right())
+                .then_some(bytes)
+        });
+        let first = visible.next().expect("at least one whole character");
+        first.start..visible.next_back().unwrap_or(first).end
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut App) {
     use gpui::EntityInputHandler as _;
-    let input = FOCUSED_INPUT
-        .with(|kept| kept.borrow().clone())
-        .expect("a field with the keyboard");
-    input.update(cx, |input, cx| {
+    focused_input().update(cx, |input, cx| {
         input.replace_and_mark_text_in_range(None, text, None, window, cx);
     });
 }

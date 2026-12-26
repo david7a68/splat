@@ -159,6 +159,15 @@ const RULES: &[Rule] = &[
     },
     // Which part draws it.
     Rule {
+        name: "password-toggle",
+        within: GUI,
+        except: &[],
+        find: Any(&[". mask_toggle ("]),
+        fix: "Use TextField::masked with the name of the paste so Tab reaches its own Show button",
+        bad: &["fn f() { input.mask_toggle(); }"],
+        good: &[r#"fn f() { field.masked("sign-in cookie"); }"#],
+    },
+    Rule {
         name: "page-widget",
         within: PAGES,
         except: &[],
