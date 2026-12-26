@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design::ResultOrder;
-use crate::gui::theme::Density;
+use crate::gui::theme::{Density, FORM_WIDTH, ICON_SLOT};
 use crate::lookup::ContentIndex;
 use crate::world::StartFight;
 use gpui::FocusHandle;
@@ -64,8 +64,14 @@ pub(crate) fn blocked(root: &SplatRoot, creature: Uuid) -> Option<String> {
 
 /// `Add to <name>`: the open encounter takes the creature with one press.
 pub(crate) fn open_label(root: &SplatRoot) -> Option<String> {
-    let (_, name) = root.app.encounters.open_place()?;
-    let name = crate::matching::cut_around(&name, 0, NAME_WIDTH);
+    let page = &root.app.encounters;
+    let (id, name) = page.open_place()?;
+    let plain = splat_encounters_ui::encounters::shown_name(page.encounter_name(id)?);
+    let name = if name == plain {
+        crate::matching::cut_around(&name, 0, NAME_WIDTH)
+    } else {
+        crate::matching::cut_from(&name, name.len(), NAME_WIDTH, NAME_WIDTH)
+    };
     Some(format!("Add to {name}"))
 }
 
@@ -300,9 +306,15 @@ pub(crate) fn dialog(
             0 => button.focus_handle(&form.first),
             _ => button,
         });
+        if let Some(summary) = &place.summary {
+            places = places.child(
+                kit::text::one_line(Type::Small, colors().muted, summary.clone()).pl(S + ICON_SLOT),
+            );
+        }
     }
     let all = editor::GroupOwners { unsaved: true };
     let other = kit::Picker::new("add-to-other", "Another encounter", all, cx)
+        .choices_width(FORM_WIDTH)
         .placeholder("Find another encounter")
         .search_name("Find an encounter")
         .density(Density::Read)

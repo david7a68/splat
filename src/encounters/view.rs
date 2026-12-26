@@ -81,6 +81,10 @@ impl Encounters {
         let (Some(snapshot), Some(group)) = (&self.snapshot, self.group(group)) else {
             return String::new();
         };
+        Self::member_cost(snapshot, group)
+    }
+
+    pub(super) fn member_cost(snapshot: &Snapshot, group: &Doc<Team>) -> String {
         let (mut faults, mut join, mut xp) = (!group.unread().is_empty(), 0, Some(0_u64));
         for row in &group.rows {
             let values = Overrides::parse(&row.overrides);

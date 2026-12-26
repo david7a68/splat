@@ -510,7 +510,8 @@ pub(super) fn render(
             })
             .main(new_button(root, "encounters-new", false, cx));
     }
-    let fixed = matches!(body, Body::Ledger(_) | Body::Empty(_));
+    let fixed = matches!(body, Body::Ledger(_))
+        || matches!(&body, Body::Empty(issues) if issues.is_empty());
     let content = match body {
         Body::Reading => {
             let reading = kit::reading("Reading this campaign…");
@@ -564,12 +565,36 @@ fn issues(issues: &[String], root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
     let count = issues.len();
     let section = kit::Section::new(id, content_issue_count(count), failed && count <= 3);
     let words = issues.iter().enumerate().map(|(at, issue)| {
-        let file = root.app.encounters.issue_file(issue);
-        let ways = file.map(|file| kit::OpenFile::links(&format!("encounters-issue-{at}"), file));
-        kit::wrapping_row()
-            .gap_x(S)
-            .child(kit::secondary_text(issue.clone()))
-            .children(ways.into_iter().flatten())
+        let label = kit::secondary_text(issue.clone()).w_full().min_w_0();
+        let row = kit::v_flex().w_full().child(label);
+        let links = kit::wrapping_row().gap_x(S);
+        let id = format!("encounters-issue-{at}");
+        match root.app.encounters.issue_files(issue) {
+            [file] => row.child(links.children(kit::OpenFile::links(&id, file))),
+            [first, second] => {
+                let campaign = root.app.campaigns.active_campaign();
+                let show = |file: &std::path::Path, label| {
+                    let relative = campaign
+                        .as_ref()
+                        .and_then(|c| file.strip_prefix(&c.path).ok());
+                    let name = relative.unwrap_or(file).display();
+                    let action = kit::OpenFile::Show(file.to_owned());
+                    kit::Link::new(name_id(format!("{id}-{label}")), label)
+                        .small()
+                        .name(format!("Show file: {name}"))
+                        .hint(file.display().to_string())
+                        .on_click(move |_, window, cx| {
+                            window.dispatch_action(Box::new(action.clone()), cx)
+                        })
+                };
+                row.child(
+                    links
+                        .child(show(first, "Show first file"))
+                        .child(show(second, "Show second file")),
+                )
+            }
+            _ => row,
+        }
     });
     let again = kit::Button::quiet("encounters-retry", "Try again")
         .density(Density::Read)
@@ -578,7 +603,7 @@ fn issues(issues: &[String], root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
         .on_click(page_act(cx, |page| page.reload()));
     let section = section.warning().children(words);
     let section = section.child(kit::button::line([again]));
-    div().pb(S).child(section)
+    div().w_full().min_w_0().pb(S).child(section)
 }
 
 fn ledger_body(
@@ -758,8 +783,14 @@ fn ledger_body(
     let panes = if stacked {
         let rows = (Density::Scan.row() + M) * count.max(1) as f32;
         let height = Density::Read.control() * 2.0 + M + S * 2.0 + rows;
-        let list = div()
-            .h(height)
+        // A repair can wrap to several lines. Give the warning and the first
+        // usable row their half of the page even with just one encounter.
+        let list = if ledger.issues.is_empty() {
+            div().h(height)
+        } else {
+            div().h_full()
+        };
+        let list = list
             .max_h(gpui::relative(0.5))
             .flex_none()
             .child(kit::KeyList::menu_room(left));
@@ -1033,6 +1064,7 @@ fn line(
     };
     let title = kit::text::lines(Type::Body, c.text, row.name.clone(), 2);
     let shown: &[&str] = match &row.kind {
+        RowKind::Draft { summary, .. } => &[summary],
         RowKind::Ready { planned, .. } => &[&row.detail, planned.as_deref().unwrap_or_default()],
         RowKind::Group { .. } => &[&row.creatures],
         _ => &[&row.detail],
@@ -1046,7 +1078,7 @@ fn line(
     let mut buttons = Vec::new();
     match &row.kind {
         RowKind::Unread(_) => {}
-        RowKind::Draft { id, group } => {
+        RowKind::Draft { id, group, summary } => {
             let kind = if *group {
                 "Unsaved group"
             } else {
@@ -1063,6 +1095,8 @@ fn line(
                     .min_w_0()
                     .child(held)
                     .children(warning)
+                    .child(small(summary))
+                    .children(excerpt.as_deref().map(small))
                     .into_any_element(),
             );
         }

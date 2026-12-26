@@ -5,6 +5,10 @@
 Select a row in **Encounters** to see its roster, notes and loot. **Resume fight**
 opens a saved fight at its current turn. **Edit encounter** opens the prepared encounter.
 
+Search also finds creatures and notes in drafts. When names match, check the folder or file.
+Two drafts without files get different numbers while the campaign is open. Check the roster
+and difficulty before you choose where to add a creature.
+
 1. Select **New encounter** and enter a name. The roster starts with the
    party from the last saved sheets. In **Party** under **Add participants**,
    remove or add individual members. **Add party** adds missing members.

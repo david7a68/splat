@@ -883,8 +883,8 @@ pub struct Catalogue {
     keys: BTreeMap<String, Uuid>,
     duplicate_keys: BTreeSet<String>,
     pub errors: Vec<String>,
-    /// The file of an error, for the commands beside its words.
-    pub error_files: BTreeMap<String, PathBuf>,
+    /// The files of an error, in the order that the message names them.
+    pub error_files: BTreeMap<String, Vec<PathBuf>>,
     pub manifest_problems: BTreeMap<Uuid, ManifestRepair>,
     pub unreadable: BTreeMap<Uuid, UnreadableNote>,
     claimed: Vec<IndexedEntry>,
@@ -1061,22 +1061,26 @@ impl Catalogue {
                     .get(&entry.id)
                     .is_some_and(|first| first.owner != owner)
             {
-                self.errors.push(format!(
+                let words = format!(
                     "These two files claim to be the same entry: {} and {}.",
                     first.display(),
                     path.display()
-                ));
+                );
+                self.error_files
+                    .insert(words.clone(), vec![first.clone(), path]);
+                self.errors.push(words);
                 return Ok(());
             }
             let first = first
                 .or_else(|| Some(&self.unreadable.get(&entry.id)?.path))
                 .cloned();
-            let files: Vec<_> = first.into_iter().chain([path]).collect();
-            let names = files.iter().filter_map(|path| path.file_name());
-            let mut names: Vec<_> = names.map(|name| name.to_string_lossy()).collect();
-            names.sort();
-            let words = names.join(" and ");
-            let path = duplicate_repair_path(files).unwrap_or_default();
+            let mut files: Vec<_> = first.into_iter().chain([path]).collect();
+            files.sort();
+            let names = files
+                .iter()
+                .map(|file| file.strip_prefix(root).unwrap_or(file).to_string_lossy());
+            let words = names.collect::<Vec<_>>().join(" and ");
+            let path = duplicate_repair_path(files.iter().cloned()).unwrap_or_default();
             if private {
                 self.claimed.extend(self.entries.get(&entry.id).cloned());
                 self.claimed.push(IndexedEntry {
@@ -1090,6 +1094,7 @@ impl Catalogue {
             self.files.remove(&entry.id);
             self.keys.retain(|_, id| *id != entry.id);
             let word = format!("These two files claim to be the same entry: {words}.");
+            self.error_files.insert(word.clone(), files);
             self.errors.push(word.clone());
             self.unreadable.insert(
                 entry.id,
@@ -1128,7 +1133,7 @@ impl Catalogue {
             let Some(path) = path else {
                 continue;
             };
-            self.error_files.insert(words, path.clone());
+            self.error_files.insert(words, vec![path.clone()]);
             let Some((id, text)) = text.and_then(|text| Some((note_id(&text)?, text))) else {
                 continue;
             };
@@ -1512,7 +1517,7 @@ impl Catalogue {
                     entry.path
                 );
                 self.error_files
-                    .insert(words.clone(), campaign.path.join(file));
+                    .insert(words.clone(), vec![campaign.path.join(file)]);
                 self.errors.push(words);
                 continue;
             }

@@ -745,7 +745,7 @@ impl Encounters {
         if group.problem.is_some() || self.open.draft.is_none() {
             return;
         }
-        let name = &group.name;
+        let name = self.group_label(group);
         let said = (
             format!("Added “{name}” to the roster."),
             format!("Undo add {name} to the roster"),
@@ -761,6 +761,7 @@ impl Encounters {
 
     /// A new group for this encounter, with a copy of `source`.
     pub fn start_owned_group(&mut self, source: Option<&RunGroup>) {
+        let from = source.map(|group| self.group_label(group));
         let Some(draft) = &mut self.open.draft else {
             return;
         };
@@ -790,6 +791,7 @@ impl Encounters {
         draft.add_to = source.is_none().then_some(id);
         let made = group.clone();
         draft.groups.push(group);
+        let name = from.filter(|label| label != base).unwrap_or(name);
         let (words, label) = match source {
             Some(_) => (format!("Copied “{name}” for later."), "Undo copy"),
             None => (format!("Added “{name}” for later."), "Undo add"),

@@ -363,6 +363,12 @@ fn encounter_drafts_layout() {
         assert!(!lists(shell, "New encounter"));
         shell.type_in("New encounter", "The bridge");
         shell.press("escape");
+        shell.click("Show The bridge");
+        shell.press("enter");
+        shell.type_text("2 Cinder Wolf");
+        shell.press("enter");
+        shell.replace_in("Read-aloud and notes", "The lantern signals the ambush.");
+        shell.click("Back to encounters");
         shell.update_app(|app| {
             app.encounters.simulate_scale(120, 0);
         });
@@ -371,12 +377,86 @@ fn encounter_drafts_layout() {
         shell.expect_unclipped("Unsaved encounter: The bridge");
         shell.expect_unclipped("Show The bridge");
         shell.expect_unclipped("Save and start");
-        let list = shell.expect_unclipped("Search encounters, groups and fights by name");
+        let row = shell.expect_unclipped("Select The bridge");
         let pane = shell.expect_unclipped("Selected encounter pane");
+        for region in [row, pane] {
+            for fact in ["2 × Cinder Wolf", "XP 400", "2,400 to Moderate"] {
+                assert!(
+                    shell
+                        .texts()
+                        .iter()
+                        .any(|(text, at)| { text.contains(fact) && region.contains(&at.center()) }),
+                    "{fact} missing in {region:?}"
+                );
+            }
+        }
+        let list = shell.expect_unclipped("Search encounters, groups and fights by name");
         let visible = shell
             .visible_words()
             .filter(|words| words.starts_with("Scale fight "))
             .count();
+        shell.type_in(
+            "Search encounters, groups and fights by name",
+            "wolf lantern",
+        );
+        shell.settle();
+        let row = shell.expect_unclipped("Select The bridge");
+        let excerpt = shell.expect_text("The lantern signals the ambush.".into());
+        assert!(
+            row.contains(&excerpt.center()),
+            "the draft shows the matching line"
+        );
+        shell.capture_layout("encounter-draft-match");
+        shell.press("escape");
+        for creature in ["Cinder Wolf", "Ember Cultist"] {
+            shell.click("New encounter");
+            shell.press("enter");
+            shell.expect_focus("Find a creature or party member");
+            shell.type_text(creature);
+            shell.press("enter");
+            shell.settle();
+            assert!(shell.read_app(|app| {
+                app.encounters
+                    .roster_names()
+                    .unwrap()
+                    .iter()
+                    .any(|name| name == creature)
+            }));
+            shell.click("Back to encounters");
+        }
+        shell.type_in(
+            "Search encounters, groups and fights by name",
+            "New encounter",
+        );
+        shell.settle();
+        let [one, two] = [1, 2].map(|n| format!("New encounter · Draft {n}"));
+        shell.capture_layout("encounter-draft-twins");
+        for name in [&one, &two] {
+            shell.expect_unclipped(&format!("Show {name}"));
+        }
+        shell.show_page(Page::Library);
+        shell.type_in("Search the Library", "Aboleth");
+        let row = shell.target_starting("Aboleth · ");
+        shell.right_click(&row);
+        shell.click(Query::menu("Add to encounter…"));
+        shell.settle();
+        for name in [&one, &two] {
+            shell.expect_unclipped(&format!("Add to {name}"));
+        }
+        shell.expect_contains("Cinder Wolf");
+        shell.expect_contains("Ember Cultist");
+        shell.capture_layout("encounter-draft-choices");
+        shell.click("Another encounter");
+        shell.type_text("New encounter");
+        shell.settle();
+        for (name, monster) in [(&one, "Cinder Wolf"), (&two, "Ember Cultist")] {
+            shell.expect_words(name);
+            let row = shell.target_starting(&format!("{name} · 5 party · {monster} · XP 200"));
+            shell.expect_unclipped(&row);
+        }
+        shell.capture_layout("encounter-draft-picker");
+        shell.press("enter");
+        shell.expect_words(&format!("Added “Aboleth” to the draft of “{one}”."));
         (list.size.width, pane.size, visible)
     });
     assert!(sizes.compact.0 < sizes.desktop.0 && sizes.desktop.0 == sizes.full_4k.0);
@@ -392,6 +472,70 @@ fn encounter_drafts_layout() {
         sizes.minimum.1.height < sizes.narrow.1.height
             && sizes.desktop.1.height < sizes.tall.1.height
     );
+}
+
+#[test]
+fn encounter_repair_beside_lookup() {
+    let sizes = crate::gui::harness::layouts("encounter-repair", Seed::Campaign, |shell| {
+        ready(shell);
+        let other = shell.read_app(|app| {
+            let current = app.campaigns.active_id();
+            app.campaigns
+                .all()
+                .iter()
+                .find(|c| Some(c.id) != current)
+                .unwrap()
+                .id
+        });
+        shell.update_app(|app| app.campaigns.choose(Some(other)));
+        ready(shell);
+        shell.expect_words("No encounters yet");
+        let name = "Watch over the northern pass.md";
+        let [one, two] = ["North", "South"].map(|folder| format!("{folder}/{name}"));
+        empty_encounter(shell, &one);
+        let copy = std::fs::read_to_string(shell.note(&one)).unwrap();
+        crate::test_support::write_note_fixture(&shell.campaign().path, &two, None, &copy).unwrap();
+        reload(shell);
+        shell.press("ctrl-k");
+        shell.expect_index();
+        let split = shell.expect_unclipped("Resize Lookup column").center();
+        shell.drag(split, gpui::point(split.x - px(48.), split.y));
+        let check = |shell: &mut Shell| {
+            shell.settle();
+            let limit = shell.expect_unclipped("Resize Lookup column").left();
+            let limit = shell
+                .bounds("Encounters, groups and fights")
+                .map_or(limit, |list| list.right().min(limit));
+            let message = shell
+                .drawn_words()
+                .into_iter()
+                .find(|(text, _)| text.starts_with("These two files claim"))
+                .expect("the duplicate warning");
+            assert!(
+                message.1.right() <= limit,
+                "warning crosses the list edge at {limit:?}: {message:?}"
+            );
+            for file in [&one, &two] {
+                assert!(message.0.contains(file), "missing {file} in {message:?}");
+                shell.expect_unclipped(&format!("Show file: {file}"));
+            }
+            shell.expect_unclipped("Try again");
+            message.1.size.height
+        };
+        let empty = check(shell);
+        shell.capture_layout("encounter-repair-empty");
+        empty_encounter(shell, "Encounters/Gate.md");
+        reload(shell);
+        let full = check(shell);
+        shell.capture_layout("encounter-repair-list");
+        shell.expect_unclipped("Select Gate");
+        let list = shell.expect_unclipped("Encounters, groups and fights");
+        (empty, full, list.size)
+    });
+    assert!(sizes.narrow.0 > sizes.desktop.0, "{sizes:?}");
+    assert!(sizes.narrow.1 >= sizes.desktop.1, "{sizes:?}");
+    assert!(sizes.narrow.2.height > sizes.minimum.2.height);
+    assert!(sizes.tall.2.height > sizes.desktop.2.height);
 }
 
 /// The list: In progress, Ready to run, Groups and History, at both sizes.
@@ -2852,6 +2996,15 @@ fn group_finder_with_eligibility_and_members() {
         Seed::OwnedGroups,
         |shell| {
             ready(shell);
+            let name = "Rival Team";
+            let file = shell.note("Encounter Groups/Rival Team.md");
+            let text = std::fs::read_to_string(file).unwrap();
+            let id = splat_content::content::file_id(&text).whole().unwrap();
+            let copy = text.replace(&id.to_string(), &uuid::Uuid::from_u128(78).to_string());
+            let path = format!("South/{name}.md");
+            crate::test_support::write_note_fixture(&shell.campaign().path, &path, None, &copy)
+                .unwrap();
+            reload(shell);
             open_encounter(shell, "Shrine of Cinders");
             shell.click("id:participant-groups");
         },
@@ -2864,7 +3017,32 @@ fn group_finder_with_eligibility_and_members() {
             shell.expect_accessible_focus("Goblin Wave");
             shell.press("down");
             shell.expect_accessible_focus("Lost Patrol");
-            shell.expect_unclipped("Matching groups").size
+            let size = shell.expect_unclipped("Matching groups").size;
+            shell.type_in("Find a group", "Rival Team");
+            shell.settle();
+            let mut choices = ["Encounter Groups", "South"].map(|folder| {
+                let name = format!("Rival Team · {folder}");
+                shell.expect_words(&name);
+                let add = shell.expect_unclipped(&format!("Add {name}"));
+                shell.expect_unclipped(&format!("Keep {name} as a later wave"));
+                (add.top(), name)
+            });
+            shell.capture_layout("encounter-group-twins");
+            assert_eq!(shell.expect_unclipped("Matching groups").size, size);
+            choices.sort_by_key(|(top, _)| *top);
+            shell.tab_to_active_row("Find a group");
+            shell.press("home");
+            shell.expect_accessible_focus(&choices[0].1);
+            shell.press("down");
+            shell.expect_accessible_focus(&choices[1].1);
+            shell.click("Add Rival Team · South");
+            shell.settle();
+            shell.expect_words("Added “Rival Team · South” to the roster.");
+            shell.click("Keep Rival Team · Encounter Groups as a later wave");
+            shell.settle();
+            shell.expect_words("Copied “Rival Team · Encounter Groups” for later.");
+            shell.expect_unclipped("Undo copy Rival Team · Encounter Groups");
+            size
         },
     );
     assert!(

@@ -126,6 +126,7 @@ pub struct Encounters {
     // The editors.
     pub open: Open,
     waiting: BTreeMap<Uuid, Open>,
+    drafts: list::DraftIndex,
     pub reveal: Option<Reveal>,
     rolls: open::Rolls,
     /// Results of files and drafts.
@@ -218,6 +219,7 @@ impl Encounters {
         self.reveal = None;
         self.open = Open::default();
         self.waiting.clear();
+        self.drafts = Default::default();
         if !same {
             self.recent.clear();
             self.rolls.clear();
@@ -338,8 +340,14 @@ impl Encounters {
         if !self.waiting.is_empty()
             && let Ok(files) = disk::Files::new(&campaign.path, &new)
         {
-            for open in self.waiting.values_mut() {
+            for (&id, open) in &mut self.waiting {
+                let before = open.notes().revision();
                 open.follow(&new, &files);
+                if before == open.notes().revision() {
+                    self.drafts.put_title(id, open);
+                } else {
+                    self.drafts.put(id, open);
+                }
             }
         }
         self.settings.read(&new.options);

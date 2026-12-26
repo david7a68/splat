@@ -747,15 +747,11 @@ impl Encounters {
     // What other pages ask of the open draft.
 
     pub fn library_destination(&self) -> Option<(Uuid, String)> {
-        if let Some(group) = &self.open.group {
+        if let Some(group) = self.open.draft.as_ref().and_then(|draft| draft.target()) {
             return Some((group.key, group.name.clone()));
         }
-        let draft = self.open.draft.as_ref()?;
-        let target = draft.target();
-        Some(target.map_or_else(
-            || (draft.key, draft.name.clone()),
-            |group| (group.key, group.name.clone()),
-        ))
+        let (key, _) = self.open.title()?;
+        Some((key, self.editor_label(&self.open)?))
     }
 
     /// Why the open encounter or group cannot take a creature of the Library.

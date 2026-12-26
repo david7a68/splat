@@ -998,7 +998,7 @@ fn saved(
     group: &Arc<RunGroup>,
     cx: &mut Context<SplatRoot>,
 ) -> kit::list::Item {
-    let name = &group.name;
+    let name = root.app.encounters.group_label(group);
     let after = root.app.encounters.group_after(group);
     let (adding, copying) = (Arc::clone(group), Arc::clone(group));
     let add = kit::Button::row_add(("participant-add", at))
@@ -1017,7 +1017,7 @@ fn saved(
     let title = kit::wrapping_row()
         .gap_x(S)
         .justify_between()
-        .child(kit::body_text(name.clone()))
+        .child(kit::body_text(name.clone()).min_w_0().max_w_full())
         .child(kit::h_flex().gap(XS).child(add).child(later));
     let warnings = group.warnings.iter();
     let row = kit::v_flex()
@@ -1027,7 +1027,7 @@ fn saved(
         .child(kit::secondary_text(group.problem.clone().unwrap_or(after)))
         .child(kit::secondary_text(group.member_summary()))
         .children(warnings.map(|warning| kit::secondary_text(warning.text.clone())));
-    kit::list::Item::custom(name.clone(), row)
+    kit::list::Item::custom(name, row)
 }
 
 /// `pane` takes a creature that the DM drags from Lookup or Library.
