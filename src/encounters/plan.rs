@@ -45,6 +45,10 @@ impl GroupList {
         let places = self.by_owner.get(&encounter);
         places.into_iter().flatten().map(|&at| &self.rows[at])
     }
+
+    pub fn shared_at(&self, row: usize) -> Option<&Arc<RunGroup>> {
+        self.rows.get(*self.by_owner.get(&None)?.get(row)?)
+    }
 }
 
 /// A plan offers a group for any encounter, and each file of an id that several files claim.
@@ -262,11 +266,11 @@ impl Encounters {
 
     /// Read the editor of just this row. A draft changes neither the index nor the plan links.
     pub fn draft_fight(&self, id: Uuid) -> Option<DraftFight> {
-        let draft = self
-            .editor(id)
-            .filter(|editor| editor.kept())?
-            .draft
-            .as_ref()?;
+        let open = self
+            .waiting
+            .get(&id)
+            .or_else(|| (self.open.id() == Some(id) && self.open.kept()).then_some(&self.open))?;
+        let draft = open.draft.as_ref()?;
         let snapshot = self.snapshot.as_ref()?;
         let (_, summary) = snapshot.roster(&draft.rows, &draft.more);
         Some(DraftFight {
@@ -274,6 +278,25 @@ impl Encounters {
             summary,
             difficulty: snapshot.difficulty(&draft.rows, &draft.more.sides, None),
         })
+    }
+
+    /// What a DM needs to recognise a draft in a list or picker.
+    pub fn draft_summary(&self, id: Uuid) -> Option<String> {
+        let fight = self.draft_fight(id)?;
+        let mut roster = fight.summary.ledger_text();
+        if roster.is_empty() {
+            roster = "No participants yet".into();
+        }
+        Some(design::joined([
+            roster,
+            fight.difficulty.form().unwrap_or_default(),
+            fight
+                .difficulty
+                .rating
+                .as_ref()
+                .and_then(Rating::room)
+                .unwrap_or_default(),
+        ]))
     }
 
     pub fn plan_fights(&self) -> Vec<PlanFight> {
@@ -376,6 +399,10 @@ impl Encounters {
             .or_else(|| Some(&self.snapshot.as_ref()?.groups.by_id(id)?.name))
     }
 
+    pub fn group_label(&self, group: &RunGroup) -> String {
+        self.draft_label(group.id, &group.name, true, Some(&group.path))
+    }
+
     pub fn open_encounter(&self) -> Option<Uuid> {
         self.open.draft.as_ref().map(|draft| draft.id)
     }
@@ -412,41 +439,20 @@ impl Encounters {
         }
     }
 
-    /// The name of an encounter, with its folder when another one has the same name.
+    /// A group can belong to the open encounter or a file that is still present.
     pub fn encounter_label(&self, id: Uuid) -> Option<String> {
-        let templates = &self.snapshot.as_ref()?.templates;
-        let row = templates.first_with_id(id);
-        if let Some(draft) = self.open.draft.as_ref().filter(|draft| draft.id == id) {
-            let name = shown_name(&draft.name);
-            let same = usize::from(row.is_some_and(|row| row.name == name));
-            return Some(match row {
-                _ if templates.named_count(name) <= same => name.to_owned(),
-                Some(row) => label_with_file(name, &row.path),
-                None => format!("{name} · Not saved yet"),
-            });
+        if self.open_encounter() == Some(id) {
+            return self.editor_label(&self.open);
         }
-        let row = row?;
-        let alone = templates.named_count(&row.name) < 2
-            && self
-                .open
-                .draft
-                .as_ref()
-                .is_none_or(|draft| draft.name != row.name);
-        Some(if alone {
-            row.name.clone()
-        } else {
-            label_with_file(&row.name, &row.path)
-        })
+        let row = self.snapshot.as_ref()?.templates.first_with_id(id)?;
+        if let Some(open) = self.waiting.get(&id) {
+            return self.editor_label(open);
+        }
+        Some(self.draft_label(id, &row.name, false, Some(&row.path)))
     }
 
-    /// The encounters that wait for their first save, with their labels.
-    pub fn unsaved_drafts(&self) -> Vec<(Uuid, String)> {
-        let drafts = self.waiting.values().filter_map(|open| open.draft.as_ref());
-        let drafts = drafts.filter(|draft| draft.baseline.is_none());
-        let label = |draft: &Encounter| format!("{} · Not saved yet", shown_name(&draft.name));
-        let mut drafts: Vec<_> = drafts.map(|it| (it.id, label(it))).collect();
-        drafts.sort_by(|(_, a), (_, b)| a.cmp(b));
-        drafts
+    pub fn drafts_revision(&self) -> Revision {
+        self.drafts.changed.revision()
     }
 
     /// The encounters that a group can belong to, the open one last. `unsaved`: also the drafts
@@ -460,22 +466,43 @@ impl Encounters {
         let places = (0..held.len()).filter_map(|row| held.at(row));
         let open = self.open.draft.as_ref();
         let own = open.filter(|draft| shown_name(&draft.name).to_lowercase().contains(&words));
+        // A draft stays in the file's place until its title changes.
+        let filed = |id| {
+            let Some(draft) = self.waiting.get(&id).and_then(|open| open.draft.as_ref()) else {
+                return true;
+            };
+            snapshot
+                .templates
+                .first_with_id(id)
+                .is_some_and(|file| file.name == shown_name(&draft.name))
+        };
         let ids = places
             .map(|place| snapshot.templates[place].id)
+            .filter(|&id| filed(id))
             .filter(|id| open.is_none_or(|draft| draft.id != *id))
             .chain(own.map(|draft| draft.id));
-        let drafts = unsaved.then(|| self.unsaved_drafts());
-        let drafts = drafts
-            .into_iter()
-            .flatten()
-            .filter(|(_, name)| name.to_lowercase().contains(&words));
+        let drafts = self.drafts.encounters.holding(&words);
+        let mut drafts: Vec<_> = drafts
+            .filter(|&&id| !filed(id))
+            .filter_map(|&id| {
+                let open = self.waiting.get(&id)?;
+                let draft = open.draft.as_ref()?;
+                if draft.baseline.is_some() {
+                    return Some((id, self.encounter_label(id)?));
+                }
+                if !unsaved {
+                    return None;
+                }
+                let mut label = self.editor_label(open)?;
+                if label == shown_name(&draft.name) {
+                    label.push_str(" · Not saved yet");
+                }
+                Some((id, label))
+            })
+            .collect();
+        drafts.sort_by(|a, b| a.1.cmp(&b.1));
         ids.filter_map(|id| Some((id, self.encounter_label(id)?)))
             .chain(drafts)
             .collect()
     }
-}
-
-pub(super) fn label_with_file(name: &str, path: &str) -> String {
-    let extra = design::layout::picker_folder(path, name).unwrap_or(path);
-    format!("{name} · {extra}")
 }

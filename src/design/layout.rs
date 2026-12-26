@@ -8,6 +8,12 @@ pub fn picker_folder<'a>(path: &'a str, name: &str) -> Option<&'a str> {
     stem.eq_ignore_ascii_case(name.trim()).then_some(folder)
 }
 
+/// A folder is enough when the file matches the name. Otherwise keep the file too.
+pub fn label_with_file(name: &str, path: &str) -> String {
+    let extra = picker_folder(path, name).unwrap_or(path);
+    format!("{name} · {extra}")
+}
+
 /// The space between two actions on a title line.
 pub const ACTION_GAP: f32 = XS;
 

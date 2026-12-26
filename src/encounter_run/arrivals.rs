@@ -49,10 +49,10 @@ impl ArrivalOffer {
             .choices
             .get(&group.id)
             .is_some_and(|row| row.detail.is_some());
-        let folder = design::layout::picker_folder(&group.path, &group.name);
-        match folder.filter(|_| shared) {
-            Some(folder) => format!("{} · {folder}", group.name),
-            None => group.name.clone(),
+        if shared {
+            design::layout::label_with_file(&group.name, &group.path)
+        } else {
+            group.name.clone()
         }
     }
 

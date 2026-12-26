@@ -513,13 +513,13 @@ impl Encounters {
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
         };
-        let groups: Vec<_> = snapshot.groups.of(None).collect();
         let names = self.finder.groups.get_or(snapshot.revision, || {
-            NameList::new(groups.iter().map(|group| group.name.as_str()))
+            NameList::new(snapshot.groups.of(None).map(|group| group.name.as_str()))
         });
         let shown = names.holding(&words.trim().to_lowercase());
-        let rows = (0..shown.len()).filter_map(|row| groups.get(shown.at(row)?));
-        rows.map(|group| Arc::clone(group)).collect()
+        (0..shown.len())
+            .filter_map(|row| snapshot.groups.shared_at(shown.at(row)?).cloned())
+            .collect()
     }
 
     /// What the encounter becomes with this group, and the sides that turn.

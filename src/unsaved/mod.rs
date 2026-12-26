@@ -468,12 +468,13 @@ impl Splat {
         for editor in page.editors().filter(|open| open.kept()) {
             let Some(id) = editor.id() else { continue };
             let name = editor.title().unwrap_or_default().1;
-            let shown = crate::encounters::shown_name(&name);
+            let label = page.editor_label(editor).expect("an editor");
+            let shown = label.as_str();
             let (kind, unnamed) = match editor.group {
                 Some(_) => ("Group", "Untitled group"),
                 None => ("Encounter", "Untitled encounter"),
             };
-            let label = if name.trim().is_empty() {
+            let label = if name.trim().is_empty() && shown == crate::encounters::shown_name(&name) {
                 unnamed
             } else {
                 shown

@@ -1081,6 +1081,19 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         assert_eq!(desk.text(path), theirs, "nothing was written");
         assert!(!desk.page.save(), "{editor:?}: still a conflict");
         assert_eq!(desk.text(path), theirs);
+        // A restored draft in the list takes the place of the latest synced note.
+        if editor != Editor::Owned {
+            desk.page.back();
+            desk.read();
+            let ledger = desk.ledger();
+            let found = desk.page.find_rows(&ledger, "later words");
+            assert_eq!(found.len(), 1, "{editor:?}: find the restored draft");
+            let row = &ledger.rows[*found.keys().next().unwrap()];
+            assert_eq!(row.listed(), Some(Listed::Note(id)));
+            assert_eq!(desk.page.row_notes(row), Some("My later words"));
+            assert!(desk.page.find_rows(&ledger, "after sync").is_empty());
+            assert_eq!(desk.text(path), theirs);
+        }
     }
 }
 
@@ -1644,6 +1657,18 @@ fn a_fight_with_one_creature_uses_only_the_encounter_that_it_would_write() {
         desk.page.waiting.is_empty(),
         "untouched forms leave no draft"
     );
+
+    // A blank form leaves no gap in the draft numbers when a reader creates a fight.
+    let mut desk = Desk::new();
+    desk.page.add_to_encounter(None, desk.guard, 1).unwrap();
+    desk.page.new_encounter();
+    desk.page.add_to_encounter(None, desk.scout, 1).unwrap();
+    let (id, name) = desk.page.open_place().unwrap();
+    assert_eq!(name, "New encounter · Draft 2");
+    let result = desk.page.acts.newest_first().next().unwrap();
+    assert!(result.words.contains(&name), "{}", result.words);
+    desk.page.back();
+    assert_eq!(desk.ledger().note(id).unwrap().name, name);
 }
 
 /// Enter in the question adds to the first encounter of the plan, also the second time. The result
@@ -1665,16 +1690,18 @@ fn a_draft_keeps_its_place_in_the_plan() {
     let forms = ["Arena", "Bridge"].map(|name| PlanForm::Links(vec![name.into()]));
     let mut planned = PlannedIn::default();
     planned.put(session, 4, Path::new("Session 4.md"), forms.into());
+    let planned = Revised::new(planned);
+    let book = crate::timeline::Book::default();
     let places = |desk: &mut Desk| {
         let places = desk.page.add_places(&Story {
-            events: &crate::timeline::Book::default(),
+            events: &book,
             sessions: &Vec::new,
             planned: &planned,
             next: &[],
-            revision: None,
+            revision: Some((book.revision(), 0, planned.revision())),
         });
         let places = places.into_iter();
-        let places = places.map(|place| format!("{} · {}", place.name, place.detail));
+        let places = places.map(|place| design::joined([place.name, place.detail]));
         places.collect::<Vec<_>>()
     };
     let plan = ["Arena", "Bridge"].map(|name| format!("{name} · Planned in Session 4"));
@@ -1693,6 +1720,35 @@ fn a_draft_keeps_its_place_in_the_plan() {
         desk.page.add_creature(Roster::Encounter, scout, true);
         desk.page.back();
     }
+    let twins = desk.ledger();
+    let [a, b] = [0, 1].map(|at| &twins.rows[at]);
+    assert_ne!(a.name, b.name, "two new drafts need different names");
+    let choices = desk.page.owner_choices("New encounter", true);
+    assert_eq!(choices.len(), 2);
+    for row in [a, b] {
+        let RowKind::Draft { id, .. } = row.kind else {
+            panic!("a new draft")
+        };
+        assert!(row.name.starts_with("New encounter"));
+        assert!(!row.name.contains(&id.to_string()));
+        assert!(choices.contains(&(id, row.name.clone())));
+        assert!(places(&mut desk).contains(&row.name));
+        assert!(desk.page.resume_draft(id));
+        assert_eq!(desk.page.open_place().unwrap().1, row.name);
+        assert_eq!(desk.page.library_destination().unwrap().1, row.name);
+        desk.page.back();
+    }
+    desk.page.new_encounter();
+    desk.page.add_creature(Roster::Encounter, scout, true);
+    let (third, label) = desk.page.open_place().unwrap();
+    assert_eq!(label, "New encounter · Draft 3");
+    desk.page.back();
+    for (id, label) in &choices {
+        assert_eq!(desk.ledger().note(*id).unwrap().name, *label);
+    }
+    assert!(desk.page.resume_draft(third));
+    desk.page.discard();
+    desk.page.back();
     let waiting = desk.page.waiting.values_mut();
     let drafts = waiting.filter_map(|open| open.draft.as_mut());
     let new = drafts.filter(|draft| draft.baseline.is_none());
@@ -1723,6 +1779,60 @@ fn a_draft_keeps_its_place_in_the_plan() {
     let mut left = desk.page.acts.newest_first();
     let bridge = left.any(|act| act.words.contains("“Bridge”"));
     assert!(bridge, "the draft that still waits keeps its result");
+
+    // The list, picker and result keep the folder even with both files in drafts.
+    let mut desk = Desk::arena();
+    desk.page.back();
+    let text = desk.text(ARENA);
+    let id = note_id(&text).unwrap();
+    for folder in ["North", "South"] {
+        let path = format!("{folder}/Watch Post.md");
+        let draft = Uuid::new_v4();
+        let copy = text.replace(&id.to_string(), &draft.to_string());
+        let copy = copy.replace("splat_name: Arena", "splat_name: Watch Post");
+        write_note_fixture(desk.dir.path(), &path, None, &copy).unwrap();
+    }
+    desk.read();
+    let choices = desk.page.owner_choices("Watch Post", true);
+    assert_eq!(choices.len(), 2);
+    for (id, name) in &choices {
+        desk.page
+            .add_to_encounter(Some(*id), desk.guard, 1)
+            .unwrap();
+        let result = desk.page.acts.newest_first().next().unwrap();
+        assert!(result.words.contains(name), "{}", result.words);
+    }
+    assert_eq!(choices, desk.page.owner_choices("Watch Post", true));
+    for (id, name) in &choices {
+        assert_eq!(desk.ledger().note(*id).unwrap().name, *name);
+        assert!(matches!(
+            name.as_str(),
+            "Watch Post · North" | "Watch Post · South"
+        ));
+    }
+    let renamed = choices[0].0;
+    assert!(desk.page.resume_draft(renamed));
+    desk.draft().name = "River Watch".into();
+    desk.page.back();
+    assert_eq!(desk.page.owner_choices("Watch Post", true).len(), 1);
+    assert_eq!(
+        desk.page.owner_choices("River Watch", true),
+        [(renamed, "River Watch".into())]
+    );
+    let draft = desk.page.waiting[&renamed].draft.as_ref().unwrap();
+    desk.remove(&draft.path);
+    desk.read();
+    assert!(desk.page.owner_choices("River Watch", false).is_empty());
+    assert_eq!(desk.page.encounter_label(renamed), None);
+    assert_eq!(desk.ledger().note(renamed).unwrap().name, "River Watch");
+
+    // The saved row in the next Add dialog follows the open editor’s name too.
+    let mut desk = Desk::arena();
+    desk.page.new_encounter();
+    assert_eq!(places(&mut desk).len(), 2);
+    desk.draft().name = "Arena".into();
+    let current = places(&mut desk);
+    assert!(current[1].starts_with("Arena · Encounters"), "{current:?}");
 }
 
 #[test]
@@ -3583,4 +3693,44 @@ fn the_search_of_the_list_takes_in_only_the_changed_note() {
     desk.remove("Encounters/Post 8.md");
     desk.read();
     assert!(finds(&mut desk, "portcullis").is_empty());
+
+    // The draft replaces just this file. Its old words return on discard.
+    desk.open(path);
+    let (id, key) = (desk.draft().id, desk.draft().key);
+    let guard = desk.keys()[1].clone();
+    desk.page.remove_row(&guard);
+    desk.page.edit_notes(key, body("The causeway is flooded."));
+    indexed();
+    desk.page.back();
+    assert_eq!(finds(&mut desk, "scout causeway"), ["Post 7"]);
+    assert!(finds(&mut desk, "guard causeway").is_empty());
+    assert!(finds(&mut desk, "drawbridge").is_empty());
+    assert!(indexed() <= 4, "only the changed row and its note");
+    let ledger = desk.ledger();
+    let edited = ledger.note(id).unwrap();
+    assert_eq!(
+        desk.page.row_notes(edited),
+        Some("The causeway is flooded.")
+    );
+    assert!(desk.page.resume_draft(id));
+    desk.page.discard();
+    desk.page.back();
+    assert_eq!(finds(&mut desk, "guard drawbridge"), ["Post 7"]);
+    assert!(finds(&mut desk, "causeway").is_empty());
+
+    // Neither one has a file yet.
+    desk.page.new_encounter();
+    desk.draft().name = "North gate".into();
+    desk.page.add_creature(Roster::Encounter, desk.guard, true);
+    desk.draft().notes.loaded("At dusk.");
+    desk.page.new_group();
+    desk.alone().name = "Lookouts".into();
+    desk.page.add_creature(Roster::Group, desk.scout, true);
+    desk.alone().notes.loaded("At dawn.");
+    desk.page.back();
+    assert_eq!(finds(&mut desk, "guard dusk"), ["North gate"]);
+    assert_eq!(finds(&mut desk, "scout dawn"), ["Lookouts"]);
+    indexed();
+    assert!(finds(&mut desk, "guard dawn").is_empty());
+    assert_eq!(indexed(), 0, "search reuses both drafts");
 }

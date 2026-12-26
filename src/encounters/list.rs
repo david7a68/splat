@@ -156,6 +156,7 @@ pub enum RowKind {
     Draft {
         id: Uuid,
         group: bool,
+        summary: String,
     },
     Run {
         source: Uuid,
@@ -330,6 +331,7 @@ pub(super) struct LedgerInputs {
     snapshot: Option<Revision>,
     runs: Option<Revision>,
     open: Option<SavedRunInfo>,
+    editor: Option<(Uuid, String)>,
     story: (Revision, u64, Revision),
     next: Vec<NextSession>,
     loading: bool,
@@ -365,6 +367,81 @@ fn fight_row_id(path: &Path, id: Option<Uuid>) -> String {
 }
 
 pub(super) type Prints = HashMap<Box<str>, Option<Print>>;
+
+/// The parked editors have no file in common with a saved fight, even when their
+/// encounter has the same id. Only the editor entering or leaving the list changes.
+#[derive(Default)]
+pub(super) struct DraftIndex {
+    notes: KeyedNames<Uuid>,
+    pub(super) encounters: KeyedNames<Uuid>,
+    titles: HashMap<Uuid, ((bool, String), usize)>,
+    twins: HashMap<(bool, String), BTreeMap<usize, Uuid>>,
+    pub(super) changed: Revised<()>,
+}
+
+impl DraftIndex {
+    fn number(&self, id: Uuid, key: &(bool, String)) -> Option<usize> {
+        let (old, number) = self.titles.get(&id)?;
+        (old == key).then_some(*number)
+    }
+
+    fn next(&self, key: &(bool, String)) -> usize {
+        let last = self.twins.get(key).and_then(BTreeMap::last_key_value);
+        last.map_or(1, |(n, _)| n + 1)
+    }
+
+    pub(super) fn put(&mut self, id: Uuid, open: &Open) {
+        self.put_title(id, open);
+        self.notes.put(id, open.notes());
+    }
+
+    pub(super) fn put_title(&mut self, id: Uuid, open: &Open) {
+        let group = open.group.is_some();
+        let name = open.title().expect("an editor").1;
+        let name = shown_name(&name);
+        let key = (group, links::fold(name));
+        if self.number(id, &key).is_none() {
+            self.forget_title(id);
+            let number = self.next(&key);
+            self.twins
+                .entry(key.clone())
+                .or_default()
+                .insert(number, id);
+            self.titles.insert(id, (key, number));
+        }
+        if !group {
+            self.encounters.put(id, name);
+        }
+        self.changed.revise(|_| Changed::Yes);
+    }
+
+    pub(super) fn forget_title(&mut self, id: Uuid) {
+        if let Some((key, number)) = self.titles.remove(&id)
+            && let Some(twins) = self.twins.get_mut(&key)
+        {
+            twins.remove(&number);
+            if twins.is_empty() {
+                self.twins.remove(&key);
+            }
+        }
+    }
+
+    /// Opening an editor takes it out of search but reserves its draft number.
+    pub(super) fn unpark(&mut self, id: Uuid) {
+        self.notes.remove(&id);
+        self.encounters.remove(&id);
+        self.changed.revise(|_| Changed::Yes);
+    }
+}
+
+impl Open {
+    pub(super) fn notes(&self) -> &NoteBody {
+        match &self.draft {
+            Some(draft) => &draft.notes,
+            None => &self.group.as_ref().expect("a group").notes,
+        }
+    }
+}
 
 /// The text of each encounter and group, by path, for the search of the list. It follows the notes
 /// at each read and save, so a search never reads them all.
@@ -493,6 +570,63 @@ const KEPT_BY_RUNS: &str = "Its saved fights keep it. Delete them first.";
 const CHANGED: &str = "This encounter changed. Press F5, then keep it in Ready.";
 
 impl Encounters {
+    /// The number of an unfiled draft among the editors with that name. Include
+    /// the one in the editor at its own place so Show does not renumber the list.
+    pub(super) fn draft_label(
+        &self,
+        id: Uuid,
+        name: &str,
+        group: bool,
+        path: Option<&str>,
+    ) -> String {
+        let name = shown_name(name);
+        let key = (group, links::fold(name));
+        let twins = self.drafts.twins.get(&key);
+        let open = self
+            .open
+            .id()
+            .filter(|_| self.open.group.is_some() == group)
+            .filter(|_| {
+                self.open
+                    .title()
+                    .is_some_and(|(_, n)| links::fold(shown_name(&n)) == key.1)
+            });
+        // The editor on screen can have changed its name since it left the list.
+        let other = twins
+            .into_iter()
+            .flat_map(BTreeMap::values)
+            .any(|&other| other != id && Some(other) != self.open.id())
+            || open.is_some_and(|open| open != id);
+        let saved = self.snapshot.as_ref().is_some_and(|s| {
+            if group {
+                s.group_names.taken(name, id)
+            } else {
+                s.encounter_names.taken(name, id)
+            }
+        });
+        if !other && !saved {
+            return name.to_owned();
+        }
+        if let Some(path) = path {
+            return design::layout::label_with_file(name, path);
+        }
+        let number = self
+            .drafts
+            .number(id, &key)
+            .unwrap_or_else(|| self.drafts.next(&key));
+        format!("{name} · Draft {number}")
+    }
+
+    pub fn editor_label(&self, open: &Open) -> Option<String> {
+        if let Some(group) = &open.group {
+            let path = group.baseline.as_ref().map(|_| group.path.as_str());
+            return Some(self.draft_label(group.id, &group.name, true, path));
+        }
+        let draft = open.draft.as_ref()?;
+        let path = draft.baseline.as_ref().map(|_| draft.path.as_str());
+        Some(self.draft_label(draft.id, &draft.name, false, path))
+    }
+
     pub fn saved_runs(&self) -> SavedRuns {
         let live = self.run.as_ref();
         let live = live.and_then(crate::encounter_run::Run::live_info);
@@ -510,10 +644,12 @@ impl Encounters {
         self.reading.busy().then_some(STILL_READING)
     }
 
-    /// The file that an issue is about.
-    pub fn issue_file(&self, issue: &str) -> Option<&std::path::Path> {
-        let files = &self.snapshot.as_ref()?.catalogue.error_files;
-        files.get(issue).map(PathBuf::as_path)
+    /// Both files of a duplicate, or the file of a read error.
+    pub fn issue_files(&self, issue: &str) -> &[PathBuf] {
+        self.snapshot
+            .as_ref()
+            .and_then(|s| s.catalogue.error_files.get(issue))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Splat could not read a note or a package.
@@ -558,11 +694,10 @@ impl Encounters {
     pub fn listed_name(&self, row: &Listed) -> Option<String> {
         match row {
             Listed::Note(id) => {
-                let waiting = self.waiting.get(id).and_then(Open::title);
-                let waiting = waiting.map(|(_, name)| shown_name(&name).to_owned());
+                let waiting = self.editor(*id).and_then(|open| self.editor_label(open));
                 waiting
                     .or_else(|| self.encounter_label(*id))
-                    .or_else(|| self.group_name(*id).map(|name| shown_name(name).to_owned()))
+                    .or_else(|| Some(self.group_label(self.snapshot.as_ref()?.groups.by_id(*id)?)))
             }
             Listed::Fight(path, id) => {
                 let runs = self.saved_runs();
@@ -607,6 +742,7 @@ impl Encounters {
             snapshot: Some(revision),
             runs: Some(snapshot.runs.read.revision()),
             open: runs.open().cloned(),
+            editor: self.open.title(),
             story: read,
             next: story.next.to_vec(),
             loading: now.loading.is_some(),
@@ -655,13 +791,19 @@ impl Encounters {
             }
         };
         // Only the rows of the rarest word are looked at for the other words.
-        let reach =
-            |term: &&&str| self.row_words.at_most(term) + self.note_words.texts.at_most(term);
+        let reach = |term: &&&str| {
+            self.row_words.at_most(term)
+                + self.note_words.texts.at_most(term)
+                + self.drafts.notes.at_most(term)
+        };
         let Some(&rare) = terms.iter().min_by_key(reach) else {
             return BTreeMap::new();
         };
         let in_row = |at: usize, term: &str| self.row_words.holds(&ledger.rows[at].id, term);
         let in_note = |at: usize, term: &str| {
+            if let RowKind::Draft { id, .. } = ledger.rows[at].kind {
+                return self.drafts.notes.holds(&id, term);
+            }
             let path = self.snapshot.as_ref();
             let path = path.and_then(|snapshot| snapshot.note_of(&ledger.rows[at]));
             path.is_some_and(|path| self.note_words.texts.holds(path, term))
@@ -670,8 +812,13 @@ impl Encounters {
         let rows = rows.filter_map(|id| ledger.places.get(id)).copied();
         let notes = self.note_words.texts.holding(rare);
         let notes = notes.filter_map(|path| ledger.by_note.get(&**path));
+        let drafts = self
+            .drafts
+            .notes
+            .holding(rare)
+            .filter_map(|id| ledger.row_of(&format!("draft:{id}")));
         let mut found = BTreeMap::new();
-        for at in rows.chain(notes.flatten().copied()) {
+        for at in rows.chain(notes.flatten().copied()).chain(drafts) {
             if found.contains_key(&at) {
                 continue;
             }
@@ -692,6 +839,9 @@ impl Encounters {
 
     /// The text of the note that a row stands for.
     pub fn row_notes(&self, row: &ListRow) -> Option<&str> {
+        if let RowKind::Draft { id, .. } = row.kind {
+            return Some(self.waiting.get(&id)?.notes());
+        }
         let snapshot = self.snapshot.as_ref()?;
         Some(&snapshot.previews.get(snapshot.note_of(row)?)?.notes)
     }
@@ -1041,9 +1191,38 @@ impl Encounters {
 }
 
 impl Open {
-    fn list_row(&self, id: Uuid, start: Option<Start>) -> ListRow {
+    /// Parked editors keep only changed groups. The others still come from the file.
+    fn creatures(&self, snapshot: &Snapshot, owned: &HashSet<Uuid>) -> String {
+        let roster = self.draft.iter().flat_map(|draft| &draft.rows);
+        let groups = self.groups().flat_map(|group| &group.rows);
+        let rows = roster.chain(groups).map(|row| {
+            let name = check::shown_as(&row.name(snapshot), Some(&row.base_name(snapshot)));
+            format!("{}{name}", times(row.number()))
+        });
+        let unchanged = self
+            .draft
+            .iter()
+            .flat_map(|draft| snapshot.groups.of(Some(draft.id)))
+            .filter(|group| !owned.contains(&group.id))
+            .map(|group| group.member_summary());
+        rows.chain(unchanged).collect::<Vec<_>>().join(", ")
+    }
+
+    fn list_row(
+        &self,
+        page: &Encounters,
+        id: Uuid,
+        start: Option<Start>,
+        creatures: String,
+    ) -> ListRow {
         let group = self.group.is_some();
         let name = self.title().expect("an editor").1;
+        let summary = if let Some(group) = &self.group {
+            let cost = Encounters::member_cost(page.snapshot.as_ref().expect("a ledger"), group);
+            design::joined([creatures.clone(), cost])
+        } else {
+            page.draft_summary(id).unwrap_or_default()
+        };
         let changes = || {
             self.draft
                 .iter()
@@ -1069,15 +1248,15 @@ impl Open {
         }
         ListRow {
             id: format!("draft:{id}"),
-            name: shown_name(&name).to_owned(),
-            plain_name: None,
+            name: page.editor_label(self).expect("an editor"),
+            plain_name: Some(shown_name(&name).to_owned()),
             detail: detail.into(),
-            creatures: String::new(),
+            creatures,
             sessions: String::new(),
             under: String::new(),
             enter: Some(ListAction::Draft(id)),
             items,
-            kind: RowKind::Draft { id, group },
+            kind: RowKind::Draft { id, group, summary },
         }
     }
 }
@@ -1212,7 +1391,7 @@ impl Snapshot {
             }
         }
         rows.extend(ready.into_iter().map(|(_, row)| row));
-        self.group_rows(&mut rows);
+        self.group_rows(&mut rows, page);
         let waiting = &page.waiting;
         if !waiting.is_empty() {
             let owned: HashSet<_> = waiting.values().flat_map(Open::owned_edits).collect();
@@ -1232,10 +1411,10 @@ impl Snapshot {
             });
             let drafts = waiting.iter().map(|(&id, open)| {
                 let (place, sessions) = saved.get(&id).cloned().unzip();
+                let creatures = open.creatures(self, &owned);
                 let row = ListRow {
-                    creatures: self.creatures_of(id),
                     sessions: sessions.unwrap_or_default(),
-                    ..open.list_row(id, page.start_of(open, runs))
+                    ..open.list_row(page, id, page.start_of(open, runs), creatures)
                 };
                 (place, row)
             });
@@ -1310,19 +1489,14 @@ impl Snapshot {
             .map_or("", |preview| &*preview.notes)
     }
 
-    /// The note that a row stands for, also when it shows a draft or a fight.
+    /// The saved note that a row stands for. A draft has its own text.
     fn note_of<'a>(&'a self, row: &'a ListRow) -> Option<&'a str> {
         match &row.kind {
             RowKind::Ready { note, .. } | RowKind::Group { note, .. } => Some(&note.path),
             RowKind::Run { encounter, .. } | RowKind::Past { encounter, .. } => {
                 encounter.as_deref()
             }
-            RowKind::Draft { id, .. } => {
-                let group = || Some(&*self.groups.by_id(*id)?.path);
-                let template = self.templates.first_with_id(*id);
-                template.map(|template| &*template.path).or_else(group)
-            }
-            RowKind::Unread(_) => None,
+            RowKind::Draft { .. } | RowKind::Unread(_) => None,
         }
     }
 
@@ -1429,12 +1603,6 @@ impl Snapshot {
         }
     }
 
-    /// The name of an encounter, with its folder when another one has the same name.
-    fn template_label(&self, row: &Template) -> Option<String> {
-        let same = self.templates.named_count(&row.name) > 1;
-        same.then(|| plan::label_with_file(&row.name, &row.path))
-    }
-
     fn ready_row(
         &self,
         template: &Template,
@@ -1478,7 +1646,7 @@ impl Snapshot {
             [wave] => detail.push_str(&format!(" · + {}", wave.name)),
             waves => detail.push_str(&format!(" · + {} groups", waves.len())),
         }
-        let label = self.template_label(template);
+        let name = page.draft_label(template.id, &template.name, false, Some(path));
         let rating = hard.rating.as_ref().filter(|_| !going);
         let mut items = vec![
             item(
@@ -1507,8 +1675,8 @@ impl Snapshot {
         ));
         ListRow {
             id: format!("encounter:{path}"),
-            plain_name: label.as_ref().map(|_| template.name.clone()),
-            name: label.unwrap_or_else(|| template.name.clone()),
+            plain_name: (name != template.name).then(|| template.name.clone()),
+            name,
             detail,
             creatures: self.creatures_of(template.id),
             sessions: String::new(),
@@ -1534,14 +1702,14 @@ impl Snapshot {
         }
     }
 
-    fn group_rows(&self, rows: &mut Vec<ListRow>) {
+    fn group_rows(&self, rows: &mut Vec<ListRow>, page: &Encounters) {
         let any = self.groups.of(None);
         let any = any.map(|group| (group, "For any encounter".to_owned()));
         let own = self.templates.iter().flat_map(|template| {
             let groups = self.groups.of(Some(template.id));
             groups.map(move |group| {
-                let label = self.template_label(template);
-                let name = label.as_deref().unwrap_or(&template.name);
+                let name =
+                    page.draft_label(template.id, &template.name, false, Some(&template.path));
                 (group, format!("For {name}"))
             })
         });
@@ -1572,10 +1740,11 @@ impl Snapshot {
             });
             let known = group.xp_unknown.is_empty();
             let problems = group.own_problems().into_iter().map(str::to_owned);
+            let name = page.group_label(group);
             rows.push(ListRow {
                 id: format!("group:{path}"),
-                name: group.name.clone(),
-                plain_name: None,
+                plain_name: (name != group.name).then(|| group.name.clone()),
+                name,
                 detail: format!("{lost}{}", group.heading()),
                 creatures: group.member_summary(),
                 sessions: String::new(),

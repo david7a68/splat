@@ -824,15 +824,18 @@ impl kit::PickerSource<SplatRoot> for GroupOwners {
     type Matches = Vec<(Uuid, String)>;
     type Revision = (
         Option<crate::design::memo::Revision>,
-        Option<String>,
-        Vec<(Uuid, String)>,
+        Option<(Uuid, String)>,
+        crate::design::memo::Revision,
     );
 
     fn revision(&self, root: &SplatRoot) -> Self::Revision {
         let page = &root.app.encounters;
-        let open = page.open.draft.as_ref().map(|draft| draft.name.clone());
-        let unsaved = self.unsaved.then(|| page.unsaved_drafts());
-        (page.plan_revision(), open, unsaved.unwrap_or_default())
+        let open = page
+            .open
+            .draft
+            .as_ref()
+            .map(|draft| (draft.id, draft.name.clone()));
+        (page.plan_revision(), open, page.drafts_revision())
     }
 
     fn find(&self, root: &SplatRoot, words: &str) -> Self::Matches {
@@ -845,14 +848,31 @@ impl kit::PickerSource<SplatRoot> for GroupOwners {
 
     fn rows(
         &self,
-        _: &SplatRoot,
+        root: &SplatRoot,
         found: &Self::Matches,
         range: std::ops::Range<usize>,
     ) -> Vec<kit::PickerRow<Uuid>> {
-        let row = |(id, label): &(Uuid, String)| kit::PickerRow {
-            key: *id,
-            words: label.clone().into(),
-            detail: None,
+        let row = |(id, label): &(Uuid, String)| {
+            use kit::picker::Detail;
+            let page = &root.app.encounters;
+            let facts = page.draft_summary(*id).map(SharedString::from);
+            let name = page
+                .encounter_name(*id)
+                .map(splat_encounters_ui::encounters::shown_name);
+            let end = name
+                .and_then(|name| label.strip_prefix(name)?.strip_prefix(' '))
+                .filter(|end| *end != "· Not saved yet");
+            let (words, detail) = match (name, end) {
+                (Some(name), Some(end)) => {
+                    (name, Some(Detail::Suffix(end.to_owned().into(), facts)))
+                }
+                _ => (label.as_str(), facts.map(Detail::Words)),
+            };
+            kit::PickerRow {
+                key: *id,
+                words: words.to_owned().into(),
+                detail,
+            }
         };
         found[range].iter().map(row).collect()
     }
@@ -995,6 +1015,7 @@ fn members(
             cx,
         )
         .chosen(shown, owner)
+        .choices_width(FORM_WIDTH)
         .search_name("Find an encounter")
         .clear(ANY)
         .density(Density::Read)

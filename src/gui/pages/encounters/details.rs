@@ -72,7 +72,7 @@ pub(super) fn pane(
     let mut joins: &[Wave] = &[];
     match &row.kind {
         RowKind::Unread(_) => {}
-        RowKind::Draft { .. } => {
+        RowKind::Draft { summary, .. } => {
             let buttons = row.items.iter().enumerate().map(|(at, item)| {
                 let id = name_id(format!("{}:{at}", row.id));
                 let button = if at == 0 {
@@ -87,6 +87,7 @@ pub(super) fn pane(
             });
             body = body
                 .child(title(&row.name, &row.detail))
+                .child(kit::body_text(summary.clone()))
                 .child(actions().children(buttons))
                 .children(
                     row.items

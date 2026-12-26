@@ -1986,7 +1986,9 @@ the editor, the act of the reader in Lookup and World is **Add to <name>**, whic
 Library and the row menus have both. The dialog asks how many and shows up to six encounters: the open one,
 the planned ones, the drafts, then the others in Ready. A draft of a planned one keeps its place. New drafts are
 in the order of their names, and the others keep the order of the list, here and in Encounters. The first
-one has the keyboard. The search finds the rest. **New encounter** opens the editor with the party and the
+one has the keyboard. The search finds the rest. Show a draft’s roster and difficulty in both lists.
+Keep the same label on the choice, the button that adds the creature and the result.
+**New encounter** opens the editor with the party and the
 creature, and the keyboard is in the name. The creature goes in the draft of the encounter as a click in the
 search of the editor adds it: it counts up the last row when that row is this creature with no changes, else it
 is a new row. Splat writes no file: the DM saves in the editor. The result has **Undo**, which takes back only
@@ -3013,12 +3015,16 @@ splitter keeps the width that the DM chose. When both panes do not fit beside ea
 the list. One footer below both panes holds refusals and a fault of the run folder with
 `Edit run folder`. The header holds New group and New encounter. On an empty page the header has none of
 them, and the first act stands in the page. The list of content issues has `Try again`.
-It opens by itself when a read failed and it has three lines or fewer.
+It opens by itself when a read failed and it has three lines or fewer. Wrap the warning inside the list,
+also beside Lookup. When two files claim the same entry, name both paths and give each a Show file link.
 
 Call a saved fight a fight in controls, messages and help. Keep the names of files, folders and settings.
 
 **The list.** Drafts come first on Ready to run and Groups. Each replaces its file’s row, says `Draft` and
-shows when the file changed or went missing. Resume opens the draft with its unfinished fields. The keyboard
+shows when the file changed or went missing. Show the draft’s roster and difficulty in the row and the
+details. Search the draft’s creatures and notes and show the line that matched. A saved fight keeps its own
+participants. When names match, add the folder or file. Number drafts that have no file yet, as in
+`New encounter · Draft 2`. Resume opens the draft with its unfinished fields. The keyboard
 goes to the name of a new draft that has only a name, else to the search. A narrow editor shows the part with
 the search. The row in the rail, `Open draft` in the Library, a restart and an Undo of a discard that opens the
 editor again do the same. A menu or a dialog that is open keeps the keyboard. Back or Escape
@@ -3151,7 +3157,8 @@ short, move the notes below the roster first. When the reader no longer fits, sh
 presses a name in the roster or results. The stat block then takes the place of the results. `Results`
 and Escape return to the search. Keep the search words and the keyboard there after Add or Enter.
 
-Groups adds a shared group to the roster. `Keep as a later wave` copies it
+Groups adds a shared group to the roster. When names match, show the same folder or file as in the
+picker for groups that join a fight. `Keep as a later wave` copies it
 for this encounter without changing the starting XP. Party adds one member or all. Words typed on Groups or Party clear when the tab
 changes. The search of creatures stays. The group editor shows only the creatures.
 

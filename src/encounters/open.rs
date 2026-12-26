@@ -301,6 +301,17 @@ pub(super) enum Destination {
 }
 
 impl Encounters {
+    pub(super) fn park(&mut self, id: Uuid, open: Open) {
+        self.drafts.put(id, &open);
+        self.waiting.insert(id, open);
+    }
+
+    pub(super) fn take_parked(&mut self, id: Uuid) -> Option<Open> {
+        let open = self.waiting.remove(&id)?;
+        self.drafts.unpark(id);
+        Some(open)
+    }
+
     pub fn editors(&self) -> impl Iterator<Item = &Open> {
         std::iter::once(&self.open).chain(self.waiting.values())
     }
@@ -357,8 +368,7 @@ impl Encounters {
             None
         } else {
             Some(
-                self.waiting
-                    .remove(&owner)
+                self.take_parked(owner)
                     .or(file)
                     .or_else(|| self.read_note(owner))
                     .ok_or("This note is no longer in the campaign. Open it from Encounters.")?,
@@ -454,8 +464,7 @@ impl Encounters {
     /// A draft moves whole. Only the editor on screen owns its editable values.
     fn show(&mut self, mut next: Open) {
         self.keep_rolls(None);
-        let old = self.open.id().filter(|_| self.open.kept());
-        if let Some(id) = old {
+        let mut old = self.open.id().filter(|_| self.open.kept()).map(|id| {
             let mut was = std::mem::take(&mut self.open);
             // A new note for a plan still goes there with its first save.
             if !was.plan_on_save {
@@ -464,8 +473,10 @@ impl Encounters {
             was.creature = was.creature.filter(CreatureDraft::dirty);
             was.focus = None;
             was.release_clean_groups(&mut self.rolls);
-            self.waiting.insert(id, was);
-        } else if let Some((key, _)) = self.open.title() {
+            (id, was)
+        });
+        if let Some((key, _)) = self.open.title() {
+            self.drafts.forget_title(self.open.id().expect("an editor"));
             // A result of `Add to encounter` ends with the draft that it can change.
             self.acts.move_owner(key, &mut Acts::default());
         }
@@ -473,12 +484,15 @@ impl Encounters {
             && let (Some(active), Some(snapshot)) = (&self.active, &self.snapshot)
             && let Ok(files) = disk::Files::new(&active.path, snapshot)
         {
-            if let Some(was) = old.and_then(|id| self.waiting.get_mut(&id)) {
+            if let Some((_, was)) = &mut old {
                 was.follow(snapshot, &files);
             }
             if next.kept() {
                 next.follow(snapshot, &files);
             }
+        }
+        if let Some((id, was)) = old {
+            self.park(id, was);
         }
         self.take_refusal();
         if let Some(parent) = next.missing_parent() {
@@ -489,7 +503,7 @@ impl Encounters {
             let id = parent.id;
             let held = std::mem::take(&mut next);
             if held.kept() {
-                self.waiting.insert(id, held);
+                self.park(id, held);
             }
         }
         self.open = next;
@@ -629,10 +643,12 @@ impl Encounters {
         let Some(object) = self.open.object() else {
             return;
         };
+        let name = self.editor_label(&self.open).expect("discarded editor");
         let mut open = std::mem::take(&mut self.open);
         open.release_clean_groups(&mut self.rolls);
         self.open.from_session = open.from_session;
         let id = open.id().expect("discarded editor");
+        self.drafts.forget_title(id);
         let gone = match self.fresh(&open, id) {
             Ok(Some(fresh)) => {
                 self.open = fresh;
@@ -645,7 +661,6 @@ impl Encounters {
             }
         };
         self.open.focus = open.focus.take();
-        let name = open.title().map(|(_, name)| name).unwrap_or_default();
         let (words, undo) = save::discarded(&name, gone);
         let open = Cell::new(Some(open));
         self.acts.done(object, words, undo, move |world| {
@@ -735,7 +750,9 @@ impl Encounters {
                 }
             }
             kept.waiting.retain(|_, open| open.kept());
-            self.waiting = kept.waiting;
+            for (id, open) in kept.waiting {
+                self.park(id, open);
+            }
             self.show(kept.active);
             self.open.focus = Some(EditorFocus::Recovered);
         }

@@ -13,13 +13,14 @@ pub struct AddPlace {
     pub id: Uuid,
     pub name: String,
     pub detail: String,
+    pub summary: Option<String>,
 }
 
 impl Encounters {
     /// The encounter in the editor, with its name.
     pub fn open_place(&self) -> Option<(Uuid, String)> {
         let draft = self.open.draft.as_ref()?;
-        Some((draft.id, shown_name(&draft.name).to_owned()))
+        Some((draft.id, self.editor_label(&self.open)?))
     }
 
     /// Put the open editor first, then planned encounters, then drafts and other ready encounters.
@@ -29,8 +30,9 @@ impl Encounters {
         if let Some((id, title)) = self.open_place() {
             places.push(AddPlace {
                 id,
-                name: self.encounter_label(id).unwrap_or(title),
+                name: title,
                 detail: "Open in Encounters".into(),
+                summary: self.draft_summary(id),
             });
         }
         let Body::Ledger(ledger) = self.list_body(story) else {
@@ -44,7 +46,13 @@ impl Encounters {
             links.0
         };
         let rows = ledger.rows.iter().filter_map(|row| match &row.kind {
-            RowKind::Draft { id, group: false } => Some((row, *id, plan_of(*id), "Draft")),
+            RowKind::Draft {
+                id, group: false, ..
+            } => {
+                let draft = self.waiting.get(id)?.draft.as_ref()?;
+                let numbered = draft.baseline.is_none() && row.name != shown_name(&draft.name);
+                Some((row, *id, plan_of(*id), if numbered { "" } else { "Draft" }))
+            }
             RowKind::Ready { note, planned, .. } => Some((row, note.id, planned.clone(), "")),
             _ => None,
         });
@@ -66,6 +74,10 @@ impl Encounters {
                         id,
                         name: row.name.clone(),
                         detail,
+                        summary: match &row.kind {
+                            RowKind::Draft { summary, .. } => Some(summary.clone()),
+                            _ => None,
+                        },
                     });
                 }
             }
@@ -115,6 +127,9 @@ impl Encounters {
         }
         let editor = to.and_then(|id| self.editor(id));
         let copy = editor.and_then(|editor| editor.copying_row().map(str::to_owned));
+        let title = to
+            .map(|id| self.listed_name(&Listed::Note(id)).ok_or(GONE))
+            .transpose()?;
         let mut fresh = None;
         let draft = match to {
             None => fresh.insert(Encounter::for_party(snapshot)),
@@ -140,14 +155,11 @@ impl Encounters {
             }
         };
         let (id, opening) = (draft.id, draft.key);
-        let name = &creature.name;
-        let title = shown_name(&draft.name);
+        let name = creature.name.clone();
         if creature.in_rows(&draft.rows, snapshot) {
+            let title = title.as_deref().unwrap_or(&draft.name);
             return Err(format!("“{name}” is already in “{title}”."));
         }
-        let label = format!("Undo add {name}");
-        let how_many = times(count);
-        let mut words = format!("Added {how_many}“{name}” to the draft of “{title}”.");
         let mut made = creature.new_row(Table::Roster);
         made.count = RowCount::new(count);
         let (rows, typed) = draft.doc.table();
@@ -158,30 +170,35 @@ impl Encounters {
                 count: RowCount::new(was.number() + count),
                 ..was.clone()
             };
-            words += &format!(" Count is now {}.", made.number());
             rows.pop();
         }
         rows.push(made.clone());
         draft.include_sides(&Sides::default());
+        if let Some(draft) = fresh {
+            if to.is_none() {
+                self.create(draft.into(), open::Destination::Page);
+                self.asks.push(Ask::Encounters);
+            } else {
+                self.park(id, draft.into());
+            }
+        }
+        // Only the editor that stays open knows which draft number it received.
+        let title = title.unwrap_or_else(|| self.editor_label(&self.open).expect("new encounter"));
+        let label = format!("Undo add {name}");
+        let how_many = times(count);
+        let mut words = format!("Added {how_many}“{name}” to the draft of “{title}”.");
         let object = format!("{opening}:{}", made.key);
         if was.is_some() {
             // The editor's own result of this row has an older count.
             let open = self.waiting.get_mut(&id).unwrap_or(&mut self.open);
             open.row_acts.changed(&object);
+            words += &format!(" Count is now {}.", made.number());
         }
         self.acts.checked(object, words, label, move |page| {
             page.take_back(id, opening, &made, was.as_ref())
         });
         self.acts.owned_by(opening);
         let result = self.acts.newest_first().next().expect("this add").id;
-        if let Some(draft) = fresh {
-            if to.is_none() {
-                self.create(draft.into(), open::Destination::Page);
-                self.asks.push(Ask::Encounters);
-            } else {
-                self.waiting.insert(id, draft.into());
-            }
-        }
         self.ledger.forget();
         Ok(result)
     }
@@ -227,8 +244,8 @@ impl Encounters {
             rows.remove(at);
             open.expanded.take_if(|open| *open == made.key);
         }
-        if !open.kept() {
-            self.waiting.remove(&id);
+        if !open.kept() && self.take_parked(id).is_some() {
+            self.drafts.forget_title(id);
         }
         self.ledger.forget();
         Ok(())
