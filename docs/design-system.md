@@ -3080,7 +3080,8 @@ old name and each file or folder that Splat could not read. **Rename and keep al
 alias. When notes use the old name without a link, the dialog says how many, and Enter keeps the alias: without it
 these notes no longer show under **Connections**. No alias is necessary when another World note has the old name
 too, or when only the capitals change. A refusal shows beside the field and the dialog stays open. Rename and its Undo
-wait for unsaved words in each file that they write, and name that file. The Undo gives a file that holds the words
+wait for unsaved words in each file that they write, and name that file. This includes Library drafts that
+wait to reopen, unfinished scenes and changes to session details. The Undo gives a file that holds the words
 of the rename its exact words back, if its links then lead to the note. In each other file it takes back only the
 links, and in them only the words that the rename wrote. A file that changed and had a link with the new name
 before the rename keeps its links. Show each file that keeps the new name on the note that came back. Redo is a
@@ -3098,7 +3099,9 @@ previous one.
 An Undo of a delete puts back the exact bytes of the note while the path is free and no other note has the ID. A
 file with links that did not change since gets its exact words back. In a note with later words in other paragraphs
 only the links come back. Show each file that Undo cannot change on the note that came back. An Undo of a new note
-refuses while another note, a session or a draft uses it.
+refuses while another note, a session or a draft uses it. If **Link a note** created the note in an
+unfinished scene, Undo takes back its own link and restores the scene’s exact words. If the DM has
+edited the scene and it still links to the note, Undo keeps both and says why.
 
 A reader action belongs to its campaign and its note. Its result names both values.
 `Set Place to “North Gate”. It was “Watch House”.` The faults of the note itself are not results: they stay

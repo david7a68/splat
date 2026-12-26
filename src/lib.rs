@@ -631,9 +631,18 @@ impl Splat {
 
     /// What the readers show of the run, the session in play and the Timeline.
     fn follow_world(&mut self, ctx: &StateContext) {
-        for [from, to] in self.world_page.moved_notes() {
-            self.library.follow_moved(from.0, to.0, &to.1);
-            self.sessions.follow_moved([from, to].map(Clone::clone));
+        use world::files::{SavedCard, Went};
+        for change in &self.world_page.files.went {
+            match change {
+                Went::Moved { from, to } => {
+                    self.library.follow_moved(from.0, to.0, &to.1);
+                    self.sessions.follow_moved([from, to].map(Clone::clone));
+                }
+                Went::Gone(_, Some(SavedCard::Scene(scene))) => {
+                    self.sessions.undo_scene_link(scene)
+                }
+                Went::Gone(..) => {}
+            }
         }
         self.world_page.follow_files(&mut self.lookup);
         let mut refresh = std::mem::take(&mut self.world_page.reload);

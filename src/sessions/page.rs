@@ -2896,6 +2896,15 @@ mod tests {
             sessions.recover(drafts);
             sessions
         };
+        let protected = |sessions: &mut Sessions, words: &str, path: &str| {
+            let drafts = sessions.draft_uses(&a.path, &Book::default());
+            assert!(
+                drafts
+                    .iter()
+                    .any(|d| d.path == path && d.words.contains(words)),
+                "World rename missed {words:?} in {path:?}"
+            );
+        };
         scene(&mut sessions, first.id, "Meet the guide");
         sessions.refresh();
         sessions.open(second.id);
@@ -2905,9 +2914,22 @@ mod tests {
         sessions.open(first.id);
         sessions.gv_open_form();
         sessions.gv_form_set(FormField::Title, "Third");
+        protected(
+            &mut sessions,
+            "Cross the pass",
+            "Sessions/Session 2 - Second.md",
+        );
+        protected(&mut sessions, "2026-", "Sessions/Session 2 - Second.md");
+        protected(&mut sessions, "Third", "");
         sessions.open(second.id);
         sessions.gv_edit_details();
         assert_eq!(sessions.form.as_ref().unwrap().date, "2026-");
+        protected(
+            &mut sessions,
+            "Meet the guide",
+            "Sessions/Session 1 - One.md",
+        );
+        protected(&mut sessions, "Third", "");
         let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
         sessions.recover(&mut drafts);
         let mut outside = Draft::open(&second.path, second.id).unwrap();
@@ -2934,6 +2956,7 @@ mod tests {
         fs::remove_file(&second.path).unwrap();
         let mut sessions = restart(&mut drafts, &a);
         assert!(!sessions.has_unsent_forms());
+        protected(&mut sessions, "Cross the pass", "");
         sessions.gv_open_form();
         assert_eq!(sessions.form.as_ref().unwrap().title, "Third");
         sessions.gv_form_cancel();
@@ -2957,6 +2980,7 @@ mod tests {
         let moved = second.path.with_file_name("Moved.md");
         fs::rename(&second.path, &moved).unwrap();
         let mut sessions = restart(&mut drafts, &a);
+        protected(&mut sessions, "After the move", "Sessions/Moved.md");
         sessions.open(second.id);
         sessions.gv_edit_details();
         let before = fs::read_to_string(&moved).unwrap();

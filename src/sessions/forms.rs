@@ -546,7 +546,7 @@ impl Sessions {
         if before != (self.selected, self.form.is_some()) {
             self.show_play_that_waits();
         }
-        let form = self.form.as_ref().filter(|form| form.changed());
+        let form = self.unsent_form();
         let any = form.is_some() || !self.other_forms.is_empty();
         session.changes(drafts, any, || (form, &self.other_forms));
         let lines = self.scene_drafts.backup();
@@ -623,12 +623,19 @@ impl Sessions {
         self.form.as_ref().filter(|form| form.changed())
     }
 
+    pub(super) fn unsent_forms(&self) -> impl Iterator<Item = &Form> {
+        self.unsent_form().into_iter().chain(&self.other_forms)
+    }
+
     fn named_forms(&self) -> impl Iterator<Item = (&Form, String)> {
-        let forms = || self.unsent_form().into_iter().chain(&self.other_forms);
-        forms().map(move |form| {
+        let mut counts = HashMap::new();
+        for form in self.unsent_forms() {
+            *counts.entry(form.label()).or_insert(0) += 1;
+        }
+        self.unsent_forms().map(move |form| {
             let mut label = form.label();
             if let Some(note) = &form.editing
-                && forms().filter(|other| other.label() == label).count() > 1
+                && counts[&label] > 1
             {
                 label.push_str(&format!(" · {}", note.link()));
             }

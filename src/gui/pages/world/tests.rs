@@ -3787,18 +3787,37 @@ fn world_note_renamed_takes_the_file_name() {
     shell.type_text("Mine.");
     assert!(shell.library_dirty());
     shell.click("World");
-    shell.open_note(rook);
-    shell.click_through(&["id:world-file-more", "Rename…"]);
-    shell.replace_in("New name", "Rook Ash");
-    shell.press("enter");
-    shell.expect_words("Items/Lantern.md has unsaved words. Save or discard them first.");
-    assert_eq!(read_note(lantern), saved);
-    assert_eq!(harbor(), format!("# Harbor\n\n{links}"));
-    assert!(root_path.join("NPCs/Rook Vale.md").exists());
+    let refused = |shell: &mut Shell| {
+        shell.open_note(rook);
+        shell.click_through(&["id:world-file-more", "Rename…"]);
+        shell.replace_in("New name", "Rook Ash");
+        shell.press("enter");
+        shell.expect_words("Items/Lantern.md has unsaved words. Save or discard them first.");
+        assert_eq!(read_note(&lantern), saved);
+        assert_eq!(harbor(), format!("# Harbor\n\n{links}"));
+        assert!(root_path.join("NPCs/Rook Vale.md").exists());
+    };
+    refused(&mut shell);
     let draft = |app: &crate::Splat| {
         let mut words = app.library.draft_words();
         words.any(|(_, words)| words.contains("Mine."))
     };
+    assert!(shell.library_dirty() && shell.read_app(draft));
+    shell.press("escape");
+    let mut shell = shell.reopen("world-note-renamed");
+    shell.show_page(Page::World);
+    assert!(shell.read_app(|app| app.library.loaded.is_none()));
+    refused(&mut shell);
+    shell.capture("world-note-renamed__01-waiting-library-draft__1200x800");
+    shell.press("escape");
+    // An unrelated note can still move while the draft waits.
+    shell.open_note(quay);
+    shell.press("f2");
+    shell.replace_in("New name", "Wharf");
+    shell.press("enter");
+    assert!(root_path.join("Wharf.md").exists());
+    shell.click("Library");
+    shell.wait_until("the Library is read", |root| root.app.library.settled());
     assert!(shell.library_dirty() && shell.read_app(draft));
 }
 

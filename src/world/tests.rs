@@ -2469,34 +2469,59 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
     ];
     let mut desk = Desk::hob(&files);
     let texts = desk.reader.texts().clone();
-    let waits = |desk: &mut Desk, act: &dyn Fn(&mut Desk) -> Result<(), String>| {
-        for (path, _) in files {
+    let id = desk.item(HOB).entry.id;
+    texts.set_drafts(vec![DraftUse::of(Some(&desk.index), Some(id), "")]);
+    assert!(
+        !texts.waits(desk.campaign().id, HOB),
+        "a proposed link only needs the note’s identity"
+    );
+    let scene = |session, words: &str| DraftUse {
+        part: texts::DraftPart::Scene(Uuid::from_u128(session)),
+        ..DraftUse::in_file(format!("Sessions/{session}.md"), words.into())
+    };
+    desk.put("Sessions/13.md", "Nothing planned.\n");
+    let waits = |desk: &mut Desk, name: &str, act: &dyn Fn(&mut Desk) -> Result<(), String>| {
+        let edits = files.map(|(path, _)| DraftUse::in_file(path.into(), "Not saved".into()));
+        for draft in edits.into_iter().chain([
+            DraftUse::in_file("Sessions/12.md".into(), String::new()),
+            scene(12, "Cross the bridge"),
+            scene(13, &format!("[[{name}]]")),
+            scene(13, &format!("Meet [the guard](../NPCs/{name}.md)")),
+            scene(13, &format!("![[../NPCs/{name}#Log]]")),
+        ]) {
             let before = files.map(|(path, _)| desk.read(path));
-            texts.set_drafts(vec![DraftUse {
-                path: path.into(),
-                ..DraftUse::of(None, None, "Not saved")
-            }]);
-            let refused = act(desk).unwrap_err();
+            let path = draft.path.clone();
+            texts.set_drafts(vec![draft]);
+            let refused = act(desk).expect_err("a rename must wait even for a cleared file");
             assert_eq!(
                 refused,
                 format!("{path} has unsaved words. Save or discard them first.")
             );
+            assert!(texts.waits(desk.campaign().id, &path));
             assert_eq!(files.map(|(path, _)| desk.read(path)), before);
         }
-        texts.set_drafts(Vec::new());
-        act(desk).unwrap();
+        texts.set_drafts(vec![scene(13, name)]);
+        act(desk).expect("a plain name in a scene is not a link");
     };
-    waits(&mut desk, &|desk| desk.rename(HOB, "Rook", false));
+    waits(&mut desk, "Hob", &|desk| desk.rename(HOB, "Rook", false));
     assert!(
         files
             .iter()
             .all(|(path, _)| desk.read(path).contains("[[Rook]]"))
     );
-    waits(&mut desk, &|desk| desk.undo_file());
+    waits(&mut desk, "Rook", &|desk| desk.undo_file());
     assert_eq!(
         files.map(|(path, _)| desk.read(path)),
         files.map(|(_, words)| words.to_owned())
     );
+    desk.load();
+    let note = desk.note(HOB);
+    texts.set_drafts(vec![scene(13, "[[Hob]]")]);
+    desk.files.delete(&note, true);
+    assert!(desk.exists(HOB), "the scene links to the note");
+    texts.set_drafts(vec![scene(13, "Hob")]);
+    desk.files.delete(&note, true);
+    assert!(!desk.exists(HOB), "the scene only says the name");
 }
 
 /// The quotes of a property and of a list end at the apostrophe of the new name, and its comma

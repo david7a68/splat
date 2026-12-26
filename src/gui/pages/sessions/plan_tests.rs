@@ -1216,6 +1216,7 @@ fn plan_scene_field() {
     let first = shell.selected_session().unwrap();
     shell.type_in("Add a scene", "The bridge");
     new_session(shell, "The Ford");
+    let other = shell.selected_session().unwrap();
     shell.type_in("Add a scene", "The bridge");
     shell.open_session(Some(first));
     shell.click(SCENE_FIELD);
@@ -1273,6 +1274,44 @@ fn plan_scene_field() {
     shell.press("escape");
     shell.click("Undo create Bell ringer");
     assert!(!made.exists());
+    shell.click("Add a scene");
+    assert_eq!(
+        words(shell).as_deref(),
+        Some(""),
+        "Undo takes its link back"
+    );
+
+    // Only the link in the unchanged scene that made the note goes with its Undo.
+    let before = "Wait at dusk  ";
+    shell.replace_in(field, before);
+    shell.type_in("Link a note", "Night sentry");
+    shell.press("enter");
+    let sentry = shell.campaign().path.join("Notes/Night sentry.md");
+    assert!(sentry.exists());
+    let linked = words(shell).unwrap();
+    assert!(linked.contains("[[Night sentry]]"), "{linked}");
+    let undo = "Undo create Night sentry";
+    let changed = format!("{linked} by the gate");
+    shell.replace_in(field, &changed);
+    shell.click(undo);
+    shell.expect_contains("Night sentry.md stays because you have unsaved changes");
+    assert!(sentry.exists());
+    assert_eq!(words(shell), Some(changed));
+    shell.capture_step("session-plan-scene__01-linked-undo-refused");
+    shell.replace_in(field, &linked);
+    shell.open_session(Some(other));
+    shell.replace_in(field, &linked);
+    shell.click(undo);
+    assert!(sentry.exists(), "another scene has the same link");
+    let other_file = crate::world::indexed_path(&shell.campaign().path, &session_file(shell));
+    shell.expect_contains(&format!("unsaved changes in {other_file}"));
+    shell.capture_step("session-plan-scene__02-other-undo-refused");
+    shell.replace_in(field, "Cross the bridge");
+    shell.click(undo);
+    assert!(!sentry.exists());
+    assert_eq!(words(shell).as_deref(), Some("Cross the bridge"));
+    shell.open_session(Some(first));
+    assert_eq!(words(shell).as_deref(), Some(before));
 }
 
 /// On one page or in two columns, keep writing with the last submission in sight.
