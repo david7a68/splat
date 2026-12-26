@@ -173,13 +173,26 @@ fn a_clear_of_a_long_list_reads_what_the_campaign_needs_once() {
     let needs = [("splat_requires", Some(needs))];
     for row in 0..ROWS {
         let name = format!("Row {row}");
-        write(&name, &patch_model(&note(&name), &needs).unwrap());
+        let title = if row < 2 { "Twins" } else { &name };
+        write(&name, &patch_model(&note(title), &needs).unwrap());
     }
     let many = crate::library::local_module(folder.path()).unwrap();
     let mut content = loaded_page(&active, std::slice::from_ref(&many));
     content.toggle_package(builtin, false);
     content.toggle_package(many.id, true);
     content.module = Some(many.id);
+    let entries = content.found().ids.clone();
+    let twins: BTreeSet<_> = entries
+        .iter()
+        .filter_map(|id| {
+            let row = content.entry_row(*id)?;
+            (row.name == "Twins").then_some(row.subtitle)
+        })
+        .collect();
+    assert_eq!(
+        twins,
+        BTreeSet::from(["Rule · Row 0.md".to_owned(), "Rule · Row 1.md".to_owned()])
+    );
     let mut clear = |search: &str| {
         content.search = search.into();
         let before = entry_work_done();
@@ -561,6 +574,22 @@ fn an_apply_or_an_undo_that_is_not_whole_stays_until_the_dm_closes_it() {
     assert_eq!(line(&content), (words.to_owned(), warning));
     assert!(content.show_undone(ResultOrder::step(HasUndo::Later), kept(vec![])));
     assert_eq!(line(&content), ("Apply undone.".to_owned(), None));
+
+    // The new review can have no rows at all. Use the submitted files.
+    let lines = ["East/Rod.md", "West/Rod.md"].map(|path| {
+        let mut proposal = Proposal::for_tests(path, "Rod", "item", Move::UpdateSheet, None);
+        proposal.review_file = Some((active.id, path.to_owned()));
+        campaign_package::Line {
+            proposal,
+            outcome: Outcome::Stale,
+        }
+    });
+    let applied = Applied::of_lines(lines.into());
+    assert!(!content.show_applied(ResultOrder::step(HasUndo::Later), applied));
+    let message = content.acts.refusal().unwrap();
+    assert!(message.contains("Splat skipped 2 changes"));
+    assert!(message.contains("Rod · East/Rod.md"));
+    assert!(message.contains("Rod · West/Rod.md"));
 }
 
 #[test]

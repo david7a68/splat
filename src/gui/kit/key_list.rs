@@ -13,6 +13,17 @@ use std::ops::Range;
 use std::rc::Rc;
 
 const WALKS: &str = "KeyList";
+const ENTER_WORDS: &str = "row-enter";
+const SPACE_WORDS: &str = "row-space";
+
+/// Read before the Keys panel takes focus. Without a separate Space action,
+/// both keys do what a click on the row does.
+pub(crate) fn action_words(window: &Window) -> (Option<SharedString>, Option<SharedString>) {
+    let stack = window.context_stack();
+    let list = stack.iter().rev().find(|context| context.contains(WALKS));
+    let get = |name| list.and_then(|context| context.get(name).cloned());
+    (get(ENTER_WORDS), get(SPACE_WORDS))
+}
 
 pub(super) fn walking(window: &Window) -> bool {
     super::field::in_context(WALKS, window)
@@ -347,7 +358,7 @@ impl KeyList {
                 .children(scrolling)
                 .children(removal)
         };
-        let list = frame(&id, &name, gpui::Role::ListBox, handler, body, enter);
+        let list = frame(&id, &name, gpui::Role::ListBox, handler, body, enter).key_context(WALKS);
         let keys = ElementId::from((id, "keys"));
         let focus = Some(self.focus_handle(cx));
         super::focus::stop(list, keys, focus, super::focus::Ring::Border).into_any_element()
@@ -394,7 +405,6 @@ fn frame(
 ) -> gpui::Stateful<Div> {
     let frame = div()
         .id((id.clone(), "keys"))
-        .key_context(WALKS)
         .role(role)
         .aria_label(name.clone())
         .border(FOCUS_WIDTH)
@@ -739,10 +749,18 @@ enum Follow<V> {
     Pause(fn(&mut V) -> bool),
 }
 
+struct Toggle<V> {
+    words: &'static str,
+    act: RowAct<V>,
+    /// Tab can land on the first visible object before any arrow chose a row.
+    stop: std::cell::Cell<Option<usize>>,
+}
+
 pub struct Keys<V> {
     owner: Rc<dyn Fn(&mut V) -> &mut KeyList>,
     act: Choose<V>,
-    toggle: Option<RowAct<V>>,
+    open_words: Option<&'static str>,
+    toggle: Option<Rc<Toggle<V>>>,
     count: usize,
     page: usize,
     index: IndexOf<V>,
@@ -761,6 +779,7 @@ impl<V> Clone for Keys<V> {
         Self {
             owner: Rc::clone(&self.owner),
             act: Rc::clone(&self.act),
+            open_words: self.open_words,
             toggle: self.toggle.clone(),
             count: self.count,
             page: self.page,
@@ -804,6 +823,7 @@ impl<V: 'static> Keys<V> {
         Self {
             owner: Rc::new(owner),
             act: Rc::new(act),
+            open_words: None,
             toggle: None,
             count,
             page,
@@ -825,11 +845,22 @@ impl<V: 'static> Keys<V> {
         self
     }
 
+    /// What a click on a row does, for F1.
+    pub fn open_words(mut self, words: &'static str) -> Self {
+        self.open_words = Some(words);
+        self
+    }
+
     pub fn toggle_on_space(
         mut self,
+        words: &'static str,
         toggle: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        self.toggle = Some(Rc::new(toggle));
+        self.toggle = Some(Rc::new(Toggle {
+            words,
+            act: Rc::new(toggle),
+            stop: Default::default(),
+        }));
         self
     }
 
@@ -1272,11 +1303,15 @@ impl<V: 'static> Keys<V> {
             {
                 return true;
             }
-            let Some(row) = active else {
+            let stop = self.toggle.as_ref().filter(|_| !from_field);
+            let Some(row) = active.or_else(|| stop.and_then(|toggle| toggle.stop.get())) else {
                 return false;
             };
             match &self.toggle {
-                Some(toggle) if keystroke.key == "space" => toggle(view, row, window, cx),
+                Some(toggle) if keystroke.key == "space" => {
+                    self.track_active(view, row);
+                    (toggle.act)(view, row, window, cx);
+                }
                 _ => {
                     if self.act_on(view, row, window, cx)
                         && !from_field
@@ -1382,6 +1417,9 @@ impl<V: 'static> Keys<V> {
                 keys_move::drawn(entity.entity_id(), &list_id, name, key);
             }
             let stop = stop == Some(at);
+            if stop && let Some(toggle) = &keys.toggle {
+                toggle.stop.set(Some(at));
+            }
             let ring = active.map_or(stop, |i| i == at)
                 && row_has_keyboard(&focus, field.as_ref().filter(|_| active.is_some()), window);
             let receipt = copied.is_some() && copied.as_deref() == object.as_deref();
@@ -1559,6 +1597,18 @@ impl<V: 'static> Keys<V> {
         }
     }
 
+    fn context(&self) -> gpui::KeyContext {
+        let mut context = gpui::KeyContext::default();
+        context.add(WALKS);
+        if let Some(words) = self.open_words {
+            context.set(ENTER_WORDS, words);
+        }
+        if let Some(toggle) = &self.toggle {
+            context.set(SPACE_WORDS, toggle.words);
+        }
+        context
+    }
+
     fn named(
         &self,
         id: &ElementId,
@@ -1574,7 +1624,7 @@ impl<V: 'static> Keys<V> {
             gpui::Role::ListBox
         };
         let handler = self.handler(false, cx);
-        let element = frame(id, &name, role, handler, body, enter);
+        let element = frame(id, &name, role, handler, body, enter).key_context(self.context());
         super::target(element, name).into_any_element()
     }
 
@@ -1675,7 +1725,8 @@ impl<V: 'static> Keys<V> {
             })
         };
         let role = gpui::Role::ListBox;
-        let element = frame(&id, &name.into(), role, sideways, body, self.enter(cx));
+        let element = frame(&id, &name.into(), role, sideways, body, self.enter(cx))
+            .key_context(self.context());
         super::target(element, name).into_any_element()
     }
 

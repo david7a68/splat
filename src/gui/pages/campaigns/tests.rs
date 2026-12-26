@@ -122,6 +122,25 @@ fn expect_mixed_package(shell: &mut Shell) {
     assert_eq!(choice["toggled"], "Mixed");
 }
 
+fn list_help(shell: &mut Shell, capture: &str, actions: &[(&str, &str)]) {
+    shell.press("f1");
+    shell.capture_step(capture);
+    assert!(!shell.shows_text("Open the row"));
+    let lines = shell.texts();
+    for &(key, action) in actions {
+        assert!(
+            lines.iter().any(|(words, at)| {
+                words == action
+                    && lines
+                        .iter()
+                        .any(|(keys, key_at)| keys == key && key_at.top() == at.top())
+            }),
+            "{key} leads to {action}"
+        );
+    }
+    shell.press("escape");
+}
+
 /// Each entry of the open package that no other entry needs, and its box. The list keeps its
 /// search and kind.
 fn free_boxes(shell: &mut Shell) -> std::collections::BTreeMap<uuid::Uuid, bool> {
@@ -161,6 +180,11 @@ fn returning_to_packages_shows_the_open_package() {
         shell.accessible("Button", &format!("More actions for {row}"));
     }
     shell.expect_accessible_focus(&one);
+    list_help(
+        &mut shell,
+        "campaign-keys__package",
+        &[("Enter or Space", "Show the entries in this package")],
+    );
     shell.press("down");
     shell.expect_accessible_focus(&two);
     shell.press("end");
@@ -186,6 +210,17 @@ fn packages_save_each_choice_at_once() {
     assert_eq!(open, Some(first));
     shell.expect_contains("Choose which packages this campaign can use.");
     shell.capture("campaign-content__01-packages-tab__1200x800");
+    list_help(
+        &mut shell,
+        "campaign-keys__overview",
+        &[
+            ("Enter", "Open a row. In review, tick or untick a change."),
+            (
+                "Space",
+                "Save an entry choice now. On other rows, do what Enter does.",
+            ),
+        ],
+    );
     shell.click(&format!("id:content-use-{first}"));
     let cleared = read();
     assert_ne!(cleared, original);
@@ -207,6 +242,11 @@ fn packages_save_each_choice_at_once() {
     shell.click("Find a needed entry");
     shell.press("down tab end");
     shell.expect_index();
+    list_help(
+        &mut shell,
+        "campaign-keys__needed",
+        &[("Enter or Space", "Open this entry in Lookup")],
+    );
     shell.press("enter");
     shell.expect_index();
     assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(last));
@@ -297,12 +337,38 @@ fn packages_save_each_choice_at_once() {
     // By key: Space changes the entry, Enter opens it.
     shell.type_in("Find an entry in this package", "Wraith");
     shell.expect_unclipped("Choose 1");
+    let ash = crate::fixtures::module_entry_id("ash_wraith");
+    // On first Tab there is a focused row, even before an arrow selects it.
+    shell.press("tab tab enter");
+    shell.expect_index();
+    assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(ash));
+    assert_eq!(read(), original, "Enter only opens Lookup");
+    shell.press("escape");
+    shell.replace_in("Find an entry in this package", "Wrai");
+    shell.press("tab tab");
+    shell.expect_accessible_focus("Ash Wraith");
+    shell.press("space");
+    assert!(
+        !shell.lookup_open(),
+        "Space on the Tab stop changes the box"
+    );
+    assert!(read().contains("Ash Wraith"));
+    shell.click("Undo use Ash Wraith");
+    assert_eq!(read(), original);
+    shell.replace_in("Find an entry in this package", "Wraith");
     shell.press("down tab tab space");
     shell.expect_contains("Using “Ash Wraith”.");
     assert!(read().contains("Ash Wraith"));
+    list_help(
+        &mut shell,
+        "campaign-keys__entry",
+        &[
+            ("Enter", "Open this entry in Lookup"),
+            ("Space", "Tick or untick an unlocked entry and save it now"),
+        ],
+    );
     shell.click("Ash Wraith");
     shell.expect_index();
-    let ash = crate::fixtures::module_entry_id("ash_wraith");
     assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(ash));
     shell.press("escape");
     shell.click("Undo use Ash Wraith");
@@ -385,7 +451,7 @@ fn campaign_tab_layouts() {
             });
             assert!(shown >= whole, "{shown} of {whole}");
             let list = shell.expect_unclipped("Entries in this package");
-            // A row has no path at any width. Its hint has it.
+            // An unambiguous title leaves its path to the hint.
             let (name, path) = shell.update_app(|app| {
                 let first = app.campaign_content.found().ids[0];
                 let row = app.campaign_content.entry_row(first).unwrap();
@@ -396,10 +462,75 @@ fn campaign_tab_layouts() {
             let title = words.map(|(_, at)| at).next().expect("the first row");
             assert!(!shell.shows_text(&path));
             shell.hint_at(title.center(), &path);
+            shell.screen_reader();
+            // The source reference for this single rule is not another choice.
+            shell.accessible("CheckBox", "Use Ability Check");
+            shell.type_in("Find an entry in this package", "Ability Modifier");
+            shell.press("ctrl-k");
+            shell.capture_layout("campaign-package-rules-beside");
+            let width = |shell: &mut Shell, words: &str| {
+                shell.read_window(|window, _| {
+                    crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, words)
+                })
+            };
+            for heading in ["Ability Checks", "Attack Rolls", "Saving Throws"] {
+                let row = format!("Ability Modifier · {heading}");
+                let button = format!("Use {row}");
+                assert!(shell.has_target(&button), "a separate box for {heading}");
+                let at = shell.expect_unclipped(&row);
+                let check = shell.expect_unclipped(&button);
+                assert!(at.contains(&check.center()));
+                shell.accessible("ListBoxOption", &row);
+                shell.accessible("CheckBox", &button);
+                let shown = shell.texts().into_iter().find(|(words, bounds)| {
+                    words.ends_with(heading) && at.contains(&bounds.center())
+                });
+                let (_, label) = shown.unwrap_or_else(|| panic!("no visible {heading}"));
+                assert!(label.size.width >= width(shell, heading), "{heading} fits");
+            }
+            let with_lookup = shell.expect_unclipped("Entries in this package").size;
+            let folder = shell.campaign().path;
+            for (notes, capture) in [
+                (
+                    "\n## Personal notes\n\nKeep this.\n",
+                    "campaign-package-held-files",
+                ),
+                (
+                    splat::content::generated::PERSONAL_NOTES,
+                    "campaign-package-duplicate-files",
+                ),
+            ] {
+                spare_rods(&folder, 2, notes);
+                recheck(shell);
+                shell.capture_layout(capture);
+                for end in ["Spare Rod 00.md", "Spare Rod 01.md"] {
+                    let path = format!("Campaign Package/Items/{end}");
+                    let row = if notes == splat::content::generated::PERSONAL_NOTES {
+                        let row = format!(
+                            "Spare Rod 00 (item): remove; no current entry uses it · {path}"
+                        );
+                        let button = format!("Apply {row}");
+                        shell.expect_unclipped(&button);
+                        shell.accessible("CheckBox", &button);
+                        row
+                    } else {
+                        shell.expect_unclipped(&format!("Open {path} in Library"));
+                        format!("Spare Rod 00 · {path} · On hold · It has personal notes.")
+                    };
+                    let at = shell.expect_unclipped(&row);
+                    shell.accessible("ListBoxOption", &row);
+                    let file = shell.expect_text(path.as_str().into());
+                    assert!(at.contains(&file.center()) && file.size.width >= width(shell, end));
+                }
+            }
+            shell.expect_unclipped("Apply 2 changes");
+            shell.press("escape");
+            shell.replace_in("Find an entry in this package", "");
             let drawn = [500, 5_000].map(|count| many_changes(shell, count));
             assert!(drawn[0] > 0 && drawn[0] == drawn[1], "{drawn:?}");
             shell.capture_layout("campaign-package-changes");
             shell.expect_unclipped("Apply 4,500 changes");
+            shell.expect_words("Removing an import link alone leaves the notes in place.");
             shell.expect_unclipped("4,500 to review");
             let changes = shell.expect_unclipped("Changes to review").size;
             shell.click("Rules and runs");
@@ -409,13 +540,18 @@ fn campaign_tab_layouts() {
             let fallback = shell.expect_unclipped("Use a fallback party");
             let beside = fallback.left() > rule.right();
             assert_eq!(beside, shell.size().width >= gpui::px(1200.0));
-            (list.size, changes)
+            (list.size, changes, with_lookup)
         },
     );
-    let changes = entries.map(|(_, changes)| changes.height);
+    let beside = entries.map(|(_, _, beside)| *beside);
+    assert!(beside.minimum.height < beside.narrow.height);
+    assert!(
+        beside.compact.width < beside.desktop.width && beside.desktop.width < beside.full_4k.width
+    );
+    let changes = entries.map(|(_, changes, _)| changes.height);
     assert!(changes.minimum < changes.compact && changes.compact < changes.desktop);
     assert!(changes.desktop < changes.tall);
-    let entries = entries.map(|(entries, _)| *entries);
+    let entries = entries.map(|(entries, _, _)| *entries);
     assert!(entries.minimum.height < entries.narrow.height);
     assert!(entries.compact.height < entries.desktop.height);
     assert!(entries.desktop.height < entries.tall.height);
@@ -724,6 +860,24 @@ fn generated_note(path: &str, id: uuid::Uuid, name: &str, notes: &str) -> String
     let hash = format!("{:x}", sha2::Sha256::digest(generated.as_bytes()));
     format!("{generated}\n<!-- splat-generated-sha256:{hash} -->\n{notes}")
 }
+
+fn spare_rods(folder: &std::path::Path, count: u128, personal: &str) {
+    std::fs::create_dir_all(folder.join("Campaign Package/Items")).unwrap();
+    for at in 0..count {
+        let path = format!("Campaign Package/Items/Spare Rod {at:02}.md");
+        std::fs::write(
+            folder.join(&path),
+            generated_note(
+                &path,
+                uuid::Uuid::from_u128(0x5000 + at),
+                &format!("Spare Rod {:02}", if at == 1 { 0 } else { at }),
+                personal,
+            ),
+        )
+        .unwrap();
+    }
+}
+
 #[test]
 fn packages_review_and_apply() {
     const NAME: &str = "campaign-content-review";
@@ -746,7 +900,7 @@ fn packages_review_and_apply() {
             .unwrap(),
         )
         .unwrap();
-    let personal = "\n## Personal notes\n\nThis section is kept when the sheet refreshes.\n";
+    let personal = splat::content::generated::PERSONAL_NOTES;
     std::fs::write(
         active.path.join(OLD),
         generated_note(OLD, uuid::Uuid::from_u128(0x01d), "Old Rod", personal),
@@ -769,8 +923,18 @@ fn packages_review_and_apply() {
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
     shell.expect_unclipped("Kept Rod · On hold · It has personal notes.");
     shell.expect_bounds("Apply 1 change", "the list shows with its Apply");
+    shell.expect_words("Apply archives and removes each ticked unused note now.");
     shell.capture("campaign-content__19-package-changes-to-review__1200x800");
     shell.click("Old Rod (item): remove; no current entry uses it");
+    list_help(
+        &mut shell,
+        "campaign-keys__review",
+        &[("Enter or Space", "Tick or untick this change for Apply")],
+    );
+    shell.press("space");
+    shell.expect_unclipped("Apply 1 change");
+    shell.press("enter");
+    shell.expect_unclipped("Apply changes");
     let old = active.path.join(OLD);
     let words = std::fs::read_to_string(&old).unwrap();
     std::fs::write(&old, format!("{words}Keep it.\n")).unwrap();
@@ -851,19 +1015,7 @@ fn packages_review_and_apply() {
     assert!(active.path.join(OLD).exists());
     shell.click("Apply 1 change");
     checked(&mut shell);
-    for at in 0..16 {
-        let path = format!("Campaign Package/Items/Spare Rod {at:02}.md");
-        std::fs::write(
-            active.path.join(&path),
-            generated_note(
-                &path,
-                uuid::Uuid::from_u128(0x5000 + at),
-                &format!("Spare Rod {:02}", if at == 1 { 0 } else { at }),
-                personal,
-            ),
-        )
-        .unwrap();
-    }
+    spare_rods(&active.path, 16, personal);
     recheck(&mut shell);
     shell.click_through(&["Select all", "Clear all"]);
     shell.expect_target("Apply changes", "nothing is ticked");
@@ -904,8 +1056,25 @@ fn packages_review_and_apply() {
     shell.expect_words("1 change applied.");
     shell.wait(std::time::Duration::from_secs(9));
     shell.expect_no_target("Undo apply", "the result is behind Recent actions");
-    shell.expect_words("Splat skipped 1 change because the review is out of date.");
+    shell.expect_words("Splat skipped 1 change because the review is out of date. Check the current files before applying again.\nSpare Rod 03 · Campaign Package/Items/Spare Rod 03.md");
+    assert_eq!(
+        std::fs::read_to_string(&changed).unwrap(),
+        format!("{text}Keep it.\n")
+    );
+    assert!(
+        !active
+            .path
+            .join("Campaign Package/Items/Spare Rod 02.md")
+            .exists()
+    );
     shell.capture("campaign-content__20c-apply-left-one__1200x800");
+    shell.screen_reader();
+    for file in ["Spare Rod 00.md", "Spare Rod 01.md"] {
+        let label = format!(
+            "Apply Spare Rod 00 (item): remove; no current entry uses it · Campaign Package/Items/{file}"
+        );
+        shell.accessible("CheckBox", &label);
+    }
     shell.click("Dismiss this message");
     let held = shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
     shell.show_page(Page::Settings);

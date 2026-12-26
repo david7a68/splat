@@ -810,9 +810,12 @@ impl Loaded {
 
     /// The note's kind and facts, then its source unless `scope` says it, then its place.
     pub fn subtitle(&self, at: usize, scope: Option<Scope>) -> String {
+        self.subtitle_line(at, scope).whole()
+    }
+
+    fn subtitle_line(&self, at: usize, scope: Option<Scope>) -> RowLine {
         let facts = |_, entry: &Entry| (presentation::subtitle(entry), String::new());
-        let line = self.described(at, scope, facts);
-        line.whole()
+        self.described(at, scope, facts)
     }
 
     fn described(
