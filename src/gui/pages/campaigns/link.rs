@@ -48,7 +48,7 @@ pub(crate) fn render(
             .on_click(kit::clicked(cx, move |root| {
                 campaign_list::start_rename(root, &named)
             }));
-        let status = campaign_list::folder_status(&campaign.path);
+        let problem = campaign_list::folder_problem(root, &campaign);
         let back = "campaign-rename";
         let name = campaign_list::name(root, &campaign, Type::Heading, &campaign.name, back, cx);
         let words = campaign.path.display().to_string();
@@ -61,13 +61,18 @@ pub(crate) fn render(
                 let words = words.clone();
                 root.copied = Some(kit::Copied::write(words.clone(), words, window, cx));
             }));
-        let acts = kit::wrapping_row().gap_x(L);
-        let acts = if campaign.path.is_dir() {
-            acts.child(kit::OpenFile::Folder(campaign.path.clone()).link("link-open-folder"))
-        } else {
-            let choose = campaign_list::folder_button(root, campaign.id, cx);
-            acts.child(kit::button::line([choose]))
-        };
+        let acts = kit::wrapping_row()
+            .gap_x(L)
+            .when(campaign.path.is_dir(), |acts| {
+                acts.child(kit::OpenFile::Folder(campaign.path.clone()).link("link-open-folder"))
+            })
+            .when(problem.is_some(), |acts| {
+                let choose = campaign_list::folder_button(root, campaign.id, cx);
+                acts.child(kit::button::line([choose]))
+            });
+        let status = problem.unwrap_or_else(|| {
+            kit::Status::new(icons::OK, "Folder available", colors().result.success)
+        });
         let refusal = campaign_list::folder_refusal(root, &campaign);
         let body = kit::v_flex().gap(XS).child(name).child(path);
         let body = body.child(acts.child(copy)).children(refusal);
@@ -261,8 +266,13 @@ fn dndbeyond(
     ddb.refresh_first(session.as_ref(), &root.ctx);
     let linked = campaign.dndbeyond_campaign_id.as_deref();
     let connected = session.is_some();
+    let missing = ddb.missing_link(campaign);
     let state = if ddb.refreshing() {
         kit::Status::new(icons::BUSY, "Refreshing…", c.connection.busy)
+    } else if ddb.refresh_error().is_some() {
+        kit::Status::new(icons::WARN, "Refresh failed", c.result.warning)
+    } else if missing {
+        kit::Status::new(icons::WARN, "Check link", c.result.warning)
     } else if connected {
         kit::Status::new(icons::ONLINE, "Connected", c.connection.connected)
     } else {
@@ -306,17 +316,22 @@ fn dndbeyond(
         let dm = remote.and_then(|remote| Some(format!("DM: {}", remote.dm.as_ref()?)));
         let players = remote.and_then(|remote| Some(format!("Players: {}", remote.players?)));
         let url = format!("https://www.dndbeyond.com/campaigns/{id}");
+        let open = if missing {
+            format!("Open D&D Beyond campaign #{id}")
+        } else {
+            "Open D&D Beyond campaign".into()
+        };
         body = body.child(
             kit::wrapping_row()
                 .gap(S)
                 .children(dm.into_iter().chain(players).map(kit::body_text))
                 .child(
-                    Link::new("ddb-open-campaign", "Open D&D Beyond campaign")
+                    Link::new("ddb-open-campaign", open)
                         .on_click(move |_, _, cx| cx.open_url(&url)),
                 ),
         );
     }
-    if ddb.loaded && ddb.remotes.is_empty() {
+    if ddb.listed() && ddb.remotes.is_empty() {
         body = body.child(kit::body_text("This account has no campaigns."));
     }
     block("D&D Beyond", Some((state, refresh)), false, body).into_any_element()

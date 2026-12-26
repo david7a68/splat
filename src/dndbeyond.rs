@@ -107,12 +107,21 @@ fn fetch(session: Session) -> Result<Vec<Remote>, String> {
     parse(&bytes)
 }
 #[derive(Default)]
+enum ListRead {
+    #[default]
+    Unread,
+    Reading(Receiver<Result<Vec<Remote>, String>>),
+    Listed,
+    Failed(String),
+}
+
+#[derive(Default)]
 pub struct DndBeyond {
     account: (u64, bool),
+    /// Keep the last good list for this account through a retry or failure.
     pub remotes: Vec<Remote>,
-    pub loaded: bool,
-    pub error: Option<String>,
-    pending: Option<Receiver<Result<Vec<Remote>, String>>>,
+    read: ListRead,
+    save_error: Option<String>,
 }
 
 /// One choice of a campaign's link: its ID, its label and why the DM cannot take it.
@@ -130,16 +139,23 @@ impl DndBeyond {
         Self {
             account: (0, true),
             remotes: list.iter().map(remote).collect(),
-            loaded: true,
+            read: ListRead::Listed,
             ..Default::default()
         }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn reply_for_test(&mut self, list: &[(&str, &str)]) {
+        self.request_for_test()
+            .send(Ok(Self::listed_for_test(list).remotes))
+            .unwrap();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn request_for_test(&mut self) -> mpsc::Sender<Result<Vec<Remote>, String>> {
         let (tx, rx) = mpsc::channel();
-        tx.send(Ok(Self::listed_for_test(list).remotes)).unwrap();
-        self.pending = Some(rx);
+        self.read = ListRead::Reading(rx);
+        tx
     }
 
     pub fn poll(&mut self, epoch: u64, login: Option<&Login>, local: &mut Campaigns) {
@@ -152,7 +168,7 @@ impl DndBeyond {
             local.pause_import();
             return;
         }
-        if let Some(rx) = &self.pending {
+        if let ListRead::Reading(rx) = &self.read {
             let result = match rx.try_recv() {
                 Ok(result) => result,
                 Err(mpsc::TryRecvError::Empty) => return,
@@ -160,13 +176,14 @@ impl DndBeyond {
                     Err("The campaign request stopped. Try refreshing.".into())
                 }
             };
-            self.pending = None;
-            let read = result.and_then(|remotes| {
-                self.remotes = remotes;
-                self.loaded = true;
-                self.save_linked_name(local)
-            });
-            self.error = read.err();
+            self.read = match result {
+                Ok(remotes) => {
+                    self.remotes = remotes;
+                    self.save_error = self.save_linked_name(local).err();
+                    ListRead::Listed
+                }
+                Err(why) => ListRead::Failed(why),
+            };
         }
         if let Some(id) = local.import_id()
             && (self.remote(id).is_none() || local.linked_campaign(id).is_some())
@@ -187,23 +204,36 @@ impl DndBeyond {
 
     pub fn refresh(&mut self, session: Session, ctx: &StateContext) {
         if self.account == (session.epoch(), true) {
-            self.error = None;
-            self.pending = Some(ctx.background(move || fetch(session)));
+            self.save_error = None;
+            self.read = ListRead::Reading(ctx.background(move || fetch(session)));
         }
     }
 
     pub fn refresh_first(&mut self, session: Option<&Session>, ctx: &StateContext) {
         if let Some(session) = session
-            && !self.loaded
-            && self.error.is_none()
-            && !self.refreshing()
+            && matches!(self.read, ListRead::Unread)
         {
             self.refresh(session.clone(), ctx);
         }
     }
 
     pub fn refreshing(&self) -> bool {
-        self.pending.is_some()
+        matches!(self.read, ListRead::Reading(_))
+    }
+
+    pub fn listed(&self) -> bool {
+        matches!(self.read, ListRead::Listed)
+    }
+
+    pub fn refresh_error(&self) -> Option<&str> {
+        match &self.read {
+            ListRead::Failed(why) => Some(why),
+            _ => None,
+        }
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.save_error.as_deref().or_else(|| self.refresh_error())
     }
 
     pub fn remote(&self, id: &str) -> Option<&Remote> {
@@ -211,7 +241,15 @@ impl DndBeyond {
     }
 
     /// The name, and what tells it from the other campaigns with that name.
-    pub fn label(&self, remote: &Remote) -> String {
+    pub fn label(&self, remote: &Remote, local: &Campaigns) -> String {
+        if local.all().iter().any(|c| {
+            c.dndbeyond_campaign_name.as_ref() == Some(&remote.name)
+                && c.dndbeyond_campaign_id
+                    .as_deref()
+                    .is_some_and(|id| self.remote(id).is_none())
+        }) {
+            return format!("#{} · {}", remote.id, remote.name);
+        }
         let same = self.remotes.iter().filter(|r| r.name == remote.name);
         if same.clone().count() == 1 {
             return remote.name.clone();
@@ -224,6 +262,38 @@ impl DndBeyond {
         }
     }
 
+    pub fn missing_link(&self, campaign: &Campaign) -> bool {
+        self.listed()
+            && campaign
+                .dndbeyond_campaign_id
+                .as_deref()
+                .is_some_and(|id| self.remote(id).is_none())
+    }
+
+    /// Use this label in both Settings and the link picker. Only a completed
+    /// account read can say that a saved campaign is absent.
+    pub fn link_label(&self, local: &Campaigns, campaign: &Campaign) -> Option<String> {
+        let id = campaign.dndbeyond_campaign_id.as_deref()?;
+        if let Some(remote) = self.remote(id) {
+            return Some(self.label(remote, local));
+        }
+        let name = campaign.dndbeyond_campaign_name.as_deref();
+        let label = match self.read {
+            ListRead::Unread => {
+                return Some(
+                    name.map(str::to_owned)
+                        .unwrap_or_else(|| format!("Campaign {id}")),
+                );
+            }
+            ListRead::Listed => format!("Not in list · #{id}"),
+            _ => format!("#{id}"),
+        };
+        Some(match name {
+            Some(name) => format!("{label} · {name}"),
+            None => label,
+        })
+    }
+
     pub fn link_choices(&self, local: &Campaigns) -> Vec<LinkChoice> {
         let Some(campaign) = local.active_campaign() else {
             return Vec::new();
@@ -232,8 +302,7 @@ impl DndBeyond {
         if let Some(id) = &campaign.dndbeyond_campaign_id
             && self.remote(id).is_none()
         {
-            let name = campaign.dndbeyond_campaign_name.clone();
-            let name = name.unwrap_or_else(|| format!("Campaign {id}"));
+            let name = self.link_label(local, &campaign).expect("the saved link");
             choices.push((Some(id.clone()), name, None));
         }
         choices.extend(self.remotes.iter().map(|remote| {
@@ -241,7 +310,7 @@ impl DndBeyond {
             let other = other.filter(|other| other.id != campaign.id);
             let lock = other.and_then(|other| local.campaign_label(other.id));
             let lock = lock.map(|name| format!("Already linked to “{name}”. Open it in Settings."));
-            (Some(remote.id.clone()), self.label(remote), lock)
+            (Some(remote.id.clone()), self.label(remote, local), lock)
         }));
         choices
     }
@@ -257,13 +326,13 @@ impl DndBeyond {
         let name = name.map(|remote| remote.name.clone());
         match local.write_link(campaign.id, selected, name) {
             Ok(()) => self.record_link(local, campaign),
-            Err(error) => self.error = Some(error),
+            Err(error) => self.save_error = Some(error),
         }
     }
 
     /// The open campaign has a new link. Undo puts back the link that it had in `before`.
     pub fn record_link(&mut self, local: &mut Campaigns, before: Campaign) {
-        self.error = None;
+        self.save_error = None;
         let saved = local
             .campaign(before.id)
             .map(|c| c.dndbeyond_campaign_id.clone());
@@ -302,7 +371,8 @@ mod tests {
             ("4", "Gate"),
         ]);
         list.remotes[0].dm = Some("Lee".into());
-        let labels: Vec<_> = list.remotes.iter().map(|r| list.label(r)).collect();
+        let local = Campaigns::default();
+        let labels: Vec<_> = list.remotes.iter().map(|r| list.label(r, &local)).collect();
         assert_eq!(labels, ["Road · DM Lee", "Road · #2", "Road · #3", "Gate"]);
     }
     #[test]
@@ -323,11 +393,8 @@ mod tests {
     }
     #[test]
     fn disconnect_discards_pending_campaign_response() {
-        let (tx, rx) = mpsc::channel();
-        let mut campaigns = DndBeyond {
-            pending: Some(rx),
-            ..Default::default()
-        };
+        let mut campaigns = DndBeyond::default();
+        let tx = campaigns.request_for_test();
         campaigns.poll(1, None, &mut Campaigns::default());
         assert!(tx.send(Ok(Vec::new())).is_err());
         let ctx = StateContext::new();
@@ -337,8 +404,7 @@ mod tests {
             crate::auth::Credentials::for_test(Duration::from_secs(60), Duration::from_secs(90)),
         );
         campaigns.poll(2, Some(&login), &mut local);
-        let (new, rx) = mpsc::channel();
-        campaigns.pending = Some(rx);
+        let new = campaigns.request_for_test();
         campaigns.refresh(
             Session::for_test(Duration::from_secs(60), Duration::from_secs(90)),
             &ctx,
@@ -349,6 +415,6 @@ mod tests {
             Duration::ZERO,
         ));
         campaigns.poll(2, Some(&login), &mut local);
-        assert!(campaigns.loaded);
+        assert!(campaigns.listed());
     }
 }

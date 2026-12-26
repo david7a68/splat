@@ -96,7 +96,7 @@ pub(crate) fn footer(root: &SplatRoot, list: bool, cx: &mut Context<SplatRoot>) 
     } else if let Some(error) = c.active_id().and_then(|id| c.manifest_error(id)) {
         lines.push(kit::Message::new(kit::Tone::Error, error.to_owned()).into_any_element());
     }
-    if let Some(error) = (c.switch_error.as_deref()).or(root.app.dndbeyond.error.as_deref()) {
+    if let Some(error) = (c.switch_error.as_deref()).or(root.app.dndbeyond.error()) {
         lines.push(kit::Message::new(kit::Tone::Error, error.to_owned()).into_any_element());
     }
     if list {

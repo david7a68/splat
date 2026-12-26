@@ -1102,9 +1102,76 @@ fn open_import_list(shell: &mut Shell) {
     if !shell.has_target("Refresh from D&D Beyond") {
         shell.click("Add from D&D Beyond");
     }
-    shell.wait_until("the account's campaigns", |root| root.app.dndbeyond.loaded);
+    shell.wait_until("the account's campaigns", |root| {
+        root.app.dndbeyond.listed()
+    });
     shell.settle();
 }
+
+#[test]
+fn a_saved_link_missing_from_the_account_keeps_its_identity() {
+    use crate::fixtures::{CAMPAIGN, QUIET_CAMPAIGN, REMOTE_CAMPAIGN};
+    use crate::gui::harness::Query;
+
+    let sizes = crate::gui::harness::layouts("missing-link", Seed::Campaign, |shell| {
+        shell.click("Settings");
+        remote_list(shell);
+        let file = shell.campaign().path.join("Campaign.md");
+        let before = std::fs::read(&file).unwrap();
+        let saved = format!("Not in list · #{REMOTE_CAMPAIGN} · {CAMPAIGN}");
+        let live = format!("#9002 · {CAMPAIGN}");
+        shell.update_app(|app| {
+            app.dndbeyond
+                .reply_for_test(&[("7700002", QUIET_CAMPAIGN), ("9002", CAMPAIGN)]);
+        });
+        shell.settle();
+        shell.expect_words(&saved);
+        shell.expect_words(&live);
+        shell.expect_unclipped(&format!("Add {live} from D&D Beyond"));
+        shell.expect_unclipped(&format!("Open {QUIET_CAMPAIGN} from D&D Beyond"));
+        shell.capture_layout("settings-missing-link");
+        let refresh = shell.expect_unclipped("Refresh from D&D Beyond");
+        let account = shell.expect_bounds("Reload from disk", "the computer settings");
+        shell.click_through(&["Campaign", "Link and folder"]);
+        shell.screen_reader();
+        shell.expect_words(&saved);
+        assert_eq!(
+            shell.accessible("ComboBox", "D&D Beyond campaign link")["value"],
+            saved
+        );
+        shell.expect_unclipped(&format!("Open D&D Beyond campaign #{REMOTE_CAMPAIGN}"));
+        let picker = shell.expect_unclipped("D&D Beyond campaign link");
+        let runs = shell.expect_bounds("Run folder", "the first combat folder");
+        shell.capture_layout("campaign-missing-link");
+        shell.click("D&D Beyond campaign link");
+        shell.expect_unclipped(Query::menu(&saved));
+        shell.expect_unclipped(Query::menu(&live));
+        shell.capture_layout("campaign-missing-link-choices");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        shell.click(Query::menu(&live));
+        assert_eq!(
+            shell.campaign().dndbeyond_campaign_id.as_deref(),
+            Some("9002")
+        );
+        shell.click("Undo link campaign");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        shell.expect_words(&saved);
+        (
+            account.left() >= refresh.right(),
+            runs.left() >= picker.right(),
+            picker.size.width,
+        )
+    });
+    for (split, beside, _) in [sizes.minimum, sizes.narrow] {
+        assert!(!split && !beside);
+    }
+    for (split, beside, _) in [sizes.compact, sizes.desktop, sizes.tall, sizes.full_4k] {
+        assert!(split && beside);
+    }
+    assert!(sizes.compact.2 < sizes.desktop.2);
+    assert_eq!(sizes.full_4k.2, sizes.desktop.2);
+}
+
 #[test]
 fn signed_in_remote_list_and_link() {
     let mut shell = settings("signed-in", Seed::Campaign);
@@ -1115,6 +1182,29 @@ fn signed_in_remote_list_and_link() {
     shell.press("enter");
     assert_eq!(shell.page(), Page::Campaign);
     assert_eq!(shell.campaign().id, current.id);
+    let request = shell.update_app(|app| app.dndbeyond.request_for_test());
+    shell.settle();
+    shell.expect_words("Refreshing…");
+    shell.expect_words(&current.name);
+    request.send(Err("Check the connection.".into())).unwrap();
+    shell.settle();
+    shell.expect_words("Refresh failed");
+    shell.expect_words("Check the connection.");
+    shell.capture_step("campaign-link-refresh-failed");
+    assert_eq!(
+        shell.campaign().dndbeyond_campaign_id,
+        current.dndbeyond_campaign_id
+    );
+    shell.click("D&D Beyond campaign link");
+    shell.expect_unclipped(crate::gui::harness::Query::menu("Salt Road"));
+    shell.press("escape");
+    shell.click("Settings");
+    shell.expect_words("Refresh failed. Showing the last list.");
+    shell.expect_unclipped("Add Salt Road from D&D Beyond");
+    shell.capture_step("settings-refresh-failed");
+    shell.click(&destination);
+    shell.click("Refresh list");
+    shell.wait_until("the retry", |root| !root.app.dndbeyond.refreshing());
     // A campaign that the DM left on World opens at its link too.
     let others = shell.read_app(|app| app.campaigns.all().to_vec());
     let other = others

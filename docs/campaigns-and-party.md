@@ -23,12 +23,17 @@
 - **Rename.** Open **More actions** on the campaign's row and select **Rename…**. Type the name and press
   Enter. Escape keeps the old name. The folder keeps its name.
 - **Move the folder.** Move it in your file manager. The campaign's row then says that the folder is
-  missing. Select **Choose the new folder…** there.
+  missing. Select **Choose the new folder…** there, or in **Campaign → Packages** or **Link and folder**.
+  **Create campaign folder** asks before it creates an empty folder. It cannot restore your notes.
+  You can still choose the original folder until the empty folder has a campaign file.
 - **Campaign page.** It opens on **Packages**, where a campaign gets its
   content: **Add package…** opens **Manage packages** in the Library. During a
   session, each campaign keeps the tab you chose last.
 - **Change a link.** Open **Campaign → Link and folder**. In **D&D Beyond
   campaign link**, choose another campaign or select **Not linked**.
+  **Not in list** means the last successful refresh did not include the saved link.
+  Check the campaign numbers when names match. Splat keeps the saved link until you change it.
+  Use **Undo link campaign** to restore the previous link.
 
 Splat reads the notes, packages and rules of the open campaign again when you
 come back to its window. It also takes the name of each campaign from its

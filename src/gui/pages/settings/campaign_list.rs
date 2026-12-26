@@ -17,21 +17,19 @@ pub(crate) fn id(prefix: &str, uuid: Uuid) -> ElementId {
     ElementId::Name(SharedString::from(format!("{prefix}-{uuid}")))
 }
 
-pub(crate) fn folder_status(path: &std::path::Path) -> Status {
-    let c = colors();
-    if path.is_dir() {
-        Status::new(icons::OK, "Folder available", c.result.success)
+pub(crate) fn folder_problem(root: &SplatRoot, campaign: &Campaign) -> Option<Status> {
+    let path = &campaign.path;
+    let words = if path.is_dir() {
+        if !root.app.campaigns.manifest_missing(campaign) {
+            return None;
+        }
+        "Campaign.md missing"
+    } else if matches!(path.try_exists(), Ok(false)) {
+        "Folder missing"
     } else {
-        Status::new(
-            icons::WARN,
-            if matches!(path.try_exists(), Ok(false)) {
-                "Folder missing"
-            } else {
-                "Folder unavailable"
-            },
-            c.result.warning,
-        )
-    }
+        "Folder unavailable"
+    };
+    Some(Status::new(icons::WARN, words, colors().result.warning))
 }
 
 /// The main act of the page. Before the first campaign, the page shows its form.
@@ -122,8 +120,8 @@ fn row(
         .gap(S)
         .child(title)
         .children(is_active.then(|| kit::status(&Status::new(icons::OK, "Current", c.text))));
-    let missing = (!campaign.path.is_dir()).then(|| {
-        let status = kit::status(&folder_status(&campaign.path));
+    let missing = folder_problem(root, campaign).map(|problem| {
+        let status = kit::status(&problem);
         let line = kit::wrapping_row().gap_x(S).child(status);
         line.child(folder_button(root, campaign_id, cx))
     });
@@ -152,22 +150,18 @@ fn row(
                 open_campaign(r, campaign_id);
             }))
     });
-    let (icon, link) = match &campaign.dndbeyond_campaign_id {
-        None => (icons::SYNC_OFF, "Not linked".into()),
-        Some(id) => {
-            let ddb = &root.app.dndbeyond;
-            let name = ddb.remote(id).map(|remote| ddb.label(remote));
-            let name = name.or(campaign.dndbeyond_campaign_name.clone());
-            let name = name.unwrap_or_else(|| format!("campaign {id}"));
-            (icons::LINK, format!("Linked to {name}"))
-        }
+    let ddb = &root.app.dndbeyond;
+    let (icon, color, link) = match ddb.link_label(campaigns, campaign) {
+        None => (icons::SYNC_OFF, c.muted, "Not linked".into()),
+        Some(name) if ddb.missing_link(campaign) => (icons::WARN, c.result.warning, name),
+        Some(name) => (icons::LINK, c.muted, format!("Linked to {name}")),
     };
     let linked = kit::h_flex()
         .flex_1()
         .min_w_0()
         .gap(XS)
-        .child(kit::icon(icon, Type::Small, c.muted))
-        .child(kit::text::one_line(Type::Small, c.muted, link).min_w_0());
+        .child(kit::icon(icon, Type::Small, color))
+        .child(kit::text::one_line(Type::Small, color, link).min_w_0());
     let mut status = kit::h_flex()
         .h(Density::Read.control())
         .gap(S)
@@ -260,7 +254,8 @@ pub(crate) fn start_rename(root: &mut SplatRoot, campaign: &Campaign) {
 
 /// Why the name of a campaign cannot change now.
 pub(crate) fn rename_lock(root: &SplatRoot, campaign: &Campaign) -> Option<&'static str> {
-    let missing = (!campaign.path.is_dir()).then_some("Choose the new folder first.");
+    let missing = folder_problem(root, campaign)
+        .map(|_| "Choose the new folder or restore Campaign.md first.");
     name_lock(root).or(missing)
 }
 
@@ -374,7 +369,7 @@ pub(crate) fn find_folder(root: &mut SplatRoot, owner: Uuid) {
 /// Why Splat did not take the folder that the DM chose, while the campaign has none.
 pub(crate) fn folder_refusal(root: &SplatRoot, campaign: &Campaign) -> Option<Message> {
     let (owner, why) = root.pages.settings.refused_folder.as_ref()?;
-    let shows = *owner == campaign.id && !campaign.path.is_dir();
+    let shows = *owner == campaign.id && folder_problem(root, campaign).is_some();
     shows.then(|| Message::new(Tone::Warning, why.clone()).small())
 }
 
@@ -603,16 +598,31 @@ fn import(
             c.connection.busy,
         )));
     }
-    if ddb.loaded && ddb.remotes.is_empty() {
+    if ddb.refresh_error().is_some() {
+        let words = if ddb.remotes.is_empty() {
+            "Refresh failed"
+        } else {
+            "Refresh failed. Showing the last list."
+        };
+        section = section.child(kit::status(&Status::new(
+            icons::WARN,
+            words,
+            c.result.warning,
+        )));
+    }
+    if ddb.listed() && ddb.remotes.is_empty() {
         section = section.child(kit::body_text("This account has no campaigns."));
     }
-    let labeled = ddb.remotes.iter().map(|r| (r.clone(), ddb.label(r)));
+    let campaigns = &root.app.campaigns;
+    let labeled = ddb
+        .remotes
+        .iter()
+        .map(|r| (r.clone(), ddb.label(r, campaigns)));
     let remotes: Vec<_> = labeled.collect();
     let widths = remotes
         .iter()
         .map(|(_, name)| f32::from(kit::measure::exact_width(window, Type::Strong, name)));
     let column = widths.fold(0.0, f32::max);
-    let campaigns = &root.app.campaigns;
     let unlinked = campaigns.active_campaign();
     let unlinked = unlinked.filter(|campaign| campaign.dndbeyond_campaign_id.is_none());
     let unlinked = unlinked.and_then(|campaign| campaigns.campaign_label(campaign.id));

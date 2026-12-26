@@ -1073,6 +1073,16 @@ impl Campaigns {
         self.held_manifests.borrow().contains_key(&id)
     }
 
+    /// A replacement directory alone does not bring the campaign back.
+    /// The DM may have given Campaign.md another name.
+    pub fn manifest_missing(&self, campaign: &Campaign) -> bool {
+        let files = self.held_manifests.borrow();
+        let name = files
+            .get(&campaign.id)
+            .map_or("Campaign.md", |(name, _)| name.as_str());
+        matches!(campaign.path.join(name).try_exists(), Ok(false))
+    }
+
     /// Write a missing Campaign.md: the words Splat last read, or a new one.
     pub fn write_campaign_again(&mut self, campaign: &Campaign) -> Result<ManifestWrite, String> {
         self.check_manifest_target(campaign)?;
@@ -1311,8 +1321,16 @@ fn links(campaigns: &[Campaign]) -> HashMap<Uuid, String> {
 
 /// The name in the file of a campaign. `whole`: its link too.
 fn name_in(campaign: Campaign, file: &str, whole: bool) -> Option<NameRead> {
-    let text = std::fs::read_to_string(campaign.path.join(file)).ok()?;
-    let entry = splat::content::Entry::parse(file, &text).ok()?;
+    let (file, text) = match std::fs::read_to_string(campaign.path.join(file)) {
+        Ok(text) => (file.to_owned(), text),
+        // A rename in another editor keeps the campaign ID. Find the file once, off the UI thread.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let found = CampaignDocument::load(&campaign).ok()?;
+            (found.path, found.text)
+        }
+        Err(_) => return None,
+    };
+    let entry = splat::content::Entry::parse(&file, &text).ok()?;
     let own = entry.kind == "campaign" && entry.id == campaign.id;
     let read = match whole {
         true => campaign_metadata(&entry, &campaign.path).ok()?,
@@ -1322,7 +1340,7 @@ fn name_in(campaign: Campaign, file: &str, whole: bool) -> Option<NameRead> {
             ..campaign.clone()
         },
     };
-    own.then(|| (campaign, read, (file.to_owned(), text)))
+    own.then_some((campaign, read, (file, text)))
 }
 
 /// Reads the folder of a campaign with a fault, when a file in it is not as it was in `seen`. A file
@@ -1728,6 +1746,27 @@ mod tests {
         let kept = |campaigns: &Campaigns| ids.map(|id| campaigns.acts.of(id).is_some());
         let broken = "---\nsplat_id: [\n---\n".to_owned();
         let of_south = std::fs::read_to_string(&other).unwrap();
+        // A different file name is valid even in a campaign that is not open.
+        let moved = folders[1].join("Quiet Harbor.md");
+        std::fs::rename(&other, &moved).unwrap();
+        assert_eq!(back(&mut campaigns), "North, South");
+        assert!(
+            !campaigns.manifest_missing(&campaigns.all()[1]),
+            "the renamed file still belongs to South"
+        );
+        let changed = of_south.replace("campaign_id: null", "campaign_id: '78'");
+        assert_ne!(changed, of_south);
+        std::fs::write(&other, &changed).unwrap();
+        std::fs::remove_file(&moved).unwrap();
+        assert_eq!(back(&mut campaigns), "North, South");
+        assert!(!campaigns.manifest_missing(&campaigns.all()[1]));
+        assert_eq!(campaigns.all()[1].dndbeyond_campaign_id, None);
+        assert_eq!(campaigns.held_manifests.get_mut()[&ids[1]].1, changed);
+        std::fs::remove_file(&other).unwrap();
+        assert_eq!(back(&mut campaigns), "North, South");
+        assert!(campaigns.manifest_missing(&campaigns.all()[1]));
+        assert_eq!(campaigns.held_manifests.get_mut()[&ids[1]].1, changed);
+        std::fs::write(&other, &of_south).unwrap();
         let linked = named("Linked").replace("campaign_id: null", "campaign_id: '12'");
         for (change, text, list, undo) in [
             ("other words", named("North"), "North, South", [true; 2]),

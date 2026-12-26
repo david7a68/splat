@@ -55,8 +55,10 @@ pub(crate) fn render(
     if matches!(active.path.try_exists(), Ok(false)) {
         faults = faults.child(missing_folder(root, &active, cx));
     } else if let Some(words) = root.app.campaign_content.error() {
-        let mut message = Message::new(Tone::Error, words.to_owned());
-        if words.contains("Campaign.md is missing") {
+        let missing = words.contains("Campaign.md is missing");
+        let tone = if missing { Tone::Warning } else { Tone::Error };
+        let mut message = Message::new(tone, words.to_owned());
+        if missing {
             let owner = active.clone();
             let write = kit::clicked(cx, move |root| {
                 let app = &mut root.app;
@@ -69,7 +71,9 @@ pub(crate) fn render(
                 false => Button::secondary("content-write-campaign", "Write a new Campaign.md")
                     .hint("Splat has no copy. The new file has the default packages."),
             };
-            message = message.action(button.on_click(write));
+            message = message
+                .action(choose_folder(root, &active, cx))
+                .action(button.on_click(write));
         } else {
             let file = active.path.join("Campaign.md");
             if file.is_file() {
@@ -137,31 +141,46 @@ pub(crate) fn add_package(root: &SplatRoot, cx: &Context<SplatRoot>) -> Button {
         }))
 }
 
-fn missing_folder(
+fn choose_folder(
     root: &SplatRoot,
     active: &crate::persistence::Campaign,
-    cx: &mut Context<SplatRoot>,
-) -> impl IntoElement + use<> {
-    let (moved, folder) = (active.clone(), active.path.clone());
+    cx: &Context<SplatRoot>,
+) -> Button {
+    let moved = active.clone();
     let choose = kit::clicked(cx, move |root| {
         campaign_list::find_folder(root, moved.id);
         if campaign_list::folder_refusal(root, &moved).is_some() {
             root.app.set_campaign_tab(crate::CampaignTab::Link);
         }
     });
+    Button::secondary("content-choose-folder", "Choose the new folder…")
+        .blocked(campaign_list::list_lock(root))
+        .on_click(choose)
+}
+
+fn missing_folder(
+    root: &SplatRoot,
+    active: &crate::persistence::Campaign,
+    cx: &Context<SplatRoot>,
+) -> Message {
+    let owner = active.clone();
     let create = kit::clicked(cx, move |root| {
         let app = &mut root.app;
         let packages = &mut app.campaign_content;
-        packages.create_folder(&root.ctx, &app.campaigns, &folder);
+        packages.create_folder(&root.ctx, &app.campaigns, &owner);
     });
     Message::new(Tone::Warning, "The campaign folder is missing.")
         .detail(kit::secondary_text(active.path.display().to_string()))
-        .action(
-            Button::secondary("content-choose-folder", "Choose the new folder…")
-                .blocked(campaign_list::list_lock(root))
-                .on_click(choose),
+        .action(choose_folder(root, active, cx))
+        .confirm_action(
+            Button::quiet(
+                id("content-create-folder", active.id),
+                "Create campaign folder",
+            ),
+            kit::MenuItem::new("Create empty folder")
+                .detail("This will not restore your notes.")
+                .on_click(create),
         )
-        .action(Button::quiet("content-create-folder", "Create campaign folder").on_click(create))
 }
 
 /// The results, then the chosen packages that Splat cannot find.

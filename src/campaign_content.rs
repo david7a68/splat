@@ -1074,7 +1074,17 @@ impl CampaignContent {
 
 /// Files and folders that are gone.
 impl CampaignContent {
-    pub fn create_folder(&mut self, ctx: &StateContext, campaigns: &Campaigns, folder: &Path) {
+    pub fn create_folder(&mut self, ctx: &StateContext, campaigns: &Campaigns, owner: &Campaign) {
+        let folder = &owner.path;
+        if campaigns.active_campaign().as_ref() != Some(owner) {
+            return self
+                .acts
+                .refuse("The campaign changed. Check the folder again.");
+        }
+        if !matches!(folder.try_exists(), Ok(false)) {
+            self.reload(ctx, campaigns);
+            return;
+        }
         match fs::create_dir_all(folder) {
             Ok(()) => self.reload(ctx, campaigns),
             Err(error) => {

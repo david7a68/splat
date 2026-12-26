@@ -315,6 +315,7 @@ Read the part's doc comment and its callers. See
 | Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane and sends completed actions to the [window](../src/gui/kit/results.rs) | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. Use `reason_line` for a reason in a fixed header. The window can show a short result in that space when it is empty. See [The save row](#the-save-row) |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. Use `Message::confirm_replace` for the same question when the other choice saves a copy. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
+| Ask before an action without Undo | [`Message::confirm_action`](../src/gui/kit/message.rs) opens a menu that puts the keyboard on Cancel | Supply the button and the menu item that explains the effect and performs the action |
 | Choose where to start or continue | [`pane_step::home`, `home_action` and `request`](../src/gui/kit/pane_step.rs) give a new control priority over a return, then use the page’s first choice | Give the page’s focus handle, its action to focus an editor, or the unique ID of a new control for this draw |
 | Return from a form or panel | [`pane_step`](../src/gui/kit/pane_step.rs) keeps the controls that had the keyboard in this window. When a control goes away, the control that opened its form gets the keyboard back, or the text where the DM was writing. The close prompt, the find bar and three parts of the DM screen (the place picker, the search for a new tile and Ctrl+J in the log) store the control that had the keyboard and give it back themselves. The image viewer and an opened spell give it back to their own picture or spell | Do nothing when the form goes away. Call `pane_step::leave(page, window, cx)` for an Escape that leaves a control that stays, such as a field. A part that must give the keyboard back itself stores `pane_step::holder(window, cx)`, never `window.focused(cx)`. Give `pane_step::form` the action for Escape after the inner control has finished. Give `pane_step::held_form` to the page's `Header::held` for a draft left behind. Use `held_row` in a list or a panel |
 | Keep an act from a stray Enter | [`Button::no_return`](../src/gui/kit/button.rs) is for a button that acts again on each press: it ends a turn or a fight, or takes a rest. The keyboard never comes back to it by itself, also not from a menu, the find bar or the close prompt | Add it to each such button: no check finds one without it. Leave it out where a next Enter is meant (quick actions, the steps of a tracker, **Undo** in a fight) |
@@ -497,7 +498,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Quiet section (`section`) | `QuietSection::new(id, title)`, a `Section` | A caret and muted `Small` words, closed at first, that open what most readers skip (Technical details), at a page's end |
 | Fold heading (`fold`) | `FoldHeading::new(id, name, open).small().blocked(..).on_toggle(\|&bool, window, cx\|).child(..)` | The heading of a part that a page folds itself. Every fold heading has one height. Left closes it and Right opens it |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(button).lead(button).wide(px).review_height(px).initial_focus(&handle).on_save(f).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. The kit leaves `L` before a destructive action, last. `lead` is a quiet action at the start of the line that can come and go: the others keep their places. The title and actions stay visible while long content scrolls. Keep platform dialogs native. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
-| Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)` with `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` or `.confirm_replace(button, file, replace)` for a changed file | `whole` gives the fitted words their full name and hover. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. A destructive menu button stays after the safe choices. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
+| Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)` with `.confirm_action(button, item)` for an action without Undo, or `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` and `.confirm_replace(button, file, replace)` for a changed file | `whole` gives the fitted words their full name and hover. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. A destructive menu button stays after the safe choices. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `searching()`, `reading(words)`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; `reading` stands for the content of a page or a tile until its read ends; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp, whole)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line. A line can end at a dot, and none starts with one. In a compact summary, keep the first word of each value with its label, each quantity with its unit, and a measure such as `30-ft` in one piece |
@@ -2320,7 +2321,8 @@ Campaign has no second editor. The inspiration rule offers `Choose in Rules and 
 encounters below; each opens in Lookup.
 
 **A missing file or folder is a warning.** For a missing campaign folder, show its path once, with
-`Choose the new folder…` and `Create campaign folder`. A folder above the campaign gives the folder
+`Choose the new folder…` and `Create campaign folder`. The second action asks first, with `Cancel`
+selected. `Create empty folder` says it will not restore the notes. A folder above the campaign gives the folder
 that holds its `Campaign.md`, here and in the form that adds a campaign, so no note goes above it. A chosen folder with
 other notes of Splat is the campaign's own and stays. With more than one `Campaign.md` that fits, or one in the chosen
 folder that Splat cannot read, Splat names them and changes nothing. For a missing `Campaign.md`, `Write Campaign.md again`
@@ -2456,8 +2458,11 @@ runs of this campaign, replaces nothing, saves the setting, and then removes the
 before the press that it has no Undo.
 
 **D&D Beyond.** The link applies at once and has Undo. The picker names two campaigns with one name apart and
-says why one is blocked. Splat reads the campaign list when the block first shows. While signed out, show
-`Not connected`, the saved name and a link to Settings.
+says why one is blocked. Splat reads the campaign list when the block first shows. A successful read
+that omits a saved link shows `Not in list` and its number in the picker and Settings. A listed campaign
+with the same name also shows its number. The link stays on the saved number until the DM changes it.
+Show `Refreshing…` while a read waits and `Refresh failed` with the last list if a read fails.
+While signed out, show `Not connected`, the saved name and a link to Settings.
 
 ## World
 
@@ -5447,8 +5452,9 @@ apply](#how-settings-apply) for saving.
 - **Rename…** in the row's menu makes the name a field in its place (`campaign_list::name`). Enter or a press
   outside saves it, Escape keeps the old name, and the result has Undo. A name that another program gave stays: the field says so,
   and the next Enter takes its place.
-- **A moved folder.** While the folder is missing, the row, Link and folder and Packages offer `Choose the new
-  folder…`. Splat takes only a folder that holds this campaign, and says why it did not take another one.
+- **A moved folder.** While the folder or its campaign file is missing, the row, Link and folder and
+  Packages offer `Choose the new folder…`. Splat takes only a folder that holds this campaign, and
+  says why it did not take another one.
 - **Add from D&D Beyond** lists the account's campaigns once connected. A linked one opens its campaign; another
   offers `Add…`, and `Link to <campaign>` while the open campaign has no link.
 - An added copy, a removal and a discarded form each have their own Undo. `Remove from Splat` changes only the

@@ -593,6 +593,15 @@ fn controls<V: Host>(
                     Some("Bridge.json".into()),
                     press(cx, "Replace file"),
                 ),
+        )
+        .child(
+            kit::Message::new(kit::Tone::Warning, "The campaign folder is missing.")
+                .confirm_action(
+                    kit::Button::quiet("g-create-folder", "Create campaign folder"),
+                    kit::MenuItem::new("Create empty folder")
+                        .detail("This will not restore your notes.")
+                        .on_click(press(cx, "Create empty folder")),
+                ),
         );
     let players = gallery.layouts.players;
     let set_players = || {
