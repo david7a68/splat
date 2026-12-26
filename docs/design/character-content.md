@@ -201,9 +201,11 @@ anything by themselves. `campaign_package::apply` carries out the ticked changes
   The old campaign notes stay in place until the DM approves their removal.
 - **Back to the campaign package.** Splat writes the campaign definition before it changes
   the route and saves the sheets. It keeps the shared note and its IDs for other campaigns.
-  If `Campaign.md` is missing or a checked name has no single match, the review puts the
-  moves that depend on that choice on hold. It names the missing file or the package name
-  to check. A task with an ID still decides the choice for that package.
+  The review checks the campaign ID before using the choices in `Campaign.md`.
+  If this campaign’s file is missing or a checked name has no single match, the review
+  holds the moves that depend on that choice. Only a readable package file can rule out
+  an alias. The review names the missing file or the name to check. A task with an ID
+  still decides the choice for that package.
   A different package that lists the ID stays a choice for the next review.
 - **Update a sheet.** Splat compares the approved routes for the sheet's saved D&D Beyond
   data with the references in its file. A sheet that still needs an approved definition can

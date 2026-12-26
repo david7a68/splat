@@ -182,13 +182,16 @@ impl Destinations {
         let Some(id) = r.package() else {
             return Return::Keep;
         };
-        if self.unread.contains(&id) || self.holds(r) {
+        if self.holds(r) {
             return Return::Keep;
         }
         if let Some((why, known)) = &self.uncertain
             && !known.contains(&id)
         {
             return Return::Hold(why);
+        }
+        if self.unread.contains(&id) {
+            return Return::Keep;
         }
         Return::Move
     }
@@ -2433,6 +2436,25 @@ mod tests {
         let back = review(root, &none(), &records);
         assert_eq!(back.len(), 1);
         assert_eq!(back[0].change, Move::ToCampaign);
+        // Two routes can point at the same rule. A hold must cover both routes.
+        let mut separate = read_manifest(root);
+        let one = separate.routes.pop_first().unwrap().1;
+        for key in [ACTION, FEATURE] {
+            let mut route = one.clone();
+            route.sources = vec![key.into()];
+            separate.routes.insert(key.into(), route);
+        }
+        let rows = |to: &Destinations| check_with(root, to, &records, &separate).unwrap();
+        let together = rows(&none());
+        assert_eq!(together.len(), 1);
+        assert_eq!(together[0].from.len(), 2);
+        let hold = none().hold_returns("Campaign.md".into(), BTreeSet::new());
+        let held = rows(&hold);
+        assert_eq!(held.len(), 2);
+        for row in held {
+            assert_eq!(row.change, Move::Unknown);
+            assert_eq!(row.blocked.as_deref(), Some("Campaign.md"));
+        }
         assert_eq!(apply(root, &none(), &records, &back).done(), 1);
         let moved = read_manifest(root);
         assert_eq!(moved.routes.len(), 1);

@@ -713,8 +713,11 @@ pub fn destinations(
     campaign: Uuid,
     modules: &[Module],
 ) -> Result<campaign_package::Destinations, String> {
-    let Some(entry) = campaign_manifest(root, Some(campaign))? else {
-        return Ok(campaign_package::Destinations::default().hold_returns(
+    // Discovery can find a single campaign with another ID. Keep the open campaign's ID.
+    let found = campaign_manifest(root, Some(campaign))?;
+    let Some(entry) = found.filter(|entry| entry.id == campaign) else {
+        let to = campaign_package::Destinations::new(campaign, Vec::new());
+        return Ok(to.hold_returns(
             "Campaign.md is missing. Restore it to check the package choices.".into(),
             BTreeSet::new(),
         ));
@@ -762,25 +765,39 @@ pub fn destinations(
             })
         })
         .collect();
-    let to = campaign_package::Destinations::new(document.campaign.id, packages).and_away(away);
-    if missing.is_empty() {
+    let to = campaign_package::Destinations::new(campaign, packages).and_away(away);
+    let named: Vec<_> = document
+        .selections
+        .iter()
+        .filter_map(|choice| choice.package.words().2)
+        .collect();
+    if named.is_empty() {
         return Ok(to);
     }
-    // A task with an ID takes precedence even if unticked. A registered package with
-    // a different name cannot be the missing choice either.
+    // A task with an ID takes precedence even if unticked. Only a real manifest
+    // can rule out an alias, even if another package has that name too.
     let explicit = document
         .selections
         .iter()
         .flat_map(|choice| choice.not.iter().copied());
     let other = modules.iter().filter(|module| {
-        names.entry(module.id).is_some()
+        catalogue
+            .as_ref()
+            .is_some_and(|all| all.files.contains_key(&module.id))
             && missing.iter().all(|name| !names.can_mean(name, module.id))
     });
     let known = explicit.chain(other.map(|module| module.id)).collect();
-    let missing = missing.join("”, “");
-    let why = format!(
-        "Splat cannot match “{missing}” in Campaign.md to one package. Check the name or add the package."
-    );
+    let why = if missing.is_empty() {
+        let names = named.join("”, “");
+        format!(
+            "Splat cannot read this definition’s package. Restore it to check “{names}” in Campaign.md."
+        )
+    } else {
+        let missing = missing.join("”, “");
+        format!(
+            "Splat cannot match “{missing}” in Campaign.md to one package. Check the name or add the package."
+        )
+    };
     Ok(to.hold_returns(why, known))
 }
 
@@ -4441,7 +4458,7 @@ mod tests {
         fs::write(
             folder.join("Package.md"),
             fixture(&format!(
-                "splat_id: {package}\nsplat_kind: package\nsplat_name: P\nsplat_namespace: p\n"
+                "splat_id: {package}\nsplat_kind: package\nsplat_name: P\nsplat_namespace: p\naliases: [Guide]\n"
             )),
         )
         .unwrap();
@@ -4520,6 +4537,7 @@ mod tests {
             );
             let applied = apply(&campaign_root, &to, &sheets, std::slice::from_ref(&back));
             assert_eq!(applied.done(), 0);
+            assert_eq!(applied.lines()[0].outcome, campaign_package::Outcome::Stale);
             assert_eq!(fs::read(&file).unwrap(), before);
         };
         choose("- [x] P");
@@ -4530,9 +4548,45 @@ mod tests {
             path: root.path().join("away"),
         };
         held(&[modules[0].clone(), second], "“P”");
+
         fs::remove_file(&manifest).unwrap();
         held(&modules, "Campaign.md");
+        let old = campaign_root.join("Old");
+        fs::create_dir(&old).unwrap();
+        fs::write(
+            old.join("Campaign.md"),
+            note_text("Old", "campaign", Some("old")),
+        )
+        .unwrap();
+        held(&modules, "Campaign.md");
         choose("- [x] P");
+        assert!(review(&routes(&modules)).is_none());
+
+        // Settings knows P, but only its own file can say whether Guide is an alias.
+        choose("- [x] Guide");
+        assert!(routes(&modules).lists("item:needed"));
+        assert!(review(&routes(&modules)).is_none());
+        let folder = &modules[0].path;
+        let away = root.path().join("away");
+        fs::rename(folder, &away).unwrap();
+        held(&modules, "“Guide”");
+        // Another registered match does not rule out the absent package.
+        let guide =
+            crate::library::create_module(&root.path().join("guide"), "Guide", "guide").unwrap();
+        held(&[modules[0].clone(), guide], "“Guide”");
+        choose("- [x] P");
+        held(&modules, "“P”");
+        choose(&format!("- [x] Guide\n- [x] P ^{package}"));
+        assert!(review(&routes(&modules)).is_none());
+        choose(&format!("- [x] Guide\n- [ ] P ^{package}"));
+        assert_eq!(review(&routes(&modules)).as_ref(), Some(&back));
+        fs::rename(&away, folder).unwrap();
+        choose("- [x] Guide");
+        let path = folder.join("Package.md");
+        let readable = fs::read(&path).unwrap();
+        fs::write(&path, "---\nsplat_id: [\n---\n").unwrap();
+        held(&modules, "“Guide”");
+        fs::write(&path, readable).unwrap();
         assert!(review(&routes(&modules)).is_none());
     }
 
