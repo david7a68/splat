@@ -1,7 +1,7 @@
 //! Markdown source styled where it is typed, and its keys in a plain source field.
 use super::markdown::{link_index_of, relative_note};
 use crate::gui::theme::{HAIRLINE_WIDTH, Type, TypeFace, colors};
-use crate::lookup::{MISSING_LINK, NoteFile};
+use crate::lookup::{MISSING_LINK, NoteFile, WikiLink};
 use crate::markdown_view::LinkTarget;
 use gpui::{App, HighlightStyle, KeyBinding, StrikethroughStyle, UnderlineStyle, px};
 use gpui_component::input::{self as library, TextDecoration};
@@ -62,6 +62,11 @@ pub(crate) fn link_at(
 /// The target as the Reader finds it from the note `from`.
 pub(super) fn resolve(link: LinkTarget, from: Option<&NoteFile>, cx: &App) -> Option<LinkTarget> {
     let index = link_index_of(cx);
+    if let LinkTarget::Note(target) = &link
+        && WikiLink::attachment(target, index.as_deref(), from)
+    {
+        return None;
+    }
     let (LinkTarget::Relative(path), Some(index)) = (&link, index) else {
         return Some(link);
     };

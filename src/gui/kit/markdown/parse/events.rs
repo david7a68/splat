@@ -202,6 +202,12 @@ impl<'a> Events<'a, '_> {
         };
         let nowhere = target.trim_start().starts_with('#') && self.inputs.from.is_none_or(event);
         let index = self.inputs.index.filter(|_| one_line && !nowhere);
+        if one_line
+            && !(embed && crate::world::is_image(target))
+            && WikiLink::attachment(target, index, self.inputs.from)
+        {
+            return Wiki::Label;
+        }
         match index.map(|index| index.wiki_link(target, embed, self.inputs.from)) {
             None if one_line && !nowhere && self.inputs.source != Source::Tracked => {
                 // The links work while Lookup reads the campaign.

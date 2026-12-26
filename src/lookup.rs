@@ -1078,6 +1078,13 @@ pub enum WikiLink {
 }
 
 impl WikiLink {
+    /// A real note or canvas takes precedence over an attachment with the same ending.
+    pub fn attachment(target: &str, index: Option<&ContentIndex>, from: Option<&NoteFile>) -> bool {
+        use splat::content::links::LinkText;
+        LinkText::of(target).other_file()
+            && index.is_none_or(|index| matches!(index.resolve_link(target, from), Go::Missing(_)))
+    }
+
     pub fn target(raw: &str) -> String {
         raw.trim_end_matches('\\').trim().replace(['<', '>'], "")
     }
@@ -1607,7 +1614,14 @@ impl ContentIndex {
             .count()
     }
 
+    /// Check the wiki link as written. Stripping .md first would turn a note
+    /// such as Bestiary.html.md into a handout.
     pub fn link_is_missing(&self, target: &str, from: &NoteFile) -> bool {
+        use splat::content::links::LinkText;
+        !LinkText::of(target).other_file() && self.note_is_missing(target, from)
+    }
+
+    pub(crate) fn note_is_missing(&self, target: &str, from: &NoteFile) -> bool {
         let page = splat::content::links::LinkText::of(target)
             .name
             .trim_start_matches("../")

@@ -560,8 +560,11 @@ impl NoteState {
                 continue;
             }
             let links = &self.host.links;
-            let target = markdown_source::resolve(target.clone(), links.from.as_ref(), cx);
-            let missing = target.is_some_and(|target| field::missing_link(&target, links, cx));
+            let Some(target) = markdown_source::resolve(target.clone(), links.from.as_ref(), cx)
+            else {
+                continue;
+            };
+            let missing = field::missing_link(&target, links, cx);
             let words = if missing { CHOOSE_HINT } else { LINK_HINT };
             lines.each(input, &range, |bounds| {
                 let at = bounds.origin - self.origin;
@@ -836,8 +839,12 @@ impl Ed<'_, '_> {
             // The words of a link look as the reader draws them.
             let links = &state.host.links;
             for (range, target) in &state.shown_links {
-                let target = markdown_source::resolve(target.clone(), links.from.as_ref(), self.cx);
-                let missing = target.is_some_and(|to| field::missing_link(&to, links, self.cx));
+                let Some(to) =
+                    markdown_source::resolve(target.clone(), links.from.as_ref(), self.cx)
+                else {
+                    continue;
+                };
+                let missing = field::missing_link(&to, links, self.cx);
                 let own = |look: &&mut TextDecoration| {
                     range.start <= look.range.start && look.range.end <= range.end
                 };

@@ -18,9 +18,9 @@ pub fn target(line: &str) -> Option<(&str, Option<&str>)> {
         return None;
     }
     let inner = &line[reference(line, 0..line.len())?];
-    let LinkText { name, heading } = LinkText::of(inner);
+    let link @ LinkText { name, heading } = LinkText::of(inner);
     (!name.is_empty()
-        && !LinkText::other_file(name)
+        && !link.other_file()
         && !name.contains(['[', ']'])
         && heading.is_none_or(|heading| !heading.is_empty() && !heading.starts_with('^')))
     .then_some((name, heading))
@@ -133,7 +133,13 @@ mod tests {
 
     #[test]
     fn an_embed_line_names_a_note_or_its_heading() {
-        for name in ["Ferry", "St. Elia", "St.Elia", "Ferry.md"] {
+        for name in [
+            "Ferry",
+            "St. Elia",
+            "St.Elia",
+            "Ferry.md",
+            "Bestiary.html.md",
+        ] {
             assert_eq!(target(&format!("![[{name}]]")), Some((name, None)));
         }
         assert_eq!(
@@ -149,6 +155,10 @@ mod tests {
             "![[Budget.CSV]]",
             "![[Readme.txt]]",
             "![[Maps.zip]]",
+            "![[Bestiary.HTML]]",
+            "![[Sheet.json]]",
+            "![[Camp.heic]]",
+            "![[Journal.aac]]",
             "![[Coast.canvas]]",
             "![[Ferry#^iron]]",
             "See ![[Ferry]]",
