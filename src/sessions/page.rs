@@ -196,6 +196,8 @@ pub struct Sessions {
     folder_text: String,
     saved_folder_text: String,
     old_write: old_notes::OldWrite,
+    #[cfg(any(test, feature = "test-support"))]
+    hold_old_write: Option<std::sync::mpsc::Receiver<()>>,
     identity_undo: Option<files::IdentityUndo>,
     /// A late Undo or Redo refusal for the window when the Session results are hidden.
     pub identity_refusal: Option<String>,

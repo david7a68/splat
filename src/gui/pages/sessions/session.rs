@@ -406,8 +406,8 @@ pub(super) fn record_control(
     }
     let open = kit::menu::is_open(&RECORD_POPUP.into(), window, cx);
     let question = open.then(|| record_question(root, cx));
-    let blocked = root.app.sessions.record_blocked(&root.app.processing);
-    let settings = blocked.is_some().then(|| {
+    let (blocked, settings) = root.app.sessions.record_status(&root.app.processing);
+    let settings = settings.then(|| {
         let link = kit::Link::new("record-settings", "Recording settings");
         link.on_click(kit::clicked(cx, open_settings))
     });
@@ -547,6 +547,7 @@ fn record_question(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         message = message.action(
             kit::Button::primary("record-start", label)
                 .density(Density::Read)
+                .blocked(root.app.sessions.session_use_blocked(session))
                 .on_click(answer(request, session, cx)),
         );
     }
