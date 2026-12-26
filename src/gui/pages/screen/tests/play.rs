@@ -222,6 +222,12 @@ fn one_players_state_changes_one_row() {
         "the rest stands beside the whole title: {title:?} {rest:?}"
     );
     shell.capture("screen-party-tight__01-condition__960x640");
+    let hp = shell.expect_text("58".into());
+    assert!(
+        mark.right() + XS <= hp.left(),
+        "the mark leaves a gap before HP: {mark:?} {hp:?}"
+    );
+    shell.expect_unclipped("Brannoch Vale temporary HP");
     shell.update_app(|app| {
         let reader = &mut app.party.reader;
         let mut sixth = reader.members[4].clone();
@@ -231,6 +237,13 @@ fn one_players_state_changes_one_row() {
     });
     assert_eq!(whole(&mut shell), 5, "the players that fit stay");
     shell.capture("screen-party-tight__02-six__960x640");
+    assert!(
+        shell
+            .drawn_words()
+            .iter()
+            .any(|(word, at)| row.contains(&at.center()) && word.starts_with('B')),
+        "the scroll bar must leave Brannoch at least his initial"
+    );
 }
 
 /// The grid stands in each state of play. The bar over it says which session it shows.
@@ -854,6 +867,11 @@ fn starter_grid_layout() {
 
         write_screen(shell, &NARROW.replace(r#""cols": 2"#, r#""cols": 3"#));
         shell.capture_layout("screen-party-rests");
+        shell.expect_tile_text(
+            "party",
+            "3 h ago",
+            "a wider tile keeps the age with the source",
+        );
         let players = shell.read_app(|app| {
             let members = app.party.reader.members.iter();
             members.map(|m| m.name.clone()).collect::<Vec<_>>()
@@ -877,6 +895,15 @@ fn starter_grid_layout() {
         let party = words_in(shell, "party");
         let all = shell.whole_rows("screen-row-press-table-5:party-view-") == 5;
         assert!(all, "players first: {party}");
+        for (player, amount) in [("Brannoch Vale", "+5"), ("Sable Harrowgate", "+3")] {
+            let temp = shell.expect_unclipped(&format!("{player} temporary HP"));
+            assert!(
+                shell.texts().iter().any(|(words, at)| {
+                    temp.contains(&at.center()) && words.starts_with(amount)
+                }),
+                "{player} must show {amount}"
+            );
+        }
         let whole = ["Rolls", "Open threads", "The battle at the eastern gate"].map(|name| {
             let at = shell.unique_text(|text, _| text == name);
             let drawn = at.expect("the name of the tab").1.size.width;

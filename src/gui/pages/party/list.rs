@@ -349,6 +349,7 @@ struct Member<'a> {
     source: Option<String>,
     conditions: Vec<String>,
     attention: Option<kit::Status>,
+    failed_age: Option<String>,
     kind: Option<&'static str>,
     selected: bool,
     unsaved: bool,
@@ -397,13 +398,16 @@ impl<'a> Member<'a> {
                 (summary.clone(), short.unwrap_or(summary))
             }
         };
+        let fault = party.sheet_fault(&glance.id);
+        let attention = fault.map(|why| kit::Status::new(icons::ERROR, why, colors().result.error));
         Self {
             glance,
             summary,
             class,
             source,
             conditions,
-            attention: attention(root, &glance.id),
+            attention: attention.or_else(|| attention_for_sync(root, &glance.id)),
+            failed_age: fault.and(record).map(splat_party::party::record_age),
             kind: match by_hand {
                 Some(member) if member.form.guest => Some("Guest"),
                 Some(_) if !party.reader.members.is_empty() => Some("By hand"),
@@ -428,6 +432,11 @@ impl<'a> Member<'a> {
     fn words(&self) -> String {
         let mut words = vec![self.glance.name.clone()];
         words.extend(self.attention.iter().map(|status| status.word.to_string()));
+        words.extend(
+            self.failed_age
+                .as_ref()
+                .map(|age| format!("Last read {age}")),
+        );
         words.extend(self.unsaved.then(|| SaveWord::Unsaved.words().to_owned()));
         words.extend(self.details());
         words.join(" · ")
@@ -442,12 +451,15 @@ impl<'a> Member<'a> {
     fn subtitle(&self, room: Pixels, window: &Window) -> gpui::Div {
         let c = colors();
         let status = self.attention.as_ref();
-        let icon = status.map(|it| kit::measure::icon_width(window, Type::Small, &it.icon) + S);
-        let mut left = room - icon.unwrap_or_default();
-        let mut shows = |words: &str, always: bool| {
-            let width = kit::measure::width(window, Type::Small, words);
-            let shows = always || width <= left;
-            left -= if shows { width + S } else { Pixels::ZERO };
+        let width = |words: &str| kit::measure::width(window, Type::Small, words);
+        let icon = status.map_or(Pixels::ZERO, |it| {
+            kit::measure::icon_width(window, Type::Small, &it.icon) + S
+        });
+        let age = self.failed_age.as_deref();
+        let mut left = room - icon - age.map_or(Pixels::ZERO, |age| width(age) + XS);
+        let mut shows = |needed: Pixels, always: bool| {
+            let shows = always || needed <= left;
+            left -= if shows { needed + S } else { Pixels::ZERO };
             shows
         };
         let small = |color, words: &str| kit::text::one_line(Type::Small, color, words.to_owned());
@@ -456,22 +468,33 @@ impl<'a> Member<'a> {
         let conditions = forms
             .iter()
             .enumerate()
-            .find(|(at, words)| shows(words, at + 1 == forms.len()));
+            .find(|(at, words)| shows(width(words), at + 1 == forms.len()));
         let conditions = conditions.map(|(_, words)| {
             let words = small(c.participant.condition, words).min_w_0();
             kit::target(words, self.part("conditions"))
         });
-        let class = shows(&self.class, conditions.is_none()).then(|| quiet(&self.class));
+        // For a failed read, reserve the warning and the age before the class.
+        let usual = age.is_none() && shows(width(&self.class), conditions.is_none());
         let attention = status.map(|status| {
-            if shows(&status.word, false) {
-                return small(status.color, &status.word).flex_none();
-            }
+            // A status without an age can use its icon's room for its name.
+            let replaces = if age.is_none() { icon } else { Pixels::ZERO };
+            let named = shows(width(&status.word) - replaces, false);
             let color = status.icon_color.unwrap_or(status.color);
             let icon = div().icon_font(Type::Small).text_color(color);
-            icon.flex_none().child(status.icon.clone())
+            kit::h_flex()
+                .flex_none()
+                .gap(XS)
+                .children((age.is_some() || !named).then(|| icon.child(status.icon.clone())))
+                .children(named.then(|| small(status.color, &status.word)))
+                .children(age.map(&quiet))
         });
-        let kind = self.kind.filter(|kind| shows(kind, false));
-        let source = self.source.as_ref().filter(|words| shows(words, false));
+        let class = (usual || (age.is_some() && shows(width(&self.class), false)))
+            .then(|| quiet(&self.class));
+        let kind = self.kind.filter(|kind| shows(width(kind), false));
+        let source = self
+            .source
+            .as_ref()
+            .filter(|words| shows(width(words), false));
         kit::h_flex()
             .h(Type::Small.line_px())
             .gap(S)
@@ -563,7 +586,9 @@ impl<'a> Member<'a> {
         cx: &mut Context<SplatRoot>,
     ) -> kit::list::Item {
         let room = (width * 0.5).clamp(CARD_MIN, px(320.));
-        let who = self.room(width - room - S);
+        // The list reserves a menu slot and a scroll bar. The ribbon only reserves a
+        // menu on cards that have one.
+        let who = kit::KeyList::menu_row_width(width) - S * 3. - room;
         let button = self
             .button(height, at, cx)
             .child(self.who(who, window).flex_1());
@@ -572,8 +597,7 @@ impl<'a> Member<'a> {
         button.wrap(move |button| place.child(button))
     }
 
-    /// The words' part of a row or a card.
-    fn room(&self, width: Pixels) -> Pixels {
+    fn card_room(&self, width: Pixels) -> Pixels {
         let menu = match self.glance.by_hand {
             true => kit::IconButton::SIZE,
             false => Pixels::ZERO,
@@ -593,7 +617,7 @@ impl<'a> Member<'a> {
         window: &Window,
         cx: &mut Context<SplatRoot>,
     ) -> kit::list::Item {
-        let room = self.room(width);
+        let room = self.card_room(width);
         let column = kit::v_flex().w_full().child(self.who(room, window));
         let column = column.child(self.numbers(room));
         // A card without the menu button needs no room for it.
@@ -611,12 +635,10 @@ impl<'a> Member<'a> {
     }
 }
 
-fn attention(root: &SplatRoot, id: &str) -> Option<kit::Status> {
+fn attention_for_sync(root: &SplatRoot, id: &str) -> Option<kit::Status> {
     let c = colors();
     let party = &root.app.party;
-    if let Some(fault) = party.sheet_fault(id) {
-        return Some(kit::Status::new(icons::ERROR, fault, c.result.error));
-    } else if party.reader.conflicts.contains_key(id) {
+    if party.reader.conflicts.contains_key(id) {
         let status = kit::Status::new(icons::WARN, "Local edits", c.result.warning);
         return Some(status);
     }

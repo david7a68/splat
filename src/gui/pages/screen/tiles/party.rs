@@ -82,8 +82,12 @@ struct Layout {
 struct Live {
     stats: usize,
     words: bool,
-    /// Else only the bar under the HP and the hover have the temporary HP.
-    temp: bool,
+    /// The room for this player's HP and its state. A tight table can use the end of the
+    /// name for +N. On a line of its own the HP can use the small type instead.
+    hp: f32,
+    state: f32,
+    small_hp: bool,
+    state_by_name: bool,
     conditions: Option<(String, f32)>,
     /// On the line of the HP. Else they follow the scores.
     beside_hp: bool,
@@ -306,36 +310,58 @@ impl Layout {
     }
 
     fn table_width(&self, stats: usize) -> f32 {
-        let stats = stats_width(&self.stats, stats);
-        self.portrait() + self.name + S_F + self.hp + self.state + stats
+        self.row_width(stats, self.state)
     }
 
-    fn live(&self, row: &Measured) -> Live {
+    fn row_width(&self, stats: usize, state: f32) -> f32 {
+        let stats = stats_width(&self.stats, stats);
+        self.portrait() + self.name + S_F + self.hp + state + stats
+    }
+
+    fn name_slot(&self, live: &Live) -> f32 {
+        let taken = self.row_width(live.stats, live.state);
+        self.name + S_F - XS_F - (taken - self.line).max(0.)
+    }
+
+    fn live(&self, row: &Measured, small: &Measured) -> Live {
         let table = self.lines == 1;
-        let shown = self.parts.stats.min(row.stats.len());
-        let state_room = if table {
-            self.state
+        let mut shown = self.parts.stats.min(row.stats.len());
+        let temp = row.short_temp.map_or(0., |width| XS_F + width);
+        let small_hp = !table && row.hp + temp > self.line;
+        let health = if small_hp { small } else { row };
+        let hp = if table { self.hp } else { health.hp };
+        let state = if table {
+            let least = match self.parts.state {
+                StateRoom::None => temp,
+                _ => state_width(row, false),
+            };
+            self.state.max(least)
         } else {
-            self.line - self.hp
+            self.line - hp
         };
-        let words = self.parts.state == StateRoom::Words && state_width(row, true) <= state_room;
-        let temp = state_width(row, words) <= state_room;
+        // A hit on one player never changes the columns or the type of any other player.
+        while table && shown > 0 && self.row_width(shown, state) > self.line {
+            shown -= 1;
+        }
+        let words = self.parts.state == StateRoom::Words && state_width(health, true) <= state;
+        let plain = Live {
+            stats: shown,
+            words,
+            hp,
+            state,
+            small_hp,
+            state_by_name: !table && state_width(health, false) > state,
+            conditions: None,
+            beside_hp: false,
+            mark: false,
+        };
         type Form = (String, f32);
         let live = |stats, words, conditions: &Form, beside_hp| Live {
             stats,
             words,
-            temp,
             conditions: Some(conditions.clone()),
             beside_hp,
-            mark: false,
-        };
-        let plain = Live {
-            stats: shown,
-            words,
-            temp,
-            conditions: None,
-            beside_hp: false,
-            mark: false,
+            ..plain
         };
         let Some((full, names)) = row.conditions.split_first() else {
             return plain;
@@ -343,14 +369,14 @@ impl Layout {
         // `part` is how much of the words has to show. The hover has them all.
         let by_scores = |(_, width): &Form, stats: usize, part: f32| {
             let before = match self.lines {
-                1 => self.table_width(stats),
+                1 => self.row_width(stats, state),
                 2 => row.first.unwrap_or_default() + stats_width(&row.stats, stats),
                 _ => stats_width(&row.stats, stats) - S_F,
             };
             before + S_F + width * part <= self.line
         };
         let by_hp = |(_, width): &Form, words: bool| {
-            !table && self.hp + state_width(row, words) + S_F + width <= self.line
+            !table && hp + state_width(health, words) + S_F + width <= self.line
         };
         if by_hp(full, words) {
             return live(shown, words, full, true);
@@ -384,7 +410,9 @@ impl Layout {
                 };
                 Live {
                     mark: true,
-                    beside_hp: !table && name + scores > self.line,
+                    beside_hp: !table
+                        && name + scores > self.line
+                        && state_width(health, words) + S_F + self.scale.condition <= state,
                     ..plain
                 }
             }
@@ -428,9 +456,13 @@ pub(super) fn view(room: &mut Room) -> View {
         left -= kit::IconButton::SIZE + XS;
     }
     actions.splice(0..0, source_status(&source, left, room.window));
-    let at = SCALES.iter().position(|scale| *scale == layout.scale);
-    let rows = &widths[at.expect("a size of the tile")];
-    let live = Vec::from_iter(rows.iter().map(|row| layout.live(row)));
+    let rows = party::widths_at(&widths, layout.scale);
+    let small = party::widths_at(&widths, theme::PARTY_SMALL);
+    let live = Vec::from_iter(
+        rows.iter()
+            .zip(small)
+            .map(|(row, small)| layout.live(row, small)),
+    );
     let hover_width = layout.rests.map(|rests| {
         let shown = live.iter().filter_map(|live| live.conditions.as_ref());
         let shown = shown.map(|(_, width)| *width);
@@ -521,15 +553,28 @@ fn foot(room: &mut Room, blocked: Option<&str>) -> Option<AnyElement> {
     (short + S + long <= room.width).then(|| kit::button::flush_line(buttons).into_any_element())
 }
 
-/// Whether a tile of this size shows each player.
-pub(in super::super) fn fits(
+fn age_width(window: &Window, age: &str) -> Pixels {
+    let icon = kit::measure::icon_width(window, Type::Small, icons::DOCUMENT);
+    icon.max(kit::status::ICON_WIDTH) + XS + kit::measure::width(window, Type::Small, age)
+}
+
+/// Keep the source below the title until its shortest form fits beside Rest party.
+/// A second line must never put a player out of view.
+pub(in super::super) fn source_below(
     root: &mut SplatRoot,
     (width, height): (Pixels, Pixels),
+    actions: Pixels,
     window: &Window,
 ) -> bool {
     let (glances, widths) = party::measured(root, window);
+    let source = root.app.party.glance_source(&glances);
+    let least = match source.sheet_age {
+        Some(age) => age_width(window, &age),
+        None => kit::measure::width(window, Type::Small, source.short),
+    };
     let size = (width - theme::SCROLL_BAR_WIDTH, height);
-    Layout::new(&widths, size, None, window).height(glances.len()) <= height
+    actions < S + least + XS + kit::IconButton::SIZE
+        && Layout::new(&widths, size, None, window).height(glances.len()) <= height
 }
 
 fn party_tiles(root: &mut SplatRoot) -> Vec<TabKey> {
@@ -648,14 +693,24 @@ fn item(
     let step = Step {
         shown: live.stats,
         portrait: layout.parts.portrait,
-        names: Names::First,
+        // In a tight row with a condition, an ellipsis alone can fill the name slot.
+        names: if layout.lines == 1 && live.mark && layout.name_slot(live) < LEAST_NAME {
+            Names::Initial
+        } else {
+            Names::First
+        },
         state_word: live.words,
     };
-    let mut parts = bar::parts(glance, step, &layout.scale, &root.app.party, room.window);
+    let mut scale = layout.scale;
+    if live.small_hp {
+        scale.hp = theme::PARTY_SMALL.hp;
+        scale.hp_max = theme::PARTY_SMALL.hp_max;
+        scale.condition = theme::PARTY_SMALL.condition;
+    }
+    let mut parts = bar::parts(glance, step, &scale, &root.app.party, room.window);
     if layout.parts.state == StateRoom::None {
         parts.state = None;
     }
-    parts.temp = parts.temp.filter(|_| live.temp);
     let (name, hover) = (parts.label.clone(), parts.hover.clone());
     let mark = live.mark.then(|| {
         let mark = div()
@@ -670,12 +725,11 @@ fn item(
         true => (mark, None),
         false => (None, mark),
     };
-    if let Some(mark) = by_name {
-        // In a table the mark stands in the space before the HP, so that a name keeps its letters.
+    if by_name.is_some() || live.state_by_name {
         let gap = if layout.lines == 1 { px(0.) } else { XS };
-        let shown = kit::h_flex().min_w_0().gap(gap);
-        let shown = shown.children(parts.name.take()).child(mark);
-        parts.name = Some(shown.into_any_element());
+        let shown = kit::h_flex().min_w_0().gap(gap).children(parts.name.take());
+        let status = live.state_by_name.then(|| parts.state.take()).flatten();
+        parts.name = Some(shown.children(by_name).children(status).into_any_element());
     }
     let by_hp = by_hp.map(|mark| div().ml(S).child(mark).into_any_element());
     let conditions = live.conditions.clone().map(|(words, _)| {
@@ -693,10 +747,10 @@ fn item(
     let conditions = conditions.or(by_hp);
     let target = format!("{} row {at}", key.tile.tile);
     let content = match layout.lines {
-        1 => table_row(parts, layout, &target, conditions),
+        1 => table_row(parts, layout, live, &target, conditions),
         lines => wrapped(
             parts,
-            layout,
+            live.hp,
             lines == 3,
             &target,
             (conditions, live.beside_hp),
@@ -742,6 +796,7 @@ fn cell(width: f32) -> gpui::Div {
 fn table_row(
     mut parts: bar::Parts,
     layout: &Layout,
+    live: &Live,
     target: &str,
     conditions: Option<AnyElement>,
 ) -> AnyElement {
@@ -760,9 +815,9 @@ fn table_row(
         .w_full()
         .overflow_hidden()
         .children(portrait)
-        .child(cell(layout.name + S_F).children(parts.name))
-        .child(cell(layout.hp).child(parts.hp))
-        .child(cell(layout.state).child(state))
+        .child(cell(layout.name_slot(live)).children(parts.name))
+        .child(cell(live.hp).ml(XS).child(parts.hp))
+        .child(cell(live.state).child(state))
         .children(stats)
         .children(conditions)
         .into_any_element()
@@ -770,15 +825,13 @@ fn table_row(
 
 fn wrapped(
     mut parts: bar::Parts,
-    layout: &Layout,
+    hp_width: f32,
     third: bool,
     target: &str,
     (conditions, beside_hp): (Option<AnyElement>, bool),
 ) -> AnyElement {
     let state = state(&mut parts);
-    let hp = kit::h_flex()
-        .w_full()
-        .child(cell(layout.hp).child(parts.hp));
+    let hp = kit::h_flex().w_full().child(cell(hp_width).child(parts.hp));
     let (by_hp, by_scores) = match beside_hp {
         true => (conditions, None),
         false => (None, conditions),
@@ -814,12 +867,11 @@ fn wrapped(
 fn source_status(source: &Source, room: Pixels, window: &Window) -> Option<AnyElement> {
     let color = theme::colors().muted;
     let fits = |words: &str| kit::measure::width(window, Type::Small, words) <= room;
-    let icon = kit::measure::icon_width(window, Type::Small, icons::DOCUMENT) + XS;
     let age = source.sheet_age.as_ref();
     let sheets = age.map(|age| format!("Sheets · {age}"));
     let words = [Some(source.word.clone()), sheets].into_iter().flatten();
     let words = words.into_iter().find(|words| fits(words));
-    let age = age.filter(|age| icon + kit::measure::width(window, Type::Small, age) <= room);
+    let age = age.filter(|age| age_width(window, age) <= room);
     let plain = |words: String| kit::text::one_line(Type::Small, color, words);
     let (words, label) = match (words, age) {
         (Some(words), _) => (words.clone(), plain(words)),

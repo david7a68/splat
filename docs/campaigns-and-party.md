@@ -140,15 +140,19 @@ first. In the Session party bar, select a name to open that character. If the ba
 3. Select **Refresh party** for the latest sheets. If you are signed out, the same place
    offers **Connect D&D Beyond**.
 
-**Combat sync** controls all linked sheets in this campaign. When it is off,
-reading a sheet or refreshing the party leaves it off. Each fight has its own
-sync setting. Splat keeps local copies for offline use and encounter building. To learn
+**Combat sync** controls all linked sheets in this campaign. If you lose the
+connection while sync is on, the switch stays on and the sidebar says **Sync paused**.
+Reconnect in **Settings** to resume sync. If you turned sync off, reading a sheet
+or refreshing the party leaves it off. Each fight has its own sync setting.
+
+Splat keeps local copies for offline use and encounter building. To learn
 which changes can go back to the sheet, see
 [D&D Beyond combat sync](encounters-and-runs.md#dd-beyond-combat-sync).
 
-If a read fails, the character's row shows the age of the last successful read.
-Select the character for details. If **Refresh party** is unavailable, focus it
-or point to it to see when you can retry.
+The Party header shows the age of the open sheet, even when you are offline.
+If a read fails, the character’s card or row shows a warning and the age of
+that character’s last successful read. Select the character for details. If **Refresh party**
+is unavailable, focus it or point to it to see when you can retry.
 
 On the **Stat block**, type in the search field to find an action, a spell or a trait. For a
 character with spells, choose **Filters** to add preparation, ritual or concentration to the search.
@@ -159,8 +163,9 @@ In a larger window, equipment and then the background stand beside the actions a
 
 To report a problem with a sheet, right-click the character and choose **Copy sheet details**.
 
-Open **Unsent sheet changes** to review edits. **Open sheet** shows the affected sheet, where
-you can compare the values. **Discard** has an Undo, but it cannot take back a change that
+Open **Unsent sheet changes** to review edits. If you stopped sync, turn
+**Combat sync** back on in **Party** to compare the values. Choose **Open sheet**
+to see the affected sheet. **Discard** has an Undo, but it cannot take back a change that
 already reached D&D Beyond.
 
 At 0 HP, select the words at the end of the sheet's tab row, then **Restore to life…**. Check the name, then choose

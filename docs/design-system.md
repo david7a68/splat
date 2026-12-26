@@ -4933,8 +4933,14 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   while there is room for both. In that line a condition can take the save DC of its own player. The rests stand in a
   row only when it shows every part. Where no size has the room for whole names, the end of a long name goes before passive
   Perception.
-- When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
-  player takes two lines, with the scores beside the name and the HP under it, or three.
+- When first names fit, align the columns across players. If temporary HP needs more room, move HP to the
+  left in that row only. In a narrower tile a player takes two lines, with the scores beside the name and
+  the HP under it, or three.
+- Keep at least `XS` between the name or its condition mark and the HP. Temporary HP always shows as a
+  number next to HP. Keep `+5` when `+5 temp` does not fit. In a table this can cost the player a score or the
+  end of the name. Use the short name from the Session bar if only an ellipsis would fit beside a condition
+  mark. On a separate HP line, use the smaller HP type for that player if needed and put the HP state icon
+  beside the name when it cannot fit beside the number.
 - The form follows the names, the maximum HP and the scores. It never follows the state of one player, so a hit
   or a condition moves nothing in another row. Conditions show their names and times (`Bless 10 · Prone`).
   With less room the times go, then this player's last scores, and then the last names (`Bless · Prone +1`).
@@ -4944,7 +4950,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   read opens in Party. When Lookup is a tab of the same tile, Back returns to the row. The row's menu has **Open in Party**, **Pin…**, the player's rests when the
   sheet can take one, and the party's rests. When no party rest can start, one **Rest party** says why.
 - The end of the title gives the HP source and its age, with the whole status in hover. In a narrow tile this
-  line stands under the title, with **Rest party** first in its room. A small tile leaves it out before a player.
+  line stands under the title until the source and age fit beside **Rest party**. The sheet icon can stand for
+  `Sheets` beside the age. Keep a player in view before giving the source a second line.
 - **Rests.** A player's row has a short and a long rest while the pointer or keyboard is on it. **Short rest** and
   **Long rest** for the party stand under the last player, and the hint says who rests and where the rest goes:
   `D&D Beyond and Splat` or `Splat only`. In a small tile the players come first: both rests then go into one
@@ -5039,7 +5046,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - One horizontal ribbon under the header holds the members: portrait, name, class and level (`Fighter 6`), HP
   with its bar and state, temporary HP, AC, PP, Ins and DC. Under the name, the conditions that hold now come first.
   The class and level, `Guest` or `By hand`, the sync state and the source of the HP follow, and each shows only when
-  it fits whole. A sync state without room keeps its icon. Hover and the accessible name give all of them in full,
+  it fits whole. A failed read keeps its warning and the age of that member’s last successful read ahead of
+  the class. A sync state without room keeps its icon. Hover and the accessible name give all of them in full,
   with the sheet's conditions during a fight. Use `—` for a missing number.
   HP and its state start at the left edge of the bar, and AC and DC end at its right edge. A sheet with no value yet
   says `Not read yet` under the name and shows no numbers.
@@ -5060,8 +5068,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px. A page below 720 px has it and `Combat sync`
   in the line above the list or the sheet, and not in the header, so the words of the switch and of the state show.
-- HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. The
-  header's state names the source of most members once, when it is not the sheets. A card names a source only when
+- Use the open fight’s HP first. Otherwise follow the [starting HP rule](sessions-and-timeline.md#starting-hp-and-rests)
+  for each player, including newer corrections on Party. The header names the source of most members once,
+  when it is not the sheets. A card names a source only when
   that member's differs (`Glance::mark_sources`). The party bar and the DM screen's tile have no room for that, so
   their state names the one member that differs (`After the long rest, except Ana`, `Party::glance_source`). Sync
   edits the sheet's own value.
@@ -5076,8 +5085,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   state gives the connection, `Last read …` and the HP source. While Splat is connected, the icon alone gives the
   connection when the state has one of the others to say. It is the header's news, so a background read moves no
   control.
-  The switch works without a connection: the state then says `Sync on · Not connected`. When the open fight has its
-  own sync off, the state says `Party sync on. This fight: off`.
+  The switch keeps the DM’s choice through a lost connection. When offline, the header gives `Offline`
+  and the age of the open sheet first. It adds `Sync paused` if the switch is on. If the connection drops
+  during sync, the rail also says `Sync paused`. Reconnecting resumes sync.
+  When the open fight has its own sync off, the state says `Party sync on. This fight: off`.
 - An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens
   the last character of each campaign again on this computer. A linked character that the saved copy lacks
   keeps its place until the roster comes and says who left.
@@ -5167,7 +5178,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 - The header's switch starts and stops sync for all linked sheets of the campaign on this computer. Each fight
   has its own setting. A stop with work outstanding asks first and names the characters: Splat keeps the
-  changes, cancels a rest that has not gone, and asks about the values when sync starts again.
+  changes, cancels a rest that has not gone, and asks about the values when sync starts again. The close prompt
+  and the review give the same next step for each sheet. When connected with the sheet available, turn
+  `Combat sync` back on to review changes after a stop.
 - The DM changes a value where it stands (`Values`, `kit::Value`): HP, conditions, Inspiration, slots, uses,
   coins, the quantity and charges of an item, and a companion's damage. A press opens its numbers under it, with
   the keyboard in the first and its text selected. A press on Inspiration changes it at once. What D&D Beyond

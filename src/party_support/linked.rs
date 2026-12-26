@@ -235,6 +235,8 @@ struct Draft {
     before: Sources,
 }
 
+const RESUME_SYNC: &str = "Turn on Combat sync in Party to review the unsent changes.";
+
 pub struct PendingSheet {
     pub owner: SheetOwner,
     pub name: String,
@@ -736,8 +738,7 @@ impl Party {
     pub fn sync_holds(&self, id: &str) -> Option<&'static str> {
         let sync = self.combat_for(id)?;
         if !sync.enabled {
-            let words = "Turn on Combat sync in Party to review the unsent changes.";
-            sync.pending_changes().then_some(words)
+            sync.pending_changes().then_some(RESUME_SYNC)
         } else if sync.ready() {
             sync.action_blocker()
         } else {
@@ -787,12 +788,31 @@ impl Party {
 
     pub fn pending_sheets(&self) -> impl Iterator<Item = PendingSheet> {
         let campaign = self.reader.remote_campaign().and_then(|id| id.parse().ok());
+        // A missing cache entry says nothing about membership until a roster has arrived.
+        let roster = std::cell::LazyCell::new(|| {
+            self.reader
+                .members
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<std::collections::BTreeSet<_>>()
+        });
         self.linked.iter().filter_map(move |(&owner, sheet)| {
             let sync = &sheet.sync;
+            let values = sync.unsent_lines()?;
             let advice = if campaign != Some(owner.campaign) {
                 "Link the original D&D Beyond campaign to compare these values."
-            } else if !sync.enabled {
-                "Connect, refresh the party and turn on Combat sync to compare these values."
+            } else if !self.connected {
+                "Connect to D&D Beyond in Settings to review the unsent changes."
+            } else if !owner.available(&self.reader) {
+                let missing = self.reader.has_roster()
+                    && !roster.contains(owner.character.to_string().as_str());
+                if missing {
+                    "This character is no longer in this party. Check the campaign on D&D Beyond."
+                } else {
+                    "Choose Refresh party to read this sheet."
+                }
+            } else if !self.combat_sync() {
+                RESUME_SYNC
             } else if sync.read_only() {
                 "This sign-in cannot edit the sheet. Check your permissions on D&D Beyond."
             } else if sync.state() == SyncState::Conflict {
@@ -802,7 +822,7 @@ impl Party {
             };
             Some(PendingSheet {
                 owner,
-                values: sync.unsent_lines()?,
+                values,
                 name: self.sheet_name(owner),
                 advice,
             })
