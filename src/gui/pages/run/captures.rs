@@ -81,7 +81,7 @@ fn raise_strength(sheet: &mut serde_json::Value) {
 
 #[test]
 fn lookup_keeps_the_keyboard_when_a_roll_changes() {
-    let searches = ["setup", "running", "ended"].map(|stage| {
+    let searches = ["setup", "running", "ended", "find"].map(|stage| {
         let mut shell = Shell::new("run-lookup-roll", Seed::Campaign);
         connected(&mut shell);
         if stage == "setup" {
@@ -102,14 +102,34 @@ fn lookup_keeps_the_keyboard_when_a_roll_changes() {
         shell.type_text(HERO);
         shell.press("enter");
         shell.expect_entry(HERO, "the linked player in Lookup");
-        shell.click(crate::lookup::SEARCH_NAME);
-        shell.press("end");
-        shell.expect_focus(crate::lookup::SEARCH_NAME);
+        if stage == "find" {
+            shell.press("ctrl-f");
+            shell.expect_focus("Find");
+            shell.type_text("str");
+        } else {
+            shell.click(crate::lookup::SEARCH_NAME);
+            shell.press("end");
+            shell.expect_focus(crate::lookup::SEARCH_NAME);
+        }
         change_roll(&mut shell, "Strength +4", raise_strength);
         shell.expect_unclipped("Strength +5");
         shell.expect_no_target("Roll with advantage", "the roll changed");
         shell.capture(&format!("run-lookup-roll__{stage}__1200x800"));
-        if stage == "running" {
+        if stage == "find" {
+            shell.type_text("c");
+            assert_eq!(
+                shell.read_run(|run| run.page.panel),
+                Panel::Reference,
+                "typing in Find must keep Conditions closed"
+            );
+            shell.expect_focus("Find");
+            shell.press("ctrl-a ctrl-c");
+            shell.expect_clipboard("strc", "the letter continues the same Find query");
+            assert_eq!(amount(&mut shell), "9");
+            shell.press("escape");
+            shell.click(crate::lookup::SEARCH_NAME);
+            shell.press("end");
+        } else if stage == "running" {
             shell.type_text("c");
             assert_eq!(
                 (shell.lookup_query(), shell.read_run(|run| run.page.panel)),
@@ -123,7 +143,7 @@ fn lookup_keeps_the_keyboard_when_a_roll_changes() {
         shell.press("backspace");
         shell.lookup_query()
     });
-    assert_eq!(searches, ["Brannoch Val"; 3], "Backspace edits the search");
+    assert_eq!(searches, ["Brannoch Val"; 4], "Backspace edits the search");
 }
 
 #[test]
