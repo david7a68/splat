@@ -366,7 +366,7 @@ Read the part's doc comment and its callers. See
 | Put links inside a row | Use `link::in_row` for a link or `Markdown::in_row()` for links in text | The link gets the press with any modifiers. The wheel scrolls the list |
 | Give a row one action for click and Enter | [`Row::bind`](../src/gui/kit/list.rs) puts the list’s one Tab stop on the named row. Use `Row::wrap` for a tooltip or drop target | What opening the row does |
 | Show a title and detail | [`two_line_row` or `list::two_lines`](../src/gui/kit/list.rs) lays out both lines | Content and search terms |
-| Choose and inspect an entry | `Keys::toggle_on_space` gives Space to the box and leaves Enter and click to the row | What to tick and what to open |
+| Choose and inspect an entry | [`Keys::open_words` and `toggle_on_space`](../src/gui/kit/key_list.rs) give F1 the row action and the separate Space action. Tab puts both on the same entry | What to tick and what to open |
 | Align a pinned save row | [`FormLayout::groups_width`](../src/gui/kit/panes/forms.rs) gives the header and groups the same width | Which form owns the row |
 | Fold a branch in a measured list | [`ListPlaces::measured`](../src/gui/kit/list_place.rs) keeps the row at the top when the rows change | Splice the `ListState`, then draw with `rebuilt` and the keys of the new rows |
 | Follow a row during refresh | [`Keys::track_active`](../src/gui/kit/key_list.rs) keeps the scroll position. A heading gives way to the row after it | Give `Keys::new` a `RowIndex` with the key of each row's object, never its place. Name the open object with `start_at` on every draw. Use `suggest` for a ranked default, lazy `RowIds` for large searches and `set_active` to reveal a row. Use `with_reader` for a reader beside the list. Pass the total to `opens_as_it_moves` to navigate beyond a preview |
@@ -507,7 +507,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Spell (`spell`) | `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell)` for the facts in one run | The labelled facts go above the description, and the classes below them on a muted line. `Concentration` shows only when it is `Yes`. In a fight, school and classes come after the rules. `fight` puts the links in the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().only_words(bool).selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`, `row.wrap(f)`, `list::Item::custom(name, control)`, `list::Item::heading(element)`, `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root\| Rc<RowIndex>, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.commands(\|root, key\| ..)`, `.toggle_on_space(f)`, `.start_at(id)`, `.with_reader(beside, may_leave)`, `.comparison(focus)`, `pane_step::reader(element)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`, `.keeps_enter(\|root\| bool)`, `.choose(root, row, press, window, cx)`, `.row_buttons(row, buttons, cx)`; `RowCommand::rename(act)`, `::copy(id, link, list)`, `::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself opens the object beside, and is a click when the row has no such command. The active row follows a newly opened object and comes into view when the keyboard returns. Its accessible name also identifies its menu button. While a search field has the keyboard, the live row has the fill and the bar at its left and no frame. A press, a key or an action that names a row takes priority. Use `KeyList::loading` for a list that is still loading. It ignores repeats of a held Enter. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another. See [Key lists](#key-lists) |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root\| Rc<RowIndex>, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.commands(\|root, key\| ..)`, `.open_words(words)`, `.toggle_on_space(words, f)`, `.start_at(id)`, `.with_reader(beside, may_leave)`, `.comparison(focus)`, `pane_step::reader(element)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`, `.keeps_enter(\|root\| bool)`, `.choose(root, row, press, window, cx)`, `.row_buttons(row, buttons, cx)`; `RowCommand::rename(act)`, `::copy(id, link, list)`, `::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself opens the object beside, and is a click when the row has no such command. The active row follows a newly opened object and comes into view when the keyboard returns. Its accessible name also identifies its menu button. While a search field has the keyboard, the live row has the fill and the bar at its left and no frame. A press, a key or an action that names a row takes priority. Use `KeyList::loading` for a list that is still loading. It ignores repeats of a held Enter. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another. See [Key lists](#key-lists) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. Use `uniform_column` when every row has one height and `measured_column` when rows have their own; `splice` the `ListState` when the rows change. In a `uniform_column`, a press does not move the row under the pointer, also when the edge cuts that row. A key brings its row whole into view |
 | Two columns of one text (`columns`) | `columns(pieces, (width, gap), &ColumnsTop, &ScrollHandle)` | The parts of a long text that have different heights, such as a stat block. A `Piece` stays in one column, and says whether a section starts there. Keep the `ColumnsTop` in the page's state. The pieces are not lazy, so give it one entry, never a list |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). Use `measured(&key, &state, rebuilt, ids)` for a measured list. It reads the order only on a rebuild |
@@ -987,8 +987,11 @@ shows them. A page keeps no second active row or scroll for such a list.
   in between. Keep the chosen object’s ID through the pause, even when a search moves it to another row.
   The list keeps the keyboard. Enter opens the row and goes into the reader, also when its text is too short
   to scroll. Escape that nothing else takes goes back to the row, from the reader and from a search in it
-  (`pane_step::list_home`). Space opens the row and
-  stays in the list. When the reader takes the place of the list, wait for Enter or Space to open it.
+  (`pane_step::list_home`). Space usually opens the row and stays in the list. When the reader takes
+  the place of the list, wait for Enter or Space to open it.
+  Use `open_words` to say what the row does in F1. If the row opens an entry and a box chooses it,
+  give the box its own words and action with `toggle_on_space`. Space then changes the choice,
+  including just after Tab. Enter still opens the entry. In a search field Space types a space.
   Shift+F10, the Menu key or a right-click opens its commands. In a list whose object has the command,
   F2 renames, Delete removes, Ctrl+C copies the link, Alt+Up and Alt+Down move the row, and Ctrl+Enter
   does the alternate act. When the command is blocked, its key shows the reason under the row until the next
@@ -2356,8 +2359,9 @@ names them. A press on the lock changes nothing and says why (`Fireball stays: 1
 press that clears a chosen entry that others need. A larger clear says how many entries stay.
 
 In the entry list, a click on a name or Enter opens Lookup, and Space or the box changes a choice. To clear one
-entry of a whole package turns it into a list of entries and says that entries added later are not included. A wide
-list shows the source path within two reading measures of the name.
+entry of a whole package turns it into a list of entries and says that entries added later are not included.
+For entries with one name, show the heading, fact or file that tells them apart. Give the same words to the
+row and its box or lock. Below one reading measure put the detail on the next line. Keep the full path in the hint.
 
 `Included automatically` stands last in the package list, when it has entries. It holds the requirements that
 the DM did not choose. A name opens Lookup, and the row's menu opens the notes that need it.
@@ -2366,10 +2370,13 @@ the DM did not choose. A name opens Lookup, and the row's menu opens the notes t
 blocks it.
 
 **The review of imported entries.** List the changes that can apply first, each with a tick, then those on hold
-with their reasons. A change on hold opens its file in Library when the check knows it. `Select all` and
+with their reasons. Give each box the row’s action and identifying path. Enter and Space both tick or untick
+an available change. A change on hold opens its file in Library when the check knows it. `Select all` and
 `Clear all` act on every available change. Each list scrolls in place, so Apply stays in view. Say what Apply
-does above the rows. Beside Apply, say why it is blocked. With every row on hold, leave Apply out. After an Apply that wrote only in part, name each change that
-did not finish. The rail counts the available changes (`4 to review`), and its count opens Packages. The
+does above the rows. It archives and removes the ticked unused notes now. A link with no note has nothing
+to archive. Beside Apply, say why it is blocked. With every row on hold, leave Apply out. After an Apply
+that wrote only in part, name each unfinished change and its file in a warning that outlasts the success.
+The rail counts the available changes (`4 to review`), and its count opens Packages. The
 Campaign link opens the last tab in use.
 
 ### Packages

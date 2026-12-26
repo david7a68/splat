@@ -50,6 +50,7 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
             true
         },
     )
+    .open_words("Open this session")
     .start_at(Some(samples.selected.to_string()))
     .with_reader(true, |_| true)
     .commands(|root, id| {

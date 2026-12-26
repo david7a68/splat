@@ -547,13 +547,59 @@ pub fn load_key(campaigns: &Campaigns) -> LoadKey {
     (campaigns.active_id(), packages.collect())
 }
 
-pub fn catalogue_subtitles(catalogue: &Catalogue) -> HashMap<Uuid, String> {
+pub struct CatalogueSubtitle {
+    pub words: String,
+    /// The part to keep on a narrow row when the name alone is ambiguous.
+    pub distinction: Option<String>,
+}
+
+pub fn catalogue_subtitles(catalogue: &Catalogue) -> HashMap<Uuid, CatalogueSubtitle> {
     let entries = catalogue.entries.values().map(|found| found.entry.clone());
     let notes = entries.map(|entry| Note::from_entry(entry, String::new(), Owner::Builtin));
     let loaded = Loaded::new(notes.collect());
-    let ids = loaded.notes.iter().enumerate();
-    ids.filter_map(|(at, note)| Some((note.entry.as_ref()?.id, loaded.subtitle(at, None))))
-        .collect()
+    let mut labels = HashMap::new();
+    let mut names = HashMap::new();
+    let mut details = HashMap::new();
+    for (at, note) in loaded.notes.iter().enumerate() {
+        let Some(entry) = &note.entry else { continue };
+        let line = loaded.subtitle_line(at, None);
+        let words = line.whole();
+        if line.shared && catalogue.selectable(entry.id) {
+            let name = (catalogue.entries[&entry.id].owner, &entry.name);
+            let heading = line.source.trim_start_matches([' ', '›', '·']);
+            let short = if heading.is_empty() { &words } else { heading };
+            *names.entry(name).or_insert(0) += 1;
+            details
+                .entry((name, short.to_owned()))
+                .or_insert_with(Vec::new)
+                .push((entry.id, at));
+        }
+        labels.insert(
+            entry.id,
+            CatalogueSubtitle {
+                words,
+                distinction: None,
+            },
+        );
+    }
+    for ((name, short), ids) in details {
+        if names[&name] == 1 {
+            continue;
+        }
+        if let [(id, _)] = ids.as_slice() {
+            labels.get_mut(id).unwrap().distinction = Some(short);
+            continue;
+        }
+        // The Library already found the shortest folder or file for each twin.
+        let same = loaded.same_name(name.1);
+        for (id, at) in ids {
+            let end = &same.ends[&at];
+            let label = labels.get_mut(&id).unwrap();
+            label.words += &format!(" · {end}");
+            label.distinction = Some(end.to_owned());
+        }
+    }
+    labels
 }
 
 /// Sort `Wolf 10` after `Wolf 9`.

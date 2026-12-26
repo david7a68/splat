@@ -94,8 +94,8 @@ Splat leaves the note in place until you move it.
   A whole package includes the entries that you add later. Each change goes into
   `Campaign.md` at once and has an Undo. To change many entries, pick a kind or
   search, then select **Choose** or **Clear** with the number of entries. An entry
-  with a lock stays, because other entries need it. Select an entry name to read
-  it in Lookup. Use the checkbox or press Space in the list to change your choice.
+  with a lock stays, because other entries need it. Select an entry name or press
+  Enter to read it in Lookup. Use the checkbox or press Space in the list to change your choice.
   If you untick an entry in a whole package, new entries
   will no longer be included automatically.
 - **Included automatically** lists requirements you have not chosen directly. Open
@@ -116,7 +116,10 @@ Splat routes imported D&D Beyond definitions to enabled package notes that list
 their IDs in `splat_dndbeyond_ids`. Other definitions go into the **Campaign
 Package** folder. Review proposed moves under **Campaign → Packages**. To apply
 just one change, select **Clear all**, tick that change and select
-**Apply 1 change**. For a change on hold, open the note in Library and use
+**Apply 1 change**. Enter or Space on a change ticks or unticks it for review.
+Apply archives and removes the unused notes you tick. Removing an unused import
+link alone leaves the notes in place. If Apply skips a change, check the named
+file before you try again. For a change on hold, open the note in Library and use
 Alt+Left to return to the review.
 [Imported character content](design/character-content.md)
 

@@ -781,6 +781,15 @@ impl Proposal {
     pub fn removal_path(&self) -> Option<&str> {
         self.note.as_ref().map(|(_, p)| p.as_str())
     }
+
+    /// The campaign file that identifies this proposal, even after a new check
+    /// has changed the list. A route can name a file that no longer exists.
+    pub fn path(&self) -> Option<&str> {
+        self.removal_path()
+            .or_else(|| self.review_file.as_ref().map(|(_, path)| path.as_str()))
+            .or_else(|| self.from.iter().find_map(|(_, route)| route.path()))
+            .or_else(|| self.to.as_ref()?.path())
+    }
     fn new(key: &str, name: &str, kind: &str, change: Move, blocked: Option<String>) -> Self {
         Self {
             key: key.into(),

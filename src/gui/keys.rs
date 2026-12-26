@@ -212,7 +212,7 @@ pub(super) const NOTES_SETUP: &str = "Open or add a campaign to take notes";
 
 #[cfg(test)]
 pub(crate) fn sections(page: Page) -> Vec<Section> {
-    let shown = shown(Some(page), Some("New".into()), true, false);
+    let shown = shown(Some(page), Some("New".into()), true, &Panel::default());
     [shown.open, shown.own, shown.closed].concat()
 }
 
@@ -224,12 +224,12 @@ struct Shown {
     closed: Vec<Section>,
 }
 
-/// `in_note`: the DM writes in a note, so its keys stand first.
+/// A note with the keyboard puts its keys first.
 fn shown(
     page: Option<Page>,
     new: Option<SharedString>,
     campaign_open: bool,
-    in_note: bool,
+    panel: &Panel,
 ) -> Shown {
     let mut common = APP_KEYS.to_vec();
     if let Some(row) = common.iter_mut().find(|row| row.action == AppKey::Notes) {
@@ -254,14 +254,31 @@ fn shown(
         .unwrap_or_default();
     let no_list = [Page::Run, Page::Screen, Page::Library, Page::Settings];
     if page.is_some_and(|page| !no_list.contains(&page)) {
-        let shared = [RowAction::Move, RowAction::Open, RowAction::Menu];
-        let rows = kit::ROW_KEYS.iter().copied();
-        let rows: Vec<_> = rows.filter(|row| shared.contains(&row.action)).collect();
-        own.push(Section::in_mode(
-            "In a list",
-            "the list has the keyboard",
-            &rows,
-        ));
+        let mut list = Section::in_mode::<RowAction>("In a list", "the list has the keyboard", &[]);
+        // The DM can ask before moving to a list. Warn about the immediate save then too.
+        let actions = match (&panel.row, page) {
+            ((None, None), Some(Page::Campaign)) => (
+                Some("Open a row. In review, tick or untick a change.".into()),
+                Some("Save an entry choice now. On other rows, do what Enter does.".into()),
+            ),
+            _ => panel.row.clone(),
+        };
+        for row in kit::ROW_KEYS {
+            match (row.action, &actions) {
+                (RowAction::Open, (enter, Some(space))) => {
+                    let (first, second) = row.chords.split_at(1);
+                    let enter = enter.clone().unwrap_or_else(|| row.words.into());
+                    for (chords, words) in [(first, enter), (second, space.clone())] {
+                        let row = KeyRow { chords, ..*row };
+                        list.push_words(&row, words);
+                    }
+                }
+                (RowAction::Open, (Some(words), None)) => list.push_words(row, words.clone()),
+                (RowAction::Move | RowAction::Open | RowAction::Menu, _) => list.push(row),
+                _ => {}
+            }
+        }
+        own.push(list);
     }
     let note = Section::in_field("In a note", "a note’s words have the keyboard", kit::note_editor::KEYS)
         .note("With no selection, Escape leaves the text in World or Lookup. In a table, Tab goes to the next cell, Shift+Tab goes back and Enter goes down. In the last cell or row they add a row. Enter in an empty last row takes it away and goes on below the table.");
@@ -287,7 +304,7 @@ fn shown(
             kit::find::REPLACE_KEYS,
         ),
     ];
-    if in_note {
+    if panel.in_note {
         own.insert(0, note);
     } else {
         closed.insert(1, note);
@@ -302,6 +319,7 @@ pub(crate) struct Panel {
     /// The groups that the DM opened.
     open: Vec<SharedString>,
     in_note: bool,
+    row: (Option<SharedString>, Option<SharedString>),
     /// The filter takes the keyboard in the first frame.
     focus: bool,
 }
@@ -321,6 +339,7 @@ pub(crate) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context
         root.reported = None;
         root.keys = Panel {
             in_note: kit::field::in_context("NoteEditor", window),
+            row: kit::key_list::action_words(window),
             focus: true,
             ..Panel::default()
         };
@@ -454,8 +473,7 @@ fn panel(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let campaign = root.app.campaigns.active_id().is_some();
-    let Shown { open, own, closed } =
-        shown(root.app.content_page(), new, campaign, root.keys.in_note);
+    let Shown { open, own, closed } = shown(root.app.content_page(), new, campaign, &root.keys);
     let filter = kit::TextField::search_for(
         "keys-filter",
         root.keys.filter.clone(),

@@ -1,5 +1,5 @@
 use super::super::settings::campaign_list::{self, id};
-use crate::campaign_content::{APPLY_HINT, CampaignContent, Found, PackageRow};
+use crate::campaign_content::{CampaignContent, Found, PackageRow};
 use crate::design::grouped_number;
 use crate::gui::SplatRoot;
 use crate::gui::kit::{
@@ -233,8 +233,9 @@ fn review(
         .gap(XS)
         .pb(S)
         .child(kit::heading(Type::Section, title, true));
+    let (chosen, hint) = review.selection();
     if available > 0 {
-        section = section.child(kit::help(APPLY_HINT));
+        section = section.child(kit::help(hint.clone()));
     }
     if available > 1 {
         let actions = [(true, "Select all"), (false, "Clear all")].map(|(chosen, label)| {
@@ -266,16 +267,14 @@ fn review(
         return Some(section.child(kit::help(words)).into_any_element());
     }
     let packages = &root.app.campaign_content;
-    let review = &packages.review;
-    let chosen = review.rows.iter().filter(|change| review.chosen(change));
-    let label = match chosen.count() {
+    let label = match chosen {
         0 => "Apply changes".to_owned(),
         count => format!("Apply {}", crate::design::count(count, "change", "changes")),
     };
     let wait = packages.apply_blocked();
     let apply = Button::secondary("content-review-apply", label)
         .density(Density::Read)
-        .hint(APPLY_HINT)
+        .hint(hint)
         .blocked(wait)
         .on_click(kit::clicked(cx, |root| {
             let app = &mut root.app;
@@ -293,6 +292,29 @@ fn change_index(root: &mut SplatRoot, held: bool, rows: &Range<usize>) -> Rc<kit
     let all = &root.app.campaign_content.review.rows;
     let index = &mut root.pages.campaigns.change_ids[usize::from(held)];
     index.of(all, |all| all[rows.clone()].iter().map(id).collect())
+}
+
+/// The row, its tick and its hint name the same proposed change.
+fn change_label(
+    review: &crate::campaign_content::Review,
+    change: &Proposal,
+    at: usize,
+) -> (String, gpui::Div) {
+    let (words, path) = review.words(change);
+    let name = path.map_or_else(|| words.clone(), |path| format!("{words} · {path}"));
+    let c = colors();
+    let title = kit::text::one_line(Type::Body, c.text, words)
+        .min_w_0()
+        .when(path.is_some() && change.blocked.is_some(), |title| {
+            title.flex_shrink_0().max_w(relative(0.55))
+        })
+        .id(("content-review-words", at))
+        .with_tooltip(name.clone());
+    let path = path.map(|path| {
+        kit::text::path_line(Type::Small, c.muted, path.to_owned()).min_w(relative(0.4))
+    });
+    let line = kit::h_flex().min_w_0().gap(S).child(title).children(path);
+    (name, line)
 }
 
 fn changes(
@@ -321,30 +343,22 @@ fn changes(
             cx.notify();
             true
         },
-    );
+    )
+    .open_words("Tick or untick this change for Apply");
     let draw = move |root: &mut SplatRoot, at: usize, _: &mut Window, cx: &mut Context<_>| {
         let review = &root.app.campaign_content.review;
         let change = review.rows.get(at)?;
-        let (words, path) = review.words(change);
-        let name = path.map_or(words.clone(), |path| format!("{words} · {path}"));
+        let (name, label) = change_label(review, change, at);
         let toggle = toggle.clone();
         let check = Checkbox::new(("content-review", at), "", review.chosen(change))
-            .name(format!("Apply {}", change.name))
+            .name(format!("Apply {name}"))
             .on_click(cx.listener(move |root, _, _, cx| {
                 cx.stop_propagation();
                 toggle(root, at);
                 cx.notify();
             }));
-        let c = colors();
-        let title = kit::text::one_line(Type::Body, c.text, words)
-            .min_w_0()
-            .id(("content-review-words", at))
-            .with_tooltip(name.clone());
-        let path = path.map(|path| {
-            kit::text::path_line(Type::Small, c.muted, path.to_owned()).min_w(relative(0.3))
-        });
         let row = Row::new(("content-review-row", at), name);
-        Some(row.child(check).child(title).children(path))
+        Some(row.child(check).child(label))
     };
     keys.list(
         "content-changes",
@@ -374,10 +388,12 @@ fn held_changes(
             open_change(root, drawn[first + at].review_file.clone(), cx);
             true
         },
-    );
+    )
+    .open_words("Open the file in Library if available");
     let draw = move |root: &mut SplatRoot, at: usize, _: &mut Window, cx: &mut Context<_>| {
         let at = first + at;
-        let change = root.app.campaign_content.review.rows.get(at)?;
+        let review = &root.app.campaign_content.review;
+        let change = review.rows.get(at)?;
         let reason = format!("On hold · {}", change.blocked.as_deref()?);
         let open = change.review_file.clone().map(|file| {
             let path = &file.1;
@@ -390,9 +406,10 @@ fn held_changes(
                     open_change(root, Some(file.clone()), cx);
                 }))
         });
-        let spoken = format!("{} · {reason}", change.name);
+        let (name, title) = change_label(review, change, at);
+        let spoken = format!("{name} · {reason}");
         let words = kit::list::two_lines(
-            kit::list::title(change.name.clone(), false, &[]),
+            title,
             kit::text::one_line(Type::Small, colors().muted, reason),
         );
         let row = Row::new(("content-review-row", at), spoken);
@@ -497,6 +514,7 @@ fn lists(
             true
         },
     )
+    .open_words("Show the entries in this package")
     .start_at(Some(
         open.map_or_else(|| NEEDED_ROW.into(), |id| id.to_string()),
     ))
@@ -690,9 +708,10 @@ fn entries(
     let (ids, kind) = (found.ids.clone(), root.app.campaign_content.kind);
     let search = root.app.campaign_content.search.clone();
     let package = selected.map(|row| row.id);
+    let stacked = width < crate::gui::theme::READER_MEASURE;
     let height = match package {
-        Some(_) => Density::Scan.row(),
-        None => Density::Glance.row() + XS,
+        Some(_) if !stacked => Density::Scan.row(),
+        _ => Density::Glance.row() + XS,
     };
     let (head, total, find, list_name, empty) = match selected {
         Some(row) => (
@@ -739,17 +758,21 @@ fn entries(
             }
             entry.is_some()
         },
-    );
+    )
+    .open_words("Open this entry in Lookup");
     if let Some(package) = package {
-        keys = keys.toggle_on_space(move |root, at, _, cx| {
-            let packages = content(root);
-            if let Some(&id) = toggled.get(at)
-                && let Some(entry) = packages.entry_row(id)
-            {
-                packages.toggle_entry(package, id, !entry.checked);
-                cx.notify();
-            }
-        });
+        keys = keys.toggle_on_space(
+            "Tick or untick an unlocked entry and save it now",
+            move |root, at, _, cx| {
+                let packages = content(root);
+                if let Some(&id) = toggled.get(at)
+                    && let Some(entry) = packages.entry_row(id)
+                {
+                    packages.toggle_entry(package, id, !entry.checked);
+                    cx.notify();
+                }
+            },
+        );
     }
     let keys = keys.commands(move |root, entry| {
         let Ok(entry) = entry.parse() else {
@@ -817,41 +840,55 @@ fn entries(
             cx.notify();
         });
         let check = id("content-entry", entry);
+        let subject = match &row.distinction {
+            Some(which) => format!("{} · {which}", row.name),
+            None => row.name.clone(),
+        };
         // The campaign uses it for another entry, so it has no box.
         let check = match &names {
             Some(names) => Button::quiet(check, "")
                 .icon(crate::gui::icons::READ_ONLY)
-                .name(format!("{} stays", row.name))
+                .name(format!("{subject} stays"))
                 .hint(names.clone())
                 .compact()
                 .on_click(press)
                 .into_any_element(),
             None => Checkbox::new(check, "", row.checked)
-                .name(format!("Use {}", row.name))
+                .name(format!("Use {subject}"))
                 .on_click(press)
                 .into_any_element(),
         };
         let c = colors();
         let title = kit::text::one_line(Type::Body, c.text, row.name.clone())
             .min_w_0()
-            .when(required, |title| {
+            .when(required && !stacked, |title| {
                 let share = if show_source { 0.4 } else { 0.6 };
                 title.flex_shrink_0().max_w(relative(share))
             });
-        let subtitle = kit::text::one_line(Type::Small, c.muted, detail.clone()).min_w_0();
+        let subtitle = match row.distinction {
+            Some(which) if stacked => kit::text::path_line(Type::Small, c.muted, which),
+            Some(_) => kit::text::path_line(Type::Small, c.muted, detail.clone()),
+            None => kit::text::one_line(Type::Small, c.muted, detail.clone()),
+        }
+        .min_w_0();
         // The file is a fact of the entry, for the hint and the open entry.
         let hint = [row.name.clone(), names.unwrap_or(detail), row.path].join("\n");
-        let words = kit::h_flex()
-            .gap(S)
-            .flex_1()
-            .min_w_0()
+        let words = if stacked {
+            kit::list::two_lines(title, subtitle)
+        } else {
+            kit::h_flex()
+                .gap(S)
+                .flex_1()
+                .min_w_0()
+                .child(title)
+                .child(subtitle)
+        };
+        let words = words
             .max_w(width)
             .id(id("content-entry-words", entry))
-            .with_tooltip(hint)
-            .child(title)
-            .child(subtitle);
+            .with_tooltip(hint);
         Some(
-            Row::new(id("content-entry-name", entry), row.name)
+            Row::new(id("content-entry-name", entry), subject)
                 .height(height)
                 .bind(&row_keys, at, cx.weak_entity())
                 .selected(active)

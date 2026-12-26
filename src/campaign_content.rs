@@ -26,7 +26,6 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
-pub const APPLY_HINT: &str = "Moves update sheets and add D&D Beyond IDs to package notes. Archive unused notes in a separate review.";
 
 pub struct Snapshot {
     file: CampaignDocument,
@@ -40,7 +39,7 @@ pub struct Snapshot {
     affected: Vec<(Uuid, String)>,
     /// Which notes need what is gone, for each chosen package that is gone.
     needs: HashMap<String, String>,
-    subtitles: HashMap<Uuid, String>,
+    subtitles: HashMap<Uuid, crate::library::CatalogueSubtitle>,
     names: HashMap<Option<Uuid>, KeyedNames<Uuid>>,
     listed: Option<Listed>,
     issues: Option<Arc<Issues>>,
@@ -138,6 +137,7 @@ impl PackageRow {
 pub struct EntryRow {
     pub name: String,
     pub subtitle: String,
+    pub distinction: Option<String>,
     pub path: String,
     /// `Needed by 13 entries`, and the names of the entries.
     pub needed: Option<(String, String)>,
@@ -553,22 +553,58 @@ impl Review {
         }
     }
 
-    /// What the change does, and its file when another change has the same name.
-    pub fn words<'a>(&self, change: &'a Proposal) -> (String, Option<&'a str>) {
+    /// Say which operations Apply offers above the rows. Keep the hint in place
+    /// while the DM ticks and unticks them.
+    pub fn selection(&self) -> (usize, String) {
+        let mut count = 0;
+        let (mut moves, mut notes, mut links) = (false, false, false);
+        for row in &self.rows[..self.available()] {
+            count += usize::from(self.chosen(row));
+            match row.change {
+                Move::Forget if row.removal_path().is_some() => notes = true,
+                Move::Forget => links = true,
+                _ => moves = true,
+            }
+        }
+        let hint = [
+            moves.then_some("Apply updates the affected sheets. A move can add D&D Beyond IDs to a package note."),
+            notes.then_some("Apply archives and removes each ticked unused note now."),
+            links.then_some("Removing an import link alone leaves the notes in place."),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+        (count, hint)
+    }
+
+    fn description(change: &Proposal) -> String {
         let act = match &change.change {
             Move::ToPackage(package) => format!("move to {package}"),
             Move::ToCampaign => {
                 "move back to the campaign package; its package is no longer chosen".to_owned()
             }
-            Move::Forget => "remove; no current entry uses it".to_owned(),
+            Move::Forget if change.removal_path().is_some() => {
+                "remove; no current entry uses it".to_owned()
+            }
+            Move::Forget => "remove the unused import link only".to_owned(),
             Move::Unknown => "cannot be checked".to_owned(),
             Move::UpdateSheet => "update links to the chosen definitions".to_owned(),
         };
         let kind = splat::content::dm_words::kind_word(&change.kind).to_lowercase();
-        let words = format!("{} ({kind}): {act}", change.name);
-        let file = change.review_file.as_ref().map(|(_, path)| path.as_str());
-        let file = change.removal_path().or(file);
-        (words, file.filter(|_| self.repeated.contains(&change.name)))
+        format!("{} ({kind}): {act}", change.name)
+    }
+
+    /// What the change does, and its file when another change has the same name.
+    pub fn words<'a>(&self, change: &'a Proposal) -> (String, Option<&'a str>) {
+        let file = change
+            .path()
+            .filter(|_| self.repeated.contains(&change.name));
+        let words = match change.blocked {
+            Some(_) => change.name.clone(),
+            None => Self::description(change),
+        };
+        (words, file)
     }
 }
 
@@ -1006,16 +1042,20 @@ impl CampaignContent {
             };
             (words, format!("Needed by {}{more}", names.join(", ")))
         });
-        let subtitle = match self.module {
-            Some(_) => snapshot.subtitles.get(&id).cloned().unwrap_or_default(),
+        let (subtitle, distinction) = match self.module {
+            Some(_) => {
+                let line = snapshot.subtitles.get(&id)?;
+                (line.words.clone(), line.distinction.clone())
+            }
             None => {
                 let owner = snapshot.owner(item.private, item.owner);
-                format!("{} · {owner}", human_label(&item.entry.kind))
+                (format!("{} · {owner}", human_label(&item.entry.kind)), None)
             }
         };
         Some(EntryRow {
             name: item.entry.name.clone(),
             subtitle,
+            distinction,
             path: item.entry.path.clone(),
             needed,
             checked: required.is_some() || snapshot.closure.direct.contains(&id),
@@ -1286,16 +1326,21 @@ impl CampaignContent {
             0 => "Nothing was applied.".to_owned(),
             _ => format!("{} applied.", count(done, "change", "changes")),
         };
-        let (mut left, mut stale) = (String::new(), 0);
+        let (mut left, mut stale) = (String::new(), Vec::new());
         for line in applied.lines() {
+            let proposal = &line.proposal;
+            let subject = || match proposal.path() {
+                Some(path) => format!("{} · {path}", proposal.name),
+                None => Review::description(proposal),
+            };
             match &line.outcome {
-                Outcome::Stale => stale += 1,
+                Outcome::Stale => stale.push(subject()),
                 Outcome::NotDone {
                     reason,
                     added,
                     archived,
                 } => {
-                    let name = &line.proposal.name;
+                    let name = subject();
                     left += &format!(" Splat could not finish the change to {name}. {reason}");
                     if let Some(path) = added {
                         let file = file_name(path);
@@ -1308,9 +1353,13 @@ impl CampaignContent {
                 Outcome::Moved | Outcome::Removed { .. } => {}
             }
         }
-        if stale > 0 {
-            let changes = count(stale, "change", "changes");
+        if !stale.is_empty() {
+            let changes = count(stale.len(), "change", "changes");
             left += &format!(" Splat skipped {changes} because the review is out of date.");
+            left += &format!(
+                " Check the current files before applying again.\n{}",
+                stale.join("\n")
+            );
         }
         let clean = done == applied.lines().len() && applied.not_known().is_none();
         if applied.undoable() {
