@@ -55,7 +55,11 @@ fn stays_under(relative: &Path) -> bool {
         .all(|part| matches!(part, Component::Normal(_)))
 }
 
-pub fn folder_for(campaign_root: &Path, note: &Path) -> PathBuf {
+pub fn folder_for(
+    campaign_root: &Path,
+    note: &Path,
+    owners: &splat::content::OtherCampaigns,
+) -> PathBuf {
     let beside = note.parent().unwrap_or(campaign_root).to_path_buf();
     let Some(vault) = vault_of(campaign_root) else {
         return beside;
@@ -66,7 +70,10 @@ pub fn folder_for(campaign_root: &Path, note: &Path) -> PathBuf {
         Setting::Folder(folder) if stays_under(&folder) => vault.join(folder),
         Setting::BesideNote(_) | Setting::Folder(_) => return beside,
     };
-    if super::scan_reaches(campaign_root, &wanted) {
+    if let Ok(relative) = wanted.strip_prefix(campaign_root)
+        && !owners.contains(relative)
+        && super::scan_reaches(campaign_root, &wanted)
+    {
         wanted
     } else {
         beside
@@ -334,6 +341,8 @@ mod tests {
 
     #[test]
     fn an_image_goes_where_obsidian_puts_it_while_splat_can_show_it() {
+        let folder_for =
+            |campaign: &Path, note: &Path| super::folder_for(campaign, note, &Default::default());
         let temp = tempfile::tempdir().unwrap();
         let vault = temp.path();
         let campaign = vault.join("Campaign");

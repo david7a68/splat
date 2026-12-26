@@ -282,6 +282,7 @@ impl Library {
         move |desk| {
             let (library, campaigns) = desk.library();
             library.may_undo(&files)?;
+            library.check_campaign_files(&files)?;
             undo(library, campaigns)
         }
     }
@@ -289,6 +290,30 @@ impl Library {
     /// Remember what an act left in its file: the result ends when the file changes.
     fn leave(&mut self, object: &str) {
         self.left.insert(object.to_owned(), fs::read(object).ok());
+    }
+
+    /// A link update or a repair can touch both package and campaign files. Check
+    /// all the private paths with one reading, before the first change.
+    fn check_campaign_files(&self, files: &[PathBuf]) -> Result<(), String> {
+        let Some(loaded) = &self.loaded else {
+            return Ok(());
+        };
+        for owner in &loaded.owners {
+            let Owner::Campaign(campaign) = owner else {
+                continue;
+            };
+            let mut private = files
+                .iter()
+                .filter_map(|file| file.strip_prefix(&campaign.path).ok())
+                .peekable();
+            if private.peek().is_some() {
+                let folder = campaign.read_folder()?;
+                for path in private {
+                    folder.other_campaigns.check_destination(path)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// An Undo that changes these files waits for the open draft and for the drafts of the files.

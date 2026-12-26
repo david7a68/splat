@@ -339,6 +339,12 @@ impl Library {
         };
         let text = note_text(self.new_entry.name.trim(), &self.new_entry.kind, None);
         let path = self.new_entry.path();
+        if let Owner::Campaign(campaign) = &owner {
+            campaign
+                .read_folder()?
+                .other_campaigns
+                .check_destination(&path)?;
+        }
         let used = !self.new_entry.not_used;
         #[allow(clippy::disallowed_methods, reason = "create an entry in a free file")]
         let created = loaded.whole.create(owner.key(), used, campaigns, || {
@@ -353,7 +359,7 @@ impl Library {
                 return Err(why);
             }
         };
-        let mut made = Made::new(wrote.into_act(), &root, campaigns);
+        let mut made = Made::new(wrote.into_act(), &root, owner.key(), campaigns);
         let mut words = format!("Created “{}”.", entry.name);
         let active = matches!(usage, EntryUse::Active(..));
         match usage {
@@ -619,7 +625,9 @@ impl Library {
         }
         let mut rosters = copied.rosters.borrow_mut();
         if let Some(rosters) = &*rosters {
-            self.may_undo(&rosters.paths())?;
+            let paths = rosters.paths();
+            self.may_undo(&paths)?;
+            self.check_campaign_files(&paths)?;
             files.extend(rosters.inverse_files()?);
         }
         let edits = ContentEdits::write(files)?;

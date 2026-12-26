@@ -1,5 +1,6 @@
 //! Replace one tracker in a rule note. Its lines include the blank lines up to the next key.
 use super::*;
+use crate::persistence::Campaign;
 use splat_content::content::{DataFence, formats, yaml};
 use std::ops::Range;
 
@@ -70,7 +71,7 @@ impl Piece {
 }
 
 pub(super) struct Members {
-    pub(super) file: std::path::PathBuf,
+    campaign: Campaign,
     baseline: String,
     pub entry: Entry,
     fence: DataFence,
@@ -84,7 +85,7 @@ pub(super) struct Members {
 
 impl Members {
     pub fn read(
-        file: std::path::PathBuf,
+        campaign: Campaign,
         baseline: String,
         entry: Entry,
         key: &str,
@@ -146,7 +147,7 @@ impl Members {
             .map_or(2, |l| indent(l));
         let prefix = format!("{prefix}{:width$}", "");
         Ok(Self {
-            file,
+            campaign,
             baseline,
             entry,
             fence,
@@ -173,7 +174,7 @@ impl Members {
     fn checked(&self, key: &str, piece: Option<&Piece>) -> Result<String, String> {
         let text = self.replace(key, piece)?;
         let entry = Entry::parse(&self.entry.path, &text)?;
-        let after = Self::read(self.file.clone(), text, entry, key)?;
+        let after = Self::read(self.campaign.clone(), text, entry, key)?;
         if after.piece.as_ref().map(|p| &p.raw) != piece.map(|p| &p.raw)
             || after.replace(key, self.piece.as_ref())? != self.baseline
         {
@@ -215,9 +216,19 @@ impl Members {
         )
     }
 
+    pub(super) fn file(&self) -> std::path::PathBuf {
+        self.campaign.path.join(&self.entry.path)
+    }
+
     fn commit(&self, text: &str) -> Result<(), String> {
-        file_batch::write(&self.file, Some(self.baseline.as_bytes()), text.as_bytes())
-            .map_err(|why| why.words(&self.file))
+        // Check only the rule that will change, once the form has chosen its note.
+        self.campaign
+            .read_folder()?
+            .other_campaigns
+            .check_destination(&self.entry.path)?;
+        let file = self.file();
+        file_batch::write(&file, Some(self.baseline.as_bytes()), text.as_bytes())
+            .map_err(|why| why.words(&file))
     }
 
     fn replace(&self, key: &str, piece: Option<&Piece>) -> Result<String, String> {

@@ -151,9 +151,13 @@ impl Bench {
 
     /// Copy the entry into the open campaign, as the dialog does.
     fn copy(&mut self, source: CopySource, name: &str) {
+        self.copy_to(source, name, self.campaign.id);
+    }
+
+    fn copy_to(&mut self, source: CopySource, name: &str, destination: Uuid) {
         let mut dialog = CopyDialog::new(source, &self.campaigns, &self.ctx);
         name.clone_into(&mut dialog.name);
-        dialog.destination = Some((true, self.campaign.id));
+        dialog.destination = Some((true, destination));
         let places = destinations(&self.campaigns);
         while dialog
             .prepare(&places, &self.campaigns, &self.ctx)
@@ -912,6 +916,112 @@ fn a_campaign_file_and_a_package_file_with_one_path_and_id_stay_apart() {
 }
 
 #[test]
+fn a_copy_stays_out_of_another_campaign() {
+    let bench = Bench::new(&["Ash"]);
+    let mut dialog = CopyDialog::new(bench.source("Ash.md"), &bench.campaigns, &bench.ctx);
+    dialog.destination = Some((true, bench.campaign.id));
+    dialog.name = "Birch".into();
+    dialog.folder = "Old".into();
+    let places = destinations(&bench.campaigns);
+    while dialog
+        .prepare(&places, &bench.campaigns, &bench.ctx)
+        .is_some()
+    {
+        std::thread::yield_now();
+    }
+    assert_eq!(dialog.plan().unwrap().relative, "Old/Birch.md");
+    let old = bench.campaign.path.join("Old");
+    fs::create_dir(&old).unwrap();
+    fs::write(
+        old.join("Game.md"),
+        note_text("Other", "campaign", Some("other")),
+    )
+    .unwrap();
+    assert!(
+        dialog.create(&bench.campaigns).is_none(),
+        "the copy would go into another campaign"
+    );
+    assert!(
+        dialog
+            .error()
+            .is_some_and(|why| why.contains("Old/Birch.md"))
+    );
+    assert!(!old.join("Birch.md").exists());
+}
+
+#[test]
+fn undo_checks_the_campaign_that_received_the_copy() {
+    let mut bench = Bench::new(&["Ash"]);
+    let other = Campaign::local(Uuid::new_v4(), "Other", bench.dir.path().join("other"));
+    fs::create_dir(&other.path).unwrap();
+    CampaignDocument::save_metadata(&other, None).unwrap();
+    bench.campaigns.open_for_test(&other);
+    bench.campaigns.open_for_test(&bench.campaign);
+    bench.copy_to(bench.source("Ash.md"), "Birch", other.id);
+    let birch = other.path.join("Rules/Birch.md");
+    assert!(birch.exists());
+    let game = birch.with_file_name("Game.md");
+    fs::write(&game, note_text("Third", "campaign", Some("third"))).unwrap();
+    let files = bench.files();
+    let undo = "Undo copy Birch to Other/Rules";
+    let refusal = bench.undo(undo);
+    assert!(birch.exists(), "Undo must check the destination campaign");
+    assert_eq!(bench.files(), files);
+    assert!(refusal.is_some_and(|why| why.contains("Rules/Birch.md")));
+    fs::remove_file(&game).unwrap();
+    assert_eq!(bench.undo(undo), None);
+    assert!(!birch.exists());
+}
+
+fn stale_campaign_entry() -> (Bench, &'static str, PathBuf) {
+    let mut bench = Bench::new(&[]);
+    let path = "House/Oath.md";
+    let file = bench.campaign.path.join(path);
+    outside::create(&file, rule("Oath")).unwrap();
+    bench.library.reload(&bench.ctx, &bench.campaigns);
+    bench.frame();
+    bench.open(path);
+    let game = file.with_file_name("Campaign.md");
+    fs::write(&game, note_text("Other", "campaign", Some("other"))).unwrap();
+    (bench, path, game)
+}
+
+#[test]
+fn a_campaign_entry_stays_put_when_its_folder_changes_campaign() {
+    let (mut bench, path, _) = stale_campaign_entry();
+    let before = bench.files();
+    let refused = bench.library.delete(bench.at(path));
+    assert_eq!(
+        bench.files(),
+        before,
+        "Delete must not remove another campaign’s entry"
+    );
+    assert!(refused.is_err_and(|why| why.contains(path)));
+}
+
+#[test]
+fn a_campaign_draft_stays_put_when_its_folder_changes_campaign() {
+    let (mut bench, path, game) = stale_campaign_entry();
+    let before = bench.files();
+    let draft = bench.draft(path, "My draft.");
+    bench.library.save();
+    assert_eq!(bench.files(), before);
+    assert_eq!(bench.library.draft_text(), draft);
+    assert!(
+        bench
+            .library
+            .failure()
+            .is_some_and(|why| why.contains(path))
+    );
+    fs::remove_file(&game).unwrap();
+    bench.library.save();
+    assert_eq!(
+        fs::read_to_string(bench.campaign.path.join(path)).unwrap(),
+        draft
+    );
+}
+
+#[test]
 fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     let mut bench = Bench::new(&["Ash"]);
     let before = bench.files();
@@ -935,6 +1045,18 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     assert_eq!(fs::read(&file).unwrap(), b"Words that Splat did not write.");
     fs::remove_file(&file).unwrap();
 
+    let other = file.with_file_name("Campaign.md");
+    fs::write(&other, note_text("Other", "campaign", Some("other"))).unwrap();
+    create(&mut bench, "Oath");
+    assert!(!file.exists(), "do not put Oath into the other campaign");
+    assert!(
+        bench
+            .refusal()
+            .is_some_and(|why| why.contains("House/Oath.md"))
+    );
+    assert_eq!(bench.library.new_entry.name, "Oath");
+    fs::remove_file(other).unwrap();
+
     create(&mut bench, "Oath");
     let created = fs::read(&file).unwrap();
     assert_eq!(bench.library.open_name(), Some("Oath"));
@@ -947,6 +1069,18 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     assert_eq!(bench.library.draft_text(), "Unsent words.");
     let text = String::from_utf8(created).unwrap();
     bench.library.edit_draft(&text);
+    let game = file.with_file_name("Game.md");
+    let foreign = note_text("Other", "campaign", Some("other"));
+    fs::write(&game, &foreign).unwrap();
+    let files = bench.files();
+    let refused = bench.undo("Undo create Oath");
+    assert!(
+        file.exists(),
+        "Undo must not remove another campaign’s entry"
+    );
+    assert!(refused.is_some_and(|why| why.contains("House/Oath.md")));
+    assert_eq!(bench.files(), files);
+    fs::remove_file(&game).unwrap();
     assert_eq!(bench.undo("Undo create Oath"), None);
     assert_eq!(bench.files(), before);
 
@@ -965,6 +1099,14 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     assert!(bench.undo("Undo delete Oath").is_some());
     assert_eq!(fs::read(&file).unwrap(), b"A new file.");
     fs::remove_file(&file).unwrap();
+    fs::write(&game, &foreign).unwrap();
+    let refused = bench.undo("Undo delete Oath");
+    assert!(
+        !file.exists(),
+        "Undo would restore the entry in another campaign"
+    );
+    assert!(refused.is_some_and(|why| why.contains("House/Oath.md")));
+    fs::remove_file(&game).unwrap();
     assert_eq!(bench.undo("Undo delete Oath"), None);
     assert_eq!(fs::read_to_string(&file).unwrap(), crlf);
     assert_eq!(bench.library.open_name(), Some("Oath"));

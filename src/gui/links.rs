@@ -713,9 +713,18 @@ pub(crate) fn prepare_images(
     images: Vec<kit::NewImage>,
     cx: &App,
 ) -> gpui::Task<Vec<Prepared>> {
-    let campaign = campaign.path.clone();
-    let note = campaign.join(note);
+    let campaign = campaign.clone();
+    let note = campaign.path.join(note);
     cx.background_executor().spawn(async move {
+        let folder = match campaign.read_folder() {
+            Ok(folder) => folder,
+            Err(why) => return vec![(None, Err(why))],
+        };
+        let owners = &folder.other_campaigns;
+        let campaign = &campaign.path;
+        if let Err(why) = owners.check_destination(indexed_path(campaign, &note)) {
+            return vec![(None, Err(why))];
+        }
         let mut taken = HashSet::new();
         images
             .into_iter()
@@ -725,7 +734,7 @@ pub(crate) fn prepare_images(
                     kit::NewImage::Pasted { .. } => None,
                 };
                 let name = name.map(|name| name.to_string_lossy().into_owned());
-                (name, prepare(&campaign, &note, image, &mut taken))
+                (name, prepare(campaign, &note, owners, image, &mut taken))
             })
             .collect()
     })
@@ -734,6 +743,7 @@ pub(crate) fn prepare_images(
 fn prepare(
     campaign: &Path,
     note: &Path,
+    owners: &splat::content::OtherCampaigns,
     image: kit::NewImage,
     taken: &mut HashSet<PathBuf>,
 ) -> Result<Image, String> {
@@ -757,7 +767,8 @@ fn prepare(
                 .read_to_end(&mut bytes)
                 .map_err(fault)?;
             attach::dropped(&name, &bytes)?;
-            if path.starts_with(campaign) {
+            if let Ok(relative) = path.strip_prefix(campaign) {
+                owners.check_destination(relative)?;
                 let mut folder = path.parent().into_iter();
                 if folder.any(|folder| crate::world::scan_reaches(campaign, folder)) {
                     return attach::embed_for(campaign, &path).map(Image::Existing);
@@ -771,7 +782,7 @@ fn prepare(
             (bytes, words(path.file_stem()), extension)
         }
     };
-    let folder = attach::folder_for(campaign, note);
+    let folder = attach::folder_for(campaign, note, owners);
     let copy = attach::prepare(campaign, &folder, &stem, &extension, &bytes, taken)?;
     let words = if Some(folder.as_path()) == note.parent() {
         "the note’s folder".to_owned()
@@ -1238,14 +1249,20 @@ impl CampaignLinks {
         folder: String,
         cx: &mut App,
     ) -> kit::MadeFile {
-        let written = Changed::note(campaign.id, &indexed_path(&campaign.path, &made.path));
+        let relative = indexed_path(&campaign.path, &made.path);
+        let written = Changed::note(campaign.id, &relative);
         let _ = self.in_root(cx, |root| {
             root.app.lookup.files_written(written.clone());
             Ok(())
         });
         let root = self.root.clone();
         let (name, path) = (made.name.clone(), made.path.clone());
+        let campaign = campaign.clone();
         let unmake = move |cx: &mut App| {
+            campaign
+                .read_folder()
+                .and_then(|folder| folder.other_campaigns.check_destination(&relative))
+                .map_err(UnmakeError::Retry)?;
             attach::unmake(&made)?;
             let _ = root.update(cx, |root, cx| {
                 root.app.lookup.files_written(written.clone());

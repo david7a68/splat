@@ -298,6 +298,14 @@ const NEAR: [(&str, &str); 2] = [
 #[test]
 fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
     for (name, write) in WRITES {
+        let mut desk = Desk::hob(&NEAR);
+        desk.put("NPCs/Game.md", &other_campaign());
+        write(&mut desk);
+        assert_eq!(
+            desk.read(HOB),
+            hob(),
+            "{name} would change the other campaign"
+        );
         // An outside edit since the last read stays, and so do the DM's unsaved words.
         let mut desk = Desk::hob(&NEAR);
         let outside = hob().replace("calm", "calm # From a sync.");
@@ -499,6 +507,39 @@ fn a_note_goes_to_a_place_whose_places_are_in_a_loop() {
 }
 
 #[test]
+fn the_text_stays_in_the_draft_if_its_folder_changes_campaign() {
+    let desk = Desk::hob(&[]);
+    let texts = desk.reader.texts();
+    let (owner, id) = (desk.campaign().id, desk.item(HOB).entry.id);
+    desk.type_text(HOB, "My draft.");
+    desk.put("NPCs/Campaign.md", &other_campaign());
+    texts.save_pending();
+    assert_eq!(
+        desk.read(HOB),
+        hob(),
+        "autosave would change another campaign’s note"
+    );
+    assert_eq!(texts.words(owner, id).as_deref(), Some("My draft."));
+    let state = texts
+        .view(&desk.campaign(), desk.item(HOB), Place::World)
+        .unwrap()
+        .state;
+    assert!(matches!(state, texts::TextState::Failed(why) if why.contains(HOB)));
+    fs::remove_file(desk.dir.path().join("NPCs/Campaign.md")).unwrap();
+    texts.save_now(owner, id);
+    assert!(desk.read(HOB).ends_with("My draft."));
+    // Saving by rename changes the parent directory too. Repeated edits must
+    // not walk the campaign on each save.
+    let before = splat::content::work::folders_walked();
+    for words in ["One.", "Two."] {
+        desk.type_text(HOB, words);
+        texts.save_pending();
+        assert!(desk.read(HOB).ends_with(words));
+    }
+    assert_eq!(splat::content::work::folders_walked(), before);
+}
+
+#[test]
 fn later_words_meet_a_note_step_in_either_direction() {
     use InlineField::{Occupation, Status};
     const OTHER: &str = "NPCs/Old Hob.md";
@@ -514,6 +555,22 @@ fn later_words_meet_a_note_step_in_either_direction() {
             desk.load();
             (desk, if redo { written } else { hob() })
         };
+        let (mut desk, back) = change();
+        let before = desk.read(HOB);
+        desk.put("NPCs/Campaign.md", &other_campaign());
+        let why = desk.key(redo);
+        assert_eq!(
+            desk.read(HOB),
+            before,
+            "the field now belongs to another campaign"
+        );
+        assert!(why.is_some_and(|why| why.contains(HOB)));
+        if !redo {
+            fs::remove_file(desk.dir.path().join("NPCs/Campaign.md")).unwrap();
+            desk.undo().unwrap();
+            assert_eq!(desk.read(HOB), back);
+        }
+
         let (mut desk, back) = change();
         let body = edit::editor_body(&desk.item(HOB).entry.body, "Hob");
         desk.type_text(HOB, &format!("{body}At the gate.\n"));
@@ -1865,6 +1922,10 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     assert_eq!(desk.key_file(false), None);
     assert_eq!(desk.read("Later.md"), "After [[Hob]].\n");
     assert!(desk.exists(HOB) && !desk.exists(new));
+}
+
+fn other_campaign() -> String {
+    crate::library::note_text("Other", "campaign", Some("other"))
 }
 
 fn campaign_note(more: &str) -> String {
