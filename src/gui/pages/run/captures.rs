@@ -104,7 +104,83 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     let trace = format!("\u{2212}{dealt} HP for {OTHER}");
     shell.expect_unclipped(Query::under("run-roster", &trace));
     shell.capture("run-rolls__03c-attack-applied__1200x800");
-    // The attack is over: a late ruling types nothing, and a click only shows a creature.
+    // A late ruling still does nothing after the hit.
+    let lines = shell.read_run(Run::log_len);
+    shell.press("i m");
+    assert_eq!(amount(&mut shell), "");
+    assert_eq!(shell.read_run(Run::log_len), lines);
+    // Repeating rolls once against the same target. Only the second action deals damage.
+    let left = hp(&mut shell, OTHER);
+    let first = hp(&mut shell, WOLF);
+    for keyboard in [false, true] {
+        let lines = shell.read_run(Run::log_len);
+        dice(&mut shell, &[15, 1, 1, 1]);
+        if keyboard {
+            shell.press("alt-enter");
+        } else {
+            shell.click("id:run-again");
+        }
+        assert_eq!(shell.read_run(Run::log_len), lines + 2, "repeat rolls now");
+        assert_eq!(selected(&mut shell), OTHER);
+        assert_eq!(hp(&mut shell, OTHER), left);
+        assert_eq!(amount(&mut shell), "5");
+        shell.expect_focus("Amount");
+        shell.press("enter");
+        assert_eq!(hp(&mut shell, OTHER), left - 5);
+        assert_eq!(hp(&mut shell, WOLF), first);
+        shell.press("ctrl-z");
+        assert_eq!(hp(&mut shell, OTHER), left);
+        assert_eq!(amount(&mut shell), "5");
+        shell.press("ctrl-shift-z");
+        assert_eq!(hp(&mut shell, OTHER), left - 5);
+        shell.press("ctrl-z m enter");
+        assert_eq!(hp(&mut shell, OTHER), left);
+    }
+    // Repeat cannot spend or replace a separate number, or pick among several targets.
+    let lines = shell.read_run(Run::log_len);
+    shell.press("7 alt-enter");
+    assert_eq!(amount(&mut shell), "7");
+    shell.expect_no_target("id:run-again", "the DM is typing");
+    shell.press("ctrl-a backspace");
+    ctrl_click(&mut shell, CASTER);
+    shell.expect_no_target("id:run-again", "more than one target");
+    shell.press("alt-enter");
+    ctrl_click(&mut shell, OTHER);
+    assert_eq!(selected(&mut shell), CASTER);
+    shell.expect_no_target("id:run-again", "only a different target remains");
+    shell.press("alt-enter");
+    assert_eq!(shell.read_run(Run::log_len), lines);
+    ctrl_click(&mut shell, OTHER);
+    ctrl_click(&mut shell, CASTER);
+    // The repeat key rolls even on a miss. A held key never rolls a second attack.
+    dice(&mut shell, &[1, 1, 1, 1]);
+    shell.press("ctrl-up alt-enter");
+    assert_eq!(
+        selected(&mut shell),
+        OTHER,
+        "the previous target takes priority"
+    );
+    shell.expect_unclipped("Miss · Natural 1");
+    assert_eq!(amount(&mut shell), "");
+    shell.press("enter");
+    let lines = shell.read_run(Run::log_len);
+    shell.repeat_key("alt-enter");
+    assert_eq!(shell.read_run(Run::log_len), lines);
+    assert_eq!(hp(&mut shell, OTHER), left);
+    // The tile and its shortcut still let the DM choose another target.
+    shell.press("ctrl-1");
+    assert_eq!(armed(&mut shell), Some(Mode::Normal));
+    shell.press("escape");
+    assert_eq!(armed(&mut shell), None);
+    shell.press("alt-enter");
+    assert_eq!(shell.read_run(Run::log_len), lines, "no completed attack");
+    shell.click(&bite);
+    dice(&mut shell, &[1, 1, 1, 1]);
+    shell.click(CASTER);
+    shell.expect_unclipped("Miss · Natural 1");
+    assert_eq!(selected(&mut shell), CASTER);
+    shell.press("enter");
+    // After a miss too, a late ruling types nothing and a click only shows a creature.
     let lines = shell.read_run(Run::log_len);
     shell.press("i m");
     assert_eq!(amount(&mut shell), "");
@@ -115,14 +191,43 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     // Shift, Ctrl and the tile's menu choose the mode.
     shell.click(WOLF);
     let at = shell.expect_unclipped(&bite).center();
-    for (keys, mode) in [
-        (Modifiers::shift(), Mode::Advantage),
-        (Modifiers::control(), Mode::Disadvantage),
+    shell.screen_reader();
+    for (keys, mode, dice_used) in [
+        (Modifiers::shift(), Mode::Advantage, "2d20kh1"),
+        (Modifiers::control(), Mode::Disadvantage, "2d20kl1"),
     ] {
         shell.click_at_with(at, keys);
         assert_eq!(armed(&mut shell), Some(mode));
         shell.press("escape");
+        // A modifier on the target applies to one roll. The next roll says how it works.
+        shell.click(&bite);
+        let before = shell.read_run(Run::log_len);
+        let target = shell.expect_unclipped(OTHER).center();
+        dice(&mut shell, &[15, 14, 1, 1, 1]);
+        shell.click_at_with(target, keys);
+        assert!(shell.read_run(|run| run.state().log[before].contains(dice_used)));
+        assert_eq!(amount(&mut shell), "5");
+        shell.press("enter");
+        shell.expect_text(Query::under("run-repeat", "Normal roll"));
+        shell.accessible(
+            "Button",
+            &format!("Bite again against {OTHER}. Normal roll"),
+        );
+        let before = shell.read_run(Run::log_len);
+        shell.press("ctrl-k alt-enter");
+        assert!(shell.lookup_open());
+        assert_eq!(shell.read_run(Run::log_len), before);
+        shell.press("escape");
+        dice(&mut shell, &[15, 1, 1, 1]);
+        shell.press("alt-enter");
+        assert_eq!(shell.read_run(Run::log_len), before + 2);
+        assert!(shell.read_run(|run| run.state().log[before].contains("1d20 + 4")));
+        assert_eq!(amount(&mut shell), "5");
+        shell.press("m enter ctrl-z m enter");
+        assert_eq!(hp(&mut shell, OTHER), left);
+        shell.click(WOLF);
     }
+    any_dice(&mut shell);
     shell.right_click(&bite);
     shell.capture("run-rolls__04-source-modes__1200x800");
     shell.click("Roll with advantage");
@@ -199,6 +304,15 @@ fn an_attack_goes_from_its_tile_to_the_log() {
         !shell.shows_text("Inspiration: reroll one die"),
         "it is spent"
     );
+    // A repeat still lets a player supply their own roll.
+    shell.press("escape m enter");
+    shell.expect_text(Query::under("run-repeat", "Player rolls"));
+    let lines = shell.read_run(Run::log_len);
+    shell.press("alt-enter");
+    assert_eq!(selected(&mut shell), WOLF);
+    assert_eq!(shell.read_run(Run::log_len), lines);
+    shell.expect_unclipped("Roll for them");
+    assert_eq!(amount(&mut shell), "");
 }
 
 #[test]
@@ -1515,7 +1629,24 @@ fn fight_layouts() {
         shell.press("i enter");
         let trace = shell.read_run(|run| run.hp_change(index_in(run, OTHER)));
         assert!(trace.is_some_and(|change| change < 0));
-        whole(shell, &["Bite again", "AC 15 · Bite by Cinder Wolf 1"]);
+        let again = format!("Bite again against {OTHER}");
+        whole(
+            shell,
+            &[
+                &format!("{again}. Normal roll"),
+                "AC 15 · Bite by Cinder Wolf 1",
+            ],
+        );
+        assert!(shell.drawn_words().iter().any(|(text, _)| text == &again));
+        let button = shell.expect_unclipped("id:run-again");
+        let key = shell.expect_text(Query::under("run-again", "Alt+Enter"));
+        assert_eq!(key.intersect(&button), key);
+        let outline = button.dilate(theme::HAIRLINE_WIDTH);
+        let method = shell.expect_text(Query::under("run-repeat", "Normal roll"));
+        assert!(method.top() >= outline.bottom());
+        assert!(method.bottom() <= actor.top());
+        assert_eq!(method.left(), outline.left());
+        assert!(method.right() <= outline.right());
         shell.capture_step("fight-phases__10-attack-applied");
         // Eight rows leave room for large type, and there a state that comes moves no name.
         let few = name_of(shell, HERO);

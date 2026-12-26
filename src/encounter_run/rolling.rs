@@ -57,7 +57,7 @@ impl Armed {
     }
 
     pub(super) fn done(&self) -> bool {
-        matches!(self.stage, Stage::Done)
+        matches!(self.stage, Stage::Done(_))
     }
 
     /// The row's menu can roll the action on it. An attack that is rolled stays on its row.
@@ -65,13 +65,9 @@ impl Armed {
         let own = match &self.stage {
             Stage::Aim => true,
             Stage::Rolled(strike) => strike.row == row,
-            Stage::Done => false,
+            Stage::Done(_) => false,
         };
         own && self.can_target(row)
-    }
-
-    pub(super) fn is_from(&self, chip: &Chip) -> bool {
-        self.link == chip.link && self.occurrence == chip.spell_occurrence
     }
 }
 
@@ -191,7 +187,7 @@ impl Aim {
     fn strike(&self) -> Option<&Strike> {
         match &self.stage {
             Stage::Rolled(strike) => Some(strike),
-            Stage::Aim | Stage::Done => None,
+            Stage::Aim | Stage::Done(_) => None,
         }
     }
 
@@ -2057,7 +2053,10 @@ impl Run {
         self.dock.asking = None;
         self.dock.chosen.clear();
         if done {
-            return self.set_stage(Stage::Done);
+            let row = self
+                .strike()
+                .map_or(self.page.selected, |strike| strike.row);
+            return self.set_stage(Stage::Done(row));
         }
         self.dock.saves.clear();
         self.dock.armed = None;

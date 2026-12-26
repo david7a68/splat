@@ -3,7 +3,7 @@ use super::{measure, named, on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::attack::Enter;
 use crate::encounter_run::dock::{Act, Amount};
 use crate::encounter_run::dying::Fate;
-use crate::encounter_run::{Field, FocusTarget, Panel, RowFocus, Run, view};
+use crate::encounter_run::{Field, FocusTarget, NotesBeside, Panel, RowFocus, Run, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
@@ -443,14 +443,33 @@ pub(super) fn amount_feedback(
     if let Some(button) = overrule(run, cx).filter(|_| !run.page.hide_panel) {
         return Some(kit::h_flex().child(button).into_any_element());
     }
-    if let Some((words, number)) = run.again() {
-        let button = kit::Button::secondary("run-again", words)
+    if let Some((words, name)) = run.again() {
+        let label = format!("{words} against {name}");
+        let method = if run.player(run.panel_row()) {
+            "Player rolls"
+        } else {
+            "Normal roll"
+        };
+        let spoken = format!("{label}. {method}");
+        let hint = format!(
+            "{spoken}. To change the target or roll with advantage or disadvantage, choose the action on the card."
+        );
+        let show_key = !run.page.lookup_open && run.page.notes == NotesBeside::Closed;
+        let button = kit::Button::secondary("run-again", label)
             .density(Density::Read)
             .fit()
-            .hint("Attack once more, at the same target or another one.")
-            .when_some(number, |button, at| button.key(format!("Ctrl+{at}")))
-            .on_click(on_run(cx, Run::repeat));
-        return Some(kit::h_flex().child(button).into_any_element());
+            .name(spoken)
+            .hint(hint)
+            .when(show_key, |button| button.key("Alt+Enter"))
+            .on_click(on_run(cx, Run::attack_again));
+        // Use the line below the button so a narrow card keeps the target's name.
+        let repeat = kit::v_flex()
+            .id("run-repeat")
+            .items_start()
+            .gap(theme::XS)
+            .child(button)
+            .child(kit::secondary_text(method));
+        return Some(repeat.into_any_element());
     }
     if let Some(action) = run.waiting_action() {
         let button = kit::Button::secondary("run-resume-action", action);
