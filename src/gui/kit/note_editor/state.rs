@@ -916,8 +916,13 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn follow(&mut self, now: &Snapshot) {
-        let same = self.cache == Some(now.revision) && self.model.header() == now.header;
-        if same && self.edits.is_empty() {
+        // A heading can match the title halfway through typing it. Keep the line visible
+        // at this editor's caret, including the selection its own Undo or Redo restores.
+        let old = self.model.header();
+        let source = self.model.is_source();
+        let covered = |s: Selection| !source && (old..now.header).contains(&s.range().start);
+        let same_header = old == now.header || self.model.selection().is_some_and(covered);
+        if same_header && self.cache == Some(now.revision) && self.edits.is_empty() {
             return;
         }
         self.take(false);
@@ -937,6 +942,10 @@ impl Ed<'_, '_> {
             let changes = history::changes_between(self.model.source(), &now.words);
             changes.into_iter().map(|change| (change, None)).collect()
         });
+        let header = match path.last() {
+            Some((_, Some(at))) if asked == Some(now.revision) && covered(at.selection) => old,
+            _ => now.header,
+        };
         // Only a selection that a change states moves the view.
         let stated = path.iter().any(|(_, stated)| stated.is_some());
         let view = (!stated).then(|| self.hold_view(&path, self.cx));
@@ -944,7 +953,7 @@ impl Ed<'_, '_> {
             if let Some(selection) = model.selection().filter(|_| !known) {
                 model.set_selection(model.caret(selection.head.get()));
             }
-            model.follow(&now.words, now.header, &path);
+            model.follow(&now.words, header, &path);
         });
         if let Some(view) = view {
             self.reveal = view;

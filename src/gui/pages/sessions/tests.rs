@@ -1882,6 +1882,28 @@ fn typed_words_reach_the_file() {
     load_note(&mut shell, loaded);
     shell.press("ctrl-z ctrl-z");
     shell.expect_note(loaded, "Undo stops at the load");
+
+    // The first line only matches the title partway through typing it.
+    load_note(&mut shell, "\nAt the crossing.\n");
+    shell.focus_note_at(0);
+    shell.type_text(&format!("# {TITLE}"));
+    shell.type_text(" at dusk");
+    shell.press("ctrl-s");
+    let typed = format!("# {TITLE} at dusk\nAt the crossing.\n");
+    shell.expect_note(&typed, "the caret stayed on the first line");
+    assert!(read().ends_with(&typed));
+    // Redo puts the caret back where the DM can continue the heading.
+    load_note(&mut shell, "\nA boat waits.\n");
+    shell.focus_note_at(0);
+    let heading = format!("# Session 1: {TITLE}");
+    shell.insert_text(&heading);
+    shell.undo_to_note("\nA boat waits.\n", "Undo the heading");
+    shell.press("ctrl-shift-z");
+    shell.type_text(" again");
+    shell.expect_note(
+        &format!("{heading} again\nA boat waits.\n"),
+        "continue after Redo",
+    );
 }
 
 /// Composed letters stay in the session and in the sentence where they were composed.
@@ -4381,6 +4403,24 @@ fn two_editors_share_one_draft() {
         shell.press("ctrl-home");
         assert_eq!(&words[shell.inspect(|cx| page.caret(cx))..], ash);
     }
+    // Undo restores the heading in this editor. The other caret stays at the end of the note.
+    let body = "\nAsh and elm.";
+    set_note(&mut shell, body);
+    shell.update(|_, window, cx| left.set_caret(body.len(), window, cx));
+    shell.focus_note_at(0);
+    let heading = format!("# {TITLE}");
+    shell.insert_text(&heading);
+    shell.press("left right");
+    shell.insert_text(" at dawn");
+    let restored = format!("{heading}{body}");
+    shell.undo_to_note(&restored, "Undo the last words of the heading");
+    assert_eq!(
+        shell.inspect(|cx| (page.caret(cx), left.caret(cx))),
+        (heading.len(), restored.len())
+    );
+    // The page can hide the title again once the caret leaves it.
+    shell.press("ctrl-end ctrl-home");
+    assert_eq!(shell.inspect(|cx| page.caret(cx)), heading.len() + 1);
     // A key in one editor changes the marks or the numbers of several lines. The caret of the other
     // stays in its word: `E‸lm`, and the first `E‸cho` of two.
     let quote = "> Ash\n>\n> Elm\n>\n> Fir";
