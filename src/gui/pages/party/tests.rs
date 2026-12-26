@@ -930,6 +930,79 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
         );
         shell.press("alt-1 down");
         costs.extend([cost(&mut shell, None), cost(&mut shell, Some("down"))]);
+        // Leave the tile at the end. Only the last sheet, then no sheet, can take a rest.
+        use crate::gui::pages::screen::tests::row_press;
+        use crate::rests::Who;
+        use splat_party::party_sync::MEMBERS_ASKED;
+        let last = shell.read_app(|app| app.party.reader.members.last().unwrap().id.clone());
+        let start = row_press(&mut shell, "table", "party", 0);
+        let start = shell.expect_unclipped(&start);
+        let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-10000.)));
+        shell.scroll(start.center(), down, Default::default());
+        let end = row_press(&mut shell, "table", "party", count - 1);
+        shell.expect_unclipped(&end);
+        for allowed in [true, false] {
+            shell.update_app(|app| {
+                let reader = &mut app.party.reader;
+                for (id, sheet) in &mut reader.sheets {
+                    let edit = allowed && id == &last;
+                    std::sync::Arc::make_mut(sheet).source.raw["canEdit"] = edit.into();
+                }
+                reader.glances_changed();
+                let why = app.rest_blocker(&Who::Party);
+                assert_eq!(why.is_none(), allowed);
+                let one = Who::One(last.clone());
+                assert_eq!(app.rest_blocker(&one).is_none(), allowed);
+                MEMBERS_ASKED.set(0);
+                assert_eq!(app.rest_blocker(&one).is_none(), allowed);
+                let missing = Who::One("not linked".into());
+                assert!(app.rest_blocker(&missing).is_some());
+                costs.push(MEMBERS_ASKED.get());
+                SHEETS_ASKED.set(0);
+                assert_eq!(app.rest_blocker(&Who::Party), why);
+                costs.push(SHEETS_ASKED.get());
+            });
+            // The same viewport can hold a different number of rows at the end of the list.
+            shell.update_and_notify(|_| {});
+            MEMBERS_ASKED.set(0);
+            let sheets = asked(&mut shell);
+            let members = MEMBERS_ASKED.get();
+            let rows = shell.whole_rows("screen-row-press-table-5:party-view-");
+            // At the end add one partial row, a row for Tab and the selected sheet's name.
+            assert!(
+                rows > 0 && (1..=50).contains(&sheets) && (rows..=rows + 3).contains(&members),
+                "a quiet tile asked for {sheets} sheets and {members} members for {rows} of {count} rows"
+            );
+        }
+        // The only writable sheet gets busy and free without changing any displayed value.
+        shell.update_app(|app| {
+            let owner = app.party.selected_owner().unwrap();
+            let id = owner.character.to_string();
+            let mut sheet = app.party.sheet(&id).unwrap().clone();
+            sheet.source.raw["canEdit"] = true.into();
+            app.party.take_read(sheet);
+            receive_sheet(app);
+            let before = app.party.numbers();
+            assert_eq!(app.rest_blocker(&Who::Party), None);
+            let finish = app.party.editor_mut(owner).unwrap().hold_read();
+            assert!(app.rest_blocker(&Who::Party).is_some());
+            let why = app.rest_blocker(&Who::One(id.clone())).unwrap();
+            assert!(why.contains("Wait for the current sheet read."), "{why}");
+            finish(app.party.editor_mut(owner).unwrap());
+            assert_eq!(app.rest_blocker(&Who::Party), None);
+            assert_eq!(app.party.numbers(), before);
+
+            // With another writable sheet later in the list, the party can still rest.
+            assert_ne!(id, last);
+            let mut other = app.party.sheet(&last).unwrap().clone();
+            other.source.raw["canEdit"] = true.into();
+            app.party.take_read(other);
+            assert_eq!(app.rest_blocker(&Who::Party), None);
+            let finish = app.party.editor_mut(owner).unwrap().hold_read();
+            assert!(app.rest_blocker(&Who::One(id)).is_some());
+            assert_eq!(app.rest_blocker(&Who::Party), None);
+            finish(app.party.editor_mut(owner).unwrap());
+        });
         // A member in Lookup asks for one sheet, not for the sheet of each member.
         shell.show_page(Page::Encounters);
         shell.press("ctrl-k");
@@ -939,9 +1012,10 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
         costs.push(asked(&mut shell));
         costs
     };
+    let many = costs(80);
     let few = costs(8);
     assert!(few[0] > 0 && few.last() > Some(&0), "{few:?}");
-    assert_eq!(few, costs(80));
+    assert_eq!(few, many);
 }
 
 pub(crate) fn add_cantrip(sheet: &mut splat_character::character::EntitySnapshot) {
