@@ -1950,11 +1950,8 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
     let file = entry.path.rsplit('/').next().unwrap_or(&entry.path);
     let duplicate = index.duplicate_world.contains_key(&entry.path);
     let name = if duplicate { file } else { &entry.name }.to_owned();
-    // Only what is unusual stands out: an NPC is alive.
-    let npc = world::world_type(entry) == WorldType::NPC;
-    let status = Some(world::status_words(entry)).filter(|status| !npc || status != "Alive");
-    let status = status.unwrap_or_default();
-    let away = npc && !status.is_empty();
+    let status = world::status_beside_name(entry);
+    let away = !status.is_empty() && world::world_type(entry) == WorldType::NPC;
     if let Some(fault) = index.note_faults().of_note(position) {
         let words = format!("{} {fault}", icons::WARN);
         return ListRow {
@@ -1962,7 +1959,7 @@ fn list_row(index: &ContentIndex, position: usize) -> ListRow {
             detail: words.clone(),
             kept: words,
             away,
-            status: String::new(),
+            status,
         };
     }
     if index.shared_folder(position).is_some() {

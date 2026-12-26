@@ -630,6 +630,7 @@ struct Found<M, R> {
     words: String,
     matches: M,
     unusable: Option<SharedString>,
+    creation: Option<Detail>,
 }
 
 struct PickerState<V, S: PickerSource<V>> {
@@ -718,6 +719,11 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
             words: typed.to_owned(),
             matches,
             unusable,
+            creation: if choices.popup && layout.create {
+                source.create_detail(view, typed)
+            } else {
+                None
+            },
         });
         if suggest || !same_words || row.is_none() {
             self.active = row.and_then(|row| self.identity(row, source, view));
@@ -788,18 +794,46 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         // The fixed choice is a match too.
         let shown = state.layout.matches + state.layout.lead;
         let empty = shown == 0 && !state.words.trim().is_empty();
-        let unusable = state
-            .found
-            .as_ref()
-            .and_then(|found| found.unusable.clone());
-        let line = unusable.or_else(|| empty.then(|| crate::design::no_matches("choices").into()));
+        let found = state.found.as_ref();
+        let file = match found.and_then(|found| found.creation.as_ref()) {
+            Some(Detail::Path(path)) => Some(path),
+            _ => None,
+        };
+        let unusable = found.and_then(|found| found.unusable.clone());
+        let line = unusable.or_else(|| {
+            empty.then(|| match file {
+                Some(_) => "No existing note matches.".into(),
+                None => crate::design::no_matches("choices").into(),
+            })
+        });
         let line = line.map(super::menu::blocked_reason);
+        // A list row has a fixed height. If its path would lose the first folders, let
+        // the active destination wrap under the search before Enter writes a file.
+        let path = if hosted.choices.form == RowForm::TwoLines
+            && matches!(state.active, Some(Active::Create))
+            && let Some(path) = file
+        {
+            let used = FOCUS_WIDTH * 2. + crate::gui::theme::SCROLL_BAR_WIDTH + S * 2. + ICON_SLOT;
+            Some((
+                super::measure::width(window, Type::Small, path) + used,
+                path.clone(),
+            ))
+        } else {
+            None
+        };
         let content = v_flex()
             .child(div().flex_none().py(XS).child(field))
-            .children(line)
-            .children(list);
+            .children(line);
         // The list gives way inside the frame, so that the search and the ends of the rows stay in view.
-        let fit = move |widest: Pixels, tallest| content.min_w(width.min(widest)).max_h(tallest);
+        let fit = move |widest: Pixels, tallest| {
+            let width = width.min(widest);
+            let path = path.filter(|(needed, _)| *needed > width);
+            content
+                .min_w(width)
+                .max_h(tallest)
+                .children(path.map(|(_, path)| super::menu::blocked_reason(path)))
+                .children(list)
+        };
         super::menu::open_fitting(column, &id, true, fit, window, cx)
     }
 }
@@ -929,8 +963,16 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             Some(match layout.slot(row)? {
                 Slot::Clear => (fixed(Active::Clear, choices.clear.clone()?, None), None),
                 Slot::Create => {
-                    let label = format!("{} “{words}”", choices.create.as_ref()?).into();
-                    let detail = choices.source.create_detail(view, words);
+                    let detail = if choices.popup {
+                        state.found.as_ref()?.creation.clone()
+                    } else {
+                        choices.source.create_detail(view, words)
+                    };
+                    let title = match detail {
+                        Some(Detail::Path(_)) => words.rsplit('/').next().unwrap_or(words),
+                        _ => words,
+                    };
+                    let label = format!("{} “{title}”", choices.create.as_ref()?).into();
                     (fixed(Active::Create, label, detail), Some(icons::ADD))
                 }
                 Slot::Alternate(way) => {

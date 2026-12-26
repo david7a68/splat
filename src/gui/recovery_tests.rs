@@ -182,7 +182,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     std::fs::write(subject, original).unwrap();
     shell.reload_index(None);
     shell.click("id:rail-saved-drafts-trigger");
-    shell.click("Thread · Ira · World");
+    shell.click("Thread · Ira · Session 1: The crossing · World");
     shell.expect_bounds("Thread", "Ira’s unfinished thread survived the crash");
     assert_eq!(
         std::fs::read(&file).unwrap(),
@@ -200,7 +200,10 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     show(&mut shell, ira);
     shell.expect_no_target("Thread", "Save retired Ira’s draft");
     shell.click("id:rail-saved-drafts-trigger");
-    shell.expect_bounds("Thread · Esen · World", "Esen’s session is named");
+    shell.expect_bounds(
+        "Thread · Esen · Session 1: The crossing · World",
+        "Esen’s session is named",
+    );
     shell.press("home enter");
     shell.expect_bounds("Thread", "saving Ira’s draft kept Esen’s draft");
     shell.click("Save thread");
@@ -361,7 +364,7 @@ fn thread_write_fault_leads_back_to_the_editor() {
     shell.click("Library");
     shell.update_and_notify(|root| root.checkpoint());
     shell.click("Draft not saved");
-    shell.expect_words("Thread · Ira");
+    shell.expect_words("Thread · Ira · Session 1: Bridge");
     shell.press("escape");
     shell.click("1 draft");
     shell.capture("thread-fault__menu__960x640");

@@ -233,7 +233,7 @@ pub(crate) fn render(
     let pane = if let Some(beside) = beside
         && let Pane::Note(at) = root.app.world_page.pane(&index)
     {
-        let connections = reader::connections(root, &index.items[at], &index, cx);
+        let connections = reader::connections(root, &index.items[at], &index, window, cx);
         let range = reader::CONNECTIONS_WIDTH..spare;
         let size = kit::EdgeColumn::list(kit::edge::CONNECTIONS, beside, range);
         kit::ListDetail::with_aside(

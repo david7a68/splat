@@ -419,6 +419,20 @@ enum Form {
 pub(super) const NOT_FOUND: &str = " · Not found";
 pub(super) const SEVERAL: &str = " · Several notes have this name";
 
+/// The status qualifies the linked note. The comma separates it from the next note.
+pub(super) fn named_link(link: kit::Link, item: &Item, end: &'static str) -> AnyElement {
+    let status = crate::world::status_beside_name(&item.entry);
+    if status.is_empty() {
+        return link.ends_with(end, theme::colors().text).into_any_element();
+    }
+    kit::wrapping_row()
+        .min_w_0()
+        .items_baseline()
+        .child(link)
+        .child(kit::secondary_text(format!("({status}){end}")).min_w_0())
+        .into_any_element()
+}
+
 /// Why a link of a value leads to no note, and the choice when several notes have its name.
 pub(crate) fn lost(
     held: Option<&serde_yaml_ng::Value>,
@@ -463,7 +477,10 @@ fn shown(
     let words = |ty, color, text: String| kit::text(ty, color, text).min_w_0();
     let mut seen = Default::default();
     let mut link_id = |to: String| ids(link_key(&mut seen, format!("{key}-{to}")));
-    let mut link = |name: String, target: Option<usize>, held: Option<&serde_yaml_ng::Value>| {
+    let mut link = |name: String,
+                    target: Option<usize>,
+                    held: Option<&serde_yaml_ng::Value>,
+                    end: &'static str| {
         let Some(at) = target else {
             let (why, several) = lost(held, index);
             let name = match (repair.take(), several) {
@@ -482,25 +499,31 @@ fn shown(
                 }
                 (None, None) => words(ty, c.result.warning, format!("{} {name}", icons::WARN)),
             };
-            let lost = words(Small, c.result.warning, why.into());
+            let lost = words(Small, c.result.warning, format!("{why}{end}"));
             let row = kit::wrapping_row().min_w_0().items_baseline();
             return row.child(name).child(lost).into_any_element();
         };
         let id = link_id(index.items[at].entry.id.to_string());
         let to = index.object_at(at, None);
-        kit::Link::object(id, name, Some(to.clone()))
+        let link = kit::Link::object(id, name, Some(to.clone()))
             .wrap()
             .when(quiet, kit::Link::small)
-            .on_click(open(to))
-            .into_any_element()
+            .on_click(open(to));
+        named_link(link, &index.items[at], end)
     };
     let value = match value {
-        ValueShown::Link(at, name) => link(name, Some(at), None),
-        ValueShown::Missing(name) => link(name, None, crate::world::reader_field(&item.entry, key)),
+        ValueShown::Link(at, name) => link(name, Some(at), None, ""),
+        ValueShown::Missing(name) => {
+            link(name, None, crate::world::reader_field(&item.entry, key), "")
+        }
         ValueShown::Groups(groups) => {
             let held = crate::world::link_values(&item.entry, key);
             let links = groups.into_iter().zip(held);
-            let links = links.map(|((name, target), held)| link(name, target, Some(held)));
+            let last = links.len().saturating_sub(1);
+            let links = links.enumerate().map(|(at, ((name, target), held))| {
+                let end = if at == last { "" } else { "," };
+                link(name, target, Some(held), end)
+            });
             let row = kit::wrapping_row().min_w_0().gap_x(theme::S);
             row.children(links.collect::<Vec<_>>()).into_any_element()
         }
@@ -638,7 +661,9 @@ fn picker_of(
                 kit::menu::open_popup(relationships::type_menu(host), window, cx);
             }
         };
-        let command = part.create(definition.command);
+        let command = part
+            .choices_width(theme::FORM_WIDTH)
+            .create(definition.command);
         part = command.create_alternate("Create by type…", by_type);
     }
     part.on_pick(move |root, pick, window, cx| {

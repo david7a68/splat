@@ -29,7 +29,7 @@ pub(crate) struct Fields {
     draft_editor: Editor,
     drafts: BTreeMap<Key, String>,
     pub(crate) acts: Acts<Fields>,
-    focus: bool,
+    focus: Option<Key>,
 }
 
 impl Fields {
@@ -44,7 +44,7 @@ impl Fields {
                     return Err("Save or discard the new thread first.".into());
                 }
                 fields.drafts.insert(key, words.clone());
-                fields.focus = true;
+                fields.focus = Some(key);
                 Ok(())
             });
     }
@@ -95,7 +95,7 @@ impl super::State {
             root.app.page = crate::Page::World;
             root.app.world_page.press_note(key.1);
             root.pages.world.hide_connections = false;
-            root.pages.world.threads.focus = true;
+            root.pages.world.threads.focus = Some(key);
             return;
         }
         let reason = "Restore the World note to edit this thread.";
@@ -154,6 +154,7 @@ pub(super) fn render(
     host: Host,
     item: &Item,
     index: &ContentIndex,
+    window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let id = item.entry.id;
@@ -198,24 +199,41 @@ pub(super) fn render(
         return None;
     }
     let name = format!("thread on {}", item.entry.name);
+    let focus = root
+        .pages
+        .world
+        .threads
+        .focus
+        .take_if(|key| (key.0, key.1) == (campaign, id));
     let mut column = kit::v_flex()
         .child(kit::group_heading("Open threads", 0, false))
         .children(source);
     for (key, words) in waiting {
         let part = |act: &str| format!("world-thread-{act}-{}", key.2);
-        let session = root.app.sessions.gv_note_of(key.2);
-        let session = session.map_or_else(|| "a session that is gone".into(), |note| note.label());
-        let (name, said) = (
-            name.clone(),
-            format!("Unfinished thread for {session}: {words}"),
-        );
+        if focus == Some(key) {
+            kit::pane_step::request(part("copy").into(), window, cx);
+        }
+        let (session, help) = match root.app.sessions.gv_labeled_note(key.2) {
+            Some((_, label)) => {
+                let help = format!("Play {label} to edit this thread.");
+                (label, help)
+            }
+            None => (
+                format!("missing session {}", key.2),
+                "Restore the session to edit this thread.".into(),
+            ),
+        };
+        let name = format!("{name} in {session}");
+        let said = format!("Unfinished thread for {session}: {words}");
         let discard = kit::Button::quiet(part("discard"), "Discard")
             .density(crate::gui::theme::Density::Read)
             .on_click(kit::clicked(cx, move |root| {
                 root.pages.world.threads.close(key, &name, false);
             }));
-        let message = kit::Message::new(kit::Tone::Warning, said);
-        column = column.child(message.copy_draft(part("copy"), words).action(discard));
+        let message = kit::Message::new(kit::Tone::Warning, said).detail(kit::secondary_text(help));
+        column = column
+            .child(message.copy_draft(part("copy"), words).action(discard))
+            .child(kit::gap(theme::S));
     }
     let Some(key) = key else {
         return Some(column.into_any_element());
@@ -248,15 +266,20 @@ pub(super) fn render(
                     let threads = &mut root.pages.world.threads;
                     threads.acts.changed(object(key));
                     threads.drafts.insert(key, format!("{link} "));
-                    threads.focus = true;
+                    threads.focus = Some(key);
                 },
             ))
         };
         let add = kit::button::flush_line([button]);
         return Some(column.child(add).into_any_element());
     };
-    let focus = std::mem::take(&mut fields.focus);
     let untouched = untouched(&words, &link);
+    let name = match &threads {
+        Some(open) if root.app.sessions.shares_label(open.session) => {
+            format!("{name} in {}", open.label)
+        }
+        _ => name,
+    };
     let discard = if untouched { "Cancel" } else { "Discard" };
     let discard = kit::Button::quiet("world-thread-discard", discard)
         .name(format!("{discard} {name}"))
@@ -270,7 +293,7 @@ pub(super) fn render(
     let field = kit::TextField::new(editor, words)
         .name("Thread")
         .placeholder("Link the people involved")
-        .focus(focus)
+        .focus(focus == Some(key))
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             if let Some(field) = root.pages.world.threads.drafts.get_mut(&key) {
                 words.clone_into(field);

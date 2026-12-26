@@ -169,15 +169,16 @@ impl Sessions {
         let Played::Session(session) = self.played_session() else {
             return None;
         };
-        let note = self.gv_note_of(session)?;
+        let (note, label) = self.gv_labeled_note(session)?;
         if !note.also.is_empty() {
             return None;
         }
-        let (path, label) = (note.path.clone(), note.label());
+        let path = note.path.clone();
         let seen = self.words_revision(session);
         let key = (session, seen, index.generation());
         if let Some((old, view)) = &self.threads.cache
             && *old == key
+            && view.label == label
         {
             return Some(view.clone());
         }
@@ -216,10 +217,11 @@ impl Sessions {
             Edit::Complete(thread) => &thread.line,
             Edit::Add(words) => words,
         };
-        let (Some(root), Some(note)) = (self.campaign_root(), self.gv_note_of(session)) else {
+        let (Some(root), Some((note, label))) =
+            (self.campaign_root(), self.gv_labeled_note(session))
+        else {
             return false;
         };
-        let label = note.label();
         let entries = linked(index, &NoteFile::session(&root, &note.path), line);
         if !entries.contains(&subject) {
             return refuse(self, "Include a link to this note in the thread.");

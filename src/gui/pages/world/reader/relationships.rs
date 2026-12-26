@@ -156,7 +156,6 @@ pub(super) fn links(
         let row = kit::wrapping_row().min_w_0().gap_x(theme::XS);
         let row = row.children((!one.word.is_empty()).then(|| words(c.text, one.word)));
         let found = one.to.map(|at| index.object_at(at, None));
-        let several = found.is_none() && one.several.is_some();
         let Some(to) = found.or(one.several) else {
             let lost = (!one.name.is_empty()).then(|| {
                 let name = format!("{} {}{}{end}", icons::WARN, one.name, NOT_FOUND);
@@ -169,8 +168,8 @@ pub(super) fn links(
         let id = ids(link_key(&mut seen, format!("world-related-{id}")));
         let link = kit::Link::object(id, one.name, Some(to.clone()));
         let link = link.wrap().on_click(open(to));
-        if !several {
-            return row.child(link.ends_with(end, c.text));
+        if let Some(at) = one.to {
+            return row.child(super::values::named_link(link, &index.items[at], end));
         }
         let many = words(c.result.warning, format!("{SEVERAL}{end}"));
         row.child(kit::h_flex().min_w_0().child(link).child(many))
