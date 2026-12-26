@@ -720,10 +720,12 @@ impl Splat {
                 root.app.page = Page::Party;
                 pages::party::show_sync(root);
             };
-            say(
-                crate::encounter_run::view::sync_status(SyncState::Stopped),
-                Rc::new(open),
+            let paused = status(
+                icons::OFFLINE,
+                splat_party_page::SYNC_PAUSED,
+                c.sync.pending,
             );
+            say(paused, Rc::new(open));
         }
         if waits && (conflict.is_some() || !party.connected() && !party.sync_stopped) {
             let status = status(icons::WARN, UNSENT_SHEET_CHANGES, c.sync.conflict);

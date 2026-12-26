@@ -285,9 +285,17 @@ fn why(
             let connect = super::connect("party-value-connect", cx).small();
             match hold {
                 Hold::Splat(_) => {
-                    let own = "Until you connect, only Splat has these numbers.";
+                    let (own, sync) = if party.combat_sync() {
+                        (
+                            "Until you connect, only Splat has these numbers.",
+                            "Sync resumes when you connect.",
+                        )
+                    } else {
+                        ("Only Splat has these numbers.", "Combat sync is off.")
+                    };
                     line.child(kit::help(format!("Read {age}. {own}")))
                         .child(connect)
+                        .child(kit::help(sync))
                 }
                 _ => line
                     .child(kit::help(format!("Read {age}.")))

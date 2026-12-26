@@ -290,7 +290,7 @@ fn glances(root: &SplatRoot) -> Arc<Vec<Glance>> {
     read(root).0
 }
 
-/// The sizes that the members are drawn in. The bar has the last one.
+/// The sizes that the members are drawn in. Only the tight tile uses the shortest HP slot.
 pub(crate) const SCALES: [RunScale; 5] = [
     RUN_LARGE,
     RUN_REGULAR,
@@ -301,6 +301,11 @@ pub(crate) const SCALES: [RunScale; 5] = [
 
 /// The widths of the members' words in each of [`SCALES`].
 type Widths = [Vec<Measured>; SCALES.len()];
+
+pub(crate) fn widths_at(widths: &Widths, scale: RunScale) -> &[Measured] {
+    let at = SCALES.iter().position(|size| *size == scale);
+    &widths[at.expect("a size of the party")]
+}
 
 /// The members and the widths of their words, for the bar and the tile.
 pub(crate) fn measured(root: &mut SplatRoot, window: &Window) -> (Arc<Vec<Glance>>, Arc<Widths>) {

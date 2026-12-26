@@ -10,6 +10,7 @@ use splat_party::party::{Party, calendar_time, hit_dice, record_age, sheet_slots
 use splat_party::party_bar::Glance;
 
 const CONNECTED: &str = "Connected";
+pub const SYNC_PAUSED: &str = "Sync paused";
 
 /// The connection, the age of the shown sheet and where the party's HP comes from. A sheet's card
 /// and its own state say the rest. `Combat sync` is a wish that stays offline, and an open fight
@@ -22,10 +23,8 @@ pub fn page_status(
 ) -> (&'static str, String) {
     let reader = &party.reader;
     let wishes = party.combat_sync() && linked && !reader.members.is_empty();
-    let (icon, word) = if !connected && wishes {
-        (icons::OFFLINE, "Sync on · Not connected")
-    } else if !connected {
-        (icons::OFFLINE, "Not connected")
+    let (icon, word) = if !connected {
+        (icons::OFFLINE, "Offline")
     } else if !linked {
         (icons::OFFLINE, "Campaign not linked")
     } else if reader.loading() {
@@ -39,14 +38,17 @@ pub fn page_status(
     let sheet = shown.and_then(|id| party.sheet(id));
     let locked = sheet.filter(|record| record.source.raw["canEdit"] == false);
     let locked = locked.map(|_| "Read only".to_owned());
-    let read = sheet.map(|record| format!("Last read {}", record_age(record)));
+    // On a narrow page, keep the age beside Offline, ahead of the saved sync choice.
+    let prefix = if connected { "Last read " } else { "" };
+    let read = sheet.map(|record| format!("{prefix}{}", record_age(record)));
+    let paused = (!connected && wishes).then(|| SYNC_PAUSED.to_owned());
     let writer = reader.writer_elsewhere.as_ref();
     let writer = writer.map(|name| format!("Sheets save on {name}"));
     let hp = hp_from.map(|source| format!("HP from {source}"));
     // The icon says that Splat is connected, so a narrow header has room for the age or the HP.
     let said = word == CONNECTED && (read.is_some() || hp.is_some());
     let words = (!said).then(|| word.to_owned()).into_iter().chain(read);
-    let words = words.chain(hp).chain(locked).chain(writer);
+    let words = words.chain(paused).chain(hp).chain(locked).chain(writer);
     (icon, words.collect::<Vec<_>>().join(" · "))
 }
 

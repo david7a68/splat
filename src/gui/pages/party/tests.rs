@@ -150,11 +150,11 @@ fn list_and_sheet() {
         "the hint has the source: {row}"
     );
     shell.capture("party__01b-hp-by-character__1200x800");
-    shell.expect_words("Sync on · Not connected · Last read 3 h ago");
+    shell.expect_words("Offline · 3 h ago · Sync paused");
     // Beside Lookup the sheet stands alone, with no card to name its source.
     shell.click(&row);
     shell.press("ctrl-k");
-    shell.expect_words("Sync on · Not connected · Last read 3 h ago · HP from Cave");
+    shell.expect_words("Offline · 3 h ago · Sync paused · HP from Cave");
     shell.press("escape");
     shell.update_app(|app| {
         app.party.set_story(Default::default());
@@ -259,14 +259,14 @@ fn list_and_sheet() {
     // Offline, the connection link replaces Refresh.
     shell.expect_unclipped("Connect D&D Beyond");
     shell.expect_no_target("Refresh party", "one way to connect");
-    shell.expect_words("Sync on · Not connected · Last read 3 h ago");
+    shell.expect_words("Offline · 3 h ago · Sync paused");
     shell.update_app(|app| {
         let id = app.party.selected_sheet().unwrap().to_owned();
         let mut locked = app.party.sheet(&id).unwrap().clone();
         locked.source.raw["canEdit"] = false.into();
         app.party.take_read(locked);
     });
-    shell.expect_words("Sync on · Not connected · Last read 3 h ago · Read only");
+    shell.expect_words("Offline · 3 h ago · Sync paused · Read only");
     shell = shell.reopen("party");
     shell.wait_until("the roster on restart", sheet_ready);
     shell.expect_member(&members[1], "the second sheet opens again after a restart");
@@ -552,6 +552,21 @@ fn linked_sheet_layout() {
             shell.expect_unclipped("Decrease Current HP");
             shell.expect_unclipped("Increase Temporary HP");
             shell.capture_step("party-value-offline__layout");
+            let header = shell.expect_unclipped("Page header");
+            let drawn = shell.drawn_words();
+            assert!(
+                drawn.iter().any(|(text, at)| {
+                    header.contains(&at.center()) && text.starts_with("Offline · 3 h ago")
+                }),
+                "the offline header must show the age: {:?}",
+                drawn
+                    .iter()
+                    .filter(|(_, at)| header.contains(&at.center()))
+                    .collect::<Vec<_>>()
+            );
+            shell.expect_unclipped("Sync paused");
+            shell.expect_words("Sync resumes when you connect.");
+            assert!(shell.read_app(|app| app.party.combat_sync()));
             shell.press("escape");
             (view.size, cards, whole)
         });
@@ -628,6 +643,39 @@ fn members_beside_lookup_layout() {
                 true => pair[0].bottom() <= pair[1].top() && pair[0].left() == pair[1].left(),
                 false => pair[0].right() <= pair[1].left() && pair[0].top() == pair[1].top(),
             }));
+            // The warning keeps the age of its own sheet even with a condition beside it.
+            let failed = [("9100002", 2, "5 h ago"), ("9100003", 48, "2 days ago")];
+            for (id, hours, _) in failed {
+                shell.read_changed(id, |sheet| sheet.source.fetched_at -= hours * 3600);
+            }
+            shell.update_app(|app| {
+                for (id, _, _) in failed {
+                    app.party
+                        .reader
+                        .errors
+                        .insert(id.into(), "No reply.".into());
+                }
+            });
+            shell.capture_layout("party-failed-sheets");
+            let words = shell.drawn_words();
+            if list {
+                assert!(
+                    words.iter().any(
+                        |(text, at)| rows[0].contains(&at.center()) && text == "Reading sheet…"
+                    ),
+                    "the first player keeps the read status when the others fail"
+                );
+            }
+            for (id, _, age) in failed {
+                let row = shell.expect_unclipped(&format!("id:party-member-{id}"));
+                assert!(
+                    words
+                        .iter()
+                        .any(|(text, at)| row.contains(&at.center()) && text == age),
+                    "the failed sheet {id} must keep its own age {age}"
+                );
+            }
+            shell.expect_unclipped("Kestrel Dunmoor conditions");
             shell.whole_rows("party-member-")
         },
     );
@@ -1507,6 +1555,7 @@ fn values(shell: &mut Shell, key: &str, field: &str) -> serde_json::Value {
 fn party_read_feedback() {
     let mut shell = Shell::new("party-read", Seed::Campaign);
     shell.open_linked_party();
+    shell.read_changed("9100002", |sheet| sheet.source.fetched_at -= 2 * 3600);
     shell.update_app(|app| {
         let reader = &mut app.party.reader;
         reader.errors.insert(
@@ -1520,8 +1569,22 @@ fn party_read_feedback() {
         name.starts_with(&format!("{} · ", second.name))
     })
     .unwrap();
-    assert!(details.contains("Read failed"), "{details}");
+    assert!(
+        details.contains("Read failed") && details.contains("5 h ago"),
+        "{details}"
+    );
     shell.expect_words("Read failed");
+    shell.expect_words("Last read 3 h ago");
+    let card = shell.expect_unclipped(&format!("id:party-member-{}", second.id));
+    let words = shell.drawn_words();
+    for fact in ["Read failed", "5 h ago"] {
+        assert!(
+            words
+                .iter()
+                .any(|(word, at)| card.contains(&at.center()) && word == fact),
+            "the failed sheet must show {fact} on its own card"
+        );
+    }
     let positions = |shell: &mut Shell| {
         [
             "Combat sync",
@@ -1545,6 +1608,7 @@ fn party_read_feedback() {
     shell.expect_contains("The second read failed.");
     assert_eq!(positions(&mut shell), before);
     shell.capture_step("party-read__stale");
+    shell.expect_words("Last read 5 h ago");
     shell.read_changed(&second.id, |_| ());
     assert!(!shell.has_text(|s| s.contains("The second read failed.")));
     assert_eq!(positions(&mut shell), before);
@@ -3617,11 +3681,19 @@ fn party_sheet_review() {
     assert!(shell.has_text(|text| text.contains(&first) && text.contains("HP: 57/62 HP")));
     assert!(shell.has_text(|text| text.contains(&second) && text.contains("6 temporary HP")));
     shell.capture("party-sheet-review__01-close__960x1080");
+    let resume = "Turn on Combat sync in Party to review the unsent changes.";
+    shell.expect_words(resume);
     shell.click("id:close-editor-1");
+    shell.expect_words(resume);
     shell.expect_words("HP: 57/62 HP, 5 temporary HP");
     shell.expect_words("HP: 58/62 HP, 6 temporary HP");
     shell.expect_unclipped(&format!("Open sheet of {second}"));
     shell.capture("party-sheet-review__02-both__960x1080");
+    let cached = shell.update_app(|app| app.party.reader.sheets.remove(&b).unwrap());
+    shell.expect_words("Choose Refresh party to read this sheet.");
+    shell.expect_no_target(&format!("Open sheet of {second}"), "no copy to open");
+    shell.expect_unclipped(&format!("Open sheet of {first}"));
+    shell.update_app(|app| app.party.take_read(cached));
     shell.click(&format!("Open sheet of {second}"));
     assert!(!shell.read_app(|app| app.party.combat().unwrap().enabled));
     shell.update_app(|app| app.settings.simulate(Account::NotConnected));
@@ -3635,6 +3707,7 @@ fn party_sheet_review() {
     shell.read_changed(&b, |sheet| sheet.definition.splat_name.clone_from(&first));
     shell.expect_unclipped(&format!("Discard changes to {}", twin(&a)));
     shell.capture("party-sheet-review__02-twins__960x1080");
+    shell.expect_contains("Connect to D&D Beyond");
     shell.click(&format!("Discard changes to {}", twin(&b)));
     shell.click(&format!("Undo discard {}", twin(&b)));
     shell.read_changed(&b, |sheet| sheet.definition.splat_name.clone_from(&second));
@@ -3739,6 +3812,7 @@ fn party_sheet_review() {
     shell.click("Refresh party");
     shell.expect_words("HP: 57/62 HP, 5 temporary HP");
     shell.capture("party-sheet-review__05-removed__960x1080");
+    shell.expect_contains("no longer in this party");
     shell.click(&format!("Discard changes to {second}"));
     assert!(!shell.read_app(|app| app.party.unconfirmed()));
     shell.expect_words(&format!("Discarded unsent sheet changes for “{second}”."));
@@ -3906,7 +3980,7 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         !brannoch.contains("Temp HP"),
         "cleared fight HP must not return from the sheet"
     );
-    shell.expect_words("Sync on · Not connected · Last read 3 h ago · HP from the open fight");
+    shell.expect_words("Offline · 3 h ago · Sync paused · HP from the open fight");
     assert!(
         !shell.shows_text("HP from the open fight"),
         "no card repeats the source of them all"
@@ -4691,6 +4765,18 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
     let feet = ["Rumpelstiltskin-the-Much-Younger Dunmoor", "R Dunmoor"].map(|last| {
         [80, 84, 104].map(|height| {
             let mut shell = pair(1720., height, [long, last]);
+            if height == 80 {
+                let hp = shell.expect_text("19".into());
+                let words = shell.drawn_words();
+                let name = words
+                    .iter()
+                    .find(|(word, _)| word.starts_with("Chrys"))
+                    .unwrap();
+                assert!(
+                    name.1.right() + crate::gui::theme::XS <= hp.left(),
+                    "the cut name keeps its gap: {name:?} {hp:?}"
+                );
+            }
             ["Short rest", "Long rest"].map(|rest| shell.has_target(rest))
         })
     });
@@ -4705,8 +4791,7 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         shell.shows_text("Oren")
     });
     assert_eq!(whole, [true; 4], "a name that has room is whole");
-    // Kestrel's 100/200 with 15 temporary HP is too long for the line. The values have a line of
-    // their own, and the state has its room before the temporary HP.
+    // Kestrel's 100/200, 15 temporary HP and Bloodied mark must all fit together.
     let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, 960., 1080.);
     crowded_fight(&mut shell);
     shell.update_app(|app| {
@@ -4722,6 +4807,11 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
     shell.click("DM screen");
     tile(&mut shell, 2, 6);
     shell.capture("party-tile-long-hp__960x1080");
+    let temp = shell.expect_unclipped("Kestrel Dunmoor temporary HP");
+    let plus = shell.expect_text("+15".into());
+    let hp = shell.expect_text("/200".into());
+    assert!(temp.contains(&plus.center()) && hp.right() <= plus.left());
+    assert!((hp.center().y - plus.center().y).abs() < px(8.));
     assert_eq!(shown(&mut shell), 2, "a long HP line takes no value");
     temps(&mut shell);
     // Two players named Kestrel have longer names. The rests in the foot take no line from them.

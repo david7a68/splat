@@ -26,9 +26,14 @@ pub(crate) fn icon_width_at(window: &Window, size: f32, glyph: &str) -> Pixels {
 
 fn max_slot(window: &Window, glance: &Glance, scale: &RunScale) -> Pixels {
     let max = known(glance.max_hp);
-    let digits = "0".repeat(3.max(max.len()));
     let width = |words: &str| width_at(window, Type::Small, scale.hp_max, words);
-    width(&digits).max(width(&fraction("", &max)))
+    let shown = width(&fraction("", &max));
+    // The tight tile needs the space after a two-digit maximum for the name and its mark.
+    if *scale == theme::PARTY_TIGHT {
+        shown
+    } else {
+        width(&"0".repeat(3.max(max.len()))).max(shown)
+    }
 }
 
 /// The room of the present HP has the digits of the maximum, so a hit moves nothing beside it.
@@ -83,7 +88,7 @@ pub(super) fn render(
 ) -> AnyElement {
     let c = colors();
     let (glances, widths) = super::measured(root, window);
-    let measured = widths.last().expect("the small size");
+    let measured = super::widths_at(&widths, PARTY_SMALL);
     let source = root.app.party.glance_source(&glances);
     let bar_width = window.viewport_size().width - root.rail_width(window, cx) - M * 2.0;
     let room = bar_width - Density::Read.control() - S;
