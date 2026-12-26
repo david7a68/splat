@@ -3934,6 +3934,53 @@ fn sheet_numbers_roll() {
     shell.press("escape");
     shell.click("World");
     assert!(shell.read_app(|app| app.number_preview().is_none()));
+    // A refresh can put another member under an open menu, even with the same
+    // name, label and bonus. A later read can change the roll on that same sheet.
+    shell.click("Party");
+    shell.wait_until("back on the first sheet", sheet_ready);
+    let (member, another) = shell.read_app(|app| {
+        let roster = &app.party.reader.members;
+        (roster[0].id.clone(), roster[1].id.clone())
+    });
+    shell.expect_member(&member, "the roll starts with Brannoch");
+    let strength = format!("Strength {}", crate::design::signed(check));
+    let set_check = |sheet: &mut EntitySnapshot, value| {
+        sheet.definition.splat_name = "Brannoch Vale".into();
+        sheet
+            .definition
+            .splat_stats
+            .get_mut("strength_modifier")
+            .unwrap()
+            .value = value;
+    };
+    shell.read_changed(&another, |sheet| set_check(sheet, check));
+    shell.right_click(&strength);
+    shell.expect_unclipped("Roll with advantage");
+    shell.update_app(|app| {
+        let reader = &mut app.party.reader;
+        reader.simulate_roster(vec![reader.members[1].clone()]);
+    });
+    shell.wait_until("the next member", sheet_ready);
+    shell.expect_member(&another, "the first member left the party");
+    shell.expect_unclipped(&strength);
+    shell.expect_no_target(
+        "Roll with advantage",
+        "the menu belonged to the first sheet",
+    );
+    assert!(shell.read_app(|app| app.number_preview().is_none()));
+
+    shell.right_click(&strength);
+    shell.expect_unclipped("Roll with advantage");
+    shell.read_changed(&another, |sheet| set_check(sheet, check + 1));
+    let changed = format!("Strength {}", crate::design::signed(check + 1));
+    shell.expect_unclipped(&changed);
+    shell.expect_no_target("Roll with advantage", "the roll changed on the same sheet");
+    assert!(shell.read_app(|app| app.number_preview().is_none()));
+    shell.right_click(&changed);
+    shell.update_and_notify(|_| {});
+    shell.expect_unclipped("Roll with advantage");
+    shell.click("Roll");
+    expect_answer(&mut shell, "Brannoch Vale: Strength check", check + 1);
     // On a short screen the keyboard must reveal the last skill, including its focus ring.
     let mut shell = Shell::sized("party-rolls", Seed::Campaign, 960.0, 640.0);
     shell.click("Party");
@@ -3945,6 +3992,11 @@ fn sheet_numbers_roll() {
         })
         .expect("Tab reaches Survival");
     assert_eq!(bounds.intersect(&view), bounds, "Tab shows the whole roll");
+    shell.press("shift-f10");
+    shell.expect_unclipped("Roll with disadvantage");
+    shell.capture("party-rolls__04-skill-menu__960x640");
+    shell.press("escape");
+    shell.expect_focus(&skill);
     shell.press("enter");
     expect_answer(&mut shell, "Brannoch Vale: Survival", bonus);
     shell.capture("party-rolls__03-skill__960x640");

@@ -105,7 +105,8 @@ impl Stats<'_> {
             crate::design::signed(bonus),
             self.record.definition.splat_name.as_str().into(),
         );
-        let number = kit::RollNumber::new(self.id(part), words, Type::Numeral, link, source);
+        let id = self.id(format!("{}-{part}", self.record.definition.splat_id));
+        let number = kit::RollNumber::new(id, words, Type::Numeral, link, source);
         Some(number.roller(self.roller).in_column())
     }
 

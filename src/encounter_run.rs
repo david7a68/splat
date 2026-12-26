@@ -255,6 +255,11 @@ impl Run {
 mod page;
 pub use page::{Keyboard, KeyboardAt, NotesBeside, RunPage};
 
+/// A roll belongs to this fight, its last act and the selected participant.
+/// Reading HP from a sheet updates the fight without taking a turn or changing the roster.
+#[derive(Clone, Copy, PartialEq)]
+pub struct RollOwner(Uuid, RunAct, usize);
+
 #[derive(Default)]
 pub struct Run {
     pub(crate) run_index: RunIndex,
@@ -410,6 +415,10 @@ impl Run {
 
     pub fn revision(&self) -> &Revised<u64> {
         &self.revision
+    }
+
+    pub fn roll_owner(&self) -> RollOwner {
+        RollOwner(self.id, self.last_act, self.page.selected)
     }
 
     pub(crate) fn set_sides(&mut self, sides: splat::content::sides::Sides) {

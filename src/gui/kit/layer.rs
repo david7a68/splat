@@ -30,6 +30,7 @@ pub(super) struct Layers {
     pub(super) spelling: super::spelling::State,
     pub(super) selection: super::markdown::select::State,
     pub(super) popup: super::menu::OpenPopup,
+    pub(super) rolls: super::roll_link::RollMenu,
     pub(super) dialog: Option<super::OnAct>,
     raised: bool,
     anchors: HashMap<ElementId, Anchor>,
