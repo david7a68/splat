@@ -587,7 +587,6 @@ impl WorldPage {
             return;
         }
         self.checks = Some((generation, Arc::clone(&index.world_checks)));
-        self.follow_template(index);
         let campaign_id = campaign.id;
         // A note that cannot be read now ends nothing.
         let ended = self.ticks.extract_if(.., |(tick, now)| {
@@ -956,15 +955,11 @@ impl WorldPage {
         }
     }
 
-    fn follow_template(&mut self, index: &ContentIndex) {
-        if let Some(why) = self.acts.refusal()
-            && let Some(kind) = self
-                .new_form()
-                .map(NewForm::world_type)
-                .or_else(|| self.card().map(|_| WorldType::NPC))
-            && world::template_explains(index, &kind, why)
-        {
-            self.acts.take_refusal();
+    fn refused_create(&mut self, campaign: &Campaign, error: world::CreateError) {
+        match error {
+            // The form or card shows the current problem at its button.
+            world::CreateError::Template(..) => self.reload.add(Changed::templates(campaign.id)),
+            world::CreateError::Other(why) => self.acts.refuse(why),
         }
     }
 
@@ -987,10 +982,7 @@ impl WorldPage {
                 self.form = None;
                 self.made(campaign, made, None);
             }
-            Err(why) => {
-                self.acts.refuse(why);
-                self.follow_template(index);
-            }
+            Err(error) => self.refused_create(campaign, error),
         }
     }
 
@@ -1093,10 +1085,7 @@ impl WorldPage {
                         self.card = None;
                         self.made(campaign, made, Some(SavedCard::World(card)));
                     }
-                    Err(why) => {
-                        self.acts.refuse(why);
-                        self.follow_template(index);
-                    }
+                    Err(error) => self.refused_create(campaign, error),
                 }
                 return;
             }

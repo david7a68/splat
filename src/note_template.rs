@@ -29,8 +29,14 @@ pub fn stored(sessions: &Path) -> Vec<Stored> {
             let path = file.path();
             Some(Stored {
                 name: path.file_stem()?.to_string_lossy().into_owned(),
-                body: std::fs::read_to_string(&path)
-                    .map_err(splat_content::file_fault::on_read(&path)),
+                body: std::fs::read_to_string(&path).map_err(|error| {
+                    let fault = splat_content::file_fault::FileFault::read(&path, &error);
+                    if error.kind() == std::io::ErrorKind::InvalidData {
+                        format!("{} Save it as UTF-8.", fault.headline())
+                    } else {
+                        fault.message()
+                    }
+                }),
                 path,
             })
         })

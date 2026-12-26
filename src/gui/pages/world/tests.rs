@@ -273,6 +273,29 @@ fn tab_leaves_a_long_list() {
 }
 
 #[test]
+fn world_follows_templates_outside_the_campaign() {
+    let mut shell = Shell::new("world-outside-template", Seed::Campaign);
+    let folder = crate::gui::pages::sessions::tests::external_sessions(&mut shell);
+    let template = folder.path().join("Templates/NPC.md");
+    outside::create(&template, [0xff]).unwrap();
+    shell.reload_index(None);
+    shell.click_through(&["World", "New ▾", "NPC…"]);
+    shell.type_text("Harper");
+    shell.expect_contains("NPC.md as text.");
+    let file = shell.campaign().path.join("NPCs/Harper.md");
+    shell.click("Create NPC");
+    assert!(!file.exists());
+    std::fs::write(&template, "## Their secret\n").unwrap();
+    shell.focus_window_again();
+    shell.click("Create NPC");
+    assert!(
+        file.exists(),
+        "Create works after fixing the outside template"
+    );
+    assert!(read_note(&file).contains("## Their secret"));
+}
+
+#[test]
 fn world_list_and_new_npc() {
     let mut shell = world("world", default_size());
     shell.click("New ▾");
@@ -316,7 +339,12 @@ fn world_list_and_new_npc() {
     shell.click("Create NPC");
     assert!(!file.exists());
     shell.expect_contains("NPC.md as text.");
-    shell.reload_index(None);
+    // The file can be repaired before the index ever sees the fault.
+    std::fs::remove_file(&template).unwrap();
+    shell.focus_window_again();
+    assert!(!shell.has_text(|line| line.contains("NPC.md as text.")));
+    outside::create(&template, [0xff]).unwrap();
+    shell.focus_window_again();
     shell.expect_contains("NPC.md as text.");
     assert_eq!(
         shell
@@ -326,7 +354,7 @@ fn world_list_and_new_npc() {
         1
     );
     std::fs::remove_file(&template).unwrap();
-    shell.reload_index(None);
+    shell.focus_window_again();
     assert!(!shell.has_text(|line| line.contains("NPC.md as text.")));
     assert!(shell.read_app(|app| new_name(app) == "Watchkeeper"));
     shell.click("Create NPC");

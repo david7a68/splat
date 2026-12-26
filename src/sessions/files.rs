@@ -610,7 +610,7 @@ impl Sessions {
         };
         match crate::sessions::create_template(folder, name, text) {
             Ok(template) => {
-                self.refresh();
+                self.refresh_templates();
                 self.select_template(&template.name);
                 self.acts.changed(template_key(&template.name));
                 true
@@ -622,9 +622,20 @@ impl Sessions {
         }
     }
 
-    pub fn gv_retry_templates(&mut self) {
+    fn refresh_templates(&mut self) {
+        self.folder_files = None;
         if let Some(folder) = &self.folder {
             self.templates = list_templates(folder);
+        }
+        if let Some(campaign) = &self.campaign {
+            self.index_change
+                .add(crate::lookup::Changed::templates(campaign.id));
+        }
+    }
+
+    pub fn gv_retry_templates(&mut self) {
+        if self.folder.is_some() {
+            self.refresh_templates();
             if self.gv_templates_shown()
                 && self.template_draft.is_none()
                 && let Some(name) = self.template.clone()
@@ -671,7 +682,7 @@ impl Sessions {
             self.template_draft = None;
             self.template = None;
         }
-        self.refresh();
+        self.refresh_templates();
         self.left().remove(&template_key(name));
         let (words, undo) = (format!("Deleted “{name}”."), format!("Undo delete {name}"));
         let name = name.to_owned();
@@ -679,7 +690,7 @@ impl Sessions {
         self.acts
             .checked(template_key(&name), words, undo, move |sessions| {
                 crate::sessions::restore_template(&act)?;
-                sessions.refresh();
+                sessions.refresh_templates();
                 sessions.select_template(&name);
                 Ok(())
             });

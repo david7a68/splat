@@ -224,7 +224,7 @@ pub struct Here {
     query: String,
     search: Search,
     pub place: Option<world::SuggestedPlace>,
-    pub create_error: Option<String>,
+    pub create_error: Option<world::CreateError>,
     /// An act of the DM changed the results, so the list shows the open row.
     pub requested: bool,
     pub seen: Seen,
@@ -416,13 +416,19 @@ impl Lookup {
         }
         if self.load.next == Changed::Nothing {
             self.here.moved = None;
+            // An earlier read cannot clear the refusal while its check is queued.
+            if let Some(world::CreateError::Template(kind, why)) = &mut self.here.create_error {
+                match world::campaign_template(&index, kind) {
+                    Some(Err(current)) => why.clone_from(current),
+                    _ => self.here.create_error = None,
+                }
+            }
         }
         self.reader.many = None;
         if index.last_full_read == index.generation {
             self.error = None;
         }
         self.index = Some(Arc::new(index));
-        self.follow_template();
         self.check_target();
         self.restart_search();
         if self.load.next == Changed::Nothing {
@@ -1654,7 +1660,7 @@ impl Lookup {
 
     fn open_made(
         &mut self,
-        made: Result<world::MadeNote, String>,
+        made: Result<world::MadeNote, world::CreateError>,
         npc: bool,
         files: &mut world::files::Files,
     ) {
@@ -1673,20 +1679,13 @@ impl Lookup {
                 self.here.waiting_for = Some(WaitingFor::Id(id));
                 self.reader.focus_text = Some(id);
             }
-            Err(error) => {
-                self.here.create_error = Some(error);
-                self.follow_template();
+            Err(error @ world::CreateError::Template(..)) => {
+                // The generated card has its own preview. A named note has no
+                // preview after the type menu closes, so keep its type here.
+                self.here.create_error = (!npc).then_some(error);
+                self.files_written(Changed::templates(campaign.id));
             }
-        }
-    }
-
-    fn follow_template(&mut self) {
-        if let Some(why) = &self.here.create_error
-            && self.generated_on_screen()
-            && let Some(index) = self.index.as_ref()
-            && world::template_explains(index, &WorldType::NPC, why)
-        {
-            self.here.create_error = None;
+            Err(error) => self.here.create_error = Some(error),
         }
     }
 
@@ -1710,7 +1709,7 @@ impl Lookup {
                     sources: tables.sources,
                     problems: tables.problems,
                 }),
-                Err(error) => self.here.create_error = Some(error),
+                Err(error) => self.here.create_error = Some(error.into()),
             }
         }
     }
@@ -1760,7 +1759,10 @@ impl Lookup {
 
     pub fn reroll_generated(&mut self, action: Reroll) {
         if let (Some(card), Some(index)) = (&mut self.npc, &self.index) {
-            self.here.create_error = card.reroll(action, index.npc_tables()).err();
+            self.here.create_error = card
+                .reroll(action, index.npc_tables())
+                .err()
+                .map(Into::into);
         }
     }
 

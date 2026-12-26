@@ -748,7 +748,12 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
         shell.click("id:lookup-save-npc");
         shell.expect_contains(why);
         assert_eq!(held(&mut shell), made);
-        shell.reload_index(None);
+        std::fs::remove_file(&other).unwrap();
+        shell.focus_window_again();
+        shell.expect_words("Template · NPC.md");
+        assert!(!shell.shows_text(why), "repair clears a refused save");
+        outside::create(&other, "## Secret\n").unwrap();
+        shell.focus_window_again();
         shell.expect_words(why);
         assert!(!shell.has_text(|line| line.starts_with("Will save NPCs/")));
         assert!(!shell.shows_text("Template · NPC.md"));
@@ -761,7 +766,8 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
             );
         };
         once(&mut shell);
-        shell.click("id:lookup-save-npc");
+        shell.click("NPC name");
+        shell.press("enter");
         once(&mut shell);
         shell.capture("lookup-npc__template-clash__1200x800");
         let path = shell.campaign().path.join(format!("NPCs/{name}.md"));
@@ -769,17 +775,17 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
         assert_eq!(std::fs::read_to_string(&template).unwrap(), "## Rumour\n");
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "## Secret\n");
         std::fs::remove_file(other).unwrap();
-        shell.reload_index(None);
+        shell.focus_window_again();
         shell.expect_words("Template · NPC.md");
         assert!(!shell.shows_text(why), "the old template fault is gone");
     }
     std::fs::write(&template, [0xff]).unwrap();
-    shell.reload_index(None);
+    shell.focus_window_again();
     shell.expect_contains("NPC.md as text.");
     assert!(!shell.has_text(|line| line.starts_with("Will save NPCs/")));
     shell.capture("lookup-npc__template-unreadable__1200x800");
     std::fs::write(&template, "## Rumour\n").unwrap();
-    shell.reload_index(None);
+    shell.focus_window_again();
     shell.expect_words("Template · NPC.md");
     shell.click("Reroll look");
     let rolled = held(&mut shell);
@@ -929,6 +935,18 @@ fn a_new_note_keeps_its_place_and_its_undo() {
         shell.expect_unclipped(&action);
     }
     shell.capture("lookup-new__02-long-name__960x1080");
+    let template = folder.join("Sessions/Templates/Faction.md");
+    outside::create(&template, [0xff]).unwrap();
+    shell.choose_menu("Create by type", "Another type…");
+    shell.insert_text("Faction");
+    shell.press("enter");
+    shell.expect_contains("Faction.md as text.");
+    assert!(!folder.join(format!("Factions/{name}.md")).exists());
+    std::fs::write(&template, "## Allies\n").unwrap();
+    shell.focus_window_again();
+    assert!(!shell.has_text(|line| line.contains("Faction.md as text.")));
+    assert!(shell.read_app(|app| app.lookup.here.create_error.is_none()));
+    shell.expect_unclipped(&format!("New NPC “{name}”"));
     for query in ["frightened", "type:npc Zzyzx Qwerty"] {
         shell.replace_in(SEARCH_NAME, query);
         shell.expect_no_target("id:lookup-new-0", query);
@@ -955,6 +973,10 @@ fn a_new_note_keeps_its_place_and_its_undo() {
     assert!(shell.read_app(|app| app.lookup.here.create_error.is_some()));
     std::fs::write(&place, words).unwrap();
     shell.reload_index(None);
+    assert!(
+        shell.read_app(|app| app.lookup.here.create_error.is_some()),
+        "keep unrelated refusals"
+    );
     shell.type_in("Place for new note", "Moor");
     shell.press("enter");
     shell.choose_menu("Create by type", "Create organization");

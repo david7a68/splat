@@ -374,6 +374,7 @@ pub struct ContentIndex {
     loot: std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>,
     note_faults: std::sync::OnceLock<world::NoteFaults>,
     pub world_lists: Arc<WorldLists>,
+    pub(crate) template_hints: imbl::OrdMap<String, Result<String, String>>,
     pub broken_world: Vec<(String, String)>,
     pub duplicate_world: BTreeMap<String, Arc<[DuplicateCopy]>>,
     pub(crate) session_names: Arc<HashMap<String, String>>,
@@ -792,6 +793,11 @@ impl Changed {
     /// A canvas came, went or has another name.
     pub fn canvases(campaign: Uuid) -> Self {
         Self::note(campaign, world::canvas::FOLDER)
+    }
+
+    /// Only the templates in the session folder need another read.
+    pub fn templates(campaign: Uuid) -> Self {
+        Self::note(campaign, crate::session_notes::TEMPLATES)
     }
 
     pub fn file(owner: crate::library::OwnerKey, path: &str) -> Self {
@@ -2174,7 +2180,6 @@ pub struct WorldLists {
     filters: [ChoiceList<usize>; 3],
     type_folders: world::TypeFolders,
     pub custom_types: ChoiceList<world::WorldType>,
-    pub(crate) template_hints: imbl::OrdMap<String, Result<String, String>>,
     /// The template names of `custom_types`.
     pub(crate) own_templates: HashSet<String>,
     pub notes: Arc<ChoiceList<Uuid>>,
@@ -2256,25 +2261,12 @@ impl WorldLists {
             .iter()
             .map(|&kind| (kind.clone(), kind.as_str().to_owned(), None));
         let custom = custom.collect();
-        let mut template_hints = imbl::OrdMap::new();
-        let folder = index.campaign.as_ref().map(|campaign| {
-            let own = campaign.path.join(crate::session_notes::DEFAULT_FOLDER);
-            index.timeline_folder.clone().unwrap_or(own)
-        });
-        for (name, template) in folder.iter().flat_map(|f| crate::note_template::by_type(f)) {
-            let hint = template.and_then(|template| {
-                let file = template.file_name();
-                template.body.map(|_| format!("Template · {file}"))
-            });
-            template_hints.insert(name, hint);
-        }
         let mut npcs = notes
             .iter()
             .copied()
             .filter(|&at| kind(at) == WorldType::NPC);
         let parent = |at: &usize| world::SuggestedPlace::eligible(index, *at);
         Self {
-            template_hints,
             own_templates,
             filters: std::array::from_fn(|_| filters.next().unwrap_or_default()),
             custom_types: ChoiceList::follow(&before.custom_types, custom),
