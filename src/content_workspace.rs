@@ -714,7 +714,10 @@ pub fn destinations(
     modules: &[Module],
 ) -> Result<campaign_package::Destinations, String> {
     let Some(entry) = campaign_manifest(root, Some(campaign))? else {
-        return Ok(Default::default());
+        return Ok(campaign_package::Destinations::default().hold_returns(
+            "Campaign.md is missing. Restore it to check the package choices.".into(),
+            BTreeSet::new(),
+        ));
     };
     let document = CampaignDocument::load(&campaign_metadata(&entry, root)?)?;
     let whole = |choice: &PackageSelection| {
@@ -723,11 +726,10 @@ pub fn destinations(
     let catalogue = (!document.selections.iter().all(whole))
         .then(|| Catalogue::load(modules, None).ok())
         .flatten();
-    let selections = catalogue
-        .as_ref()
-        .map(|all| all.choices(&document.selections));
-    let selections = selections.unwrap_or(document.selections);
-    let enabled: Option<Vec<Reference>> = catalogue.map(|catalogue| {
+    let empty = content::formats::Readable::default();
+    let names = catalogue.as_deref().map_or(&empty, Catalogue::packages);
+    let (selections, missing) = resolve_packages(&document.selections, names);
+    let enabled: Option<Vec<Reference>> = catalogue.as_ref().map(|catalogue| {
         let closure = catalogue.closure(&selections, document.campaign.id);
         closure
             .direct
@@ -760,7 +762,26 @@ pub fn destinations(
             })
         })
         .collect();
-    Ok(campaign_package::Destinations::new(document.campaign.id, packages).and_away(away))
+    let to = campaign_package::Destinations::new(document.campaign.id, packages).and_away(away);
+    if missing.is_empty() {
+        return Ok(to);
+    }
+    // A task with an ID takes precedence even if unticked. A registered package with
+    // a different name cannot be the missing choice either.
+    let explicit = document
+        .selections
+        .iter()
+        .flat_map(|choice| choice.not.iter().copied());
+    let other = modules.iter().filter(|module| {
+        names.entry(module.id).is_some()
+            && missing.iter().all(|name| !names.can_mean(name, module.id))
+    });
+    let known = explicit.chain(other.map(|module| module.id)).collect();
+    let missing = missing.join("”, “");
+    let why = format!(
+        "Splat cannot match “{missing}” in Campaign.md to one package. Check the name or add the package."
+    );
+    Ok(to.hold_returns(why, known))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -998,16 +1019,29 @@ fn flag_packages(entry: &mut Entry, names: &content::formats::Readable, source: 
     }
 }
 
-/// Give each task without an ID its package. A task that names no package is no choice, and one
-/// beside a task with the ID of the same package is none.
+/// Give each task without an ID its package. Skip a name if it has no unique match or
+/// would override a task with an ID.
 fn with_packages(
     selections: &[PackageSelection],
     packages: &content::formats::Readable,
 ) -> Vec<PackageSelection> {
-    let named = selections.iter().filter_map(|selection| {
-        let mut selection = selection.clone();
-        if selection.package.id.is_none() && selection.package.key.is_none() {
-            let id = packages.package(selection.package.link.as_deref()?)?;
+    resolve_packages(selections, packages).0
+}
+
+/// The import review also needs to know which names Splat could not match.
+fn resolve_packages<'a>(
+    selections: &'a [PackageSelection],
+    packages: &content::formats::Readable,
+) -> (Vec<PackageSelection>, Vec<&'a str>) {
+    let mut missing = Vec::new();
+    let named = selections.iter().filter_map(|task| {
+        let mut selection = task.clone();
+        if task.package.id.is_none() && task.package.key.is_none() {
+            let name = task.package.link.as_deref()?;
+            let Some(id) = packages.package(name) else {
+                missing.push(name);
+                return None;
+            };
             if std::mem::take(&mut selection.not).contains(&id) {
                 return None;
             }
@@ -1015,7 +1049,7 @@ fn with_packages(
         }
         Some(selection)
     });
-    named.collect()
+    (named.collect(), missing)
 }
 
 impl CampaignDocument {
@@ -4435,9 +4469,71 @@ mod tests {
             name: "P".into(),
             path: folder,
         }];
-        let destinations = destinations(&campaign_root, campaign, &modules).unwrap();
-        assert!(destinations.lists("item:needed"));
-        assert!(!destinations.lists("item:other"));
+        let routes = |modules: &[Module]| destinations(&campaign_root, campaign, modules).unwrap();
+        let enabled = routes(&modules);
+        assert!(enabled.lists("item:needed"));
+        assert!(!enabled.lists("item:other"));
+
+        // The sheet uses a definition in P. Only a known change of choice can bring it back.
+        use campaign_package::{Move, apply, check};
+        let mut sheet = crate::test_support::sheets::sample_sheet();
+        sheet.inventory[0].definition["definitionKey"] = "needed".into();
+        sheet
+            .save_campaign_copy_to(&campaign_root, &enabled)
+            .unwrap();
+        let sheets = [sheet];
+        let manifest = campaign_root.join("Campaign.md");
+        let words = fs::read_to_string(&manifest).unwrap();
+        let head = words.split_once("## Packages").unwrap().0;
+        let choose = |tasks: &str| {
+            fs::write(&manifest, format!("{head}## Packages\n\n{tasks}\n")).unwrap();
+        };
+        let review = |to: &campaign_package::Destinations| {
+            let rows = check(&campaign_root, to, &sheets).unwrap();
+            rows.into_iter().find(|row| row.key == "item:needed")
+        };
+        choose("- [ ] P");
+        let back = review(&routes(&[])).unwrap();
+        assert_eq!(back.change, Move::ToCampaign);
+        assert_eq!(back.blocked, None);
+        // An unrelated missing name or a task that cannot override an ID does not stop the move.
+        choose("- [x] Other");
+        assert_eq!(review(&routes(&modules)).as_ref(), Some(&back));
+        choose(&format!("- [x] P\n- [ ] P ^{package}"));
+        assert_eq!(review(&routes(&[])).as_ref(), Some(&back));
+
+        let file = campaign_root.join("Campaign Package/Package.md");
+        let before = fs::read(&file).unwrap();
+        let held = |modules: &[Module], why: &str| {
+            let to = routes(modules);
+            let row = review(&to).unwrap();
+            assert_eq!(
+                row.change,
+                Move::Unknown,
+                "{why} cannot prove a change of choice"
+            );
+            assert!(
+                row.blocked
+                    .as_deref()
+                    .is_some_and(|text| text.contains(why)),
+                "{row:?}"
+            );
+            let applied = apply(&campaign_root, &to, &sheets, std::slice::from_ref(&back));
+            assert_eq!(applied.done(), 0);
+            assert_eq!(fs::read(&file).unwrap(), before);
+        };
+        choose("- [x] P");
+        held(&[], "“P”");
+        let second = Module {
+            id: Uuid::new_v4(),
+            name: "P".into(),
+            path: root.path().join("away"),
+        };
+        held(&[modules[0].clone(), second], "“P”");
+        fs::remove_file(&manifest).unwrap();
+        held(&modules, "Campaign.md");
+        choose("- [x] P");
+        assert!(review(&routes(&modules)).is_none());
     }
 
     #[test]
