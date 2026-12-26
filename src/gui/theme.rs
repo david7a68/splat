@@ -11,8 +11,6 @@ pub struct Colors {
     pub selection: Hsla,
     /// The ground of `==words==` in a note.
     pub highlight: Hsla,
-    pub found: Hsla,
-    pub found_current: Hsla,
 }
 
 impl std::ops::Deref for Colors {
@@ -35,8 +33,6 @@ pub fn colors() -> &'static Colors {
             backdrop: gpui::black().alpha(120.0 / 255.0),
             selection: palette.accent.alpha(0.28),
             highlight: palette.result.warning.alpha(0.16),
-            found: palette.result.warning.alpha(0.22),
-            found_current: palette.result.warning.alpha(0.5),
         }
     });
     &DARK

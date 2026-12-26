@@ -64,6 +64,13 @@ fn gallery_layouts() {
         shell.click("Controls");
         shell.press("enter");
         shell.expect_words("Last action · Start fight");
+        shell.click("Find “key”");
+        shell.settle();
+        shell.expect_words("2 of 2");
+        shell.capture_layout("gallery-find");
+        shell.press("enter");
+        shell.expect_words("1 of 2");
+        shell.press("escape");
         (editor.size, rows)
     });
     assert!(views.minimum.0.width < views.compact.0.width);

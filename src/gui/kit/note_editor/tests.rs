@@ -2121,6 +2121,34 @@ fn find_and_replace_in_the_note() {
     });
     assert_ne!(marked, code);
     bench.press("escape");
+    // A link keeps its own ink. The mark stays distinct in the raw Markdown too.
+    bench.set("‸Map.\n\nCross [the ferry](https://example.com).");
+    for view in ["link", "source"] {
+        bench.press("ctrl-f");
+        bench.replace_in("Find", "ferry");
+        let picture = bench.capture_pixels(&format!("note-editor__04-find-{view}__1200x800"));
+        let mark = bench.current_match().expect("the marked word");
+        let c = crate::gui::theme::colors();
+        assert!(
+            bench.has_ink(
+                &picture,
+                point(mark.center().x, mark.top()),
+                c.result.warning
+            ),
+            "{view} has a clear top edge"
+        );
+        assert!(
+            bench.paints(&picture, mark, c.found),
+            "the {view} mark keeps its dark ground"
+        );
+        if view == "link" {
+            assert!(
+                bench.paints(&picture, mark, c.accent),
+                "the link keeps its colour"
+            );
+        }
+        bench.press("escape ctrl-e");
+    }
     // The match that Find has is the one that Replace takes. No match is no change.
     let [same, second, all] = [
         "The ferry waits. The **ferry** sinks.\n\n- One ferry",
@@ -2190,7 +2218,13 @@ fn find_and_replace_in_the_note() {
     assert!(bench.shows_text("1 of 3"));
     bench.press("enter");
     assert!(bench.shows_text("2 of 3"));
-    bench.capture("note-editor__04-find__1200x800");
+    let picture = bench.capture_pixels("note-editor__04-find__1200x800");
+    let mark = bench.current_match().expect("the second ferry");
+    let edge = crate::gui::theme::colors().result.warning;
+    assert!(
+        bench.has_ink(&picture, point(mark.center().x, mark.top()), edge),
+        "the current match has a clear top edge"
+    );
     bench.replace_in("Replace with", "barge");
     bench.click("Replace");
     bench.expect_words("The ferry waits. The **barge** sinks.\n\n- One ferry");

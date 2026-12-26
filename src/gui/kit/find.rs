@@ -4,7 +4,7 @@ use super::markdown::found::{Match, Place, in_words};
 use super::{Button, Chord, IconButton, MenuButton, MenuItem, TextField, target};
 use crate::design::memo::{Revised, Revision};
 use crate::gui::icons;
-use crate::gui::theme::{LIST_MEASURE, S, XS, colors};
+use crate::gui::theme::{HAIRLINE_WIDTH, LIST_MEASURE, S, UNDERLINE_WIDTH, XS, colors};
 use crate::lookup::panel_view::ReaderMatch;
 use crate::matching::FindOptions;
 use gpui::{
@@ -1039,16 +1039,35 @@ impl Element for Searched {
     }
 }
 
+/// Keep the same ground under the words on a page, in code and in a selected row.
+/// An extra edge distinguishes the current match even without colour.
+pub(super) fn mark(bounds: Bounds<Pixels>, current: bool, window: &mut Window) {
+    let c = colors();
+    let (top, bottom) = if current {
+        (HAIRLINE_WIDTH, UNDERLINE_WIDTH)
+    } else {
+        (px(0.0), HAIRLINE_WIDTH)
+    };
+    let edges = gpui::Edges {
+        top,
+        bottom,
+        ..Default::default()
+    };
+    window.paint_quad(
+        gpui::fill(bounds, c.found)
+            .border_widths(edges)
+            .border_color(c.result.warning),
+    );
+}
+
 /// Paints the box of each match, and says which are of the current one.
 pub(super) fn tint(boxes: impl Iterator<Item = (Bounds<Pixels>, bool)>, window: &mut Window) {
-    let c = colors();
     let mut whole: Option<Bounds<Pixels>> = None;
     for (bounds, current) in boxes {
         if current {
             whole = Some(whole.map_or(bounds, |whole| whole.union(&bounds)));
         }
-        let color = if current { c.found_current } else { c.found };
-        window.paint_quad(gpui::fill(bounds, color));
+        mark(bounds, current, window);
     }
     #[cfg(test)]
     if let Some(whole) = whole {

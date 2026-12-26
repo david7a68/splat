@@ -46,7 +46,7 @@ macro_rules! palette {
 
 palette! {
     roles {
-        page, rail, raised, well, hover, raised_hover, selected, selected_mark, current_row,
+        page, rail, raised, well, hover, raised_hover, selected, selected_mark, current_row, found,
         hairline, rule, field_border, text, muted, faint, disabled, accent, stat_heading,
         accent_fill, accent_hover, on_accent, focus, destructive, recording
     }
@@ -81,6 +81,7 @@ pub const DARK: Colors = Colors {
     selected: Color(0x322C27),
     selected_mark: MUTED,
     current_row: Color(0x343D55),
+    found: Color(0x2C1C00),
     hairline: Color(0x342E28),
     rule: Color(0x4A4238),
     field_border: Color(0x7A6E5F),
@@ -365,7 +366,7 @@ mod tests {
     }
 
     /// Every role is a text colour but these.
-    const NO_TEXT: [&str; 19] = [
+    const NO_TEXT: [&str; 20] = [
         "page",
         "rail",
         "raised",
@@ -375,6 +376,7 @@ mod tests {
         "selected",
         "selected_mark",
         "current_row",
+        "found",
         "hairline",
         "rule",
         "field_border",
@@ -398,6 +400,7 @@ mod tests {
             c.hover,
             c.raised_hover,
             c.selected,
+            c.found,
         ];
         for (name, color) in c.named() {
             if NO_TEXT.contains(&name) {
