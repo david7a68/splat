@@ -1774,6 +1774,87 @@ mod tests {
     }
 
     #[test]
+    fn editing_notes_keeps_the_session_named_in_the_timeline() {
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let (sessions, book) = opened(&campaign);
+        let folder = sessions.folder.unwrap();
+        let first = sessions.selected.unwrap();
+        let path = book.path().unwrap();
+        let file = "---\ntimeline_version: 3\n---\n- Travel ^a\n   - Notes: A\n   - Session: [[Session 2]]\n";
+        let both = format!("{file}\n- Travel ^b\n  - Notes: West\n");
+        fs::write(path, &both).unwrap();
+        let (mut sessions, mut open) = opened(&campaign);
+        assert_eq!(open.events()[0].session, None);
+        assert_eq!(open.flags.len(), 1);
+        let second = note_in(&folder, 2, "", "");
+        assert_eq!(second.link(), "Session 2");
+        sessions.refresh();
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut open);
+        assert_eq!(open.session_links[&second.id], "Session 2");
+        assert!(open.edit_event("b", |event| event.notes = "East".into()));
+        open.save();
+        assert_eq!(open.error, None);
+        assert_eq!(open.events()[0].session, Some(second.id));
+        assert_eq!(open.shape().of_session(Some(second.id)), &[0]);
+        assert!(open.flags.is_empty());
+        assert_eq!(opened(&campaign).1.events(), open.events());
+        assert_eq!(
+            fs::read(path).unwrap(),
+            both.replace("West", "East").as_bytes()
+        );
+
+        // Deleting the session leaves the link in place. Editing B must still work.
+        let note = fs::read(&second.path).unwrap();
+        fs::remove_file(&second.path).unwrap();
+        for (direction, owner) in [("North", None), ("South", Some(second.id))] {
+            if owner.is_some() {
+                fs::write(&second.path, &note).unwrap();
+            }
+            sessions.refresh();
+            sessions.poll(&StateContext::new(), Some(&campaign), &mut open);
+            assert_eq!(open.session_links.contains_key(&second.id), owner.is_some());
+            assert!(open.edit_event("b", |event| event.notes = direction.into()));
+            open.save();
+            assert_eq!(open.error, None);
+            assert_eq!(open.events()[0].session, owner);
+            assert_eq!(open.flags.len(), usize::from(owner.is_none()));
+            assert_eq!(
+                open.shape().of_session(Some(second.id)).len(),
+                usize::from(owner.is_some())
+            );
+            assert_eq!(
+                fs::read(path).unwrap(),
+                both.replace("West", direction).as_bytes()
+            );
+            assert_eq!(opened(&campaign).1.events(), open.events());
+        }
+
+        let saved = format!("  %% splat session={first} %%\n");
+        for (link, machine, owner) in [
+            ("Session 2", "", Some(second.id)),
+            ("Session 2", &*saved, Some(second.id)),
+            ("Missing", "", None),
+            ("Missing", &*saved, Some(first)),
+        ] {
+            let file = file.replace("Session 2", link) + machine;
+            fs::write(path, &file).unwrap();
+            let mut book = opened(&campaign).1;
+            assert_eq!(book.events()[0].session, owner);
+            for notes in ["B", "C"] {
+                assert!(book.edit_event("a", |event| event.notes = notes.into()));
+                book.save();
+                assert_eq!(book.error, None);
+                book = opened(&campaign).1;
+                assert_eq!(book.events()[0].session, owner, "{file}");
+                assert_eq!(book.events()[0].notes, notes);
+                assert_eq!(book.flags.len(), usize::from(link == "Missing"));
+                let expected = file.replace("Notes: A", &format!("Notes: {notes}"));
+                assert_eq!(fs::read(path).unwrap(), expected.as_bytes());
+            }
+        }
+    }
+
+    #[test]
     fn a_link_update_and_its_undo_write_only_the_links() {
         let (_dirs, [campaign, other]) = two_campaigns();
         let (mut sessions, mut book) = opened(&campaign);

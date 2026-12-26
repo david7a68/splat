@@ -553,11 +553,17 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   Undo restores it. Text that is not indented stays where it is. If the last line above your text is
   **Notes**, **Place**, **Duration** or **Result**, your text reads as more words of that field. Below a
   **Result** that Splat wrote, it also stops the updates of the round.
-- **Notes** can hold code between code marks (three backticks). Splat keeps the indent and the empty lines in it,
-  also while the code has no end mark. Code marks can hide the lines below them. Then Splat refuses to save a
-  change of that event, and the message names the code marks. This occurs when marks in your own text below the
-  event have no end. It also occurs when **Notes** start with code and the other fields of the event have a tab or
-  four spaces before them: put a line of words before the code.
+- When you edit `Timeline.md` by hand, line up the field markers under each event. Splat keeps their
+  indent. A new field lines up with the first one. If you delete a session, a hand-written
+  **Session** link stays in the event. You can still save other edits. Restore the session and
+  the link can find it on the next save. If you rename the file and break the link, or the link
+  points to a different session during an edit, Splat keeps your draft. Check the link and the
+  file name before you retry.
+- **Notes** can hold code between code marks (three backticks). Splat keeps the indent and empty
+  lines in the code, even before you type the closing mark. In `Timeline.md`, indent the whole
+  block by four spaces below **Notes**. Leave two spaces before separate text. If code marks
+  hide another line and stop a save, close the marks in `Timeline.md` and put a line of words
+  before the code.
 - When an event has two **Notes** lines or two **Result** lines, Splat shows the words of both. In a field with
   one value, such as **Place**, the last line counts. The other line stays in the file as your own text.
 

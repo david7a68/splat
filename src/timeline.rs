@@ -755,21 +755,48 @@ impl Book {
     fn try_write(&mut self, expected: Option<Vec<u8>>, text: String) -> Result<(), String> {
         let path = self.path.clone().ok_or("No campaign is open.")?;
         let read = formats::read_file(&text, Some(&self.session_links))?;
-        if let Some(event) = formats::not_read_back(&self.events, &read.events) {
-            let piece = self.story.pieces.iter();
-            let mut piece = piece.filter(|piece| piece.event.id == event.id);
+        let proposed = self
+            .story
+            .with_session_changes(&self.events, &read, &self.session_links);
+        let hidden = self
+            .story
+            .pieces
+            .iter()
+            .find(|piece| piece.displaced_link());
+        let lost = hidden
+            .map(|piece| &piece.event)
+            .or_else(|| formats::not_read_back(&proposed, &read.events));
+        if let Some(event) = lost {
+            let after = read.events.iter().find(|e| e.id == event.id);
+            let label = event.label(0);
+            let piece = self
+                .story
+                .pieces
+                .iter()
+                .find(|piece| piece.event.id == event.id);
+            if hidden.is_none() && after.is_some_and(|e| e.session != event.session) {
+                return Err(format!(
+                    "The Session link for “{label}” in {FILE} would change its session. Check the link and the session file name."
+                ));
+            }
             let title = event.title.trim();
             let stars = title != title.trim_matches('*');
             const CODE: &str = "Code marks (``` or ~~~) in its text hide the lines below them. Close them in Timeline.md, and put a line of words before the first one.";
-            let why = match (piece.any(formats::Piece::open_code), stars) {
+            let why = match (piece.is_some_and(formats::Piece::open_code), stars) {
                 (true, false) => CODE.into(),
                 (true, true) => format!("{CODE} Also remove any “*” at the ends of its title."),
+                (false, false)
+                    if let Some(hint) = piece
+                        .zip(after)
+                        .and_then(|(piece, read)| piece.indent_problem(read)) =>
+                {
+                    hint
+                }
                 (false, _) => {
                     "Check its line breaks and remove any “*” at the ends of its title.".to_owned()
                 }
             };
-            let title = event.label(0);
-            return Err(format!("{FILE} cannot hold the words of “{title}”. {why}"));
+            return Err(format!("{FILE} cannot hold the words of “{label}”. {why}"));
         }
         let folder = path.parent().unwrap_or(&path);
         if !folder.is_dir() {
@@ -794,6 +821,12 @@ impl Book {
                 },
                 |fault| fault.message(),
             ));
+        }
+        if let std::borrow::Cow::Owned(events) = proposed {
+            self.events = events;
+            for (piece, event) in self.story.pieces.iter_mut().zip(&self.events) {
+                piece.event.session = event.session;
+            }
         }
         self.story.saved();
         self.read = FileRead::Read;
@@ -2275,6 +2308,12 @@ mod tests {
             book.poll(&ctx);
             assert_eq!(read(), saved);
         }
+        let words = "  ```\n    Deep.\n\n  More.\n```";
+        assert!(book.edit_event(&id, |event| event.notes = words.into()));
+        splat_design::frame_clock::set(14.5);
+        book.poll(&ctx);
+        assert_eq!(book.error, None);
+        assert_eq!(get(&campaign.book(), &id).notes, read_again(words));
     }
 
     /// Text of the DM below an event, which no field shows. It stays whole and in one place through
@@ -2360,9 +2399,13 @@ mod tests {
             event.title = "Camp*".into();
             event.notes = "New.".into();
         };
-        let cases: [(&str, Edit); 3] = [
+        let cases: [(&str, Edit); 4] = [
             (
                 "  - Notes: Cold.\n  - Restores: yes\n\n    Look here.\n",
+                |event| event.restores = false,
+            ),
+            (
+                "   - Notes: Cold.\n   - Restores: yes\n\n    Look here.\n",
                 |event| event.restores = false,
             ),
             ("\n    ```\n    Look here.\n", open),
@@ -2379,7 +2422,11 @@ mod tests {
             let why = book.error.as_ref().expect("a refused save");
             assert!(why.contains("cannot hold the words"), "{why}");
             assert_eq!(why.contains("Code marks"), below.contains("```"), "{why}");
-            let title = book.events[0].title.contains('*') || !below.contains("```");
+            let indented = below.starts_with("   - Notes:");
+            if indented {
+                assert!(why.contains("indent") && why.contains("Notes"), "{why}");
+            }
+            let title = book.events[0].title.contains('*') || !below.contains("```") && !indented;
             assert_eq!(why.contains("of its title"), title, "{why}");
             let (text, events) = (book.text(), book.events.clone());
             assert!(text.contains("    Look here.\n"));
@@ -2413,6 +2460,31 @@ mod tests {
 
     #[test]
     fn code_in_a_field_is_saved_at_each_pause() {
+        let file = "---\ntimeline_version: 3\n---\n- Travel ^a\n  - Notes: Cold.\n\n  Look here.\n";
+        let campaign = Campaign::new(Some(file));
+        let mut book = campaign.book();
+        for (at, notes) in [
+            "Cold.\n```",
+            "Cold.\n```\n  Camp.",
+            "Cold.\n```\n  Camp.\n```",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let time = (at * 3) as f64;
+            splat_design::frame_clock::set(time);
+            assert!(book.edit_event("a", |event| event.notes = notes.into()));
+            assert!(book.deadline().is_some());
+            splat_design::frame_clock::set(time + 2.0);
+            book.poll(&StateContext::new());
+            assert_eq!(book.error, None, "{notes}");
+            assert!(!book.unsaved());
+            assert_eq!(
+                campaign.read(),
+                file.replace("Cold.", &notes.replace('\n', "\n    "))
+            );
+            assert_eq!(get(&campaign.book(), "a").notes, notes);
+        }
         type Words = fn(&mut Event) -> &mut String;
         let fields: [Words; 3] = [
             |of| &mut of.notes,
@@ -2444,11 +2516,100 @@ mod tests {
         }
     }
 
-    /// Code that is open below an event can take a new field into it. A tab before a field makes the
-    /// next one read as text. Each key starts from the last words that read back.
+    #[test]
+    fn hand_indented_fields_keep_the_whole_code_block_across_saves() {
+        let mut state = 0x42fe_9357_9327_bca7_u64;
+        let mut pick = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            ["    ", "      ", "\t", "\t  ", "\t\t  ", "  \t", "  ", " "][state as usize % 8]
+        };
+        let mut files = vec![
+            "\t\t- Notes: g0\n\t\t  ~~~\n\t\t    g1\n\t\t  g2\n\t\t    g3\n    ~~~\n".to_owned(),
+            "\t- Notes: g0\n\t  ~~~\n\tg1\n\t    g2\n\t  g3\n\t  ~~~\n".to_owned(),
+        ];
+        let spaces = (2..=9).map(|n| " ".repeat(n));
+        for indent in spaces.chain(["\t", "\t\t", "  \t", "\t "].map(str::to_owned)) {
+            for _ in 0..8 {
+                let [start, one, two, three, end] = std::array::from_fn(|_| pick());
+                files.push(format!(
+                    "{indent}- Notes: g0\n{start}~~~\n{one}g1\n\n{two}g2\n{three}g3\n{end}~~~\n"
+                ));
+            }
+        }
+        for (case, fields) in files.into_iter().enumerate() {
+            let mut file = format!(
+                "---\ntimeline_version: 3\n---\n- Travel ^b\n\n- Travel ^a\n{fields}\n- Travel ^c\n"
+            );
+            let campaign = Campaign::new(Some(&file));
+            let original = campaign.book();
+            if case < 2 {
+                // The opening mark starts with a tab, outside the field's four-space margin.
+                assert_eq!(get(&original, "a").notes, "g0");
+                assert!(original.story.pieces[1].has_own_text());
+            }
+            for word in ["one", "two", "three"] {
+                let mut book = campaign.book();
+                let notes = &get(&book, "a").notes;
+                let inside = notes.contains("g1");
+                assert_eq!(
+                    notes.matches("~~~").count(),
+                    if inside { 2 } else { 0 },
+                    "{file}"
+                );
+                for word in ["g2", "g3"] {
+                    assert_eq!(notes.contains(word), inside, "{file}");
+                }
+                let wanted = notes.replace("g0", &format!("g0{word}"));
+                assert!(book.edit_event("a", |event| event.notes.clone_from(&wanted)));
+                book.save();
+                assert_eq!(book.error, None, "{file}");
+                file = file.replace("g0", &format!("g0{word}"));
+                assert_eq!(campaign.read(), file);
+                let saved = campaign.book();
+                assert_eq!(ids(&saved), ids(&original), "{file}");
+                assert_eq!(get(&saved, "a").notes, wanted, "{file}");
+            }
+            let mut book = campaign.book();
+            assert!(book.remove("a", &[]));
+            assert!(book.edit_event("b", |event| event.place = "Ford".into()));
+            assert_eq!(undo(&mut book, "a"), None);
+            book.save();
+            assert_eq!(
+                campaign.read(),
+                file.replace("^b\n", "^b\n  - Place: Ford\n")
+            );
+        }
+    }
+
+    /// Code that is open below an event can take a new field into it.
+    /// Each key starts from the last words that read back.
     #[test]
     fn each_key_leaves_one_line_of_a_field() {
         const CODE: &str = "New.\n```\n  One.\n\n  Two.\n```\nMore.";
+        let file = "---\ntimeline_version: 3\n---\n- Travel ^a\n\t- Notes: A\n\t- Session: [[Session 2]]\n";
+        let campaign = Campaign::new(Some(file));
+        let mut book = campaign.book();
+        let session = Uuid::from_u128(2);
+        book.session_links.insert(session, "Session 2".into());
+        book.reload();
+        assert_eq!(get(&book, "a").session, Some(session));
+        assert!(book.edit_event("a", |event| event.notes = CODE[5..].into()));
+        book.save();
+        let why = book.error.as_deref().expect("code hides the Session line");
+        assert!(
+            why.contains("Code marks") && !why.contains("file name"),
+            "{why}"
+        );
+        assert_eq!(campaign.read(), file);
+        assert_eq!(get(&book, "a").notes, &CODE[5..]);
+        assert!(book.edit_event("a", |event| event.notes = CODE.into()));
+        book.retry_save();
+        assert_eq!(book.error, None);
+        book.reload();
+        assert_eq!(get(&book, "a").session, Some(session));
+        assert_eq!(get(&book, "a").notes, CODE);
         for (below, saves) in [
             ("\n  ```\n  Look here.\n", true),
             ("  ```\n  Look here.\n", true),
@@ -2479,12 +2640,20 @@ mod tests {
                 assert_eq!(lines, usize::from(!notes.is_empty()), "{words}");
                 assert!(below.lines().all(|own| words.contains(own)), "{words}");
                 if notes.starts_with("```") {
-                    // The end mark can hide a field with a tab. Words before the code prevent that.
-                    let saves = saves && !below.starts_with('\t');
                     book.save();
                     let said = book.error.as_deref().unwrap_or_default();
                     assert_eq!(said.is_empty(), saves, "{below} {said}");
                     assert_eq!(said.contains("“Ferry”. Code marks"), !saves, "{said}");
+                    if below.starts_with('\t') {
+                        let added =
+                            format!("{below}\t- Notes: {}\n", notes.replace('\n', "\n    "));
+                        assert_eq!(campaign.read(), file.replace(below, &added));
+                        let saved = campaign.book();
+                        let ferry = get(&saved, "t-ferry");
+                        assert_eq!(ferry.place, "Ford");
+                        assert_eq!(ferry.notes, notes);
+                        assert_eq!(get(&saved, "t-mill").notes, "Loud.");
+                    }
                 }
                 for _ in 0..restarts {
                     let text = book.text();
@@ -2514,6 +2683,99 @@ mod tests {
             assert_eq!(book.error, None);
             assert_eq!(campaign.read(), file);
         }
+    }
+
+    #[test]
+    fn clearing_a_field_does_not_hide_an_unresolved_session_link() {
+        let file = "---\ntimeline_version: 3\n---\n- Travel ^a\n    - Notes: Cold.\n   - Mood: calm\n    - Session: [[Session 2]]\n";
+        for session in [None, Some(Uuid::from_u128(2))] {
+            let campaign = Campaign::new(Some(file));
+            let mut book = campaign.book();
+            if let Some(id) = session {
+                book.session_links.insert(id, "Session 2".into());
+                book.reload();
+            }
+            assert_eq!(get(&book, "a").session, session);
+            assert_eq!(book.flags.len(), usize::from(session.is_none()));
+            assert!(book.edit_event("a", |event| event.notes.clear()));
+            book.save();
+            assert!(book.not_saved());
+            assert_eq!(campaign.read(), file);
+            assert!(get(&book, "a").notes.is_empty());
+            let why = book.error.as_deref().unwrap();
+            assert!(
+                why.contains("indent") && !why.contains("file name"),
+                "{why}"
+            );
+            assert!(book.edit_event("a", |event| event.notes = "Warm.".into()));
+            book.save();
+            assert_eq!(book.error, None);
+            assert_eq!(campaign.read(), file.replace("Cold.", "Warm."));
+            assert_eq!(campaign.book().flags.len(), 1);
+            book.reload();
+            assert_eq!(get(&book, "a").session, session);
+        }
+    }
+
+    #[test]
+    fn a_recovered_link_follows_creation_and_deletion_but_never_switches_sessions() {
+        let file = "---\ntimeline_version: 3\n---\n- Travel ^a\n  - Notes: A\n  - Session: [[Session 2]]\n";
+        let campaign = Campaign::new(Some(file));
+        let mut book = campaign.book();
+        assert_eq!(get(&book, "a").session, None);
+        assert!(book.edit_event("a", |event| event.notes = "B".into()));
+        campaign.locked(|| book.save());
+        assert!(book.not_saved());
+        let mut drafts = Drafts::new(Some(Uuid::from_u128(7)));
+        book.recover(&mut drafts);
+        drafts.restart();
+        let owner = Uuid::from_u128(2);
+        let mut book = campaign.book();
+        book.session_links.insert(owner, "Session 2".into());
+        book.reload();
+        book.recover(&mut drafts);
+        assert_eq!(get(&book, "a").notes, "B");
+        book.save();
+        assert_eq!(book.error, None);
+        assert_eq!(get(&book, "a").session, Some(owner));
+        let saved = file.replace("Notes: A", "Notes: B");
+        assert_eq!(campaign.read(), saved);
+        assert!(book.edit_event("a", |event| event.notes = "C".into()));
+        for (id, name) in [(Uuid::from_u128(3), "Session 2"), (owner, "Moved")] {
+            book.session_links.clear();
+            book.session_links.insert(id, name.into());
+            book.retry_save();
+            assert!(book.error.as_deref().unwrap().contains("Session link"));
+            assert_eq!(get(&book, "a").session, Some(owner));
+            assert_eq!(get(&book, "a").notes, "C");
+            assert_eq!(campaign.read(), saved);
+        }
+        book.session_links.insert(owner, "Session 2".into());
+        book.retry_save();
+        assert_eq!(book.error, None);
+        assert_eq!(campaign.read(), saved.replace("Notes: B", "Notes: C"));
+        book.reload();
+        assert_eq!(get(&book, "a").session, Some(owner));
+
+        book.recover(&mut drafts);
+        assert!(book.edit_event("a", |event| event.notes = "D".into()));
+        book.session_links.clear();
+        campaign.locked(|| book.save());
+        assert!(book.not_saved());
+        assert_eq!(get(&book, "a").session, Some(owner));
+        assert_eq!(campaign.read(), saved.replace("Notes: B", "Notes: C"));
+        book.recover(&mut drafts);
+        drafts.restart();
+        let mut book = campaign.book();
+        book.recover(&mut drafts);
+        assert_eq!(get(&book, "a").session, Some(owner));
+        assert_eq!(get(&book, "a").notes, "D");
+        book.save();
+        assert_eq!(book.error, None);
+        assert_eq!(get(&book, "a").session, None);
+        assert_eq!(book.flags.len(), 1);
+        assert_eq!(campaign.read(), saved.replace("Notes: B", "Notes: D"));
+        assert_eq!(campaign.book().events(), book.events());
     }
 
     /// The drafts of an earlier version, which held the text alone. An event is deleted, one moved,
@@ -3263,6 +3525,25 @@ mod tests {
         assert_eq!(get(&book, &id).run, Some(copy.id), "a recovered copy");
 
         let result = "  - Result: Round 3\n";
+        // Splat adds a Result beside the DM's fields. On the next round it must still
+        // recognise its own line, including after a restart.
+        for by in ["   ", "    ", "\t"] {
+            let notes = format!("{by}- Notes: Track the scouts.\n");
+            let file = before.replace(result, &notes);
+            campaign.write(&file);
+            let mut book = campaign.book();
+            book.record_change(Some(&running), &next, session, None);
+            book.save();
+            let written = file.replace(&notes, &format!("{notes}{by}- Result: Round 4\n"));
+            assert_eq!(campaign.read(), written);
+            let mut book = campaign.book();
+            book.record_change(Some(&next), &ended, session, None);
+            book.save();
+            assert_eq!(
+                campaign.read(),
+                written.replace("Round 4", "Party won, round 3")
+            );
+        }
         let note = "  - The orcs fled.\n";
         let other = "  - Result: The orcs fled.\n";
         let named = "  - Result: Party won, round 1\n";

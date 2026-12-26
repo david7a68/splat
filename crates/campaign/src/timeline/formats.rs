@@ -3,7 +3,7 @@ use crate::content::{
     layout::{Cell, Flag, content_lines, lines_and_code},
     links::{Edit, Inside, with_edits},
     list_formats::machine,
-    written::Fenced,
+    written::{Fenced, fence_closed},
     yaml,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -64,29 +64,35 @@ impl Field {
         })
     }
 
-    fn lines(self, event: &Event, bad: &[String], sessions: &BTreeMap<Uuid, String>) -> String {
+    fn lines(
+        self,
+        event: &Event,
+        bad: &[String],
+        sessions: &BTreeMap<Uuid, String>,
+        indent: &str,
+        depth: usize,
+    ) -> String {
         let words = |label, value: &str| match value {
             "" => String::new(),
-            value => format!("  - {label}: {}\n", value.replace('\n', "\n    ")),
+            value => format!("{indent}- {label}: {}\n", continued(value, depth)),
         };
         match self {
             Self::Place => words("Place", &event.place),
             Self::Duration => words("Duration", &event.duration),
             Self::Notes => words("Notes", &event.notes),
             Self::Result => words("Result", &clean(&event.result)),
-            Self::Restores => (if event.restores {
-                "  - Restores: yes\n"
-            } else {
-                ""
-            })
-            .into(),
+            Self::Restores => words("Restores", if event.restores { "yes" } else { "" }),
             Self::Session => event
                 .session
                 .and_then(|id| sessions.get(&id))
-                .map(|name| format!("  - Session: [[{}]]\n", clean(name)))
+                .map(|name| format!("{indent}- Session: [[{}]]\n", clean(name)))
                 .unwrap_or_default(),
-            Self::Checks => checks_lines(event),
-            Self::Other => event.extra.iter().filter_map(other_line).collect(),
+            Self::Checks => checks_lines(event, indent),
+            Self::Other => event
+                .extra
+                .iter()
+                .filter_map(|item| other_line(item, indent))
+                .collect(),
             Self::Machine => {
                 let mut terms = Vec::new();
                 if event.kind == Kind::Day {
@@ -115,23 +121,47 @@ impl Field {
                 if terms.is_empty() {
                     return String::new();
                 }
-                let indent = if event.kind == Kind::Day { "" } else { "  " };
+                let indent = if event.kind == Kind::Day { "" } else { indent };
                 format!("{indent}%% splat {} %%\n", terms.join(" "))
             }
         }
     }
 }
 
-fn other_line((key, value): (&serde_yaml_ng::Value, &serde_yaml_ng::Value)) -> Option<String> {
+/// A literal list item such as “- Place: …” in Notes must be deeper than the first
+/// field. Code already protects its contents and keeps its own indent.
+fn continued(value: &str, depth: usize) -> String {
+    if depth < 4 || !value.contains("- ") {
+        return value.replace('\n', "\n    ");
+    }
+    let code = Fenced::of(value);
+    let mut lines = value.split('\n');
+    let mut words = lines.next().unwrap_or_default().to_owned();
+    let mut at = words.len() + 1;
+    for line in lines {
+        words.push_str("\n    ");
+        if labelled(line).is_some() && !code.holds(at) {
+            words.extend(std::iter::repeat_n(' ', depth - 3));
+        }
+        words.push_str(line);
+        at += line.len() + 1;
+    }
+    words
+}
+
+fn other_line(
+    (key, value): (&serde_yaml_ng::Value, &serde_yaml_ng::Value),
+    indent: &str,
+) -> Option<String> {
     let yaml = yaml::words(value).unwrap_or_default();
     let value = match yaml.trim_end() {
         yaml if yaml.contains('\n') => serde_json::to_string(value).unwrap_or_default(),
         yaml => yaml.to_owned(),
     };
-    Some(format!("  - {}: {value}\n", key.as_str()?))
+    Some(format!("{indent}- {}: {value}\n", key.as_str()?))
 }
 
-fn checks_lines(event: &Event) -> String {
+fn checks_lines(event: &Event, indent: &str) -> String {
     let mut out = String::new();
     if let Some(key) = &event.checks_table {
         let key = clean(key);
@@ -140,12 +170,12 @@ fn checks_lines(event: &Event) -> String {
         } else {
             serde_json::to_string(&key).unwrap_or_default()
         };
-        out.push_str(format!("  - Checks table: {key}").trim_end());
+        out.push_str(format!("{indent}- Checks table: {key}").trim_end());
         out.push('\n');
     }
     for check in &event.checks {
         let words = serde_json::to_string(&clean(&check.words)).unwrap_or_default();
-        out.push_str(&format!("  - {}: {words}\n", clean(&check.label)));
+        out.push_str(&format!("{indent}- {}: {words}\n", clean(&check.label)));
     }
     out
 }
@@ -249,33 +279,38 @@ impl Row {
         !lines.is_empty()
     }
 
-    /// The line that new lines of a field take the place of, and their words. Below an earlier line
-    /// they are as deep as the line that goes, so the last line is always the one that counts. Where
-    /// they give no value, a line with no value stays for the same reason.
-    fn replaced(&self, field: Field, lines: &str) -> Option<(Range<usize>, String)> {
+    /// Where a field replaces an old value. After a repeated label, clearing the field must
+    /// leave the last label in place or the previous value will come back.
+    fn replaced(&self, field: Field) -> Option<(&Cell, Option<&str>)> {
         let earlier =
             |(line, of): &&(Cell, Field)| *of == field && self.earlier.contains(&line.range.start);
         let mut earlier = self.lines.iter().filter(earlier).map(|(line, _)| line);
         // The first one has the label. The words of a field can go on below its line.
         let Some(first) = earlier.next() else {
-            let line = self.owned(field).next()?;
-            return Some((line.range.clone(), lines.to_owned()));
+            return Some((self.owned(field).next()?, None));
         };
         let above = earlier.next_back().unwrap_or(first).range.end;
         let line = self.owned(field).find(|line| line.range.start >= above)?;
-        let indent = &line.value[..line.value.len() - line.value.trim_start().len()];
         let (label, ..) = labelled(&first.value)?;
-        let mut words = match lines.lines().any(|line| has_label(line, label)) {
-            true => String::new(),
-            false => format!("{indent}- {label}:\n"),
-        };
-        for line in lines.split_inclusive('\n') {
-            match line.strip_prefix("  - ") {
-                Some(rest) => words.extend([indent, "- ", rest]),
-                None => words.push_str(line),
+        Some((line, Some(label)))
+    }
+
+    /// When each line still has the same place, keep the other lines byte for byte,
+    /// including a tab or an empty line in the middle of code.
+    fn changed_lines(&self, field: Field, before: &str, after: &str) -> Option<Vec<Edit>> {
+        let mut before = before.split_inclusive('\n');
+        let mut after = after.split_inclusive('\n');
+        let mut edits = Vec::new();
+        for line in self.owned(field) {
+            let (old, new) = (before.next()?, after.next()?);
+            if !line.value.trim().eq_ignore_ascii_case(old.trim()) {
+                return None;
+            }
+            if old != new {
+                edits.push((line.range.clone(), new.to_owned()));
             }
         }
-        Some((line.range.clone(), words))
+        (before.next().is_none() && after.next().is_none()).then_some(edits)
     }
 
     /// Where the id of an event without one goes in the file. A day has no place for it before
@@ -389,6 +424,10 @@ fn scalar(value: &str) -> String {
     }
 }
 
+fn indent(line: &Cell) -> &str {
+    &line.value[..line.value.len() - line.value.trim_start().len()]
+}
+
 fn labelled(raw: &str) -> Option<(&str, &str, usize)> {
     let (label, value) = raw.trim_start().strip_prefix("- ")?.split_once(':')?;
     let start = raw.len() - value.trim_start().len();
@@ -419,24 +458,59 @@ fn shown(words: &str) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
-/// Where the code ends that starts in this line of a field, when all of it is as deep as the words of
-/// a field. An empty line at its end counts when it is as deep too: Splat writes it so.
-fn code_in_field(text: &str, code: &[Range<usize>], line: &Cell) -> Option<usize> {
+enum Below {
+    Words(usize),
+    Text(usize),
+}
+
+/// The lines below a field. Markdown can split one fenced block where its indent changes.
+/// Give the whole block to the field, or keep all of it as text below the event.
+fn below_field(text: &str, code: &[Range<usize>], line: &Cell, inline: bool) -> Option<Below> {
+    let raw = line.value.trim_start();
+    // When code starts on the label line, its closing mark can look like a new block in
+    // the surrounding Markdown. It must not take in text below the field.
+    let marks = !inline && Fenced::of(raw).holds(0);
+    let mut words = line.value.starts_with("    ");
+    if !words && !marks {
+        return None;
+    }
     let next = code.partition_point(|code| code.end <= line.range.start);
-    let code = code.get(next).filter(|code| code.start < line.range.end)?;
-    let (mut at, mut end) = (line.range.start, None);
-    for line in text[at..].split_inclusive('\n') {
-        if at >= code.end {
+    let code = code.get(next).filter(|code| code.start < line.range.end);
+    let limit = code.map_or(line.range.end, |code| code.end);
+    let start = line.range.start;
+    let (mut at, mut end) = (start, line.range.end);
+    let mut markdown = None;
+    for raw in text[start..].split_inclusive('\n') {
+        if at >= limit {
+            if !marks
+                || !raw.starts_with([' ', '\t']) && !raw.trim().is_empty()
+                || labelled(raw).is_some()
+                || raw.trim_start().starts_with("%% splat ")
+            {
+                break;
+            }
+            // Look past a change of indent only for the end of this block. While the DM
+            // is still typing it, the text below the Markdown block stays separate.
+            markdown.get_or_insert((words, end));
+        }
+        at += raw.len();
+        if in_field(raw).is_some() {
+            end = at;
+        } else if !raw.trim().is_empty() {
+            words = false;
+            end = at;
+        }
+        if marks && raw.trim_start().starts_with(['~', '`']) && fence_closed(&text[start..at]) {
+            markdown = None;
             break;
         }
-        at += line.len();
-        if in_field(line).is_some() {
-            end = Some(at);
-        } else if !line.trim().is_empty() {
-            return None;
-        }
     }
-    end
+    let (words, end) = markdown.unwrap_or((words, end));
+    Some(if words {
+        Below::Words(end)
+    } else {
+        Below::Text(end)
+    })
 }
 
 fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
@@ -447,6 +521,9 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
     let mut read = 0;
     let (lines, code) = lines_and_code(text);
     for line in lines {
+        if line.range.start < read {
+            continue;
+        }
         // Indented code below an event, which no field takes, belongs to the event as other
         // indented text does.
         if let Some(row) = rows.last_mut().filter(|_| active) {
@@ -501,7 +578,7 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
             }
             meta(event, &line, &mut row.bad);
             Field::Machine
-        } else if let Some((label, value, _)) = labelled(raw)
+        } else if let Some((label, value, at)) = labelled(raw)
             && depth <= *indent.get_or_insert(depth)
         {
             let field = Field::of(label);
@@ -529,12 +606,25 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
             } else if field == Field::Other {
                 event.extra.insert(label.into(), unknown_value(value));
             }
-            child = Some(field).filter(|field| field.words(event).is_some());
+            child = field.words(event).map(|_| {
+                let inline = Fenced::of(value).holds(0).then_some(line.range.start + at);
+                (field, inline)
+            });
             field
-        } else if raw.starts_with("    ")
-            && let Some(field) = child
+        } else if let Some((field, inline)) = child
+            && let Some(block) = below_field(text, &code, &line, inline.is_some())
         {
-            let end = code_in_field(text, &code, &line).unwrap_or(line.range.end);
+            if inline.is_some_and(|start| fence_closed(&text[start..line.range.end])) {
+                child = Some((field, None));
+            }
+            let end = match block {
+                Below::Words(end) => end,
+                Below::Text(end) => {
+                    row.own_below(text, line.range.start..end);
+                    read = end;
+                    continue;
+                }
+            };
             read = line.range.start;
             for (below, raw) in text[read..end].split_inclusive('\n').enumerate() {
                 let start = read;
@@ -760,24 +850,69 @@ impl Piece {
         }
     }
 
+    fn last_read(&self) -> (&Event, &str) {
+        match self.base.as_deref() {
+            Some((event, words)) => (event, words),
+            None => (&self.event, &self.words),
+        }
+    }
+
     /// Whether the words hold text that no field shows. An older draft can have words that do not
     /// read back as its event, so there a field can have more lines than the event shows.
     pub fn has_own_text(&self) -> bool {
-        let base = self.base.as_deref();
-        let (event, words) =
-            base.map_or((&self.event, &self.words), |(event, words)| (event, words));
+        let (event, words) = self.last_read();
         own_text_as(words, event).is_none_or(|own| !own.is_empty())
     }
 
     /// Whether the text below the event, or its fields with it, has code marks with no end. They can
     /// hide each field.
     pub fn open_code(&self) -> bool {
-        let known = || (self.event.clone(), self.words.clone());
-        let (event, words) = self.base.as_deref().cloned().unwrap_or_else(known);
-        let own = own_text_as(&words, &event).unwrap_or_default();
+        let (event, words) = self.last_read();
+        let own = own_text_as(words, event).unwrap_or_default();
         let own: String = own.into_iter().map(str::trim_start).collect();
         let open = |text: &str| Fenced::of(text).is_open(text);
         open(&own) || open(&self.words)
+    }
+
+    /// An unresolved link or a saved id can hide a Session line turning into plain text.
+    pub fn displaced_link(&self) -> bool {
+        fn line(text: &str) -> Option<&str> {
+            session_line(text).map(|(line, _)| line)
+        }
+        self.base.as_deref().is_some_and(|(old, words)| {
+            old.session == self.event.session && line(words) != line(&self.words)
+        })
+    }
+
+    /// A hand-indented field whose words would change on the next read.
+    pub fn indent_problem(&self, read: &Event) -> Option<String> {
+        let (old, words) = self.last_read();
+        let (rows, ..) = rows(words);
+        let want = if read == &self.event || self.displaced_link() {
+            old
+        } else {
+            &self.event
+        };
+        let (mut want, mut got) = (want.clone(), read.clone());
+        for (line, field) in &rows.first()?.lines {
+            let Some((name, ..)) = labelled(&line.value) else {
+                continue;
+            };
+            let by = indent(line);
+            if by == "  " || field.words(&mut want) == field.words(&mut got) {
+                continue;
+            }
+            let depth = match by {
+                " " => "one space".into(),
+                "\t" => "a tab".into(),
+                _ if by.contains('\t') => "an indent that includes a tab".into(),
+                _ => format!("{} spaces", by.len()),
+            };
+            return Some(format!(
+                "Check the indent below {name}. Its line starts with {depth}. Use two spaces before each field and any separate text."
+            ));
+        }
+        None
     }
 
     /// Splat owns only the single Result line it wrote. A second field can
@@ -793,7 +928,7 @@ impl Piece {
         if result.is_empty() {
             return Some(result);
         }
-        if line?.value.strip_prefix("  - Result: ")? != result {
+        if line?.value.trim_start().strip_prefix("- Result: ")? != result {
             return None;
         }
         let (words, round) = result.rsplit_once(' ')?;
@@ -900,7 +1035,44 @@ impl Default for Story {
     }
 }
 
+/// The active link as written, and the id the event would have without resolving links.
+fn session_line(text: &str) -> Option<(&str, Option<Uuid>)> {
+    let (rows, ..) = rows(text);
+    let row = rows.first()?;
+    let line = row.owned(Field::Session).next()?;
+    Some((&text[line.range.clone()], row.event.session))
+}
+
 impl Story {
+    /// A hand-written link follows creation and deletion. A rename or reassignment still needs
+    /// the DM's decision. Keep the old owner in memory until the write succeeds.
+    pub fn with_session_changes<'a>(
+        &self,
+        events: &'a [Event],
+        read: &Read,
+        sessions: &BTreeMap<Uuid, String>,
+    ) -> Cow<'a, [Event]> {
+        let mut expected = Cow::Borrowed(events);
+        for (at, event) in events.iter().enumerate() {
+            let Some((index, now)) = read.story.saved.get(&event.id) else {
+                continue;
+            };
+            let owner = read.events[*index].session;
+            match (event.session, owner) {
+                (None, Some(_)) => {}
+                (Some(id), None) if !sessions.contains_key(&id) => {}
+                _ => continue,
+            }
+            if let Some((_, was)) = self.saved.get(&event.id)
+                && let Some((line, None)) = session_line(was)
+                && session_line(now) == Some((line, None))
+            {
+                expected.to_mut()[at].session = owner;
+            }
+        }
+        expected
+    }
+
     /// Make the pieces those of `events`. Answers the ids of the events that changed.
     pub fn follow(&mut self, events: &[Event], sessions: &BTreeMap<Uuid, String>) -> Vec<String> {
         let mut changed = Vec::new();
@@ -923,7 +1095,7 @@ impl Story {
                 None => {
                     let mut new = Event::new(event.id.clone(), event.kind, None);
                     new.title.clone_from(&event.title);
-                    let words = head(&new) + &Field::Machine.lines(&new, &[], sessions);
+                    let words = head(&new) + &Field::Machine.lines(&new, &[], sessions, "  ", 2);
                     let words = words.into();
                     self.insert(at, Piece::new(new, words));
                 }
@@ -1305,10 +1477,19 @@ fn edited(
         if (was.kind, &was.title) != (event.kind, &event.title) {
             edits.push((row.head.range.clone(), head(event)));
         }
+        let first = row.lines.iter().find(|(_, of)| *of != Field::Machine);
+        let sibling = first.map_or("  ", |(line, _)| indent(line));
         for field in Field::ALL {
-            let lines = field.lines(event, &row.bad.1, sessions);
+            let target = row.replaced(field);
+            let by = match target {
+                Some((line, _)) => indent(line),
+                None if field == Field::Machine => "  ",
+                None => sibling,
+            };
+            let render = |event| field.lines(event, &row.bad.1, sessions, by, sibling.len());
+            let (before, mut lines) = (render(was), render(event));
             // Only what changed. The words alone can read in another way than in their file.
-            if lines == field.lines(was, &row.bad.1, sessions) {
+            if lines == before {
                 continue;
             }
             // The text of an older draft can read as more words of the field. The lines after
@@ -1316,12 +1497,24 @@ fn edited(
             let own = field
                 .words(&mut was.clone())
                 .map(|words| words.split('\n').count());
+            if as_known
+                && own.is_some_and(|n| n > 1)
+                && let Some(changes) = row.changed_lines(field, &before, &lines)
+            {
+                edits.extend(changes);
+                continue;
+            }
             let own = own.filter(|_| !as_known);
             let owned = row.owned(field).take(own.unwrap_or(usize::MAX));
-            if let Some((at, lines)) = row.replaced(field, &lines) {
-                let others = owned.filter(|line| line.range != at);
+            if let Some((line, repeated)) = target {
+                if let Some(label) = repeated
+                    && !lines.lines().any(|line| has_label(line, label))
+                {
+                    lines.insert_str(0, &format!("{by}- {label}:\n"));
+                }
+                let others = owned.filter(|other| other.range != line.range);
                 edits.extend(others.map(|line| (line.range.clone(), String::new())));
-                edits.push((at, lines));
+                edits.push((line.range.clone(), lines));
             } else {
                 let later = row.lines.iter().find(|(_, of)| *of > field && !below);
                 let at = later.map_or(end, |(line, _)| line.range.start);
@@ -1340,16 +1533,22 @@ fn as_read(event: &Event) -> Event {
     event.checks_table = event.checks_table.filter(|key| !key.is_empty());
     for field in Field::ALL {
         if let Some(words) = field.words(&mut event) {
-            let lines: Vec<_> = words.split('\n').map(str::trim).collect();
-            *words = lines.join("\n");
+            *words = shown(words.trim_start_matches([' ', '\t']));
         }
     }
     event
 }
 
 fn reads_as(rows: &[Row], event: &Event) -> bool {
-    let read: Vec<_> = rows.iter().map(|row| row.event.clone()).collect();
-    not_read_back(std::slice::from_ref(event), &read).is_none()
+    // An isolated piece has no session index. Only the complete file resolves human links.
+    let [row] = rows else { return false };
+    let mut read = row.event.clone();
+    read.session = event.session;
+    same_words(&read, event)
+}
+
+fn same_words(read: &Event, event: &Event) -> bool {
+    read == event || as_read(read) == as_read(event)
 }
 
 /// The lines of the DM in the words of an event, when these read back as `event`.
@@ -1362,13 +1561,8 @@ fn own_text_as<'a>(words: &'a str, event: &Event) -> Option<Vec<&'a str>> {
 pub fn not_read_back<'a>(events: &'a [Event], read: &[Event]) -> Option<&'a Event> {
     let read: HashMap<_, _> = read.iter().map(|event| (&event.id, event)).collect();
     events.iter().find(|event| {
-        read.get(&event.id).is_none_or(|read| {
-            let same = |read: Event| Event {
-                session: event.session,
-                ..read
-            };
-            *read != *event && same(as_read(read)) != as_read(event)
-        })
+        read.get(&event.id)
+            .is_none_or(|read| !same_words(read, event))
     })
 }
 
@@ -1755,6 +1949,44 @@ mod tests {
             after,
             "- Travel ^a\n  - Place: The ford\n  - Restores: yes\n"
         );
+        for indent in ["  ", "   ", "    ", "\t"] {
+            for (first, last, field) in [
+                ("Notes", "Mood", Field::Notes),
+                ("Place", "Notes", Field::Place),
+                ("Place", "Result", Field::Place),
+                ("Place", "Notes", Field::Notes),
+                ("Place", "Result", Field::Result),
+                ("Mood", "Result", Field::Result),
+            ] {
+                let text = format!("- Travel ^a\n{indent}- {first}: A\n{indent}- {last}: B\n");
+                let edit =
+                    |events: &mut Vec<Event>| *field.words(&mut events[0]).unwrap() = "C".into();
+                let old = if Field::of(first) == field { "A" } else { "B" };
+                assert_eq!(edited(&text, &none(), edit), text.replace(old, "C"));
+            }
+        }
+        let text = "- Travel ^a\n    - Place: Ford\n   - Notes: Camp\n    - Other words\n";
+        let after = edited(text, &none(), |events| {
+            events[0].duration = "2h".into();
+            events[0].notes = "Rest\n- Other words".into();
+        });
+        assert_eq!(
+            after,
+            text.replace("   - Notes: Camp", "    - Duration: 2h\n   - Notes: Rest")
+        );
+        let text = "- Travel ^a\n   - Notes: Map\n    ~~~\n      Camp\n\n\t  Ford\n    ~~~\n    After\n   - Mood: calm\n";
+        let after = edited(text, &none(), |events| events[0].notes.push('!'));
+        assert_eq!(after, text.replace("After", "After!"));
+        for by in ["    ", "      ", "\t"] {
+            let text = format!("- Travel ^a\n{by}- Mood: calm\n{by}- Notes: A\n");
+            let notes = "Map\n- Place: a literal label\n- Mood: no change";
+            let after = edited(&text, &none(), |events| events[0].notes = notes.into());
+            let (events, flags) = parse(&after);
+            assert!(flags.is_empty());
+            assert_eq!(events[0].notes, notes);
+            assert!(events[0].place.is_empty());
+            assert_eq!(events[0].extra["Mood"], "calm");
+        }
     }
 
     /// The DM wrote a field two times. Each row: the lines, a change, and the lines after it.
@@ -1934,5 +2166,19 @@ My words on [[Wolf]].
             not_read_back(std::slice::from_ref(&road), &read(&road)),
             Some(&road)
         );
+        road.title = "Road".into();
+        road.notes = "Map\n~~~\n    camp\n\n  ford\n~~~".into();
+        let words = std::slice::from_ref(&road);
+        let mut other = read(&road);
+        assert_eq!(not_read_back(words, &other), None);
+        other[0].notes = road.notes.replace("    camp", "camp");
+        assert_eq!(
+            not_read_back(words, &other),
+            Some(&road),
+            "code lost its indent"
+        );
+        other[0].notes.clone_from(&road.notes);
+        other[0].session = Some(Uuid::from_u128(1));
+        assert_eq!(not_read_back(words, &other), Some(&road), "another session");
     }
 }
