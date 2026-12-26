@@ -535,6 +535,156 @@ fn session_notes_link_to_events() {
     assert_eq!(shell.selected_session(), Some(session));
 }
 
+fn undo_result(shell: &mut Shell, label: &str) {
+    if !shell.has_target(label) {
+        shell.click("Recent actions");
+    }
+    shell.click(label);
+    shell.settle();
+}
+
+/// A conversion Undo may be writing on another thread while the DM chooses a session.
+#[test]
+fn adding_an_event_waits_for_session_undo() {
+    use crate::gui::pages::sessions::tests::{WAIT_FOR_UNDO, converted_vault};
+    let mut shell = converted_vault("timeline-during-undo");
+    let ford = shell.selected_session().unwrap();
+    let path = session_file(&mut shell);
+    let converted = fs::read(&path).unwrap();
+    shell.click_through(&["id:plan-add-more-button", "Major event"]);
+    let old = events(&mut shell)[0].id.clone();
+    edit(&mut shell, &old, |e| {
+        e.notes = "First  watch.\nA bell rings.".into()
+    });
+    shell.update_app(|app| app.timeline.save());
+    let timeline = file(&mut shell);
+    let saved = on_disk(&timeline, &old);
+    assert_eq!(saved.session, Some(ford));
+    assert_eq!(saved.notes, "First  watch.\nA bell rings.");
+    shell.click_through(&["More actions for Major event", "Delete event"]);
+    shell.update_app(|app| app.timeline.save());
+    assert!(!timeline.exists());
+    shell.click("Recent actions");
+    let finish = shell.hold_session_undo();
+    let undo = "Undo delete Major event";
+    undo_result(&mut shell, undo);
+    assert!(
+        events(&mut shell).is_empty(),
+        "Undo restored a deleted event during conversion Undo"
+    );
+    assert!(!timeline.exists());
+    shell.expect_contains(WAIT_FOR_UNDO);
+    shell.expect_unclipped(undo);
+    shell.capture("timeline-vault__undo-delete__1200x800");
+    shell.click_through(&["id:plan-add-more-button", "Major event"]);
+    assert!(events(&mut shell).is_empty(), "Session added an event");
+    shell.expect_words(WAIT_FOR_UNDO);
+    shell.click("Timeline");
+    assert_eq!(
+        shell.update_app(|app| app.sessions.timeline_destination()),
+        Some(ford)
+    );
+    shell.click("Start Day 1");
+    assert!(events(&mut shell).is_empty(), "Timeline added an event");
+    shell.expect_words(WAIT_FOR_UNDO);
+    shell.capture("timeline-vault__add__1200x800");
+    shell.click_through(&[ADD_TO, "No session", "Start Day 1"]);
+    let day = selected(&mut shell).unwrap();
+    shell.press("ctrl-s");
+    finish(&mut shell);
+    assert_eq!(ids(&mut shell), [day.as_str()]);
+    assert_eq!(on_disk(&timeline, &day).session, None);
+    let kept = fs::read(&timeline).unwrap();
+    undo_result(&mut shell, undo);
+    assert_eq!(
+        ids(&mut shell),
+        [day.as_str()],
+        "Undo restored a deleted event to a missing session"
+    );
+    shell.expect_contains("Restore the session");
+    shell.expect_unclipped(undo);
+    shell.capture("timeline-vault__deleted-session-gone__1200x800");
+    assert_eq!(fs::read(&timeline).unwrap(), kept);
+    fs::write(path, converted).unwrap();
+    shell.refresh_sessions();
+    undo_result(&mut shell, undo);
+    shell.press("ctrl-s");
+    assert_eq!(event(&mut shell, &old), saved);
+    assert_eq!(on_disk(&timeline, &old), saved);
+    assert_eq!(on_disk(&timeline, &day).session, None);
+}
+
+#[test]
+fn changing_an_events_session_waits_for_session_undo() {
+    use crate::gui::pages::sessions::tests::{WAIT_FOR_UNDO, add_mill, converted_vault};
+    let mut shell = converted_vault("timeline-move-during-undo");
+    let ford = shell.selected_session().unwrap();
+    let (mill, path, words) = add_mill(&mut shell);
+    let choose = |shell: &mut Shell, name| {
+        shell.type_in("Session of this event", name);
+        shell.press("enter");
+    };
+    shell.click_through(&["id:plan-add-more-button", "Major event", "Timeline"]);
+    let old = events(&mut shell)[0].id.clone();
+    shell.click(&row(&old));
+    assert_eq!(event(&mut shell, &old).session, Some(ford));
+    choose(&mut shell, "Mill");
+    shell.press("ctrl-s");
+    let timeline = file(&mut shell);
+    assert_eq!(on_disk(&timeline, &old).session, Some(mill));
+    shell.click_through(&["Session", "Recent actions"]);
+    let finish = shell.hold_session_undo();
+    shell.click("World");
+    shell.press("ctrl-z");
+    shell.expect_contains("The change is still being saved.");
+    shell.click("Timeline");
+    let undo = "Undo change to Session";
+    undo_result(&mut shell, undo);
+    assert_eq!(
+        event(&mut shell, &old).session,
+        Some(mill),
+        "Undo reassigned the disappearing session"
+    );
+    assert_eq!(on_disk(&timeline, &old).session, Some(mill));
+    shell.expect_contains(WAIT_FOR_UNDO);
+    shell.expect_unclipped(undo);
+    shell.capture("timeline-vault__undo-assign__1200x800");
+    shell.click_through(&[ADD_TO, "No session", "Start Day 1", "Here"]);
+    let day = selected(&mut shell).unwrap();
+    choose(&mut shell, "101");
+    assert_eq!(
+        event(&mut shell, &day).session,
+        None,
+        "assigned the disappearing session"
+    );
+    shell.expect_words(WAIT_FOR_UNDO);
+    shell.capture("timeline-vault__assign__1200x800");
+    choose(&mut shell, "Mill");
+    assert_eq!(event(&mut shell, &day).session, Some(mill));
+    shell.press("ctrl-s");
+    shell.type_in("Session of this event", "101");
+    finish(&mut shell);
+    shell.expect_unclipped("Find a session");
+    shell.press("enter");
+    assert_eq!(event(&mut shell, &day).session, Some(mill));
+    assert_eq!(on_disk(&timeline, &day).session, Some(mill));
+    shell.replace_in("Title", "At the mill");
+    shell.press("ctrl-s");
+    shell.click(&row(&old));
+    undo_result(&mut shell, undo);
+    assert_eq!(
+        event(&mut shell, &old).session,
+        Some(mill),
+        "Undo reassigned a missing session"
+    );
+    shell.expect_contains("Restore the session");
+    shell.expect_unclipped(undo);
+    shell.capture("timeline-vault__moved-session-gone__1200x800");
+    assert_eq!(on_disk(&timeline, &old).session, Some(mill));
+    assert_eq!(on_disk(&timeline, &day).title, "At the mill");
+    assert_eq!(fs::read_to_string(path).unwrap(), words);
+}
+
 /// New events go to the chosen session, and play stays in its own.
 #[test]
 fn add_to_keeps_the_live_session() {

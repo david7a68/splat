@@ -4001,8 +4001,11 @@ it, before `New session…`. Splat writes only on the press.
   keep all the files and say why. Redo gives the same IDs. Unsaved words stay in their draft, including
   words typed while the files change.
 - More than 100 files are written on another thread, and the page says so in the place of the buttons.
-  While Undo removes session IDs, play and recording wait only for those sessions. Other sessions
-  stay available, and the DM can still stop a recording.
+  While Undo removes session IDs, play, recording and new event links wait only for those sessions.
+  The DM can stop a recording, add an event with no session or choose another session.
+  Undo and Redo of an event check the links they would put back. If a session has gone, keep the
+  event as it stands. A refused Undo keeps the original words and its button. Once the session
+  returns with its original ID, the DM can try again.
 - The number of a first `New session…` follows these notes, also when the DM does not use them.
 
 ### Preparing a session
