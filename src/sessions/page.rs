@@ -2880,10 +2880,29 @@ mod tests {
         let (_dirs, [a, b]) = two_campaigns();
         let ctx = StateContext::new();
         let (mut sessions, mut book) = opened(&a);
+        let moved = a.path.join("Moved");
+        let old = sessions.folder.clone().unwrap();
+        let note = sessions.notes[0].clone();
+        fs::create_dir(old.join("Archive")).unwrap();
+        let link = old.join("Archive/One.md");
+        std::os::unix::fs::symlink(&note.path, &link).unwrap();
+        sessions.refresh();
+        assert_eq!(
+            sessions.notes.as_slice(),
+            std::slice::from_ref(&note),
+            "reading skips links"
+        );
         sessions.set_folder_text("Moved");
         sessions.folder_act(&book, FolderAct::Move);
+        let why = sessions
+            .folder_problem()
+            .expect("A linked note must stop the move");
+        assert!(why.contains("Archive/One.md is a link"), "{why}");
+        assert_eq!(crate::sessions::folder(&a).unwrap(), old);
+        assert!(link.is_symlink() && note.path.exists() && !moved.exists());
+        fs::remove_file(link).unwrap();
+        sessions.folder_act(&book, FolderAct::Move);
         assert!(says(&sessions, "Moved 2 files to Moved."));
-        let moved = a.path.join("Moved");
         let aside = a.path.join("Kept aside");
         fs::rename(&moved, &aside).unwrap();
         sessions.refresh();
