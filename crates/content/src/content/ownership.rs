@@ -5,6 +5,7 @@ use super::*;
 type Stamps = HashMap<PathBuf, crate::stamp::Stamp>;
 
 enum Changes {
+    NeedRead,
     Watched {
         watch: crate::watch::Watch,
         written: Stamps,
@@ -19,6 +20,11 @@ pub(super) struct CampaignPaths {
 }
 
 impl CampaignPaths {
+    #[cfg(test)]
+    pub(super) fn compare_files(&mut self) {
+        self.changes = Changes::Compare(HashMap::new());
+    }
+
     pub(super) fn start(root: &Path, previous: Option<Self>) -> Self {
         let watch = if let Some(previous) = previous
             && previous.root == root
@@ -46,6 +52,10 @@ impl CampaignPaths {
         }
     }
 
+    pub(super) fn require_read(&mut self) {
+        self.changes = Changes::NeedRead;
+    }
+
     pub(super) fn observe(&mut self, path: &Path) {
         if matches!(self.changes, Changes::Compare(_)) {
             self.remember(path);
@@ -57,6 +67,7 @@ impl CampaignPaths {
             && let Some(parent) = path.parent()
         {
             let files = match &mut self.changes {
+                Changes::NeedRead => return,
                 Changes::Watched { written, .. } => written,
                 Changes::Compare(folders) => folders.entry(parent.to_owned()).or_default(),
             };
@@ -76,6 +87,7 @@ impl CampaignPaths {
         let root = &self.root;
         let mut changed = HashSet::new();
         let compare = match &mut self.changes {
+            Changes::NeedRead => return Ok(None),
             Changes::Watched { watch, written } => {
                 let Some(paths) = watch.paths(root) else {
                     // Coverage was lost. Start again before reading the campaign.
@@ -129,16 +141,21 @@ impl CampaignPaths {
             let mut manifests = self.other.manifests.clone();
             for path in changed {
                 let relative = path.strip_prefix(root).expect("a path from this campaign");
-                manifests.remove(relative);
-                if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
+                let last = manifests.remove(relative);
+                if !crate::file_fault::if_there(std::fs::symlink_metadata(&path))
+                    .map_err(crate::file_fault::on_read(&path))?
+                    .is_some_and(|meta| meta.is_file())
+                {
                     continue;
                 }
                 #[cfg(any(test, feature = "test-support"))]
                 work::entry_work(work::EntryWork::FolderNote);
-                if let Ok(text) = std::fs::read_to_string(&path)
-                    && let Some(id) = manifest_id(&relative.to_string_lossy(), &text)
-                {
-                    manifests.insert(relative.to_owned(), id);
+                let claim = match std::fs::read_to_string(&path) {
+                    Ok(text) => Manifest::read(&relative.to_string_lossy(), &text, last),
+                    Err(_) => last,
+                };
+                if let Some(claim) = claim {
+                    manifests.insert(relative.to_owned(), claim);
                 }
             }
             if manifests != self.other.manifests {

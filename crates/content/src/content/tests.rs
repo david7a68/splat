@@ -152,6 +152,12 @@ fn parallel_directory_reads_preserve_order_errors_and_external_edits() {
 
 #[test]
 fn a_save_follows_the_campaigns_on_its_path() {
+    for compare in [false, true] {
+        check_campaign_saves(compare);
+    }
+}
+
+fn check_campaign_saves(compare: bool) {
     use std::fs;
     let dir = tempfile::tempdir().unwrap();
     let root = &dir.path().join("Home");
@@ -171,7 +177,15 @@ fn a_save_follows_the_campaigns_on_its_path() {
     fs::create_dir_all(root.join("Archive/Sessions")).unwrap();
     fs::write(&manifest, &own).unwrap();
     fs::write(root.join(path), "At the mill.").unwrap();
-    read_campaign(root, Some(owner)).unwrap();
+    let read = || {
+        let folder = read_campaign(root, Some(owner)).unwrap();
+        if compare {
+            let slot = folder_slot(root, Some(owner));
+            slot.paths.lock().unwrap().as_mut().unwrap().compare_files();
+        }
+        folder
+    };
+    read();
     let walks = work::folders_walked();
     let check = || check_campaign_note(root, owner, path);
     check().unwrap();
@@ -203,7 +217,7 @@ fn a_save_follows_the_campaigns_on_its_path() {
     // A sync tool may change only the contents of an unrelated file.
     let map = root.join("Archive/Sessions/Map.md");
     fs::write(&map, "The quay.").unwrap();
-    read_campaign(root, Some(owner)).unwrap();
+    read();
     fs::write(&map, &other).unwrap();
     check_campaign_note(root, owner, "Sessions/Two.md").unwrap();
     assert!(
@@ -227,7 +241,7 @@ fn a_save_follows_the_campaigns_on_its_path() {
     fs::write(root.join(extra), note("inn", "item", "splat_item: {}", "")).unwrap();
     fs::write(&manifest, &own).unwrap();
     fs::write(&nested, &other).unwrap();
-    let hidden = read_campaign(root, Some(owner)).unwrap();
+    let hidden = read();
     assert!(hidden.note(extra).is_none());
     assert!(hidden.text(extra).is_none());
     assert!(!hidden.plain_notes().any(|(name, _)| name == path));
@@ -236,17 +250,88 @@ fn a_save_follows_the_campaigns_on_its_path() {
     assert!(visible.note(extra).is_some());
     assert!(visible.plain_notes().any(|(name, _)| name == path));
     assert!(check().unwrap_err().contains(path));
+
+    // A batch checks the bytes even when all the stamps still match.
+    let local = Path::new("Sessions/Two.md");
+    let batch = || check_campaign_files(root, owner, [local, Path::new(path)].into_iter());
+    assert!(batch().unwrap_err().contains(path));
+    let before = reads();
+    assert!(batch().unwrap_err().contains(path));
+    assert!(reads() > before, "read the files again before a deletion");
     fs::remove_file(&nested).unwrap();
-    assert!(
-        read_campaign(root, Some(owner))
-            .unwrap()
-            .note(extra)
-            .is_some()
-    );
+    batch().expect("a removed manifest no longer claims its old folder");
+    assert!(read().note(extra).is_some());
+
+    // A malformed or temporarily unreadable campaign still owns its notes.
+    for damaged in [
+        other
+            .replace("splat_name: Sample", "splat_name: \"Sample")
+            .into_bytes(),
+        other.replace("splat_namespace: sample", "").into_bytes(),
+        other.replace(&visitor.to_string(), "broken").into_bytes(),
+        vec![0xff],
+        Vec::new(),
+    ] {
+        fs::write(&nested, &other).unwrap();
+        assert!(check().is_err());
+        if let Ok(text) = std::str::from_utf8(&damaged) {
+            assert!(Entry::parse("Archive/Game.md", text).is_err(), "{text}");
+        }
+        fs::write(&nested, &damaged).unwrap();
+        assert!(
+            check().is_err(),
+            "a damaged manifest cannot release the folder"
+        );
+        assert!(batch().is_err(), "no deletion in the damaged campaign");
+        assert!(read().note(extra).is_none());
+        assert!(check().is_err());
+        check_campaign_note(root, owner, "Sessions/Two.md").unwrap();
+        fs::write(&nested, &own).unwrap();
+        check().expect("the repaired file belongs to the open campaign");
+    }
+
+    // The broken file can arrive before any read, with no usable ID.
+    fs::remove_file(&nested).unwrap();
+    read();
+    let broken = other.replace("splat_name: Sample", "splat_name: \"Sample");
+    assert!(another_campaign(owner, "Archive/Game.md", &broken));
+    assert!(!another_campaign(visitor, "Archive/Game.md", &broken));
+    fs::write(&nested, &broken).unwrap();
+    assert!(read().note(extra).is_none());
+    fs::remove_file(&nested).unwrap();
+    read();
+    fs::write(&nested, other.replace(&visitor.to_string(), "wrong")).unwrap();
+    assert!(read().note(extra).is_none());
+    let reason = check().unwrap_err();
+    assert!(reason.contains("Archive/Game.md"), "{reason}");
+    fs::remove_file(&nested).unwrap();
+    fs::write(
+        &manifest,
+        own.replace("splat_name: Sample", "splat_name: \"Sample"),
+    )
+    .unwrap();
+    assert!(read().note(extra).is_some());
+    check().expect("damage to the open manifest does not block every note");
+    fs::write(&manifest, own.replace(&owner.to_string(), "wrong")).unwrap();
+    assert!(read().note(extra).is_some());
+    batch().expect("a broken root ID does not claim a foreign campaign");
+
+    // A duplicate sorts before Campaign.md and cannot override either owner.
+    fs::write(&manifest, &own).unwrap();
+    fs::write(&nested, &other).unwrap();
+    fs::create_dir_all(root.join("Archive/Backup")).unwrap();
+    let copy = root.join("Archive/Backup/Game.md");
+    fs::write(&copy, &own).unwrap();
+    assert!(read().note(extra).is_none());
+    assert!(batch().is_err());
+    fs::write(&manifest, &other).unwrap();
+    assert!(check_campaign_note(root, owner, "Sessions/Two.md").is_err());
+    fs::remove_file(&copy).unwrap();
+    fs::write(&manifest, &own).unwrap();
 
     // A fresh load remembers a manifest under a custom name, too.
     fs::write(&nested, &own).unwrap();
-    read_campaign(root, Some(owner)).unwrap();
+    read();
     fs::write(&nested, &other).unwrap();
     assert!(check().unwrap_err().contains(path));
     fs::rename(root, dir.path().join("Offline")).unwrap();
