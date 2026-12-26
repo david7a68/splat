@@ -4215,8 +4215,9 @@ If a Session link in Timeline.md would move an event to another session or lose 
 files as they are. Name the file to rename. Show which file each affected Session link must name
 before the DM tries again.
 Before Undo removes a session ID, check the files and the open drafts. Keep the ID if play, a recording,
-a processing job, a scene draft, a tracker change or a Timeline event still needs it. Apply the same check
-to Undo of a separation and Undo of **Use them as sessions**.
+a processing job, a scene draft, a tracker change or a Timeline event still needs it. A fight started from
+the plan needs that session’s ID until the fight ends, even if the DM pauses during setup. Apply the same
+check to Undo of a separation and Undo of **Use them as sessions**.
 
 **Last time.** One line above the draft, beside **Events** where there is room, links the previous session and
 shows its recap: the words under **What happened**, else the recap of its newest processed recording, else the

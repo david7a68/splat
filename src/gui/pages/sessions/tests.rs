@@ -6749,7 +6749,7 @@ fn undo_use(shell: &mut Shell, then: impl FnOnce(&mut Sessions)) -> Option<Strin
             .id;
         let why = crate::design::acts::undo(sessions, |sessions| &mut sessions.acts, id);
         // Start the write before the next keystroke, as the app does after dispatch.
-        sessions.answer_identity_undo(&mut root.app.timeline);
+        sessions.answer_identity_undo(&mut root.app.timeline, || root.app.encounters.saved_runs());
         let why = why.or_else(|| {
             sessions
                 .acts
