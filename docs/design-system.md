@@ -4607,8 +4607,8 @@ Where the search has less than 160 px, the kinds become one menu button. With no
 the list ends.
 Beside its title, a row shows each fact whole or not at all. A warning has its own line below the title. It
 comes and goes when the DM leaves `How long`, and never between a press and its release. So the rows below stay
-in place as the DM types, and a press meets the row under it. The row of the open event stays whole when the line
-comes.
+in place as the DM types, and a press meets the row under it. If the row was fully visible, keep it
+whole when the warning appears, even when the press opens another event.
 Use `No session` in both the filter and the event. Explain on the empty page that days count story time.
 The search reads titles, places, notes, results and checks. The Timeline prepares its index in the background
 when the page opens. While that work is in progress, a search shows `Searching events…` and keeps the total
