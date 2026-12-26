@@ -1908,8 +1908,9 @@ active one. An entry that the DM opened stays open, and one that the list opened
 entry. A search has its own order, the best match first, and no headings.
 
 **An entry that the list did not open.** A link, `Open in Library`, `Create entry`, a copy, `Show the original`
-and `Open it` follow one rule. A new entry and a copy open in Markdown with the keyboard in the editor. The
-others open to read.
+and `Open it` follow one rule. A new entry and a copy open with the keyboard in the editor.
+Use the DM’s last choice of `Edit` or `Markdown` when the entry has a form. Otherwise use
+`Markdown`. The others open to read.
 
 | The page | The entry |
 | --- | --- |
@@ -2112,8 +2113,9 @@ one row names it with `Show`. Name and places scroll above Save, reroll and Disc
 
 **Trackers** is a view of Lookup, never a third panel. Ctrl+T shows it, and Ctrl+T again shows what Lookup
 held, or closes the panel when Ctrl+T opened it. Its search field stands where the search of Lookup stands.
-Ctrl+K and `Lookup` always go to the search with its words selected, also from inside Lookup. Escape closes the innermost menu or field first, then the panel.
-Close closes the panel. A tile stays open. Ctrl+K in a note edits a link ([Links in a note](#links-in-a-note)).
+`Lookup` and Ctrl+K select the search words, even inside Lookup. In a note Ctrl+K can
+[edit a link](#links-in-a-note) or resume a command. Ctrl+P and Ctrl+O go to Lookup in either case.
+Escape closes the innermost menu or field first, then the panel. Close closes the panel. A tile stays open.
 Ctrl+T restores the last tracker control and scroll position. When a notice is due, clear the search
 and start at the top. Focus the search when the last control is gone or outside that view, and the setup action when no
 tracker is in play.
@@ -3157,8 +3159,8 @@ stat block takes a part of that room, and the text is 400 to 530 px wide. When t
 keeps a reader's measure beside that, the text stands at its left. Else the order is roster, groups, loot,
 text, Fight options, so a long roster beside a stat block at 1920 px puts the text below the window. The text starts at eight rows, or fewer in a low window, and grows with its words up to a
 quarter of the window. The two columns scroll together.
-The rating stays in view above them. With Lookup open, the page and Lookup share the width so that the roster,
-the finder and Lookup stay side by side.
+The rating stays in view above them. With Lookup open, use the width left for the editor.
+Below 760 px, the tabs let the DM switch between roster and finder beside Lookup.
 
 **The finder.** `6 ghoul` finds the ghoul and adds six: `6 ×` stands at the button. While the search finds a
 name that starts with that number, the number is part of the name. The `CR` menu starts with `Fits the party`,
@@ -3194,11 +3196,12 @@ Say how many members can join when not all can (`2 can join · XP 100`), in the 
 the fight. Name each other member with its line and its cause. The readable members can still join. `Keep as a later wave`
 needs a group with no fault.
 
-**Changes** opens below its row, with the keyboard in Display name. `Done` or Escape closes it and keeps
+**Edit** opens a form below its row, with the keyboard in Display name. `Done` or Escape closes it and keeps
 unfinished words in the draft. Each number offers Same, Set to or Add, with the printed value beside Same and
 the result below the stepper. Set to and Add select the number for typing. Set to fixes the value even
-if it matches the printed one. The preview says `Fixed at 21` in that case. An impossible result names the limit in the same place. The form also holds
-conditions and effects, the note, the loot and, in a roster, side, initiative group and starting HP. D&D Beyond
+if it matches the printed one. The preview says `Fixed at 21` in that case. An impossible result names the
+limit in the same place. Expand `More changes` for conditions and effects, the note and the loot.
+A roster also has side, initiative group and starting HP. D&D Beyond
 decides the HP of a player while the encounter syncs. The form says so.
 
 A clean encounter or group follows changes to its file in place. Copy gives the original draft followed by
@@ -3276,8 +3279,8 @@ is armed the column says `HIT` and gives the chance to hit.
 - In a list with more rows, from 760 px the roster uses the regular type and a separate states column. Below
   that it uses the compact type. When the rows do not fit at 52 px, a roster from 560 px wide or with ten rows or more keeps the states
   beside HP and lets the rows shrink to 28 px (32 px from 760 px wide). Else the states go below the name.
-- The name takes at most 432 px. Keep a copy number or a tag when a name is cut. In a narrow roster a name of up
-  to 120 px is whole before the conditions get more, and a longer one takes the width that no state needs.
+- The name takes at most 432 px. Keep a copy number or short note when a name is cut. In a narrow roster,
+  keep names up to 120 px whole before giving conditions more room. Longer names use the width left.
 - **What gives way in a narrow row**, from the first to the last: the words of the note and
   the facts at the end, the conditions after the first (they go into the count), the result of a roll, the mark of the
   note, the first condition, the end of the name, what waits for the DM, and the HP with its change. `Plan::new` gives the HP, what waits and the name their room, and
@@ -3985,11 +3988,12 @@ session of today. When a session of
 today was not played yet, Ctrl+J leaves the evening of an earlier day for it. **Resume session** and
 **End play** stand in the header, in the play bar and in the Notes panel, which
 shows no other session while the offer waits. During a fight that goes on after a restart, the panel shows the
-note of its session. When that fight ends, the panel stays open with the offer. No new work goes to the session
-in play until the DM accepts. When the note is missing, unreadable, or in two files, the offer stands in its
-place and says why it must wait. During a fight that goes on, the panel says what is wrong with the note. **Resume session** shows its session first: it closes **Templates**, and a form without changes. When it
-then does nothing, the page says why. The live section follows a renamed heading. When its heading is gone or
-repeated, the DM chooses the section again.
+note of its session and takes new notes for it. When that fight ends, the panel stays open with the offer.
+Otherwise new work waits until the DM accepts. When the note is missing, unreadable, or in two files,
+the offer takes its place and says why it must wait. In a continuing fight, the panel names the fault.
+**Resume session** shows its session first. It closes **Templates** and a form without changes. If it
+cannot resume, the page says why. The live section follows a renamed heading. When its heading is gone
+or repeated, the DM chooses the section again.
 
 The offer ends with **Resume session**, with **End play** or when another session is played. A delete of the
 session takes the offer away, and the Undo of the delete puts it back.
@@ -4116,7 +4120,8 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
   change other words, a style or a link, changes nothing, and the editor says why. `[` a second time, with nothing
   between, opens the link picker for them, as Ctrl+K does.
 - Ctrl+Z and Ctrl+Shift+Z step through the draft's edits over all blocks. A pause of 1.5 seconds, a space after
-  80 bytes, or a paste starts a new step. An act of the app on the note ends that history.
+  80 bytes, or a paste starts a new step. Adding a fight link from the picker and ticking a scene
+  are edits in this history. A removal from the plan has its own named Undo.
 
 A key that adds, moves or takes away marks acts only when the note then shows the same words, and each block that
 the DM did not select keeps its kind, level, parent, number and style. An item that begins a list keeps the number
@@ -4254,9 +4259,9 @@ The note is the plan, and shows it whole. One function finds the plan section, f
 (`sessions::plan_section`). It is **Plan for tonight**, at any heading level. Without that heading it is the first
 heading whose whole text is one of these, in any case: Plan, The plan, Tonight, Tonight’s plan, Plan for the
 session, Session plan, Prep, Session prep, Preparation, Scenes. A level 1 heading is a title and does not count.
-A heading inside Recap, Secrets and clues, What happened, Open threads, Next time or Loot and rewards does not
-count. The plan ends at the next heading of its own level or higher, and at the first of these sections below it,
-at any level. Only the plan section gives planned fights and groups: a link elsewhere in the note plans nothing.
+A heading inside Recap, Recap of last time, Secrets and clues, What happened, Open threads, Next time or
+Loot and rewards does not count. The plan ends at the next heading of its own level or higher, or when
+one of these sections starts at any level. Only a link in the plan section plans a fight or group.
 
 Splat adds its lines at the end of the plan section, and refuses when the note would not show them. When the note
 has none, the act adds `## Plan for tonight` at the end of the note, and its result says so. The empty **Events**
@@ -4631,10 +4636,11 @@ write names its target and changes the newest valid layout; a target that is gon
     Delete on a tab of its title line removes only that tab.
     When another tile has the same title, the result names the place: `Removed “Party” in Table, column 1, row 1.`
     Name the obstacle or the least span when a key cannot act. F2 renames the grid, in Play too.
-  - **Add.** `Add tile` lists the kinds, each with one muted line that says what it shows (`Spec::about`), then
-    **Entry** and an empty tile. Section asks for a heading and Quick actions for its actions first; Cancel
-    leaves the grid as it was. The new tile gets the keyboard. A free cell under the pointer shows `Add tile here` with the same
-    menu as `Add tile`, and the tile goes there; an empty grid shows it at its top.
+  - **Add.** `Add tile` and `Add tab` list **Entry** first, then the kinds, each with one muted line
+    that says what it shows (`Spec::about`). `Add tile` also offers an empty tile.
+    Section asks for a heading and Quick actions for its actions first. Cancel leaves the grid as it was.
+    The new tile gets the keyboard. A free cell under the pointer shows `Add tile here` with the same menu
+    as `Add tile`. The tile goes there. An empty grid shows it at the top.
   - **Grids.** `Add grid` asks for the name, with `Grid N` filled in, and adds nothing before the DM confirms.
     `⋯` holds `Rename…`, `Duplicate grid`, `Move left`, `Move right` and `Remove grid`. The last grid cannot be
     removed (`A DM screen has at least one grid.`). A right-click, Shift+F10 or the Menu key on the name of a grid
@@ -4844,9 +4850,11 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   copy.
 - Arrows move by position, Page Up and Page Down visit each place in order, and Enter, a double-click or **Pin
   here** pins. Escape goes back without a write. On the DM screen the hint of `Pin…` says that it can be
-  dragged, and a drag selects no words of the reader. A drag of an entry over the grid in Play adds a tab over a
-  tile's whole area, and a tile over a free one.
-- A pin to a section needs one heading of that name, checked again at the pin. When the layout changed, say
+  dragged, and a drag selects no words of the reader. In Play a drop near an edge splits the tile if both
+  parts fit. The rest of the tile takes a tab. A drop in free space adds a tile. When the tiles
+  stack in one column, a drop adds a tab only. Use the map to choose free space.
+- A pin to a section of a named note needs one heading of that name. Check it again when the DM pins it.
+  A Section tile for this session can name a heading before the DM writes it. When the layout changed, say
   `The grid changed. Refresh the map and choose again.`
 - On the DM screen, bring the chosen tile into view. On another page, the result says
   `Pinned “Aboleth” to the DM screen, with “Party” in Table.` with **Show**, which goes to that tab, and Undo.
@@ -4920,7 +4928,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - A long rest that the DM only adds to the Timeline heals nobody. Its result says so
   (`The party’s HP stays as it is.`) and offers **Start at full HP**.
 - Without a connection or a linked player, a party rest goes on the Timeline of the session in play at once,
-  with Undo. A long rest gives everyone full HP at the start of the next fight. A short rest spends no Hit Dice.
+  with Undo. A counted long rest supplies full HP under the
+  [starting HP rule](sessions-and-timeline.md#starting-hp-and-rests).
+  A party short rest spends no Hit Dice.
   A double click is one rest. A later press adds one more, and the result counts them:
   `Added 2 long rests to Session 8.` Each Undo takes the last one back, with its tick in the plan. When the DM
   changed that line since, the plan keeps it and says why. An event that changed or went no longer
@@ -5155,7 +5165,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   its order (`Book::play`). Party and the setup of a fight count the rests that the play of the session on the page
   would order (`Sessions::ordered_with`), so both show the number that Play gives. When the sheet can change again, the
   layer shows both numbers with `Send Splat’s value` and `Use D&D Beyond’s value`.
-- One rule gives this HP: `Story::start` in `crates/campaign/src/party_hp.rs`. The story has the fights and the rests
+- `Story::start` in `crates/campaign/src/party_hp.rs` gives each player’s
+  [starting HP](sessions-and-timeline.md#starting-hp-and-rests). The story has the fights and the rests
   in the order of play, and a number of the DM keeps its place in it. The page shows the answer. Each setup and a
   member who comes late read the same answer from a `Carry`, which only the story can make. A setup keeps for each
   player a `Mark`: how far it read the story, the sheet and the page, and the number that the DM set in the setup,

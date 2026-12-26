@@ -337,11 +337,12 @@ The one count of standard hours, computed from the timeline, whatever world the 
 One meeting of the table, with its notes in a Markdown file in the campaign's folder.
 
 **Session being played**:
-The session started by **Play session**, a live fight or a recording. History and preparation
-leave play alone. Quick notes,
+The session started by **Play session**, a fight from the DM screen, live combat or a recording.
+Opening setup from Encounters, reading History and preparing a note leave play alone. Quick notes,
 automatic World Log entries, party rests, recording and combat share this session.
 It stays active until End play or a deliberate switch. After a restart it is still in play, and takes
-work again when the DM selects Resume session.
+work again when the DM selects Resume session. A live fight that continues after restart
+can already take notes for its session.
 _Avoid_: Playing, current session (the one that takes new events, also with no session in play).
 
 **Played session**:
@@ -389,12 +390,14 @@ session's note. The note's `carried_from` and `carried_parts` say what it carrie
 state stays inside one session.
 
 **Carried state**:
-Each player's HP and temporary HP from the last fight of the session being played, which the next run starts
-from. A long rest the DM counts for starting HP starts everyone at full instead. A long rest one player's
-sheet took from Party or the DM screen replaces that player's value until a later fight.
+Each player’s HP and temporary HP from their last fight in the session since a counted long rest.
+Without a later fight, that rest gives full HP where Splat knows the maximum. A newer correction
+on Party takes priority. A confirmed long rest for one player on their sheet sets aside their
+last fight until they fight again or Splat closes.
+See [Starting HP and rests](docs/sessions-and-timeline.md#starting-hp-and-rests).
 
 **Party rest**:
-A short or long rest the DM takes in play, from the DM screen or **Events** of the session being played.
+A short or long rest the DM takes in play from **Party**, the DM screen or the live session’s **Events**.
 It adds a Timeline event and a long rest counts for starting HP. With a connection it asks before
 sending the rest once to each eligible sheet on D&D Beyond. A rest for one player goes to that sheet
 only. Planning a rest adds a scene reminder. Recording a rest adds a historical event, with a separate

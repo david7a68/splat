@@ -44,7 +44,9 @@ whole note as text or to read the text of a built-in entry.
 [Built-in SRD source package](srd-import.md)
 
 Readers accept links such as `[[Name]]`, `[[Name#Heading]]` and `[[Name|text]]`.
-If several entries have the same name, choose one. Use Alt+Left and Alt+Right
+For a link by name, a campaign copy takes the place of its original when
+both match. If several entries still match, choose one. A link by ID keeps
+its destination. Use Alt+Left and Alt+Right
 to go back and forward. These keys follow Lookup’s history while the keyboard
 is in Lookup. Elsewhere they follow the window’s history.
 
@@ -98,13 +100,17 @@ Splat leaves the note in place until you move it.
   will no longer be included automatically.
 - **Included automatically** lists requirements you have not chosen directly. Open
   a row’s menu to see which notes need it.
-- Select **Copy to…** to make an independent copy. Check the destination and
-  dependencies before selecting **Copy**. If a package copy requires a
-  campaign entry, **Copy 2 entries** keeps the link between the copies.
-  Escape keeps your changes for the next time you copy that entry. **Clear changes**
-  resets the form and offers **Undo clear**. The copy opens in the editor, and
-  **Show the original** goes back. For a creature, use **Add to** with the name of
-  the open encounter or group. Undo the addition before you undo the copy.
+- Select **Copy to…** to make an independent copy. Check the destination.
+  A package copy can include private campaign entries it needs. Open
+  **Review files and fields** and check each file before you share it.
+  Choose **Copy** for one file. For several files the button shows the
+  count, such as **Copy 2 entries**. Splat links the copies to each other.
+  Before copying, Escape keeps the form for next time. **Clear changes**
+  resets it and offers **Undo clear**.
+- The copy opens in your chosen editor, or in **Markdown** if the entry
+  has no form. The result offers **Undo** and **Show the original**.
+  For a creature, use **Add to** with the name of the open encounter or
+  group. Undo the addition before you undo the copy.
 
 Splat routes imported D&D Beyond definitions to enabled package notes that list
 their IDs in `splat_dndbeyond_ids`. Other definitions go into the **Campaign

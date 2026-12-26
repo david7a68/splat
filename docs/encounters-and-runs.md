@@ -5,10 +5,14 @@
 Select a row in **Encounters** to see its roster, notes and loot. **Resume fight**
 opens a saved fight at its current turn. **Edit encounter** opens the prepared encounter.
 
-1. Select **New encounter** and enter a name.
-2. Under **Add participants**, use **Party** to add one or all party members.
-   **Creatures** lets you search and filter creatures and NPCs with a stat block.
-   Select a name to see its stat block in Lookup. **Recent** puts the last
+1. Select **New encounter** and enter a name. The roster starts with the
+   party from the last saved sheets. In **Party** under **Add participants**,
+   remove or add individual members. **Add party** adds missing members.
+2. In **Creatures**, search and filter creatures and NPCs with a stat block.
+   Select a name to read the stat block in the editor. Choose **Results**
+   or press Escape to return to the search. For a separate reader, choose
+   **Open in Lookup** from the result’s menu. In a narrow editor, switch
+   between **Roster** and **Add participants**. **Recent** puts the last
    twelve creatures you added in this window and campaign first. Hover over
    **Add** to see how the creature would change the starting XP and difficulty.
    In **Groups**, **Add** puts available members in the starting roster.
@@ -63,7 +67,8 @@ Under **Loot**, type a reward and press Enter, or choose one of these actions.
   select **Save rolls for play**. You can leave a preview and return to it in the same encounter.
 
 When the picker opens beside the roster, **Participants** brings back the
-creature search. To give a creature its own loot, select **Edit** on its roster row.
+creature search. To give a creature its own loot, select **Edit** on its
+roster or group row and expand **More changes**.
 
 ## Prepare an encounter group
 
@@ -111,9 +116,9 @@ join, repair the group before copying it.
    party's side keep their turns at 0 HP. A healed monster takes its turns
    again. Absent participants keep their initiative and state when they return.
 
-To match a miniature, give a row a short tag: **Tag** in the row
-menu, or the **Tag** field in **Edit**. The roster shows the
-tag after the name, the Log records it, and Undo takes it away.
+To match a miniature, choose **Short note** in the row menu, type a note
+such as `Red base` and select **Set short note**. You can also change it in
+**Edit**. The note appears after the name and in the Log. Undo reverses it.
 
 To change initiative during combat, select the total, type the new value and
 press Enter. Escape keeps the old value. The current participant keeps its turn.
@@ -250,7 +255,9 @@ Dice rolls again, even when Amount still contains a number.
 | Ctrl+1 to 9 | Arm an action for one use. On a linked sheet, Tab to any attack and press Enter or Space. |
 | Ctrl+G | Add to fight |
 | Ctrl+R | Before combat: roll NPC initiative |
-| Ctrl+K | Search in Lookup, from every place. Escape closes it |
+| Ctrl+K | Search in Lookup. In a note this can [edit a link](app-behavior.md#navigation-and-narrow-windows) or resume a command |
+| Ctrl+P or Ctrl+O | Search in Lookup, even from a note. Escape closes Lookup |
+| Ctrl+Shift+K | Look up selected words |
 | Ctrl+J | Toggle Notes |
 | Ctrl+T | Toggle Trackers |
 
@@ -267,16 +274,28 @@ creature that exists only in this run. You can select a participant, then reopen
 **Add to fight** to finish the entry. A made-up name can have up to 120 characters.
 When you change creatures, the fields keep your edits. Choose **Reset to defaults**
 to clear those edits and keep the selected creature.
-Use **Find a group** to select a group. To make one, type a new name and choose
-**New group**. For an existing group, choose **Add** or drag it
-onto the initiative list. Enter a total to use it for the whole group. Clear
-the field to roll using the campaign's initiative rule. A group that cannot
-join now does not drag; its hover says why, and so does Enter in its total.
+
+In **Find a creature or a group**, select a group. To make one, type a
+new name and choose **Make a group with this name**. With no groups yet,
+choose **New group**.
+
+**Fight after** shows the new total XP and difficulty when Splat can
+calculate them. Point at the name to see how much XP the group adds.
+Check any warnings about members who cannot join.
+
+- If the initiative field says **Roll** or **Side**, select **Add** once
+  to roll initiative or use the side’s initiative. You can also drag the
+  group onto the initiative list.
+- To give the group one total, type it in **Initiative** and press Enter
+  or select **Add**. If the field says **Total**, you must enter one.
+  If the group cannot join, point at its name to see why. If you can
+  type a total, pressing Enter also gives the reason.
 
 A party member who is not in the fight shows under **Party not in the
 fight**. Enter their total, or leave it blank to roll their own initiative,
-and choose **Add**. Before the fight begins, a blank total stays blank, and the page also
-offers **Add** beside the names. They join with the HP they had after the session's last fight or rest.
+and choose **Add**. Before the fight begins, a blank total stays blank.
+You can also choose **Add** beside the name. Check the member’s
+[starting HP](sessions-and-timeline.md#starting-hp-and-rests) on Party.
 For a member marked absent, choose **Mark present** to use their previous total.
 If they have no total, enter one first or leave the field blank to put them last.
 
@@ -352,7 +371,7 @@ is open. They end when you close the run or Splat; the fight itself stays
 saved.
 
 For NPC initiative, choose identical NPC groups, individual rolls, one
-group per side, or the encounter's initiative groups. **Roll NPC initiative**
+group per side, or the encounter's initiative groups. **Roll NPCs**
 uses the campaign's choice and leaves player totals in place. Use the arrow
 beside it to change the rule for one roll.
 
@@ -364,15 +383,17 @@ turns in your campaign. A fight uses the choice that was saved when it started.
 ### Choose what goes to character sheets
 
 **Combat sync** under **Fight options** is on by default for encounters in a linked
-campaign. With sync on, players start from their sheets. Changes to current
+campaign. The fight keeps its own choice when you reopen it. With live
+sync, linked players start from their sheets. Changes to current
 and temporary HP, death saves, official conditions, spent spell slots,
 Heroic Inspiration and supported limited uses can go back to those sheets.
 Concentration, custom effects, initiative, inventory charges and notes stay
 in Splat.
 
 For a test or flashback, turn the encounter option off. The run then starts
-from local copies and starting overrides. In a run, select **Start combat sync**
-to start sync for all linked players or **Stop sync** to stop it for everyone.
+from [Party and any starting values you set](sessions-and-timeline.md#starting-hp-and-rests).
+In a run, select **Start combat sync** for all linked players or **Stop sync**
+to stop it for everyone.
 **Sync on · Not connected** means the fight will sync when you connect.
 Use **Edit** to check a player's values. This leaves the fight's sync setting
 unchanged. An ended run can finish pending sync
