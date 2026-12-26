@@ -11,6 +11,9 @@ fn gallery_layouts() {
     let views = harness::layouts("gallery-controls", Seed::Campaign, |shell| {
         shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
         shell.capture_layout("gallery-controls");
+        shell.expect_contains(
+            "Save or discard the open note first. Earlier result (Undo failed) · Removed “Rook”.",
+        );
         let header = shell.expect_unclipped("Page header");
         for part in [
             "Open dialog",

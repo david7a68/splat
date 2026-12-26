@@ -549,6 +549,11 @@ impl Trackers {
                 if let Err(why) = trackers.swap_entries(&press.entries, &mut removed, Some(&press))
                 {
                     if removed.is_none() {
+                        if why == LEDGER_CHANGED && trackers.entry_missing(&press.entries) {
+                            trackers.acts.forget(press.id);
+                            let why = "Trackers.md changed. An entry is missing. Check the tracker’s history.";
+                            return Err(crate::design::acts::refused_undo(why, &press.words));
+                        }
                         trackers.refused_undo(&press, &why);
                     }
                     return Err(why);
@@ -602,6 +607,21 @@ impl Trackers {
         }
     }
 
+    /// After a refused write, commit has read the file again. Only a readable file
+    /// can show that an entry is gone. A moved file can still be put back.
+    fn entry_missing(&self, entries: &[Entry]) -> bool {
+        if !matches!(self.baseline, Some(Some(_))) || self.unreadable.is_some() {
+            return false;
+        }
+        let own = ids(entries);
+        let present = self
+            .ledger
+            .changes
+            .iter()
+            .filter(|e| own.contains(e.id.as_str()));
+        present.count() < own.len()
+    }
+
     /// When later changes need this press, offer to review what would go with it.
     fn refused_undo(&mut self, made: &Made, why: &str) {
         let Some(act) = self.acts.show_result(made.id) else {
@@ -611,24 +631,29 @@ impl Trackers {
         if !why.starts_with("Undo or delete “") {
             return;
         }
-        let place = history::Place::Result(made.object.clone());
-        let review = self.deletion(place, &made.entries[0]);
-        if !review.entries.is_empty()
-            && removal(
-                &self.rules,
-                &self.today,
-                &self.ledger,
-                &review.entries,
-                false,
-            )
-            .is_ok()
+        let entries = with_dependents(&self.ledger, &made.entries[0]);
+        if entries.is_empty()
+            || removal(&self.rules, &self.today, &self.ledger, &entries, false).is_err()
         {
-            let review = Rc::new(review);
-            let ask = move |trackers: &mut Self| trackers.wants_review = Some(review.clone());
-            if let Some(act) = self.acts.show_result(made.id) {
-                act.offers.push(("Review delete…".into(), Rc::new(ask)));
-            }
+            return;
         }
+        let place = history::Place::Result(made.object.clone());
+        let id = made.id;
+        let ask = move |trackers: &mut Self| {
+            // A sync since Undo can change the values, or the entries themselves.
+            let review = trackers.deletion(place.clone(), &entries[0]);
+            if review.entries == entries {
+                trackers.wants_review = Some(Rc::new(review));
+            } else {
+                if let Some(act) = trackers.acts.show_result(id) {
+                    act.offers.clear();
+                }
+                trackers
+                    .acts
+                    .refuse("Trackers.md changed. Check the tracker’s history.");
+            }
+        };
+        act.offers.push(("Review delete…".into(), Rc::new(ask)));
     }
 
     /// The act to add to the Timeline, while no later change touched what it changed.

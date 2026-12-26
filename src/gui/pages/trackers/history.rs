@@ -192,13 +192,13 @@ fn history_row(
         };
         *state = Some((now, entry.id.clone(), deletion.clone()));
         let mut label = deletion.label.clone();
-        if !deletion.related.is_empty() {
+        if deletion.together() {
             label.push('…');
         }
         let item = kit::MenuItem::new(label)
             .detail(deletion.detail.clone())
             .on_click(kit::clicked(cx, move |root| {
-                if !deletion.related.is_empty() {
+                if deletion.together() {
                     root.pages.trackers.history.deleting = Some((now, deletion.clone()));
                 } else {
                     root.app.trackers.delete(&deletion);
@@ -242,22 +242,29 @@ pub(crate) fn dialog(
     }
     pending.take_if(|(made, _)| *made != now);
     let deletion = pending.as_ref()?.1.clone();
-    let (what, act) = match deletion.related.as_slice() {
-        [] => (
-            "keeps the later changes. Splat counts their values again.",
-            "Delete",
-        ),
-        _ => ("also removes these changes.", "Delete together"),
-    };
-    let mut words = format!("Deleting “{}” {what}", deletion.name);
-    let mut last = None;
-    for (session, change) in &deletion.related {
-        if last != Some(session) {
-            let session = session_words(root, *session);
-            words.push_str(&format!(" {session}:"));
+    let mut describe = |words: &mut String, entries: &[(Option<Uuid>, String)]| {
+        let mut last = None;
+        for (session, change) in entries {
+            if last != Some(session) {
+                let session = session_words(root, *session);
+                words.push_str(&format!(" {session}:"));
+            }
+            last = Some(session);
+            words.push_str(&format!(" {change}"));
         }
-        last = Some(session);
-        words.push_str(&format!(" {change}"));
+    };
+    let act = if deletion.together() {
+        "Delete together"
+    } else {
+        "Delete"
+    };
+    let mut words = format!("You selected “{}”.", deletion.name);
+    describe(&mut words, &deletion.press);
+    if !deletion.related.is_empty() {
+        words.push_str(" Deleting it also removes these changes.");
+        describe(&mut words, &deletion.related);
+    } else if !deletion.together() {
+        words.push_str(" Deleting it keeps the later changes. Splat counts their values again.");
     }
     let cancel = |root: &mut SplatRoot| root.pages.trackers.history.deleting = None;
     let delete = kit::clicked(cx, |root| {

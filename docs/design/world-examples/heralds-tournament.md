@@ -196,5 +196,5 @@ Change the Rival Track's `2 to 5` to `2–5`.
 - The final sum: elapsed time − 15 × souls (up to 5) − 5 × Favor.
 - Player levels in D&D Beyond.
 - Note lines: seal sources on `seals`, "Coming for the party" on a rival, and the operator on `activation`.
-- The d6 wandering check before a wandering table. The d6 can be rolled with the run's dice control or on the table.
+- First roll a d6 to check for wandering, with the run's dice control or on the table. If a wandering encounter occurs, roll a separate d8 on the wandering table for that time.
 - A rival whose team is out stays in the list. Its `members` value shows 0.

@@ -314,7 +314,7 @@ Read the part's doc comment and its callers. See
 | --- | --- | --- |
 | Respond to a key or button | [`on_act`, `clicked` and `on_edit`](../src/gui/kit/mod.rs) update the view and request a frame. `on_window_act` gives the handler the window and context | What changes and, for `on_window_act`, when to request a frame |
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
-| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane and sends completed actions to the [window](../src/gui/kit/results.rs) | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
+| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs) | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. Use `reason_line` for a reason in a fixed header. The window can show a short result in that space when it is empty. See [The save row](#the-save-row) |
 | Set a yes or no choice | [`Checkbox` and `Switch`](../src/gui/kit/checkbox.rs) wrap the words inside the press target | Supply the label, state and action. Use a switch when the change takes effect at once |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. Use `Message::confirm_replace` for the same question when the other choice saves a copy. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
@@ -470,7 +470,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Part | Call | Use |
 | --- | --- | --- |
 | Action handler | `on_act(cx, change)`, `clicked(cx, change)`, `on_edit(cx, change)`, `on_window_act(cx, act)` | Use `on_act` for Enter or Escape, `clicked` for a button and `on_edit` for a value. Each requests a frame. Use `on_window_act` to move focus or handle a key that can do nothing. Its handler calls `cx.notify()` when needed |
-| Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The window shows one timed result in a free header line or over the foot of the page. Return refusals to the pane. `guarded` checks each Undo. See [Messages and results](#messages-and-results) |
+| Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The window shows one timed result in a free header line or over the foot of the page. Return refusals to the pane. A failed Undo gives the reason first, then the earlier result. `guarded` checks each Undo. See [Messages and results](#messages-and-results) |
 | Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().steady(bool).on_save(f).on_discard(f).on_cancel(f).reason_line(action)` | The state, Discard or Cancel, and Save. A blank `reason_line` can hold a short result. See [The save row](#the-save-row) |
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | Words that are cut with `…` give their own hint with the whole words, in a `Button`, a `Link` and a drop-down too. Add none by hand, and put no raw words in a `.truncate()` box. When the row has its own hint, one hint shows with both. During a selection that rests on the words, no hint covers it. `text::still_line` cuts with no hint, for an object that the DM is moving. `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows each search term as typed. It also marks each word in a term, because the search finds those words apart: `ferry-man` marks `ferry man` and `ferry` alone. It leaves out a word of one letter and the words of a term with a space. A session row opens at the first word of the search that its title and date do not hold |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
@@ -1176,6 +1176,7 @@ Keep each step in its owner's `design::acts::Acts`. Pass the visible acts to `ki
 refusals, warnings and questions for the pane. A refusal ends at the next act, at an Undo, or when the pane
 opens another object (`Acts::open`). Use `warn` for an uncertain result and `ask` for a
 decision. They stay with their object until the DM acts on them or dismisses them.
+After a refused Undo, report that Undo failed and why. Label the original message as an earlier result.
 A result can offer other actions, such as `Update N links`. The one that takes something away is
 `offer_removal`: it stands last and in red.
 A result that leads to the next steps of the evening stays at the foot of its page too (`Acts::ask_next`), in a
@@ -1226,7 +1227,8 @@ no keyboard equivalent, such as taking back the file of a pasted picture.
 A button takes back its named step. Ctrl+Shift+Z restores that step, if it supports Redo. Ctrl+Z
 takes back the newest change that still applies. A scene task names its scene. Check that one scene
 and one task still match. A refused or locked step leaves the key order. Give the reason.
-A refused Undo keeps its button for another try. A refused Redo leaves only the reason.
+A refused Undo keeps its button while a retry can help. If a tracker entry is missing from a readable
+ledger, end just that step (`Acts::forget`) and direct the DM to the history. A refused Redo leaves only the reason.
 Check the object, dependencies and drafts before writing. Keep later words. An action with no Undo asks first.
 
 A later edit in the same paragraph, row or property stops the step. Keep each entry under its
@@ -2219,7 +2221,10 @@ Use the title row or the search row so the list keeps its height; in a narrow ti
 When the value falls back and no roll, `Done` or `Dismiss` names the notice, it ends
 (`<name> is no longer due.`), and Undo brings it back. Start
 with the tracker, line and mark it reached, then the notice’s words. Each table has its own `Roll <heading>` button and a field for a roll at the table,
-with its results below. Bring the new result into view for a roll or a typed die.
+with its results below. Show the die and the table name even while the DM types. Keep the field
+in place when the button changes to `Use roll`. If the title is too long for the button, show it
+above both controls. The screen reader names the notice, table, die and next name for each control.
+Bring the new result into view for a roll or a typed die.
 Two tables with one heading add their place and dice (`Roll Encounters (2, 1d8)`). A
 table with names rolls for the next one and says how many are done; after the last, the button
 and the field go, and the keyboard goes to what comes next in the notice. An Undo or Redo of a notice out of view shows the
@@ -2239,6 +2244,8 @@ for each name, `XS` under its heading. Fit its actions between the name and the 
 Reserve a sign and three digits, or more for a longer goal or value, so the actions stay in place.
 Omit the Enter hint in this shorter field.
 A tracker with one value has its name, actions and value on one line in the same way, with History and its menu at the end.
+When a button would lose its label beside the value, put the value with the name and give the actions
+the full width below. Include the tracker in the spoken names of repeated actions in the panel and tiles.
 An action that asks for an amount ends with
 `…` and keeps the width of its name and field, so no other action moves when it opens. The hint lists all effects.
 Show a fixed change beside the label when the label has no number and the action changes only this line. Enter applies the number and Escape cancels.
@@ -2246,7 +2253,9 @@ Leaving a changed value, including closing Trackers, applies it once. On a click
 button comes up, before the action runs. Switching programs keeps the field open. An unchanged number
 closes the field without a write, even if the spelling changed. An action with a typed amount waits for
 Enter. Keep a wrong number or a refused write with its reason until the DM edits or cancels.
-If the field goes away first, name the value, tracker and reason in the results. Never retry on close.
+Show the rejected number and the current value with the reason. Update the current value after a press
+or an Undo, even while the rejected number stays in the field. If the field goes away first,
+name the value, tracker and reason in the results. Never retry on close.
 
 When a press on a value or an action in Trackers, or its Undo, changes the notices above the list, the list
 keeps its place under a still pointer. Where the scroll cannot do this, leave blank room above the notices or
@@ -2269,8 +2278,9 @@ each tracker and day mark in play has a fold, `<name> history <N>`, with its sta
 for each entry: its session where that changes,
 its words, the value it left, and a menu with `Delete tracker change`. The note's problems stand first.
 Build only the rows in view. A deletion takes the rest of its press and the entries of a notice that it
-raised. When it takes more than its own entry, ask first: name each change and its session, then `Cancel`
-and `Delete together`. The result names what went with it and has an Undo.
+raised. When it takes more than one entry, even from the same press, ask first. Name each change,
+its session and the value it left, including the selected entry. Use the values in the history when the
+review opens. Offer `Cancel` first, then `Delete together`. The result names what went with it and has an Undo.
 
 **Copies.** `Copy to…` opens a dialog with Destination, Copy name (selected) and Folder, and says what it will
 write. The folder starts as the kind's own, as for a new entry, and holds each entry that the copy takes

@@ -607,6 +607,12 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
+    /// A step whose entry disappeared can no longer be undone. An Undo in progress
+    /// reports its reason as a refusal, with no button to try the same step again.
+    pub fn forget(&mut self, id: ResultOrder) {
+        self.here.retain(|act| act.id != id);
+    }
+
     /// The steps from before `when` cannot go back or forward any more.
     pub fn forget_before(&mut self, when: ResultOrder) {
         self.here.retain(|act| act.id > when);
@@ -714,6 +720,11 @@ impl<W: ?Sized> Acts<W> {
         let act = Step::next(steps, redo)?;
         Some(act.choice(act.owner.as_deref().unwrap_or(&act.object)))
     }
+}
+
+/// The original result may no longer be true.
+pub fn refused_undo(why: &str, previous: &str) -> String {
+    format!("{why} Earlier result (Undo failed) · {previous}")
 }
 
 /// Both keys and named buttons move the same step.

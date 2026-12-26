@@ -641,6 +641,15 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     let lost = change("c-10000001", "seals", Some("Party"), -3, "Lose seal");
     write_ledger(&mut shell, vec![lost]);
     shell.expect_unclipped(in_table("wide", "Seals · Party: −3"));
+    let words = fs::read_to_string(note(&mut shell)).unwrap();
+    changed(
+        &mut shell,
+        &words.replace("label: Crowd loves it", "label: Enter room"),
+    );
+    shell.screen_reader();
+    for tracker in ["Elapsed race time", "Crowd Favor"] {
+        shell.accessible("Button", &format!("{tracker} · Enter room"));
+    }
 }
 
 #[test]
@@ -761,6 +770,82 @@ fn a_result_stays_clear_of_the_button_that_made_it() {
 }
 
 #[test]
+fn tracker_controls_in_a_four_column_lookup_tile() {
+    let sizes = crate::gui::harness::layouts("tracker-controls", Seed::Campaign, |shell| {
+        use crate::gui::kit::measure::width;
+        crate::gui::pages::trackers::tests::race_in_play(shell);
+        shell.click("DM screen");
+        let tile = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+          { "id": "look", "col": 0, "row": 0, "cols": 4, "rows": 12, "tabs": [{ "id": "view", "kind": "lookup" }] }
+        ] } ] }"#;
+        write_screen(shell, tile);
+        shell.press("ctrl-t");
+        shell.capture_layout("tracker-tile-actions");
+        for label in [
+            "Enter room",
+            "Cistern or Sands",
+            "Reach Kitchens seal",
+            "Alcove rest",
+            "Fight minute…",
+            "Collect soul",
+        ] {
+            let button = shell.expect_unclipped(label);
+            let words = shell.expect_unclipped(&format!("label:{label}"));
+            let needed = shell.update(|_, window, _| width(window, Type::Body, label));
+            assert!(
+                words.size.width + px(1.) >= needed,
+                "{label}: {words:?} needs {needed:?}"
+            );
+            assert!(button.size.height >= MIN_TARGET);
+        }
+        let heading = shell.expect_text(Query::under("trackers-scroll", "Elapsed race time"));
+        assert!(
+            heading.size.height <= Type::Strong.line_px() * 2.,
+            "{heading:?}"
+        );
+        shell.expect_unclipped("Set value: Elapsed race time");
+        shell.expect_unclipped("History of Elapsed race time");
+        shell.expect_unclipped("More actions for Elapsed race time");
+        let first = shell.expect_unclipped("Enter room");
+        let span = shell.expect_unclipped("Collect soul").bottom() - first.top();
+        let visible = shell.whole_rows("trackers-action-");
+        for n in 1..=2 {
+            shell.click_at(first.center());
+            assert_eq!(clock(shell), 10 * n);
+            shell.expect_focus("Enter room");
+            assert_eq!(shell.expect_unclipped("Enter room"), first);
+        }
+        assert_eq!(shell.due_count(), 1);
+        shell.click("Show notice");
+        shell.expect_focus("Roll Rival Track");
+        let field = shell.target_starting(
+            Query::from("Enter a roll for Rival Track").role(gpui::Role::TextInput),
+        );
+        let empty = shell.expect_unclipped(&field);
+        let die = |shell: &mut Shell| shell.expect_text(Query::under("trackers-scroll", "1d6"));
+        let before = die(shell);
+        assert!(empty.contains(&before.center()));
+        let wandering = shell
+            .target_starting(Query::from("Enter a roll for Wandering").role(gpui::Role::TextInput));
+        let d8 = shell.expect_text(Query::under("trackers-scroll", "1d8"));
+        assert!(shell.expect_unclipped(&wandering).contains(&d8.center()));
+        shell.type_in(&field, "6");
+        shell.expect_focus(&field);
+        assert_eq!(shell.expect_unclipped(&field), empty);
+        assert_eq!(die(shell), before);
+        shell.expect_unclipped("Use roll · Rival Track");
+        shell.capture_layout("tracker-tile-roll");
+        shell.press("enter");
+        shell.expect_words("Next Keyring · 1 of 3 rolled");
+        (span, visible)
+    });
+    assert!(sizes.minimum.1 < sizes.narrow.1, "{sizes:?}");
+    assert!(sizes.narrow.0 > sizes.desktop.0, "{sizes:?}");
+    assert!(sizes.compact.1 < sizes.desktop.1, "{sizes:?}");
+    assert!(sizes.desktop.0 > sizes.full_4k.0, "{sizes:?}");
+}
+
+#[test]
 fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     let mut shell = race("screen-trackers-lookup", SIZES[1]);
     let lookup = r#"{ "id": "none", "col": 0, "row": 4, "cols": 8, "rows": 8, "tabs": [{ "id": "view", "kind": "lookup" }] }"#;
@@ -797,13 +882,15 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.click("Show notice");
     shell.expect_focus("Roll Rival Track");
     // A roll that the DM types stays through another act and the rail.
-    shell.type_in("Enter a roll for Rival Track", "6");
+    let field = shell
+        .target_starting(Query::from("Enter a roll for Rival Track").role(gpui::Role::TextInput));
+    shell.type_in(&field, "6");
     shell.click(Query::under("trackers-scroll", "Enter room"));
     shell.click_through(&[
         "id:nav-trackers",
         "First due notice",
         "Undo: Enter room",
-        "Use roll",
+        "Use roll · Rival Track",
     ]);
     assert!(shell.has_text(|words| words.contains(": 6 · ")));
     shell.capture("screen-trackers-lookup__01-notice__1920x1080");
