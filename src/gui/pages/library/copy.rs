@@ -44,7 +44,7 @@ fn review(
     cx: &mut Context<SplatRoot>,
 ) -> kit::Dialog {
     let places = destinations(&root.app.campaigns);
-    let waits = dialog.prepare(&places);
+    let waits = dialog.prepare(&places, &root.app.campaigns, &root.ctx);
     let to = dialog.selected(&places);
     let choices = places.iter().map(|place| (place.key(), place.words()));
     let choose = kit::Dropdown::keyed(
@@ -137,7 +137,7 @@ fn review(
     let last = dialog.last_plan().zip(to);
     let slot = || kit::v_flex().gap(XS).col_start(1).row_start(1);
     let shown = last.map(|(plan, to)| {
-        let lines = slot().children(files(dialog, plan, to));
+        let lines = slot().children(files(plan, to));
         lines.when(planned.is_none(), Styled::invisible)
     });
     let instead = match dialog.error() {
@@ -173,7 +173,7 @@ fn review(
 }
 
 /// The files that the copy writes, and the entries that must be there.
-fn files(dialog: &CopyDialog, plan: &CopyPlan, to: &Destination) -> Vec<AnyElement> {
+fn files(plan: &CopyPlan, to: &Destination) -> Vec<AnyElement> {
     let path = |relative: &str| kit::secondary_text(format!("Will create {}/{relative}", to.label));
     let full = plan.root.join(&plan.relative);
     let own = div()
@@ -182,21 +182,26 @@ fn files(dialog: &CopyDialog, plan: &CopyPlan, to: &Destination) -> Vec<AnyEleme
         .child(path(&plan.relative));
     let mut lines = vec![own.into_any_element()];
     for shared in &plan.shared {
-        let because = match plan.shared.len() {
-            1 => format!("{} links to it", dialog.source.entry.name),
-            _ => "a copied entry links to it".to_owned(),
+        let parents = splat_campaign::and_list(&shared.required_by);
+        let link = if shared.required_by.len() == 1 {
+            "links"
+        } else {
+            "link"
         };
-        let words = format!("Also copies {}, because {because}.", shared.name);
+        let words = format!(
+            "Also copies {}, because {parents} {link} to it.",
+            shared.source
+        );
         lines.push(kit::secondary_text(words).into_any_element());
         lines.push(path(&shared.relative).into_any_element());
     }
     let needed = &plan.dependencies;
-    if needed.is_empty() {
+    if plan.shared.is_empty() && needed.is_empty() {
         lines.push(kit::secondary_text("Copies no other entry.").into_any_element());
-    } else if (needed.iter()).any(|name| plan.shared.iter().all(|file| file.name != *name)) {
+    } else if !needed.is_empty() {
         let title = format!("Required entries: {}", needed.len());
         lines.push(kit::group_heading(&title, 0, false).into_any_element());
-        let names = needed.iter().map(|name| kit::body_text(name.clone()));
+        let names = needed.iter().map(|(name, _)| kit::body_text(name.clone()));
         lines.extend(names.map(IntoElement::into_any_element));
     }
     lines

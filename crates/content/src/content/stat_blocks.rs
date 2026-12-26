@@ -715,6 +715,7 @@ const SPELL_FLAGS: &[(&str, &str)] = &[("Ritual", "ritual"), ("Concentration", "
 const COMPONENTS: &[(&str, &str)] = &[("V", "verbal"), ("S", "somatic"), ("M", "material")];
 fn spell(table: &Table, fields: &mut Mapping, flags: &mut Vec<Flag>, has: impl Fn(&str) -> bool) {
     let mut spell = Mapping::new();
+    let mut duration_requires_concentration = false;
     for &(name, key) in SPELL_ROWS.iter().chain(SPELL_FLAGS) {
         let Some(raw) = read(table, &[name], flags) else {
             continue;
@@ -774,6 +775,7 @@ fn spell(table: &Table, fields: &mut Mapping, flags: &mut Vec<Flag>, has: impl F
                     Value::Sequence(parts)
                 }
                 "duration" => {
+                    duration_requires_concentration = super::spell::plain_duration(s).is_some();
                     spell.insert(
                         "concentration".into(),
                         lower.starts_with("concentration").into(),
@@ -796,6 +798,16 @@ fn spell(table: &Table, fields: &mut Mapping, flags: &mut Vec<Flag>, has: impl F
             .into())
         });
         if let Some(Some(value)) = value {
+            if key == "concentration"
+                && value.as_bool() == Some(false)
+                && duration_requires_concentration
+            {
+                let line = printed_row(table, name).map_or(table.header[0].line, |row| row[0].line);
+                flags.push(Flag::of(
+                    FlagKind::ConcentrationConflict, line,
+                    "Duration says Concentration. Set Concentration to Yes or remove it from Duration.".into(),
+                ));
+            }
             spell.insert(key.into(), value);
             if let Some(material) = material_value {
                 spell.insert("material".into(), material);

@@ -2,16 +2,18 @@
 use crate::{
     campaigns::Campaigns,
     content_workspace::{
-        CampaignDocument, Catalogue, CopyPlan, CopyRefusal, CopySource, EntryUse, Made,
+        CampaignDocument, Catalogue, Closure, CopyPlan, CopyRefusal, CopySource, EntryUse, Made,
         WholePackages, check_destination, note_id,
     },
     library::{OwnerKey, copy_folder, read_disk},
     lookup::EntryFile,
+    persistence::Campaign,
     state_context::StateContext,
 };
-use splat::content::Entry;
+use splat::content::{Entry, links};
 use splat_content::recovery;
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
@@ -216,29 +218,163 @@ impl<T> Loading<T> {
     }
 }
 
+/// A destination's name links. Keep the campaign's choices and use the
+/// catalogue's existing name index, including paths and aliases.
+pub struct CopyNames {
+    catalogue: Arc<Catalogue>,
+    selected: HashSet<Uuid>,
+    other: HashSet<String>,
+    last: splat_content::memo::Memo<Option<String>>,
+}
+
+impl CopyNames {
+    pub fn new(
+        catalogue: &Arc<Catalogue>,
+        campaign: &Campaign,
+        document: Option<&CampaignDocument>,
+        used: &Closure,
+    ) -> Self {
+        let sessions = document.and_then(|doc| crate::session_notes::folder_of(doc).ok());
+        let notes = crate::lookup::other_notes(catalogue, campaign, sessions, |role| {
+            role != crate::world::Role::Transcript
+        });
+        Self {
+            catalogue: Arc::clone(catalogue),
+            selected: used
+                .direct
+                .iter()
+                .chain(used.required.keys())
+                .copied()
+                .collect(),
+            other: notes.flat_map(|entry| links::names_of(&entry)).collect(),
+            last: splat_content::memo::Memo::new(1),
+        }
+    }
+
+    /// The roster can ask again each frame while the name stays the same.
+    pub fn warning(&self, name: &str, source: Option<Uuid>, path: &str) -> Option<String> {
+        let id = source.as_ref().map_or(&[][..], |id| id.as_bytes());
+        self.last
+            .get_or(&[name.as_bytes(), id, path.as_bytes()], || {
+                self.campaign_warning(name, source, path, &HashSet::new())
+            })
+    }
+
+    fn campaign_warning(
+        &self,
+        name: &str,
+        source: Option<Uuid>,
+        path: &str,
+        required: &HashSet<Uuid>,
+    ) -> Option<String> {
+        let name = links::fold(name.trim());
+        let files = self.catalogue.links().files_named(&name);
+        let candidates = files.into_iter().filter_map(|entry| {
+            let item = self.catalogue.entries.get(&entry.id)?;
+            let used = if item.private {
+                // A creature being renamed is already indexed under its file and aliases.
+                source.is_some() || entry.path != path
+            } else {
+                self.selected.contains(&entry.id) || required.contains(&entry.id)
+            };
+            (used && crate::lookup::is_content(entry)).then_some(entry.id)
+        });
+        let found = links::campaign_copies_first(candidates.collect(), |id| {
+            let item = &self.catalogue.entries[&id];
+            if !item.private {
+                return None;
+            }
+            self.catalogue
+                .resolve(&links::copy_origin(&item.entry)?)
+                .ok()
+        });
+        // A new campaign copy hides only its own source. A plain note or a
+        // duplicate cannot be that source.
+        let another = self.other.contains(&name) || found.iter().any(|&id| Some(id) != source);
+        if another {
+            Some(name_taken_warning(
+                "In this campaign, a link by name asks which one to open.",
+            ))
+        } else if !found.is_empty() {
+            Some(name_taken_warning(
+                "In this campaign, links by name then open the copy.",
+            ))
+        } else {
+            None
+        }
+    }
+}
+
 struct Contents {
     catalogue: Arc<Catalogue>,
     whole: WholePackages,
+    names: Option<CopyNames>,
 }
 
-fn load(source: &CopySource, campaigns: &Campaigns, ctx: &StateContext) -> Loading<Contents> {
+fn load(
+    source: &CopySource,
+    target: Option<Uuid>,
+    campaigns: &Campaigns,
+    ctx: &StateContext,
+) -> Loading<Contents> {
     let modules = campaigns.modules().to_vec();
     let campaign = source.campaign.clone();
     let active = campaigns.active_campaign();
+    let target = target.and_then(|id| campaigns.campaign(id)).cloned();
     Loading::Checking(ctx.background(move || {
+        // Resolve requirements in the source. The destination's private notes
+        // must never resolve a reference on the other campaign's behalf.
         let catalogue = Catalogue::load(&modules, campaign.as_ref())?;
-        let whole = active
-            .and_then(|active| CampaignDocument::load(&active).ok())
-            .map(|document| document.whole_packages(&catalogue))
-            .unwrap_or_default();
-        Ok(Contents { catalogue, whole })
+        let destination = |to: &Campaign| {
+            if campaign.as_ref() == Some(to) {
+                Ok(Arc::clone(&catalogue))
+            } else {
+                Catalogue::load(&modules, Some(to))
+            }
+        };
+        let (names, whole) = if let Some(target) = target {
+            let destination = destination(&target)?;
+            // Lookup can still see the campaign's own files when its choices are unreadable.
+            let document = destination
+                .campaign_files
+                .as_ref()
+                .and_then(|folder| CampaignDocument::from_folder(&target, folder).ok());
+            let used = document
+                .as_ref()
+                .map(|document| destination.closure(&document.selections, target.id))
+                .unwrap_or_default();
+            let names = CopyNames::new(&destination, &target, document.as_ref(), &used);
+            (Some(names), WholePackages::default())
+        } else {
+            let document = active
+                .as_ref()
+                .and_then(|active| CampaignDocument::load(active).ok());
+            let names = active.and_then(|active| {
+                let destination = destination(&active).ok()?;
+                Some(CopyNames::new(
+                    &destination,
+                    &active,
+                    document.as_ref(),
+                    &Closure::default(),
+                ))
+            });
+            let whole = document
+                .map(|document| document.whole_packages(&catalogue))
+                .unwrap_or_default();
+            (names, whole)
+        };
+        Ok(Contents {
+            catalogue,
+            whole,
+            names,
+        })
     }))
 }
 
 /// What Splat knows about the copy that the answers ask for.
 enum Review {
     Due,
-    Ready,
+    Ready(Option<String>),
     /// The name or the folder needs another word.
     Unfit(&'static str),
     /// Splat could not check or write the copy.
@@ -273,6 +409,8 @@ pub struct CopyDialog {
     pub focus_name: bool,
     pub review_files: bool,
     contents: Loading<Contents>,
+    /// The campaign whose name links are being checked.
+    checking: Option<Uuid>,
     review: Review,
     /// The last copy that Splat could plan. It keeps its place in the dialog until the next one.
     plan: Option<CopyPlan>,
@@ -285,8 +423,10 @@ impl CopyDialog {
             .active_id()
             .filter(|active| from != Some(*active))
             .map(|active| (true, active));
+        let checking = destination.map(|(_, id)| id);
         Self {
-            contents: load(&source, campaigns, ctx),
+            contents: load(&source, checking, campaigns, ctx),
+            checking,
             first_destination: destination,
             destination,
             name: source.entry.name.clone(),
@@ -361,7 +501,7 @@ impl CopyDialog {
             self.source = source;
         }
         self.review = Review::Due;
-        self.contents = load(&self.source, campaigns, ctx);
+        self.contents = load(&self.source, self.checking, campaigns, ctx);
         // The button goes away.
         self.focus_name = true;
     }
@@ -379,7 +519,20 @@ impl CopyDialog {
     }
 
     /// Plans the copy. Returns what it still waits for.
-    pub fn prepare(&mut self, destinations: &[Destination]) -> Option<&'static str> {
+    pub fn prepare(
+        &mut self,
+        destinations: &[Destination],
+        campaigns: &Campaigns,
+        ctx: &StateContext,
+    ) -> Option<&'static str> {
+        let target = self
+            .destination
+            .and_then(|(campaign, id)| campaign.then_some(id));
+        if target != self.checking {
+            self.review = Review::Due;
+            self.checking = target;
+            self.contents = load(&self.source, target, campaigns, ctx);
+        }
         self.contents.poll();
         let contents = match &self.contents {
             Loading::Ready(contents) => contents,
@@ -404,8 +557,9 @@ impl CopyDialog {
             );
             self.review = match plan {
                 Ok(plan) => {
+                    let warning = self.name_warning(to.campaign, &plan);
                     self.plan = Some(plan);
-                    Review::Ready
+                    Review::Ready(warning)
                 }
                 Err(CopyRefusal::Words(why)) => Review::Unfit(why),
                 Err(CopyRefusal::Check(why)) => Review::Refused(why),
@@ -420,7 +574,7 @@ impl CopyDialog {
     /// The copy that the answers ask for.
     pub fn plan(&self) -> Option<&CopyPlan> {
         self.last_plan()
-            .filter(|_| matches!(self.review, Review::Ready))
+            .filter(|_| matches!(self.review, Review::Ready(_)))
     }
 
     pub fn last_plan(&self) -> Option<&CopyPlan> {
@@ -529,9 +683,34 @@ impl CopyDialog {
     }
 
     pub fn same_name_warning(&self) -> Option<String> {
-        let (campaign, _) = self.destination?;
-        let source = self.source.entry.name.trim().to_lowercase();
-        name_taken_warning(&self.name, campaign, |lower| lower == source)
+        match &self.review {
+            Review::Ready(warning) => warning.clone(),
+            _ => None,
+        }
+    }
+
+    fn name_warning(&self, campaign: bool, plan: &CopyPlan) -> Option<String> {
+        let Loading::Ready(contents) = &self.contents else {
+            return None;
+        };
+        if campaign {
+            let required: HashSet<_> = plan.dependencies.iter().map(|(_, id)| *id).collect();
+            let names = contents.names.as_ref()?;
+            return names.campaign_warning(&self.name, Some(self.source.entry.id), "", &required);
+        }
+        let lower = links::fold(self.name.trim());
+        let catalogue = contents
+            .names
+            .as_ref()
+            .map_or(&contents.catalogue, |names| &names.catalogue);
+        let matches = catalogue.links().files_named(&lower);
+        let other = contents
+            .names
+            .as_ref()
+            .is_some_and(|names| names.other.contains(&lower));
+        (other || matches.into_iter().any(crate::lookup::is_content)).then(|| {
+            name_taken_warning("If a campaign uses both, a link by name asks which one to open.")
+        })
     }
 }
 
@@ -578,18 +757,6 @@ pub fn destinations(campaigns: &Campaigns) -> Vec<Destination> {
         .collect()
 }
 
-pub fn name_taken_warning(
-    name: &str,
-    campaign_copy: bool,
-    taken: impl FnOnce(&str) -> bool,
-) -> Option<String> {
-    let name = name.trim();
-    (!name.is_empty() && taken(&name.to_lowercase())).then(|| {
-        let effect = if campaign_copy {
-            "In this campaign, links by name then open the copy."
-        } else {
-            "If a campaign uses both, a link by name asks which one to open."
-        };
-        format!("Another entry has this name. {effect} Links with an id do not change.")
-    })
+fn name_taken_warning(effect: &str) -> String {
+    format!("Another entry has this name. {effect} Links with an id do not change.")
 }

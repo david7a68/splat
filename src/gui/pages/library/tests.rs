@@ -817,15 +817,38 @@ fn library_conflict_layout() {
             let source = shell.library_draft();
             assert!(source.contains("Edited elsewhere.") && source.contains(SECOND_WORDS.trim()));
             assert_eq!(source.matches("splat_id:").count(), 1);
-            room
+
+            let file = package_folder(shell).join("Rules/Ash Exposure.md");
+            let (other, _) = same_name_package(shell);
+            std::fs::write(other.join("Ash.md"), format!("{}\nMoved.\n", read(&file))).unwrap();
+            std::fs::remove_file(file).unwrap();
+            shell.focus_window_again();
+            shell.expect_unclipped("Save my draft to Ash.md");
+            shell.expect_unclipped("Use disk version");
+            shell.expect_unclipped("Copy my draft");
+            shell.capture_layout("library-moved-entry");
+            shell.expect_contains("other-ashes/Ash.md");
+            let moved = shell.expect_unclipped("Library file comparison").size;
+            shell.click("Save my draft to Ash.md");
+            let replace = shell.expect_unclipped(Query::menu("Replace file"));
+            let target = shell.texts().into_iter().any(|(text, bounds)| {
+                text == "other-ashes/Ash.md" && replace.contains(&bounds.center())
+            });
+            assert!(target, "confirm the new destination beside Replace file");
+            shell.capture_layout("library-moved-confirmation");
+            (room, moved)
         },
     );
-    assert!(sizes.minimum.height < sizes.narrow.height && sizes.desktop.height < sizes.tall.height);
-    assert!(
-        sizes.minimum.width < sizes.compact.width
-            && sizes.narrow.width < sizes.desktop.width
-            && sizes.tall.width <= sizes.full_4k.width
-    );
+    for sizes in [sizes.map(|v| v.0), sizes.map(|v| v.1)] {
+        assert!(
+            sizes.minimum.height < sizes.narrow.height && sizes.desktop.height < sizes.tall.height
+        );
+        assert!(
+            sizes.minimum.width < sizes.compact.width
+                && sizes.narrow.width < sizes.desktop.width
+                && sizes.tall.width <= sizes.full_4k.width
+        );
+    }
 }
 
 #[test]
@@ -1112,7 +1135,16 @@ fn library_author_small() {
     std::fs::remove_file(&from).unwrap();
     shell.focus_window_again();
     shell.expect_unclipped("Save my draft to Ash.md");
+    shell.expect_contains("other-ashes/Ash.md");
+    shell.expect_contains("ashen-marches/Rules/Ash Exposure.md");
+    assert!(!shown(
+        &mut shell,
+        "Ashen Marches · Required by this campaign"
+    ));
     shell.capture("library-author__05-moved-to-another-package__960x640");
+    shell.click("Save my draft to Ash.md");
+    shell.expect_unclipped(Query::menu("Replace file"));
+    shell.press("escape");
     shell.click("Show file");
     let shown = shell.read(|root| root.opened_files.last().cloned());
     assert!(shown.is_some_and(|url| url.ends_with("other-ashes/Ash.md")));
@@ -4896,6 +4928,56 @@ fn share_to_package() {
         assert!(!copy.exists() && !package.join("Rules/Captain Varra.md").exists());
         assert_eq!(open_file(&mut shell).as_ref(), Some(&original));
     }
+
+    // A private file and its package namesake are separate requirements. Only the
+    // private one comes along. Its own link, not the root, requires the captain.
+    let root = shell.campaign().path;
+    let private = requires(
+        &crate::library::note_text("Patrol", "rule", None),
+        &[crate::content_workspace::EntryRef::id(varra_id)],
+    );
+    let public = crate::library::note_text("Patrol", "rule", None);
+    std::fs::write(root.join("Patrol.md"), &private).unwrap();
+    std::fs::write(package.join("Patrol.md"), &public).unwrap();
+    let patrols = [&private, &public].map(|text| {
+        crate::content_workspace::EntryRef::id(crate::content_workspace::note_id(text).unwrap())
+    });
+    let child = requires(
+        &crate::library::note_text("Night duty", "rule", None),
+        &patrols,
+    );
+    std::fs::write(root.join("Night duty.md"), child).unwrap();
+    reload(&mut shell);
+    open(&mut shell, "Made for this campaign", "Night duty");
+    reader_action(&mut shell, "Copy to…");
+    wait_for_copy_dialog(&mut shell);
+    shell.click_through(&["Destination", "Package · Ashen Marches"]);
+    shell.replace_in("Folder", "Duties");
+    wait_for_copy_dialog(&mut shell);
+    shell.expect_unclipped("Copy 3 entries");
+    shell.expect_contains("Will create Ashen Marches/Duties/Patrol.md");
+    shell.expect_contains("because Patrol · Campaign/Patrol.md links to it.");
+    shell.expect_contains(
+        "Also copies Patrol · Campaign/Patrol.md, because Night duty links to it.",
+    );
+    shell.expect_words("Patrol · Ashen Marches/Patrol.md");
+    shell.capture("share-to-package__05-private-chain__1200x800");
+    shell.press("escape");
+
+    // The new entry makes an unchosen package requirement available by name.
+    let day = requires(
+        &crate::library::note_text("Day duty", "rule", None),
+        &patrols[1..],
+    );
+    std::fs::write(root.join("Day duty.md"), day).unwrap();
+    reload(&mut shell);
+    open(&mut shell, "Made for this campaign", "Day duty");
+    reader_action(&mut shell, "Copy to…");
+    wait_for_copy_dialog(&mut shell);
+    shell.click_through(&["Destination", "Campaign · Hollow Keep"]);
+    shell.replace_in("Copy name", "Patrol");
+    wait_for_copy_plan(&mut shell);
+    shell.expect_contains("a link by name asks which one to open.");
 }
 
 fn requires(text: &str, entries: &[crate::content_workspace::EntryRef]) -> String {
@@ -4955,6 +5037,11 @@ fn copy_review_layout() {
             shell.expect_unclipped("Cancel");
             shell.expect_unclipped("Clear changes");
             if shell.size().height >= px(1080.) {
+                for name in ["Captain Varra", "Night Watch"] {
+                    shell.expect_words(&format!(
+                        "Also copies {name}, because Watch Orders links to it."
+                    ));
+                }
                 for file in ["Watch Orders", "Night Watch", "Captain Varra"] {
                     assert!(
                         shell.shows_text(&format!("Will create Ashen Marches/Rules/{file}.md"))
@@ -5104,8 +5191,6 @@ fn book_to_package() {
     reader_action(&mut shell, "Copy to…");
     wait_for_copy_dialog(&mut shell);
     shell.type_text("River Watch");
-    shell.click_through(&["Destination", "Campaign · Hollow Keep"]);
-    wait_for_copy_plan(&mut shell);
     let hollow = shell.read_app(|app| {
         app.campaigns
             .all()
@@ -5115,6 +5200,10 @@ fn book_to_package() {
             .path
             .clone()
     });
+    std::fs::write(hollow.join("River Watch.md"), "A note in Hollow Keep.").unwrap();
+    shell.click_through(&["Destination", "Campaign · Hollow Keep"]);
+    wait_for_copy_plan(&mut shell);
+    shell.expect_contains("a link by name asks which one to open.");
     let moved = hollow.with_extension("moved");
     std::fs::rename(&hollow, &moved).unwrap();
     std::fs::create_dir(&hollow).unwrap();
@@ -5357,6 +5446,18 @@ fn copy_to_two_folders() {
         }
         shell.replace_in("Folder", folder);
         wait_for_copy_plan(&mut shell);
+        if folder == "South" {
+            shell.expect_contains("a link by name asks which one to open.");
+            assert!(!shown(&mut shell, "links by name then open the copy"));
+            shell.capture("copy-two-folders__second-warning__960x640");
+            shell.replace_in("Copy name", "Captain Varra");
+            wait_for_copy_plan(&mut shell);
+            shell.expect_contains("a link by name asks which one to open.");
+            shell.replace_in("Copy name", "Aboleth");
+            wait_for_copy_plan(&mut shell);
+        } else {
+            shell.expect_contains("links by name then open the copy");
+        }
         shell.click("Copy");
         wait_for_copy(&mut shell);
         assert!(root.join(format!("{folder}/Aboleth.md")).is_file());
@@ -5706,6 +5807,30 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     assert!(shell.library_draft().contains("| Ritual | Yes |"));
     shell.scroll_into_view("Description");
     shell.capture("library-form__02-spell__1200x800");
+    let check_conflict = |shell: &mut Shell, duration: &str| {
+        let spell = shell.read_app(|app| app.library.open_file()).unwrap();
+        let saved = read(&spell);
+        shell.scroll_into_view(field("Concentration").as_str());
+        shell.click("Suggestions for Concentration");
+        shell.click(Query::menu("No"));
+        shell.settle();
+        let draft = shell.library_draft();
+        assert!(draft.contains(duration));
+        assert!(draft.contains("| Concentration | No |"));
+        shell.expect_contains("Duration says Concentration");
+        shell.press("ctrl-s");
+        shell.settle();
+        assert_eq!(read(&spell), saved);
+        assert_eq!(shell.library_draft(), draft);
+    };
+    check_conflict(&mut shell, "| Duration | Concentration, up to 1 minute |");
+    shell.click("Markdown");
+    shell.expect_contains("Duration says Concentration");
+    shell.click("Edit");
+    shell.scroll_into_view(field("Concentration").as_str());
+    shell.click("Suggestions for Concentration");
+    shell.click(Query::menu("Yes"));
+    assert!(!shown(&mut shell, "Duration says Concentration"));
     shell.click("Discard");
     // An entry with no values to fill in has its Markdown only.
     open(&mut shell, "Ash Exposure");
@@ -5714,6 +5839,20 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     assert_eq!(mode(&mut shell), Mode::Markdown);
     open(&mut shell, "Aboleth");
     shell.expect_no_target("Edit", "a built-in entry is read only");
+
+    // This spell in the book has no comma after Concentration.
+    open(&mut shell, "Protection from Evil and Good");
+    reader_action(&mut shell, "Copy to…");
+    wait_for_copy_plan(&mut shell);
+    shell.click("Copy");
+    wait_for_copy(&mut shell);
+    if mode(&mut shell) != Mode::Form {
+        shell.click("Edit");
+    }
+    check_conflict(&mut shell, "| Duration | Concentration up to 10 minutes |");
+    shell.scroll_into_view(field("Concentration").as_str());
+    shell.expect_unclipped("Save entry");
+    shell.capture("library-form__04-protection-duration__1200x800");
 }
 
 /// A wide window puts the words beside the values, and a higher one shows more of both.
@@ -5741,13 +5880,72 @@ fn the_form_uses_the_window() {
                 field.is_some_and(|field| field.bottom() <= bottom)
             };
             let labels = ["Name", "Size", "Hit Points", "Str", "Senses", "Challenge"];
-            (beside, labels.iter().filter(|label| shown(label)).count())
+            let visible = labels.iter().filter(|label| shown(label)).count();
+            let source = shell.library_draft();
+            let custom = source.replace("| Dex | 15 | +2 |  |", "| Dex | 15 | +2 | +5 |");
+            assert_ne!(source, custom);
+            shell.update_and_notify(move |root| root.app.library.edit_draft(&custom));
+            shell.scroll_into_view("id:library-field-Dex");
+            shell.replace_in("id:library-field-Dex", "18");
+            shell.replace_in("id:library-field-Str", "17");
+            shell.settle();
+            assert!(shell.library_draft().contains("| Dex | 18 | +4 | +5 |"));
+            shell.scroll_into_view("id:library-field-Skills");
+            shell.expect_contains("Dex save stays +5");
+            shell.expect_unclipped("id:library-field-Dex");
+            shell.capture_layout("library-form-kept");
+            (beside, visible)
         },
     );
     assert!(!views.minimum.0 && !views.compact.0);
     assert!(views.desktop.0 && views.full_4k.0, "the words stand beside");
     assert!(views.minimum.1 < views.desktop.1, "{views:?}");
     assert_eq!(views.tall.1, 6, "a high window shows each value");
+}
+
+#[test]
+fn spell_conflict_layout() {
+    let views = crate::gui::harness::layout(
+        "library-spell-conflict",
+        Seed::Campaign,
+        |shell| {
+            library(shell);
+            search(shell, "Ashfall");
+            open_row(shell, "Ashfall · ");
+            shell.click("Edit");
+            shell.scroll_into_view("id:library-field-Concentration");
+            shell.click("Suggestions for Concentration");
+            shell.click(Query::menu("No"));
+            shell.scroll_into_view("id:library-field-Concentration");
+        },
+        |shell| {
+            let name = shell.expect_unclipped("id:library-field-Name");
+            let duration = shell.expect_unclipped("id:library-field-Duration");
+            assert_eq!(
+                duration.size.width, name.size.width,
+                "read the full duration"
+            );
+            shell.expect_contains("Duration says Concentration");
+            shell.expect_unclipped("Save entry");
+            shell.expect_unclipped("Suggestions for Concentration");
+            let field = shell.expect_unclipped("id:library-field-Concentration");
+            let words = shell.bounds("Description");
+            let beside = words.is_some_and(|words| words.left() >= field.right());
+            let height = words.map_or(px(0.), |words| {
+                words.bottom().min(shell.size().height) - words.top()
+            });
+            (beside, height)
+        },
+    );
+    assert!(!views.compact.0 && views.desktop.0 && views.full_4k.0);
+    assert!(
+        views.minimum.1 < views.compact.1 && views.compact.1 < views.narrow.1,
+        "{views:?}"
+    );
+    assert!(
+        views.desktop.1 < views.tall.1 && views.tall.1 == views.full_4k.1,
+        "{views:?}"
+    );
 }
 
 #[test]

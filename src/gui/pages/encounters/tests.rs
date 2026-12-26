@@ -4753,6 +4753,7 @@ fn walk_md(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
 fn a_creature_made_yours_is_edited_beside_the_roster() {
     // A handwritten roster can have two rows of one creature and no slot comments.
     let mut shell = Shell::new("encounter-copy-position", Seed::Campaign);
+    std::fs::write(shell.note("Ember Cultist.md"), "Earlier scouting notes.").unwrap();
     ready(&mut shell);
     let path = shell.note("Encounters/Shrine of Cinders.md");
     let original = std::fs::read_to_string(&path).unwrap();
@@ -4767,6 +4768,9 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     let key = &rows[rows.len() - 2].key;
     shell.click_through(&[&format!("id:roster-menu:{key}-button"), "Make it yours"]);
     shell.type_text("77");
+    shell.replace_in("Name", "Ember Cultist");
+    shell.expect_contains("a link by name asks which one to open.");
+    shell.replace_in("Name", "Ember Cultist copy");
     let rename = west.replace("Shrine of Cinders", "The shrine");
     splat_campaign::file_batch::outside::write(&path, rename.as_bytes()).unwrap();
     shell.update_and_notify(|root| root.app.encounters.reload());
@@ -4814,6 +4818,11 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     shell.capture("encounter-build__15-make-it-yours__1200x800");
     expect_save_key(&mut shell, "Save creature");
     shell.type_text("77");
+    shell.replace_in("Name", "Ember Cultist");
+    shell.expect_contains("links by name then open the copy");
+    shell.replace_in("Name", "Captain Varra");
+    shell.expect_contains("a link by name asks which one to open.");
+    shell.replace_in("Name", "Ember Cultist copy");
     // The copy waits with its encounter. One more from a reader does not join the row of the copy.
     let creature = shell.roster_lines().pop().unwrap().creature.unwrap();
     let id = shell.read_app(|app| app.encounters.open.id().unwrap());

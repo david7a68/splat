@@ -82,6 +82,8 @@ pub enum FlagKind {
     CreatureNotFound,
     #[serde(skip)]
     PrintedValueUsed,
+    #[serde(skip)]
+    ConcentrationConflict,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

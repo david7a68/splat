@@ -49,8 +49,6 @@ struct Typed {
     words: String,
     before: Arc<str>,
     revision: Revision,
-    /// The modifier or the saving throw did not follow this score.
-    kept: bool,
 }
 
 /// Where the keyboard goes in the form.
@@ -171,11 +169,6 @@ impl Library {
         (typed.label == label && typed.revision == self.draft.revision()).then_some(typed)
     }
 
-    /// The DM changed this score, and its modifier or its saving throw stays as the DM wrote it.
-    pub fn score_keeps(&self, label: &str) -> bool {
-        self.typed_now(label).is_some_and(|typed| typed.kept)
-    }
-
     pub fn set_field(&mut self, label: &'static str, words: &str) {
         let before = match self.typed_now(label) {
             Some(typed) => Arc::clone(&typed.before),
@@ -185,11 +178,9 @@ impl Library {
         // The table has all the words of the field or none, so no part of them stays after a discard.
         self.edit_draft(text.as_deref().unwrap_or(&before));
         self.refuse_words(label, text.is_none().then(|| words.to_owned()));
-        let changed = self.draft.as_str() != &*before;
         self.fields.typed = Some(Typed {
             label,
             words: words.to_owned(),
-            kept: changed && form::keeps(&before, label),
             before,
             revision: self.draft.revision(),
         });

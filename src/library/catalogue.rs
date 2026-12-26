@@ -707,6 +707,13 @@ impl Loaded {
                 return Some("Keep the package namespace unchanged.".into());
             }
         }
+        if let Some(flag) = entry
+            .flags
+            .iter()
+            .find(|flag| flag.kind == content::layout::FlagKind::ConcentrationConflict)
+        {
+            return Some(flag.message.clone());
+        }
         let known: Vec<_> = old.into_iter().flat_map(own_names).collect();
         let taken = own_names(entry).any(|name| {
             !known.contains(&name) && self.at(What::Is, &name).iter().any(|&other| other != at)

@@ -2704,7 +2704,9 @@ pub struct CopyPlan {
     source_path: Option<PathBuf>,
     source_text: String,
     dependency_files: Vec<(PathBuf, Arc<str>)>,
-    pub dependencies: Vec<String>,
+    /// Labels for the review and IDs that become available by name after the copy.
+    /// These requirements stay in their original packages.
+    pub dependencies: Vec<(String, Uuid)>,
     pub shared: Vec<SharedCopy>,
     only_in_campaign: Option<String>,
 }
@@ -2713,6 +2715,9 @@ pub struct SharedCopy {
     pub relative: String,
     pub text: String,
     pub name: String,
+    /// The original file and the entries whose links require this copy.
+    pub source: String,
+    pub required_by: Vec<String>,
 }
 
 type SavedCopy = (Entry, FileAct<Option<String>, String>);
@@ -2788,15 +2793,14 @@ impl CopyPlan {
         catalogue: &Catalogue,
     ) -> Result<Self, CopyRefusal> {
         Self::check_name(&source.entry, name)?;
-        let mut dependencies = BTreeSet::new();
         let mut queue = VecDeque::from([&source.entry]);
         let mut seen = BTreeSet::from([source.entry.id]);
-        let mut required_by = BTreeMap::<Uuid, Vec<Uuid>>::new();
+        let mut required_by = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
         let mut only_in_campaign = None;
         while let Some(entry) = queue.pop_front() {
             for reference in Self::requirements(entry, catalogue)? {
                 let id = catalogue.resolve(&reference)?;
-                required_by.entry(id).or_default().push(entry.id);
+                required_by.entry(id).or_default().insert(entry.id);
                 if !seen.insert(id) {
                     continue;
                 }
@@ -2804,10 +2808,59 @@ impl CopyPlan {
                 if dependency.private && destination_campaign != Some(dependency.owner) {
                     only_in_campaign.get_or_insert_with(|| dependency.entry.name.clone());
                 }
-                dependencies.insert(dependency.entry.name.clone());
                 queue.push_back(&dependency.entry);
             }
         }
+        // A shared file can itself need a private file. Every parent on the way back
+        // to the source must be copied too, so its link can point at the new file.
+        let mut copying = BTreeSet::new();
+        if only_in_campaign.is_some() {
+            copying.extend(
+                seen.iter()
+                    .copied()
+                    .filter(|id| catalogue.entries.get(id).is_some_and(|e| e.private)),
+            );
+            let mut pending = VecDeque::from_iter(copying.iter().copied());
+            while let Some(id) = pending.pop_front() {
+                for &parent in required_by.get(&id).into_iter().flatten() {
+                    if copying.insert(parent) {
+                        pending.push_back(parent);
+                    }
+                }
+            }
+            copying.remove(&source.entry.id);
+        }
+        let entry = |id: &Uuid| {
+            if *id == source.entry.id {
+                &source.entry
+            } else {
+                &catalogue.entries[id].entry
+            }
+        };
+        let mut names = HashSet::new();
+        let mut repeated = HashSet::new();
+        for name in seen.iter().map(|id| entry(id).name.as_str()) {
+            if !names.insert(name) {
+                repeated.insert(name);
+            }
+        }
+        let label = |id: &Uuid| {
+            let note = entry(id);
+            if !repeated.contains(note.name.as_str()) {
+                return note.name.clone();
+            }
+            let owner = match catalogue.entries.get(id) {
+                Some(indexed) if !indexed.private => catalogue.package_label(indexed.owner),
+                _ => "Campaign".to_owned(),
+            };
+            format!("{} · {owner}/{}", note.name, note.path)
+        };
+        let mut dependencies: Vec<_> = seen
+            .difference(&copying)
+            .filter(|id| **id != source.entry.id)
+            .map(|id| (label(id), *id))
+            .collect();
+        dependencies.sort();
         let (id, file) = Self::copy_file(&source.entry, &source.text, destination, name, folder)?;
         let mut plan = Self {
             root: destination.into(),
@@ -2819,7 +2872,7 @@ impl CopyPlan {
                 .filter(|id| **id != source.entry.id)
                 .filter_map(|id| catalogue.files.get(id).cloned())
                 .collect(),
-            dependencies: dependencies.into_iter().collect(),
+            dependencies,
             source_path: source
                 .root
                 .as_ref()
@@ -2828,21 +2881,13 @@ impl CopyPlan {
             source_text: source.text.clone(),
             only_in_campaign,
         };
-        if plan.only_in_campaign.is_some() {
-            let mut copying: BTreeSet<_> = seen
-                .into_iter()
-                .filter(|id| catalogue.entries.get(id).is_some_and(|e| e.private))
-                .collect();
-            let mut pending = VecDeque::from_iter(copying.iter().copied());
-            while let Some(id) = pending.pop_front() {
-                for &parent in required_by.get(&id).into_iter().flatten() {
-                    if copying.insert(parent) {
-                        pending.push_back(parent);
-                    }
-                }
-            }
-            copying.remove(&source.entry.id);
-            plan.prepare_sharing(&source.entry, id, folder, catalogue, copying)?;
+        if !copying.is_empty() {
+            let shared = copying.into_iter().map(|id| {
+                let mut parents: Vec<_> = required_by[&id].iter().map(label).collect();
+                parents.sort();
+                (id, label(&id), parents)
+            });
+            plan.prepare_sharing(&source.entry, id, folder, catalogue, shared)?;
         }
         Ok(plan)
     }
@@ -2853,10 +2898,10 @@ impl CopyPlan {
         new_id: Uuid,
         folder: &str,
         catalogue: &Catalogue,
-        copying: BTreeSet<Uuid>,
+        copying: impl Iterator<Item = (Uuid, String, Vec<String>)>,
     ) -> Result<(), CopyRefusal> {
         let mut mapping = vec![(source, new_id)];
-        for id in copying {
+        for (id, label, parents) in copying {
             let entry = &catalogue.entries[&id].entry;
             let (_, text) = catalogue.files.get(&id).ok_or_else(|| {
                 format!(
@@ -2872,8 +2917,10 @@ impl CopyPlan {
                 )),
                 check => check,
             })?;
-            let (id, file) = Self::copy_file(entry, text, &self.root, &entry.name, folder)?;
+            let (id, mut file) = Self::copy_file(entry, text, &self.root, &entry.name, folder)?;
             mapping.push((entry, id));
+            file.source = label;
+            file.required_by = parents;
             self.shared.push(file);
         }
         let redirects = Redirects::new(mapping);
@@ -2952,6 +2999,8 @@ impl CopyPlan {
                 relative,
                 text,
                 name,
+                source: String::new(),
+                required_by: Vec::new(),
             },
         ))
     }
