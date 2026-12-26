@@ -2499,13 +2499,15 @@ campaign shows as a relative path. The encounter and group folders must stay ins
 Campaign Package. They apply to new notes and copies; Splat moves no existing note, so the help reminds the DM
 to update path links after a move by hand. The help of each folder starts with what the folder holds.
 
-**Files that a change leaves behind.** A new session folder counts what the old one keeps and says the cost:
-`If you save without moving, Splat no longer shows these files.` The run folder does the same for saved runs,
-with unreadable files and other campaigns' runs counted apart. The Save of that folder waits, disabled, and the
-warning below it offers the two choices: `Move files and save` or `Move fights and save`, and
-`Save without moving`. So a second press where Save was never moves files. Count each linked Markdown file
-or folder once. A link stops the move and leaves `Save without moving` available. An unreadable session file
-stops either change. Name the path from the session folder in both refusals. A move of runs copies only
+**Files that a change leaves behind.** Count files and symbolic links separately in the session folder.
+Count each linked Markdown file or folder once. Explain that Splat shows files from the new folder after
+`Save without moving`. The session list already skips linked files and folders. A link stops the move and
+leaves `Save without moving` available. For several links, give the number and the first path to check.
+An unreadable session file stops either change. Give paths from the session folder in both refusals.
+
+The run folder counts saved runs, unreadable files and other campaigns' runs separately. Both folders
+disable Save until the DM chooses. Below Save, offer `Move files and save` or `Move fights and save`
+alongside `Save without moving`. A second press on Save must never move files. A move of runs copies only
 verified runs of this campaign, replaces nothing, saves the setting, and then removes the unchanged originals.
 It says before the press that it has no Undo.
 

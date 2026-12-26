@@ -1037,8 +1037,8 @@ impl Sessions {
         let changed = self.folder_unsaved();
         let waits = locked.map(Cow::from).or_else(|| self.folder_wait(book));
         let waits = waits.or_else(|| {
-            let asks = self.folder_question().is_some();
-            asks.then(|| "Choose below to move the files or not.".into())
+            self.folder_keeps()
+                .map(|_| "Choose how to save below.".into())
         });
         let waits = waits.filter(|_| changed);
         design::Save {
@@ -1061,10 +1061,19 @@ impl Sessions {
     }
 
     pub fn folder_question(&mut self) -> Option<String> {
-        let kept = self.folder_keeps()?;
-        Some(format!(
-            "The current folder keeps {kept}. If you save without moving, Splat no longer shows these files."
-        ))
+        let StorageCount { files, links } = self.folder_keeps()?;
+        let mut kept = Vec::new();
+        let mut why = String::new();
+        if files > 0 {
+            kept.push(design::count(files, "file", "files"));
+            why += " If you save without moving, Splat only shows files from the new folder.";
+        }
+        if links > 0 {
+            kept.push(design::count(links, "symbolic link", "symbolic links"));
+            why += " Splat skips linked files and folders.";
+        }
+        let kept = kept.join(" and ");
+        Some(format!("The current folder keeps {kept}.{why}"))
     }
 
     pub fn folder_wait(&mut self, book: &Book) -> Option<Cow<'static, str>> {
@@ -1081,20 +1090,20 @@ impl Sessions {
         }
     }
 
-    fn folder_files(&mut self) -> &Result<usize, String> {
+    fn folder_files(&mut self) -> &Result<StorageCount, String> {
         let folder = self.folder.as_deref();
         self.folder_files.get_or_insert_with(|| {
             let files = folder.map(crate::sessions::storage_files).transpose()?;
-            Ok(files.map_or(0, |files| files.count()))
+            Ok(files.unwrap_or_default().count())
         })
     }
 
-    fn folder_keeps(&mut self) -> Option<String> {
+    fn folder_keeps(&mut self) -> Option<StorageCount> {
         if self.folder.is_none() || !self.folder_unsaved() {
             return None;
         }
         let count = *self.folder_files().as_ref().ok()?;
-        (count > 0).then(|| design::count(count, "file", "files"))
+        (count.files > 0 || count.links > 0).then_some(count)
     }
 
     pub fn folder_act(&mut self, book: &Book, act: FolderAct) {
@@ -1144,6 +1153,7 @@ impl Sessions {
         if act == FolderAct::Move
             && let Some(moved) = now
         {
+            let moved = design::count(moved.files, "file", "files");
             let words = format!("Moved {moved} to {}.", self.folder_text);
             self.acts.say("folder", words);
         }

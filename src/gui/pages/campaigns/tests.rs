@@ -117,6 +117,47 @@ fn link_and_folder() {
 }
 
 #[test]
+fn a_linked_session_folder_needs_a_choice() {
+    let mut shell = Shell::sized("session-folder-link", Seed::Campaign, 960., 640.);
+    let campaign = shell.campaign();
+    let old = crate::sessions::folder(&campaign).unwrap();
+    let archive = campaign.path.join("Older sessions");
+    std::fs::create_dir(&archive).unwrap();
+    let link = old.join("Archive");
+    std::os::unix::fs::symlink(&archive, &link).unwrap();
+    shell.refresh_sessions();
+    shell.click_through(&["Campaign", "Link and folder"]);
+    run_settings_read(&mut shell);
+    shell.replace_in("id:session_folder", "Nights");
+    shell.press("ctrl-s");
+    assert_eq!(crate::sessions::folder(&campaign).unwrap(), old);
+    let question =
+        "The current folder keeps 1 symbolic link. Splat skips linked files and folders.";
+    shell.scroll_into_view("Save without moving");
+    shell.expect_words(question);
+    for name in [
+        question,
+        "Save session folder",
+        "Move files and save",
+        "Save without moving",
+    ] {
+        shell.expect_unclipped(name);
+    }
+    shell.capture_step("session-folder-link__01-question");
+    shell.click("Move files and save");
+    shell.scroll_into_view("Run folder");
+    shell.expect_contains("Archive is a link");
+    assert_eq!(crate::sessions::folder(&campaign).unwrap(), old);
+    shell.capture_step("session-folder-link__02-refused");
+    shell.click("Save without moving");
+    assert_eq!(
+        crate::sessions::folder(&campaign).unwrap(),
+        campaign.path.join("Nights")
+    );
+    assert!(link.is_symlink() && archive.is_dir());
+}
+
+#[test]
 fn a_replacement_folder_needs_consent_and_keeps_the_way_back() {
     let sizes = crate::gui::harness::layouts("create-folder", Seed::Campaign, |shell| {
         const CREATE: &str = "Create campaign folder";

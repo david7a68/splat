@@ -1,9 +1,10 @@
 //! The state of the Sessions page: notes, templates and recordings, one campaign at a time.
 //! The recorder and the processing job keep going while the DM uses other pages.
 use super::{
-    ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, Names, NewNote, Note, Recording, Template,
-    body_of, clip::new_recording_path, create_note, folder_setting, insert_in_note, insert_in_plan,
-    list_templates, parts_of, plain_links, recording_title, said_of_plan, without_own_heading,
+    ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, Names, NewNote, Note, Recording,
+    StorageCount, Template, body_of, clip::new_recording_path, create_note, folder_setting,
+    insert_in_note, insert_in_plan, list_templates, parts_of, plain_links, recording_title,
+    said_of_plan, without_own_heading,
 };
 use crate::design::{self, SaveWord, Status, memo::Changed};
 use crate::processing::settings::{ProcessingSettings, SettingsLink};
@@ -203,7 +204,7 @@ pub struct Sessions {
     pub identity_refusal: Option<String>,
     /// The last Save wrote the folder that the field shows.
     pub(super) folder_saved: bool,
-    folder_files: Option<Result<usize, String>>,
+    folder_files: Option<Result<StorageCount, String>>,
     folder_read: super::folder_read::SessionFolder,
     notes: design::memo::Revised<Vec<Note>>,
     notes_revision: u64,
@@ -2908,6 +2909,10 @@ mod tests {
             "reading skips links"
         );
         sessions.set_folder_text("Moved");
+        assert_eq!(
+            sessions.folder_question().unwrap(),
+            "The current folder keeps 2 files and 1 symbolic link. If you save without moving, Splat only shows files from the new folder. Splat skips linked files and folders."
+        );
         sessions.folder_act(&book, FolderAct::Move);
         let why = sessions
             .folder_problem()
@@ -3020,16 +3025,29 @@ mod tests {
         assert!(sessions.notes.is_empty() && sessions.draft.is_none());
         assert!(sessions.links().is_empty());
 
-        // A link alone must offer the choice. Only an explicit save leaves it behind.
+        // One file becomes one link. The total stays the same, but the choice changes.
         let empty = a.path.join("Empty");
         let link = empty.join("One.md");
-        std::os::unix::fs::symlink(&one.path, &link).unwrap();
+        fs::copy(&one.path, &link).unwrap();
         sessions.refresh();
         sessions.set_folder_text("Elsewhere");
         let question = sessions.folder_question();
-        sessions.folder_act(&book, FolderAct::Save);
+        assert!(question.unwrap().contains("keeps 1 file."));
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&one.path, &link).unwrap();
+        sessions.folder_act(&book, FolderAct::WithoutMoving);
+        assert!(sessions.folder_problem().unwrap().contains("choose again"));
         assert_eq!(crate::sessions::folder(&a).unwrap(), empty);
         let elsewhere = a.path.join("Elsewhere");
+        assert!(!elsewhere.exists());
+
+        // A link alone must offer the choice. Only an explicit save leaves it behind.
+        assert_eq!(
+            sessions.folder_question().unwrap(),
+            "The current folder keeps 1 symbolic link. Splat skips linked files and folders."
+        );
+        sessions.folder_act(&book, FolderAct::Save);
+        assert_eq!(crate::sessions::folder(&a).unwrap(), empty);
         assert!(!elsewhere.exists());
         sessions.folder_act(&book, FolderAct::WithoutMoving);
         assert_eq!(
@@ -3037,7 +3055,6 @@ mod tests {
             elsewhere,
             "Save without moving must leave a linked note in place"
         );
-        assert!(question.unwrap().contains("keeps 1 file."));
         assert!(sessions.folder_problem().is_none());
         assert!(link.is_symlink() && one.path.exists() && !elsewhere.join("One.md").exists());
     }
