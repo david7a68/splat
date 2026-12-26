@@ -249,7 +249,7 @@ pub(crate) fn rename_first_heading(mut after: String, old: &str, name: &str) -> 
         .map_or_else(|| after.trim_start_matches('\u{feff}'), |(_, body)| body)
         .trim_start_matches(['\r', '\n']);
     let first = body.lines().next().unwrap_or_default().trim_end();
-    if (first.strip_prefix("# ")).is_some_and(|title| title.trim().eq_ignore_ascii_case(old)) {
+    if content::links::title_line(first, old) {
         let start = after.len() - body.len();
         after.replace_range(start..start + first.len(), &format!("# {name}"));
     }

@@ -96,14 +96,20 @@ impl<'a> LinkText<'a> {
         )
     }
 
-    /// Whether the name is one of another kind of file, such as `map.png`, and not of a note. The
-    /// name of a note can hold a full stop: `St. Elia`.
+    /// A wiki link can name an attachment or a canvas. A full stop alone is part of
+    /// a note's name, as in `St.Elia`.
     pub fn other_file(name: &str) -> bool {
+        const OTHER: &[&str] = &[
+            "canvas", "base", "pdf", "avif", "bmp", "gif", "svg", "tif", "tiff", "flac", "m4a",
+            "mp3", "ogg", "opus", "wav", "webm", "3gp", "mkv", "mov", "mp4", "ogv", "txt", "csv",
+            "tsv", "rtf", "doc", "docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub",
+            "zip", "7z", "rar", "tar", "gz",
+        ];
         name.rsplit_once('.').is_some_and(|(_, extension)| {
-            extension.eq_ignore_ascii_case("canvas")
-                || !extension.eq_ignore_ascii_case("md")
-                    && (2..=4).contains(&extension.len())
-                    && extension.chars().all(|c| c.is_ascii_alphanumeric())
+            super::art::FORMATS
+                .iter()
+                .chain(OTHER)
+                .any(|format| extension.eq_ignore_ascii_case(format))
         })
     }
 
@@ -144,6 +150,18 @@ pub fn same_name(left: &str, right: &str) -> bool {
     } else {
         fold(left) == fold(right)
     }
+}
+
+/// Only a plain first heading that repeats the name belongs to the title.
+pub fn title_line(line: &str, name: &str) -> bool {
+    line.strip_prefix("# ")
+        .is_some_and(|title| same_name(title.trim(), name.trim()))
+}
+
+/// The original bytes after that heading, including any blank lines.
+pub fn after_title<'a>(body: &'a str, name: &str) -> Option<&'a str> {
+    let (first, rest) = body.split_once('\n').unwrap_or((body, ""));
+    title_line(first, name).then_some(rest)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

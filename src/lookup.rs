@@ -465,8 +465,9 @@ impl Item {
                     } else {
                         section.body.into()
                     };
-                    let title = Some(section.title.as_ref())
-                        .filter(|title: &&str| !source && !title.eq_ignore_ascii_case(&entry.name));
+                    let title = Some(section.title.as_ref()).filter(|title: &&str| {
+                        !source && !splat::content::links::same_name(title, &entry.name)
+                    });
                     (styled || !hidden)
                         .then(|| matching::match_line(title, terms).or_else(|| line_in(&prose)))
                         .flatten()

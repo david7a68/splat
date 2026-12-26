@@ -202,9 +202,11 @@ pub(super) fn showing(root: &mut SplatRoot, id: Uuid) -> bool {
 fn after_name(note: &Note, text: &str) -> usize {
     let start = text.len() - text.trim_start().len();
     let line = text[start..].lines().next().unwrap_or_default();
-    let heading = line.strip_prefix("# ").map(str::trim);
-    let named = heading.is_some_and(|name| name == note.title.trim() || name == note.label());
-    if named { start + line.len() } else { 0 }
+    if note.is_title_line(line) {
+        start + line.len()
+    } else {
+        0
+    }
 }
 
 pub(super) fn step(root: &mut SplatRoot, older: bool) {

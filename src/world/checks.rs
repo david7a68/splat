@@ -523,7 +523,7 @@ mod tests {
                     "Kabrigar",
                     "splat_type: location",
                     &format!(
-                        "The capital of [[Kaun]].\n\n- {said}\n- About 90 years ago, Kaun won its revolt.\n- [ ] Who rules it now?\n- [x] Is it cold?\n\n## Open questions\n\nNobody knows this yet.\n\n- Who pays the ringers\n- [ ] Who has the key?\n\n## Log\n\n- Session 1: Burned 2 days ago.\n"
+                        "The capital of [[Kaun]]. See [[St.Elia]] and [[map.PNG]].\n\n- {said}\n- About 90 years ago, Kaun won its revolt.\n- [ ] Who rules it now?\n- [x] Is it cold?\n\n## Open questions\n\nNobody knows this yet.\n\n- Who pays the ringers\n- [ ] Who has the key?\n\n## Log\n\n- Session 1: Burned 2 days ago.\n"
                     ),
                 ),
             ),
@@ -701,11 +701,13 @@ mod tests {
             Some(format!("---\nname: Gate\n---\n{body}"))
         );
         let wanted: Vec<_> = checks.requests().iter().collect();
-        let [((Reverse(2), words), pages)] = wanted.as_slice() else {
+        let [((Reverse(2), words), pages), ((Reverse(1), saint), also)] = wanted.as_slice() else {
             panic!("{wanted:?}")
         };
         assert_eq!(words, "Kaun");
         assert_eq!(names(pages), ["Kabrigar", "The Revolt"]);
+        assert_eq!(saint, "St.Elia");
+        assert_eq!(names(also), ["Kabrigar"]);
         assert_eq!(
             checks.no_summary.iter().map(name).collect::<Vec<_>>(),
             ["Painted Hall", "Rook", "Watch Post"],
@@ -729,7 +731,7 @@ mod tests {
         );
         let dates: Vec<_> = checks.loose_dates.iter().map(|f| name(&f.page)).collect();
         assert_eq!(dates, ["Kabrigar"]);
-        assert_eq!(checks.problems(), 10);
+        assert_eq!(checks.problems(), 11);
 
         let file = "Sessions/Session 1.md";
         let path = dir.path().join(file);

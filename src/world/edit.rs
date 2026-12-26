@@ -38,16 +38,9 @@ pub fn split_text<'a>(file: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
 }
 
 pub fn editor_body<'a>(body: &'a str, name: &str) -> &'a str {
-    let mut text = body.trim_start_matches(['\r', '\n']);
-    let end = text.find('\n').map_or(text.len(), |at| at + 1);
-    if text[..end]
-        .trim_end()
-        .strip_prefix("# ")
-        .is_some_and(|title| title.trim().eq_ignore_ascii_case(name.trim()))
-    {
-        text = text[end..].trim_start_matches(['\r', '\n']);
-    }
-    text
+    let text = body.trim_start_matches(['\r', '\n']);
+    splat::content::links::after_title(text, name)
+        .map_or(text, |rest| rest.trim_start_matches(['\r', '\n']))
 }
 
 pub(super) fn value_target(index: &ContentIndex, value: &Value) -> Option<usize> {
