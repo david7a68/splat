@@ -207,7 +207,8 @@ pub struct LogLine {
 #[derive(Default)]
 pub struct Rows {
     pub list: Vec<Row>,
-    pub(super) carried: Carried,
+    /// None for a view with no session note. An unreadable map cannot act as an empty one.
+    pub(super) carried: Option<FightLinks>,
     pub(super) started: HashSet<Uuid>,
     pub changes: Vec<LogLine>,
     /// The Timeline events that the note has: it links them, or What happened has a line for them.
@@ -224,7 +225,7 @@ pub struct Rows {
 /// The words of a note, for `Rows::read`.
 pub(super) struct Words<'a, 'b> {
     pub session: Option<Uuid>,
-    pub carried: Carried,
+    pub carried: FightLinks,
     pub path: Option<&'a Path>,
     pub headings: &'a Headings<'b>,
     pub linked: &'a [String],
@@ -339,8 +340,9 @@ fn plays(
 /// A carried run is attached to the link as inserted in this note. The run
 /// keeps its own original choice. A later carry may put it on another line.
 pub(super) type Carried = BTreeMap<Uuid, PlanPlace>;
+pub(super) type FightLinks = Result<Carried, String>;
 
-pub(super) fn local<'a>(run: &'a SavedRunInfo, carried: &'a Carried) -> Option<&'a PlanPlace> {
+fn local<'a>(run: &'a SavedRunInfo, carried: &'a Carried) -> Option<&'a PlanPlace> {
     let original = run.plan.as_ref()?;
     run.id.and_then(|id| carried.get(&id)).or(Some(original))
 }
@@ -560,28 +562,29 @@ impl Rows {
         let mut started: Vec<_> = plays(book, note.session)
             .filter(|(_, _, run)| Some(*run) != before)
             .collect();
-        let mut played = played_in(
-            started.iter().copied(),
-            note.session,
-            &note.carried,
-            runs,
-            false,
-        );
-        let paused = Paused::new(note.session, &note.carried, runs);
+        let mut matching = note.carried.as_ref().ok().map(|links| {
+            let played = played_in(started.iter().copied(), note.session, links, runs, false);
+            (played, Paused::new(note.session, links, runs))
+        });
         // A group has one row, however often the plan links it.
         let mut groups = Vec::new();
         let mut read = |link: &PlanLink, scene: bool| {
             let name = &link.name;
             let (found, fight) = (targets.resolve(name), targets.has_fight(name));
-            let source = targets.occurrence_id(&found);
-            let waiting = source.and_then(|id| paused.at(id, link));
-            let to_come = match fight {
-                true => !scene && take_played(&mut played, source, link, waiting),
-                false => !groups.contains(&found),
+            let waiting = if fight {
+                let (played, paused) = matching.as_mut()?;
+                let source = targets.occurrence_id(&found);
+                let waiting = source.and_then(|id| paused.at(id, link));
+                if scene || !take_played(played, source, link, waiting) {
+                    return None;
+                }
+                waiting
+            } else {
+                if groups.contains(&found) {
+                    return None;
+                }
+                None
             };
-            if !to_come {
-                return None;
-            }
             let file = |target: &Target| targets.file(*target);
             let row = match &found {
                 Resolved::One(target @ Target::Fight(at)) => {
@@ -666,8 +669,10 @@ impl Rows {
         let fights = started.into_iter().map(|(_, at, run)| (at, run));
         Self {
             list,
-            carried: note.carried.clone(),
-            started: played.started,
+            carried: Some(note.carried.clone()),
+            started: matching
+                .map(|(played, _)| played.started)
+                .unwrap_or_default(),
             changes,
             in_note: note.linked.iter().cloned().collect(),
             continues,
@@ -677,10 +682,20 @@ impl Rows {
         }
     }
 
-    /// Whether the fight or group that `name` links is still to come. `None` when `name` is not
-    /// one file.
+    pub fn fight_problem(&self) -> Option<&str> {
+        self.carried.as_ref()?.as_ref().err().map(String::as_str)
+    }
+
+    pub(super) fn local<'a>(&'a self, run: &'a SavedRunInfo) -> Option<&'a PlanPlace> {
+        local(run, self.carried.as_ref()?.as_ref().ok()?)
+    }
+
+    /// None when the name is ambiguous or the fight links cannot be read.
     pub fn plans(&self, name: &str) -> Option<bool> {
         let found = *self.targets.resolve(name).one()?;
+        if self.fight_problem().is_some() && matches!(found, Target::Fight(_)) {
+            return None;
+        }
         let is_it = |row: &Row| match row.what {
             What::Fight(at, _) => found == Target::Fight(at),
             What::Group(at) => found == Target::Group(at),
@@ -725,8 +740,7 @@ pub fn planned_fight<'a>(
 ) -> PlannedFight<'a> {
     use std::borrow::Cow;
     let (fight, name) = (&plan.fights[at], row.name.clone());
-    let here =
-        |run: Option<&SavedRunInfo>| row.holds(run.and_then(|run| local(run, &rows.carried)));
+    let here = |run: Option<&SavedRunInfo>| row.holds(run.and_then(|run| rows.local(run)));
     let open = plan.open_fight.as_ref();
     let open = open.filter(|open| open.planned == Some(at) && here(plan.saved_runs.open()));
     let elsewhere = plan.saved_runs.open().filter(|_| open.is_none());
@@ -801,7 +815,7 @@ struct Watched {
     also: Vec<PathBuf>,
     check: u64,
     read: u64,
-    body: Result<(String, Carried), PlayedFault>,
+    body: Result<(String, FightLinks), PlayedFault>,
     snapshot: Option<Snapshot>,
 }
 
@@ -826,7 +840,7 @@ impl Watched {
         path: &Path,
         also: &[PathBuf],
         root: Option<&Path>,
-    ) -> Result<(String, Carried), PlayedFault> {
+    ) -> Result<(String, FightLinks), PlayedFault> {
         let name = |path: &Path| named(path, root);
         let fault = |words, next| Err(PlayedFault { words, next });
         const CHECK: &str = "Check the file, then open it in Session.";
@@ -857,7 +871,7 @@ impl Watched {
         }
         Ok((
             crate::sessions::body_of(&text).to_owned(),
-            super::carry::fights(&text),
+            super::carry::fights(&text, id, name(path)),
         ))
     }
 }
@@ -1101,19 +1115,15 @@ impl Sessions {
                 headings = draft.body.headings();
                 linked = draft.body.mentions().to_vec();
                 path = Some(draft.path.as_path());
-                carried = super::carry::fights(draft.header());
+                let file = self.relative_file(&draft.path);
+                carried = super::carry::fights(draft.header(), note, file);
             }
             None => {
                 headings = Arc::new(crate::sessions::headings(body));
                 linked = timeline::referenced_ids(body);
                 let read = &self.reads.notes[&note];
                 path = Some(read.path.as_path());
-                carried = read
-                    .body
-                    .as_ref()
-                    .ok()
-                    .map(|(_, runs)| runs.clone())
-                    .unwrap_or_default();
+                carried = read.body.as_ref().map_err(Clone::clone)?.1.clone();
             }
         }
         let words = Words {

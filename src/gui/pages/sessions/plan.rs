@@ -134,10 +134,17 @@ pub(super) fn render(
         });
         kit::v_flex().child(heading).children(lines)
     });
-    let empty = lines.is_empty() && scene.is_none();
+    let problem = rows.fight_problem().map(|why| {
+        kit::Message::new(
+            kit::Tone::Warning,
+            format!("Planned fights are hidden. {why}"),
+        )
+        .small()
+    });
+    let empty = lines.is_empty() && scene.is_none() && problem.is_none();
     // The note scrolls to the new task on Enter. Its field stays at the Add
     // strip, even when Events and the note share a scroll.
-    let head = head.children(scene);
+    let head = head.children(scene).children(problem);
     let empty = empty.then(|| {
         let first = match carry {
             true => "Choose Carry over to bring in last time’s notes.",
@@ -1182,8 +1189,7 @@ fn travel_block(
     let field =
         detail::event_field(&key, "How long", |event| &mut event.duration, length, cx).focus(focus);
     let length = detail::length_field(field, &event.duration, travel::span(start, &event.duration));
-    let plans = |name: &str| rows.plans(name);
-    let block = checks::render_in(root, checks::Host::Plan, &key, (&tables, &plans), cx);
+    let block = checks::render_in(root, checks::Host::Plan, &key, (&tables, rows), cx);
     kit::v_flex()
         .pt(XS)
         .child(length)
