@@ -1,7 +1,7 @@
 //! A note as lines: one list item, one paragraph or one table row each.
 use super::each_link;
 use crate::note_draft::headings::{block_id_start, heading_of};
-use splat::content::links::{Edit, with_edits};
+use splat::content::links::{Edit, after_title, same_name, with_edits};
 use splat::content::written::{self, Fenced, bullet};
 use std::collections::HashMap;
 
@@ -74,11 +74,7 @@ pub(crate) fn indexed_note(
     names: &HashMap<String, String>,
 ) -> (String, Vec<Line>) {
     let mut lines = lines(&note.body, &note.name, names);
-    let shown = note
-        .body
-        .trim_start()
-        .strip_prefix(&format!("# {}\n", note.name))
-        .unwrap_or(&note.body);
+    let shown = after_title(note.body.trim_start(), &note.name).unwrap_or(&note.body);
     let body = super::with_named_links(shown, images, names, true);
     if note.role != super::Role::World {
         // New link words leave each line break in its place, and both texts have one end.
@@ -597,7 +593,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         if let Some((level, words)) = heading_of(text) {
             close(&mut found, &mut open, &heading);
             let name = plain(words);
-            let is_title = name.eq_ignore_ascii_case(title.trim())
+            let is_title = same_name(&name, title.trim())
                 || (level == 1 && found.is_empty() && heading.0.is_none());
             if heading.1.is_some_and(|log| level <= log) {
                 heading.1 = None;

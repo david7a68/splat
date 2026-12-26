@@ -93,7 +93,7 @@ pub struct ListRow {
     pub name: String,
     /// The name alone, when `name` also shows the folder.
     plain_name: Option<String>,
-    pub detail: String,
+    detail: Detail,
     /// The creatures of its encounter or group, or those that fought, for the search.
     pub creatures: String,
     /// The sessions that plan it or that played it, for the search.
@@ -105,7 +105,36 @@ pub struct ListRow {
     pub kind: RowKind,
 }
 
+/// A saved fight's age changes neither its position nor its search terms.
+enum Detail {
+    Text(String),
+    Saved {
+        before: String,
+        at: u64,
+        after: String,
+    },
+}
+
 impl ListRow {
+    pub fn detail(&self) -> Cow<'_, str> {
+        self.detail_with_clock().0
+    }
+
+    /// The words to show and how long a search excerpt can rely on them.
+    pub fn detail_with_clock(&self) -> (Cow<'_, str>, WordsClock) {
+        let now = crate::hermetic::now();
+        match &self.detail {
+            Detail::Text(text) => (Cow::Borrowed(text), WordsClock::new(now, None)),
+            Detail::Saved { before, at, after } => {
+                let (age, until) = saved_time(*at, now);
+                (
+                    Cow::Owned(format!("{before}{age}{after}")),
+                    WordsClock::new(now, until),
+                )
+            }
+        }
+    }
+
     /// What the search finds a row by, apart from the text of its note.
     fn words(&self) -> String {
         let name = self.plain_name.as_ref().unwrap_or(&self.name);
@@ -336,7 +365,6 @@ pub(super) struct LedgerInputs {
     next: Vec<NextSession>,
     loading: bool,
     start_blocked: Option<&'static str>,
-    clock: u64,
 }
 
 /// A played fight, read from its file.
@@ -558,12 +586,11 @@ impl Told<'_> {
     }
 }
 
-/// What a row needs from outside: why a start or an edit cannot run now, and the clock.
+/// Why a start or an edit cannot run now.
 #[derive(Clone, Copy)]
 struct Now {
     start: Option<&'static str>,
     loading: Option<&'static str>,
-    clock: u64,
 }
 
 const KEPT_BY_RUNS: &str = "Its saved fights keep it. Delete them first.";
@@ -735,7 +762,6 @@ impl Encounters {
         let now = Now {
             start: self.start_blocked(),
             loading: self.reading.busy().then_some(STILL_READING),
-            clock: self.ledger_clock.at(crate::hermetic::now()),
         };
         let revision = snapshot.revision;
         let inputs = story.revision.map(|read| LedgerInputs {
@@ -747,7 +773,6 @@ impl Encounters {
             next: story.next.to_vec(),
             loading: now.loading.is_some(),
             start_blocked: now.start,
-            clock: now.clock,
         });
         let keyed = inputs.is_some();
         self.ledger_inputs.set(inputs);
@@ -759,13 +784,12 @@ impl Encounters {
         let Some(snapshot) = &self.snapshot else {
             return Body::Nothing;
         };
-        let (ledger, until) = snapshot.ledger(&runs, story, &names, now, self);
+        let ledger = snapshot.ledger(&runs, story, &names, now, self);
         // Only a row with other words goes into the index again.
         let words: Vec<_> = ledger.rows.iter().map(ListRow::words).collect();
         let ids = ledger.rows.iter().map(|row| row.id.clone());
         self.row_words
             .sync(ids.zip(words.iter().map(String::as_str)));
-        self.ledger_clock = WordsClock::new(now.clock, until);
         self.ledger.forget();
         Body::Ledger(Arc::clone(self.ledger.get_or(key, || Arc::new(ledger))))
     }
@@ -1250,7 +1274,7 @@ impl Open {
             id: format!("draft:{id}"),
             name: page.editor_label(self).expect("an editor"),
             plain_name: Some(shown_name(&name).to_owned()),
-            detail: detail.into(),
+            detail: Detail::Text(detail.into()),
             creatures,
             sessions: String::new(),
             under: String::new(),
@@ -1279,7 +1303,7 @@ impl Snapshot {
         names: &PlanNames,
         now: Now,
         page: &Encounters,
-    ) -> (Ledger, Option<u64>) {
+    ) -> Ledger {
         let sessions = (story.sessions)();
         let by_id = sessions
             .iter()
@@ -1310,11 +1334,6 @@ impl Snapshot {
             .into_iter()
             .chain(on_disk)
             .partition(|run| run.standing == Standing::Unfinished);
-        let mut until: Option<u64> = None;
-        let mut soonest = |(words, at): (String, Option<u64>)| {
-            until = until.into_iter().chain(at).min();
-            words
-        };
         let mut twins: HashMap<&str, usize> = HashMap::new();
         for run in &going {
             *twins.entry(&run.encounter).or_default() += 1;
@@ -1323,7 +1342,7 @@ impl Snapshot {
             .iter()
             .map(|run| {
                 let twin = twins[&*run.encounter] > 1;
-                let detail = soonest(run_detail(run, is_open(run), twin, &told, now.clock));
+                let detail = run_detail(run, is_open(run), twin, &told);
                 let session = told.session_of(run);
                 let session = session.map(|(at, _)| told.sessions[at].label.clone());
                 ListRow {
@@ -1336,7 +1355,7 @@ impl Snapshot {
             id: format!("unread:{}", file.path.display()),
             name: file.name.to_string(),
             plain_name: None,
-            detail: String::new(),
+            detail: Detail::Text(String::new()),
             creatures: String::new(),
             sessions: String::new(),
             under: String::new(),
@@ -1435,8 +1454,7 @@ impl Snapshot {
         let mut kept = false;
         for (place, run) in past {
             let under = place.map_or("No session", |(at, _)| &told.sessions[at].label);
-            let mut row =
-                self.past_row(run, is_open(run), under.to_owned(), &mut soonest, now, page);
+            let mut row = self.past_row(run, is_open(run), under.to_owned(), now, page);
             if place.is_some() {
                 row.sessions = under.to_owned();
             }
@@ -1456,7 +1474,7 @@ impl Snapshot {
                 by_note.entry(path.to_owned()).or_default().push(at);
             }
         }
-        let ledger = Ledger {
+        Ledger {
             issues: self.issues.clone(),
             places,
             by_note,
@@ -1469,8 +1487,7 @@ impl Snapshot {
             runs_unread: unread.map(|fault| fault.list_words()),
             history_empty: history_empty.then_some("No ended fights yet."),
             played: kept,
-        };
-        (ledger, until)
+        }
     }
 
     /// The path, the print and the text of each encounter and group.
@@ -1559,7 +1576,7 @@ impl Snapshot {
         &self,
         run: &SavedRunInfo,
         open: bool,
-        detail: String,
+        detail: Detail,
         now: Now,
         page: &Encounters,
     ) -> ListRow {
@@ -1677,7 +1694,7 @@ impl Snapshot {
             id: format!("encounter:{path}"),
             plain_name: (name != template.name).then(|| template.name.clone()),
             name,
-            detail,
+            detail: Detail::Text(detail),
             creatures: self.creatures_of(template.id),
             sessions: String::new(),
             under: String::new(),
@@ -1745,7 +1762,7 @@ impl Snapshot {
                 id: format!("group:{path}"),
                 plain_name: (name != group.name).then(|| group.name.clone()),
                 name,
-                detail: format!("{lost}{}", group.heading(xp)),
+                detail: Detail::Text(format!("{lost}{}", group.heading(xp))),
                 creatures: group.member_summary(),
                 sessions: String::new(),
                 under,
@@ -1772,13 +1789,10 @@ impl Snapshot {
         run: &SavedRunInfo,
         open: bool,
         under: String,
-        soonest: &mut impl FnMut((String, Option<u64>)) -> String,
         now: Now,
         page: &Encounters,
     ) -> ListRow {
         let template = self.templates.of(run);
-        let when = run.saved_at.map(|at| saved_time(at, now.clock));
-        let when = soonest(when.unwrap_or_else(|| ("Date unknown".into(), None)));
         let gone = if template.is_none() {
             " · Encounter deleted"
         } else {
@@ -1805,7 +1819,14 @@ impl Snapshot {
             id: run_row_id(&run.target()),
             name: run.encounter.clone(),
             plain_name: None,
-            detail: format!("{} · {when}{gone}", run.label),
+            detail: match run.saved_at {
+                Some(at) => Detail::Saved {
+                    before: format!("{} · ", run.label),
+                    at,
+                    after: gone.into(),
+                },
+                None => Detail::Text(format!("{} · Date unknown{gone}", run.label)),
+            },
             creatures: run.creatures.clone(),
             sessions: String::new(),
             under,
@@ -1822,33 +1843,29 @@ impl Snapshot {
 }
 
 /// Where the fight stands and when it was saved. Two fights of one name also tell their session.
-fn run_detail(
-    run: &SavedRunInfo,
-    open: bool,
-    twin: bool,
-    told: &Told<'_>,
-    now: u64,
-) -> (String, Option<u64>) {
+fn run_detail(run: &SavedRunInfo, open: bool, twin: bool, told: &Told<'_>) -> Detail {
     let label = run.label.trim_end_matches('.');
     let mut parts: Vec<_> = label
         .split(" · ")
         .filter(|part| !part.is_empty())
         .map(str::to_owned)
         .collect();
-    let mut until = None;
     if twin {
         let session = told.session_of(run);
         parts.extend(session.map(|(at, _)| told.sessions[at].label.clone()));
         let time = run.saved_at.map(splat_party::party::calendar_time);
         parts.push(time.unwrap_or_else(|| "Save time unknown".into()));
     } else if let Some(at) = run.saved_at {
-        let (words, changes) = saved_time(at, now);
-        parts.insert(usize::from(!parts.is_empty()), format!("Saved {words}"));
-        until = changes;
+        let mut parts = parts.into_iter();
+        let before = parts
+            .next()
+            .map_or_else(|| "Saved ".to_owned(), |first| format!("{first} · Saved "));
+        let after = parts.map(|part| format!(" · {part}")).collect();
+        return Detail::Saved { before, at, after };
     } else if open {
         parts.push("Save time unknown".into());
     }
-    (parts.join(" · "), until)
+    Detail::Text(parts.join(" · "))
 }
 
 fn read_run(summary: FightSummary, rewards: Rewards) -> ReadRun {

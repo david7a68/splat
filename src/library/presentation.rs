@@ -348,7 +348,7 @@ pub fn entry_sections<'a>(
 
 pub fn reading_sections<'a>(body: &'a str, name: &str) -> Vec<ReadingSection<'a>> {
     let body = body.trim_start();
-    let body = body.strip_prefix(&format!("# {name}\n")).unwrap_or(body);
+    let body = splat::content::links::after_title(body, name).unwrap_or(body);
     let headings: Vec<_> =
         splat_content::markdown_events::offset_events(body, pulldown_cmark::Options::empty())
             .filter_map(|(event, range)| {

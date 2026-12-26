@@ -4,7 +4,10 @@ use crate::note_editor::comments::Commented;
 use crate::persistence::Campaign;
 use serde_yaml_ng::Value;
 pub use splat::content::uses::plain_links;
-use splat::content::{Entry, links::Inside};
+use splat::content::{
+    Entry,
+    links::{Inside, title_line},
+};
 use splat_campaign::campaign::StorageFolder;
 pub use splat_content::{properties_yaml, split_note};
 use std::{
@@ -68,6 +71,11 @@ impl Note {
             "" => format!("Session {}", self.number),
             title => format!("Session {}: {title}", self.number),
         }
+    }
+
+    pub fn is_title_line(&self, line: &str) -> bool {
+        (!self.title.trim().is_empty() && title_line(line, &self.title))
+            || title_line(line, &self.label())
     }
 
     pub fn link(&self) -> String {

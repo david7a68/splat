@@ -988,12 +988,44 @@ pub fn uses_template(index: &ContentIndex, kind: &WorldType) -> bool {
     campaign_template(index, kind).is_some()
 }
 
-fn campaign_template<'a>(index: &'a ContentIndex, kind: &WorldType) -> Option<&'a str> {
+pub(crate) fn campaign_template<'a>(
+    index: &'a ContentIndex,
+    kind: &WorldType,
+) -> Option<&'a Result<String, String>> {
     if kind.is_none() {
         return None;
     }
-    let templates = &index.world_lists.templates;
-    templates.get(&template_name(kind)).map(String::as_str)
+    index.template_hints.get(&template_name(kind))
+}
+
+/// A template may change after the preview. Its next read can resolve this
+/// refusal, but cannot resolve a problem with the name, place or write.
+#[derive(Debug)]
+pub enum CreateError {
+    Template(WorldType, String),
+    Other(String),
+}
+
+impl From<String> for CreateError {
+    fn from(why: String) -> Self {
+        Self::Other(why)
+    }
+}
+
+impl From<CreateError> for String {
+    fn from(error: CreateError) -> Self {
+        match error {
+            CreateError::Template(_, why) | CreateError::Other(why) => why,
+        }
+    }
+}
+
+impl CreateError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Template(_, why) | Self::Other(why) => why,
+        }
+    }
 }
 
 /// The name of the template for this type, in lower case.
@@ -1009,7 +1041,7 @@ pub fn is_own_template(index: &ContentIndex, name: &str) -> bool {
 
 /// The campaign's own template for the type.
 pub fn template_hint(index: &ContentIndex, kind: &WorldType) -> Option<String> {
-    campaign_template(index, kind).map(|name| format!("Template · {name}"))
+    campaign_template(index, kind)?.as_ref().ok().cloned()
 }
 
 fn entry_fields(
@@ -1053,11 +1085,15 @@ fn typed_text(
     name: &str,
     kind: &WorldType,
     has_details: bool,
-) -> Result<String, String> {
-    use crate::note_template::{fill_world, named, note_from};
+) -> Result<String, CreateError> {
+    use crate::note_template::{by_type, fill_world, note_from};
     let folder =
         sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
-    let template = named(&folder, &type_label(kind));
+    let refused = |why| CreateError::Template(kind.clone(), why);
+    let template = by_type(&folder)
+        .remove(&template_name(kind))
+        .transpose()
+        .map_err(refused)?;
     let Some(template) = template else {
         return Ok(format!(
             "{}\n{}{}",
@@ -1069,7 +1105,12 @@ fn typed_text(
         ));
     };
     let stamp = crate::hermetic::local_stamp();
-    let mut filled = fill_world(template.body?, name, &campaign.name, &stamp);
+    let mut filled = fill_world(
+        template.body.map_err(refused)?,
+        name,
+        &campaign.name,
+        &stamp,
+    );
     let (front, body) = sessions::split_note(&filled).unwrap_or(("", &filled));
     let properties = properties::Properties::read(Some(front));
     let text = body.trim_start_matches(['\r', '\n']);
@@ -1078,7 +1119,7 @@ fn typed_text(
         filled.insert_str(at, &format!("# {name}\n\n"));
     }
     let fields = mapping(entry_fields(id, name, kind, &properties));
-    note_from(&filled, &fields, &template.name)
+    note_from(&filled, &fields, &template.name).map_err(Into::into)
 }
 
 fn mapping(fields: Vec<(&'static str, Option<Value>)>) -> Mapping {
@@ -1346,10 +1387,10 @@ fn plain_body(name: &str, details: &str) -> String {
 
 fn is_unwritten(entry: &Entry) -> bool {
     let body = entry.body.trim();
-    let (title, sections) = body.split_once('\n').unwrap_or((body, ""));
     body.is_empty()
-        || (title.strip_prefix("# ") == Some(entry.name.as_str())
-            && (sections.is_empty() || world_type(entry).has_starter_sections(sections)))
+        || splat::content::links::after_title(body, &entry.name).is_some_and(|sections| {
+            sections.is_empty() || world_type(entry).has_starter_sections(sections)
+        })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1373,7 +1414,7 @@ pub fn create_made(
     kind: &WorldType,
     details: &str,
 ) -> Result<MadeNote, String> {
-    create_placed(campaign, None, None, name, kind, details)
+    create_placed(campaign, None, None, name, kind, details).map_err(Into::into)
 }
 
 /// Checks that a made note is still at its place, as Splat wrote it.
@@ -1465,9 +1506,16 @@ pub fn npc_destination(index: &ContentIndex, name: &str) -> Result<String, Strin
 /// The file of a new note, or why there can be none.
 pub fn destination(index: &ContentIndex, name: &str, kind: &WorldType) -> Result<String, String> {
     let relative = new_entry_path(Some(index), name, kind);
-    let problem = kind.problem();
-    let problem = problem.or_else(|| entry_path_problem(index, &relative));
-    problem.map_or(Ok(relative), Err)
+    if let Some(why) = kind
+        .problem()
+        .or_else(|| entry_path_problem(index, &relative))
+    {
+        return Err(why);
+    }
+    if let Some(Err(why)) = campaign_template(index, kind) {
+        return Err(why.clone());
+    }
+    Ok(relative)
 }
 
 pub fn planned_entry(
@@ -1586,7 +1634,7 @@ pub fn create_placed(
     name: &str,
     kind: &WorldType,
     details: &str,
-) -> Result<MadeNote, String> {
+) -> Result<MadeNote, CreateError> {
     let relative = planned_entry(campaign, index, name, kind)?;
     let place = place.filter(|_| !kind.is_none());
     let field = place.map(|place| {
@@ -1597,7 +1645,7 @@ pub fn create_placed(
     });
     let id = crate::hermetic::new_uuid();
     let text = new_text(campaign, id, field.transpose()?, name, kind, details)?;
-    create_at(campaign, id, relative, name, kind, text)
+    create_at(campaign, id, relative, name, kind, text).map_err(Into::into)
 }
 
 /// A typed note whose maker finds it again by this id, whatever its name is then.
@@ -1608,10 +1656,10 @@ pub fn create_known(
     name: &str,
     kind: &WorldType,
     details: &str,
-) -> Result<MadeNote, String> {
+) -> Result<MadeNote, CreateError> {
     let relative = planned_entry(campaign, index, name, kind)?;
     let text = new_text(campaign, id, None, name, kind, details)?;
-    create_at(campaign, id, relative, name, kind, text)
+    create_at(campaign, id, relative, name, kind, text).map_err(Into::into)
 }
 
 /// The words of a new note, with those of the template of its type.
@@ -1622,7 +1670,7 @@ fn new_text(
     name: &str,
     kind: &WorldType,
     details: &str,
-) -> Result<String, String> {
+) -> Result<String, CreateError> {
     let name = entry_title(name);
     let mut text = if kind.is_none() {
         plain_body(name, details)
@@ -1634,7 +1682,8 @@ fn new_text(
         }
     };
     if !details.is_empty() && !kind.is_none() {
-        let (_, body) = sessions::split_note(&text).ok_or("Cannot find the note’s text.")?;
+        let (_, body) =
+            sessions::split_note(&text).ok_or_else(|| "Cannot find the note’s text.".to_owned())?;
         let titled = body.trim_start_matches(['\r', '\n']);
         let end = titled.find(['\r', '\n']).unwrap_or(titled.len());
         let details = if end == titled.len() {

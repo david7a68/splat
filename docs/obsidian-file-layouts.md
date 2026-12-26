@@ -118,7 +118,8 @@ Templates are Markdown files in `Templates` in the session folder. Point
 Obsidian's core Templates plugin at the same folder to use them there too.
 A new session can use any template. A new World note of a type starts from
 the template named for its type, such as `NPC.md` or a custom `Faction.md`, if
-there is one. If the body starts with the default session heading
+there is one. If two files match the type, such as `NPC.md` and `npc.md`, Splat names both and
+waits for you to rename one before it creates the note. If the body starts with the default session heading
 `# Session {{number}}: {{title}}`, World uses `# {{title}}` there. The template
 file stays unchanged. Splat fills `{{title}}`, `{{date}}`, `{{time}}`, `{{date:<format>}}`
 and `{{time:<format>}}` with Obsidian's format words, such as

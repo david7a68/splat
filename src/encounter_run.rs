@@ -1310,7 +1310,7 @@ fn next_age(age: u64) -> u64 {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct WordsClock {
+pub struct WordsClock {
     made: u64,
     until: u64,
 }
@@ -1323,7 +1323,12 @@ impl WordsClock {
         }
     }
 
-    pub fn at(&self, now: u64) -> u64 {
+    /// Whether a later read still shows the same words for this time.
+    pub fn covers(self, next: Self) -> bool {
+        self.at(next.made) == self.made
+    }
+
+    fn at(&self, now: u64) -> u64 {
         if (self.made..self.until).contains(&now) {
             self.made
         } else {
@@ -6064,6 +6069,55 @@ mod tests {
             let bonuses = overrides.table_bonuses(base);
             assert_eq!(bonuses, ["Attack +1", "Damage +1", "Speed 40 ft"]);
         }
+        // A linked sheet carries the level separately. The first turn and the saved
+        // fight must agree, even when no combat read follows.
+        let mut sheet = splat_content_ui::test_support::sheets::sample_sheet();
+        sheet.initial.conditions = vec![
+            serde_json::json!({"name": "Exhaustion", "id": 4, "level": 3}),
+            serde_json::json!({"name": "Prone", "id": 12, "level": 2}),
+        ];
+        let linked = |change: &str| {
+            Participant::with_overrides(
+                "member".into(),
+                "party".into(),
+                sheet.entry().unwrap(),
+                &Mapping::new(),
+                &changed(change),
+                true,
+            )
+        };
+        let member = linked("{}").unwrap();
+        assert!(!member.npc);
+        let mut run = Run::new(
+            Uuid::new_v4(),
+            "The ford".into(),
+            vec![member],
+            String::new(),
+        )
+        .unwrap();
+        run.play(Command::Initiative(0, Some(12)));
+        run.play(Command::Begin);
+        let campaign = stored(&mut run, dir.path());
+        for fight in [close_and_reopen(&mut run, campaign), run] {
+            let row = fight.row(0);
+            assert_eq!(row.conditions, ["Exhaustion 3", "Prone"]);
+            assert_eq!(row.started.conditions, row.conditions);
+        }
+        // A linked character refuses both overrides. A local slot accepts them.
+        let initial = "{conditions: [{name: Exhaustion, level: 3}, Prone]}";
+        for (change, expected) in [
+            ("{conditions: [Exhaustion]}", "Exhaustion 3"),
+            ("{conditions: [Exhaustion 4]}", "Exhaustion 4"),
+        ] {
+            let why = linked(change).err().unwrap();
+            assert!(why.contains("D&D Beyond sets the conditions"), "{why}");
+            assert_eq!(
+                slot(change, initial).unwrap().conditions,
+                [expected, "Prone"]
+            );
+        }
+        let words = "{conditions: [{name: 'Exhaustion (2)', level: 6}]}";
+        assert_eq!(slot("{}", words).unwrap().conditions, ["Exhaustion (2)"]);
         // A slot's own starting HP stands while it fits the changed maximum.
         assert_eq!(
             slot("{max_hp: {add: 10}}", "{hp: 12}").unwrap().hp(),

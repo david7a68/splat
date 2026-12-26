@@ -298,7 +298,7 @@ pub struct Sessions {
     /// The fight of the open question, and the session that it stays in.
     stays: Option<(Uuid, Uuid)>,
     pub asks: Vec<Ask>,
-    pub wants_index_refresh: bool,
+    pub(super) index_change: crate::lookup::Changed,
 }
 
 impl Sessions {
@@ -446,6 +446,7 @@ impl Sessions {
         self.wants_move_run = None;
         self.stays = None;
         self.old_write = Default::default();
+        self.index_change = Default::default();
         self.identity_undo = None;
         self.identity_refusal = None;
         self.campaign = active.cloned();
@@ -528,7 +529,7 @@ impl Sessions {
         let named =
             |(a, b): (&Note, &Note)| a.id == b.id && a.path == b.path && a.label() == b.label();
         if notes.len() != self.notes.len() || !notes.iter().zip(self.notes.iter()).all(named) {
-            self.wants_index_refresh = true;
+            self.index_change = crate::lookup::Changed::Everything;
             self.notes_revision += 1;
         }
         if *self.notes != notes {
@@ -547,10 +548,10 @@ impl Sessions {
     pub fn take_index_change(&mut self) -> crate::lookup::Changed {
         use crate::lookup::Changed;
         let files = self.folder_read.take_changed_notes();
-        if std::mem::take(&mut self.wants_index_refresh) {
-            return Changed::Everything;
+        let mut changed = std::mem::take(&mut self.index_change);
+        if changed == Changed::Everything {
+            return changed;
         }
-        let mut changed = Changed::Nothing;
         if let Some(campaign) = &self.campaign {
             for file in files {
                 let path = crate::world::indexed_path(&campaign.path, &file);

@@ -360,6 +360,8 @@ fn with_details(
     let mut patched = patch_fields(text, &fields)?;
     if let Some((front, body)) = split_note(&patched)
         && let Some(header) = template_header(body, note, campaign)
+        // Only replace the exact heading Splat wrote, even if another spelling reads the same.
+        && body[header.heading.clone()] == session_heading(note.number, &note.title)
     {
         let offset = front.len();
         if let Some(at) = header.date {
@@ -653,7 +655,7 @@ fn first_prompt(found: &Headings<'_>, start: usize) -> Option<Range<usize>> {
 fn new_note_line(found: &Headings<'_>, note: &Note, campaign: Names<'_>) -> FreshLine {
     let body = found.body();
     let start = template_header(body, note, campaign).map_or_else(
-        || after_title(found, |text| text == note.title.trim()),
+        || after_title(found, |text| links::same_name(text, note.title.trim())),
         |header| header.content,
     );
     if let Some(prompt) = first_prompt(found, start) {
@@ -716,9 +718,9 @@ fn template_header(body: &str, note: &Note, campaign: Names<'_>) -> Option<Templ
             .map_or(at, |end| at.max(end + 1)),
     };
     let line = |at: usize| body[at..].split_inclusive('\n').next().unwrap_or_default();
-    let heading = session_heading(note.number, &note.title);
     let start = after_blank(0);
-    if line(start).trim_end() != heading {
+    let heading = line(start).trim_end();
+    if !note.is_title_line(heading) {
         return None;
     }
     let at = after_blank(start + line(start).len());
@@ -2355,6 +2357,18 @@ mod tests {
         };
         let note = rename(&note, "The Bridge");
         assert!(read(&note).ends_with(&format!("# Session 3: The Bridge{rest}")));
+        // Even a change of case belongs to the DM.
+        let lower = read(&note).replace("# Session 3: The Bridge", "# Session 3: the bridge");
+        let changed = with_details(
+            &lower,
+            &note,
+            "Crossing",
+            &note.date,
+            3,
+            "The Marches".into(),
+        )
+        .unwrap();
+        assert!(changed.ends_with(&format!("# Session 3: the bridge{rest}")));
         // A heading the DM wrote stays.
         let own = read(&note).replace("# Session 3: The Bridge", "# Our own heading");
         fs::write(&note.path, own).unwrap();
@@ -2746,6 +2760,18 @@ mod tests {
         // A heading the DM wrote stays, and so does a date line under it.
         let own = "# Our night\n\n2026-11-01\n";
         assert_eq!((reader(own), editor(own)), (own, own));
+
+        let note = Note {
+            title: "Élan".into(),
+            ..note
+        };
+        let names = Names::from("The Marches");
+        for title in ["# élan", "# Session 2: élan"] {
+            let body = format!("{title}\n\nA clue.\n");
+            assert_eq!(without_own_heading(&body, &note, names), "A clue.\n");
+            let start = editor_body_start(&body, &note, names);
+            assert_eq!(&body[start..], "A clue.\n");
+        }
     }
 
     #[test]

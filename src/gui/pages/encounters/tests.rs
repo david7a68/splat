@@ -3635,9 +3635,9 @@ fn a_group_follows_its_encounters_waiting_draft() {
         let ledger = ledger(shell);
         let group = ledger.note(id).unwrap();
         assert_eq!(group.under, "For The last vigil (draft)");
-        assert!(group.detail.contains("XP 100"), "{}", group.detail);
+        assert!(group.detail().contains("XP 100"), "{}", group.detail());
         shell.expect_words(&group.under);
-        shell.expect_words(&group.detail);
+        shell.expect_words(&group.detail());
         open_group(shell, "Shrine Reserve");
         shell.capture_step("group-owner-draft__waiting");
         let rule = "The last vigil (draft) treats Night watch as hostile to the party.";

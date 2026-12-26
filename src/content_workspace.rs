@@ -249,7 +249,7 @@ pub(crate) fn rename_first_heading(mut after: String, old: &str, name: &str) -> 
         .map_or_else(|| after.trim_start_matches('\u{feff}'), |(_, body)| body)
         .trim_start_matches(['\r', '\n']);
     let first = body.lines().next().unwrap_or_default().trim_end();
-    if (first.strip_prefix("# ")).is_some_and(|title| title.trim().eq_ignore_ascii_case(old)) {
+    if content::links::title_line(first, old) {
         let start = after.len() - body.len();
         after.replace_range(start..start + first.len(), &format!("# {name}"));
     }
@@ -2928,14 +2928,59 @@ impl CopyPlan {
         for dependency in &mut self.shared {
             dependency.text = redirects.apply(&dependency.text)?;
         }
+        // Only a possible collision needs a look at the destination.
+        self.check_paths(str::to_lowercase).or_else(|why| {
+            if self.folds_case() {
+                Err(why)
+            } else {
+                self.check_paths(str::to_owned)
+            }
+        })
+    }
+
+    // Check an existing name without writing a probe into the DM's folder.
+    // If the chosen folder is new or empty, look up the path to the owner.
+    fn folds_case(&self) -> bool {
+        let path = self.root.join(&self.relative);
+        for folder in path
+            .ancestors()
+            .skip(1)
+            .take_while(|p| p.starts_with(&self.root))
+        {
+            let Ok(entries) = fs::read_dir(folder) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let Ok(name) = entry.file_name().into_string() else {
+                    continue;
+                };
+                let mut other = name.to_ascii_lowercase();
+                if other == name {
+                    other.make_ascii_uppercase();
+                }
+                if other != name {
+                    // A case-sensitive folder can contain both spellings.
+                    return folder.join(&other).exists()
+                        && fs::read_dir(folder).is_ok_and(|mut all| {
+                            all.all(|file| file.is_ok_and(|f| f.file_name() != other.as_str()))
+                        });
+                }
+            }
+        }
+        false
+    }
+
+    fn check_paths(&self, key: fn(&str) -> String) -> Result<(), CopyRefusal> {
+        let copy = key(&self.relative);
         let mut paths = BTreeSet::new();
         for file in &self.shared {
-            if file.relative == self.relative {
+            let path = key(&file.relative);
+            if path == copy {
                 return Err(CopyRefusal::Words(
                     "An entry that comes along needs this file name. Choose another name.",
                 ));
             }
-            if !paths.insert(&file.relative) {
+            if !paths.insert(path) {
                 return Err(CopyRefusal::Check(format!(
                     "Two entries that come along need the file {}. Rename one of them, then try again.",
                     file.relative
@@ -3534,6 +3579,61 @@ mod tests {
     }
 
     #[test]
+    fn sharing_checks_every_file_name_before_making_the_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let source_root = temp.path().join("campaign");
+        let destination = temp.path().join("package");
+        fs::create_dir_all(&source_root).unwrap();
+        fs::create_dir_all(&destination).unwrap();
+        fs::write(destination.join("Package.md"), "Package").unwrap();
+        let folded = destination.join("package.md").exists();
+        let owner = Uuid::new_v4();
+        let source_text = note_text("Watch Orders", "rule", None);
+        for (copy, names, file) in [
+            ("watch", &["Watch"][..], None),
+            ("Orders", &["Enlarge/Reduce"], Some("Needed 0.md")),
+            ("Orders", &["Watch", "Watch"], Some("New/Watch.md")),
+            ("Orders", &["Watch", "watch"], Some("New/Watch.md")),
+        ] {
+            let mut catalogue = Catalogue::default();
+            let mut needs = Vec::new();
+            for (at, name) in names.iter().enumerate() {
+                let text = note_text(name, "creature", None);
+                let entry = Entry::parse(&format!("Needed {at}.md"), &text).unwrap();
+                needs.push(EntryRef::id(entry.id));
+                let file = (source_root.join(&entry.path), text.as_str().into());
+                catalogue.files.insert(entry.id, file);
+                catalogue.insert(entry, owner, true).unwrap();
+            }
+            let needs = Some(serde_yaml_ng::to_value(needs).unwrap());
+            let text = patch_fields(&source_text, &[("splat_requires", needs)]).unwrap();
+            let entry = Entry::parse("Watch Orders.md", &text).unwrap();
+            catalogue.insert(entry.clone(), owner, true).unwrap();
+            let source = CopySource {
+                entry,
+                text,
+                root: Some(source_root.clone()),
+                campaign: None,
+            };
+            let plan = CopyPlan::review(&source, &destination, None, copy, "New", &catalogue);
+            assert!(!destination.join("New").exists());
+            if !folded && (copy == "watch" || names.contains(&"watch")) {
+                assert!(plan.is_ok(), "the disk keeps the two names apart");
+            } else if let Some(file) = file {
+                // A dependency needs a repair in the source.
+                let named = matches!(plan, Err(CopyRefusal::Check(why))
+                    if why.contains(file) || names.contains(&"watch") && why.contains("New/watch.md"));
+                assert!(named, "try again after a repair of {names:?}");
+            } else {
+                assert!(
+                    matches!(plan, Err(CopyRefusal::Words(_))),
+                    "the copy would replace Watch.md"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn sharing_reconnects_dependencies_and_checks_every_source_before_writing() {
         let temp = tempfile::tempdir().unwrap();
         let source_root = temp.path().join("campaign");
@@ -3620,35 +3720,6 @@ mod tests {
                 matches!(plan, Err(CopyRefusal::Words(_))),
                 "another word is the next try: {name} in {folder}"
             );
-        }
-        // Only a change of a source note ends a fault in the name of an entry that comes along.
-        for (names, file) in [
-            (&["Enlarge/Reduce"][..], "Needed 0.md"),
-            (&["Watch", "Watch"], "New/Watch.md"),
-        ] {
-            let mut catalogue = Catalogue::default();
-            let mut needs = Vec::new();
-            for (at, name) in names.iter().enumerate() {
-                let text = note_text(name, "creature", None);
-                let entry = Entry::parse(&format!("Needed {at}.md"), &text).unwrap();
-                needs.push(EntryRef::id(entry.id));
-                let file = (source_root.join(&entry.path), text.as_str().into());
-                catalogue.files.insert(entry.id, file);
-                catalogue.insert(entry, owner, true).unwrap();
-            }
-            let needs = Some(serde_yaml_ng::to_value(needs).unwrap());
-            let text = patch_fields(&source_text, &[("splat_requires", needs)]).unwrap();
-            let entry = Entry::parse(&source_entry.path, &text).unwrap();
-            catalogue.insert(entry.clone(), owner, true).unwrap();
-            let source = CopySource {
-                entry,
-                text,
-                root: Some(source_root.clone()),
-                campaign: None,
-            };
-            let plan = CopyPlan::review(&source, &destination, None, "Orders", "New", &catalogue);
-            let named = matches!(plan, Err(CopyRefusal::Check(why)) if why.contains(file));
-            assert!(named, "try again after a repair of {names:?}");
         }
         let other = destination.join("Other.md");
         fs::write(&other, "Other words").unwrap();

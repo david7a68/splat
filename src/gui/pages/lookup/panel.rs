@@ -150,9 +150,9 @@ pub(crate) fn view(
     }
     let on_card = lookup.generated_on_screen();
     if let Some(error) = &lookup.here.create_error
-        && !(on_card && crate::world::entry_name_error(error))
+        && !(on_card && crate::world::entry_name_error(error.message()))
     {
-        column = column.child(Message::new(Tone::Error, error.clone()));
+        column = column.child(Message::new(Tone::Error, error.message().to_owned()));
     }
     column = column.children(kit::acts(
         "lookup-npc-result",
@@ -1040,7 +1040,10 @@ fn creation(
             let app = &mut root.app;
             app.lookup.create_named(&kind, &mut app.world_page.files);
             match &app.lookup.here.create_error {
-                Some(reason) => kit::Answer::Refused(reason.clone().into()),
+                Some(crate::world::CreateError::Other(why)) => {
+                    kit::Answer::Refused(why.clone().into())
+                }
+                Some(crate::world::CreateError::Template(..)) => kit::Answer::Deferred,
                 None => kit::Answer::Took,
             }
         },
@@ -1078,9 +1081,13 @@ fn card(
     let (Some(held), Some(index)) = (lookup.generated_card(), lookup.index()) else {
         return div().into_any_element();
     };
-    let name_error = lookup.here.create_error.as_ref();
+    let name_error = lookup
+        .here
+        .create_error
+        .as_ref()
+        .map(crate::world::CreateError::message);
     let destination = match name_error.filter(|error| crate::world::entry_name_error(error)) {
-        Some(reason) => Err(reason.clone()),
+        Some(reason) => Err(reason.to_owned()),
         None => crate::world::npc_destination(&index, &held.npc.name),
     };
     let place = reader::creation_place(

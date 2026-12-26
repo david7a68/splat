@@ -3929,6 +3929,47 @@ fn the_notes_of_a_vault_become_sessions() {
     assert_eq!(note_words(&mut shell), "Night and rain.");
 }
 
+#[test]
+fn repairing_a_template_in_session_updates_world() {
+    let mut shell = Shell::new("template-clash", Seed::Campaign);
+    let folder = shell.campaign().path;
+    let file = folder.join("Sessions/Templates/NPC.md");
+    let other = file.with_file_name("npc.md");
+    outside::create(&file, "## Friends\n").unwrap();
+    if other.exists() {
+        return; // One spelling per file on this disk.
+    }
+    outside::create(&other, "## Rivals\n").unwrap();
+    shell.focus_window_again();
+    shell.click_through(&[
+        "Session",
+        "id:session-actions-button",
+        "Templates",
+        "id:template-row-npc",
+    ]);
+    let blocked = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            crate::world::destination(&index, "Arlo", &crate::world::WorldType::NPC).is_err()
+        })
+    };
+    assert!(blocked(&mut shell));
+    shell.click("id:template-delete");
+    assert!(!other.exists());
+    assert!(
+        !blocked(&mut shell),
+        "deleting the duplicate lets World create"
+    );
+    shell.click("Undo delete npc");
+    assert!(blocked(&mut shell), "Undo restores the clash");
+    shell.click("id:template-delete");
+    shell.click_through(&["World", "New ▾", "NPC…"]);
+    shell.type_text("Arlo");
+    shell.click("Create NPC");
+    let written = std::fs::read_to_string(folder.join("NPCs/Arlo.md")).unwrap();
+    assert!(written.contains("## Friends") && !written.contains("## Rivals"));
+}
+
 /// Templates: a built-in one customized, a new one, delete with Undo, and one Undo history each.
 #[test]
 fn templates_keep_their_words() {
@@ -3938,6 +3979,11 @@ fn templates_keep_their_words() {
         new_template(&mut shell);
         shell.type_text("Travel");
         shell.press("enter");
+        let hint = shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            crate::world::template_hint(&index, &crate::world::WorldType::from_words("Travel"))
+        });
+        assert_eq!(hint.as_deref(), Some("Template · Travel.md"));
         shell.click("id:template-row-Travel");
         new_template(&mut shell);
         shell.type_text("Downtime");

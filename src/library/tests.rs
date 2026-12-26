@@ -1025,14 +1025,32 @@ fn an_entry_of_a_package_is_deleted_and_comes_back() {
     assert_eq!(bench.files(), before);
     assert_eq!(bench.library.open_name(), Some("Ash"));
 
+    // An alias can keep the link alive without supplying the required id.
+    let other = bench.campaign.path.join("Own elm.md");
+    let elm = note_text("Elm", "world", None).replacen("---\n", "---\naliases: [aSH]\n", 1);
+    fs::write(&other, elm).unwrap();
+    bench.library.reload(&bench.ctx, &bench.campaigns);
+    bench.frame();
+    assert_eq!(bench.library.delete(bench.at("Ash.md")), Ok(()));
+    let index = splat_content_ui::lookup::ContentIndex::load(&[], Some(&bench.campaign)).unwrap();
+    let target = index.resolve_link("Ash", None);
+    assert!(
+        matches!(target, splat_content_ui::world::Go::Item(at, _) if index.items[at].entry.name == "Elm")
+    );
+    let kept = words.replace(" Links to it in Birch now lead nowhere.", "");
+    let newest = bench.library.acts.newest_first().next().unwrap();
+    assert_eq!(newest.words, kept);
+    bench.frame();
+    assert_eq!(bench.undo("Undo delete Ash"), None);
+    fs::remove_file(other).unwrap();
+
     // Another entry of the name takes the links.
     fs::write(bench.campaign.path.join("Own ash.md"), rule("Ash")).unwrap();
     bench.library.reload(&bench.ctx, &bench.campaigns);
     bench.frame();
     assert_eq!(bench.library.delete(bench.at("Ash.md")), Ok(()));
-    let words = words.replace(" Links to it in Birch now lead nowhere.", "");
     let newest = bench.library.acts.newest_first().next();
-    assert_eq!(newest.map(|act| act.words.clone()), Some(words));
+    assert_eq!(newest.map(|act| act.words.clone()), Some(kept));
 }
 
 #[test]

@@ -1333,7 +1333,11 @@ fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
         .iter()
         .find(|row| row.id == format!("draft:{arena}"))
         .unwrap();
-    assert_eq!(waits.detail, "Draft · Not saved", "the file did not change");
+    assert_eq!(
+        waits.detail(),
+        "Draft · Not saved",
+        "the file did not change"
+    );
     assert!(desk.page.resume_draft(arena));
     assert_eq!(desk.page.save_error(), Some("The disk is full."));
     // The file of a draft that waits no longer names its note, and then has its words again.
@@ -2624,7 +2628,7 @@ fn mixed_group_cost_follows_the_encounter_without_losing_allies() {
     let ledger = desk.ledger();
     let owned = ledger.note(copy).expect("the saved group");
     assert!(matches!(&owned.kind, RowKind::Group { xp: Some(xp), .. } if xp == "0"));
-    assert!(owned.detail.contains("XP 0"), "{}", owned.detail);
+    assert!(owned.detail().contains("XP 0"), "{}", owned.detail());
     desk.page.set_hostility(Table::Roster, "Watch", true);
     assert_eq!(desk.page.members_heading(copy), "XP 100");
     assert_eq!(desk.page.difficulty().unwrap().xp, 100);
@@ -2638,9 +2642,9 @@ fn mixed_group_cost_follows_the_encounter_without_losing_allies() {
         let expected = if hostile { "100" } else { "0" };
         assert!(matches!(&group.kind, RowKind::Group { xp: Some(xp), .. } if xp == expected));
         assert!(
-            group.detail.contains(&format!("XP {expected}")),
+            group.detail().contains(&format!("XP {expected}")),
             "{}",
-            group.detail
+            group.detail()
         );
         assert!(desk.page.return_to(Some(copy)));
         assert_eq!(
@@ -3351,6 +3355,40 @@ fn a_saved_fight_opens_beside_the_draft_and_history_writes_nothing() {
     let mut desk = Desk::arena();
     let active = desk.active.clone();
     let (path, id) = desk.paused();
+    // Only the age changed. Keep the ledger and its search index.
+    if desk.page.busy() {
+        desk.read();
+    }
+    let book = crate::timeline::Book::default();
+    let story = Story {
+        next: &[],
+        events: &book,
+        sessions: &Vec::new,
+        planned: &Default::default(),
+        revision: Some((book.revision(), 0, book.revision())),
+    };
+    let runs = desk.page.saved_runs();
+    let run = runs.at(&path).unwrap();
+    let saved = run.saved_at.unwrap();
+    let fight = run_row_id(&run.target());
+    let shown = |page: &mut Encounters, now| {
+        crate::hermetic::with_now(now, || {
+            let Body::Ledger(ledger) = page.list_body(&story) else {
+                panic!("the saved fight is missing");
+            };
+            let row = &ledger.rows[ledger.row_of(&fight).expect("the saved fight")];
+            let detail = row.detail().into_owned();
+            (ledger, detail)
+        })
+    };
+    let (first, just) = shown(&mut desk.page, saved + 59);
+    let (next, later) = shown(&mut desk.page, saved + 60);
+    assert!(just.contains("Saved just now"), "{just}");
+    assert_eq!(later, just.replace("just now", "1 min ago"));
+    assert!(Arc::ptr_eq(&first, &next), "one age rebuilt the ledger");
+    let (earlier, back) = shown(&mut desk.page, saved);
+    assert_eq!(back, just);
+    assert!(Arc::ptr_eq(&first, &earlier));
     desk.open(ARENA);
     desk.draft().notes.loaded("Keep this draft");
     assert_eq!(desk.page.start_button().unwrap().word, "Save and resume");
@@ -3393,6 +3431,14 @@ fn a_saved_fight_opens_beside_the_draft_and_history_writes_nothing() {
     fs::remove_file(&copy).unwrap();
     desk.page.close_shown_run(&active, false);
     let ended = fs::read(&path).unwrap();
+    if desk.page.busy() {
+        desk.read();
+    }
+    let (past, when) = shown(&mut desk.page, saved);
+    assert!(when.contains(" · just now"), "{when}");
+    let (later, words) = shown(&mut desk.page, saved + 3600);
+    assert_eq!(words, when.replace("just now", "1 h ago"));
+    assert!(Arc::ptr_eq(&past, &later));
     desk.page.open_saved_run(&path, &active);
     assert!(!desk.page.has_run() && desk.page.go_to_run.is_none());
     assert!(matches!(&desk.page.reveal, Some(Reveal::Run(p, _)) if *p == path));
@@ -3609,7 +3655,7 @@ impl Desk {
         let ledger = self.ledger();
         let runs = ledger.rows.iter();
         let runs = runs.filter(|row| matches!(row.kind, RowKind::Run { .. }));
-        runs.map(|row| format!("{} {}", row.name, row.detail))
+        runs.map(|row| format!("{} {}", row.name, row.detail()))
             .collect()
     }
 }

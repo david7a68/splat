@@ -141,6 +141,7 @@ pub mod closed {
     static CACHE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
     thread_local! {
+        static NOW: Cell<u64> = const { Cell::new(FIXED_NOW) };
         static NEXT_UUID: Cell<Option<u128>> = const { Cell::new(None) };
         static NEXT_FOLDER: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
         static NEXT_IMAGES: Cell<Option<Vec<PathBuf>>> = const { Cell::new(None) };
@@ -214,7 +215,19 @@ pub mod closed {
     }
 
     pub fn now() -> u64 {
-        FIXED_NOW
+        NOW.get()
+    }
+
+    /// Move the clock only while this test reads the app. File times stay fixed.
+    pub fn with_now<T>(now: u64, read: impl FnOnce() -> T) -> T {
+        struct Restore(u64);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                NOW.set(self.0);
+            }
+        }
+        let _restore = Restore(NOW.replace(now));
+        read()
     }
 
     pub fn today() -> String {
