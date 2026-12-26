@@ -1026,6 +1026,17 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     restart(&mut race, &mut drafts);
     assert!(!race.trackers.ticked(&one.1) && race.trackers.ticked(&two.1));
     assert_eq!(race.file(), "", "recovery did not act on the notice");
+    // The earlier draft held the occurrence, without the number of copies.
+    let mut drafts = splat_content::recovery::Drafts::new(Some(race.campaign.id));
+    let editor = splat_content::recovery::Editor::default();
+    let key = splat_content::recovery::Kind::TRACKER_CHOICES;
+    let old_key = ("seals", Some("Party"), "Some(Number(1)) None", 0);
+    drafts
+        .claim::<()>(&editor, key)
+        .0
+        .update(&mut drafts, [(&one.1.0, old_key)]);
+    restart(&mut race, &mut drafts);
+    assert!(!race.trackers.ticked(&one.1) && race.trackers.ticked(&two.1));
     // The unticked change leaves the note: the other keeps its own tick.
     race.edit_note(|text| text.replace(ONE, ""));
     assert_eq!(checks(&race.trackers), std::slice::from_ref(&two));
@@ -1057,24 +1068,49 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     race.read_again();
     assert!(race.trackers.ticked(&two.1) && !asks(&race.trackers));
 
-    // The wagon now proposes +1 twice and +2 once. Untick the first +1 and the +2.
-    race.edit_note(|text| text.replace(TWO, &format!("{ONE}{ONE}{TWO}")));
-    let [first, _, other] = checks(&race.trackers).try_into().unwrap();
-    race.trackers.set_ticked(&first.1, false);
-    race.trackers.set_ticked(&other.1, false);
     let chosen = |t: &Trackers| {
         let checks = t.due_rows[0].checks.iter();
         checks.map(|(_, tick)| t.ticked(tick)).collect::<Vec<_>>()
     };
+    // Adding a different change keeps the first +1 off, live and on reopening.
+    race.edit_note(|text| text.replace(TWO, &ONE.repeat(2)));
+    let [first, second] = checks(&race.trackers).try_into().unwrap();
+    race.trackers.set_ticked(&first.1, false);
+    race.trackers.recover(&mut drafts);
+    race.edit_note(|text| text.replace(&ONE.repeat(2), &format!("{ONE}{ONE}{TWO}")));
+    let added = |t: &Trackers| {
+        assert_eq!(chosen(t), [false, true, true], "adding +2 re-ticked a +1");
+        assert!(!asks(t));
+        assert_eq!(checks(t), [first.clone(), second.clone(), two.clone()]);
+    };
+    added(&race.trackers);
+    restart(&mut race, &mut drafts);
+    added(&race.trackers);
+    race.trackers.set_ticked(&two.1, false);
     race.trackers.recover(&mut drafts);
     restart(&mut race, &mut drafts);
     assert_eq!(chosen(&race.trackers), [false, true, false]);
+
+    // Delete the unticked copy. Splat cannot tell which one left. The survivor
+    // is a new decision, and the separate +2 stays off by the DM's choice.
     race.edit_note(|text| text.replacen(ONE, "", 1));
+    let pending = |t: &Trackers| {
+        assert_eq!(chosen(t), [false, false]);
+        assert!(asks(t), "a changed number of copies needs a fresh choice");
+        let words = t.due_rows[0].under_heading.as_ref().unwrap();
+        assert_eq!(words.matches("Choose the changes again.").count(), 1);
+    };
     let remaining = |t: &mut Trackers| {
+        pending(t);
+        t.set_ticked(&two.1, true);
+        assert!(asks(t), "changing +2 cannot answer for +1");
+        t.set_ticked(&two.1, false);
+        t.set_ticked(&one.1, true);
+        assert!(!asks(t));
         assert_eq!(
             chosen(t),
             [true, false],
-            "the remaining +1 inherited the deleted change’s untick"
+            "only the newly selected +1 should apply"
         );
         t.set_ticked(&two.1, true);
         assert_eq!(
@@ -1087,6 +1123,10 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     remaining(&mut race.trackers);
     // The same edit while Splat is closed, with the original choices on disk.
     restart(&mut race, &mut drafts);
+    pending(&race.trackers);
+    // Even a restart after the new draft was saved still calls for a choice.
+    restart(&mut race, &mut drafts);
+    race.read_again();
     let t = &mut race.trackers;
     remaining(t);
     let ticks: Vec<_> = checks(t).into_iter().map(|(_, tick)| tick).collect();
@@ -1105,8 +1145,42 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     );
     let [_, second, _] = checks(&race.trackers).try_into().unwrap();
     race.trackers.set_ticked(&second.1, false);
+    race.trackers.recover(&mut drafts);
     race.edit_note(|text| text.replace(&format!("{ONE}{TWO}"), &format!("{TWO}{ONE}")));
-    assert_eq!(chosen(&race.trackers), [true, false, true]);
+    assert_eq!(chosen(&race.trackers), [true, false, false]);
+    restart(&mut race, &mut drafts);
+    assert_eq!(chosen(&race.trackers), [true, false, false]);
+    assert!(!asks(&race.trackers));
+
+    // Delete the ticked copy instead. Done must not add the refused +1.
+    race.edit_note(|text| text.replacen(ONE, "", 1));
+    pending(&race.trackers);
+    restart(&mut race, &mut drafts);
+    let t = &mut race.trackers;
+    pending(t);
+    let ticks: Vec<_> = checks(t).into_iter().map(|(_, tick)| tick).collect();
+    t.press_done(&wagon, &ticks, clock_now(&mut race.timeline));
+    assert!(t.due_rows.iter().all(|row| row.notice.id != wagon.id));
+    assert_eq!(value(t, "seals", Some("Party")), 0);
+    t.recover(&mut drafts);
+    assert!(drafts.is_empty());
+    assert_eq!(undo_act(t, "Supply wagon"), None);
+    assert_eq!(chosen(t), [false, false]);
+    assert_eq!(value(t, "favor", None), 1);
+
+    // Adding another copy cannot revive an old occurrence, even after a read.
+    race.edit_note(|text| text.replace(ONE, &ONE.repeat(2)));
+    assert_eq!(chosen(&race.trackers), [false, false, false]);
+    assert!(asks(&race.trackers));
+    let [_, _, last] = checks(&race.trackers).try_into().unwrap();
+    race.trackers.set_ticked(&last.1, true);
+    assert_eq!(chosen(&race.trackers), [false, false, true]);
+    assert!(!asks(&race.trackers));
+    race.edit_note(|text| text.replacen(ONE, "", 1));
+    pending(&race.trackers);
+    race.edit_note(|text| text.replace(ONE, ""));
+    assert_eq!(chosen(&race.trackers), [false]);
+    assert!(!asks(&race.trackers));
 }
 
 fn put_in_play(campaign: &Campaign, ids: &[Uuid]) {

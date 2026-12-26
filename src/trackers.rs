@@ -1,4 +1,6 @@
 //! The house rules' trackers: the notes in play, the ledger's replay, and the acts that write it.
+#[path = "trackers/choices.rs"]
+mod choices;
 #[path = "trackers/history.rs"]
 pub mod history;
 #[path = "trackers/view.rs"]
@@ -10,7 +12,7 @@ use ledger::{Action, Entry, Ledger, NoticeAct, NoticeRef, Op};
 pub use splat_campaign::trackers::*;
 use splat_campaign::{campaign::Campaign, timeline};
 use splat_content::content::Entry as Note;
-use splat_content::recovery::{Drafts, Editor, Kind};
+use splat_content::recovery::Editor;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -156,10 +158,9 @@ pub struct Trackers {
     added: HashMap<ResultOrder, (std::rc::Weak<Made>, String, bool)>,
     pub asking: Option<Asking>,
     focus_asking: bool,
-    unticked: HashSet<Tick>,
+    choices: choices::Choices,
     /// The notices that had ended when their file was read: their choices are not known.
     lost: HashSet<NoticeRef>,
-    choose_again: HashSet<NoticeRef>,
     rolls: HashMap<RollKey, String>,
 
     pub wants_notice: Option<NoticeRef>,
@@ -359,11 +360,15 @@ impl Trackers {
         self.rules = rules;
     }
 
-    fn settle(&mut self) {
+    fn revise(&mut self) {
         self.revision.revise(|settles| {
             *settles += 1;
             Changed::Yes
         });
+    }
+
+    fn settle(&mut self) {
+        self.revise();
         self.state = replay(&self.rules, &self.ledger, &self.today);
         // A field that the DM did not edit follows the value.
         if let Some(Asking {
@@ -404,7 +409,6 @@ impl Trackers {
             let open: HashSet<&RollKey> = rolls.map(|roll| &roll.key).collect();
             self.rolls.retain(|key, _| open.contains(key));
             self.keep_choices();
-            self.ask_again();
         }
     }
 
@@ -416,38 +420,6 @@ impl Trackers {
     ) -> impl Iterator<Item = &'a QuickAction> {
         let actions = self.line_actions.get(key).into_iter().flatten();
         actions.filter(move |action| action.reference.line.as_deref() == line)
-    }
-
-    /// Drop an old choice when its notice proposes other changes. A notice hidden
-    /// by a read error or closed by Done can still come back with its choices.
-    fn keep_choices(&mut self) {
-        if self.unticked.is_empty() {
-            return;
-        }
-        let open: HashSet<_> = self.due_rows.iter().map(|row| &row.notice.id).collect();
-        let checks = self.due_rows.iter().flat_map(|row| &row.checks);
-        let current: HashSet<_> = checks.map(|(_, tick)| tick).collect();
-        self.unticked
-            .retain(|tick| !open.contains(&tick.0) || current.contains(tick));
-    }
-
-    /// A notice that opens again with no choices kept has no change ticked.
-    fn ask_again(&mut self) {
-        self.choose_again.retain(|id| !self.ended.contains(id));
-        let rows = self.due_rows.iter_mut();
-        for row in rows.filter(|row| !row.checks.is_empty()) {
-            let ticks = row.checks.iter().map(|(_, tick)| tick);
-            let id = &row.notice.id;
-            if self.lost.remove(id) && !ticks.clone().any(|tick| self.unticked.contains(tick)) {
-                self.unticked.extend(ticks.cloned());
-                self.choose_again.insert(id.clone());
-            }
-            if self.choose_again.contains(id) {
-                let words = " Choose the changes again. Earlier choices are unavailable.";
-                row.words.push_str(words);
-                row.under_heading.iter_mut().for_each(|w| w.push_str(words));
-            }
-        }
     }
 
     pub fn rules_now(&self) -> Rules {
@@ -920,43 +892,6 @@ impl Trackers {
 
     pub fn type_roll(&mut self, key: &RollKey, words: &str) {
         self.rolls.insert(key.clone(), words.to_owned());
-    }
-
-    /// A proposed change is ticked until the DM unticks it, or its notice asks again.
-    pub fn ticked(&self, tick: &Tick) -> bool {
-        !self.unticked.contains(tick)
-    }
-
-    pub fn set_ticked(&mut self, tick: &Tick, on: bool) {
-        self.choose_again.remove(&tick.0);
-        if on {
-            self.unticked.remove(tick);
-        } else {
-            self.unticked.insert(tick.clone());
-        }
-    }
-
-    /// The first notice in the panel with an unticked change.
-    pub fn first_unticked(&self) -> Option<NoticeRef> {
-        let mut notices = self.due_rows.iter().map(|row| &row.notice.id);
-        let first = notices.find(|id| self.unticked.iter().any(|(notice, _)| notice == *id));
-        first.cloned()
-    }
-
-    /// The unticked changes of the open notices survive a close.
-    pub fn recover(&mut self, drafts: &mut Drafts) {
-        if self.campaign.as_ref().map(|campaign| campaign.id) != drafts.campaign() {
-            return;
-        }
-        let (draft, saved) =
-            drafts.claim::<HashSet<Tick>>(&self.draft_editor, Kind::TRACKER_CHOICES);
-        if let Some(saved) = saved {
-            self.unticked.extend(saved);
-            self.keep_choices();
-        }
-        let open = |(notice, _): &&Tick| !self.ended.contains(notice);
-        let open: HashSet<&Tick> = self.unticked.iter().filter(open).collect();
-        draft.changes(drafts, !open.is_empty(), || open);
     }
 }
 

@@ -231,10 +231,12 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 mark: "Ice".into(),
                 day: 2,
             };
-            shell.update_app(|app| {
-                app.trackers
-                    .set_ticked(&(notice, ("Ice".into(), None, "Thaw".into(), 0)), false)
-            });
+            let change = crate::trackers::view::ChangeKey {
+                proposal: ("Ice".into(), None, "Thaw".into()),
+                occurrence: 0,
+                copies: 1,
+            };
+            shell.update_app(|app| app.trackers.set_ticked(&(notice, change), false));
             local("tracker-choices")
         }
     }
