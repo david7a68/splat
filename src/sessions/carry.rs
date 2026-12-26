@@ -7,7 +7,7 @@ use crate::{
     content_workspace::patch_fields,
     design,
     sessions::{
-        ActFault, Headings, Kind, Note, add_below, bare, body_of, headings, inserted_in,
+        ActFault, Headings, Kind, Note, PlanLink, add_below, bare, body_of, headings, inserted_in,
         list_recordings, properties_yaml, section, section_text, split_note, task_parts, ticked,
     },
     timeline::Book,
@@ -137,6 +137,41 @@ struct Waiting {
     run: Uuid,
     source: Uuid,
     single_key: Option<String>,
+}
+
+impl Unit {
+    /// Bullets and ticks can change the byte offsets. Each waiting fight must
+    /// point back to the same first line, and every line must have the same words.
+    fn existing(
+        &self,
+        lines: &[&str],
+        free: &HashMap<Uuid, (usize, PlanLink)>,
+        session: Uuid,
+    ) -> Option<plan::Carried> {
+        let mut places = plan::Carried::new();
+        let mut start = None;
+        let (mut offset, mut line) = (0, 0);
+        for row in &self.runs {
+            let (at, link) = free.get(&row.source)?;
+            if &link.key != row.single_key.as_ref()? {
+                return None;
+            }
+            line += self.words[offset..row.line].matches('\n').count();
+            offset = row.line;
+            let first = at.checked_sub(line)?;
+            if first != *start.get_or_insert(first) {
+                return None;
+            }
+            places.insert(row.run, link.place(session));
+        }
+        let mut here = lines.iter().skip(start?);
+        for words in self.words.lines() {
+            if bare(words) != bare(here.next()?) {
+                return None;
+            }
+        }
+        Some(places)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -482,31 +517,13 @@ impl Offer {
                 if let Some(id) = files.targets.occurrence_id(&target)
                     && paused.at(id, &link).is_none()
                 {
-                    free.insert(id, link);
+                    free.insert(id, (entry.at, link));
                 }
             }
         }
-        let matching = |row: &Waiting| {
-            let link = free.get(&row.source)?;
-            let at = link.line.start.checked_sub(row.line)?;
-            (&link.key == row.single_key.as_ref()?).then_some((at, link))
-        };
+        let lines: Vec<_> = body.lines().collect();
         self.plan.retain(|unit| {
-            let Some((at, _)) = unit.runs.first().and_then(matching) else {
-                return true;
-            };
-            let end = at + unit.words.len();
-            if body.get(at..end) != Some(&unit.words)
-                || (at > 0 && body.as_bytes()[at - 1] != b'\n')
-                || (end < body.len() && body.as_bytes()[end] != b'\n')
-            {
-                return true;
-            }
-            let places = unit.runs.iter().map(|row| {
-                let (start, link) = matching(row)?;
-                (start == at).then(|| (row.run, link.place(session)))
-            });
-            let Some(places) = places.collect::<Option<Vec<_>>>() else {
+            let Some(places) = unit.existing(&lines, &free, session) else {
                 return true;
             };
             runs.extend(places);
@@ -1602,28 +1619,48 @@ mod tests {
         assert!(says(&page, "Nothing was carried over."));
         assert_eq!(read(), bad);
 
-        // A single fight already written the same way needs only the setup.
+        // A single fight already in the plan needs only the setup. Keep the DM's
+        // spelling of the list item, including its tick and trailing spaces.
         let simple = from.replace("- [x] Take the road\n  ", "");
-        fs::write(&last.path, &simple).unwrap();
-        let rows = plan::fight_entries(&headings(body_of(&simple)), &targets);
-        let link = rows.iter().flat_map(|row| &row.links).next().unwrap();
-        setup.plan = Some(link.place(last.id));
-        let local_id = Uuid::from_u128(32);
-        let local = crate::encounter_run::SavedRunInfo {
-            id: Some(local_id),
-            source: setup.source,
-            plan: Some(link.place(tonight.id)),
-            ..crate::encounter_run::SavedRunInfo::fixture(
-                "Local.json",
-                "Bridge Ambush",
-                crate::encounter_run::Standing::Unfinished,
-            )
+        let place = |text: &str, id| {
+            let rows = plan::fight_entries(&headings(body_of(text)), &targets);
+            rows.iter()
+                .flat_map(|row| &row.links)
+                .next()
+                .unwrap()
+                .place(id)
         };
-        for (runs, owners) in [
-            (vec![setup.clone()], vec![FORD_RUN]),
-            (vec![setup, local], vec![local_id, FORD_RUN]),
+        let local_id = Uuid::from_u128(32);
+        let one = &[FORD_RUN][..];
+        let both = &[local_id, FORD_RUN][..];
+        for (incoming, existing, owners) in [
+            (line, line, one),
+            (line, line, both),
+            (line, "- [[Bridge Ambush]] ", one),
+            (line, "- [ ] [[Bridge Ambush]]", one),
+            (line, "- [x] [[Bridge Ambush]]", one),
+            ("- [ ] [[Bridge Ambush]]", line, one),
+            ("* [ ] [[Bridge Ambush]]", "+ [X] [[Bridge Ambush]]  ", one),
+            (line, "+ [x] [[Bridge Ambush]] ", both),
         ] {
+            let original = simple.replace(line, incoming);
+            let here = here.replace(line, existing);
+            fs::write(&last.path, &original).unwrap();
             fs::write(&tonight.path, &here).unwrap();
+            setup.plan = Some(place(&original, last.id));
+            let mut runs = vec![setup.clone()];
+            if owners.len() == 2 {
+                runs.push(crate::encounter_run::SavedRunInfo {
+                    id: Some(local_id),
+                    source: setup.source,
+                    plan: Some(place(&here, tonight.id)),
+                    ..crate::encounter_run::SavedRunInfo::fixture(
+                        "Local.json",
+                        "Bridge Ambush",
+                        crate::encounter_run::Standing::Unfinished,
+                    )
+                });
+            }
             let mut page = open(dir.path(), tonight.id);
             page.follow_left();
             with_runs(&fights, &runs, |plan| {
@@ -1636,7 +1673,11 @@ mod tests {
                 assert!(offer.contains("1 plan line"), "{offer}");
                 page.gv_carry_over(last.id, plan, &book);
                 let copied = read();
-                assert_eq!(copied.matches(line).count(), owners.len(), "{copied}");
+                assert_eq!(
+                    copied.matches("[[Bridge Ambush]]").count(),
+                    owners.len(),
+                    "{copied}"
+                );
                 if owners.len() == 1 {
                     assert_eq!(body_of(&copied), body_of(&here));
                 }
@@ -1646,14 +1687,15 @@ mod tests {
                 let links: Vec<_> = rows.iter().flat_map(|row| &row.links).collect();
                 assert_eq!(links.len(), owners.len());
                 assert_eq!(carried[&FORD_RUN], links.last().unwrap().place(tonight.id));
-                for (row, owner) in links.into_iter().zip(owners) {
+                assert_eq!(links[0].words, existing);
+                for (row, &owner) in links.into_iter().zip(owners) {
                     assert_eq!(waiting.at(fights[0].id, row), Some(owner));
                 }
                 assert!(page.gv_last_time(&book, plan).unwrap().carry.is_none());
             });
             assert_eq!(undo(&mut page, label), None);
             assert_eq!(read(), here);
-            assert_eq!(fs::read_to_string(&last.path).unwrap(), simple);
+            assert_eq!(fs::read_to_string(&last.path).unwrap(), original);
         }
 
         // Two setups within one existing item move together, with no extra rows.
@@ -1682,11 +1724,15 @@ mod tests {
             });
             with_runs(&pair, &runs, |plan| {
                 let source = Source::read(&last, dir.path(), plan, &book).unwrap();
-                let (after, _) = carry(&before, &source, plan.files()).unwrap();
-                assert_eq!(body_of(&after), body_of(&before));
-                let choices = super::fights(&after);
-                for i in [0, 1] {
-                    assert_eq!(choices[&runs[i].id.unwrap()], links[i].place(tonight.id));
+                let other =
+                    format!("* {parent}  \n  - [X] [[Bridge Ambush]]\n  + [ ] [[Ford Ambush]]");
+                for written in [&before, &here.replace(line, &other)] {
+                    let (after, _) = carry(written, &source, plan.files()).unwrap();
+                    assert_eq!(body_of(&after), body_of(written));
+                    let choices = super::fights(&after);
+                    for i in [0, 1] {
+                        assert_eq!(choices[&runs[i].id.unwrap()], links[i].place(tonight.id));
+                    }
                 }
             });
         }

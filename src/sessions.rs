@@ -1118,7 +1118,8 @@ fn plan_items(body: &str) -> impl Iterator<Item = Range<usize>> + '_ {
 }
 
 /// Read the plan in file order. A road mark or a unique block ID survives an edit to the
-/// directions. Otherwise use the scene, item and directions. Ignore task ticks at every depth.
+/// directions. Otherwise use the scene, item and directions. Compare list items
+/// by the same words as Carry over, regardless of bullets, ticks or outer spaces.
 fn plan_keys(headings: &Headings<'_>, start: usize, entries: &mut [PlanEntry]) {
     use sha2::{Digest, Sha256};
     let mut lines = entries
@@ -1139,10 +1140,7 @@ fn plan_keys(headings: &Headings<'_>, start: usize, entries: &mut [PlanEntry]) {
         .filter(|item| item.start >= start)
         .peekable();
     let mut parents = Vec::<(Range<usize>, Sha256)>::new();
-    let extend = |scope: Sha256, line: &str| {
-        let words = task_parts(line.trim_start()).map_or(line, |(_, words)| words);
-        scope.chain_update(words.trim_end()).chain_update([0])
-    };
+    let extend = |scope: Sha256, line: &str| scope.chain_update(bare(line)).chain_update([0]);
     let section = |levels: &[(u8, Sha256)]| {
         levels
             .last()
@@ -1160,7 +1158,10 @@ fn plan_keys(headings: &Headings<'_>, start: usize, entries: &mut [PlanEntry]) {
             {
                 levels.pop();
             }
-            levels.push((heading.level, extend(section(&levels), &heading.words)));
+            let key = section(&levels)
+                .chain_update(heading.words.trim_end())
+                .chain_update([0]);
+            levels.push((heading.level, key));
         }
         while parents.last().is_some_and(|(span, _)| !span.contains(&at)) {
             parents.pop();

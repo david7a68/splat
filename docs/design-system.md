@@ -4219,8 +4219,9 @@ session and for the newest until a fight is played, a run is open or a recording
 none: a code block that is not closed in the last note stops the act, with the reason. The note's `carried_from`
 and `carried_parts` properties record it. For a paused fight or setup, `carried_fights` links the run
 to its line in this plan. Reuse the same item if each fight to resume appears once in each plan,
-has the same context, has no special mark and has no setup here. Otherwise insert the item.
-Keep separate setups on separate lines. Check both notes'
+has the same context, has no special mark and has no setup here. Compare the words of each line.
+Ignore the bullet, checkbox and spaces at either end. Keep the line as the DM wrote it here.
+Otherwise insert the item. Keep separate setups on separate lines. Check both notes'
 IDs and carry properties before offering the action and again before writing. If a value is wrong,
 name the file and leave both notes unchanged. Write the links and lines in one act. Its Undo removes
 both and keeps unrelated edits.
