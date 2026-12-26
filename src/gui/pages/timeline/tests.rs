@@ -727,6 +727,54 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
 }
 
 #[test]
+fn a_session_rename_during_an_edit_keeps_the_timeline_draft() {
+    const NAME: &str = "timeline-session-link";
+    let mut shell = Shell::new(NAME, Seed::Campaign);
+    new_session_on_page(&mut shell, "The quay");
+    let session = shell.selected_session().unwrap();
+    let note = session_file(&mut shell);
+    let link = note.file_stem().unwrap().to_str().unwrap();
+    shell.click("Timeline");
+    let path = file(&mut shell);
+    let file = format!(
+        "---\ntimeline_version: 3\n---\n- Travel: **Ferry** ^a\n  - Notes: Go\n  - Session: [[{link}]]\n"
+    );
+    fs::write(&path, &file).unwrap();
+    shell.update_and_notify(|root| root.app.timeline.reload());
+    shell.settle();
+    assert_eq!(event(&mut shell, "a").session, Some(session));
+    shell.click_through(&[&row("a"), NOTES]);
+    shell.press("ctrl-end");
+    shell.type_text(" west");
+    let moved = note.with_file_name("Away.md");
+    fs::rename(&note, &moved).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh());
+    shell.settle();
+    shell.press("ctrl-s");
+    shell.settle();
+    assert_eq!(fs::read(&path).unwrap(), file.as_bytes());
+    shell.expect_contains("Session link");
+    shell.expect_unclipped("Try to save again");
+    shell.capture("timeline-session-link__renamed__1200x800");
+    shell.advance_clock(Duration::from_secs(3));
+    shell.settle();
+    let mut shell = shell.restart(NAME, crate::gui::harness::Exit::Crash);
+    assert_eq!(event(&mut shell, "a").notes, "Go west");
+    assert_eq!(event(&mut shell, "a").session, Some(session));
+    fs::rename(moved, note).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh());
+    shell.settle();
+    shell.click("Timeline");
+    shell.press("ctrl-s");
+    shell.settle();
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        file.replace("Go", "Go west").as_bytes()
+    );
+    assert_eq!(event(&mut shell.reopen(NAME), "a").session, Some(session));
+}
+
+#[test]
 fn a_search_reads_days_and_shows_the_line_that_it_found() {
     let mut shell = Shell::small("timeline-hits", Seed::Campaign);
     new_session_on_page(&mut shell, "Harbor");
