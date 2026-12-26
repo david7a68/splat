@@ -755,7 +755,9 @@ impl Book {
     fn try_write(&mut self, expected: Option<Vec<u8>>, text: String) -> Result<(), String> {
         let path = self.path.clone().ok_or("No campaign is open.")?;
         let read = formats::read_file(&text, Some(&self.session_links))?;
-        let proposed = self.story.with_found_sessions(&self.events, &read);
+        let proposed = self
+            .story
+            .with_session_changes(&self.events, &read, &self.session_links);
         let hidden = self
             .story
             .pieces
@@ -2716,7 +2718,7 @@ mod tests {
     }
 
     #[test]
-    fn a_recovered_link_can_gain_its_session_but_cannot_switch_or_lose_it() {
+    fn a_recovered_link_follows_creation_and_deletion_but_never_switches_sessions() {
         let file = "---\ntimeline_version: 3\n---\n- Travel ^a\n  - Notes: A\n  - Session: [[Session 2]]\n";
         let campaign = Campaign::new(Some(file));
         let mut book = campaign.book();
@@ -2739,11 +2741,9 @@ mod tests {
         let saved = file.replace("Notes: A", "Notes: B");
         assert_eq!(campaign.read(), saved);
         assert!(book.edit_event("a", |event| event.notes = "C".into()));
-        for target in [Some(Uuid::from_u128(3)), None] {
+        for (id, name) in [(Uuid::from_u128(3), "Session 2"), (owner, "Moved")] {
             book.session_links.clear();
-            if let Some(id) = target {
-                book.session_links.insert(id, "Session 2".into());
-            }
+            book.session_links.insert(id, name.into());
             book.retry_save();
             assert!(book.error.as_deref().unwrap().contains("Session link"));
             assert_eq!(get(&book, "a").session, Some(owner));
@@ -2756,6 +2756,26 @@ mod tests {
         assert_eq!(campaign.read(), saved.replace("Notes: B", "Notes: C"));
         book.reload();
         assert_eq!(get(&book, "a").session, Some(owner));
+
+        book.recover(&mut drafts);
+        assert!(book.edit_event("a", |event| event.notes = "D".into()));
+        book.session_links.clear();
+        campaign.locked(|| book.save());
+        assert!(book.not_saved());
+        assert_eq!(get(&book, "a").session, Some(owner));
+        assert_eq!(campaign.read(), saved.replace("Notes: B", "Notes: C"));
+        book.recover(&mut drafts);
+        drafts.restart();
+        let mut book = campaign.book();
+        book.recover(&mut drafts);
+        assert_eq!(get(&book, "a").session, Some(owner));
+        assert_eq!(get(&book, "a").notes, "D");
+        book.save();
+        assert_eq!(book.error, None);
+        assert_eq!(get(&book, "a").session, None);
+        assert_eq!(book.flags.len(), 1);
+        assert_eq!(campaign.read(), saved.replace("Notes: B", "Notes: D"));
+        assert_eq!(campaign.book().events(), book.events());
     }
 
     /// The drafts of an earlier version, which held the text alone. An event is deleted, one moved,

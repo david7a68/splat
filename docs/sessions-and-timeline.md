@@ -554,9 +554,11 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   **Notes**, **Place**, **Duration** or **Result**, your text reads as more words of that field. Below a
   **Result** that Splat wrote, it also stops the updates of the round.
 - When you edit `Timeline.md` by hand, line up the field markers under each event. Splat keeps their
-  indent. A new field lines up with the first one. If you create a missing session, the link can
-  find it on the next save. If a **Session** link loses its session or points to a different one
-  during an edit, Splat keeps your draft. Check the link and the file name before you retry.
+  indent. A new field lines up with the first one. If you delete a session, a hand-written
+  **Session** link stays in the event. You can still save other edits. Restore the session and
+  the link can find it on the next save. If you rename the file and break the link, or the link
+  points to a different session during an edit, Splat keeps your draft. Check the link and the
+  file name before you retry.
 - **Notes** can hold code between code marks (three backticks). Splat keeps the indent and empty
   lines in the code, even before you type the closing mark. In `Timeline.md`, indent the whole
   block by four spaces below **Notes**. Leave two spaces before separate text. If code marks

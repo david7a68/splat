@@ -1044,19 +1044,30 @@ fn session_line(text: &str) -> Option<(&str, Option<Uuid>)> {
 }
 
 impl Story {
-    /// A session can appear while the Timeline is open. Let an unchanged link find it, but
-    /// never let a new field, a new machine id or a different session pass for that change.
-    pub fn with_found_sessions<'a>(&self, events: &'a [Event], read: &Read) -> Cow<'a, [Event]> {
+    /// A hand-written link follows creation and deletion. A rename or reassignment still needs
+    /// the DM's decision. Keep the old owner in memory until the write succeeds.
+    pub fn with_session_changes<'a>(
+        &self,
+        events: &'a [Event],
+        read: &Read,
+        sessions: &BTreeMap<Uuid, String>,
+    ) -> Cow<'a, [Event]> {
         let mut expected = Cow::Borrowed(events);
         for (at, event) in events.iter().enumerate() {
-            if event.session.is_none()
-                && let Some((index, now)) = read.story.saved.get(&event.id)
-                && let Some(id) = read.events[*index].session
-                && let Some((_, was)) = self.saved.get(&event.id)
+            let Some((index, now)) = read.story.saved.get(&event.id) else {
+                continue;
+            };
+            let owner = read.events[*index].session;
+            match (event.session, owner) {
+                (None, Some(_)) => {}
+                (Some(id), None) if !sessions.contains_key(&id) => {}
+                _ => continue,
+            }
+            if let Some((_, was)) = self.saved.get(&event.id)
                 && let Some((line, None)) = session_line(was)
                 && session_line(now) == Some((line, None))
             {
-                expected.to_mut()[at].session = Some(id);
+                expected.to_mut()[at].session = owner;
             }
         }
         expected

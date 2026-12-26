@@ -1803,6 +1803,32 @@ mod tests {
             both.replace("West", "East").as_bytes()
         );
 
+        // Deleting the session leaves the link in place. Editing B must still work.
+        let note = fs::read(&second.path).unwrap();
+        fs::remove_file(&second.path).unwrap();
+        for (direction, owner) in [("North", None), ("South", Some(second.id))] {
+            if owner.is_some() {
+                fs::write(&second.path, &note).unwrap();
+            }
+            sessions.refresh();
+            sessions.poll(&StateContext::new(), Some(&campaign), &mut open);
+            assert_eq!(open.session_links.contains_key(&second.id), owner.is_some());
+            assert!(open.edit_event("b", |event| event.notes = direction.into()));
+            open.save();
+            assert_eq!(open.error, None);
+            assert_eq!(open.events()[0].session, owner);
+            assert_eq!(open.flags.len(), usize::from(owner.is_none()));
+            assert_eq!(
+                open.shape().of_session(Some(second.id)).len(),
+                usize::from(owner.is_some())
+            );
+            assert_eq!(
+                fs::read(path).unwrap(),
+                both.replace("West", direction).as_bytes()
+            );
+            assert_eq!(opened(&campaign).1.events(), open.events());
+        }
+
         let saved = format!("  %% splat session={first} %%\n");
         for (link, machine, owner) in [
             ("Session 2", "", Some(second.id)),

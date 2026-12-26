@@ -4493,9 +4493,11 @@ with such text no longer follows the rounds of its fight. A block of code goes i
 stays below it whole. Code in a field keeps its indent and empty lines, even while it has no end mark.
 While the DM types the code, stop at the end of the Markdown block. Leave separate text below it alone.
 
-Before saving, read the file back with the session links resolved. An unchanged Session link can
-find a session that was missing when the file opened. Stop if an event would lose its session or
-switch to another one. Also stop if the words or the lines that belong to a field would change.
+Before saving, read the file back with the session links resolved. An unchanged Session link with
+no saved ID can find a new session or become unresolved when its session is deleted. Keep the link
+and flag it while the session is missing. Change the owner in memory only after the write succeeds.
+Stop if a file rename would break a link or if the link would switch to another session.
+Also stop if the words or the lines that belong to a field would change.
 Keep the draft and start the next edit from the last words that read back. Name the event and the
 cause. If code marks or a different indent hide the Session line, name the marks or the indent.
 
