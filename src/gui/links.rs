@@ -21,7 +21,7 @@ use splat_content_ui::note_draft::headings::{self, LinkHeading, link_heading_wor
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use splat_content_ui::npc_generator::{Generated, Tables};
 use splat_note_editor::LinkContext;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -704,6 +704,107 @@ impl Image {
     }
 }
 
+/// The task owns the request. An editor or picture field can close before the task reports back.
+#[derive(Default)]
+pub(crate) struct ImageImport(std::rc::Weak<Waiting>);
+
+pub(crate) struct Waiting {
+    campaign: Uuid,
+    note: PathBuf,
+    count: usize,
+    skipped: Cell<usize>,
+}
+
+impl ImageImport {
+    pub(crate) fn start(
+        &mut self,
+        campaign: Uuid,
+        note: &Path,
+        count: usize,
+    ) -> Result<Rc<Waiting>, String> {
+        if let Some(first) = self.0.upgrade()
+            && first.campaign == campaign
+            && first.note == note
+        {
+            first.skipped.set(first.skipped.get() + count);
+            return Err(first.busy());
+        }
+        let waiting = Rc::new(Waiting {
+            campaign,
+            note: note.to_owned(),
+            count,
+            skipped: Cell::new(0),
+        });
+        self.0 = Rc::downgrade(&waiting);
+        Ok(waiting)
+    }
+
+    pub(crate) fn owns(&self, waiting: &Rc<Waiting>) -> bool {
+        self.0.ptr_eq(&Rc::downgrade(waiting))
+    }
+}
+
+impl Waiting {
+    fn busy(&self) -> String {
+        let count = crate::design::count(self.skipped.get(), "image", "images");
+        let note = splat_content::file_fault::shown(&self.note);
+        format!(
+            "Splat skipped {count} for “{note}”. The previous import was still in progress. Try again."
+        )
+    }
+
+    /// An editor can disappear. A completed edit can also replace the refusal of a later request
+    /// in that pane. Keep the explanation with the window in both cases.
+    pub(crate) fn finish(&self, root: &mut SplatRoot, delivered: bool) {
+        let mut words = String::new();
+        if !delivered {
+            let count = crate::design::count(self.count, "image", "images");
+            let note = splat_content::file_fault::shown(&self.note);
+            let why = if root.app.campaigns.active_id() == Some(self.campaign) {
+                "The note is no longer open for this import."
+            } else {
+                "The campaign changed."
+            };
+            words = format!(
+                "Splat did not add {count} to “{note}”. {why} Open the note and try again."
+            );
+        }
+        if self.skipped.get() > 0 {
+            if !words.is_empty() {
+                words.push(' ');
+            }
+            words.push_str(&self.busy());
+        }
+        if !words.is_empty() {
+            root.image_warning = Some(ImageWarning {
+                shown_in: root.app.campaigns.active_id(),
+                campaign: self.campaign,
+                note: self.note.clone(),
+                order: ResultOrder::issue(),
+                words,
+            });
+        } else {
+            root.image_warning
+                .take_if(|warning| warning.campaign == self.campaign && warning.note == self.note);
+        }
+    }
+}
+
+pub(super) struct ImageWarning {
+    pub(super) shown_in: Option<Uuid>,
+    campaign: Uuid,
+    note: PathBuf,
+    order: ResultOrder,
+    words: String,
+}
+
+impl ImageWarning {
+    pub(super) fn show(&self, cx: &Context<SplatRoot>) {
+        let warning = || kit::Message::new(kit::Tone::Warning, self.words.clone());
+        kit::results::report(cx, self.order, warning, false);
+    }
+}
+
 pub(crate) type Prepared = (Option<String>, Result<Image, String>);
 
 /// Read and stage a whole drop in order. The worker owns the bytes, including a clipboard image.
@@ -1224,11 +1325,20 @@ impl CampaignLinks {
         self.owner.as_ref().map(|(host, _)| host)
     }
 
-    pub(crate) fn campaign(&self, cx: &App) -> Result<Campaign, String> {
-        self.root
-            .upgrade()
-            .and_then(|root| root.read(cx).app.campaigns.active_campaign())
-            .ok_or_else(|| NO_CAMPAIGN.to_owned())
+    pub(crate) fn image_target(&self, cx: &App) -> Result<(Campaign, Page), String> {
+        let root = self.root.upgrade().ok_or(NO_CAMPAIGN)?;
+        let app = &root.read(cx).app;
+        Ok((
+            app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?,
+            app.page,
+        ))
+    }
+
+    pub(crate) fn finish_images(&self, waiting: &Waiting, delivered: bool, cx: &mut App) {
+        let _ = self.in_root(cx, |root| {
+            waiting.finish(root, delivered);
+            Ok(())
+        });
     }
 
     pub(crate) fn added_image(

@@ -7323,7 +7323,7 @@ fn a_person_and_a_place_show_their_picture() {
 fn a_relationship_and_a_portrait_are_chosen() {
     let mut shell = world("world-chosen-values", default_size());
     let npc = "splat_type: npc";
-    shell.flat_note("NPCs/Pell.md", npc, "At the gate.\n");
+    let pell = shell.flat_note("NPCs/Pell.md", npc, "At the gate.\n");
     let varra = shell.flat_note("NPCs/Varra.md", npc, "The captain.\n");
     let file = shell.campaign().path.join("NPCs/Varra.md");
     shell.show_page(Page::World);
@@ -7372,7 +7372,8 @@ fn a_relationship_and_a_portrait_are_chosen() {
     shell.reload_index(None);
     shell.click("Search the world");
     shell.type_text("Varra");
-    let drop_on_title = |shell: &mut Shell, picture: &std::path::Path| {
+    let root = shell.update(|_, _, cx| cx.entity());
+    let drop_on_title = |shell: &mut Shell, picture: &Path, then_open: Option<Uuid>| {
         let title = shell.unique_text(|words, at| words == "Varra" && at.left() > px(400.));
         let title = title.expect("the title").1.center();
         // No move of the pointer comes between the last key and the drop.
@@ -7386,9 +7387,15 @@ fn a_relationship_and_a_portrait_are_chosen() {
                 before,
                 "the drop must return before setting the portrait"
             );
+            if let Some(other) = then_open {
+                root.update(cx, |root, cx| {
+                    root.app.world_page.press_note(other);
+                    cx.notify();
+                });
+            }
         });
     };
-    drop_on_title(&mut shell, &copy);
+    drop_on_title(&mut shell, &copy, None);
     assert_eq!(read_note(&file), with, "a drop on the title takes it too");
     shell.press("ctrl-z");
     assert_eq!(read_note(&file), saved, "the drop came after the letters");
@@ -7401,6 +7408,18 @@ fn a_relationship_and_a_portrait_are_chosen() {
         std::fs::read_dir(notes).unwrap().count()
     };
     let before = files(&mut shell);
+    // The old portrait must not follow the DM to a new note.
+    let other = file.with_file_name("Pell.md");
+    let unchanged = read_note(&other);
+    drop_on_title(&mut shell, &from, Some(pell));
+    shell.expect_world_note(pell, "the new note stays open");
+    shell.expect_contains("The note is no longer open for this import.");
+    shell.expect_unclipped("Window results");
+    shell.capture("world-portrait-away__1200x800");
+    assert_eq!(read_note(&file), saved);
+    assert_eq!(read_note(&other), unchanged);
+    assert_eq!(files(&mut shell), before);
+    shell.show_note(varra);
     let line = with.lines().find(|line| line.starts_with("splat_image: "));
     let line = line.expect("the value of the picture");
     for (theirs, reload, why) in [
@@ -7418,7 +7437,7 @@ fn a_relationship_and_a_portrait_are_chosen() {
         if reload {
             shell.reload_index(None);
         }
-        drop_on_title(&mut shell, &from);
+        drop_on_title(&mut shell, &from, None);
         shell.expect_contains(why);
         assert_eq!(read_note(&file), theirs);
         assert_eq!(files(&mut shell), before, "no copy stays");

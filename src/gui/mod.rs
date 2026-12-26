@@ -174,6 +174,7 @@ pub struct SplatRoot {
     /// The address that the press shows scrolls into view once.
     reveal_report: std::cell::Cell<bool>,
     file_warning: Option<file::Warning>,
+    image_warning: Option<links::ImageWarning>,
     #[cfg(test)]
     opened_files: Vec<String>,
     _poll: Task<()>,
@@ -208,6 +209,7 @@ impl SplatRoot {
             reported: None,
             reveal_report: Default::default(),
             file_warning: None,
+            image_warning: None,
             #[cfg(test)]
             opened_files: Vec::new(),
             #[cfg(test)]
@@ -1234,6 +1236,11 @@ impl Render for SplatRoot {
             self.ctx.request_repaint();
         }
         self.frame_logic(window, cx);
+        self.image_warning
+            .take_if(|warning| warning.shown_in != self.app.campaigns.active_id());
+        if let Some(warning) = &self.image_warning {
+            warning.show(cx);
+        }
         kit::spelling::poll(self, window, cx);
         if let Some(notice) = self.app.trackers.wants_notice.take() {
             pages::trackers::show(self, Some(notice));

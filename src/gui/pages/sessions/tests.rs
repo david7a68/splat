@@ -5435,6 +5435,51 @@ fn a_pasted_image_has_its_own_undo() {
     shell.expect_note(&left, "a changed image keeps its embed");
     assert_eq!(std::fs::read(folder.join(&second)).unwrap(), edited);
     shell.expect_contains(&format!("{second} changed on disk."));
+
+    // The first paste still owns its place until the copy is ready.
+    shell.focus_note_at(5);
+    shell.in_window(|window, cx| {
+        for bytes in bytes {
+            let image = gpui::Image::from_bytes(gpui::ImageFormat::Webp, bytes.to_vec());
+            cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+            let key = gpui::Keystroke::parse_with_os("ctrl-v", cx.platform_info().os).unwrap();
+            window.dispatch_keystroke(key, cx);
+        }
+    });
+    shell.expect_contains("The previous import was still in progress.");
+    shell.expect_unclipped("Window results");
+    shell.expect_note(&both, "only the first request was accepted");
+    assert_eq!(std::fs::read(folder.join(&first)).unwrap(), bytes[0]);
+    assert_eq!(std::fs::read(folder.join(&second)).unwrap(), edited);
+    assert!(!folder.join(format!("Pasted image {stamp} 2.webp")).exists());
+    shell.capture("session-image-busy__1200x800");
+}
+
+#[test]
+fn leaving_the_session_during_an_image_paste_explains_the_missing_picture() {
+    let mut shell = Shell::new("session-image-away", Seed::Campaign);
+    new_session_on_page(&mut shell, TITLE);
+    load_note(&mut shell, "Map:\n");
+    shell.focus_note_at(5);
+    let file = session_file(&mut shell);
+    let name = format!("Pasted image {}.webp", crate::hermetic::image_stamp());
+    let map = gpui::Image::from_bytes(gpui::ImageFormat::Webp, b"RIFF\x04\0\0\0WEBPmap".to_vec());
+    shell.clip(gpui::ClipboardItem::new_image(&map));
+    shell.in_window(|window, cx| {
+        for key in ["ctrl-v", "ctrl-alt-5"] {
+            let key = gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+            window.dispatch_keystroke(key, cx);
+        }
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(shell.page(), Page::World);
+    shell.expect_contains("The note is no longer open for this import.");
+    shell.expect_unclipped("Window results");
+    shell.capture("session-image-away__1200x800");
+    shell.show_page(Page::Sessions);
+    shell.expect_note("Map:\n", "the original words stay");
+    assert!(!file.parent().unwrap().join(name).exists());
 }
 
 /// The NPC card belongs to its session. It comes back after a crash, and only Save writes.

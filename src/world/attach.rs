@@ -247,7 +247,13 @@ pub struct PreparedImage {
 
 impl PreparedImage {
     pub fn publish(self) -> Result<MadeImage, String> {
-        let (path, print) = self.file.publish().map_err(|fault| fault.message())?;
+        let (path, print) = self.file.publish().map_err(|fault| match fault.kind {
+            super::file_fault::Kind::Exists => format!(
+                "{} Add the image again so Splat can choose a free name.",
+                fault.headline()
+            ),
+            _ => fault.message(),
+        })?;
         Ok(MadeImage {
             name: self.name,
             path,
@@ -407,7 +413,10 @@ mod tests {
         let chart = folder.join("chart.png");
         assert!(!chart.exists());
         fs::write(&chart, b"new map").unwrap();
-        assert!(pending.publish().is_err());
+        assert_eq!(
+            pending.publish().unwrap_err(),
+            "chart.png already exists. Add the image again so Splat can choose a free name."
+        );
         assert_eq!(fs::read(&chart).unwrap(), b"new map");
         assert_eq!(next.publish().unwrap().name, "chart 1.png");
         let made = save(campaign, &folder, "map", "png", PNG).unwrap();
