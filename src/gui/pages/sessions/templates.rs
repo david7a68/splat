@@ -258,11 +258,10 @@ fn template_editor(
     let now = draft.body.snapshot();
     let status = kit::status(&kit::Status::of(&Sessions::note_state_status(&draft.state)));
     let id = id(format!("template-text-{}", path.display()));
-    let handle = window
-        .use_keyed_state(id.clone(), cx, |window, cx| {
-            kit::NoteHandle::new("", window, cx)
-        })
-        .read(cx)
+    // The draft outlives this page. Keep its caret and scroll for the same scope as its folds.
+    let editor = &mut root.pages.sessions.note.template_editor;
+    let handle = editor
+        .get_or(now.folds.scope(), || kit::NoteHandle::new("", window, cx))
         .clone();
     if focus {
         handle.follow(&now, window, cx);

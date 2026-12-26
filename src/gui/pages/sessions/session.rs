@@ -166,7 +166,7 @@ pub(super) fn render(
     let mut upper = None;
     if shown {
         let content = match panel {
-            Panel::Compare => comparison::render(root, cx),
+            Panel::Compare => comparison::render(root, content_width, cx),
             Panel::Editor => left_editor(root, window, cx),
             Panel::Outline => super::planner::outline(root, cx),
             Panel::Canvas => crate::gui::pages::canvas::render(root, content_width, window, cx),

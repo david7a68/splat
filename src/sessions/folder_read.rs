@@ -161,6 +161,16 @@ impl SessionFolder {
     }
 
     pub fn scan(&mut self, folder: &Path, now: SystemTime) -> bool {
+        self.scan_preferring(folder, now, None)
+    }
+
+    /// Undo of a separation restores which of the copies the DM was editing.
+    pub(super) fn scan_preferring(
+        &mut self,
+        folder: &Path,
+        now: SystemTime,
+        preferred: Option<(Uuid, &Path)>,
+    ) -> bool {
         let fresh = self.folder.as_deref() != Some(folder);
         if fresh {
             *self = Self {
@@ -206,8 +216,9 @@ impl SessionFolder {
             .filter_map(|name| name.to_str()?.parse().ok())
             .collect();
         changed |= self.follow_known(folder, now);
+        changed |= preferred.is_some();
         if changed {
-            self.list(folder);
+            self.list(folder, preferred);
         }
         changed
     }
@@ -291,7 +302,7 @@ impl SessionFolder {
             }
         }
         if changed && let Some(folder) = self.folder.clone() {
-            self.list(&folder);
+            self.list(&folder, None);
         }
         changed
     }
@@ -307,7 +318,7 @@ impl SessionFolder {
         changed
     }
 
-    fn list(&mut self, folder: &Path) {
+    fn list(&mut self, folder: &Path, preferred: Option<(Uuid, &Path)>) {
         let (mut notes, mut kept) = (Vec::with_capacity(self.files.len()), Vec::new());
         self.unreadable.clear();
         for (path, file) in &self.files {
@@ -316,10 +327,10 @@ impl SessionFolder {
                 None => kept.extend(file.found.note.clone()),
             }
             if file.found.broken {
-                let name = path.strip_prefix(folder).unwrap_or(path);
+                let name = self.relative_file(path);
                 self.unreadable.push(Unreadable {
                     path: path.clone(),
-                    name: name.display().to_string(),
+                    name,
                     line: file.found.broken_line,
                 });
             }
@@ -334,7 +345,13 @@ impl SessionFolder {
         );
         let ids: HashSet<Uuid> = notes.iter().map(|note: &Note| note.id).collect();
         notes.extend(kept.into_iter().filter(|note| !ids.contains(&note.id)));
-        self.notes = order_notes(folder, notes, &self.known.paths);
+        let mut known = std::borrow::Cow::Borrowed(&self.known.paths);
+        if let Some((id, path)) = preferred
+            && let Ok(relative) = path.strip_prefix(folder)
+        {
+            known.to_mut().insert(id, relative.to_owned());
+        }
+        self.notes = order_notes(folder, notes, &known);
         let rows = self.notes.iter().enumerate();
         self.rows = rows.map(|(at, note)| (note.id, at)).collect();
         self.remember_due = true;
@@ -382,6 +399,14 @@ impl SessionFolder {
         Some(ids.filter(|id| self.rows.contains_key(id)).collect())
     }
 
+    pub(super) fn relative_file(&self, path: &Path) -> String {
+        let folder = self.folder.as_deref().unwrap_or(Path::new(""));
+        path.strip_prefix(folder)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    }
+
     pub(super) fn excerpt(&self, note: &Note, query: &str) -> Option<String> {
         let needle = body_term(note, query)?;
         std::iter::once(&note.path)
@@ -391,7 +416,7 @@ impl SessionFolder {
                 let (_, line) = excerpt(body, needle)?;
                 Some(match path == &note.path {
                     true => line,
-                    false => format!("{} · {line}", super::path_name(path)),
+                    false => format!("{} · {line}", self.relative_file(path)),
                 })
             })
     }

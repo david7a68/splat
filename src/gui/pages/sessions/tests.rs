@@ -2185,6 +2185,11 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     shell.press("escape");
     assert_eq!(shell.read_app(name), None, "Escape leaves the form");
     shell.click_through(&["Customize this template", "Template text"]);
+    let template_words = |app: &crate::Splat| {
+        let draft = app.sessions.editor_draft(true).unwrap();
+        draft.body.as_str().to_owned()
+    };
+    let before = shell.read_app(template_words);
     shell.press("ctrl-end alt-left alt-right");
     shell.type_text("Rain");
     assert!(shell.read_app(|app| {
@@ -2193,12 +2198,21 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     }));
     shell.choose_menu("Insert field", "Number");
     shell.type_text("!");
-    let words = shell.read_app(|app| {
-        let draft = app.sessions.editor_draft(true).unwrap();
-        draft.body.as_str().to_owned()
-    });
+    let words = shell.read_app(template_words);
     assert!(words.contains("Rain{{number}}!"), "{words}");
+    assert_eq!(words, before + "Rain{{number}}!", "Forward keeps the caret");
     shell.capture("templates-ways__field__1200x800");
+    // Return to the end of a template that has scrolled. The last paragraph stays in place.
+    shell.insert_text(&long_note("\n\n## What happened\n"));
+    shell.press("ctrl-end");
+    let end = |shell: &mut Shell| shell.text_bounds(|s| s.contains("Lantern line 40 of"));
+    let bottom = end(&mut shell).expect("the last paragraph");
+    let before = shell.read_app(template_words);
+    shell.press("alt-left alt-right");
+    assert_eq!(end(&mut shell), Some(bottom), "Forward keeps the scroll");
+    shell.capture("templates-ways__return__1200x800");
+    shell.type_text("Dusk");
+    assert_eq!(shell.read_app(template_words), before + "Dusk");
     // World fills all but the number, also for a type that the DM named.
     shell.world_entry("Orders/Ash Hand.md", "secret_order", "");
     shell.reload_index(None);
@@ -2841,10 +2855,64 @@ fn the_session_picker_fills_the_window_and_keeps_its_rows_in_place() {
         );
         shell.press("escape");
         let window = gpui::Bounds::new(Default::default(), shell.size());
-        all.iter()
+        let header_rows = all
+            .iter()
             .filter(|(row, _)| row.bottom() < window.bottom())
-            .count()
+            .count();
+        shell.press("escape");
+        shell.screen_reader();
+        shell.press("ctrl-shift-p");
+        let inspect = |shell: &mut Shell, name: &str| {
+            shell.capture_layout(name);
+            shell.expect_unclipped("Find a session to compare");
+            let list = shell.expect_unclipped("Comparison session choices");
+            let split = shell.expect_unclipped("Resize sessions column");
+            assert!(list.right() < split.left());
+            let drawn = shell.drawn_words();
+            let inside = |words: &str| {
+                drawn
+                    .iter()
+                    .find(|(text, at)| text == words && list.contains(&at.center()))
+                    .unwrap_or_else(|| panic!("missing {words} in comparison choices"))
+                    .1
+            };
+            let title = inside("Session 44: Night 44");
+            let date = inside("2024-10-30");
+            let state = inside("Planned");
+            assert!(state.right() < date.left());
+            let comparison = rows(shell);
+            assert!(even(&comparison));
+            let complete = comparison
+                .iter()
+                .filter(|(at, _)| at.bottom() <= list.bottom())
+                .count();
+            (complete, title.top() < date.top() - px(4.))
+        };
+        let (complete, stacked) = inspect(shell, "session-comparison-picker");
+        shell.expect_accessible_focus("Find a session to compare");
+        shell.press("tab down");
+        shell.expect_accessible_focus("Session 38: Night 38 · 2024-09-18");
+        shell.press("enter");
+        shell.expect_words("Session 38: Night 38");
+        assert_eq!(shell.selected_session(), Some(uuid::Uuid::from_u128(40)));
+        // A new draft has no session to omit, but it has the same narrow reader.
+        shell.press("ctrl-n ctrl-shift-p");
+        let (available, new_stacked) = inspect(shell, "session-new-comparison-picker");
+        assert!(available >= complete);
+        assert_eq!(new_stacked, stacked);
+        (header_rows, complete, stacked)
     });
+    let count = views.map(|m| m.1);
+    assert!(
+        count.minimum < count.narrow && count.narrow < count.desktop,
+        "{count:?}"
+    );
+    assert!(
+        count.desktop < count.tall && count.tall == count.full_4k,
+        "{count:?}"
+    );
+    assert!(views.minimum.2 && views.narrow.2 && !views.desktop.2);
+    let views = views.map(|m| m.0);
     assert!(views.minimum > 8 && views.minimum < views.compact);
     assert!(views.compact < views.desktop && views.desktop < views.tall);
     // With 1,500 sessions only the rows in view are drawn, wherever the open session stands.
@@ -3092,6 +3160,71 @@ fn the_list_finds_and_opens_sessions() {
     assert_eq!(shell.read(active), Some(3));
 }
 
+/// The same file name in two folders. Either note can keep this session's history.
+#[test]
+fn choose_which_session_file_keeps_the_history() {
+    use std::fs;
+    let views = crate::gui::harness::layouts("session-copies", Seed::Campaign, |shell| {
+        new_session_on_page(shell, "Ford");
+        set_note(shell, &long_note("## What happened\nA mark on the door."));
+        shell.press("ctrl-s");
+        let owner = shell.selected_session().unwrap();
+        let file = session_file(shell);
+        let name = file.file_name().unwrap().to_string_lossy();
+        let other = format!("Chronicle/{name}");
+        let copy = file.with_file_name("Chronicle").join(name.as_ref());
+        fs::create_dir(copy.parent().unwrap()).unwrap();
+        let first = fs::read_to_string(&file).unwrap();
+        let second = first.replace("A mark on the door.", "The door fell.");
+        assert_ne!(first, second);
+        fs::write(&copy, &second).unwrap();
+        shell.refresh_sessions();
+        shell.capture_layout("session-copies");
+        let separate = |path: &str| format!("Make {path} a separate session");
+        let default = shell.expect_unclipped(&separate(&other));
+        let alternate = shell.expect_unclipped(&separate(&name));
+        shell.expect_unclipped(&format!("Show file: {other}"));
+        shell.expect_unclipped(&format!("Show file: {name}"));
+        assert!(default.top() < alternate.top(), "keep the known path first");
+        for path in [&*name, &other] {
+            shell.expect_contains(&format!("{path} keeps the recordings"));
+        }
+        let view = shell.expect_unclipped("Note text");
+        shell.click_through(&["More actions for this session", "Delete session…"]);
+        shell.capture_layout("session-copies-delete");
+        shell.expect_unclipped("Keep the session");
+        shell.expect_unclipped("Delete all files");
+        shell.expect_words(&other);
+        shell.expect_words(&name);
+        shell.press("escape");
+        for (path, kept) in [(&*name, &copy), (other.as_str(), &file)] {
+            shell.click(&separate(path));
+            let undo = format!("Undo separating {path}");
+            shell.expect_unclipped(&undo);
+            let owner_name = if kept == &copy { other.as_str() } else { &name };
+            shell.expect_contains(&format!(
+                "{path} is now a separate session. {owner_name} keeps the recordings"
+            ));
+            assert_eq!(shell.selected_session(), Some(owner));
+            assert_eq!(&session_file(shell), kept);
+            assert_eq!(note_words(shell).contains("The door fell."), kept == &copy);
+            if kept == &copy {
+                shell.capture_layout("session-copies-result");
+            }
+            shell.click(&undo);
+            assert_eq!(fs::read_to_string(&file).unwrap(), first);
+            assert_eq!(fs::read_to_string(&copy).unwrap(), second);
+            assert_eq!(session_file(shell), file);
+            assert!(note_words(shell).contains("A mark on the door."));
+        }
+        (view.size.height, alternate.top() - default.top())
+    });
+    assert!(views.minimum.0 < views.narrow.0 && views.compact.0 < views.desktop.0);
+    assert!(views.desktop.0 < views.tall.0 && views.tall.0 == views.full_4k.0);
+    // In the narrow view the help moves below each choice.
+    assert!(views.narrow.1 > views.desktop.1 && views.desktop.1 == views.full_4k.1);
+}
+
 /// Undo of a delete puts back the exact bytes. A file that a sync changed stays.
 #[test]
 fn session_delete_and_undo() {
@@ -3218,7 +3351,10 @@ fn session_delete_and_undo() {
         "the deleted session returns"
     );
     // Two files with one id: the question names both, and a stop half-way keeps its Undo.
-    let copy = mill.path.with_file_name("Session 2 - Mill (copy).md");
+    let archive = mill.path.with_file_name("Archive");
+    std::fs::create_dir(&archive).unwrap();
+    let name = mill.path.file_name().unwrap();
+    let copy = archive.join(name);
     std::fs::write(&copy, &mill_bytes).unwrap();
     shell.refresh_sessions();
     let note = shell.session_named("Mill").unwrap();
@@ -3227,6 +3363,7 @@ fn session_delete_and_undo() {
     for path in [&first, &second] {
         shell.expect_contains(path.file_name().unwrap().to_str().unwrap());
     }
+    shell.expect_words(&format!("Archive/{}", name.to_string_lossy()));
     shell.capture("session-delete__01-ask__1200x800");
     std::fs::write(&second, "The copy's words, changed.\n").unwrap();
     shell.click("Delete all files");

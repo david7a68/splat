@@ -67,7 +67,7 @@ mod recordings;
 mod rewards;
 #[path = "threads.rs"]
 pub mod threads;
-pub use files::{DraftAct, FolderAct, NewTemplate, SessionRemoval};
+pub use files::{DraftAct, FolderAct, NewTemplate, SessionCopies, SessionRemoval};
 pub use forms::{CloseWork, Form, FormField, FormFocus};
 pub use journey::{RoadFight, road_key};
 pub use links::{LinkOffer, WrittenRead, event_key};
@@ -296,14 +296,6 @@ pub struct Sessions {
     pub wants_index_refresh: bool,
 }
 
-fn two_names(open: &Note, other: &Note) -> (String, String) {
-    let name = |note: &Note| match open.number == other.number {
-        true => super::path_name(&note.path),
-        false => note.label(),
-    };
-    (name(open), name(other))
-}
-
 impl Sessions {
     pub(crate) fn campaign_root(&self) -> Option<PathBuf> {
         self.campaign.as_ref().map(|campaign| campaign.path.clone())
@@ -395,6 +387,10 @@ impl Sessions {
     /// The folder as it is now. The open note follows its file, unless its words wait.
     pub(super) fn read_folder(&mut self) {
         self.read_again();
+        self.follow_note_path();
+    }
+
+    fn follow_note_path(&mut self) {
         let (Some(id), Some(draft)) = (self.selected, &self.draft) else {
             return;
         };
@@ -466,6 +462,10 @@ impl Sessions {
     }
 
     pub fn refresh(&mut self) {
+        self.refresh_preferring(None);
+    }
+
+    fn refresh_preferring(&mut self, preferred: Option<(Uuid, &Path)>) {
         self.folder_files = None;
         let Some(folder) = self.folder.clone() else {
             if !self.notes.is_empty() {
@@ -492,7 +492,10 @@ impl Sessions {
             return;
         }
         self.folder_error = None;
-        if self.folder_read.scan(&folder, std::time::SystemTime::now()) {
+        if self
+            .folder_read
+            .scan_preferring(&folder, std::time::SystemTime::now(), preferred)
+        {
             self.take_folder_read();
         }
         self.last_time = None;
@@ -812,17 +815,21 @@ impl Sessions {
         if played == self.selected {
             return None;
         }
-        let note = self.gv_selected_note()?.clone();
         if self.explicit_play().is_none() && self.running.is_none() && !self.recording() {
             return None;
         }
-        let Some(played) = played.and_then(|id| self.gv_note_of(id)) else {
+        let note = self.gv_selected_note()?;
+        let Some(played) = played.and_then(|id| self.place_of(id)) else {
             return Some("Events from play have no session.".to_owned());
         };
-        let (open, to) = two_names(&note, played);
+        let played = &self.notes[played];
         Some(match note.number == played.number {
-            true => format!("You are editing {open}. Events from play go to {to}."),
-            false => format!("Events from play go to {to}."),
+            true => {
+                let open = self.relative_file(&note.path);
+                let to = self.relative_file(&played.path);
+                format!("You are editing {open}. Events from play go to {to}.")
+            }
+            false => format!("Events from play go to {}.", played.label()),
         })
     }
 
@@ -1805,7 +1812,11 @@ mod tests {
         let read = |path: &Path| fs::read_to_string(path).unwrap();
         let before = read(&note.path);
         let copy = note.path.with_file_name("Session 1 - Copy.md");
-        let label = "Undo separate session";
+        let label = "Undo separating Session 1 - Copy.md";
+        let separate = |sessions: &mut Sessions, path: &Path| {
+            let seen = sessions.copies().unwrap();
+            sessions.separate_copy(&seen, path);
+        };
         let found = |sessions: &mut Sessions| {
             fs::write(&copy, &before).unwrap();
             sessions.refresh();
@@ -1814,12 +1825,53 @@ mod tests {
         let also = found(&mut sessions);
         let other = before.replace(&note.id.to_string(), &Uuid::new_v4().to_string());
         fs::write(&also, &other).unwrap();
-        sessions.separate_copy(note.id, &also);
+        separate(&mut sessions, &also);
         assert!(says(&sessions, "no longer belongs to that session"));
         assert_eq!(read(&also), other);
 
+        for changed in [&note.path, &copy] {
+            let path = found(&mut sessions);
+            let newer = format!("{before}A later edit.\n");
+            fs::write(changed, &newer).unwrap();
+            separate(&mut sessions, &path);
+            assert_eq!(read(changed), newer);
+            assert_eq!(
+                crate::sessions::list_notes(note.path.parent().unwrap()).len(),
+                1,
+                "a change to either file needs a fresh decision"
+            );
+            fs::write(changed, &before).unwrap();
+        }
+
         let path = found(&mut sessions);
-        sessions.separate_copy(note.id, &path);
+        typed(sessions.draft.as_mut().unwrap(), "Unsent.");
+        separate(&mut sessions, &note.path);
+        assert_eq!(read(&note.path), before);
+        assert!(sessions.draft.as_ref().unwrap().body.ends_with("Unsent."));
+        sessions.draft.as_mut().unwrap().reload().unwrap();
+
+        // The details form still points to the open file, even before typing in it.
+        sessions.gv_edit_details();
+        separate(&mut sessions, &note.path);
+        assert_eq!(read(&note.path), before);
+        sessions.gv_form_set(FormField::Date, "2026-");
+        sessions.leave_form();
+        separate(&mut sessions, &note.path);
+        assert_eq!(read(&note.path), before);
+        sessions.gv_edit_details();
+        assert_eq!(sessions.form.as_ref().unwrap().date, "2026-");
+        sessions.gv_form_cancel();
+
+        // A new copy changes which file will take over. Ask again with the new list.
+        let third = note.path.with_file_name("A.md");
+        fs::write(&third, &before).unwrap();
+        separate(&mut sessions, &note.path);
+        assert_eq!(read(&note.path), before);
+        assert_eq!(sessions.gv_selected_note().unwrap().also.len(), 2);
+        fs::remove_file(&third).unwrap();
+        sessions.refresh();
+
+        separate(&mut sessions, &path);
         let after = read(&path);
         assert_ne!(after, before);
         let own = sessions.notes.iter().find(|note| note.path == path);
@@ -1841,7 +1893,7 @@ mod tests {
         assert_eq!(read(&path), before);
 
         let path = found(&mut sessions);
-        sessions.separate_copy(note.id, &path);
+        separate(&mut sessions, &path);
         fs::write(&path, "Other words").unwrap();
         assert!(undo(&mut sessions, label).is_some());
         assert_eq!(read(&path), "Other words");

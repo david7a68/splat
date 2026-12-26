@@ -397,10 +397,11 @@ file first. If it cannot reverse the change safely, it says why.
 To delete the open note, select **Delete session** from its menu in the page header.
 Splat moves the note and any copies with the same ID to the system Trash.
 If a file changed since Splat read it, Splat keeps it and tells you why.
-If several files share the session ID, Splat lists them before deleting. To keep both, choose
-**Make `filename` a separate session** above the draft. Timeline events,
-fight runs and recordings keep the original ID. A new note with
-the same name gets none of them.
+If several files share the session ID, Splat lists their paths from the session folder
+before deleting. To keep both, check which file should keep the recordings, fights
+and Timeline events. Above the draft, select **Make `filename` a separate session**
+for the other file. The first choice keeps the history with the file you have open.
+**Undo separating `filename`** puts the files back as they were.
 
 **Undo delete** restores the original files and links, even after you delete the
 last note. If another file now occupies the same path, Splat leaves it alone
@@ -413,7 +414,7 @@ not bring it forward: choose again in each prep which secrets stay. Its words
 are never the next session's **Last time**, and never go to the service that
 processes a recording. **Page Up** and **Page Down** scroll the note. Open
 **Templates** from the menu at the end of the header. Press Escape or select
-**Sessions** to return.
+**Sessions** to return. Press **Alt+Right** to go back to the same place in the template.
 
 Press **Ctrl+J** to write at the end of **What happened** in the current
 session. If the heading is missing, you start at the end of the note. On

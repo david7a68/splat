@@ -46,6 +46,30 @@ pub enum DraftAct {
 
 pub type SeenFile = (PathBuf, Option<Print>);
 
+/// The files in the warning, with the one Splat opened first.
+#[derive(PartialEq)]
+pub struct SessionCopies {
+    campaign: Uuid,
+    session: Uuid,
+    files: Vec<SeenFile>,
+}
+
+impl SessionCopies {
+    fn is_open(&self, file: &Path) -> bool {
+        self.files[0].0 == file
+    }
+
+    /// Separate the other files first. If the open one is separated, the next file in the
+    /// folder's order takes its place.
+    pub fn choices(&self) -> impl Iterator<Item = (&Path, &Path)> {
+        let open = self.files[0].0.as_path();
+        let others = self.files[1..]
+            .iter()
+            .map(move |(file, _)| (file.as_path(), open));
+        others.chain([(open, self.files[1].0.as_path())])
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct SessionRemoval {
     pub id: Uuid,
@@ -275,42 +299,113 @@ impl Sessions {
         }
     }
 
-    pub fn separate_copy(&mut self, session: Uuid, copy: &Path) {
-        let note = self.gv_note_of(session);
-        if !note.is_some_and(|note| note.also.iter().any(|path| path == copy)) {
-            return;
-        }
-        let (id, write) = match crate::sessions::new_identity(copy, session) {
-            Ok(done) => done,
-            Err(why) => return self.acts.refuse(why),
+    pub fn relative_file(&self, path: &Path) -> String {
+        self.folder_read.relative_file(path)
+    }
+
+    pub fn keeps_history(&self, path: &Path) -> String {
+        let name = self.relative_file(path);
+        format!("{name} keeps the recordings, fights and Timeline events.")
+    }
+
+    fn note_files(&self, note: &Note) -> Vec<SeenFile> {
+        std::iter::once(&note.path)
+            .chain(&note.also)
+            .map(|path| (path.clone(), self.folder_read.note_print(path)))
+            .collect()
+    }
+
+    pub fn copies(&self) -> Option<SessionCopies> {
+        let note = self
+            .gv_selected_note()
+            .filter(|note| !note.also.is_empty())?;
+        Some(SessionCopies {
+            campaign: self.campaign_id()?,
+            session: note.id,
+            files: self.note_files(note),
+        })
+    }
+
+    /// A change of identity must leave a draft and its Undo with the same file.
+    fn draft_on(&self, path: &Path, owner: Option<Uuid>) -> bool {
+        let editing = |form: &Form| {
+            form.editing
+                .as_ref()
+                .is_some_and(|note| note.path == path || Some(note.id) == owner)
         };
+        self.draft.as_ref().is_some_and(|draft| {
+            let same = draft.path == path || owner.is_some() && self.selected == owner;
+            same && (draft.unsaved() || draft.dropped.is_some() || self.draft_held())
+        }) || self.form.iter().chain(&self.other_forms).any(editing)
+    }
+
+    /// Check both the file that gets the new id and the one that keeps the history.
+    fn split_copy(
+        &mut self,
+        seen: &SessionCopies,
+        copy: &Path,
+    ) -> Result<(Uuid, WriteUndo), String> {
+        const CHANGED: &str = "The session files changed. Check the files and try again.";
+        if self.copies().as_ref() != Some(seen) {
+            return Err(CHANGED.to_owned());
+        }
+        if self.draft_on(copy, seen.is_open(copy).then_some(seen.session)) {
+            return Err(format!(
+                "Finish editing {} before separating it.",
+                self.relative_file(copy)
+            ));
+        }
+        let mut checked = None;
+        for (path, print) in &seen.files {
+            let name = self.relative_file(path);
+            let file = crate::sessions::CheckedCopy::read(path, &name, seen.session, *print)?;
+            if path == copy {
+                checked = Some(file);
+            }
+        }
         self.refresh();
+        if self.copies().as_ref() != Some(seen) {
+            return Err(CHANGED.to_owned());
+        }
+        checked.ok_or(CHANGED)?.new_identity()
+    }
+
+    pub fn separate_copy(&mut self, seen: &SessionCopies, copy: &Path) {
+        let Some((_, kept)) = seen.choices().find(|(path, _)| *path == copy) else {
+            return;
+        };
+        let (id, write) = match self.split_copy(seen, copy) {
+            Ok(done) => done,
+            Err(why) => {
+                self.read_folder();
+                return self.acts.refuse(why);
+            }
+        };
+        self.read_folder();
+        let session = seen.session;
+        let was_open = seen.is_open(copy);
+        let kept = kept.to_owned();
         let path = copy.to_owned();
-        let words = format!(
-            "{} is now a separate session.",
-            super::super::path_name(copy)
-        );
+        let name = self.relative_file(copy);
+        let owner = self.keeps_history(&kept);
+        let words = format!("{name} is now a separate session. {owner}");
         self.acts.done(
             copy.display(),
             words,
-            "Undo separate session",
+            format!("Undo separating {name}"),
             move |sessions| {
-                let edited = |form: &Form| {
-                    let mut note = form.editing.iter();
-                    form.changed() && note.any(|note| note.id == id || note.path == path)
-                };
-                let draft = sessions.draft.as_ref().filter(|draft| draft.path == path);
-                if draft.is_some_and(|draft| draft.unsaved() || sessions.draft_held())
-                    || sessions
-                        .form
-                        .iter()
-                        .chain(&sessions.other_forms)
-                        .any(edited)
+                if sessions.draft_on(&path, Some(id))
+                    || (was_open && sessions.draft_on(&kept, Some(session)))
                 {
-                    return Err("Save or discard this draft to undo.".to_owned());
+                    return Err("Finish editing this draft to undo.".to_owned());
                 }
                 write.restore_session()?;
-                sessions.refresh();
+                sessions.refresh_preferring(was_open.then_some((session, &path)));
+                if sessions.selected == Some(id) {
+                    sessions.select(Some(session));
+                } else if sessions.selected == Some(session) {
+                    sessions.follow_note_path();
+                }
                 Ok(())
             },
         );
@@ -341,15 +436,8 @@ impl Sessions {
     /// The files of a session with the words that its row and menu show now.
     pub fn session_files(&mut self, id: Uuid) -> Vec<SeenFile> {
         self.flush();
-        let note = self.gv_note_of(id).cloned();
-        let paths = note
-            .into_iter()
-            .flat_map(|note| [vec![note.path], note.also]);
-        let print = |path: PathBuf| {
-            let print = self.folder_read.note_print(&path);
-            (path, print)
-        };
-        paths.flatten().map(print).collect()
+        let at = self.note_places().get(&id).copied();
+        at.map_or_else(Vec::new, |at| self.note_files(&self.notes[at]))
     }
 
     fn removal(&mut self, book: &Book, id: Uuid) -> Result<SessionRemoval, String> {
