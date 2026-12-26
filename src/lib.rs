@@ -523,7 +523,8 @@ impl Splat {
     /// Where the party stands in the session being played, from the Timeline and the last
     /// fight's file.
     fn update_carry(&mut self) {
-        let session = self.sessions.current();
+        // Build the session index before looking up the places of the waiting rests.
+        let session = self.sessions.gv_list_playing();
         let active = self.campaigns.active_campaign();
         let directory = active
             .as_ref()
@@ -542,8 +543,7 @@ impl Splat {
             return;
         }
         self.carry_key = Some(key);
-        let waiting = self.timeline.waiting_rests();
-        let waits_in: Vec<_> = waiting.filter_map(|event| event.session).collect();
+        let waits_in: Vec<_> = self.timeline.waiting_sessions().collect();
         self.rest_waits = !waits_in.is_empty();
         let active_id = self.campaigns.active_id();
         let remembered = active_id.map(|campaign| self.party.remembered_order(campaign));
@@ -558,8 +558,7 @@ impl Splat {
             sessions.play.started = None;
         }
         let with_page = session.map(|id| sessions.ordered_by(&waits_in, id, book));
-        let mut over = waits_in;
-        over.retain(|id| !sessions.is_to_come(Some(*id), book));
+        let over = sessions.sessions_over(&waits_in, book);
         let plays = (over, with_page.unwrap_or_default());
         let saved = |run| {
             let saved = self.encounters.saved_party(run)?;

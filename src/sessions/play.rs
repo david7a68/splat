@@ -93,7 +93,7 @@ pub(super) struct Started {
     note: Option<Print>,
     events: Vec<Event>,
     /// The rests that waited for their order. An order can change HP.
-    rests: Vec<String>,
+    rests: crate::timeline::WaitingRests,
     /// The changes of trackers that the session had. The first look after the start fills it.
     amounts: Option<Vec<String>>,
     /// The book and the trackers as last compared.
@@ -148,7 +148,12 @@ impl Sessions {
         self.play.interrupted = None;
         let target = match &choice {
             None => EventTarget::Latest,
-            Some(place) => EventTarget::Playing(place.session),
+            Some(place) => {
+                if self.in_play() != Some(place.session) {
+                    self.play.started = Some(place.session);
+                }
+                EventTarget::Playing(place.session)
+            }
         };
         self.remember(choice);
         self.target(target);
@@ -177,10 +182,8 @@ impl Sessions {
         };
         let last = last.map(|place| place.resume.session);
         let ended = Arc::make_mut(self.play.ended.entry(campaign.id).or_default());
-        // Play that ended goes on: its first start already ended the wait of the older sessions.
-        let goes_on = next.is_some_and(|next| ended.remove(&next));
-        if next.is_some() && next != last && !goes_on {
-            self.play.started = next;
+        if let Some(next) = next {
+            ended.remove(&next);
         }
         if let Some(last) = last.filter(|last| Some(*last) != next) {
             ended.insert(last);
@@ -349,12 +352,19 @@ impl Sessions {
         if playing.contains(&Some(id)) {
             return Some(Stage::InPlay);
         }
-        let written = self.folder_read.was_played(id);
-        if self.play_ended(id) || written == Some(true) || book.shape().fought(id) {
+        if self.record_of_play(id, book)? {
             return Some(Stage::Played);
         }
-        let at = self.place_of(id).filter(|_| written.is_some())?;
+        let at = self.place_of(id)?;
         (at == 0 || self.past_date(at) == Some(false)).then_some(Stage::Planned)
+    }
+
+    fn record_of_play(&self, id: Uuid, book: &Book) -> Option<bool> {
+        if self.play_ended(id) || book.shape().fought(id) {
+            Some(true)
+        } else {
+            self.folder_read.was_played(id)
+        }
     }
 
     /// Splat has a record of its play, or the DM plays it now.
@@ -366,7 +376,14 @@ impl Sessions {
     /// come, also after its date, until a newer session has one. A note that Splat did not read yet
     /// is to come too.
     pub fn is_to_come(&self, session: Option<Uuid>, book: &Book) -> bool {
-        session.is_some_and(|id| self.to_come_while(id, &[self.in_play()], book))
+        session.is_some_and(self.to_come_while(&[self.in_play()], book))
+    }
+
+    /// Of the sessions with a waiting rest, those that are already over.
+    pub fn sessions_over(&self, waiting: &[Uuid], book: &Book) -> HashSet<Uuid> {
+        let playing = [self.in_play()];
+        let waits = self.to_come_while(&playing, book);
+        waiting.iter().copied().filter(|&id| !waits(id)).collect()
     }
 
     /// Whether a long rest counts for the starting HP of its session, as the DM says now.
@@ -388,32 +405,32 @@ impl Sessions {
         let place = self.in_play();
         let before = place.filter(|id| *id != plays);
         let goes_on = place == Some(plays) && self.play.started != place;
-        let ends = |id: &Uuid| {
-            !goes_on
-                && self.to_come_while(*id, &[before], book)
-                && !self.to_come_while(*id, &[before, Some(plays)], book)
-        };
+        let playing = [before, Some(plays)];
+        let was = self.to_come_while(&playing[..1], book);
+        let now = self.to_come_while(&playing, book);
         let past = self.place_of(plays).and_then(|at| self.past_date(at));
         let own = [place, self.play.started].contains(&Some(plays))
             || past == Some(false) && !self.play_ended(plays);
-        let ends = |id: &Uuid| own && *id == plays || ends(id);
+        let ends = |id: &Uuid| own && *id == plays || !goes_on && was(*id) && !now(*id);
         let mut ordered: Vec<_> = waiting.iter().copied().filter(ends).collect();
         ordered.sort_by_key(|id| std::cmp::Reverse(self.place_of(*id)));
         ordered.dedup();
         ordered
     }
 
-    /// `is_to_come`, when these sessions are in play.
-    fn to_come_while(&self, id: Uuid, playing: &[Option<Uuid>], book: &Book) -> bool {
-        let stage = |id| self.stage_while(id, playing, book);
-        let played = |id| matches!(stage(id), Some(Stage::InPlay | Stage::Played));
-        match stage(id) {
+    /// The notes are newest first. Find the newest play once for all the rests that wait.
+    fn to_come_while(&self, playing: &[Option<Uuid>], book: &Book) -> impl Fn(Uuid) -> bool {
+        let newest = std::cell::LazyCell::new(move || {
+            self.notes.iter().position(|note| {
+                playing.contains(&Some(note.id)) || self.record_of_play(note.id, book) == Some(true)
+            })
+        });
+        move |id| match self.stage_while(id, playing, book) {
             Some(stage) => stage == Stage::Planned,
             None if self.folder_read.was_played(id).is_none() => true,
-            None => self.place_of(id).is_none_or(|at| {
-                let mut newer = self.notes[..at].iter();
-                !newer.any(|note| played(note.id))
-            }),
+            None => self
+                .place_of(id)
+                .is_none_or(|at| newest.is_none_or(|played| at <= played)),
         }
     }
 
@@ -495,13 +512,12 @@ impl Sessions {
         if goes_on {
             return Ok(());
         }
-        let waits = book.waiting_rests().map(|rest| rest.id.clone());
         self.undo_play = Some(Started {
             session,
             before,
             note: self.print_of(session),
             events: events_of(session, book),
-            rests: waits.collect(),
+            rests: book.before_play(),
             amounts: None,
             seen: None,
             recorded: false,
@@ -534,13 +550,9 @@ impl Sessions {
             return;
         };
         start.seen = now;
-        let counts = |id: &String| {
-            let at = book.position(id);
-            at.is_some_and(|at| book.events()[at].hp_order > 0)
-        };
         let amounts = amounts(start.session);
         let more = *start.amounts.get_or_insert_with(|| amounts.clone()) != amounts;
-        start.written = if start.rests.iter().any(counts) {
+        start.written = if start.rests.counted(book) {
             Some(RESTED)
         } else {
             (more || events_of(start.session, book) != start.events).then_some(CHANGED)
@@ -582,6 +594,7 @@ impl Sessions {
             return Err(why.to_owned());
         }
         if let Some(start) = self.undo_play.take() {
+            start.rests.undo_start();
             (self.play, self.notes_open) = start.before;
         }
         Ok(())
@@ -656,7 +669,10 @@ impl Sessions {
             let words = format!("Play of “{label}” ended.");
             let before = self.play.before.clone();
             let undo = move |sessions: &mut Self| {
+                // Taking End play back continues that play. Only a new start orders older rests.
+                let started = sessions.play.started;
                 sessions.play_at(&place)?;
+                sessions.play.started = started;
                 sessions.play.before.clone_from(&before);
                 Ok(())
             };
