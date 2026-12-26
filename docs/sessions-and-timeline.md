@@ -445,13 +445,15 @@ tile takes words, this opens the **Notes** panel. Splat adds any needed line
 breaks with your first words. One **Ctrl+Z** undoes both.
 
 Splat saves notes and templates as Markdown in `Sessions` by default. To move
-the folder, open **Campaign → Link and folder**. Splat counts the files that
-would stay behind. Choose **Move files and save** to move them. If a file already exists at the
-destination, Splat stops the move. Splat skips symbolic links when it lists
-sessions. If a Markdown file or folder is a link, Splat names it and stops
-before moving any files. Move the link by hand and try again, or choose
-**Save without moving** to leave all files and links in the old folder.
-They drop out of view when Splat opens the new folder.
+the folder, open **Campaign → Link and folder**. Splat counts the files and
+symbolic links separately. Choose **Move files and save** to move the files.
+If a file already exists at the destination, Splat stops the move.
+
+Splat skips linked files and folders when it lists sessions. If a Markdown
+file or folder is a link, Splat stops before moving any files. For several
+links, it gives the number and a path to start with. Move the links by hand
+and try again, or choose **Save without moving** to leave all files and links
+in the old folder. Splat then shows sessions from the new folder.
 
 ### Link a name as you write
 

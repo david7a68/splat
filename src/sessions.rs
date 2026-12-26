@@ -197,10 +197,19 @@ struct StorageFiles {
     links: Vec<PathBuf>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StorageCount {
+    files: usize,
+    links: usize,
+}
+
 impl StorageFiles {
-    fn count(&self) -> usize {
+    fn count(&self) -> StorageCount {
         let visible = self.paths.iter().filter(|path| !path.ends_with(NOTE_PATHS));
-        visible.count() + self.links.len()
+        StorageCount {
+            files: visible.count(),
+            links: self.links.len(),
+        }
     }
 }
 
@@ -256,8 +265,14 @@ pub(crate) fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, S
     let old = folder(campaign)?;
     let new = resolve(campaign, name)?;
     let files = storage_files(&old).map_err(|why| format!("Not moved. {why}"))?;
-    if let Some(link) = files.links.first() {
+    if let Some(link) = files.links.iter().min() {
         let name = link.display();
+        if files.links.len() > 1 {
+            let links = crate::design::grouped_number(files.links.len());
+            return Err(format!(
+                "Not moved. Move {links} symbolic links by hand first. Start with {name}."
+            ));
+        }
         return Err(format!(
             "Not moved. {name} is a link to another file or folder. Move it by hand first."
         ));
@@ -3134,6 +3149,16 @@ mod tests {
         assert!(why.contains("Archive/Older is a link"), "{why}");
         assert!(all_in(&old) && !dir.path().join("Nights").exists());
         assert!(link.is_symlink() && unreadable.exists());
+        let other = old.join("One.md");
+        std::os::unix::fs::symlink(&note.path, &other).unwrap();
+        let why = move_storage(&campaign, "Nights").unwrap_err();
+        assert_eq!(
+            why,
+            "Not moved. Move 2 symbolic links by hand first. Start with Archive/Older."
+        );
+        assert!(all_in(&old) && !dir.path().join("Nights").exists());
+        assert!(link.is_symlink() && other.is_symlink());
+        fs::remove_file(other).unwrap();
         fs::remove_file(link).unwrap();
 
         let new = dir.path().join("Evenings");
