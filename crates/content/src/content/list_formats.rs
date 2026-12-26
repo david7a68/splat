@@ -1642,10 +1642,11 @@ pub fn package_faults(text: &str, path: &str, known: impl Fn(&str) -> bool) -> P
         if let Ok(id) = Uuid::parse_str(id) {
             result.ids.insert(id, Some(why));
         } else {
-            // A leftover tick bracket can hide the real name. Only one whole link
-            // or a known literal name can account for brackets in a damaged label.
-            let clear = !name.contains(['[', ']']) || Inside::whole(name).is_some() || known(name);
-            let name = (clear && !name.is_empty()).then(|| name.to_owned());
+            // A damaged tick can look like the opening of a link. Check the target,
+            // not its display text. A real package can have brackets in its name.
+            let target = Inside::whole(name).map_or(name, |link| link.target);
+            let clear = !target.trim().is_empty() && (!target.contains(['[', ']']) || known(name));
+            let name = clear.then(|| name.to_owned());
             result.names.push((name, why));
         }
     };
