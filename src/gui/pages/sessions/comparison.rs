@@ -2,7 +2,10 @@
 //! the reference does not change the session. Open switches to that note for editing.
 //! The form of a new session has the same page beside it, from the newest session on.
 use crate::design::memo::Revision;
-use crate::gui::{SplatRoot, icons, kit, theme::S};
+use crate::gui::{
+    SplatRoot, icons, kit,
+    theme::{self, S},
+};
 use crate::sessions::Note;
 use crate::sessions::page::ListModel;
 use gpui::{
@@ -113,7 +116,9 @@ impl kit::PickerSource<SplatRoot> for Choices {
         };
         let month = |note: &Note| Date::parse(&note.date).map(Date::month);
         // The count of all sessions decides, so that a search moves no row to the side.
-        let months = self.skip.is_none() && sessions.gv_notes().len() >= MONTHS_FROM;
+        let months = self.skip.is_none()
+            && !matches!(super::content(sessions), super::Content::New)
+            && sessions.gv_notes().len() >= MONTHS_FROM;
         let group = months.then(|| {
             let above = row.checked_sub(1).and_then(note).map(month);
             let own = month(own);
@@ -210,7 +215,11 @@ pub(super) fn step(root: &mut SplatRoot, older: bool) {
     }
 }
 
-pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn render(
+    root: &mut SplatRoot,
+    room: gpui::Pixels,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let Some(Page {
         owner,
         place,
@@ -223,9 +232,14 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let source = choices(root, Some(owner.1).filter(|id| *id != NEW));
     let sessions = &root.app.sessions;
     let note = &sessions.gv_notes()[place];
-    let title = kit::Picker::new("comparison-session", "Comparison session", source, cx)
-        .chosen(note.label(), Some(note.id))
-        .wide_rows(crate::gui::theme::READER_MEASURE)
+    let picker = kit::Picker::new("comparison-session", "Comparison session", source, cx)
+        .chosen(note.label(), Some(note.id));
+    let picker = if room < theme::PANEL_MIN_WIDTH + theme::L * 2. {
+        picker.stacked_rows(theme::READER_MEASURE)
+    } else {
+        picker.wide_rows(theme::READER_MEASURE)
+    };
+    let title = picker
         .search_name("Find a session to compare")
         .shortcut("Ctrl+Shift+P")
         .one_line()

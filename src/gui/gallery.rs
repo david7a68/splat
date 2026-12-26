@@ -445,7 +445,7 @@ fn controls<V: Host>(
             None => picker.placeholder("Choose a rematch"),
         }
     }
-    .wide_rows(px(400.))
+    .stacked_rows(px(400.))
     .search_name("Find a rematch")
     .open_search(std::mem::take(&mut gallery.open_rematch))
     .initial_search(match &gallery.picked {

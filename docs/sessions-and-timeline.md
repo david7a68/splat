@@ -413,7 +413,7 @@ not bring it forward: choose again in each prep which secrets stay. Its words
 are never the next session's **Last time**, and never go to the service that
 processes a recording. **Page Up** and **Page Down** scroll the note. Open
 **Templates** from the menu at the end of the header. Press Escape or select
-**Sessions** to return.
+**Sessions** to return. Press **Alt+Right** to go back to the same place in the template.
 
 Press **Ctrl+J** to write at the end of **What happened** in the current
 session. If the heading is missing, you start at the end of the note. On

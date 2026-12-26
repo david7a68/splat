@@ -2225,6 +2225,11 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     shell.press("escape");
     assert_eq!(shell.read_app(name), None, "Escape leaves the form");
     shell.click_through(&["Customize this template", "Template text"]);
+    let template_words = |app: &crate::Splat| {
+        let draft = app.sessions.editor_draft(true).unwrap();
+        draft.body.as_str().to_owned()
+    };
+    let before = shell.read_app(template_words);
     shell.press("ctrl-end alt-left alt-right");
     shell.type_text("Rain");
     assert!(shell.read_app(|app| {
@@ -2233,12 +2238,21 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     }));
     shell.choose_menu("Insert field", "Number");
     shell.type_text("!");
-    let words = shell.read_app(|app| {
-        let draft = app.sessions.editor_draft(true).unwrap();
-        draft.body.as_str().to_owned()
-    });
+    let words = shell.read_app(template_words);
     assert!(words.contains("Rain{{number}}!"), "{words}");
+    assert_eq!(words, before + "Rain{{number}}!", "Forward keeps the caret");
     shell.capture("templates-ways__field__1200x800");
+    // Return to the end of a template that has scrolled. The last paragraph stays in place.
+    shell.insert_text(&long_note("\n\n## What happened\n"));
+    shell.press("ctrl-end");
+    let end = |shell: &mut Shell| shell.text_bounds(|s| s.contains("Lantern line 40 of"));
+    let bottom = end(&mut shell).expect("the last paragraph");
+    let before = shell.read_app(template_words);
+    shell.press("alt-left alt-right");
+    assert_eq!(end(&mut shell), Some(bottom), "Forward keeps the scroll");
+    shell.capture("templates-ways__return__1200x800");
+    shell.type_text("Dusk");
+    assert_eq!(shell.read_app(template_words), before + "Dusk");
     // World fills all but the number, also for a type that the DM named.
     shell.world_entry("Orders/Ash Hand.md", "secret_order", "");
     shell.reload_index(None);
@@ -2881,10 +2895,64 @@ fn the_session_picker_fills_the_window_and_keeps_its_rows_in_place() {
         );
         shell.press("escape");
         let window = gpui::Bounds::new(Default::default(), shell.size());
-        all.iter()
+        let header_rows = all
+            .iter()
             .filter(|(row, _)| row.bottom() < window.bottom())
-            .count()
+            .count();
+        shell.press("escape");
+        shell.screen_reader();
+        shell.press("ctrl-shift-p");
+        let inspect = |shell: &mut Shell, name: &str| {
+            shell.capture_layout(name);
+            shell.expect_unclipped("Find a session to compare");
+            let list = shell.expect_unclipped("Comparison session choices");
+            let split = shell.expect_unclipped("Resize sessions column");
+            assert!(list.right() < split.left());
+            let drawn = shell.drawn_words();
+            let inside = |words: &str| {
+                drawn
+                    .iter()
+                    .find(|(text, at)| text == words && list.contains(&at.center()))
+                    .unwrap_or_else(|| panic!("missing {words} in comparison choices"))
+                    .1
+            };
+            let title = inside("Session 44: Night 44");
+            let date = inside("2024-10-30");
+            let state = inside("Planned");
+            assert!(state.right() < date.left());
+            let comparison = rows(shell);
+            assert!(even(&comparison));
+            let complete = comparison
+                .iter()
+                .filter(|(at, _)| at.bottom() <= list.bottom())
+                .count();
+            (complete, title.top() < date.top() - px(4.))
+        };
+        let (complete, stacked) = inspect(shell, "session-comparison-picker");
+        shell.expect_accessible_focus("Find a session to compare");
+        shell.press("tab down");
+        shell.expect_accessible_focus("Session 38: Night 38 · 2024-09-18");
+        shell.press("enter");
+        shell.expect_words("Session 38: Night 38");
+        assert_eq!(shell.selected_session(), Some(uuid::Uuid::from_u128(40)));
+        // A new draft has no session to omit, but it has the same narrow reader.
+        shell.press("ctrl-n ctrl-shift-p");
+        let (available, new_stacked) = inspect(shell, "session-new-comparison-picker");
+        assert!(available >= complete);
+        assert_eq!(new_stacked, stacked);
+        (header_rows, complete, stacked)
     });
+    let count = views.map(|m| m.1);
+    assert!(
+        count.minimum < count.narrow && count.narrow < count.desktop,
+        "{count:?}"
+    );
+    assert!(
+        count.desktop < count.tall && count.tall == count.full_4k,
+        "{count:?}"
+    );
+    assert!(views.minimum.2 && views.narrow.2 && !views.desktop.2);
+    let views = views.map(|m| m.0);
     assert!(views.minimum > 8 && views.minimum < views.compact);
     assert!(views.compact < views.desktop && views.desktop < views.tall);
     // With 1,500 sessions only the rows in view are drawn, wherever the open session stands.

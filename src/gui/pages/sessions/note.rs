@@ -45,6 +45,7 @@ pub(crate) struct State {
     /// the page, also when the note has older edits.
     act_first: bool,
     editors: HashMap<(Option<Uuid>, Option<Uuid>, NoteView), kit::NoteHandle>,
+    pub(super) template_editor: Memo<Revision, kit::NoteHandle>,
     checked_notes: Option<(Option<Uuid>, Option<Uuid>, Revision)>,
     typed_keys: Option<gpui::Subscription>,
     pub(super) page_visible: bool,
