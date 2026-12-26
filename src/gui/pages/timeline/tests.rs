@@ -96,7 +96,7 @@ fn list_focused(shell: &mut Shell) -> bool {
 }
 
 fn rows(shell: &mut Shell) -> Vec<usize> {
-    shell.update_app(|app| app.timeline_page.view(&app.timeline).to_vec())
+    shell.update_app(|app| app.timeline_page.view(&app.timeline).unwrap().to_vec())
 }
 
 fn edit(shell: &mut Shell, id: &str, change: impl FnOnce(&mut Event)) {
@@ -1643,6 +1643,20 @@ fn moving_and_adding_follow_the_event_on_disk() {
     assert_eq!(ids(&mut shell), moved, "Redo the move after a named Undo");
     shell.press("ctrl-z");
     assert_eq!(ids(&mut shell), original);
+
+    // Dropping a search result gives the keyboard to its new row.
+    shell.click("All");
+    shell.type_in("Search the timeline", "Stop");
+    let from = shell.expect_unclipped(&row(&original[2])).center();
+    let above = shell.expect_unclipped(&row(&original[0]));
+    shell.drag(from, gpui::point(from.x, above.bottom() - px(1.)));
+    assert_eq!(ids(&mut shell), moved);
+    assert!(list_focused(&mut shell), "the drag returned to the matches");
+    shell.press("f12"); // A key makes the focus ring visible after a drag.
+    expect_active(&mut shell, &original[2]);
+    shell.press("alt-down");
+    assert_eq!(ids(&mut shell), original);
+    expect_active(&mut shell, &original[2]);
 }
 
 /// The rows above the view are new, and each third one is higher than the others. Each frame counts,
@@ -1962,6 +1976,54 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
         assert_eq!(selected(&mut shell), Some(next));
     }
 
+    // A search is still active. Delete twice below the first visible row.
+    let mut order = self::ids(&mut shell);
+    show_row(&mut shell, 38);
+    shell.click(&row(&order[39]));
+    for _ in 0..2 {
+        shell.press("delete");
+        order.remove(39);
+        assert_eq!(self::ids(&mut shell), order, "deleted the active match");
+        assert!(list_focused(&mut shell), "the list kept the keyboard");
+        expect_active(&mut shell, &order[39]);
+    }
+
+    // After the last match, continue from the previous one.
+    shell.press("end delete");
+    order.pop();
+    assert_eq!(self::ids(&mut shell), order);
+    expect_active(&mut shell, order.last().unwrap());
+
+    // The menu belongs to the row under the pointer, even when the open
+    // event is off screen. The next key still belongs to that row's neighbour.
+    for query in ["Stop", ""] {
+        let (mut menu, mut order) = long_timeline(&format!("timeline-menu-{query}"), 60);
+        if !query.is_empty() {
+            menu.type_in("Search the timeline", query);
+        }
+        show_row(&mut menu, 57);
+        let open = order[57].clone();
+        menu.click(&row(&open));
+        let point = menu.expect_unclipped(&row(&open)).center();
+        let top = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(5000.)));
+        menu.scroll(point, top, gpui::Modifiers::default());
+        assert!(menu.bounds(&row(&open)).is_none());
+        let place = menu.expect_unclipped(&row(&order[3])).top();
+        menu.right_click(&row(&order[3]));
+        menu.click("Delete event");
+        order.remove(3);
+        assert_eq!(self::ids(&mut menu), order);
+        assert_eq!(selected(&mut menu).as_ref(), Some(&open));
+        assert!(list_focused(&mut menu));
+        menu.press("f12");
+        expect_active(&mut menu, &order[3]);
+        assert_eq!(menu.expect_unclipped(&row(&order[3])).top(), place);
+        menu.press("delete");
+        order.remove(3);
+        assert_eq!(self::ids(&mut menu), order, "Delete after a row menu");
+        expect_active(&mut menu, &order[3]);
+    }
+
     // Taking the checked place leaves a hidden event out of the filtered list.
     let (mut shell, ids) = long_timeline("timeline-same-place", 60);
     shell.update_and_notify(|root| {
@@ -2012,6 +2074,17 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
         assert_eq!(selected(&mut shell), None, "the list is alone");
         shell.press("enter");
         assert!(width(&mut shell) < wide);
+
+        // The first key uses the index made when the Timeline opened.
+        use splat_content::matching::DOCUMENTS_TOKENISED;
+        DOCUMENTS_TOKENISED.set(0);
+        shell.replace_in("Search the timeline", "s");
+        let indexed = DOCUMENTS_TOKENISED.get();
+        assert_eq!(rows(&mut shell).len(), count, "each title contains Stop");
+        assert_eq!(
+            indexed, 0,
+            "the first letter indexed events on the window thread"
+        );
         visits
     };
     let few = visits(5_000);

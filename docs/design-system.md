@@ -4560,7 +4560,10 @@ comes and goes when the DM leaves `How long`, and never between a press and its 
 in place as the DM types, and a press meets the row under it. The row of the open event stays whole when the line
 comes.
 Use `No session` in both the filter and the event. Explain on the empty page that days count story time.
-The search reads titles, places, notes, results and checks. `day 3` finds events that start on Day 3
+The search reads titles, places, notes, results and checks. The Timeline prepares its index in the background
+when the page opens. While that work is in progress, a search shows `Searching events…` and keeps the total
+in the header. Keep the keyboard on the list while it updates. A move follows the same event and a deletion
+chooses the next match, or the previous match at the end. `day 3` finds events that start on Day 3
 and journeys with a saved check on Day 3. Only checks on that day can supply words of a dated search.
 List the journey once. Show the day beside the matching check and open the form at that check.
 Keep a new event or one opened from another page visible until a filter changes.

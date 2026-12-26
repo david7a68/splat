@@ -5,7 +5,9 @@ use crate::design::{
     memo::{Kept, Revision, kept},
 };
 use crate::saved_runs::SavedRuns;
+use crate::state_context::StateContext;
 use splat_content::matching::{LiteralIndex, shelf::has_words};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::{collections::HashSet, path::Path, sync::Arc};
 use uuid::Uuid;
 
@@ -240,6 +242,11 @@ pub fn written_text(event: &Event) -> String {
 /// list of the sessions' names and the filters.
 type Rows = (Seen, Option<u64>, Filters, Arc<Vec<usize>>);
 
+enum Index {
+    Building(Receiver<LiteralIndex>),
+    Ready(LiteralIndex),
+}
+
 #[derive(Default)]
 pub struct TimelinePage {
     pub filters: Filters,
@@ -249,7 +256,7 @@ pub struct TimelinePage {
     /// list shows them too.
     also: (Filters, HashSet<String>),
     /// Made from the events and from this list of the sessions' names.
-    words: Option<(Seen, Option<u64>, LiteralIndex)>,
+    words: Option<(Seen, Option<u64>, Index)>,
     pub selected: Option<String>,
     pub focus_title: bool,
     opened: bool,
@@ -290,6 +297,7 @@ impl TimelinePage {
         listing: u64,
         notes: impl FnOnce() -> Vec<(Uuid, &'a Path, String)>,
         book: &Book,
+        ctx: &StateContext,
     ) {
         if self.session_choices_of != Some(listing) {
             self.session_choices = choices::sessions(notes());
@@ -307,6 +315,61 @@ impl TimelinePage {
             _ => self.event_choices = choices::events(book, &self.session_choices),
         }
         self.event_choices_of = Some(((shape, edited.len()), listing));
+        self.prepare_search(book, ctx);
+    }
+
+    /// Start with the same snapshot as the event picker, before the first key.
+    /// A new query reads any later word edits from the book.
+    fn prepare_search(&mut self, book: &Book, ctx: &StateContext) {
+        let shape = book.shape_revision();
+        let names = self.session_choices_of;
+        if book.events().is_empty() {
+            self.words = None;
+            return;
+        }
+        if let Some(((of, _), listing, state)) = &mut self.words {
+            // Keep one job in flight through a series of moves or clock changes.
+            if let Index::Building(answer) = state {
+                match answer.try_recv() {
+                    Ok(index) => *state = Index::Ready(index),
+                    Err(TryRecvError::Empty) => return,
+                    Err(TryRecvError::Disconnected) => {}
+                }
+            }
+            if *of == shape && *listing == names && matches!(state, Index::Ready(_)) {
+                return;
+            }
+        }
+        let seen = (shape, book.words_edited().len());
+        let events = book.events().to_vec();
+        let clock = book.shape();
+        let sessions = self.session_choices.clone();
+        let answer = ctx.background(move || {
+            LiteralIndex::new(events.len(), |at, add| {
+                SearchRow {
+                    event: &events[at],
+                    start: clock.times[at],
+                    sessions: &sessions,
+                }
+                .words(None, add);
+            })
+        });
+        self.words = Some((seen, names, Index::Building(answer)));
+    }
+
+    pub fn building_index(&self) -> bool {
+        matches!(self.words, Some((_, _, Index::Building(_))))
+    }
+
+    fn searching(&self) -> bool {
+        !self.filters.search.trim().is_empty() && self.building_index()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_index(&mut self) {
+        if let Some((_, _, Index::Building(answer))) = &mut self.words {
+            crate::state_context::wait_for_answer(answer);
+        }
     }
 
     fn exceptions(&mut self) -> &mut HashSet<String> {
@@ -316,7 +379,8 @@ impl TimelinePage {
         &mut self.also.1
     }
 
-    pub fn view(&mut self, book: &Book) -> Arc<Vec<usize>> {
+    /// No answer yet is different from a search with no matches.
+    pub fn view(&mut self, book: &Book) -> Option<Arc<Vec<usize>>> {
         let shape = book.shape_revision();
         let edited = book.words_edited().len();
         if let Some(((of, seen), names, filters, rows)) = &mut self.rows
@@ -326,7 +390,7 @@ impl TimelinePage {
             // A word edit can change the count, but never hides the row under the DM.
             let named = *names == self.session_choices_of;
             if named && *seen == edited || filters.search.trim().is_empty() {
-                return rows.clone();
+                return Some(rows.clone());
             }
             let search = Search::read(&filters.search);
             for at in book.edited_since(*seen) {
@@ -347,7 +411,7 @@ impl TimelinePage {
             }
             *seen = edited;
             if named {
-                return rows.clone();
+                return Some(rows.clone());
             }
             // A session has another name. The search runs again and keeps the rows that the DM edits.
             let edited = self.outside_filters.iter().map(|&at| &book.events()[at]);
@@ -355,7 +419,7 @@ impl TimelinePage {
             self.exceptions().extend(edited);
         }
         let events = book.events();
-        let mut rows: Vec<usize> = if self.filters.search.trim().is_empty() {
+        let mut rows: Vec<usize> = if events.is_empty() || self.filters.search.trim().is_empty() {
             let shown = (0..events.len()).filter(|&at| self.filters.shows(&events[at]));
             shown.collect()
         } else {
@@ -365,26 +429,23 @@ impl TimelinePage {
                 start: clock.times[at],
                 sessions: &self.session_choices,
             };
-            let read = |at: usize, add: &mut dyn FnMut(&str)| row(at).words(None, add);
-            let words = match self.words.take() {
-                Some(((of, seen), names, mut words))
-                    if of == shape && names == self.session_choices_of =>
-                {
-                    for at in book.edited_since(seen) {
-                        words.replace(at, |add| read(at, add));
-                    }
-                    words
-                }
-                _ => LiteralIndex::new(events.len(), read),
+            let current = self
+                .words
+                .as_mut()
+                .filter(|((of, _), names, _)| *of == shape && *names == self.session_choices_of);
+            let Some(((_, seen), _, Index::Ready(words))) = current else {
+                return None;
             };
+            for at in book.edited_since(*seen) {
+                words.replace(at, |add| row(at).words(None, add));
+            }
+            *seen = edited;
             let search = Search::read(&self.filters.search);
-            let found = search.candidates(&words);
+            let found = search.candidates(words);
             let shown = |&at: &usize| {
                 self.filters.shows(&events[at]) && row(at).matches(&search, Some(words.text(at)))
             };
-            let found = found.into_iter().filter(shown).collect();
-            self.words = Some(((shape, edited), self.session_choices_of, words));
-            found
+            found.into_iter().filter(shown).collect()
         };
         self.outside_filters = self
             .exceptions()
@@ -399,7 +460,7 @@ impl TimelinePage {
         let rows = Arc::new(rows);
         let names = self.session_choices_of;
         self.rows = Some(((shape, edited), names, self.filters.clone(), rows.clone()));
-        rows
+        Some(rows)
     }
 
     pub fn header_context(&mut self, book: &Book) -> String {
@@ -408,8 +469,10 @@ impl TimelinePage {
             return String::new();
         }
         let mut words = design::count(total, "event", "events");
-        if !self.filters.all() {
-            words = format!("{} of {words}", self.view(book).len());
+        if !self.filters.all()
+            && let Some(rows) = self.view(book)
+        {
+            words = format!("{} of {words}", rows.len());
             // In the header the count moves no field when a changed title starts or stops to match.
             if !self.outside_filters.is_empty() {
                 words += &format!(" · {} outside filters", self.outside_filters.len());
@@ -502,6 +565,9 @@ impl TimelinePage {
     /// An Undo can point at another row without replacing the open form.
     /// On the first visit only, start at the end if no act asked for a row.
     pub fn take_reveal(&mut self, book: &mut Book) -> Option<String> {
+        if self.searching() {
+            return None;
+        }
         let first = !self.opened;
         self.opened |= !book.events().is_empty();
         let Some(id) = book.reveal.take() else {
@@ -727,25 +793,84 @@ mod tests {
         book
     }
 
+    fn follow<'a>(
+        page: &mut TimelinePage,
+        listing: u64,
+        notes: impl FnOnce() -> Vec<(Uuid, &'a Path, String)>,
+        book: &Book,
+    ) {
+        let ctx = StateContext::new();
+        page.follow_choices(listing, notes, book, &ctx);
+        page.wait_for_index();
+        page.prepare_search(book, &ctx);
+        assert!(!page.building_index());
+    }
+
+    #[test]
+    fn only_the_current_timeline_and_session_names_can_answer_a_search() {
+        let mut book = story();
+        let mut page = TimelinePage::default();
+        let ctx = StateContext::new();
+        let notes = |label: &str| vec![(Uuid::from_u128(1), Path::new("One.md"), label.into())];
+        page.follow_choices(1, || notes("Session 1"), &book, &ctx);
+        page.filters.search = "hidden ford".into();
+        assert!(page.searching());
+        assert!(page.view(&book).is_none());
+        assert_eq!(page.header_context(&book), "6 events · Now: Day 2");
+
+        // The snapshot is already away. A text edit can change its answer.
+        let id = book.events()[1].id.clone();
+        book.edit_event(&id, |e| e.notes = "Hidden ford".into());
+        page.wait_for_index();
+        page.prepare_search(&book, &ctx);
+        assert_eq!(*page.view(&book).unwrap(), [1]);
+
+        // Leave an old result in the channel, then rename a session.
+        page.filters.search = "session 7".into();
+        page.follow_choices(2, || notes("Session 1"), &book, &ctx);
+        page.wait_for_index();
+        page.follow_choices(3, || notes("Session 7"), &book, &ctx);
+        assert!(page.searching());
+        follow(&mut page, 3, Vec::new, &book);
+        assert_eq!(*page.view(&book).unwrap(), [0, 1, 2, 3]);
+
+        // Inserting a row changes the positions. Keep any request to reveal it.
+        let added = book.add(Kind::Event, None);
+        page.reveal_new(&added, &mut book);
+        page.follow_choices(3, Vec::new, &book, &ctx);
+        assert_eq!(page.take_reveal(&mut book), None);
+        assert!(page.searching());
+        follow(&mut page, 3, Vec::new, &book);
+        assert_eq!(page.take_reveal(&mut book), Some(added));
+        assert_eq!(*page.view(&book).unwrap(), [0, 1, 2, 3, 6]);
+    }
+
     #[test]
     fn a_search_reads_only_changed_events_after_indexing() {
         let mut book = story();
         let mut page = TimelinePage::default();
-        let mut find = |book: &Book, words: &str, reads: usize, count: usize| {
-            READS.set(0);
-            page.filters.search = words.into();
-            assert_eq!(page.view(book).len(), count, "{words}");
-            assert_eq!(READS.get(), reads, "{words}");
-        };
-        find(&book, "d", 6, 6);
+        let find =
+            |page: &mut TimelinePage, book: &Book, words: &str, reads: usize, count: usize| {
+                READS.set(0);
+                page.filters.search = words.into();
+                assert_eq!(page.view(book).unwrap().len(), count, "{words}");
+                assert_eq!(READS.get(), reads, "{words}");
+            };
+        READS.set(0);
+        follow(&mut page, 1, Vec::new, &book);
+        assert_eq!(READS.get(), 0, "the window thread never builds the index");
+        find(&mut page, &book, "d", 0, 6);
         for words in ["da", "day", "da"] {
-            find(&book, words, 0, 6);
+            find(&mut page, &book, words, 0, 6);
         }
-        find(&book, "day 2", 0, 2);
+        find(&mut page, &book, "day 2", 0, 2);
         let id = book.events()[2].id.clone();
         book.edit_event(&id, |e| e.notes = "A lost turn".into());
-        find(&book, "lost", 1, 1);
-        find(&story(), "lost turn", 6, 0);
+        find(&mut page, &book, "lost", 1, 1);
+        let fresh = story();
+        follow(&mut page, 1, Vec::new, &fresh);
+        find(&mut page, &fresh, "lost turn", 0, 0);
+        find(&mut page, &fresh, "day", 0, 6);
     }
 
     #[test]
@@ -764,17 +889,18 @@ mod tests {
             event
         }));
         let mut page = TimelinePage::default();
+        follow(&mut page, 1, Vec::new, &book);
         page.filters.search = "bridge".into();
-        assert_eq!(page.view(&book).len(), 30_000);
+        assert_eq!(page.view(&book).unwrap().len(), 30_000);
         let costs = ["day 1", "day 10", "bridge day 100", "day 3001"].map(|query| {
             page.filters.search = query.into();
             READS.set(0);
             VISITS.set(0);
             POSTINGS_READ.set(0);
-            let rows = page.view(&book);
+            let rows = page.view(&book).unwrap();
             let costs = (rows.len(), VISITS.get(), POSTINGS_READ.get());
             assert_eq!(READS.get(), 0, "{query}");
-            assert!(Arc::ptr_eq(&rows, &page.view(&book)));
+            assert!(Arc::ptr_eq(&rows, &page.view(&book).unwrap()));
             assert_eq!(VISITS.get(), costs.1, "a second frame");
             costs
         });
@@ -807,8 +933,9 @@ mod tests {
         });
         let mut page = TimelinePage::default();
         let mut find = |book: &Book, query: &str, expected: &[usize]| {
+            follow(&mut page, 1, Vec::new, book);
             page.filters.search = query.into();
-            assert_eq!(*page.view(book), expected, "{query}");
+            assert_eq!(*page.view(book).unwrap(), expected, "{query}");
         };
         find(&book, "day 3 stirs", &[2]);
         find(&book, "day 2", &[2]);
@@ -864,7 +991,7 @@ mod tests {
                 format!("Session {at}: The Crossing"),
             )
         };
-        page.follow_choices(1, || [1, 2, 3].map(named).to_vec(), &book);
+        follow(&mut page, 1, || [1, 2, 3].map(named).to_vec(), &book);
         for (kind, search, of, rows) in [
             (0, "", None, vec![0, 1, 2, 3, 4, 5]),
             (1, "", None, vec![0, 4]),
@@ -892,7 +1019,7 @@ mod tests {
                 search: search.into(),
                 session: of.map(|of| Session::Named(Uuid::from_u128(of))),
             };
-            assert_eq!(*page.view(&book), rows, "{kind} {search} {of:?}");
+            assert_eq!(*page.view(&book).unwrap(), rows, "{kind} {search} {of:?}");
         }
         let search = |page: &mut TimelinePage, words: &str| {
             page.filters = Filters {
@@ -902,25 +1029,25 @@ mod tests {
         };
         // An open search follows the number of a session.
         search(&mut page, "session 2");
-        assert_eq!(*page.view(&book), [2]);
+        assert_eq!(*page.view(&book).unwrap(), [2]);
         let two = |label: &str| vec![(Uuid::from_u128(2), Path::new("Session.md"), label.into())];
         for (listing, label, rows) in [(2, "Session 7", vec![]), (3, "Session 2", vec![2])] {
-            page.follow_choices(listing, || two(label), &book);
-            assert_eq!(*page.view(&book), rows, "{label}");
+            follow(&mut page, listing, || two(label), &book);
+            assert_eq!(*page.view(&book).unwrap(), rows, "{label}");
         }
         // The row that the DM edits stays, also when its session gets another number.
         search(&mut page, "bridge session 2");
-        assert_eq!(*page.view(&book), [2]);
+        assert_eq!(*page.view(&book).unwrap(), [2]);
         let bridge = book.events()[2].id.clone();
         book.edit_event(&bridge, |event| event.title = "Ford".into());
-        assert_eq!(*page.view(&book), [2], "the DM types");
+        assert_eq!(*page.view(&book).unwrap(), [2], "the DM types");
         for (listing, label) in [(4, "Session 7"), (5, "Session 2")] {
-            page.follow_choices(listing, || two(label), &book);
-            assert_eq!(*page.view(&book), [2], "the edited row in {label}");
+            follow(&mut page, listing, || two(label), &book);
+            assert_eq!(*page.view(&book).unwrap(), [2], "the edited row in {label}");
         }
         book.edit_event(&bridge, |event| event.title = "Bridge".into());
         search(&mut page, "toll gate");
-        assert_eq!(*page.view(&book), [5]);
+        assert_eq!(*page.view(&book).unwrap(), [5]);
         assert_eq!(page.header_context(&book), "1 of 6 events · Now: Day 2");
         assert_eq!(
             book.start_day_label(session(1)),
@@ -930,34 +1057,35 @@ mod tests {
         let gate = book.events()[5].id.clone();
         book.edit_event(&gate, |event| event.title = "Ferry".into());
         assert_eq!(
-            *page.view(&book),
+            *page.view(&book).unwrap(),
             [5],
             "the open row stays while it changes"
         );
         search(&mut page, "ferry");
-        assert_eq!(*page.view(&book), [5]);
+        assert_eq!(*page.view(&book).unwrap(), [5]);
         search(&mut page, "toll gate");
-        assert!(page.view(&book).is_empty());
-        page.follow_choices(0, Vec::new, &book);
+        assert!(page.view(&book).unwrap().is_empty());
+        follow(&mut page, 0, Vec::new, &book);
         for title in ["Stone", "Water"] {
             book.edit_event(&gate, |event| event.title = title.into());
             search(&mut page, title);
-            assert_eq!(*page.view(&book), [5], "found before the save");
-            page.follow_choices(0, Vec::new, &book);
+            assert_eq!(*page.view(&book).unwrap(), [5], "found before the save");
+            follow(&mut page, 0, Vec::new, &book);
             let label = page.event_choices.get(&gate).unwrap().words;
             assert!(label.starts_with(title), "{label}");
         }
         search(&mut page, "wolf");
-        assert_eq!(*page.view(&book), [1]);
+        assert_eq!(*page.view(&book).unwrap(), [1]);
         page.reveal(&gate, &mut book);
         let added = book.add(Kind::Event, None);
         page.reveal_new(&added, &mut book);
+        follow(&mut page, 0, Vec::new, &book);
         assert_eq!(page.filters.search, "wolf", "the DM's filters stay");
-        assert_eq!(*page.view(&book), [1, 5, 6]);
+        assert_eq!(*page.view(&book).unwrap(), [1, 5, 6]);
         search(&mut page, "toll");
-        assert_eq!(*page.view(&book), [1]);
+        assert_eq!(*page.view(&book).unwrap(), [1]);
         search(&mut page, "wolf");
-        assert_eq!(*page.view(&book), [1]);
+        assert_eq!(*page.view(&book).unwrap(), [1]);
     }
 
     #[test]
@@ -1016,11 +1144,12 @@ mod tests {
             let wanted = Some((road.clone(), DetailReveal::Check(check)));
             assert!(page.reveal_detail.take() == wanted, "{search}");
         }
+        follow(&mut page, 1, Vec::new, &book);
         page.filters.search = "day 3 road".into();
-        assert_eq!(*page.view(&book), [1]);
+        assert_eq!(*page.view(&book).unwrap(), [1]);
         for (place, outside) in [("Trail", true), ("Old road", false)] {
             book.edit_event(&road, |event| event.place = place.into());
-            assert_eq!(*page.view(&book), [1]);
+            assert_eq!(*page.view(&book).unwrap(), [1]);
             assert_eq!(page.outside_filters.contains(&1), outside, "{place}");
         }
     }
