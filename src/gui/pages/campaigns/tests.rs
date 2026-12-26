@@ -1177,10 +1177,11 @@ fn data_integrity() {
     shell.capture("data-integrity__02-session-copy__1200x800");
     shell.click(separate);
     shell.expect_contains("Session 0.md is now a separate session.");
-    shell.expect_target("Undo separate session", "available after an outside change");
+    let undo = "Undo separating Session 0.md";
+    shell.expect_target(undo, "available after an outside change");
     assert_eq!(crate::sessions::list_notes(&folder).len(), 2);
     shell.capture("data-integrity__03-session-copy-repaired__1200x800");
-    shell.click("Undo separate session");
+    shell.click(undo);
     assert_eq!(crate::sessions::list_notes(&folder)[0].path, note.path);
     fs::remove_file(&copy).unwrap();
     // The system refuses to list a folder: one below, then the session folder.

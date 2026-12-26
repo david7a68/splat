@@ -129,23 +129,31 @@ fn files(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) 
     if !sessions.notebook_visible() {
         return;
     }
-    let name = |path: &std::path::Path| crate::sessions::path_name(path);
-    if let Some(note) = sessions.gv_selected_note() {
-        let session = note.id;
-        for copy in &note.also {
-            let words = format!(
-                "{} and {} claim to be the same session.",
-                name(&note.path),
-                name(copy)
-            );
-            let label = format!("Make {} a separate session", name(copy));
-            let path = copy.clone();
-            let separate = button(rows.len(), label, false, cx, move |root| {
-                root.app.sessions.separate_copy(session, &path);
+    if let Some(copies) = sessions.copies() {
+        let copies = std::rc::Rc::new(copies);
+        let words = "These files share a session ID. Choose which file to make a separate session.";
+        let mut choices = kit::v_flex().gap(S);
+        for (at, (path, kept)) in copies.choices().enumerate() {
+            let file = sessions.relative_file(path);
+            let show = kit::OpenFile::Show(path.to_owned()).footer_link(id(at, "show-copy"), &file);
+            let label = format!("Make {file} a separate session");
+            let seen = copies.clone();
+            let path = path.to_owned();
+            let separate = button(at, label, false, cx, move |root| {
+                root.app
+                    .sessions
+                    .separate_copy(&seen, &path, &mut root.app.timeline);
             });
-            let message = kit::Message::new(Tone::Warning, words).action(separate);
-            rows.push(message.into_any_element());
+            let keeps = kit::secondary_text(sessions.keeps_history(kept));
+            let row = kit::button::toolbar(separate)
+                .flex_wrap()
+                .gap_y(XS)
+                .child(show)
+                .child(keeps);
+            choices = choices.child(row);
         }
+        let message = kit::Message::new(Tone::Warning, words).detail(choices);
+        rows.push(message.into_any_element());
     }
     for why in sessions.unlisted_folders() {
         let words = format!("{why} The sessions in it are not in the list.");

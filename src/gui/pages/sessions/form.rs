@@ -226,7 +226,7 @@ pub(super) fn delete_dialog(
     let mut dialog = kit::Dialog::new("delete-session", format!("Delete “{}”?", ask.label))
         .child(kit::body_text(words));
     for (path, _) in &ask.files {
-        let name = crate::sessions::path_name(path);
+        let name = root.app.sessions.relative_file(path);
         dialog = dialog.child(kit::secondary_text(name).pl(S));
     }
     let delete =

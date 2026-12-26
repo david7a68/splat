@@ -408,12 +408,17 @@ file first. If it cannot reverse the change safely, it says why.
 To delete the open note, select **Delete session** from its menu in the page header.
 Splat moves the note and any copies with the same ID to the system Trash.
 If a file changed since Splat read it, Splat keeps it and tells you why.
-If several files share the session ID, Splat lists them before deleting. To keep both, choose
-**Make `filename` a separate session** above the draft. Timeline events,
-fight runs and recordings keep the original ID. A new note with
-the same name gets none of them.
+If several files share the session ID, Splat lists their paths from the session folder
+before deleting. To keep both, check which file should keep the recordings, fights
+and Timeline events. In the warning, select **Make `filename` a separate session**
+for the other file. The first choice keeps the history with the file you have open.
+If that choice would move a Timeline event or leave it without a session, Splat
+keeps both files as they are. Give the file you want to separate a new name.
+Obsidian may update links when you rename a file. In Timeline.md, check that
+each affected Session link names the file that keeps the history.
+When the list updates, select the new name.
 
-**Undo separate session** puts the files back as they were. Splat keeps
+**Undo separating `filename`** puts the files back as they were. Splat keeps
 the new session if removing it would leave work without a session. For example,
 if you recorded part of the game in that session, the recording needs it.
 The same check applies to **Undo use as sessions**.

@@ -243,8 +243,7 @@ impl Sessions {
         let mut label = note.label();
         let mut notes = self.notes.iter();
         if notes.any(|other| other.id != note.id && other.label() == label) {
-            let file = note.path.file_name().unwrap_or_default();
-            label = format!("{label} ({})", file.to_string_lossy());
+            label = format!("{label} ({})", self.relative_file(&note.path));
         }
         let source = self.carry_source(note, plan, book);
         let processed = || match &source {

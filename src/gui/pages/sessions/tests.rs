@@ -3215,6 +3215,126 @@ fn the_list_finds_and_opens_sessions() {
     assert_eq!(shell.read(active), Some(3));
 }
 
+/// The same file name in two folders. Either note can keep this session's history.
+#[test]
+fn choose_which_session_file_keeps_the_history() {
+    use std::fs;
+    let views = crate::gui::harness::layouts("session-copies", Seed::Campaign, |shell| {
+        new_session_on_page(shell, "Ford");
+        set_note(shell, &long_note("## What happened\nA mark on the door."));
+        shell.press("ctrl-s");
+        let owner = shell.selected_session().unwrap();
+        let file = session_file(shell);
+        let name = file.file_name().unwrap().to_string_lossy();
+        let other = format!("Chronicle/{name}");
+        let copy = file.with_file_name("Chronicle").join(name.as_ref());
+        fs::create_dir(copy.parent().unwrap()).unwrap();
+        let first = fs::read_to_string(&file).unwrap();
+        let second = first.replace("A mark on the door.", "The door fell.");
+        assert_ne!(first, second);
+        fs::write(&copy, &second).unwrap();
+        shell.refresh_sessions();
+        shell.capture_layout("session-copies");
+        let separate = |path: &str| format!("Make {path} a separate session");
+        let default = shell.expect_unclipped(&separate(&other));
+        let alternate = shell.expect_unclipped(&separate(&name));
+        shell.expect_unclipped(&format!("Show file: {other}"));
+        shell.expect_unclipped(&format!("Show file: {name}"));
+        assert!(default.top() < alternate.top(), "keep the known path first");
+        let [keeps_file, keeps_copy] = [&*name, &other].map(|path| {
+            let help = format!("{path} keeps the recordings, fights and Timeline events.");
+            shell.expect_text(Query::from(&help))
+        });
+        let inside = [
+            keeps_file.top() - default.bottom(),
+            keeps_copy.top() - alternate.bottom(),
+        ];
+        let between = alternate.top() - keeps_file.bottom();
+        let view = shell.expect_unclipped("Note text");
+        shell.click_through(&["More actions for this session", "Delete session…"]);
+        shell.capture_layout("session-copies-delete");
+        shell.expect_unclipped("Keep the session");
+        shell.expect_unclipped("Delete all files");
+        shell.expect_words(&other);
+        shell.expect_words(&name);
+        shell.press("escape");
+        for (path, kept) in [(&*name, &copy), (other.as_str(), &file)] {
+            shell.click(&separate(path));
+            let undo = format!("Undo separating {path}");
+            shell.expect_unclipped(&undo);
+            let owner_name = if kept == &copy { other.as_str() } else { &name };
+            shell.expect_contains(&format!(
+                "{path} is now a separate session. {owner_name} keeps the recordings"
+            ));
+            assert_eq!(shell.selected_session(), Some(owner));
+            assert_eq!(&session_file(shell), kept);
+            assert_eq!(note_words(shell).contains("The door fell."), kept == &copy);
+            if kept == &copy {
+                shell.capture_layout("session-copies-result");
+            }
+            shell.click(&undo);
+            assert_eq!(fs::read_to_string(&file).unwrap(), first);
+            assert_eq!(fs::read_to_string(&copy).unwrap(), second);
+            assert_eq!(session_file(shell), file);
+            assert!(note_words(shell).contains("A mark on the door."));
+        }
+        (
+            view.size.height,
+            alternate.top() - default.top(),
+            inside,
+            between,
+        )
+    });
+    assert!(views.minimum.0 < views.narrow.0 && views.compact.0 < views.desktop.0);
+    assert!(views.desktop.0 < views.tall.0 && views.tall.0 == views.full_4k.0);
+    // In the narrow view the help moves below each choice.
+    assert!(views.narrow.1 > views.desktop.1 && views.desktop.1 == views.full_4k.1);
+    for (_, _, inside, between) in [views.minimum, views.narrow] {
+        for gap in inside {
+            assert!(
+                gap >= px(0.) && gap < between,
+                "help to its own action {gap:?}, to the next action {between:?}"
+            );
+        }
+    }
+    for (_, _, inside, _) in [views.compact, views.desktop, views.tall, views.full_4k] {
+        assert!(
+            inside.into_iter().all(|gap| gap < px(0.)),
+            "help fits beside each choice"
+        );
+    }
+}
+
+#[test]
+fn a_split_keeps_the_session_link_and_names_the_file_to_rename() {
+    let mut shell = Shell::new("session-copy-link", Seed::Campaign);
+    new_session_on_page(&mut shell, "Ford");
+    let owner = shell.selected_session();
+    shell.update_app(|app| {
+        app.timeline.add(crate::timeline::Kind::Travel, owner);
+        app.timeline.save();
+        assert_eq!(app.timeline.error, None);
+    });
+    let file = session_file(&mut shell);
+    let name = file.file_name().unwrap().to_string_lossy();
+    let keep = file.with_file_name("Second.md");
+    std::fs::copy(&file, &keep).unwrap();
+    shell.refresh_sessions();
+    shell.click(&format!("Make {name} a separate session"));
+    assert_eq!(session_file(&mut shell), file);
+    shell.expect_contains(&format!("Rename {name}"));
+    shell.capture("session-copy-link__rename__1200x800");
+    shell.expect_contains(
+        "In Timeline.md, point each affected Session link to Second.md, which keeps the history.",
+    );
+    let away = file.with_file_name("Crossing.md");
+    std::fs::rename(&file, &away).unwrap();
+    shell.refresh_sessions();
+    shell.click("Make Crossing.md a separate session");
+    assert_eq!(shell.selected_session(), owner);
+    assert_eq!(session_file(&mut shell), keep);
+}
+
 /// Both Undo paths must keep a new session while its recording is live or saved.
 #[test]
 fn undo_of_a_split_keeps_the_recording() {
@@ -3264,7 +3384,7 @@ fn undo_of_a_split_keeps_the_recording() {
     assert!(!is_recording(&mut shell));
     shell.update_app(|app| assert!(app.sessions.gv_end_play()));
     shell.settle();
-    shell.click_through(&["Recent actions", "Undo separate session"]);
+    shell.click_through(&["Recent actions", "Undo separating Second.md"]);
     shell.settle();
     assert_eq!(shell.selected_session(), Some(new));
     shell.expect_contains("Undo would leave a recording without its session.");
@@ -3397,14 +3517,17 @@ fn session_delete_and_undo() {
         "the deleted session returns"
     );
     // Two files with one id: the question names both, and a stop half-way keeps its Undo.
-    let copy = mill.path.with_file_name("Session 2 - Mill (copy).md");
+    let archive = mill.path.with_file_name("Archive");
+    std::fs::create_dir(&archive).unwrap();
+    let name = mill.path.file_name().unwrap().to_str().unwrap();
+    let copy = archive.join(name);
     std::fs::write(&copy, &mill_bytes).unwrap();
     shell.refresh_sessions();
     let note = shell.session_named("Mill").unwrap();
     let (first, second) = (note.path, note.also[0].clone());
     delete(&mut shell, mill.id, "Delete session…");
-    for path in [&first, &second] {
-        shell.expect_contains(path.file_name().unwrap().to_str().unwrap());
+    for path in [name, &format!("Archive/{name}")] {
+        shell.expect_words(path);
     }
     shell.capture("session-delete__01-ask__1200x800");
     std::fs::write(&second, "The copy's words, changed.\n").unwrap();
