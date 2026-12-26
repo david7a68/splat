@@ -4652,6 +4652,13 @@ mod tests {
             "- [?] P".to_owned(),
             "- [x ] P".to_owned(),
             "- [ x] P".to_owned(),
+            "- [x]] P".to_owned(),
+            "- [x]] [[P]]".to_owned(),
+            "- [[x] P".to_owned(),
+            "- [[x]] P".to_owned(),
+            "- [[x]] [[Guide]]".to_owned(),
+            "- [x]] Old name ^bad".to_owned(),
+            format!("- [x]] Old name ^{package}"),
             "- [x ] P ^bad".to_owned(),
             "- x] P".to_owned(),
             "- [x [[Guide]]".to_owned(),
@@ -4687,6 +4694,10 @@ mod tests {
             "- [x ] Q".to_owned(),
             "- x] Q".to_owned(),
             "- [x [[Q]]".to_owned(),
+            "- [?] [[Q|P]]".to_owned(),
+            "- [?] [[Unrelated]]".to_owned(),
+            format!("- [x]] P ^{q}"),
+            format!("- [ ] P ^{package}\n- [[x] P"),
             "-[x] Q".to_owned(),
             "-[ ] P".to_owned(),
             "See -[x] P".to_owned(),
@@ -4704,6 +4715,15 @@ mod tests {
         let chosen = routes(&both);
         assert!(chosen.lists("item:needed"));
         assert!(review(&chosen).is_none());
+
+        // Brackets can be part of a real name, even after a damaged tick.
+        let book = crate::library::create_module(&root.path().join("folio"), "Book [II]", "folio")
+            .unwrap();
+        choose("- [?] Book [II]");
+        assert_eq!(
+            review(&routes(&[both[0].clone(), book])).as_ref(),
+            Some(&back)
+        );
 
         // A caret can be part of a real package name.
         let literal =

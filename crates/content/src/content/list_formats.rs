@@ -1642,7 +1642,10 @@ pub fn package_faults(text: &str, path: &str, known: impl Fn(&str) -> bool) -> P
         if let Ok(id) = Uuid::parse_str(id) {
             result.ids.insert(id, Some(why));
         } else {
-            let name = (!name.is_empty()).then(|| name.to_owned());
+            // A leftover tick bracket can hide the real name. Only one whole link
+            // or a known literal name can account for brackets in a damaged label.
+            let clear = !name.contains(['[', ']']) || Inside::whole(name).is_some() || known(name);
+            let name = (clear && !name.is_empty()).then(|| name.to_owned());
             result.names.push((name, why));
         }
     };
