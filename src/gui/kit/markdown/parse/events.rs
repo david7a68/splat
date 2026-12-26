@@ -29,11 +29,19 @@ struct Events<'a, 'i> {
     row: Range<usize>,
 }
 
+#[derive(Default)]
+pub(super) struct WrittenLinks {
+    /// Words that spell the destination itself.
+    pub(super) destinations: Vec<Range<usize>>,
+    /// Do not infer another target or a roll from these words.
+    pub(super) labels: Vec<Range<usize>>,
+}
+
 pub(super) fn events<'a>(
     note: &'a str,
     inputs: &Inputs<'_>,
     comments: &[Range<usize>],
-) -> (Vec<Read<'a>>, Vec<Range<usize>>) {
+) -> (Vec<Read<'a>>, WrittenLinks) {
     let mut read = Events {
         note,
         inputs,
@@ -41,14 +49,23 @@ pub(super) fn events<'a>(
         out: Vec::new(),
         row: 0..0,
     };
-    let mut destinations = Vec::new();
+    let mut links = WrittenLinks::default();
     let mut wiki: Option<(Range<usize>, Wiki)> = None;
     // Where the closing bracket of a captioned figure is.
     let mut bracket = None;
     let parsed = splat_content_ui::note_editor::parse(note);
     for (event, range) in with_addresses(note, parsed) {
+        // A written link owns its whole label, including any image inside it.
+        if matches!(event, Event::Start(Tag::Link { .. } | Tag::Image { .. }))
+            && links
+                .labels
+                .last()
+                .is_none_or(|last| last.end <= range.start)
+        {
+            links.labels.push(range.clone());
+        }
         if splat_content_ui::spelling::destination(&event) {
-            destinations.push(range.clone());
+            links.destinations.push(range.clone());
         }
         if let Some((link, how)) = &wiki {
             if matches!(event, Event::End(TagEnd::Link | TagEnd::Image)) && range == *link {
@@ -103,7 +120,7 @@ pub(super) fn events<'a>(
             event => read.push(event, range),
         }
     }
-    (read.out, destinations)
+    (read.out, links)
 }
 
 impl<'a> Events<'a, '_> {
