@@ -1576,9 +1576,11 @@ Timeline give the same choices:
   the new path. For an encounter, a group or a creature, a second file that claims the same identity is named
   above the choices.
 - When the file changes again before the DM chooses, the press changes nothing, and the new versions show.
-- A session note, a template and World text give `Undo reload`, which puts the draft back against the file.
-  If that file still differs, both versions show again. A session note or template also gives `Undo
-  overwrite`, which puts back the exact bytes. An edit of the draft or a change of the file ends each Undo.
+- A session note, a template and World text give `Undo reload`. An encounter or a group gives `Undo discard`.
+  Undo brings back the draft against the latest file and leaves the file alone. If the versions differ,
+  show both again. Editing the note ends this Undo. Opening another template ends it for the old template.
+- A session note or template also gives `Undo overwrite`, which puts back the exact bytes. An edit of the
+  draft or a change to the words in the file ends that Undo.
 - A fight whose file changed offers `Save as a new file` and, last and in red, `Replace the file with this
   fight`. The menu gives the keyboard to `Cancel` first. `Replace file` names the file again in the menu.
 - Keep Record available, because audio has its own file.
@@ -4154,9 +4156,9 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
   event links and **Carry over**. A named Undo or Redo that rewrites the note also ends the
   typing history, even for an insertion. Loading another version of the file ends it too.
   Opening another session normally ends the typing history. Splat can keep the draft for a
-  live rewards, reload or discard Undo. On return, it reuses that draft only if the session
-  ID is unique, the draft is saved, the Undo still applies and the file still holds the same
-  text. The file can have moved.
+  live rewards Undo while the session ID is unique, the draft is saved and the file still holds
+  the same text. The file can have moved. A reload or discard Undo keeps the previous draft
+  even if the file changes while another session is open.
 
 A key that adds, moves or takes away marks acts only when the note then shows the same words, and each block that
 the DM did not select keeps its kind, level, parent, number and style. An item that begins a list keeps the number

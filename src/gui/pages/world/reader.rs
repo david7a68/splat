@@ -1118,6 +1118,7 @@ fn stopped_save(
             } else {
                 host.reader(root).reload_text(id, &name);
             }
+            host.jump(root).comparing = root.app.world_notes.comparison(campaign.id, id).is_some();
             host.jump(root).resume_text = Some(id);
         });
         kit::Button::secondary(part(key), label)

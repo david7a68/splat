@@ -581,8 +581,9 @@ either side of the comparison.
   Resolve the conflict before opening another session.
   - **Copy my draft** copies the whole draft as Markdown to the clipboard.
     Both versions stay intact.
-  - **Use disk version** opens the file. Its Undo brings your draft back. If the versions still
-    conflict, Splat asks you to choose again before it saves.
+  - **Use disk version** opens the file. Before you edit the note again, you can undo the reload
+    even if the file changed while you were in another session. Splat brings back your draft and
+    leaves the file alone. If the versions differ, choose again before you save.
   - **Overwrite with my draft** saves your latest edits. Its Undo
     restores the previous file if it has not changed again and keeps your
     local draft.

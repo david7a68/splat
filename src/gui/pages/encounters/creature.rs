@@ -196,7 +196,7 @@ pub(super) fn disk(
             _ if keep && edit => page.edit_conflict(owner),
             Some(id) => page.disk_choice(id, keep),
             None if keep => page.keep_creature(),
-            None => page.close_creature(),
+            None => page.take_disk_creature(),
         }
     });
     let risk = match &disk.disk {

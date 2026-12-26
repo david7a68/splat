@@ -315,12 +315,13 @@ impl Encounters {
     pub fn creature_disk(&self) -> Option<DiskView> {
         let form = self.open.creature.as_ref()?;
         let what = ("creature", form.fields.name.as_str());
-        form.disk.view(what, || form.text(), || {
+        let view = form.disk.view(what, || form.text(), || {
             let CreatureFields { name, hp, armor_class, initiative, cr, body } = &form.fields;
             format!(
                 "Name: {name}\nHit points: {hp}\nArmor class: {armor_class}\nInitiative: {initiative}\nCR: {cr}\n\nMarkdown:\n{body}"
             )
-        })
+        })?;
+        Some(view.with_error(form.error.as_deref()))
     }
 
     fn open_creature(&mut self, form: CreatureDraft) {
@@ -512,8 +513,31 @@ impl Encounters {
         });
     }
 
+    fn creature_as_shown(&mut self) -> bool {
+        let check = self.review_files().and_then(|(open, files)| {
+            let missing = "Open the original creature first.";
+            let form = open.creature.as_mut().ok_or(missing)?;
+            let id = form.id().ok_or(missing)?;
+            form.disk.confirmed(&files, &mut form.path, id, "creature")
+        });
+        if let Err(why) = check {
+            if let Some(form) = &mut self.open.creature {
+                form.error = Some(why);
+            }
+            return false;
+        }
+        true
+    }
+
+    pub fn take_disk_creature(&mut self) {
+        if self.creature_as_shown() {
+            self.close_creature();
+        }
+    }
+
     pub fn keep_creature(&mut self) {
-        if let Some(form) = &mut self.open.creature
+        if self.creature_as_shown()
+            && let Some(form) = &mut self.open.creature
             && let Some(change) = form.disk.accept()
         {
             form.path = change.path;

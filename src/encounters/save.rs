@@ -378,13 +378,7 @@ impl Encounters {
             Some((group.id, view))
         });
         own.chain(groups)
-            .map(|(id, mut view)| {
-                view.error = self
-                    .save_error()
-                    .filter(|why| !view.facts.iter().any(|fact| fact == why))
-                    .map(str::to_owned);
-                (id, view)
-            })
+            .map(|(id, view)| (id, view.with_error(self.save_error())))
             .collect()
     }
 
@@ -416,25 +410,23 @@ impl Encounters {
         }
         self.keep_rolls(Some(id));
         match self.keep_mine(id) {
-            Ok(true) => {
+            Ok(()) => {
                 self.save();
             }
-            Ok(false) => {}
             Err(why) => self.open.saved = Some(Err(why)),
         }
         self.take_rolls();
     }
 
-    fn keep_mine(&mut self, id: Uuid) -> Result<bool, String> {
-        let (campaign, _) = self.read_now()?;
-        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        let files = disk::Files::new(&campaign.path, snapshot)?;
-        let links = &snapshot.group_links;
-        if let Some(draft) = self.open.draft.as_mut().filter(|draft| draft.id == id) {
-            return draft.keep_mine(&files, links);
+    fn keep_mine(&mut self, id: Uuid) -> Result<(), String> {
+        let (open, files) = self.review_files()?;
+        if let Some(draft) = open.draft.as_mut().filter(|draft| draft.id == id) {
+            return draft.keep_mine(&files);
         }
-        let group = self.open.all_groups_mut().find(|group| group.id == id);
-        group.map_or(Ok(false), |group| group.keep_mine(&files, links))
+        let group = open.all_groups_mut().find(|group| group.id == id);
+        group
+            .ok_or("Open the original note first.")?
+            .keep_mine(&files)
     }
 }
 

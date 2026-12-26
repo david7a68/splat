@@ -1545,12 +1545,40 @@ impl Reader {
     /// Discard: a clean field closes, a changed one leaves an Undo.
     pub fn close_field(&mut self, field: InlineField) {
         if let Some(at) = self.open_at(field) {
+            if let FieldState::Conflict(shown) = self.fields[at].state.clone() {
+                match self.field_on_disk(field) {
+                    Ok(now) if now == shown => {}
+                    Ok(now) => {
+                        self.fields[at].state = FieldState::Conflict(now);
+                        return;
+                    }
+                    Err(why) => return self.acts.refuse(why),
+                }
+            }
             if self.fields[at].dirty() {
                 self.discard_draft(at);
             } else {
                 self.fields.remove(at);
             }
         }
+    }
+
+    /// Check just the value shown in the warning. Changes elsewhere in the note can stay.
+    fn field_on_disk(&mut self, field: InlineField) -> Result<String, String> {
+        let (campaign, index, at) = self.shown().ok_or(NOT_SHOWN)?;
+        let entry = &index.items[at].entry;
+        let path = &entry.path;
+        let text = file_fault::read_note(&campaign.path, path)?;
+        texts::check_owner(path, &text, entry.id)?;
+        let now = Entry::parse(path, &text).map_err(|why| format!("{path}: {why}"))?;
+        if let Some(why) = details::unread(&now, field.key()) {
+            return Err(format!("{path}: {why}"));
+        }
+        let words = field.read(&now);
+        if words != field.read(entry) {
+            self.reload.add(Changed::note(campaign.id, path));
+        }
+        Ok(words)
     }
 
     fn discard_draft(&mut self, at: usize) {

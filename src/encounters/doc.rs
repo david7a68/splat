@@ -634,11 +634,12 @@ impl<M: Kind> Doc<M> {
         }
     }
 
-    pub(super) fn moved(&mut self, path: String) {
-        if let Some(change) = &mut self.disk.change {
-            change.path.clone_from(&path);
+    pub(super) fn restore_draft(&mut self, files: &disk::Files<'_>) -> Result<(), String> {
+        if let Some(baseline) = &self.baseline {
+            self.disk
+                .observe(files, &mut self.path, baseline, M::WHAT)?;
         }
-        self.path = path;
+        Ok(())
     }
 
     pub(super) fn check_disk(&mut self, files: &disk::Files<'_>) -> Result<(), String> {
@@ -807,19 +808,28 @@ impl<M: Kind> Doc<M> {
         self.saved.rows.clone_from(&self.now.rows);
     }
 
+    fn version(
+        &self,
+        path: &str,
+        text: String,
+        links: &content::formats::Readable,
+    ) -> Result<Self, String> {
+        let entry = read_entry(path, &text, Some(links)).map_err(|why| format!("{path}: {why}"))?;
+        if entry.id != self.id || entry.kind != M::FIELD.trim_start_matches("splat_") {
+            return Err(format!("{path} holds another note now."));
+        }
+        Self::from_file(&entry, text)
+    }
+
     /// Read exactly the version on which the next edit will be based. Only the parts
     /// changed in this draft replace the file when the DM confirms Overwrite.
     fn take_source(
         &mut self,
         path: &str,
-        text: &str,
+        text: String,
         links: &content::formats::Readable,
     ) -> Result<(), String> {
-        let entry = read_entry(path, text, Some(links)).map_err(|why| format!("{path}: {why}"))?;
-        if entry.id != self.id || entry.kind != M::FIELD.trim_start_matches("splat_") {
-            return Err(format!("{path} holds another note now."));
-        }
-        let mut fresh = Self::from_file(&entry, text.to_owned())?;
+        let mut fresh = self.version(path, text, links)?;
         // A list can become prose (also by losing its heading), or the reverse.
         // Refuse before moving any edits out of the draft.
         let lost_list = !self.saved.loot.is_empty()
@@ -860,30 +870,34 @@ impl<M: Kind> Doc<M> {
             && let Some((path, text)) = snapshot.own_file(self.id)
             && (self.path != path || self.source != text)
         {
-            self.take_source(path, &text, &snapshot.group_links)?;
+            self.take_source(path, text, &snapshot.group_links)?;
         }
         Ok(())
     }
 
-    pub(super) fn keep_mine(
-        &mut self,
-        files: &disk::Files<'_>,
-        links: &content::formats::Readable,
-    ) -> Result<bool, String> {
-        let Some(change) = self
+    /// Parse the checked bytes. A second read could bring in a version the DM never saw.
+    pub(super) fn take_file(&mut self, files: &disk::Files<'_>) -> Result<Option<Self>, String> {
+        let change = self
             .disk
-            .confirmed(files, &mut self.path, self.id, M::WHAT)?
-        else {
-            return Ok(false);
-        };
+            .confirmed(files, &mut self.path, self.id, M::WHAT)?;
+        change
+            .text
+            .map(|text| self.version(&change.path, text, files.links))
+            .transpose()
+    }
+
+    pub(super) fn keep_mine(&mut self, files: &disk::Files<'_>) -> Result<(), String> {
+        let change = self
+            .disk
+            .confirmed(files, &mut self.path, self.id, M::WHAT)?;
         if let Some(text) = change.text {
-            self.take_source(&change.path, &text, links)?;
+            self.take_source(&change.path, text, files.links)?;
         } else {
             self.path = change.path;
             self.baseline = None;
         }
         self.disk.accept();
-        Ok(true)
+        Ok(())
     }
 
     pub(super) fn change(
@@ -1016,7 +1030,7 @@ impl Doc<Plan> {
 }
 
 impl Encounter {
-    fn with_doc(doc: Doc<Plan>) -> Self {
+    pub(super) fn with_doc(doc: Doc<Plan>) -> Self {
         Self {
             groups: Vec::new(),
             deleted: Vec::new(),

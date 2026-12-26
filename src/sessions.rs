@@ -1266,19 +1266,30 @@ impl Draft {
 
     pub fn save(&mut self) -> Option<Wrote> {
         let saved = self.core.save();
-        let owner = self.core.owner();
-        if let DraftState::Missing { moved_to, .. } = &mut self.core.state
-            && let Some(note) = owner
-        {
-            let mut found = list_notes(&self.search_folder);
-            found.retain(|found| found.id == note);
-            if let [found] = found.as_slice()
-                && found.also.is_empty()
-            {
-                *moved_to = Some(found.path.clone());
-            }
-        }
+        self.look_for_move();
         saved
+    }
+
+    /// A changed destination needs its own choice, even when the words still match.
+    fn look_for_move(&mut self) -> bool {
+        let Some(note) = self.core.owner() else {
+            return false;
+        };
+        let DraftState::Missing { moved_to, .. } = &mut self.core.state else {
+            return false;
+        };
+        let mut found = list_notes(&self.search_folder);
+        found.retain(|found| found.id == note);
+        let path = match found.as_slice() {
+            [found] if found.also.is_empty() && found.path != self.core.path => Some(&found.path),
+            _ => None,
+        };
+        if moved_to.as_ref() == path {
+            return false;
+        }
+        *moved_to = path.cloned();
+        self.core.revision = splat_content_ui::note_draft::next_revision();
+        true
     }
 
     pub fn save_again(&mut self) {
@@ -1357,21 +1368,30 @@ impl Draft {
         }
     }
 
-    pub fn discard(&mut self) {
+    pub fn discard(&mut self) -> bool {
+        if self.look_for_move() {
+            return false;
+        }
+        let Some(undo) = self.core.discard_missing() else {
+            return false;
+        };
         let note = self.core.owner();
         let followed = self.take_moved_to().and_then(|path| {
             let moved = Self::open(&path, note?).ok()?;
             Some(moved.in_campaign(self.core.root.as_deref()))
         });
-        let undo = self.core.discard_missing();
         if let Some(moved) = followed {
             *self = moved;
         }
         self.dropped = Some(undo);
+        true
     }
 
     pub fn reload_keeping_undo(&mut self) -> Result<(), String> {
-        self.dropped = Some(self.core.reload_keeping_undo()?);
+        let undo = self.core.reload_keeping_undo().inspect_err(|_| {
+            self.look_for_move();
+        })?;
+        self.dropped = Some(undo);
         self.restored = None;
         Ok(())
     }
@@ -3091,9 +3111,34 @@ mod tests {
         fs::remove_file(&note.path).unwrap();
         replace_draft(&mut draft, "My words\n");
         draft.save();
+        let mut returned = draft.clone();
+        fs::write(&note.path, &start).unwrap();
+        returned.discard();
+        assert_eq!(
+            returned.body.as_str(),
+            "My words\n",
+            "the missing file came back"
+        );
+        assert_eq!(returned.disk(), Some(start.as_str()));
+        assert_eq!(read(&note.path), start);
+        fs::remove_file(&note.path).unwrap();
         draft.discard();
         assert_eq!(draft.body.as_str(), "Start\n");
         assert_eq!(draft.state, DraftState::MISSING);
+        for file in [&start, &start.replace('\n', "\r\n")] {
+            let mut back = draft.clone();
+            fs::write(&note.path, file).unwrap();
+            back.follow_disk();
+            assert_eq!(back.file_text(), Some(file.as_str()));
+            back.undo_dropped();
+            assert_eq!(
+                back.body.as_str(),
+                "My words\n",
+                "Undo after the file returns"
+            );
+            assert_eq!(read(&note.path), *file);
+            fs::remove_file(&note.path).unwrap();
+        }
         draft.undo_dropped();
         assert_eq!(draft.body.as_str(), "My words\n");
         assert!(!note.path.exists(), "neither Discard nor its Undo writes");
@@ -3111,6 +3156,13 @@ mod tests {
         fs::write(&moved, &start).unwrap();
         draft.save();
         assert_eq!(draft.clone().take_moved_to().as_ref(), Some(&moved));
+        let elsewhere = dir.path().join("Moved again.md");
+        let mut twice = draft.clone();
+        fs::rename(&moved, &elsewhere).unwrap();
+        twice.discard();
+        assert_eq!(twice.body.as_str(), "My words\n", "the file moved again");
+        assert_eq!(twice.take_moved_to(), Some(elsewhere.clone()));
+        fs::rename(&elsewhere, &moved).unwrap();
         let mut followed = draft.clone();
         followed.save_moved();
         assert_eq!(read(&moved), start.replace("Start", "My words"));

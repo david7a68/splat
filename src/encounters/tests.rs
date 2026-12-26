@@ -845,20 +845,19 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         desk.page.disk_choice(group, false);
         assert_eq!(desk.group().owner(), owner.map(|_| gate));
         desk.page.back();
-        if changed_again {
-            desk.write(RIVALS, &(outside.clone() + "\nMore words.\n"));
-            assert_eq!(
-                desk.undo("Undo discard of Rivals"),
-                Some(format!(
-                    "{RIVALS} changed again. Check the file before undoing."
-                ))
-            );
-            assert!(desk.text(RIVALS).ends_with("More words.\n"));
-            desk.write(RIVALS, &outside);
-        }
+        let outside = if changed_again {
+            let latest = outside + "\nMore words.\n";
+            desk.write(RIVALS, &latest);
+            latest
+        } else {
+            outside
+        };
         assert_eq!(desk.undo("Undo discard of Rivals"), None);
         assert_eq!(desk.draft().id, arena);
         assert_eq!(desk.group().notes.as_str(), "At the north gate.");
+        let (id, view) = desk.page.disk_views().remove(0);
+        assert_eq!(id, group);
+        assert_eq!(view.disk, Some((RIVALS.into(), outside.clone())));
         assert_eq!(desk.text(RIVALS), outside);
     }
 
@@ -1013,7 +1012,7 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
 
         // The other choice takes the file, and leaves the draft to Undo.
         let theirs = saved.replace("My words", "Their words");
-        desk.write(path, &theirs);
+        desk.write(path, &saved.replace("My words", "The first outside edit"));
         editor.edit(&mut desk, "My later words");
         if editor == Editor::Owned {
             desk.draft().name = "Pit".into();
@@ -1025,6 +1024,17 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         desk.page.remove_row(&rows[0]);
         let old = |act: &acts::Act<_>| act.undo.as_deref() == Some("Undo remove Scout");
         let removed = desk.page.row_results().find(|act| old(act)).unwrap().id;
+        desk.write(path, &theirs);
+        desk.page.disk_choice(id, false);
+        assert_eq!(
+            editor.words(&mut desk),
+            "My later words",
+            "{editor:?}: unseen file"
+        );
+        let view = desk.page.disk_views().remove(0).1;
+        assert_eq!(view.disk, Some((path.to_owned(), theirs.clone())));
+        assert_eq!(desk.text(path), theirs);
+        assert!(desk.page.row_results().any(old));
         desk.page.disk_choice(id, false);
         assert_eq!(editor.words(&mut desk), "Their words", "{editor:?}");
         if editor == Editor::Encounter {
@@ -1046,8 +1056,23 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
             assert_eq!(editor.words(&mut desk), "Their words");
         }
         let name = editor.doc(&mut desk, |doc| doc.name.clone(), |doc| doc.name.clone());
-        assert_eq!(desk.undo(&format!("Undo discard of {name}")), None);
+        let label = format!("Undo discard of {name}");
+        editor.edit(&mut desk, "Newer draft");
+        assert!(desk.undo(&label).is_some(), "{editor:?}: a newer draft");
+        assert_eq!(editor.words(&mut desk), "Newer draft");
+        editor.edit(&mut desk, "Their words");
+        let stranger = theirs.replace(&id.to_string(), &Uuid::new_v4().to_string());
+        desk.write(path, &stranger);
+        assert!(desk.undo(&label).is_some(), "{editor:?}: wrong file");
+        assert_eq!(desk.text(path), stranger);
+        assert_eq!(editor.words(&mut desk), "Their words");
+        let theirs = theirs.replace("Their words", "After sync");
+        desk.write(path, &theirs);
+        assert_eq!(desk.undo(&label), None);
         assert_eq!(editor.words(&mut desk), "My later words", "{editor:?}");
+        let (restored, view) = desk.page.disk_views().remove(0);
+        assert_eq!(restored, id);
+        assert_eq!(view.disk, Some((path.to_owned(), theirs.clone())));
         if editor == Editor::Encounter {
             assert_eq!(desk.group().notes.as_str(), "Watch the road.");
         }
@@ -1080,6 +1105,14 @@ fn a_draft_follows_its_file_and_never_takes_another() {
         assert!(!desk.page.save());
         assert_eq!(at(&mut desk), path);
         assert_eq!(desk.page.disk_views()[0].1.disk.as_ref().unwrap().0, path);
+        for (from, to) in [(path, "Moved.md"), ("Moved.md", path)] {
+            desk.rename(from, to);
+            desk.page.disk_choice(id, false);
+            assert_eq!(editor.words(&mut desk), "Again", "{editor:?}: moved again");
+            assert_eq!(at(&mut desk), to);
+            let view = desk.page.disk_views().remove(0).1;
+            assert_eq!(view.disk, Some((to.to_owned(), outside.clone())));
+        }
         desk.page.disk_choice(id, true);
         assert!(desk.text(path).contains("Again") && desk.text(path).contains(TAGGED));
 
@@ -1105,9 +1138,8 @@ fn a_draft_follows_its_file_and_never_takes_another() {
         }
 
         // Another note took the path. No choice may write over it.
-        let stranger = desk
-            .text(path)
-            .replace(&id.to_string(), &Uuid::new_v4().to_string());
+        let mine = desk.text(path);
+        let stranger = mine.replace(&id.to_string(), &Uuid::new_v4().to_string());
         desk.write(path, &stranger);
         editor.edit(&mut desk, "Mine");
         assert!(!desk.page.save());
@@ -1115,6 +1147,20 @@ fn a_draft_follows_its_file_and_never_takes_another() {
         desk.page.disk_choice(id, true);
         assert_eq!(desk.text(path), stranger, "{editor:?}");
         assert_eq!(editor.words(&mut desk), "Mine");
+
+        // The file returns, then goes away after the clean editor closed.
+        desk.write(path, &(mine + "\nAn update.\n"));
+        desk.refuses();
+        let name = editor.doc(&mut desk, |doc| doc.name.clone(), |doc| doc.name.clone());
+        desk.page.disk_choice(id, false);
+        desk.page.back();
+        desk.remove(path);
+        assert_eq!(desk.undo(&format!("Undo discard of {name}")), None);
+        assert_eq!(editor.words(&mut desk), "Mine");
+        let (restored, view) = desk.page.disk_views().remove(0);
+        assert_eq!(restored, id);
+        assert_eq!(view.disk, None);
+        assert!(!desk.holds(path), "Undo keeps the file absent");
     }
 }
 
@@ -1142,7 +1188,7 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
         "a restored file needs a new choice"
     );
     for editor in EDITORS {
-        for keep in [true, false] {
+        for (keep, returned) in [(true, false), (false, false), (false, true)] {
             let (mut desk, path) = editor.open();
             let id = editor.id(&mut desk);
             let name = editor.doc(&mut desk, |doc| doc.name.clone(), |doc| doc.name.clone());
@@ -1153,6 +1199,18 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
             let view = desk.page.disk_views().remove(0).1;
             assert_eq!(view.disk, None);
             assert!(!desk.holds(path), "a save asks first");
+            if !keep {
+                desk.write(path, &original);
+                desk.page.disk_choice(id, false);
+                assert!(desk.page.editor_open(), "{editor:?}: the file came back");
+                assert_eq!(editor.words(&mut desk), "My words");
+                let view = desk.page.disk_views().remove(0).1;
+                assert_eq!(view.disk, Some((path.to_owned(), original.clone())));
+                desk.remove(path);
+                desk.page.disk_choice(id, false);
+                assert_eq!(editor.words(&mut desk), "My words");
+                assert!(desk.page.disk_views().remove(0).1.disk.is_none());
+            }
             desk.page.disk_choice(id, keep);
             if keep {
                 assert!(desk.text(path).contains("My words"), "{editor:?}");
@@ -1163,19 +1221,22 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
                 Editor::Owned => {
                     assert!(desk.draft().groups.is_empty());
                     desk.draft().name = "Pit".into();
-                    desk.write(path, &original);
-                    assert!(desk.undo(&format!("Undo remove {name}")).is_some());
-                    assert!(desk.draft().groups.is_empty());
-                    desk.remove(path);
                 }
                 _ => assert!(!desk.page.editor_open()),
+            }
+            if returned {
+                desk.write(path, &original);
             }
             assert_eq!(desk.undo(&format!("Undo remove {name}")), None);
             assert_eq!(editor.words(&mut desk), "My words");
             if editor == Editor::Owned {
                 assert_eq!(desk.draft().name, "Pit", "the other edit stays");
             }
-            assert!(!desk.holds(path), "Undo writes nothing");
+            if returned {
+                assert_eq!(desk.text(path), original, "Undo keeps the returned file");
+            } else {
+                assert!(!desk.holds(path), "Undo writes nothing");
+            }
         }
     }
 }
@@ -2784,6 +2845,15 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     assert!(copy.contains("Hit points: 3d") && copy.ends_with("Wait for the signal."));
     assert!(Entry::parse("Moved.md", &copy).is_err(), "{copy}");
     desk.page.creature_mut().unwrap().fields = fields;
+    let later = format!("{outside}A second change.\n");
+    desk.write("Moved.md", &later);
+    desk.page.keep_creature();
+    let view = desk
+        .page
+        .creature_disk()
+        .expect("check before accepting a version");
+    assert_eq!(view.disk.unwrap().1, later);
+    assert_eq!(desk.text("Moved.md"), later);
     desk.page.keep_creature();
     desk.remove("Moved.md");
     desk.page.save_creature();
@@ -2793,6 +2863,7 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     assert!(desk.page.creature_form().is_none());
     let saved = desk.text("Moved.md");
     assert!(saved.contains("20") && saved.contains("The DM's words"));
+    assert!(saved.contains("A second change."));
 
     // A closed form comes back only when no other form has changes.
     desk.page.new_creature();

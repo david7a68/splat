@@ -1374,7 +1374,7 @@ fn has_words(shell: &mut Shell, words: &str) -> bool {
 /// Both versions stay until the DM chooses, on the page and in the Notes panel.
 #[test]
 fn a_conflict_keeps_both_versions() {
-    for (panel, (width, height)) in [(false, (1200., 800.)), (true, SMALL)] {
+    for (panel, (width, height)) in [(true, SMALL), (false, (1200., 800.))] {
         let mut shell = Shell::sized("session-conflict", Seed::Campaign, width, height);
         shell.block_campaign_drafts();
         new_session_on_page(&mut shell, TITLE);
@@ -1404,6 +1404,26 @@ fn a_conflict_keeps_both_versions() {
         shell.click("Copy my draft");
         assert_eq!(shell.clipboard_text().as_deref(), Some(draft.as_str()));
         let owner = selected_label(&mut shell).unwrap();
+        // The passage in both versions disappears while the DM compares them.
+        let later = std::str::from_utf8(&outside)
+            .unwrap()
+            .replace("Lantern line 40 of the night watch.", "A different watch.")
+            .into_bytes();
+        std::fs::write(&path, &later).unwrap();
+        shell.click("Use disk version");
+        shell.settle();
+        shell.expect_note(&draft, "a second sync must not discard the draft");
+        assert_eq!(std::fs::read(&path).unwrap(), later);
+        shell.expect_unclipped("Session note comparison");
+        shell.expect_words("A different watch.");
+        shell.capture(&format!(
+            "session-conflict__changed-again__{width}x{height}"
+        ));
+        std::fs::write(&path, &outside).unwrap();
+        shell.click("Use disk version");
+        shell.settle();
+        shell.expect_note(&draft, "the original file also needs a new choice");
+        shell.expect_unclipped("Session note comparison");
         shell.click("Use disk version");
         assert!(note_words(&mut shell).contains("Written in Obsidian."));
         assert!(
@@ -1424,13 +1444,30 @@ fn a_conflict_keeps_both_versions() {
         assert_eq!(std::fs::read(&path).unwrap(), outside);
         shell.expect_note(&draft, "Undo of an overwrite keeps the draft");
         assert!(conflict(&mut shell));
+        if panel {
+            shell.press("ctrl-j");
+            assert!(!shell.notes_open());
+            std::fs::write(&path, &later).unwrap();
+            shell.click("Use disk version");
+            shell.settle();
+            shell.expect_unclipped("Session note comparison");
+            shell.expect_words("A different watch.");
+            shell.expect_note(&draft, "the closed panel reopens on the same draft");
+            assert_eq!(std::fs::read(&path).unwrap(), later);
+            shell.capture("session-conflict__panel-reopened__960x640");
+        }
         // The file changes again after the DM looked.
         let newer = [&outside[..], b"New departure.\n"].concat();
         std::fs::write(&path, &newer).unwrap();
         shell.click("Overwrite with my draft");
+        shell.settle();
         assert_eq!(std::fs::read(&path).unwrap(), newer);
-        shell.click("Compare changes");
+        shell.expect_note(&draft, "a refused overwrite keeps the draft");
+        shell.expect_unclipped("Session note comparison");
         assert!(has_words(&mut shell, "New departure."));
+        shell.capture(&format!(
+            "session-conflict__overwrite-refused__{width}x{height}"
+        ));
     }
 }
 
@@ -1467,12 +1504,47 @@ fn a_template_conflict_is_its_own() {
     shell.resize(1200., 800.);
     shell.click("Copy my draft");
     assert!(shell.clipboard_text().unwrap().ends_with("The road forks."));
+    let draft = shell.clipboard_text().unwrap();
+    let mut disk = std::fs::read_to_string(&file).unwrap();
+    let words = |app: &crate::Splat| app.sessions.editor_draft(true).unwrap().body.to_string();
+    for narrow in [false, true] {
+        shell.click("Use disk version");
+        if narrow {
+            shell.click("Lookup");
+            shell.resize(960., 640.);
+            shell.click("All templates");
+            disk.push_str("\nReturn after dark.");
+            std::fs::write(&file, &disk).unwrap();
+        }
+        shell.click("id:template-row-Journey");
+        shell.settle();
+        shell.expect_unclipped("Undo reload Journey");
+        assert_eq!(shell.read_app(words), disk);
+        let size = if narrow { "960x640" } else { "1200x800" };
+        shell.capture(&format!("template-conflict__reselected__{size}"));
+        shell.click("Undo reload Journey");
+        shell.settle();
+        assert_eq!(shell.read_app(words), draft);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), disk);
+        if narrow {
+            disk = format!("The river rises.\n{disk}");
+            std::fs::write(&file, &disk).unwrap();
+            shell.click("Overwrite with my draft");
+            shell.settle();
+            shell.expect_unclipped("Template comparison");
+            shell.expect_contains("The river rises.");
+            assert_eq!(shell.read_app(words), draft);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), disk);
+            shell.capture("template-conflict__overwrite-refused__960x640");
+            shell.update_app(|app| app.lookup.close());
+            shell.resize(1200., 800.);
+        }
+    }
     shell.click("Use disk version");
     assert!(shell.read_app(|app| {
         app.sessions.gv_conflict() && app.sessions.gv_conflict_texts(true).is_none()
     }));
     shell.type_text("Go on. ");
-    let words = |app: &crate::Splat| app.sessions.editor_draft(true).unwrap().body.to_string();
     assert!(shell.read_app(words).contains("Go on. "));
     shell.click("Notes changed");
     let note = note_words(&mut shell);

@@ -1578,6 +1578,13 @@ mod tests {
             assert!(words(&mut sessions).contains("Outside"));
             // A template does not keep this Undo when another one opens.
             assert_eq!(says(&sessions, "open another template"), is_template);
+            if is_template {
+                assert!(sessions.gv_choose_template(name));
+                assert!(
+                    sessions.editor_draft(true).unwrap().dropped.is_some(),
+                    "selecting the open template keeps Undo reload"
+                );
+            }
             poll(&mut sessions);
             assert_eq!(undo(&mut sessions, &format!("Undo reload {name}")), None);
             assert_eq!(words(&mut sessions), mine);
@@ -1645,6 +1652,89 @@ mod tests {
             assert!(undo(&mut sessions, &overwrite).is_some());
             assert_eq!(read(), saved, "a file that changed since keeps its words");
             sessions.flush();
+            open(&mut sessions, &|draft| typed(draft, "More words."));
+            let mine = words(&mut sessions);
+            outside(&mut sessions, &theirs);
+            press(&mut sessions, DraftAct::Reload);
+            assert!(
+                sessions
+                    .editor_draft(is_template)
+                    .unwrap()
+                    .dropped
+                    .is_some()
+            );
+            let latest = format!("{saved}The next watch.\r\n");
+            fs::write(&path, &latest).unwrap();
+            sessions.last_check = None;
+            poll(&mut sessions);
+            if is_template {
+                assert!(sessions.gv_choose_template(name));
+            }
+            poll(&mut sessions);
+            assert!(words(&mut sessions).ends_with("The next watch.\n"));
+            assert_eq!(undo(&mut sessions, &format!("Undo reload {name}")), None);
+            assert_eq!(words(&mut sessions), mine);
+            assert_eq!(open(&mut sessions, &|_| ()).disk(), Some(latest.as_str()));
+            sessions.flush();
+            assert_eq!(read(), latest, "Undo leaves the new file alone");
+        }
+    }
+
+    #[test]
+    fn a_parked_session_keeps_undo_when_its_file_changes() {
+        for missing in [true, false] {
+            let (_dirs, [campaign, _]) = two_campaigns();
+            let (mut sessions, _) = opened(&campaign);
+            let one = sessions.gv_selected_note().unwrap().clone();
+            let two = note_in(sessions.folder.as_ref().unwrap(), 2, "Two", "");
+            sessions.refresh();
+            let first = fs::read_to_string(&one.path).unwrap();
+            sessions.gv_note_set("My words.\n");
+            let (act, label) = if missing {
+                fs::remove_file(&one.path).unwrap();
+                (DraftAct::Discard, "Undo discard of")
+            } else {
+                fs::write(&one.path, format!("{first}Outside.\n")).unwrap();
+                (DraftAct::Reload, "Undo reload")
+            };
+            sessions.flush();
+            sessions.read_folder();
+            let label = format!("{label} {}", sessions.note_name().unwrap());
+            let revision = sessions.editor_draft(false).unwrap().revision();
+            sessions.draft_act(false, revision, act);
+            if missing {
+                assert!(sessions.gv_selected_note().is_none());
+                assert_eq!(undo(&mut sessions, &label), None, "still missing");
+                let draft = sessions.editor_draft(false).unwrap();
+                assert_eq!(draft.body.as_str(), "My words.\n");
+                assert!(!one.path.exists());
+                sessions.draft_act(false, draft.revision(), act);
+            }
+            sessions.open(two.id);
+            assert_eq!(sessions.selected, Some(two.id));
+            sessions.gv_note_set("Other words.\n");
+            sessions.flush();
+            let other = fs::read_to_string(&two.path).unwrap();
+            assert!(other.ends_with("Other words.\n"));
+            let latest = format!("{first}Later.\n");
+            fs::write(&one.path, &latest).unwrap();
+            sessions.refresh();
+            sessions.open(one.id);
+            sessions.follow_left();
+            assert!(
+                sessions
+                    .editor_draft(false)
+                    .unwrap()
+                    .body
+                    .ends_with("Later.\n")
+            );
+            assert_eq!(undo(&mut sessions, &label), None);
+            let draft = sessions.editor_draft(false).unwrap();
+            assert_eq!(draft.body.as_str(), "My words.\n");
+            assert_eq!(draft.disk(), Some(latest.as_str()));
+            sessions.flush();
+            assert_eq!(fs::read_to_string(&one.path).unwrap(), latest);
+            assert_eq!(fs::read_to_string(&two.path).unwrap(), other);
         }
     }
 
@@ -2113,6 +2203,23 @@ mod tests {
         let outside = format!("{}Elsewhere", fs::read_to_string(&note).unwrap());
         fs::write(&note, &outside).unwrap();
         sessions.flush();
+        // Sync changes both files while the comparisons are open. Keep typing, then restart.
+        let outside = format!("{outside} again");
+        fs::write(&note, &outside).unwrap();
+        fs::write(&path, "Their template again").unwrap();
+        for template in [false, true] {
+            let revision = sessions.editor_draft(template).unwrap().revision();
+            sessions.draft_act(template, revision, DraftAct::Reload);
+            let draft = sessions.editor_draft(template).unwrap();
+            assert!(
+                draft.state.is_conflict(),
+                "a new version needs a new choice"
+            );
+            sessions.draft_act(template, revision, DraftAct::Reload);
+            assert!(sessions.editor_draft(template).unwrap().state.is_conflict());
+        }
+        typed(sessions.draft.as_mut().unwrap(), " at dusk");
+        typed(sessions.template_draft.as_mut().unwrap(), " for travel");
         let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
         sessions.recover(&mut drafts);
         drafts.restart();
@@ -2126,14 +2233,14 @@ mod tests {
         };
         sessions.keep_editing(CloseWork::Note);
         assert!(!sessions.gv_form_open());
-        settle(&mut sessions.draft, "At the inn");
+        settle(&mut sessions.draft, "At the inn at dusk");
         sessions.keep_editing(CloseWork::Template);
-        settle(&mut sessions.template_draft, "My template");
+        settle(&mut sessions.template_draft, "My template for travel");
         assert!(sessions.save_for_close(false, &book));
         assert_eq!(sessions.form.as_ref().unwrap().title, "New session");
         assert_eq!(sessions.gv_new_template_name(), None);
         assert_eq!(fs::read_to_string(note).unwrap(), outside);
-        assert_eq!(fs::read_to_string(path).unwrap(), "Their template");
+        assert_eq!(fs::read_to_string(path).unwrap(), "Their template again");
         sessions.recover(&mut drafts);
         for key in [draft_key::SESSION_NOTE, draft_key::TEMPLATE_BODY] {
             assert!(!drafts.is_open(key));

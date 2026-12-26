@@ -926,9 +926,22 @@ fn a_world_section_keeps_words_that_are_not_saved() {
     shell.click("Choose in Lookup");
     shell.expect_entry("Ferryman", "the choice opens in Lookup");
 
-    // The file goes. The whole draft can be copied, and the other tiles work.
+    // Sync restores the earlier file while Lookup shows the outside edit.
     fs::write(&ferry, &saved).unwrap();
+    shell.click("Use disk version");
+    shell.settle();
+    assert_eq!(
+        texts.words(campaign.id, FERRYMAN),
+        Some(draft),
+        "Lookup keeps the section draft after another sync"
+    );
+    assert_eq!(fs::read_to_string(&ferry).unwrap(), saved);
+    shell.expect_unclipped("Hide comparison");
+    shell.expect_unclipped("Use disk version");
+    shell.capture("screen-section-world__02-changed-again__1920x1080");
     texts.reload(campaign.id, FERRYMAN).unwrap();
+
+    // The file goes. The whole draft can be copied, and the other tiles work.
     let held = "## Crossings\n\nHeld words.\n";
     texts.edited(campaign.id, FERRYMAN, Host::World, held);
     fs::remove_file(&ferry).unwrap();

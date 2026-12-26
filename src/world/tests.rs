@@ -604,6 +604,27 @@ fn a_field_and_a_file_that_disagree_wait_for_the_dm() {
         assert_eq!(desk.reader.field_words(status), Some("missing"));
         desk.reader.save_field(status);
         assert_eq!(desk.read(HOB), with("wounded"));
+        desk.put(HOB, &with("hiding"));
+        desk.reader.close_field(status);
+        assert_eq!(
+            desk.reader.field_words(status),
+            Some("missing"),
+            "the file changed before discard"
+        );
+        assert_eq!(shown(&desk).as_deref(), Some("hiding"));
+        assert_eq!(desk.read(HOB), with("hiding"));
+        let other = with("hiding").replace(
+            &Uuid::from_u128(1).to_string(),
+            &Uuid::from_u128(2).to_string(),
+        );
+        desk.put(HOB, &other);
+        desk.reader.close_field(status);
+        assert_eq!(
+            desk.reader.field_words(status),
+            Some("missing"),
+            "another owner"
+        );
+        assert_eq!(desk.read(HOB), other);
         // The file changed again after the DM saw it: the new words need a new choice.
         desk.put(HOB, &with("asleep"));
         desk.reader.overwrite_field(status);

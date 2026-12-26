@@ -152,15 +152,6 @@ impl Open {
         Ok(())
     }
 
-    /// The file of this note has another path now.
-    fn moved(&mut self, id: Uuid, path: String) {
-        if let Some(draft) = self.draft.as_mut().filter(|draft| draft.id == id) {
-            draft.doc.moved(path);
-        } else if let Some(group) = self.all_groups_mut().find(|group| group.id == id) {
-            group.moved(path);
-        }
-    }
-
     /// The object that the result of a discard belongs to.
     fn object(&self) -> Option<String> {
         let word = [ENCOUNTER_DRAFT, GROUP_DRAFT][usize::from(self.group.is_some())];
@@ -564,34 +555,28 @@ impl Encounters {
         }
     }
 
-    /// A group may have left this encounter when it was reloaded. Check the
-    /// file itself, even if no open editor lists it. The answer is where the file is now.
-    fn check_reload(
-        &self,
-        id: Uuid,
-        path: &str,
-        expected: Option<Print>,
-    ) -> Result<String, String> {
-        let root = &self.active.as_ref().ok_or("Open a campaign first.")?.path;
-        let (mut now, mut found) = (disk::read(root, path)?, path);
-        if now.is_none()
-            && let Some((moved, _)) = self.snapshot.as_ref().and_then(|s| s.own_file(id))
-            && moved != path
+    fn reviewed_note(&mut self, id: Uuid) -> Result<Option<Open>, String> {
+        let (open, files) = self.review_files()?;
+        if let Some(draft) = &mut open.draft
+            && draft.id == id
+            && draft.disk.change.is_some()
         {
-            (now, found) = (disk::read(root, moved)?, moved);
+            let doc = draft.take_file(&files)?;
+            return Ok(doc.map(Encounter::with_doc).map(Open::from));
         }
-        if now.map(|text| Print::of(text.as_bytes())) != expected {
-            return Err(format!(
-                "{path} changed again. Check the file before undoing."
-            ));
+        if let Some(group) = open.all_groups_mut().find(|group| group.id == id)
+            && group.disk.change.is_some()
+        {
+            return Ok(group.take_file(&files)?.map(Open::from));
         }
-        Ok(found.to_owned())
+        // A plain discard without a comparison.
+        self.fresh(&self.open, id)
     }
 
     /// A disk choice applies to one file. The other forms keep their edits and baselines.
     pub(super) fn take_disk_note(&mut self, id: Uuid) -> Result<(), String> {
         let owner = self.open.id().ok_or("Open the original note first.")?;
-        let read = self.fresh(&self.open, id)?;
+        let read = self.reviewed_note(id)?;
         if read.is_none() && owner == id {
             if self.creature_dirty() || self.open.owned_edits().next().is_some() {
                 return Err(
@@ -601,28 +586,31 @@ impl Encounters {
             self.discard();
             return Ok(());
         }
+        let gone = read.is_none();
         let mut old = read.unwrap_or_default();
-        let (path, source) = match (&old.draft, &old.group) {
-            (Some(draft), _) => (&draft.path, Some(&draft.source)),
-            (_, Some(group)) => (&group.path, Some(&group.source)),
-            _ => (
-                &self.group(id).ok_or("Open the original note first.")?.path,
-                None,
-            ),
-        };
-        let path = path.clone();
-        let expected = source.map(|text| Print::of(text.as_bytes()));
+        old.from_session = self.open.from_session;
         self.open.swap_note(id, &mut old)?;
         let (_, name) = old.title().expect("the note just read");
-        let (words, label) = save::discarded(&name, expected.is_none());
+        let (words, label) = save::discarded(&name, gone);
         self.acts
             .done(format!("reload:{id}"), words, label, move |world| {
                 if world.editors().any(|open| open.changed(id)) {
                     return Err("This draft already has newer changes.".into());
                 }
-                let found = world.check_reload(id, &path, expected)?;
+                // A reloaded group can leave its encounter. Check the discarded
+                // document itself, even if no editor lists that group now.
+                let (_, files) = world.review_files()?;
+                if let Some(draft) = &mut old.draft {
+                    draft.restore_draft(&files)?;
+                } else if let Some(group) = &mut old.group {
+                    group.restore_draft(&files)?;
+                }
                 if world.open.id() != Some(owner) {
-                    world.visit(owner, Destination::FromSession(old.from_session), None)?;
+                    let to = Destination::FromSession(old.from_session);
+                    if owner == id && world.editor(owner).is_none() {
+                        return world.visit(owner, to, Some(std::mem::take(&mut old)));
+                    }
+                    world.visit(owner, to, None)?;
                 }
                 if owner != id {
                     world.read_owned_groups();
@@ -630,9 +618,7 @@ impl Encounters {
                 if world.open.id() != Some(owner) {
                     return Err("Open the original note first.".into());
                 }
-                world.open.swap_note(id, &mut old)?;
-                world.open.moved(id, found);
-                Ok(())
+                world.open.swap_note(id, &mut old)
             });
         Ok(())
     }
