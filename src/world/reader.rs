@@ -316,6 +316,7 @@ pub struct Relating {
 pub struct Adding {
     run: Option<RunId>,
     entry: Uuid,
+    pub open_search: bool,
     pub stat_block: Option<Uuid>,
     pub save: bool,
     pub side: String,
@@ -2336,6 +2337,7 @@ impl Reader {
         Adding {
             run: self.run_owner,
             entry: item.entry.id,
+            open_search: true,
             stat_block: index
                 .world_target(&item.entry, "creature")
                 .map(|at| index.items[at].entry.id),

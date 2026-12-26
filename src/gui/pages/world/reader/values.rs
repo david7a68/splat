@@ -328,6 +328,7 @@ pub(super) fn fight(
         return Some(link.on_click(show).into_any_element());
     }
     let form = reader.join_form(id).cloned()?;
+    reader.adding.as_mut()?.open_search = false;
     Some(join_form(root, host, item, index, form, cx).into_any_element())
 }
 
@@ -833,6 +834,7 @@ fn join_form(
     let creatures = ValueChoices::new("creature", []);
     let picker = host.id(("world-join-stat", number));
     let mut picker = kit::Picker::new(picker, "Stat block", creatures, cx)
+        .open_search(form.open_search)
         .placeholder("Choose a stat block")
         .search_name("Find a stat block");
     if let Some(at) = stat_block {

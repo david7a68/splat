@@ -71,6 +71,7 @@ pub(crate) struct Gallery {
     pub picked: Option<kit::Pick<Fight>>,
 
     pub rematch: Option<Fight>,
+    open_rematch: bool,
 }
 
 #[cfg(test)]
@@ -390,6 +391,7 @@ fn controls<V: Host>(
         .clear("No fight")
         .create("Create")
         .create_alternate("Create a rematch", |root, words, _, _| {
+            root.gallery_mut().open_rematch = true;
             root.gallery_mut().picked =
                 Some(kit::Pick::Create(format!("Rematch of {}", words.trim())));
         })
@@ -445,6 +447,7 @@ fn controls<V: Host>(
     }
     .wide_rows(px(400.))
     .search_name("Find a rematch")
+    .open_search(std::mem::take(&mut gallery.open_rematch))
     .initial_search(match &gallery.picked {
         Some(kit::Pick::Create(words)) => words.clone(),
         _ => String::new(),
