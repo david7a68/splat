@@ -748,7 +748,7 @@ impl Encounters {
 
     pub fn library_destination(&self) -> Option<(Uuid, String)> {
         if let Some(group) = self.open.draft.as_ref().and_then(|draft| draft.target()) {
-            return Some((group.key, group.name.clone()));
+            return Some((group.key, self.editor_group_label(group.id)?));
         }
         let (key, _) = self.open.title()?;
         Some((key, self.editor_label(&self.open)?))

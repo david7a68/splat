@@ -2938,8 +2938,8 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
     let acts = [
         "Edit",
         &format!("Add to {LONG} · 3 creatures"),
-        "Start fight",
-        "Add to encounter…",
+        "Start fight · 3 creatures",
+        "Add to encounter… · 3 creatures",
         "Pin…",
         "Copy to…",
         "Make NPC note",
@@ -2948,6 +2948,12 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         "Delete entry",
     ];
     assert_eq!(reader_acts(&mut shell, &acts), acts);
+    shell.expect_unclipped("How many to fight");
+    shell.right_click(&varra);
+    for action in &acts[1..4] {
+        shell.expect_unclipped(Query::menu(action));
+    }
+    shell.press("escape");
 }
 
 #[test]
@@ -5817,6 +5823,96 @@ fn builtin_reader_text() {
 }
 
 #[test]
+fn comparing_creatures_keeps_each_readers_count() {
+    use super::super::encounters::add_to::{self, From};
+    let field = |panel| Query::under(panel, "How many to fight");
+    let mut shell = Shell::sized("library-counts", Seed::Campaign, 1920., 1080.);
+    shell.show_page(Page::Encounters);
+    shell.type_in("New encounter", "Ford");
+    library(&mut shell);
+    search(&mut shell, "Cinder Wolf");
+    open_row(&mut shell, "Cinder Wolf · ");
+    shell.press("ctrl-k");
+    shell.expect_index();
+    shell.type_text("Aboleth");
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Aboleth"));
+    let values = |shell: &mut Shell| {
+        shell.settle();
+        shell.read(|root| {
+            let library = root.app.library.open_id().unwrap();
+            let lookup = root.app.lookup.current_id().unwrap();
+            (
+                add_to::count(root, From::Library, library).ok(),
+                add_to::count(root, From::Lookup, lookup).ok(),
+            )
+        })
+    };
+    shell.replace_in(field("library-page"), "3");
+    shell.replace_in(field("lookup-panel"), "2");
+    assert_eq!(values(&mut shell), (Some(3), Some(2)));
+    shell.capture("library-counts__01-comparing__1920x1080");
+    shell.expect_unclipped("Start a fight with 3 × Cinder Wolf");
+    shell.expect_unclipped("Start a fight with 2 × Aboleth");
+    shell.click("Add to Ford · 3 creatures");
+    shell.click("Add 2 × Aboleth to Ford");
+    let rows = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let draft = app.encounters.open.draft.as_ref().unwrap();
+            draft
+                .rows
+                .iter()
+                .filter_map(|row| {
+                    let id = row.creature.as_ref()?.id?;
+                    Some((id, row.number()))
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let (wolf, aboleth) = shell.read_app(|app| {
+        (
+            app.library.open_id().unwrap(),
+            app.lookup.current_id().unwrap(),
+        )
+    });
+    assert!(rows(&mut shell).ends_with(&[(wolf, 3), (aboleth, 2)]));
+    shell.click("Undo add Aboleth");
+    assert_eq!(rows(&mut shell).last(), Some(&(wolf, 3)));
+    shell.replace_in(field("lookup-panel"), "");
+    shell.replace_in(field("library-page"), "4");
+    assert_eq!(values(&mut shell), (Some(4), None));
+    shell.replace_in(field("library-page"), "101");
+    shell.replace_in(field("lookup-panel"), "5");
+    assert_eq!(values(&mut shell), (None, Some(5)));
+    shell.replace_in(field("library-page"), "3");
+    assert_eq!(values(&mut shell), (Some(3), Some(5)));
+    shell.click("Close Lookup");
+    shell.press("ctrl-k");
+    assert_eq!(values(&mut shell), (Some(3), Some(1)));
+    shell.replace_in(field("lookup-panel"), "2");
+    shell.replace_in(crate::lookup::SEARCH_NAME, "Cinder Wolf");
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Cinder Wolf"));
+    assert_eq!(values(&mut shell), (Some(3), Some(1)));
+    shell.replace_in(field("lookup-panel"), "2");
+    search(&mut shell, "Ember Cultist");
+    open_row(&mut shell, "Ember Cultist · ");
+    assert_eq!(values(&mut shell), (Some(1), Some(2)));
+    search(&mut shell, "Cinder Wolf");
+    open_row(&mut shell, "Cinder Wolf · ");
+    assert_eq!(values(&mut shell), (Some(1), Some(2)));
+    shell.replace_in(field("library-page"), "3");
+    shell.click("Start a fight with 3 × Cinder Wolf");
+    assert_eq!(shell.page(), Page::Run);
+    assert_eq!(
+        shell.read_run(|run| run
+            .rows()
+            .iter()
+            .filter(|row| row.definition.id == wolf)
+            .count()),
+        3
+    );
+}
+
+#[test]
 fn reader_more_follows_the_open_file() {
     let mut previous_editor = px(0.);
     for (w, h) in [
@@ -5881,6 +5977,7 @@ fn reader_more_follows_the_open_file() {
             let art = shell.expect_unclipped("Ember Cultist");
             let title = shell.text_bounds(|text| text == "Ember Cultist").unwrap();
             shell.expect_unclipped("id:library-scope");
+            shell.expect_unclipped(Query::under("library-page", "How many to fight"));
             shell.capture(&format!("library-more__02-beside-lookup__{w}x{h}"));
             let stat = |text: &str, at: gpui::Bounds<_>| {
                 text == "Challenge" && at.left() > title.left() - crate::gui::theme::L
@@ -5937,7 +6034,26 @@ fn reader_more_follows_the_open_file() {
             )
         });
         assert!(room >= hint);
+        shell.settle();
+        shell.expect_unclipped(Query::under("library-page", "How many to fight"));
+        if w == 960 {
+            shell.screen_reader();
+            let count = "How many to fight";
+            shell.replace_in(count, "101");
+            shell.click("id:library-more");
+            shell.accessible(
+                "MenuItem",
+                "Start a fight with Cinder Wolf. Correct the creature count first.",
+            );
+            shell.press("escape");
+            shell.replace_in(count, "3");
+        }
         shell.click("id:library-more");
+        if w == 960 {
+            shell.expect_unclipped(Query::menu("Start fight · 3 creatures"));
+            shell.expect_unclipped(Query::menu("Add to encounter… · 3 creatures"));
+            shell.accessible("MenuItem", "Start a fight with 3 × Cinder Wolf");
+        }
         let compare = shell.expect_bounds("Open in Lookup", "More stays usable beside Lookup");
         assert!(compare.right() <= more.right());
         shell.capture(&format!("library-more__02-beside-lookup__{w}x{h}"));

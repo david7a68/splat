@@ -59,7 +59,8 @@ impl Site {
         match self {
             Rows => (
                 Encounters.name(),
-                app.page == Encounters && app.encounters.owns_row_act(owner),
+                app.page == Encounters && app.encounters.owns_row_act(owner)
+                    || pages::encounters::add_to::shows(root, id),
             ),
             On(Timeline) => {
                 let plan = plan && app.timeline.shows_act(owner, session);

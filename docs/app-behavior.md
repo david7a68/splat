@@ -107,9 +107,11 @@ This reference describes how Splat behaves across pages. The
 - A World note or an encounter of the open campaign has **Open in World** or **Open in
   Encounters**. Each entry has **Open in Lookup**, where it stays while you open another one in
   the Library, so you can read the two side by side. In either place, use **Start fight** or
-  **Add to fight** for a creature your campaign can use. Type the number of creatures beside
-  **Start fight**. **Add to encounter…** puts the creature in an encounter or in a new one. Open
-  that encounter to save it.
+  **Add to fight** for a creature your campaign can use. Before a fight, set a separate count in
+  each reader. The count stays beside the first action that uses it or beside **More**.
+  **Add to** names the selected group or the open encounter. Dragging a Lookup result there
+  adds the same number. To choose another encounter or create one, use **Add to encounter…**
+  in the menu. Open that encounter to save it.
 - In World and Lookup, press a value under the title to change it there, or press the button after
   a link. A choice saves that field, and a text field saves when you leave it. During play, a new
   Status adds one Log line. Undo reverses the change, its Log line and any note you created for the link.

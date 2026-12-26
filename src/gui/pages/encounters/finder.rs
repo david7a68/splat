@@ -379,9 +379,18 @@ fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowComma
     };
     let mut commands = Vec::new();
     if !row.in_roster {
-        commands.push(kit::RowCommand::menu("Add", add(false)).blocked(row.unavailable.clone()));
+        let label = match count {
+            1 => "Add".to_owned(),
+            n => format!("Add {n}"),
+        };
+        commands.push(
+            kit::RowCommand::menu(label.clone(), add(false)).blocked(row.unavailable.clone()),
+        );
         if row.can_repeat() {
-            commands.push(kit::RowCommand::menu("Add as a separate row", add(true)));
+            commands.push(kit::RowCommand::menu(
+                format!("{label} as a separate row"),
+                add(true),
+            ));
         }
     }
     let beside = kit::RowAction::Beside;
@@ -522,10 +531,7 @@ fn result(
     if active && let Some(after) = &after {
         more = more.child(kit::secondary_text(format!("After add · {after}")).flex_none());
     }
-    let named = match adds {
-        1 => row.name.clone(),
-        adds => format!("{adds} {}", row.name),
-    };
+    let named = counted_name(row, adds);
     let action = if row.in_roster {
         kit::h_flex().child(in_roster())
     } else {
@@ -581,6 +587,13 @@ fn result(
         row
     };
     kit::list::Item::custom(name, row.aria_selected(active))
+}
+
+fn counted_name(row: &ResultRow, adds: u64) -> String {
+    match adds {
+        1 => row.name.clone(),
+        adds => format!("{adds} {}", row.name),
+    }
 }
 
 fn projection(page: &Encounters, roster: Roster, row: &ResultRow, adds: u64) -> Option<String> {
@@ -702,8 +715,8 @@ pub(super) fn reader(
         .reading
         .as_ref()
         .map(|(which, _)| which.clone());
-    let (id, row) = match reading {
-        Some(Reading::Row(key)) => (root.app.encounters.row_stat(&key), None),
+    let (id, row, adds) = match reading {
+        Some(Reading::Row(key)) => (root.app.encounters.row_stat(&key), None, 1),
         reading => {
             let found = found(root, roster);
             let at = match reading {
@@ -711,7 +724,8 @@ pub(super) fn reader(
                 _ => result_keys(roster, found.rows.len()).active(root),
             };
             let row = at.and_then(|at| found.rows.get(at)).cloned();
-            (row.as_ref().map(|row| row.stat_id()), row)
+            let adds = row.as_ref().map_or(1, |row| found.adds(row));
+            (row.as_ref().map(|row| row.stat_id()), row, adds)
         }
     };
     let row = row.as_ref();
@@ -726,14 +740,14 @@ pub(super) fn reader(
         );
         if let Some(row) = row.filter(|row| !row.in_roster) {
             let id = row.id;
-            head = head.child(
-                kit::Button::row_add("finder-add")
-                    .name(format!("Add {} from stat block", row.name))
-                    .blocked(row.unavailable.clone())
-                    .on_click(page_act(cx, move |page| {
-                        page.add_creature(roster, id, false)
-                    })),
-            );
+            let add = kit::Button::row_add("finder-add")
+                .name(format!("Add {} from stat block", counted_name(row, adds)))
+                .blocked(row.unavailable.clone())
+                .on_click(page_act(cx, move |page| {
+                    page.add_creatures(roster, id, adds, false)
+                }));
+            let many = (adds > 1).then(|| kit::secondary_text(format!("{adds} ×")));
+            head = head.child(kit::h_flex().gap(XS).children(many).child(add));
         }
     }
     let body = if let Some(index) = kit::markdown::link_index_of(cx)
@@ -787,7 +801,8 @@ pub(super) fn reader(
         kit::pane_step::home(back.clone(), window, cx);
         let context = gpui::KeyContext::parse(READER).unwrap();
         let mut pane = kit::pane_step::form(context, kit::on_act(cx, back_to_results)).child(head);
-        if let Some(after) = row.and_then(|row| projection(&root.app.encounters, roster, row, 1)) {
+        if let Some(after) = row.and_then(|row| projection(&root.app.encounters, roster, row, adds))
+        {
             pane = pane.child(kit::secondary_text(format!("After add · {after}")).pb(XS));
         }
         pane
@@ -1041,12 +1056,14 @@ pub(super) fn drop_target(
     let place = kit::target(div().id(id).size_full().child(pane), format!("id:{id}"));
     let accepts = move |entry: &kit::drag::Entry, cx: &gpui::App| {
         let root = page.upgrade()?;
-        let adds = root.read(cx).app.encounters.drop_adds(roster, entry);
-        adds.is_ok().then_some(kit::drag::Mark::Into)
+        let root = root.read(cx);
+        root.app.encounters.drop_adds(roster, entry).ok()?;
+        add_to::count(root, add_to::From::Lookup, entry.id).ok()?;
+        Some(kit::drag::Mark::Into)
     };
     let drop = cx.listener(
         move |root: &mut SplatRoot, entry: &kit::drag::Entry, _, cx| {
-            root.app.encounters.add_dropped(roster, entry);
+            add_to::drop_entry(root, roster, entry);
             cx.notify();
         },
     );

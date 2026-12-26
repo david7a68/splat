@@ -314,21 +314,31 @@ impl Encounters {
         let Some(draft) = &self.open.draft else {
             return Vec::new();
         };
-        let groups = draft.groups.iter().enumerate();
-        groups
+        draft
+            .groups
+            .iter()
+            .enumerate()
             .map(|(at, group)| {
-                let same =
-                    |other: &&Doc<Team>| links::fold(other.title()) == links::fold(group.title());
-                let label = match group.title() {
-                    "" => format!("Group {}", at + 1),
-                    name if draft.groups.iter().filter(same).count() > 1 => {
-                        format!("Group {} · {name}", at + 1)
-                    }
-                    name => name.to_owned(),
-                };
+                let label = Self::card_name(&draft.groups, at);
                 (group.id, label, draft.add_to == Some(group.id))
             })
             .collect()
+    }
+
+    fn card_name(groups: &[Doc<Team>], at: usize) -> String {
+        let name = groups[at].title();
+        if name.is_empty() {
+            return format!("Group {}", at + 1);
+        }
+        let folded = links::fold(name);
+        let mut same = groups
+            .iter()
+            .filter(|group| links::fold(group.title()) == folded);
+        if same.nth(1).is_some() {
+            format!("Group {} · {name}", at + 1)
+        } else {
+            name.to_owned()
+        }
     }
 
     pub fn choose_destination(&mut self, group: Option<Uuid>) {
@@ -411,31 +421,14 @@ impl Encounters {
         }
     }
 
-    pub fn add_dropped(&mut self, roster: Roster, file: &EntryFile) {
-        match self.drop_adds(roster, file) {
-            Ok(id) => {
-                self.add_creature(roster, id, false);
-            }
-            Err(why) => self.open.row_acts.refuse(why),
+    /// Use the same distinction as the destination menu when two cards share a name.
+    pub(super) fn editor_group_label(&self, id: Uuid) -> Option<String> {
+        if let Some(group) = self.open.group.as_ref().filter(|group| group.id == id) {
+            return Some(shown_name(group.title()).to_owned());
         }
-    }
-
-    /// Where a drop goes, for the words beside the pointer.
-    pub fn drop_destination(&self, roster: Roster) -> Option<(Uuid, String)> {
-        Some(match self.add_table(roster)? {
-            Table::Roster => (self.open.draft.as_ref()?.id, "roster".into()),
-            Table::Group(id) if roster == Roster::Encounter => {
-                let named = self
-                    .add_destinations()
-                    .into_iter()
-                    .find(|(group, ..)| *group == id);
-                (id, named?.1)
-            }
-            Table::Group(id) => match self.group(id)?.title() {
-                "" => (id, "group".into()),
-                name => (id, name.to_owned()),
-            },
-        })
+        let groups = &self.open.draft.as_ref()?.groups;
+        let at = groups.iter().position(|group| group.id == id)?;
+        Some(Self::card_name(groups, at))
     }
 
     // The party.

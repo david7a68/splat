@@ -3108,6 +3108,67 @@ fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
     shell.click_starting("Roster ");
     shell.click(crate::lookup::SEARCH_NAME);
     shell.type_text("Guard");
+    let guards = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let draft = app.encounters.open.draft.as_ref().unwrap();
+            let id = app.lookup.current_id().unwrap();
+            draft.groups[1]
+                .rows
+                .iter()
+                .filter(|row| row.creature.as_ref().and_then(|c| c.id) == Some(id))
+                .map(|row| row.number())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Guard"));
+    shell.click("id:lookup-world-add-to-encounter");
+    assert_eq!(
+        guards(&mut shell),
+        [1],
+        "the reader uses the selected group"
+    );
+    assert_eq!(roster_difficulty(&mut shell), xp);
+    shell.click("Undo add Guard");
+    assert!(guards(&mut shell).is_empty());
+    shell.replace_in("How many to fight", "3");
+    shell.expect_unclipped("Add 3 × Guard to Group 2 · New group");
+    shell.capture("encounter-destinations__01-count__960x640");
+    shell.click("Add 3 × Guard to Group 2 · New group");
+    assert_eq!(guards(&mut shell), [3]);
+    shell.expect_words("Added 3 × “Guard” to Group 2 · New group.");
+    shell.click("Undo add Guard");
+    assert!(guards(&mut shell).is_empty());
+    // The explicit chooser can add to the starting roster without changing the selected group.
+    shell.click("id:lookup-world-file-more");
+    shell.expect_unclipped(Query::menu("Add to encounter… · 3 creatures"));
+    shell.capture("encounter-destinations__02-choose__960x640");
+    shell.click(Query::menu("Add to encounter… · 3 creatures"));
+    shell.click("Add to Shrine of Cinders");
+    let roster = shell.roster_lines().pop().unwrap();
+    assert_eq!((roster.name.as_str(), roster.count), ("Guard", 3));
+    assert!(guards(&mut shell).is_empty());
+    shell.click("Undo add Guard");
+    assert_eq!(roster_difficulty(&mut shell), xp);
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.press("shift-f10");
+    shell.expect_unclipped(Query::menu("Add to encounter… · 3 creatures"));
+    shell.click(Query::menu("Add to Group 2 · New group · 3 creatures"));
+    assert_eq!(guards(&mut shell), [3]);
+    shell.click("Undo add Guard");
+    let to = shell.scroll_into_view("id:roster-party");
+    if shell.has_target("Show the results") {
+        shell.click("Show the results");
+    }
+    let from = shell.expect_unclipped("id:lookup-result-0").center();
+    shell.hold_and_move(from, to);
+    shell.expect_words("3 × Guard → Group 2 · New group");
+    shell.capture("encounter-destinations__03-drag__960x640");
+    shell.release(to);
+    assert_eq!(guards(&mut shell), [3]);
+    shell.click("Undo add Guard");
+    assert!(guards(&mut shell).is_empty());
+    shell.replace_in("How many to fight", "1");
+    shell.click(crate::lookup::SEARCH_NAME);
     shell.press("shift-f10");
     // Lookup names the second card.
     shell.click(Query::menu("Add to Group 2 · New group"));
@@ -3125,6 +3186,37 @@ fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
         xp,
         "a later arrival leaves starting XP alone"
     );
+    // The draft and the chosen group are still open behind a different page.
+    shell.show_page(Page::Party);
+    if !shell.lookup_open() {
+        shell.press("ctrl-k");
+    }
+    shell.replace_in("How many to fight", "3");
+    shell.click("Add 3 × Guard to Group 2 · New group");
+    assert_eq!(guards(&mut shell), [4]);
+    shell.expect_words("Added 3 × “Guard” to Group 2 · New group. Count is now 4.");
+    shell.expect_unclipped("Open draft");
+    shell.click("Undo add Guard");
+    assert_eq!(guards(&mut shell), [1]);
+    // Lookup shows the row result even though the encounter editor is on another page.
+    let add = "Add 3 × Guard to Group 2 · New group";
+    shell.click(add);
+    shell.expect_unclipped("Undo add Guard");
+    assert_eq!(guards(&mut shell), [4]);
+    shell.press("ctrl-z");
+    assert_eq!(guards(&mut shell), [1], "one press for the visible result");
+    shell.click(add);
+    shell.press("ctrl-t");
+    shell.expect_no_target("Undo add Guard", "Trackers covers the reader");
+    shell.press("ctrl-z");
+    assert_eq!(
+        guards(&mut shell),
+        [4],
+        "a hidden change needs confirmation"
+    );
+    shell.expect_contains("Press again to undo.");
+    shell.press("ctrl-z");
+    assert_eq!(guards(&mut shell), [1]);
 }
 
 #[test]
@@ -5098,6 +5190,15 @@ fn editor_layout(name: &str, roster: Roster) {
         let lookup = measure(shell, &lookup_name);
         shell.expect_unclipped(crate::lookup::SEARCH_NAME);
         assert_eq!(shell.lookup_query(), "Guard");
+        shell.expect_unclipped("How many to fight");
+        if roster == Roster::Group {
+            let before = shell.group_members().unwrap();
+            shell.expect_unclipped("Add Guard to Rival Team");
+            shell.click("Add Guard to Rival Team");
+            assert_eq!(shell.group_members().unwrap().len(), before.len() + 1);
+            shell.click("Undo add Guard");
+            assert_eq!(shell.group_members().unwrap(), before);
+        }
         shell.click("Close Lookup");
         if roster == Roster::Encounter {
             shell.expect_unclipped(search);
@@ -5403,13 +5504,46 @@ fn creature_finder_layout() {
             shell.replace_in(SEARCH, "avatar of death");
             shell.expect_unclipped("Add Avatar of Death");
             assert!(shell.has_text(|words| words.contains("HP not set")));
-            // A number before the name is the count.
-            shell.replace_in(SEARCH, "6 goblin minion");
-            shell.expect_unclipped("Add 6 Goblin Minion");
-            shell.expect_text("6 ×".into());
-            shell.capture_layout("creature-finder-count");
+        } else {
+            shell.replace_in(SEARCH, "goblin minion");
             shell.press("enter");
-            assert_eq!(shell.roster_lines().last().unwrap().count, 11);
+            assert_eq!(shell.roster_lines().last().unwrap().count, 5);
+        }
+        // A number before the name is the count, including after opening the stat block.
+        shell.replace_in(SEARCH, "6 goblin minion");
+        shell.expect_unclipped("Add 6 Goblin Minion");
+        shell.expect_text("6 ×".into());
+        shell.expect_contains("After add · XP 675");
+        shell.capture_layout("creature-finder-count");
+        if wide {
+            shell.expect_unclipped(title);
+            shell.click("Add 6 Goblin Minion");
+        } else {
+            shell.click(Query::child("encounter-results", "row-0", "Goblin Minion"));
+            shell.expect_contains("After add · XP 675");
+            shell.expect_unclipped("Add 6 Goblin Minion from stat block");
+            shell.expect_text("6 ×".into());
+            shell.capture_layout("creature-finder-count-read");
+            shell.click("Add 6 Goblin Minion from stat block");
+        }
+        assert_eq!(shell.roster_lines().last().unwrap().count, 11);
+        assert!(roster_difficulty(shell).contains("675"));
+        shell.click("Undo add Goblin Minion");
+        assert_eq!(shell.roster_lines().last().unwrap().count, 5);
+        shell.click(SEARCH);
+        shell.press("enter");
+        assert_eq!(shell.roster_lines().last().unwrap().count, 11);
+        shell.click("Undo add Goblin Minion");
+        assert_eq!(shell.roster_lines().last().unwrap().count, 5);
+        if shell.size() == size(px(960.), px(640.)) {
+            shell.right_click("Add 6 Goblin Minion");
+            shell.expect_unclipped(Query::menu("Add 6"));
+            shell.expect_unclipped(Query::menu("Add 6 as a separate row"));
+            shell.capture_layout("creature-finder-count-menu");
+            shell.click(Query::menu("Add 6 as a separate row"));
+            let rows = shell.roster_lines();
+            assert_eq!(rows.last().unwrap().count, 6);
+            assert_eq!(rows[rows.len() - 2].count, 5);
             shell.click("Undo add Goblin Minion");
             assert_eq!(shell.roster_lines().last().unwrap().count, 5);
         }
@@ -6213,7 +6347,7 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     shell.press("ctrl-k");
     shell.replace_in(FIELD, "2");
     shell.capture("creature-to-encounter__06-open-encounter__1200x800");
-    shell.click("Add Aboleth to Duskfall");
+    shell.click("Add 2 × Aboleth to Duskfall");
     assert_eq!(counts(&mut shell, "Duskfall"), [3]);
     shell.expect_words("Added 2 × “Aboleth” to the draft of “Duskfall”. Count is now 3.");
     shell.click("Undo add Aboleth");
@@ -6285,7 +6419,7 @@ fn start_with_three_and_add_one_more_in_setup() {
         let aboleth = shell.read_app(|app| app.lookup.current_id().unwrap());
         shell.replace_in("How many to fight", "3");
         shell.capture(&format!("creature-count__01-reader__{width}x{height}"));
-        shell.click("Start a fight with Aboleth");
+        shell.click("Start a fight with 3 × Aboleth");
         assert_eq!(shell.page(), Page::Run);
         if shell.lookup_open() {
             shell.click("Close Lookup");

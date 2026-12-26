@@ -621,9 +621,13 @@ fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Ro
         heading: file.heading,
     });
     let drag = row.file.map(|file| {
-        let label = match add_target(root, &file) {
-            Some((_, (_, name))) => format!("{} → {name}", row.title),
-            None => row.title.clone(),
+        let count = add_to::count(root, add_to::From::Lookup, file.id);
+        let label = match (add_target(root, &file), count) {
+            (Some((_, (_, name))), Ok(n)) => {
+                let copies = crate::encounters::times(n);
+                format!("{copies}{} → {name}", row.title)
+            }
+            _ => row.title.clone(),
         };
         (file, kit::drag::Ghost::new(icons::LIBRARY, label))
     });
@@ -922,38 +926,40 @@ fn result_commands(
             },
         ),
     });
-    let creature = file.as_ref().map(|file| file.id);
-    let target = file.and_then(|file| Some((add_target(root, &file)?, file)));
-    let dropped = target.is_some();
-    if let Some(((roster, destination), file)) = target {
-        commands.push(kit::RowCommand::menu(
-            format!("Add to {}", destination.1),
-            move |root: &mut SplatRoot, _, cx| {
-                if add_target(root, &file).as_ref() == Some(&(roster, destination.clone())) {
-                    root.app.encounters.add_dropped(roster, &file);
-                    cx.notify();
-                }
-            },
-        ));
-    }
-    let index = root.app.lookup.index();
-    // Beside the editor its roster takes the creature.
-    let creature = creature.zip(index).filter(|(id, index)| {
-        let at = index.position(*id).filter(|_| !dropped);
-        at.is_some_and(|at| add_to::offered(root, index, at))
+    let Some(file) = file else { return commands };
+    let id = file.id;
+    let from = add_to::From::Lookup;
+    let label = |words: &str| add_to::menu_label(root, from, id, words);
+    let offered = root.app.lookup.index().is_some_and(|index| {
+        index
+            .at_entry_file(&file)
+            .ok()
+            .is_some_and(|at| add_to::offered(root, &index, at))
     });
-    if let Some((id, _)) = creature {
-        let blocked = add_to::blocked(root, id);
-        if let Some(label) = add_to::open_label(root) {
-            let add = kit::RowCommand::menu(label, move |root: &mut SplatRoot, _, cx| {
-                add_to::press(root, id, add_to::From::Lookup, cx);
-            });
-            commands.push(add.blocked(blocked.clone()));
-        }
-        let ask = kit::RowCommand::menu(add_to::LABEL, move |root: &mut SplatRoot, _, cx| {
-            add_to::ask(root, id, add_to::From::Lookup, cx);
+    if let Some((roster, destination)) = add_target(root, &file) {
+        let words = label(&format!("Add to {}", destination.1));
+        let add = kit::RowCommand::menu(words, move |root: &mut SplatRoot, _, cx| {
+            if add_target(root, &file).as_ref() == Some(&(roster, destination.clone())) {
+                add_to::drop_entry(root, roster, &file);
+                cx.notify();
+            }
         });
-        commands.push(ask.blocked(blocked));
+        commands.push(add.blocked(add_to::count(root, from, id).err()));
+    } else if offered && let Some((_, name)) = root.app.encounters.library_destination() {
+        let add = kit::RowCommand::menu(
+            label(&format!("Add to {name}")),
+            move |root: &mut SplatRoot, _, cx| {
+                add_to::press(root, id, from, cx);
+            },
+        );
+        commands.push(add.blocked(add_to::direct_blocked(root, from, id)));
+    }
+    if offered {
+        let ask =
+            kit::RowCommand::menu(label(add_to::LABEL), move |root: &mut SplatRoot, _, cx| {
+                add_to::ask(root, id, from, cx);
+            });
+        commands.push(ask.blocked(add_to::blocked(root, id)));
     }
     commands
 }
@@ -991,7 +997,7 @@ fn add_target(root: &SplatRoot, file: &kit::drag::Entry) -> Option<(Roster, (uui
         _ => return None,
     };
     encounters.drop_adds(roster, file).ok()?;
-    Some((roster, encounters.drop_destination(roster)?))
+    Some((roster, encounters.library_destination()?))
 }
 
 fn creation(

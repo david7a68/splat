@@ -19,6 +19,8 @@ and difficulty before you choose where to add a creature.
    between **Roster** and **Add participants**. **Recent** puts the last
    twelve creatures you added in this window and campaign first. Hover over
    **Add** to see how the creature would change the starting XP and difficulty.
+   Type a count before the name, such as `6 goblin minion`. Enter and **Add** in the
+   result or stat block add that many.
    In **Groups**, **Add** puts available members in the starting roster.
    **Keep as a later wave** copies the complete group into this encounter as reinforcements.
    You can edit the copy without changing the original or the starting XP.

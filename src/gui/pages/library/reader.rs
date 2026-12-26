@@ -89,6 +89,7 @@ struct Tool {
     button: AnyElement,
     width: Pixels,
     item: kit::MenuItem,
+    counter: Option<kit::Stepper>,
 }
 
 /// A tool for an act on the open entry. The pin is also a source to drag. With `counts`, the number
@@ -107,13 +108,7 @@ fn tool(
     let click = std::rc::Rc::clone(&press);
     let entry = root.app.library.open_note();
     let entry = entry.and_then(|note| note.entry.as_ref());
-    // The menu has no room for the number beside the button, so the item says it.
-    let many = entry.filter(|_| counts);
-    let many = many.and_then(|it| add_to::count(root, add_to::From::Library, it.id).ok());
-    let label = match many.unwrap_or(1) {
-        1 => offer.label.clone(),
-        many => format!("{} · {many} creatures", offer.label).into(),
-    };
+    let label = offer.menu_label(root, entry.map(|it| it.id));
     let item = kit::MenuItem::new(label)
         .accessible_name(offer.name.clone())
         .blocked(offer.blocked.clone())
@@ -133,14 +128,17 @@ fn tool(
         let button = button.on_click(move |event, window, cx| press(event, window, cx));
         button.into_any_element()
     });
-    let (button, extra) = match entry {
-        Some(entry) if counts => add_to::counted(root, add_to::From::Library, entry.id, button, cx),
-        _ => (button, px(0.)),
-    };
+    let counter = entry
+        .filter(|_| counts)
+        .and_then(|entry| add_to::counter(root, add_to::From::Library, entry.id, cx));
+    let extra = counter
+        .as_ref()
+        .map_or(px(0.), |_| add_to::counter_width() + XS);
     Tool {
         button,
         width: width + extra,
         item,
+        counter,
     }
 }
 
@@ -209,10 +207,18 @@ fn toolbar(
     if all > room || !last.is_empty() {
         room -= MORE;
     }
+    // A long destination can send every action to More. Keep its count in the toolbar.
+    let counter = tools
+        .first_mut()
+        .filter(|tool| tool.width > room)
+        .and_then(|tool| tool.counter.take());
+    let keep = counter.as_ref().map_or(px(0.), |_| {
+        kit::measure::width(window, Type::Small, "Count") + XS + add_to::counter_width() + S
+    });
     let mut items = Vec::new();
     if unread {
         // A file that Splat cannot read has no words to show or edit.
-    } else if room < px(0.) {
+    } else if room < keep {
         mode.in_menu(window, cx);
         let shown = root.app.library.mode();
         for (mode, label) in root.app.library.modes() {
@@ -229,7 +235,19 @@ fn toolbar(
         room >= px(0.)
     });
     let rest = tools.split_off(fits.count());
-    line = line.children(tools.into_iter().map(|tool| tool.button));
+    line = line.children(
+        tools
+            .into_iter()
+            .map(|tool| add_to::counted(tool.button, tool.counter)),
+    );
+    if let Some(counter) = counter {
+        line = line.child(
+            kit::h_flex()
+                .gap(XS)
+                .child(kit::secondary_text("Count"))
+                .child(counter),
+        );
+    }
     items.extend(rest.into_iter().map(|tool| tool.item));
     items.extend(last);
     let id = more_id(&root.app.library).filter(|_| !items.is_empty());

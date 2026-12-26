@@ -67,8 +67,7 @@ fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Opt
     let place = index.position(entry.id)?;
     let unsaved = library.entry_locked(at).map(str::to_owned);
     if draft {
-        let builder = app.encounters.builder_open();
-        let (key, name) = app.encounters.library_destination().filter(|_| builder)?;
+        let (key, name) = app.encounters.library_destination()?;
         let waits = unsaved
             .or_else(|| app.encounters.cannot_add_from_library(entry.id))
             .or_else(|| miscounted(root, entry.id));
@@ -107,6 +106,15 @@ impl Offer {
         }
     }
 
+    pub(super) fn menu_label(&self, root: &SplatRoot, id: Option<Uuid>) -> SharedString {
+        match (self.act, id) {
+            (Act::AddToDraft | Act::Fight | Act::AddToEncounter, Some(id)) => {
+                add_to::menu_label(root, add_to::From::Library, id, &self.label)
+            }
+            _ => self.label.clone(),
+        }
+    }
+
     fn named(self, icon: &'static str, name: impl Into<SharedString>) -> Self {
         Self {
             icon: Some(icon),
@@ -139,13 +147,17 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
         return offers;
     };
     let (kind, name) = (entry.kind.as_str(), &entry.name);
+    let copies = add_to::copies(root, add_to::From::Library, entry.id);
     for (act, draft) in [(Act::AddToDraft, true), (Act::Fight, false)] {
         let Some((fight, label, blocked)) = fight(root, at, draft) else {
             continue;
         };
         let (icon, name) = match fight {
-            Fight::Draft(_) => (icons::ADD, label.clone()),
-            Fight::Start(_) => (icons::RUN, format!("Start a fight with {name}")),
+            Fight::Draft(_) => (
+                icons::ADD,
+                add_to::menu_label(root, add_to::From::Library, entry.id, &label).to_string(),
+            ),
+            Fight::Start(_) => (icons::RUN, format!("Start a fight with {copies}{name}")),
             Fight::Add(_) => (icons::ADD, format!("Add {name} to the fight")),
         };
         offers.push(Offer::new(act, label, blocked).named(icon, name));
@@ -154,7 +166,7 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
         let waits = held.map(str::to_owned);
         let waits = waits.or_else(|| add_to::blocked(root, entry.id));
         let add = Offer::new(Act::AddToEncounter, add_to::LABEL, waits);
-        offers.push(add.named(icons::ADD, format!("Add {name} to an encounter…")));
+        offers.push(add.named(icons::ADD, format!("Add {copies}{name} to an encounter…")));
     }
     if let Some((_, blocked)) = placement::pins(root, entry.id) {
         let pin = Offer::new(Act::Pin, placement::PIN, one_file.or(blocked));
@@ -425,7 +437,10 @@ pub(super) fn commands(
             Act::Delete => kit::RowCommand::keyed(kit::RowAction::Delete, offer.label, press),
             Act::Lookup => kit::RowCommand::keyed(kit::RowAction::Beside, offer.label, press),
             Act::Pin => placement::pin_item(placement::PIN_MENU, press),
-            _ => kit::RowCommand::menu(offer.label, press),
+            _ => kit::RowCommand::menu(
+                offer.menu_label(root, note.entry.as_ref().map(|entry| entry.id)),
+                press,
+            ),
         };
         command.blocked(offer.blocked)
     };
