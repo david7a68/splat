@@ -952,6 +952,11 @@ impl Ed<'_, '_> {
         // Only a selection that a change states moves the view.
         let stated = path.iter().any(|(_, stated)| stated.is_some());
         let view = (!stated).then(|| self.hold_view(&path, self.cx));
+        // Hiding the title moves the paragraph between clicks without changing its words.
+        let click = self
+            .last_click
+            .filter(|_| !source && old < header && self.cache == Some(now.revision))
+            .and_then(|(point, byte)| Some((point, *self.model.read(&byte)?)));
         self.program(|model| {
             if let Some(selection) = model.selection().filter(|_| !known) {
                 model.set_selection(model.caret(selection.head.get()));
@@ -963,9 +968,11 @@ impl Ed<'_, '_> {
         }
         self.cache = Some(now.revision);
         self.picker.follow(now);
+        self.last_click = click
+            .filter(|(_, byte)| self.model.window().holds(byte.get()))
+            .map(|(point, byte)| (point, self.model.stamp(byte)));
         if !known {
             self.pointer = Pointer::Idle;
-            self.last_click = None;
         }
         self.cx.notify();
     }

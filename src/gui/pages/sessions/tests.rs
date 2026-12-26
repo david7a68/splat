@@ -4559,6 +4559,22 @@ fn two_editors_share_one_draft() {
     let selected = shell.inspect(|cx| page.read(cx).selection);
     assert_eq!(&restored[selected], "Ash and elm");
     assert_eq!(shell.inspect(|cx| page.window(cx).start), heading.len() + 1);
+    // The first click hides the title. The second click still selects the same word.
+    shell.press("ctrl-shift-z ctrl-z");
+    assert_eq!(shell.inspect(|cx| page.caret(cx)), heading.len());
+    let ash = shell.inspect(|cx| {
+        let point = page.drawn_point(heading.len() + 2, cx).unwrap();
+        gpui::point(point.x, point.y + px(4.))
+    });
+    shell.click_at_count(ash, 1);
+    assert_eq!(shell.inspect(|cx| page.window(cx).start), heading.len() + 1);
+    shell.click_at_count(ash, 2);
+    let selected = shell.inspect(|cx| page.read(cx).selection);
+    assert_eq!(&restored[selected], "Ash", "both clicks belong to Ash");
+    // A change of words between presses must end the sequence.
+    set_note(&mut shell, &format!("{heading}\nOak and elm."));
+    shell.click_at_count(ash, 3);
+    assert!(shell.inspect(|cx| page.read(cx).selection.is_empty()));
     // A key in one editor changes the marks or the numbers of several lines. The caret of the other
     // stays in its word: `E‸lm`, and the first `E‸cho` of two.
     let quote = "> Ash\n>\n> Elm\n>\n> Fir";
