@@ -32,18 +32,21 @@ pub(super) fn render(
     let (body, stopped) =
         render_reader(root, Host::Lookup, position, &index, &campaign, window, cx);
     let header = lookup_header(root, position, &index, &campaign, window, cx);
-    let pane = pane(root, id).header(header).children(lock).child(body);
+    let pane = pane(root, id, index.reader_title(item))
+        .header(header)
+        .children(lock)
+        .child(body);
     let footer = stopped.message.into_iter().chain(results).collect();
     let pane = pane.messages(footer).compared(stopped.compared);
     pane.into_any_element()
 }
 
-fn pane(root: &mut SplatRoot, id: uuid::Uuid) -> kit::Pane {
+fn pane(root: &mut SplatRoot, id: uuid::Uuid, title: &str) -> kit::Pane {
     let jump = &mut root.pages.lookup.jump;
     kit::Pane::new(("lookup-entry", id.as_u128() as u64))
         .scroll_ruled(&jump.scroll(id))
         .foot(L)
-        .find_in_header(&jump.find)
+        .find_in_header(&jump.find, title.to_owned())
 }
 
 /// A rule or a package's entry, which the DM can only read.
@@ -83,7 +86,10 @@ fn without_campaign(
         .child(reader)
         .child(kit::markdown::select::end());
     let name = entry::name_line(&item.entry.name, None);
-    pane(root, id).header(name).child(body).into_any_element()
+    pane(root, id, &item.entry.name)
+        .header(name)
+        .child(body)
+        .into_any_element()
 }
 
 /// The results of Lookup's reader, then `others`. With no entry on show, the unsaved words of

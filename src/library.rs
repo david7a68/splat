@@ -152,6 +152,7 @@ pub struct Library {
     pub reveal: Option<Reveal>,
     /// Where the list was, for the history.
     pub list_place: Option<design::list_place::ListPlace>,
+    visits: crate::world::passage::Visits<u64, FileId>,
 
     open: Option<usize>,
     opened_by: OpenedBy,
@@ -969,10 +970,21 @@ impl Library {
         }
     }
 
+    pub fn passage(&self, file: &FileId) -> u64 {
+        self.visits.resume(self.campaign, file.clone())
+    }
+
+    pub fn jump(&mut self, file: &FileId) -> u64 {
+        self.visits
+            .jump(self.campaign, file.clone(), std::convert::identity)
+    }
+
     pub fn place(&self) -> Option<Place> {
         let note = self.open_note()?;
+        let file = note.file();
         Some(Place {
-            file: note.file(),
+            passage: self.passage(&file),
+            file,
             id: note.entry.as_ref().map(|entry| entry.id),
             view: self.view.clone(),
             sort: self.kind_sort(),
@@ -1022,6 +1034,7 @@ impl Library {
 
     pub fn shows(&self, place: &Place) -> bool {
         self.settled()
+            && self.passage(&place.file) == place.passage
             && self.view == place.view
             && self.kind_sort() == place.sort
             && (self.opened_by == OpenedBy::Preview) == place.preview
@@ -1039,6 +1052,8 @@ impl Library {
             return None;
         }
         let mut place = kept.clone();
+        // Within this window the file still has its last visit in this campaign.
+        place.passage = self.passage(&kept.file);
         place.view = View {
             scope: kept.view.scope,
             section: kept.view.section,
@@ -1054,15 +1069,19 @@ impl Library {
         let Some(at) = self.place_at(place) else {
             return false;
         };
-        if self.open == Some(at) && self.dirty() {
+        // A jump inside a draft changes the visit without closing or reloading the file.
+        if self.open != Some(at) || !self.dirty() {
+            if !self.leave_draft() {
+                self.peek_at(at);
+                return false;
+            }
+            self.form = Form::Closed;
+            self.show(at, OpenedBy::Link);
+        } else if self.passage(&place.file) == place.passage {
             return false;
         }
-        if !self.leave_draft() {
-            self.peek_at(at);
-            return false;
-        }
-        self.form = Form::Closed;
-        self.show(at, OpenedBy::Link);
+        self.visits
+            .restore(self.campaign, place.file.clone(), place.passage);
         self.view = place.view.clone();
         self.sorts.insert(self.view.section, place.sort);
         if self.recent_shown.1 != place.recent {

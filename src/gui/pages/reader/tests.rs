@@ -119,7 +119,7 @@ fn ring() -> Option<String> {
     Some(name[FOCUSED.len()..].to_owned())
 }
 
-fn tab_to(shell: &mut Shell, name: &str) {
+pub(crate) fn tab_to(shell: &mut Shell, name: &str) {
     for _ in 0..80 {
         if ring().as_deref() == Some(name) {
             return;

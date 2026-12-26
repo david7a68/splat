@@ -113,10 +113,10 @@ pub(super) fn form(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let key = format!("form-{:?}-{}", file.0, file.1);
-    let (handle, _) = editor_handle(root, &key, window, cx);
+    let words = gpui::SharedString::from(root.app.library.form_words());
+    let (handle, _) = editor_handle(root, &key, &words, window, cx);
     let library = &mut root.app.library;
     let focus = library.take_form_focus();
-    let words = library.form_words();
     let mut field = None;
     match focus {
         Some(FormFocus::Field(label)) => field = Some(label),

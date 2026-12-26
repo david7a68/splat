@@ -144,10 +144,14 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
         "g-editor",
         kit::heading(theme::Type::Heading, note.0.clone(), true),
         source,
-    );
+    )
+    .reads(note.0.clone());
     const LIST: kit::edge::ColumnId = kit::edge::ColumnId::new("gallery_list", "gallery sessions");
     let size = kit::EdgeColumn::list(LIST, px(320.), px(240.)..READER_MEASURE);
+    let reader = kit::panes::on_read(div().size_full().child(editor), cx, |root| {
+        root.gallery_mut().record("Read session");
+    });
     kit::ListDetail::new("gallery-columns", size, list)
-        .detail(kit::pane_step::reader(div().size_full().child(editor)))
+        .detail(kit::pane_step::reader(reader))
         .into_any_element()
 }

@@ -11,6 +11,32 @@ use gpui::{
 };
 pub use results::message_footer;
 
+/// The DM uses the reader, even if the search still shows its results. Catch activation
+/// before a link can take the reader elsewhere. Tabbing past the pane is not a choice.
+pub fn on_read<E: InteractiveElement, V: 'static>(
+    pane: E,
+    cx: &gpui::Context<V>,
+    read: fn(&mut V),
+) -> E {
+    pane.on_scroll(cx.listener(move |view, _, _, _| read(view)))
+        .capture_any_mouse_down(
+            cx.listener(move |view, event: &gpui::MouseDownEvent, _, _| {
+                if event.button == gpui::MouseButton::Left {
+                    read(view);
+                }
+            }),
+        )
+        .capture_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, _, _| {
+            let key = event.keystroke.key.as_str();
+            let activate = matches!(key, "enter" | "space");
+            let scroll = matches!(key, "up" | "down" | "left" | "right")
+                || matches!(key, "pageup" | "pagedown" | "home" | "end");
+            if !event.keystroke.modifiers.modified() && (activate || scroll) {
+                read(view);
+            }
+        }))
+}
+
 #[derive(IntoElement)]
 pub struct Pane {
     id: ElementId,
@@ -27,7 +53,7 @@ pub struct Pane {
     foot: Pixels,
     padding: Pixels,
     find: Option<(super::FindHandle, Option<SharedString>)>,
-    reads: bool,
+    reads: Option<SharedString>,
     rolls_of: Option<ElementId>,
 }
 
@@ -46,7 +72,7 @@ impl Pane {
             foot: Pixels::ZERO,
             padding: Pixels::ZERO,
             find: None,
-            reads: false,
+            reads: None,
             rolls_of: None,
         }
     }
@@ -67,8 +93,8 @@ impl Pane {
         /// `ScrollColumn::foot` of the body.
         foot(Pixels),
         review(super::Section),
-        /// The reader can hold the keyboard while its find bar is closed: `FindHandle::focus_reader`.
-        reads,
+        /// Name the document. Its FindHandle can give the keyboard to this pane.
+        reads(text),
         /// What the answer of a roll belongs to, in a pane that keeps its id when it shows another
         /// document.
         rolls_of(ElementId),
@@ -94,9 +120,13 @@ impl Pane {
         self
     }
 
-    pub fn find_in_header(mut self, find: &super::FindHandle) -> Self {
+    pub fn find_in_header(
+        mut self,
+        find: &super::FindHandle,
+        title: impl Into<SharedString>,
+    ) -> Self {
         self.find = Some((find.clone(), None));
-        self
+        self.reads(title)
     }
 
     pub fn footer(mut self, message: impl IntoElement) -> Self {
@@ -164,7 +194,7 @@ impl RenderOnce for Pane {
         };
         let (mut bar, mut reader) = (None, None);
         let find = self.find.map(|(find, words)| {
-            if self.reads || words.is_none() {
+            if self.reads.is_some() {
                 reader = Some(find.reader_focus(cx));
             }
             if let Some(words) = words {
@@ -175,8 +205,9 @@ impl RenderOnce for Pane {
         });
         let pane = super::roll_link::place(scope.surface(div()), rolls);
         let compared = self.compared.map(|texts| results::compared(texts, window));
-        let footer = results::footer(self.id, lines, compared);
-        pane.p(self.padding)
+        let footer = results::footer(self.id.clone(), lines, compared);
+        let pane = pane
+            .p(self.padding)
             .flex()
             .flex_col()
             .relative()
@@ -202,7 +233,15 @@ impl RenderOnce for Pane {
                     .child(super::layer::room_end()),
             )
             .children(rolled)
-            .children(footer)
+            .children(footer);
+        match self.reads {
+            Some(title) => pane
+                .id((self.id, "document"))
+                .role(gpui::Role::Document)
+                .aria_label(title)
+                .into_any_element(),
+            None => pane.into_any_element(),
+        }
     }
 }
 

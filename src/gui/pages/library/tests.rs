@@ -102,6 +102,10 @@ fn open_name(shell: &mut Shell) -> Option<String> {
     shell.read_app(|app| app.library.open_name().map(str::to_owned))
 }
 
+fn caret(shell: &mut Shell) -> usize {
+    shell.update(|root, _, cx| root.pages.library.editor.as_ref().unwrap().1.caret(cx))
+}
+
 impl Shell {
     #[track_caller]
     pub(crate) fn expect_library_entry(&mut self, name: &str) {
@@ -4371,6 +4375,16 @@ fn package_file_changed() {
     shell.press("escape");
     scope(&mut shell, "Ashen Marches");
     let valid = read(&path);
+    // Leave a caret in the valid entry, then give another file the editor.
+    shell.click("Markdown");
+    shell.press("ctrl-end");
+    assert_eq!(caret(&mut shell), valid.len());
+    shell.click("Read");
+    search(&mut shell, "Ashfall");
+    shell.expect_library_entry("Ashfall");
+    shell.click_through(&["Markdown", "Read"]);
+    search(&mut shell, "Cinder Wolf");
+    open_row(&mut shell, "Cinder Wolf · ");
     let broken = valid.replace("splat_kind: creature", "splat_kind: [");
     std::fs::write(&path, &broken).unwrap();
     shell.focus_window_again();
@@ -4404,8 +4418,10 @@ fn package_file_changed() {
     shell.type_text("repair ");
     let unsent = broken.replacen("splat_kind: [", "repair splat_kind: [", 1);
     assert_eq!(shell.library_draft(), unsent);
-    let whole = valid.clone();
-    shell.update_app(move |app| app.library.edit_draft(&whole));
+    shell.press("ctrl-a");
+    shell.insert_text(&valid);
+    shell.press("ctrl-home");
+    assert_eq!(caret(&mut shell), 0);
     assert!(
         !reader_shows(&mut shell, "Line 4 opens a list")
             && reader_shows(&mut shell, "Ashen Marches · Cannot be read"),
@@ -4415,6 +4431,13 @@ fn package_file_changed() {
     shell.capture("package-file-changed__16-repair-draft-parses__1200x800");
     shell.click("id:library-save");
     loaded(&mut shell);
+    assert_eq!(caret(&mut shell), 0, "Save keeps the repair caret");
+    shell.click("Markdown editor");
+    shell.press("ctrl-z");
+    assert_eq!(shell.library_draft(), unsent);
+    assert_eq!(read(&path), valid);
+    shell.press("ctrl-shift-z");
+    assert_eq!(shell.library_draft(), valid);
     shell.click("Read");
     assert_eq!(read(&path), valid);
     assert!(
@@ -4509,6 +4532,12 @@ fn library_navigation() {
     );
     open_row(&mut shell, "Ashfall · ");
     shell.expect_library_entry("Ashfall");
+    let position = |shell: &mut Shell| shell.read(|root| root.pages.library.scroll.offset().y);
+    shell.click("Markdown");
+    shell.press("ctrl-end");
+    let end = caret(&mut shell);
+    shell.click("Read");
+    let before = position(&mut shell);
     let own = shell.expect_bounds(
         Query::link("Down to the embers"),
         "the link to the spell's own heading",
@@ -4520,11 +4549,47 @@ fn library_navigation() {
         (Some("Ashfall"), true),
         "a link to its own heading jumps in a file whose id and path a copy has: {down:?}"
     );
+    // Reading on changes this visit, so one Back must still cross the link.
+    let body = shell.read(|root| root.pages.library.scroll.bounds().center());
+    let lines = gpui::ScrollDelta::Lines(gpui::point(0., -2.));
+    shell.scroll(body, lines, Default::default());
+    assert!(position(&mut shell) < down);
+    shell.click("Markdown");
+    shell.press("ctrl-home");
+    let start = caret(&mut shell);
+    assert!(start < end);
+    shell.click("Read");
+    let down = position(&mut shell);
+    assert!(down < before);
+    for (step, offset, at) in [("alt-left", before, end), ("alt-right", down, start)] {
+        shell.press(step);
+        shell.expect_entry_after("Ashfall", "a jump within a file is a visit");
+        assert_eq!(position(&mut shell), offset, "{step}");
+        shell.click("Markdown");
+        assert_eq!(caret(&mut shell), at, "{step}");
+        shell.click("Read");
+    }
+    // Moving inside the open file keeps its unsaved words and its typing Undo.
+    shell.click("Markdown");
+    shell.press("ctrl-end");
+    shell.insert_text("A watch at dusk.");
+    let edited = shell.library_draft();
+    assert!(edited.ends_with("A watch at dusk."));
+    shell.click("Read");
+    shell.press("alt-left");
+    assert_eq!(position(&mut shell), before, "Back with an unsaved edit");
+    shell.press("alt-right");
+    assert_eq!(position(&mut shell), down, "Forward with an unsaved edit");
+    shell.click("Markdown");
+    assert_eq!(shell.library_draft(), edited);
+    assert_eq!(caret(&mut shell), edited.len());
+    shell.press("ctrl-z");
+    assert_eq!(shell.library_draft(), spell_text);
+    shell.click("Read");
     open_row(&mut shell, "Ash Exposure · ");
     let top = |shell: &mut Shell| {
         shell.update(|root, _, _| root.pages.library.scroll.set_offset(Default::default()));
     };
-    let position = |shell: &mut Shell| shell.read(|root| root.pages.library.scroll.offset().y);
     top(&mut shell);
     std::fs::remove_file(&copy_path).unwrap();
     reload(&mut shell);
@@ -4550,6 +4615,20 @@ fn library_navigation() {
         );
         shell.press("alt-left");
         assert_eq!(position(&mut shell), gpui::px(0.), "Back restores the rule");
+        shell.press("alt-left");
+        shell.expect_library_entry("Ashfall");
+        assert_eq!(
+            position(&mut shell),
+            down,
+            "the first visit keeps its own scroll"
+        );
+        shell.press("alt-right alt-right");
+        shell.expect_library_entry("Ashfall");
+        assert!(
+            heading_shown(&mut shell, heading),
+            "Forward restores {heading}"
+        );
+        shell.press("alt-left");
         top(&mut shell);
         shell.expect_library_entry("Ash Exposure");
     }
@@ -4625,6 +4704,57 @@ fn library_navigation() {
     shell.press("alt-left");
     shell.click(Query::link("Lost event"));
     assert!(shell.read_app(|app| app.page == Page::Library));
+    ask(&mut shell);
+    shell.click(south);
+    let travel = position(&mut shell);
+    assert!(travel < px(-200.) && heading_shown(&mut shell, "Travel"));
+    for campaign in [crate::fixtures::QUIET_CAMPAIGN, crate::fixtures::CAMPAIGN] {
+        shell.click("id:active-campaign");
+        shell.click(Query::menu(campaign));
+        assert_eq!(shell.campaign().name, campaign);
+    }
+    shell.expect_library_entry("Guide");
+    assert_eq!(
+        position(&mut shell),
+        travel,
+        "the last passage in this campaign"
+    );
+    assert!(heading_shown(&mut shell, "Travel"));
+    shell.capture("library-navigation__02-after-campaign-switch__1200x800");
+}
+
+#[test]
+fn back_from_a_keyboard_link_in_a_library_preview() {
+    let mut shell = Shell::new("library-preview-link", Seed::Campaign);
+    let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");
+    let text = read(&path);
+    let filler = "The watch keeps the road clear of ash.\n\n".repeat(40);
+    std::fs::write(
+        path,
+        format!("{text}\n\n[[#Embers|Down to the embers]]\n\n{filler}## Embers\n\nStay clear.\n"),
+    )
+    .unwrap();
+    library(&mut shell);
+    search(&mut shell, "Ashfall");
+    shell.press("enter");
+    shell.expect_library_entry("Ashfall");
+    search(&mut shell, "Ash Exposure");
+    shell.expect_library_entry("Ash Exposure");
+    assert!(shell.read_app(|app| app.library.place().unwrap().preview));
+    crate::gui::pages::reader::tests::tab_to(&mut shell, "Down to the embers");
+    let position = |shell: &mut Shell| shell.read(|root| root.pages.library.scroll.offset().y);
+    let top = position(&mut shell);
+    shell.press("enter");
+    let embers = position(&mut shell);
+    assert!(embers < top - px(200.));
+    shell.press("alt-left");
+    shell.expect_entry_after("Ash Exposure", "Back returns to the keyboard link");
+    assert_eq!(position(&mut shell), top);
+    shell.capture("library-preview-link__01-back-to-source__1200x800");
+    shell.press("alt-right");
+    assert_eq!(position(&mut shell), embers);
+    shell.press("alt-left alt-left");
+    shell.expect_library_entry("Ashfall");
 }
 
 #[test]

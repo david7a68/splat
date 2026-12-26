@@ -84,7 +84,7 @@ impl Item {
                 *page != Page::Encounters && *page == item.page()
             }
             (Self::World(a), Self::World(b)) => a.is(b),
-            (Self::Library(a), Self::Library(b)) => a.file == b.file,
+            (Self::Library(a), Self::Library(b)) => a.file == b.file && a.passage == b.passage,
             (Self::Sheet(a, _), Self::Sheet(b, _)) => a == b,
             _ => self == other,
         }

@@ -2307,10 +2307,7 @@ impl Reader {
         let offers = self.sides.is_some() || !self.beside_editor;
         let fight = offers.then(|| start_fight(item, index)).flatten();
         TitleFacts {
-            title: item.reading().map_or_else(
-                || index.name_of(item).to_owned(),
-                |reading| reading.title.clone(),
-            ),
+            title: index.reader_title(item).to_owned(),
             kind_line: format!("{kind} · {}{}", item.owner, path.unwrap_or_default()),
             add_log: self.can_log(item, index),
             fight: fight.filter(|fight| self.sides.is_none() || !fight.npc || !here),

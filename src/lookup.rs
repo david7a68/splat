@@ -1637,6 +1637,12 @@ impl ContentIndex {
         })
     }
 
+    /// A reading can give the document its own title.
+    pub fn reader_title<'a>(&'a self, item: &'a Item) -> &'a str {
+        item.reading()
+            .map_or_else(|| self.name_of(item), |reading| &reading.title)
+    }
+
     pub(crate) fn name_of<'a>(&'a self, item: &'a Item) -> &'a str {
         if item.note_role() == Some(Role::Session)
             && let Some(name) = {

@@ -237,6 +237,8 @@ pub struct Here {
     /// The reader goes to the first match in the written note.
     pub jump_written: bool,
     trail: Trail<Visit>,
+    /// Entries actually read in this campaign, including ones no longer on either trail.
+    recent: Vec<Shown>,
     /// The search opened this, so its next answer takes the same step in the history.
     typed: bool,
     waiting_for: Option<WaitingFor>,
@@ -599,7 +601,7 @@ impl Lookup {
 
     pub fn close(&mut self) {
         self.here.waiting_for = None;
-        self.here.typed = false;
+        self.finish_search();
         self.focus_search = SearchFocus::Keep;
         if self.place() != Place::Tile {
             self.view = View::Lookup;
@@ -614,7 +616,7 @@ impl Lookup {
     pub fn back_from_trackers(&mut self) {
         self.view = View::Lookup;
         self.focus_search = SearchFocus::Selected;
-        self.here.typed = false;
+        self.finish_search();
     }
 
     pub fn open_tracker_history(&mut self, note: Uuid, key: String) {
@@ -708,9 +710,28 @@ impl Lookup {
     }
 
     fn show_now(&mut self, to: Showing, again: bool) {
-        self.here.typed = false;
+        // A link counts both the result the DM followed it from and its destination.
+        self.finish_search();
         self.show_typed(to, again);
-        self.here.typed = false;
+        self.finish_search();
+    }
+
+    /// A search can show many previews. Only its final choice belongs in Recent.
+    pub fn finish_search(&mut self) {
+        if std::mem::take(&mut self.here.typed) {
+            self.remember();
+        }
+    }
+
+    fn remember(&mut self) {
+        let Some(place @ (Shown::Entry(_) | Shown::Written(_))) = self.place_of(self.showing())
+        else {
+            return;
+        };
+        let recent = &mut self.here.recent;
+        recent.retain(|other| *other != place);
+        recent.insert(0, place);
+        recent.truncate(RECENT_LOOKS);
     }
 
     /// `again` takes a step in the history also when the same note is open.
@@ -791,8 +812,9 @@ impl Lookup {
     }
 
     fn come_back(&mut self, visit: Visit, to: Showing) {
-        self.here.typed = false;
+        self.finish_search();
         self.land(to);
+        self.remember();
         if let Some(id) = self.current_id() {
             let campaign = self.index_campaign();
             self.visits.restore(campaign, id, visit.seen.passage);
@@ -807,7 +829,7 @@ impl Lookup {
         let here = self.place_of(self.showing());
         let mut found: Vec<(Shown, String, String)> = Vec::new();
         let kept = self.kept_here().iter().filter_map(|kept| self.shown(kept));
-        for place in self.left().cloned().chain(kept) {
+        for place in self.here.recent.iter().cloned().chain(kept) {
             if Some(&place) == here.as_ref() || found.iter().any(|(other, ..)| *other == place) {
                 continue;
             }
@@ -828,12 +850,6 @@ impl Lookup {
             }
         }
         found
-    }
-
-    /// The places of the history, the last one first.
-    fn left(&self) -> impl Iterator<Item = &Shown> {
-        let visits = self.here.trail.ahead(Step::Back).take(RECENT_LOOKS);
-        visits.map(|visit| &visit.shown)
     }
 
     fn kept_here(&self) -> &[Kept] {
@@ -859,14 +875,13 @@ impl Lookup {
         self.kept.clone_from(kept);
     }
 
-    /// `Recent` of each campaign for the saved UI state, with what is open first.
+    /// `Recent` of each campaign for the saved UI state, most recent first.
     pub fn recent_to_keep(&self) -> KeptRecent {
         let mut all = self.kept.clone();
         let Some(campaign) = &self.campaign else {
             return all;
         };
-        let open = self.place_of(self.here.open);
-        let places = open.iter().chain(self.left()).filter_map(Kept::of);
+        let places = self.here.recent.iter().filter_map(Kept::of);
         let mut recent: Vec<Kept> = Vec::new();
         for place in places.chain(self.kept_here().iter().cloned()) {
             if recent.len() == RECENT_KEPT {
@@ -1219,7 +1234,7 @@ impl Lookup {
         self.replace_query(words);
         self.here.waiting_for = None;
         if words.trim().is_empty() {
-            self.here.typed = false;
+            self.finish_search();
             self.here.seen.forget_words();
             self.here.highlight = None;
         } else {
@@ -1231,7 +1246,7 @@ impl Lookup {
     pub fn search_for(&mut self, words: &str) {
         self.show();
         // A search of its own, also when the same words stand beside an entry that a link opened.
-        self.here.typed = false;
+        self.finish_search();
         self.ask(words);
         self.focus_search = SearchFocus::Selected;
         self.open_results();
@@ -1458,7 +1473,7 @@ impl Lookup {
     pub fn close_results(&mut self) {
         let ambiguous = self.matches().is_some_and(|found| found.ambiguous);
         if self.match_count() != 0 && (self.here.highlight.is_some() || !ambiguous) {
-            self.here.typed = false;
+            self.finish_search();
             self.here.seen.results_open = false;
             self.here.seen.chosen = true;
         }
@@ -1769,8 +1784,9 @@ impl Lookup {
         };
         self.here.moved = self.here.moved.take().or_else(|| open(self));
         self.here.moved.iter_mut().for_each(follow);
-        for visit in self.here.trail.iter_mut() {
-            match &mut visit.shown {
+        let visits = self.here.trail.iter_mut().map(|visit| &mut visit.shown);
+        for place in visits.chain(&mut self.here.recent) {
+            match place {
                 Shown::Entry(file) => follow(file),
                 Shown::Tracker(note, _) if *note == from => *note = to,
                 _ => {}

@@ -226,7 +226,12 @@ pub(crate) fn view(
             show,
         ));
     }
-    let body = match root.app.lookup.showing() {
+    let showing = root.app.lookup.showing();
+    let rest = rest.when(
+        matches!(showing, Showing::Entry(_) | Showing::Written(_)),
+        |rest| kit::panes::on_read(rest, cx, |root| root.app.lookup.finish_search()),
+    );
+    let body = match showing {
         Showing::Written(at) => written(root, at, &query, cx),
         Showing::Entry(position) => super::entry::render(root, position, window, cx),
         Showing::Generated | Showing::Choice | Showing::Nothing => {
@@ -1236,7 +1241,7 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
     let column = column.child(text).pr(S).child(kit::markdown::select::end());
     kit::Pane::new(("lookup-written", at))
         .scroll_ruled(&view.scroll)
-        .find_in_header(&find)
+        .find_in_header(&find, note.title.clone())
         .header(name)
         .child(column)
         .into_any_element()
