@@ -3005,6 +3005,9 @@ heading. Another task has only its checkbox. The checkbox
 `Resolve: <question>` ticks the task in its file. **Answer…** opens a field under the question. **Save answer** adds
 the decision and ticks the task. Each act has an Undo. Undoing an answer restores the question and its exact
 draft, including spaces. Redo saves the same answer only if the question and the restored draft still match.
+Name the answer in **Recent actions**. For identical questions under one heading, keep each draft with its
+question through a tick, a save, Undo and Redo. Undo the answers in reverse order. A press on an earlier
+Undo names the change to undo first.
 Every write needs the line to be as it was read. If it is not, say `This question changed in <note>. Nothing was written.`
 
 A note shows its own questions in a closed section, **Answer questions (N)**, above its text. It shows the first
