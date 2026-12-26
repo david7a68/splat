@@ -12,7 +12,7 @@ pub(super) enum Stage {
     Aim,
     Rolled(Strike),
     /// Its damage is applied, or it has none. The panel keeps the card and the target.
-    Done,
+    Done(usize),
 }
 
 /// The attack on one row, from its roll until its damage is applied.
@@ -91,7 +91,7 @@ impl Run {
         self.dock.armed.take_if(|armed| match &armed.stage {
             Stage::Aim => false,
             Stage::Rolled(strike) => strike.row != row,
-            Stage::Done => true,
+            Stage::Done(_) => true,
         });
     }
 
@@ -255,20 +255,45 @@ impl Run {
         })
     }
 
-    /// The action that is done, for the next attack of a Multiattack: its words, and its
-    /// number on the card.
-    pub fn again(&self) -> Option<(String, Option<usize>)> {
-        let armed = self.dock.armed.as_ref().filter(|armed| armed.done())?;
-        let mut chips = self.chips(armed.actor).into_iter().take(9);
-        let at = chips.position(|chip| armed.is_from(&chip));
-        let words = format!("{} again", rolls::link_label(&armed.link));
-        Some((words, at.map(|at| at + 1)))
+    /// A repeat is for the last attack's single target. Never substitute the keyboard
+    /// row or take the place of a number the DM is about to apply.
+    fn repeatable(&self) -> Option<(&super::rolling::Armed, usize)> {
+        let armed = self.dock.armed.as_ref()?;
+        let Stage::Done(row) = armed.stage else {
+            return None;
+        };
+        let ready = self.state.phase == super::Phase::Running
+            && self.state.has(armed.actor)
+            && self.state.has(row)
+            && armed.can_target(row)
+            && self.page.selected == row
+            && self.page.also.is_empty()
+            && self.amount().is_empty()
+            && self.death_save().is_none();
+        ready.then_some((armed, row))
     }
 
-    pub fn repeat(&mut self) {
-        if let Some(armed) = self.dock.armed.clone().filter(|armed| armed.done()) {
-            let (actor, occurrence) = (armed.actor, armed.occurrence);
-            self.arm(actor, armed.link, occurrence, Mode::Normal, false);
+    pub fn again(&self) -> Option<(String, String)> {
+        let (armed, row) = self.repeatable()?;
+        let words = format!("{} again", rolls::link_label(&armed.link));
+        Some((words, self.rows()[row].shown_name()))
+    }
+
+    pub(super) fn repeat(&mut self) -> Option<usize> {
+        let (armed, row) = self.repeatable()?;
+        self.arm(
+            armed.actor,
+            armed.link.clone(),
+            armed.occurrence,
+            Mode::Normal,
+            false,
+        );
+        Some(row)
+    }
+
+    pub fn attack_again(&mut self) {
+        if let Some(row) = self.repeat() {
+            self.target(row, None);
         }
     }
 }

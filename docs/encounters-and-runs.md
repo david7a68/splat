@@ -158,7 +158,13 @@ participant. If the same participant acts again, the star stays.
 - For an attack, select it on the creature's card or press Ctrl+1 to Ctrl+9, then
   click the target. The panel says **Hit** or **Miss** and puts the damage of a
   hit in Amount. Press Enter to apply it. If you rule otherwise, select **Make
-  it a miss** or **Make it a hit**. Select **Bite again** for the next attack.
+  it a miss** or **Make it a hit**. To attack the same target, select
+  **Bite again against Cinder Wolf 2** or press Alt+Enter. This makes a
+  **Normal roll**, even after advantage or disadvantage. **Player rolls**
+  means Splat waits for the player. Press Enter to apply the new damage.
+  To change targets or roll with advantage or disadvantage, choose the action
+  on the card or press its Ctrl+number key. Shift+click the target for
+  advantage or Ctrl+click it for disadvantage.
   A natural 20 hits and a natural 1 misses. For a target with no AC, the
   panel shows the total and you decide.
 - For a saving throw, click each target or use Ctrl+Up or Ctrl+Down and Space.
@@ -271,6 +277,7 @@ Dice rolls again, even when Amount still contains a number.
 | E | Effect |
 | I or M | Make the attack a hit or a miss. Its damage goes with it |
 | Ctrl+1 to 9 | Arm an action for one use. On a linked sheet, Tab to any attack and press Enter or Space. |
+| Alt+Enter | Repeat against the same target with a normal roll. Enter applies the damage. |
 | Ctrl+G | Add to fight |
 | Ctrl+R | Before combat: roll NPC initiative |
 | Ctrl+K | Search in Lookup. In a note this can [edit a link](app-behavior.md#navigation-and-narrow-windows) or resume a command |

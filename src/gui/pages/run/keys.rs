@@ -37,6 +37,7 @@ kit::key_table::actions! {
         Hit [Chord::Plain("i")] => "Make the attack a hit",
         Miss [Chord::Plain("m")] => "Make the attack a miss",
         Arm [Chord::CtrlDigit] => "Arm an action for one use; Enter or a click uses it on a row; Escape stops",
+        Repeat [Chord::Alt("enter")] => "Repeat against the same target with a normal roll. Enter applies the damage",
         ArmedClick [Chord::Click(Held::Shift)] => "With an action armed, roll with advantage",
         AddToFight [Chord::Ctrl("g")] => "Add to fight",
         Dice [Chord::CtrlShift("d")] => "Open Dice beside Lookup or Notes in a narrow window",
@@ -219,7 +220,7 @@ fn take_key(
     }
     let free = matches!(place, Place::Roster | Place::Amount);
     let once = match action {
-        RunKey::Next => true,
+        RunKey::Next | RunKey::Repeat => true,
         RunKey::Enter => free,
         // In a field and in a panel beside the fight a held letter is a letter.
         RunKey::Half | RunKey::Failed => !matches!(place, Place::Other { .. }),
@@ -363,6 +364,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, (free, alt): (bo
             }
         }
         RunKey::Next => run.next_turn(),
+        RunKey::Repeat => run.attack_again(),
         RunKey::Select => run.step_selection(if key == "up" { -1 } else { 1 }),
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),
         RunKey::Enter if free => run.enter(),

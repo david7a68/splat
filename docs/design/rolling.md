@@ -78,8 +78,12 @@ character has it.
 3. `Make it a miss` (M) empties Amount. `Make it a hit` (I) puts the damage there.
 4. Enter applies the amount in one step that the DM can undo, or ends a miss. The
    row shows `−10` beside its new HP until the next step. The action is no longer
-   armed. `Bite again`, or Ctrl+1, arms it for the next attack of a Multiattack, and
-   Enter then rolls at the same target. `Stop`, Next turn or another row ends an
+   armed. `Bite again against Cinder Wolf 2` or Alt+Enter uses a normal roll
+   against the same target. The line below says `Normal roll` or `Player rolls`.
+   Advantage, disadvantage and inspiration apply to one attack. To choose a
+   different mode or target, press the tile or Ctrl+1 and choose the target
+   as in step 2. Enter applies the hit.
+   `Stop`, Next turn or another row ends an
    attack before its damage, and the damage of a hit then waits on its row. Escape
    first leaves the damage there, and a second Escape ends the attack. When the DM
    applies the damage from the row, the attack is done too.
@@ -215,7 +219,8 @@ the action or the number, and nothing is saved.
   lines and never repeats the dice.
 - The run keeps the armed action (`Armed`), each save (`saves`) and the words of a
   row's own roll (`badges`). An attack has three stages (`Stage`): it aims, it is
-  rolled (`Strike`: its row, verdict, total and damage), or it is done. An attack or a
+  rolled (`Strike`: its row, verdict, total and damage), or it is done and keeps
+  its target for the next attack. An attack or a
   save has an id (`Armed::id`), and its number (`Run::numbers`) has the same one, so
   neither can name an old one. On another row the action is another attack, with
   another id. The change of a row's HP comes from the last step.
@@ -255,7 +260,7 @@ The tests are in `src/encounter_run/rolling.rs`.
 | `Make it a miss`, `Make it a hit` | Stays rolled | The row's damage goes or comes back | — | Amount is empty, or has the damage. A typed amount stays for a hit |
 | Click or press Space on a save's target | Stays armed | Shows its share when Amount has damage | Its save until removed | The row joins or leaves the targets. The last target stays |
 | `Roll damage` (save) | Stays armed | Each target: what Enter gives it | Stay | Amount has the damage |
-| Enter, attack | Done; `Bite again` arms it | The change of HP, until the next step | — | Cleared; one Undo step, or none for a miss. The target stays |
+| Enter, attack | Done. `Bite again` offers a normal roll against the named target or waits for a player’s roll | The change of HP, until the next step | — | Cleared. One Undo step, or none for a miss. The target stays |
 | Undo of an attack's damage | Rolled, as it was | Its damage again | — | The target as it was, and the damage in Amount, also when it was applied from the row |
 | Apply or Enter, save | Disarms | The change of HP, until the next step | AC returns | Cleared. The caster is selected. One Undo step |
 | Undo of a save's damage | The save again | What Enter gives each target again | Back | Targets, halves and Amount as they were (beside Lookup or Notes, Amount stays empty, as after every step) |

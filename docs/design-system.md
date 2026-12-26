@@ -3738,8 +3738,12 @@ press changes the verdict and takes the damage away or gives it back.
 applies the damage, and ends a miss. The button that does the same shows `Enter`. Where the action's controls do not
 show (the Log, Prep, Conditions, Edit), that is the main button beside Amount, and it says `Roll damage` for a
 save. When the attack is applied or missed, its action is no longer armed, so a click only shows a creature and no
-key deals the damage twice. `Bite again` arms it for the next attack of a Multiattack, and the keyboard starts at the
-same target.
+key deals the damage twice. `Bite again against Cinder Wolf 2` or Alt+Enter repeats the attack
+on that target in one press. Show `Normal roll` below the button, even after advantage or disadvantage.
+For a player's own attack show `Player rolls` and wait for their result. The accessible name includes
+the same words. Enter applies the damage. To roll with advantage or disadvantage, use the card.
+Offer the repeat only while the last target stands alone and Amount is empty. To choose a different
+target, use the tile or Ctrl+1 to Ctrl+9. The keyboard starts at the previous target.
 
 **After the damage.** The row and the panel show the change (`−10`) beside the new HP until the next step or
 Undo. No roll and no save result stays beside a number that it did not make.
