@@ -2216,6 +2216,61 @@ mod tests {
     }
 
     #[test]
+    fn redo_add_keeps_the_notes_when_the_session_cannot_come_back() {
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let (mut sessions, mut book) = opened(&campaign);
+        let old = sessions.folder.clone().unwrap().join("Session 2 - Mill.md");
+        fs::write(&old, "Wheels turn.\n").unwrap();
+        sessions.refresh();
+        sessions.use_old_notes();
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        let mill = sessions
+            .gv_notes()
+            .iter()
+            .find(|n| n.path == old)
+            .unwrap()
+            .id;
+        let event = book.add(Kind::Event, Some(mill));
+        let add = book
+            .record_added(&event, Some("Mill"), crate::saved_runs::SavedRuns::none())
+            .unwrap();
+        book.edit_event(&event, |e| e.notes = "From  the mill.\nTwo bells.".into());
+        book.save();
+        assert!(book.undo(add));
+        assert!(book.events().is_empty());
+        assert_eq!(
+            undo_identity(&mut sessions, &mut book, "Undo use as sessions"),
+            None
+        );
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        let redo = sessions.acts.next(true).expect("Redo conversion").id;
+        fs::write(&old, "An outside change.\n").unwrap();
+        let _ = design::acts::undo(&mut sessions, |s| &mut s.acts, redo);
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        assert_eq!(sessions.acts.applied(redo), None);
+        assert!(!book.session_links.contains_key(&mill));
+        assert_eq!(book.acts.next(true).expect("Redo add").id, add);
+        assert!(
+            book.undo(add),
+            "Redo lost the words after the session changed"
+        );
+        book.save();
+        assert_eq!(book.events()[0].session, None);
+        assert_eq!(book.events()[0].notes, "From  the mill.\nTwo bells.");
+        let result = book.acts.of(&event).unwrap();
+        assert_eq!(result.id, add);
+        assert!(result.words.contains("missing"), "{}", result.words);
+        assert!(!result.words.contains("Mill"));
+        let (_, reopened) = opened(&campaign);
+        assert_eq!(reopened.events(), book.events());
+        assert_eq!(fs::read_to_string(&old).unwrap(), "An outside change.\n");
+        assert!(book.undo(add));
+        assert!(book.events().is_empty());
+        assert!(book.undo(add));
+        assert_eq!(book.events(), reopened.events());
+    }
+
+    #[test]
     fn a_copy_becomes_a_separate_session_until_undo() {
         let (_dirs, [campaign, _]) = two_campaigns();
         let (mut sessions, mut book) = opened(&campaign);

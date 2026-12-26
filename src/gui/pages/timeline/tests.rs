@@ -615,6 +615,69 @@ fn adding_an_event_waits_for_session_undo() {
 }
 
 #[test]
+fn undo_delete_can_keep_the_event_after_a_new_conversion() {
+    let mut shell = Shell::new("timeline-convert-again", Seed::Campaign);
+    let folder = shell.campaign().path.join("Sessions");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("Session 1 - Ford.md");
+    fs::write(&path, "Night 1.\n").unwrap();
+    shell.refresh_sessions();
+    shell.show_page(crate::Page::Sessions);
+    shell.click("Use them as sessions");
+    let ford = shell.selected_session().unwrap();
+    shell.click_through(&["id:plan-add-more-button", "Major event"]);
+    let id = events(&mut shell)[0].id.clone();
+    edit(&mut shell, &id, |e| {
+        e.notes = "First  watch.\nA bell rings.".into()
+    });
+    shell.update_app(|app| app.timeline.save());
+    let timeline = file(&mut shell);
+    assert_eq!(on_disk(&timeline, &id).session, Some(ford));
+    shell.click_through(&["More actions for Major event", "Delete event"]);
+    shell.update_app(|app| app.timeline.save());
+    undo_result(&mut shell, "Undo use as sessions");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Night 1.\n");
+    shell.click("Use them as sessions");
+    let other = shell.selected_session().unwrap();
+    assert_ne!(ford, other);
+    shell.click_through(&["Timeline", ADD_TO, "No session", "Start Day 1"]);
+    shell.press("ctrl-s");
+    let day = events(&mut shell)[0].clone();
+    assert_eq!(day.kind, Kind::Day);
+    let undo = "Undo delete Major event";
+    undo_result(&mut shell, undo);
+    assert_eq!(events(&mut shell).as_slice(), std::slice::from_ref(&day));
+    let recover = "Restore without missing links";
+    assert!(
+        shell.has_target(recover),
+        "the deleted notes have no way back"
+    );
+    for (width, height) in [
+        (960., 640.),
+        (960., 1080.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+        (1200., 800.),
+    ] {
+        shell.resize(width, height);
+        shell.capture_layout("timeline-vault-recover");
+        shell.expect_unclipped(undo);
+        shell.expect_unclipped(recover);
+    }
+    shell.click(recover);
+    shell.press("ctrl-s");
+    assert_eq!(event(&mut shell, &day.id), day);
+    assert_eq!(on_disk(&timeline, &day.id), day);
+    let recovered = on_disk(&timeline, &id);
+    assert_eq!(recovered.notes, "First  watch.\nA bell rings.");
+    assert_eq!(recovered.session, None);
+    assert_eq!(event(&mut shell, &id), recovered);
+    assert!(!shell.has_target(recover));
+    shell.capture("timeline-vault__recovered-event__1200x800");
+}
+
+#[test]
 fn changing_an_events_session_waits_for_session_undo() {
     use crate::gui::pages::sessions::tests::{WAIT_FOR_UNDO, add_mill, converted_vault};
     let mut shell = converted_vault("timeline-move-during-undo");
