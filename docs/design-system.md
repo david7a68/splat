@@ -4556,8 +4556,10 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
 
 - **Fight.** The row shows the roster and the [difficulty](#the-encounter-ledger-and-editor). **Start fight** is primary on the first
   planned fight. A saved fight offers **Resume fight**; **Start another fight** and **Delete the saved fight** are
-  in the menu. An open run shows its state and offers the way back on one row: the first plan line of its
-  encounter during setup, then its event. Another plan of the same encounter keeps its roster and **Start fight**.
+  in the menu. An open run shows its state and offers the way back on its line during setup,
+  then on its event. A fight started without choosing a line uses the first line for its encounter
+  that has no setup. Use that line for its travel day and for completion. If every line has a setup,
+  take no day and complete no line. Other lines keep their own actions.
   An open row lists the members. An encounter with only its party says `No creatures yet.` and has
   **Edit** in place of **Start fight**, which is then in its menu.
 - **Played fight.** The row shows the outcome and the last round, then on opening the party's HP, the log, where

@@ -162,13 +162,27 @@ pub struct Row {
     /// Its number among the pending lines of this encounter. Zero for a single line.
     ordinal: usize,
     pub place: Option<PlanPlace>,
-    paused: Option<Uuid>,
+    setup: Setup,
+}
+
+/// A run started outside the plan uses the first line with no setup of its own.
+enum Setup {
+    Waiting(Uuid),
+    FirstFree,
+    Other,
 }
 
 impl Row {
+    fn paused(&self) -> Option<Uuid> {
+        match self.setup {
+            Setup::Waiting(id) => Some(id),
+            _ => None,
+        }
+    }
+
     fn holds(&self, place: Option<&PlanPlace>) -> bool {
         let Some(place) = place else {
-            return self.ordinal <= 1;
+            return matches!(self.setup, Setup::FirstFree);
         };
         self.place
             .as_ref()
@@ -606,6 +620,7 @@ impl Rows {
         };
         let mut list = Vec::new();
         let (mut seen, mut fights) = (HashMap::new(), HashMap::new());
+        let mut free = HashSet::new();
         for entry in fight_entries(note.headings, targets) {
             let item = Item::read(&lines, entry.at);
             let id = item.id(&mut seen);
@@ -639,9 +654,14 @@ impl Rows {
                     .as_ref()
                     .zip(note.session)
                     .map(|(link, id)| link.place(id));
+                let setup = match (&what, waiting) {
+                    (_, Some(id)) => Setup::Waiting(id),
+                    (What::Fight(at, _), None) if free.insert(*at) => Setup::FirstFree,
+                    _ => Setup::Other,
+                };
                 list.push(Row {
                     ordinal,
-                    paused: waiting,
+                    setup,
                     place,
                     name,
                     what,
@@ -704,14 +724,15 @@ impl Rows {
         Some(self.list.iter().any(is_it))
     }
 
-    /// A choice must match the same line, even when another fight has the same source.
+    /// Insertion looks for the first pending fight, even one with a setup.
+    /// A run needs its chosen line or, without a choice, the first free one.
     pub(super) fn fight_line(
         &self,
         fight: Option<usize>,
         place: Option<&PlanPlace>,
     ) -> Option<&PlanLink> {
         let planned = |row: &&Row| match row.what {
-            What::Fight(at, _) => fight.is_none_or(|fight| fight == at) && row.holds(place),
+            What::Fight(at, _) => fight.is_none_or(|fight| fight == at && row.holds(place)),
             _ => false,
         };
         self.list.iter().find(planned)?.link.as_ref()
@@ -730,7 +751,7 @@ pub struct PlannedFight<'a> {
 }
 
 /// The roster is the one that Start will use. Resume keeps its own state. The open run belongs to
-/// its chosen line or the first of its encounter, until the run has its event. A paused run with an
+/// its chosen line or the first free line until the run has its event. A paused run with an
 /// event in this session belongs to that event, so the line starts a new fight.
 pub fn planned_fight<'a>(
     rows: &Rows,
@@ -745,7 +766,7 @@ pub fn planned_fight<'a>(
     let open = open.filter(|open| open.planned == Some(at) && here(plan.saved_runs.open()));
     let elsewhere = plan.saved_runs.open().filter(|_| open.is_none());
     let saved = row
-        .paused
+        .paused()
         .and_then(|id| plan.saved_runs.unique(id))
         .filter(|saved| saved.source == fight.id && here(Some(saved)))
         .or_else(|| {

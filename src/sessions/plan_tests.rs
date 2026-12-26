@@ -772,7 +772,7 @@ fn a_continuation_takes_its_line_but_a_start_elsewhere_takes_neither() {
             2,
             "the local setup must stay on the plan"
         );
-        assert_eq!(pending.list[1].paused, Some(Uuid::from_u128(24)));
+        assert_eq!(pending.list[1].paused(), Some(Uuid::from_u128(24)));
         assert_eq!(rows(&mut page, a, &book, &plan).list.len(), 1);
         assert_eq!(rows(&mut page, other, &book, &plan).list.len(), 2);
         if b == page.notes[1].id {
@@ -786,8 +786,8 @@ fn a_continuation_takes_its_line_but_a_start_elsewhere_takes_neither() {
             page.it.gv_carry_over(b, &plan, &book);
             let next = rows(&mut page, other, &book, &plan);
             assert_eq!(next.list.len(), 2);
-            assert_eq!(next.list[0].paused, None);
-            assert_eq!(next.list[1].paused, Some(Uuid::from_u128(24)));
+            assert_eq!(next.list[0].paused(), None);
+            assert_eq!(next.list[1].paused(), Some(Uuid::from_u128(24)));
             page.it.select(Some(a));
         }
         let words = page.words().replace("[ ] Watch", "[x] Watch");
@@ -839,7 +839,7 @@ fn starting_another_fight_completes_the_line_even_with_an_older_setup() {
             page.it.gv_carry_over(first, &plan, &book);
         }
         let pending = rows(&mut page, here, &book, &plan);
-        assert_eq!(pending.list[1].paused, setup.id);
+        assert_eq!(pending.list[1].paused(), setup.id);
         // Start another fight on the same row and finish it. The first setup still exists.
         let mut another = ended(&fights[0], 25);
         another.plan = pending.list[1].place.clone();
@@ -862,7 +862,7 @@ fn starting_another_fight_completes_the_line_even_with_an_older_setup() {
         let copied = rows(&mut page, next, &book, &plan);
         assert_eq!(copied.list.len(), 1);
         assert_eq!(copied.list[0].link.as_ref().unwrap().words, dawn.trim_end());
-        assert_eq!(copied.list[0].paused, None);
+        assert_eq!(copied.list[0].paused(), None);
     }
 }
 
@@ -901,6 +901,52 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
         assert!(labels.eq(expected));
     };
     days(&mut road, ["Day 1 · Travel", "Day 2 · Travel"]);
+    // Start another fight from Encounters. A separate setup reserves only its own day.
+    let lines = road.page.it.open_plan(&road.book, &shown, None);
+    let waiting = |slot: usize| SavedRunInfo {
+        standing: Standing::Unfinished,
+        round: 0,
+        plan: lines.list[slot].place.clone(),
+        ..ended(&bridge, 50 + slot as u128)
+    };
+    for (setups, free) in [
+        (vec![waiting(0)], Some(1usize)),
+        (vec![waiting(1)], Some(0)),
+        (vec![waiting(0), waiting(1)], None),
+        (vec![], Some(0)),
+    ] {
+        let another = RoadFight {
+            source: fight.source,
+            targets: fight.targets.clone(),
+            runs: SavedRuns::new(setups),
+        };
+        let placed = road
+            .page
+            .it
+            .road_at_begin(&mut road.book, session, &another);
+        assert_eq!(
+            placed.map(|result| result.unwrap().0),
+            free.map(|slot| marks[slot].clone()),
+            "an unplanned fight takes the first free day"
+        );
+        let view = Plan {
+            targets: another.targets.clone(),
+            fights: std::slice::from_ref(&bridge),
+            saved_runs: &another.runs,
+            ..Plan::empty(Revised::new(()).revision())
+        };
+        let rows = road.page.it.open_plan(&road.book, &view, None);
+        assert_eq!(rows.list.len(), 2);
+        for (slot, row) in rows.list.iter().enumerate() {
+            assert_eq!(row.holds(None), free == Some(slot));
+            assert!(row.holds(Some(lines.list[slot].place.as_ref().unwrap())));
+        }
+        // Plan inserts before the first pending fight, including one with a setup.
+        assert_eq!(
+            rows.fight_line(None, None).unwrap().mark.as_ref(),
+            Some(&marks[0])
+        );
+    }
     assert!(
         road.book
             .edit_event(&journey, |e| e.title = "To sea".into())
