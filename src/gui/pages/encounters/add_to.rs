@@ -14,7 +14,7 @@ pub(crate) const LABEL: &str = "Add to encounter…";
 const NAME_WIDTH: usize = 28;
 
 /// The part of the window that asked. The result shows at its foot.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum From {
     Library,
     World,
@@ -24,7 +24,8 @@ pub(crate) enum From {
 #[derive(Default)]
 pub(crate) struct State {
     form: Option<Form>,
-    number: Option<(From, Uuid, Result<i64, String>)>,
+    /// At most one unfinished count per reader. Selecting another creature ends it.
+    numbers: HashMap<From, (Uuid, Result<i64, String>)>,
     /// The newest result, for the page that asked. It ends when the DM leaves that page.
     added: Option<(ResultOrder, From, crate::Page)>,
 }
@@ -53,6 +54,13 @@ pub(crate) fn offered(root: &SplatRoot, index: &ContentIndex, at: usize) -> bool
     newcomer(root, index, at).is_some()
 }
 
+/// A different encounter may still accept a creature that this draft cannot take.
+pub(crate) fn direct_blocked(root: &SplatRoot, from: From, id: Uuid) -> Option<String> {
+    blocked(root, id)
+        .or_else(|| root.app.encounters.cannot_add_from_library(id))
+        .or_else(|| count(root, from, id).err().map(str::to_owned))
+}
+
 /// Why it waits: two files have its id, or no encounter can take it.
 pub(crate) fn blocked(root: &SplatRoot, creature: Uuid) -> Option<String> {
     let files = root.app.lookup.index().and_then(|index| {
@@ -62,48 +70,72 @@ pub(crate) fn blocked(root: &SplatRoot, creature: Uuid) -> Option<String> {
     files.or_else(|| root.app.encounters.cannot_join(creature))
 }
 
-/// `Add to <name>`: the open encounter takes the creature with one press.
-pub(crate) fn open_label(root: &SplatRoot) -> Option<String> {
+/// One destination for the reader, row commands and drops, including the selected group.
+pub(crate) fn words(root: &SplatRoot, creature: &str) -> (String, String) {
     let page = &root.app.encounters;
-    let (id, name) = page.open_place()?;
-    let plain = splat_encounters_ui::encounters::shown_name(page.encounter_name(id)?);
-    let name = if name == plain {
-        crate::matching::cut_around(&name, 0, NAME_WIDTH)
-    } else {
-        crate::matching::cut_from(&name, name.len(), NAME_WIDTH, NAME_WIDTH)
+    let Some((key, name)) = page.library_destination() else {
+        return (LABEL.into(), format!("Add {creature} to an encounter…"));
     };
-    Some(format!("Add to {name}"))
+    let full = format!("Add {creature} to {name}");
+    let suffix = page.open.title().is_some_and(|(open, plain)| {
+        key == open && name != splat_encounters_ui::encounters::shown_name(&plain)
+    });
+    let name = if suffix {
+        crate::matching::cut_from(&name, name.len(), NAME_WIDTH, NAME_WIDTH)
+    } else {
+        crate::matching::cut_around(&name, 0, NAME_WIDTH)
+    };
+    (format!("Add to {name}"), full)
 }
 
-/// The act of a reader: its words, and its name with the creature in it.
-pub(crate) fn words(root: &SplatRoot, creature: &str) -> (String, String) {
-    match root.app.encounters.open_place().zip(open_label(root)) {
-        Some(((_, name), label)) => (label, format!("Add {creature} to {name}")),
-        None => (LABEL.into(), format!("Add {creature} to an encounter…")),
+/// A drop uses the count of this Lookup result only. Recheck the exact file at release.
+pub(crate) fn drop_entry(root: &mut SplatRoot, roster: Roster, file: &kit::drag::Entry) {
+    let amount = count(root, From::Lookup, file.id);
+    let page = &mut root.app.encounters;
+    let add = page
+        .drop_adds(roster, file)
+        .and_then(|id| page.add_from_reader(id, amount?));
+    if let Err(why) = add {
+        page.open.row_acts.refuse(why);
     }
 }
 
-/// Add to the open encounter. With none open, ask.
+/// With an editor beside the reader, use the same row action as a drop. An open group is
+/// still the destination when the DM has moved to another page.
 pub(crate) fn press(root: &mut SplatRoot, creature: Uuid, from: From, cx: &mut Context<SplatRoot>) {
-    let open = root.app.encounters.open_place();
-    let count = count(root, from, creature);
-    let (Some((to, _)), Ok(count)) = (open, count) else {
-        return ask(root, creature, from, cx);
+    let Ok(count) = count(root, from, creature) else {
+        return;
     };
     let page = &mut root.app.encounters;
-    match page.add_to_encounter(Some(to), creature, count) {
-        Ok(result) => {
-            added(root, to, result, from);
-            cx.notify();
-        }
-        // The question says why, and has the other encounters.
-        Err(why) => {
-            ask(root, creature, from, cx);
-            if let Some(form) = &mut root.pages.encounters.add_to.form {
-                form.error = Some(why);
+    let Some((key, _)) = page.library_destination() else {
+        return ask(root, creature, from, cx);
+    };
+    let beside = root.app.page == crate::Page::Encounters;
+    let roster = page.open.draft.as_ref().filter(|draft| draft.key == key);
+    let result = if let Some(draft) = roster.filter(|_| !beside) {
+        let id = draft.id;
+        page.add_to_encounter(Some(id), creature, count)
+            .map(|result| {
+                added(root, id, result, from);
+            })
+    } else {
+        page.add_from_reader(creature, count).map(|result| {
+            if !beside {
+                page.open.row_acts.offer("Open draft", |page| {
+                    page.resume_open();
+                    page.asks.push(crate::requests::Ask::Encounters);
+                });
+                root.pages.encounters.add_to.added = Some((result, from, root.app.page));
             }
+        })
+    };
+    if let Err(why) = result {
+        ask(root, creature, from, cx);
+        if let Some(form) = &mut root.pages.encounters.add_to.form {
+            form.error = Some(why);
         }
     }
+    cx.notify();
 }
 
 /// Keep the result beside the creature. It leads to the encounter, unless that is on screen too.
@@ -145,32 +177,31 @@ pub(super) fn poll(root: &mut SplatRoot) {
     let visible = |from| match from {
         From::Library => page == crate::Page::Library,
         From::World => page == crate::Page::World,
-        From::Lookup => root.app.lookup.open || page == crate::Page::Screen,
+        From::Lookup => root.app.lookup.drawn(),
     };
     state.added = state
         .added
         .filter(|(_, from, on)| *on == page && visible(*from));
-    if let Some((from, id, _)) = &state.number {
+    state.numbers.retain(|from, (id, _)| {
         let current = match from {
-            From::Library => root
-                .app
-                .library
-                .open_note()
-                .and_then(|note| note.entry.as_ref())
-                .map(|entry| entry.id),
+            From::Library => root.app.library.open_id(),
             From::Lookup => root.app.lookup.current_id(),
             From::World => root.app.world_page.reader.showing(),
         };
-        if !visible(*from) || current != Some(*id) || root.app.encounters.has_run() {
-            state.number = None;
-        }
-    }
+        visible(*from) && current == Some(*id) && !root.app.encounters.has_run()
+    });
+}
+
+/// Trackers can cover Lookup without ending its visit.
+fn shown_add(root: &SplatRoot) -> Option<(ResultOrder, From)> {
+    let (id, from, page) = root.pages.encounters.add_to.added?;
+    let covered = from == From::Lookup && root.app.lookup.on_trackers();
+    (page == root.app.page && !covered).then_some((id, from))
 }
 
 /// Whether the result `id` is on screen beside the creature.
 pub(crate) fn shows(root: &SplatRoot, id: ResultOrder) -> bool {
-    let added = root.pages.encounters.add_to.added;
-    added.is_some_and(|(shown, _, page)| shown == id && page == root.app.page)
+    shown_add(root).is_some_and(|(shown, _)| shown == id)
 }
 
 /// The result of the last add from this part of the window.
@@ -180,10 +211,20 @@ pub(crate) fn results(root: &SplatRoot, from: From, cx: &Context<SplatRoot>) -> 
         From::World => "world-encounter-add",
         From::Lookup => "lookup-encounter-add",
     };
-    let added = root.pages.encounters.add_to.added;
-    let own = added.filter(|(_, asked, _)| *asked == from);
-    let acts = root.app.encounters.acts.newest_first();
-    let acts = acts.filter(|act| own.is_some_and(|(shown, ..)| shown == act.id));
+    let Some((shown, _)) = shown_add(root).filter(|(_, asked)| *asked == from) else {
+        return Vec::new();
+    };
+    let page = &root.app.encounters;
+    if let Some(row) = page.row_results().find(|act| act.id == shown) {
+        return kit::acts(
+            id,
+            [row],
+            cx,
+            |root| &mut root.app.encounters,
+            |page| &mut page.open.row_acts,
+        );
+    }
+    let acts = page.acts.newest_first().filter(|act| act.id == shown);
     kit::acts(
         id,
         acts,
@@ -196,11 +237,13 @@ pub(crate) fn results(root: &SplatRoot, from: From, cx: &Context<SplatRoot>) -> 
 const WRONG: &str = "Correct the creature count first.";
 
 fn number(root: &SplatRoot, from: From, creature: Uuid) -> Result<i64, String> {
-    let value = &root.pages.encounters.add_to.number;
-    value
-        .as_ref()
-        .filter(|(who, id, _)| (*who, *id) == (from, creature))
-        .map_or(Ok(1), |(_, _, n)| n.clone())
+    root.pages
+        .encounters
+        .add_to
+        .numbers
+        .get(&from)
+        .filter(|(id, _)| *id == creature)
+        .map_or(Ok(1), |(_, n)| n.clone())
 }
 
 pub(crate) fn count(root: &SplatRoot, from: From, creature: Uuid) -> Result<u64, &'static str> {
@@ -209,37 +252,65 @@ pub(crate) fn count(root: &SplatRoot, from: From, creature: Uuid) -> Result<u64,
         .map_err(|_| WRONG)
 }
 
+pub(crate) fn copies(root: &SplatRoot, from: From, id: Uuid) -> String {
+    count(root, from, id)
+        .map(crate::encounters::times)
+        .unwrap_or_default()
+}
+
+/// Menu items stand away from the count field.
+pub(crate) fn menu_label(root: &SplatRoot, from: From, id: Uuid, label: &str) -> SharedString {
+    match count(root, from, id) {
+        Ok(n) if n > 1 => format!("{label} · {n} creatures").into(),
+        _ => label.to_owned().into(),
+    }
+}
+
 fn range() -> std::ops::RangeInclusive<i64> {
     1..=i64::try_from(MAX_COUNT).expect("the largest encounter count fits a stepper")
 }
 
-pub(crate) fn counted(
+pub(crate) fn counter(
     root: &SplatRoot,
     from: From,
     creature: Uuid,
-    button: AnyElement,
     cx: &Context<SplatRoot>,
-) -> (AnyElement, Pixels) {
+) -> Option<kit::Stepper> {
     if root.app.encounters.has_run() || !root.app.encounters.joins_many(creature) {
-        return (button, gpui::px(0.));
+        return None;
     }
     let n = number(root, from, creature);
     let update = kit::on_edit(
         cx,
         move |root: &mut SplatRoot, next: &Result<i64, String>| {
-            root.pages.encounters.add_to.number = Some((from, creature, next.clone()));
+            root.pages
+                .encounters
+                .add_to
+                .numbers
+                .insert(from, (creature, next.clone()));
         },
     );
     let id = name_id(format!("start-count-{from:?}-{creature}"));
     let stepper = kit::Stepper::new(id, "How many to fight", *n.as_ref().unwrap_or(&1), range())
         .review(n.as_ref().err().map(String::as_str), update);
-    let width = kit::stepper::MIN_WELL + kit::stepper::well_offset() * 2.0 + XS;
-    let pair = kit::h_flex()
+    Some(stepper)
+}
+
+pub(crate) fn counter_width() -> Pixels {
+    kit::stepper::MIN_WELL + kit::stepper::well_offset() * 2.0
+}
+
+/// A count travels with its action when the line wraps.
+pub(crate) fn counted(button: AnyElement, counter: Option<kit::Stepper>) -> AnyElement {
+    let Some(counter) = counter else {
+        return button;
+    };
+    kit::h_flex()
         .flex_none()
         .gap(XS)
         .child(button)
-        .child(stepper);
-    (pair.into_any_element(), width)
+        .child(counter)
+        .into_any_element()
 }
 
 fn add(root: &mut SplatRoot, to: Option<Uuid>) {

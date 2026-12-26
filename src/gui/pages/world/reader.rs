@@ -1184,9 +1184,7 @@ pub(crate) fn lookup_header(
     let find = find.then(|| host.jump(root).find.clone());
     let name = entry::name_line(&title, changes.then(|| type_words(item)));
     let sections = changes.then(|| sections::menu(root, host, campaign.id, id, cx));
-    let mut first: Vec<_> = fight_item(root, host, item, index, cx)
-        .into_iter()
-        .collect();
+    let mut first = reader_items(root, host, at, index, cx);
     if changes && !root.app.lookup.reader.edits_values() {
         // The controls stand at the top of the note, which can be far above the view.
         let edit = act(cx, move |root, _, _, window, cx| {
@@ -1233,7 +1231,7 @@ fn pin_in_menu(root: &SplatRoot, host: Host, index: &ContentIndex, at: usize) ->
         && add_to::offered(root, index, at)
 }
 
-/// The act of a fight. With no run open, a note without a stat block has it in its menu.
+/// Start or join a fight from a reader.
 fn press_fight(
     host: Host,
     id: Uuid,
@@ -1251,21 +1249,38 @@ fn press_fight(
     })
 }
 
-fn fight_item(
+/// A note without a stat block starts a fight from the menu. With a draft open, the
+/// menu keeps a way to choose another encounter.
+fn reader_items(
     root: &mut SplatRoot,
     host: Host,
-    item: &Item,
+    at: usize,
     index: &ContentIndex,
     cx: &mut Context<SplatRoot>,
-) -> Option<(Order, kit::MenuItem)> {
-    let fight = host.reader(root).title_facts(item, index).fight?;
-    let start = host.reader(root).sides.is_none() && fight.creature.is_none();
-    start.then(|| {
+) -> Vec<(Order, kit::MenuItem)> {
+    let item = &index.items[at];
+    let mut items = Vec::new();
+    let reader = host.reader(root);
+    if reader.sides.is_none()
+        && let Some(fight) = reader.title_facts(item, index).fight
+        && fight.creature.is_none()
+    {
         let start = kit::MenuItem::new("Start fight")
             .blocked(root.app.encounters.unplanned_blocked(&fight))
             .on_click(press_fight(host, item.entry.id, cx));
-        (Order::Own, start)
-    })
+        items.push((Order::Own, start));
+    }
+    if root.app.encounters.editor_open() && add_to::offered(root, index, at) {
+        let (id, from) = (item.entry.id, host.adds());
+        let ask = add_to::menu_label(root, from, id, add_to::LABEL);
+        let choose = kit::MenuItem::new(ask)
+            .blocked(add_to::blocked(root, id))
+            .on_click(super::act(cx, move |root, _, _, _, cx| {
+                add_to::ask(root, id, from, cx);
+            }));
+        items.push((Order::Own, choose));
+    }
+    items
 }
 
 fn acts_of(
@@ -1289,16 +1304,19 @@ fn acts_of(
     let reader = host.reader(root);
     let facts = reader.title_facts(item, index);
     let mut actions = Vec::new();
+    let starting = reader.sides.is_none();
     let from = host.adds();
+    let copies = add_to::copies(root, from, id);
+    let mut counter = add_to::counter(root, from, id, cx);
     if let Some(fight) = &facts.fight
-        && (reader.sides.is_some() || fight.creature.is_some())
+        && (!starting || fight.creature.is_some())
     {
         let name = &fight.name;
         let refused = fight.refused(index);
-        let button = if reader.sides.is_none() {
+        let button = if starting {
             quiet("world-start-fight", "Start fight")
                 .icon(icons::RUN)
-                .name(format!("Start a fight with {name}"))
+                .name(format!("Start a fight with {copies}{name}"))
                 .blocked(
                     refused
                         .or_else(|| root.app.encounters.unplanned_blocked(fight))
@@ -1316,20 +1334,23 @@ fn acts_of(
         };
         let press = press_fight(host, id, cx);
         let button = button.on_click(press).into_any_element();
-        actions.push(add_to::counted(root, from, id, button, cx).0);
+        actions.push(add_to::counted(button, counter.take()));
     }
     if add_to::offered(root, index, at) {
-        let (label, name) = add_to::words(root, &item.entry.name);
+        let (label, name) = add_to::words(root, &format!("{copies}{}", item.entry.name));
         let add = kit::Button::quiet(host.id("world-add-to-encounter"), label)
+            .fit()
             .density(theme::Density::Read)
             .flush()
             .icon(icons::ADD)
             .name(name)
-            .blocked(add_to::blocked(root, id))
+            .blocked(add_to::direct_blocked(root, from, id))
             .on_click(super::act(cx, move |root, _, _, _, cx| {
                 add_to::press(root, id, from, cx);
             }));
         actions.push(add.into_any_element());
+        // Beside an editor the draft action replaces Start fight. Its count stays editable.
+        actions.extend(counter.map(IntoElement::into_any_element));
     }
     actions.extend(pin.flatten());
     if facts.add_log {
@@ -1378,9 +1399,7 @@ fn title_line(
     if root.app.world_note_marked(id) {
         actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
     }
-    let first = fight_item(root, host, item, index, cx)
-        .into_iter()
-        .collect();
+    let first = reader_items(root, host, at, index, cx);
     let more = kit::focus::own_handle(&host.id("world-file-more"), window, cx);
     let menu = super::files::title_menu(root, host, item, campaign, first, &more, cx);
     let facts = host.reader(root).title_facts(item, index);

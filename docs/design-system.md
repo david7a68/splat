@@ -1981,10 +1981,11 @@ A creature that the campaign uses offers `Start fight`, or `Add to fight` while 
 World note with a link to the campaign's creature, and opens it in World.
 
 **Add to encounter…** is on each creature that the campaign uses, also a built-in one: in the reader and the
-row menu of the Library and Lookup, and in World for an NPC with a stat block. While an encounter is open in
-the editor, the act of the reader in Lookup and World is **Add to <name>**, which adds with one press. The
-Library and the row menus have both. The dialog asks how many and shows up to six encounters: the open one,
-the planned ones, the drafts, then the others in Ready. A draft of a planned one keeps its place. New drafts are
+row menu of the Library and Lookup, and in World for an NPC with a stat block. With the editor open,
+**Add to <name>** adds to the selected group or the starting roster in one press. Use **Add to encounter…**
+in the reader or row menu to choose the starting roster or another encounter. The dialog asks how many and
+shows up to six encounters. It shows the open encounter first, then planned encounters, drafts and the
+others in Ready. A draft of a planned encounter keeps its place. New drafts are
 in the order of their names, and the others keep the order of the list, here and in Encounters. The first
 one has the keyboard. The search finds the rest. Show a draft’s roster and difficulty in both lists.
 Keep the same label on the choice, the button that adds the creature and the result.
@@ -1992,9 +1993,13 @@ Keep the same label on the choice, the button that adds the creature and the res
 creature, and the keyboard is in the name. The creature goes in the draft of the encounter as a click in the
 search of the editor adds it: it counts up the last row when that row is this creature with no changes, else it
 is a new row. Splat writes no file: the DM saves in the editor. The result has **Undo**, which takes back only
-that count or row and refuses if the row changed. It has **Open encounter** too while the encounter is not on screen. The number beside **Start
-fight** is for all these acts. In the reader of the Library with an open draft, it is beside **Add to <name>**,
-the first act that uses it. An NPC joins only once.
+that count or row and refuses if the row changed. The result can take the DM back to the editor with
+**Open encounter** or **Open draft**. Before a fight, the count applies to all these actions. Show it
+beside the first action that uses it, **Start fight** or **Add to <name>**. Keep it visible even when
+that action moves into More. The count belongs to
+one creature in one reader. A second reader keeps its own number and unfinished input. A different entry,
+closing that reader or starting a fight ends the count. For several copies, name the count in the menu,
+the accessible action and the drag preview. An NPC joins only once.
 
 **A draft and its file.** An action that uses the saved words of an entry waits for the draft of that entry
 alone: `Save or discard the changes to this entry first.` An Undo that takes away or changes a file, and `Copy
@@ -2083,8 +2088,10 @@ the history. A press or Enter closes the list and gives the keyboard to the read
 search that is not ready. A closed list has `Show <N> results`; a list of one has a down arrow beside
 Search, so that its row can still be dragged. An open note that an edit took out of the results stays, with
 `Outside these results`. The row menu has what the reader offers for the same entry: `Open in <page>`, `Pin to DM screen…`,
-`Add to fight` during a fight, `Copy link`, `Add to <name>` for the open encounter or group, and `Add to
-encounter…`. Beside the editor it has only the roster or the group that takes the creature. `Add to fight`
+`Add to fight` during a fight, `Copy link`, `Add to <name>` for the selected group or the starting roster,
+and `Add to encounter…` to choose a starting roster or a new encounter. Both Add commands stay in the
+menu beside the editor. Ctrl+Z can take back an addition while Lookup shows its result. When Trackers
+covers Lookup and the editor is on another page, the first press names the change. `Add to fight`
 waits while several files have the id of the creature, and its reason names them. The menu leaves the mark on
 the open row, and Ctrl+C copies the marked row. A
 drop and the copy both check the file and the heading again.
@@ -3149,7 +3156,8 @@ side, including Party.
 **Add participants** has three tabs. Creatures searches by name and details, with filters and three orders: Name
 (Best match while the DM searches), CR and Recent. Open CR and Type directly beside Filter. A result gives the size and type with its stats and says
 how many are already in the chosen roster or group. Mark the first match. Arrows move the mark. Show
-`Enter` on its Add button and the difficulty with one more creature (`After add · XP 450 · Low`).
+`Enter` on its Add button and the difficulty with the requested number of creatures (`After add · XP 450 · Low`).
+For a search such as `6 goblin minion`, use six in the result, the stat block, the Add menu and the XP preview.
 Hover or focus on another Add button gives the same preview for that creature.
 
 In a wide window the stat block follows the mark. Keep the roster and difficulty in view. When space runs

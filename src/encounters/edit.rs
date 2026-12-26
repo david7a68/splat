@@ -648,10 +648,41 @@ impl Encounters {
         count: u64,
         separate: bool,
     ) -> Option<String> {
-        let creature = self.snapshot.as_ref()?.creature(id)?;
         let table = self.add_table(roster)?;
+        let why = self.add_to_table(table, id, count, separate).err();
+        if why.is_none() {
+            self.ask_search();
+        }
+        why
+    }
+
+    /// A drop or a reader adds to the same table as the finder and keeps the current focus.
+    pub fn add_from_reader(&mut self, id: Uuid, count: u64) -> Result<design::ResultOrder, String> {
+        let table = self.adding().ok_or(STILL_READING)?;
+        self.add_to_table(table, id, count, false)?;
+        Ok(self
+            .open
+            .row_acts
+            .newest_first()
+            .next()
+            .expect("this add")
+            .id)
+    }
+
+    fn add_to_table(
+        &mut self,
+        table: Table,
+        id: Uuid,
+        count: u64,
+        separate: bool,
+    ) -> Result<(), String> {
+        let creature = self
+            .snapshot
+            .as_ref()
+            .and_then(|all| all.creature(id))
+            .ok_or(STILL_READING)?;
         if let Some(why) = self.cannot_add(table, creature) {
-            return Some(why);
+            return Err(why);
         }
         let (name, party) = (creature.name.clone(), creature.party);
         let more = creature.can_repeat() && !separate;
@@ -665,8 +696,7 @@ impl Encounters {
             self.recent.insert(0, id);
             self.recent.truncate(12);
         }
-        self.ask_search();
-        None
+        Ok(())
     }
 
     /// Add a creature that the last read of the campaign may not hold yet.
@@ -686,9 +716,7 @@ impl Encounters {
         let place = match table {
             Table::Roster => String::new(),
             Table::Group(id) => self
-                .group(id)
-                .map(|group| group.title())
-                .filter(|name| !name.is_empty())
+                .editor_group_label(id)
                 .map_or_else(String::new, |name| format!(" to {name}")),
         };
         let copy = self.open.copying_row();
@@ -696,15 +724,15 @@ impl Encounters {
         let last = more.then(|| counts_up(self.rows(table), &new, &snapshot.catalogue, waits));
         let last = last.flatten();
         let label = format!("Undo add {name}");
+        let many = times(new.number());
+        let mut words = format!("Added {many}“{name}”{place}.");
         let Some(last) = last else {
-            let many = times(new.number());
-            let words = format!("Added {many}“{name}”{place}.");
             self.append(table, vec![new], &Sides::default(), (words, label));
             return;
         };
         let (key, count) = (last.key.clone(), last.number() + new.number());
         self.row_added = Some(key.clone());
-        let words = format!("Added “{name}”{place}. Count is now {count}.");
+        words += &format!(" Count is now {count}.");
         self.row_act(table, &key, (words, label), &Sides::default(), |rows| {
             let last = rows.last_mut().expect("the row that takes one more");
             last.count = RowCount::new(count);
