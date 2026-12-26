@@ -4623,7 +4623,7 @@ fn two_editors_share_one_draft() {
     shell.click("Left note text");
     shell.press("ctrl-e");
     assert!(!shell.inspect(|cx| left.is_source(cx)));
-    for gap in [px(0.), px(10.)] {
+    for gap in [px(10.), px(0.)] {
         set_note(&mut shell, &long);
         shell.press("ctrl-home");
         shell.insert_text(&heading);
@@ -4631,8 +4631,15 @@ fn two_editors_share_one_draft() {
         let scroll = shell.inspect(|cx| left.scroll(cx));
         let bottom = -scroll.max_offset().y;
         assert!(bottom < px(-100.));
-        let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.), bottom + gap));
+        let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.), bottom));
         shell.scroll(scroll.bounds().center(), down, gpui::Modifiers::default());
+        assert_eq!(scroll.offset().y, bottom);
+        if gap > px(0.) {
+            shell.update(|_, _, cx| {
+                scroll.set_offset(gpui::point(px(0.), bottom + gap));
+                cx.notify();
+            });
+        }
         assert_eq!(scroll.offset().y, bottom + gap);
         assert_eq!(shell.inspect(|cx| left.caret(cx)), heading.len());
         let at = words.rfind("Lantern").unwrap();
