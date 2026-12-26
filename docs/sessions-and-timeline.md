@@ -378,10 +378,16 @@ a line, then add a saved fight with **Fight**. The first press removes
 the link. The next undoes the typing. A tick on a scene is also an edit.
 Saving keeps this history.
 
-**Undo any typing mistakes first.** Moving or removing a plan item,
-adding rewards, updating event links and **Carry over** start a new
-typing history in the note they change. So does loading a version changed
-outside Splat. After that, Ctrl+Z cannot restore earlier words.
+**Undo any typing mistakes first.** When another command rewrites the note,
+it starts a new typing history. Examples include renaming the session,
+changing its date or number, moving or removing a plan item and adding a
+fight from **Encounters** or a journey check. The same rule applies to
+changing a thread from World, adding rewards, updating event links and
+**Carry over**.
+
+Use **Ctrl+Z** before you open another session. Switching sessions usually
+ends the typing history. Loading a version changed outside Splat also ends
+it. After that, Ctrl+Z cannot restore earlier words.
 
 Use the **Undo** that names the action to reverse it. For example, Undo
 of a move keeps later typing elsewhere in the note. A named Undo or Redo

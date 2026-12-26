@@ -4127,6 +4127,10 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
   Redo for typing. Examples include moving or removing a plan item, adding rewards, updating
   event links and **Carry over**. A named Undo or Redo that rewrites the note also ends the
   typing history, even for an insertion. Loading another version of the file ends it too.
+  Opening another session normally ends the typing history. Splat can keep the draft for a
+  live rewards, reload or discard Undo. On return, it reuses that draft only if the session
+  ID is unique, the draft is saved, the Undo still applies and the file still holds the same
+  text. The file can have moved.
 
 A key that adds, moves or takes away marks acts only when the note then shows the same words, and each block that
 the DM did not select keeps its kind, level, parent, number and style. An item that begins a list keeps the number
