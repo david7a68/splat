@@ -1324,6 +1324,20 @@ pub(super) fn register(target: Target) -> impl IntoElement {
     })
 }
 
+/// Only the text input is a search. Its Clear button has its own handle.
+pub(super) fn is_search(field: &FocusHandle, window: &Window, cx: &App) -> bool {
+    let Some(layer) = super::layer::get(window, cx) else {
+        return false;
+    };
+    layer.find.targets.iter().any(|(target, _)| match target {
+        Target::Search(_, input) => {
+            let input = input.read(cx);
+            input.is_editable() && input.focus_handle(cx) == *field
+        }
+        Target::Text(_) => false,
+    })
+}
+
 /// Empties the search on screen that has this id, and gives it the keyboard.
 pub(super) fn clear_search(id: &gpui::ElementId, window: &mut Window, cx: &mut App) {
     let search = drawn(window, cx)

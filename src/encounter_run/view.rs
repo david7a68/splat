@@ -587,7 +587,10 @@ impl Run {
     }
 
     pub fn step_selection(&mut self, delta: isize) {
-        if let Some(row) = self.beside_in_order(self.page.selected, delta) {
+        // Selecting the same row again would give Enter to Amount at either end.
+        if let Some(row) = self.beside_in_order(self.page.selected, delta)
+            && row != self.page.selected
+        {
             self.select(row);
         }
     }
