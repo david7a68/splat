@@ -70,7 +70,7 @@ pub fn condition_names(value: &Value) -> Vec<String> {
         .flatten()
         .map(|v| {
             if let Some(name) = v.as_str().or_else(|| v["name"].as_str()) {
-                name.to_owned()
+                crate::combat::condition_label(name, v.get("level").and_then(Value::as_u64))
             } else {
                 super::yaml::words(v).unwrap_or_default().trim().to_owned()
             }
