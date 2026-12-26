@@ -431,12 +431,11 @@ impl SplatRoot {
         app.route_rolls(ctx);
         let rolled = app.number_preview().cloned();
         let run = app.encounters.run().filter(|_| app.page == Page::Run);
-        let turn = run.map(|run| (run.revision().revision(), run.page.selected));
         kit::roll_link::show(
             ctx,
             rolled,
             run.and_then(|run| run.card_roll()),
-            turn,
+            run.map(|run| run.roll_owner()),
             window,
             cx,
         );

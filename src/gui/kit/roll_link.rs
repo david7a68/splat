@@ -1,5 +1,6 @@
 use super::markdown::{Host, hash};
 use super::{focus, target};
+use crate::encounter_run::RollOwner;
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, TypeFace,
     XS, colors,
@@ -19,12 +20,11 @@ const PRESSED: Slot<Pressed> = Slot::new("number-pressed");
 const SHOWN: Slot<(Pressed, SharedString)> = Slot::new("number-shown");
 const ANSWER: Slot<Arc<rolls::NumberPreview>> = Slot::new("roll-answer");
 
-type Fight = (crate::design::memo::Revision, usize);
-type Offer = (Rc<rolls::Ask>, Option<Fight>);
+type Offer = (Rc<rolls::Ask>, Option<RollOwner>);
 
 #[derive(Default)]
 pub(super) struct RollMenu {
-    fight: Option<Fight>,
+    fight: Option<RollOwner>,
     opened: Option<Offer>,
 }
 
@@ -43,7 +43,7 @@ pub(crate) fn show(
     ctx: &StateContext,
     rolled: Option<Arc<rolls::NumberPreview>>,
     live: Option<&rolls::Rolled>,
-    fight: Option<Fight>,
+    fight: Option<RollOwner>,
     window: &mut Window,
     cx: &mut App,
 ) {

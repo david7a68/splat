@@ -560,9 +560,18 @@ fn controls<V: Host>(
     let choices = choices
         .child(die(20, "Crit"))
         .child(die(1, "Miss"))
-        .child(kit::help(
-            "Tab to a number. Shift+F10 offers modes for that roll.",
-        ));
+        .child(kit::RollNumber::new(
+            "g-roll-number",
+            "+3",
+            theme::Type::Numeral,
+            splat_content::content::dice_text::RollLink::d20(
+                splat_content::content::dice_text::D20::Skill,
+                3,
+                "Stealth",
+            ),
+            "Wolf".into(),
+        ))
+        .child(kit::help("Shift+F10 on +3 shows the roll modes."));
     let saved = kit::PaneStop::new("g-saved");
     let undo_save = kit::on_act(cx, |root| {
         root.gallery_mut().record("Undo save Bridge Ambush");
