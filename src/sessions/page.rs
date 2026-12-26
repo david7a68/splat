@@ -3004,6 +3004,27 @@ mod tests {
         assert_eq!(sessions.folder_problem(), None);
         assert!(sessions.notes.is_empty() && sessions.draft.is_none());
         assert!(sessions.links().is_empty());
+
+        // A link alone must offer the choice. Only an explicit save leaves it behind.
+        let empty = a.path.join("Empty");
+        let link = empty.join("One.md");
+        std::os::unix::fs::symlink(&one.path, &link).unwrap();
+        sessions.refresh();
+        sessions.set_folder_text("Elsewhere");
+        let question = sessions.folder_question();
+        sessions.folder_act(&book, FolderAct::Save);
+        assert_eq!(crate::sessions::folder(&a).unwrap(), empty);
+        let elsewhere = a.path.join("Elsewhere");
+        assert!(!elsewhere.exists());
+        sessions.folder_act(&book, FolderAct::WithoutMoving);
+        assert_eq!(
+            crate::sessions::folder(&a).unwrap(),
+            elsewhere,
+            "Save without moving must leave a linked note in place"
+        );
+        assert!(question.unwrap().contains("keeps 1 file."));
+        assert!(sessions.folder_problem().is_none());
+        assert!(link.is_symlink() && one.path.exists() && !elsewhere.join("One.md").exists());
     }
 
     #[test]
