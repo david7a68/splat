@@ -1446,18 +1446,23 @@ mod tests {
     #[test]
     fn a_refused_delete_keeps_the_recording_and_its_result() {
         let folder = tempfile::tempdir().unwrap();
-        let recordings = folder.path().join("Recordings");
-        fs::create_dir(&recordings).unwrap();
+        let session = Uuid::from_u128(1);
+        let recordings = super::super::clip::recordings_folder(folder.path(), session);
+        fs::create_dir_all(&recordings).unwrap();
         let [recording, other] = ["Evening.wav", "Dawn.wav"].map(|name| recordings.join(name));
         let summary = processing::summary_path(&recording);
         fs::write(&recording, crate::recording::wav_bytes(&[100])).unwrap();
         fs::write(&summary, "The session summary").unwrap();
         let transcript = "## 00:00:00\nDusk.\n## 00:10:00\nNight.\n";
         fs::write(processing::transcript_path(&other), transcript).unwrap();
-        let mut page = Sessions::default();
+        let mut page = Sessions {
+            folder: Some(folder.path().to_owned()),
+            selected: Some(session),
+            ..Sessions::default()
+        };
         let ends = |page: &mut Sessions, recording: &Path, result| {
             let job = Job::held(recording.to_owned(), processing::Progress::Reading);
-            page.job = Some((job, Uuid::from_u128(1)));
+            page.job = Some((job, session));
             page.finish_job(result);
         };
         let word = |page: &Sessions| page.clip_line().map(|(clip, _)| clip.status().word);
@@ -1472,6 +1477,37 @@ mod tests {
         assert_eq!(word(&page), Some("Processing failed"));
         page.dismiss_notice(&other);
         assert_eq!(word(&page), Some("Processed"));
+        // A failed job still advanced the transcript. Continue can finish it in the same reader.
+        let write = |done, words| {
+            let text =
+                format!("---\ntranscript_parts_done: {done}\ntranscript_parts: 3\n---\n\n{words}");
+            fs::write(processing::transcript_path(&recording), text).unwrap();
+        };
+        write(1, "## 00:00:00\nDusk.");
+        page.read_made(&recording, Made::Transcript);
+        assert_eq!(page.reading.as_ref().unwrap().short_of, Some((1, 3)));
+        write(2, transcript);
+        ends(&mut page, &recording, Err("Busy.".into()));
+        let partial = page.reading.as_ref().unwrap();
+        assert_eq!(partial.short_of, Some((2, 3)), "show what was saved");
+        assert_eq!(partial.parts.len(), 2);
+        page.read_part(1);
+        write(
+            3,
+            "## 00:00:00\nDusk.\n## 00:10:00\nNight.\n## 00:20:00\nDawn.",
+        );
+        ends(&mut page, &recording, Ok(None));
+        let complete = page.reading.as_ref().unwrap();
+        assert!(complete.short_of.is_none() && complete.full_text.contains("Dawn."));
+        assert_eq!(complete.part, 1);
+        // Reprocessing may drop a previous review entirely.
+        let review = Made::Review.path(&recording);
+        fs::write(&review, "Old review.").unwrap();
+        page.read_made(&recording, Made::Review);
+        fs::remove_file(&review).unwrap();
+        ends(&mut page, &recording, Ok(None));
+        assert!(page.reading.is_none());
+        assert_eq!(page.reveal_recording.as_ref(), Some(&recording));
         let delete = |page: &mut Sessions, mode| {
             use std::os::unix::fs::PermissionsExt as _;
             fs::set_permissions(&recordings, fs::Permissions::from_mode(mode)).unwrap();

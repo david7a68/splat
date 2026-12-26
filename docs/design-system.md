@@ -5264,20 +5264,23 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 One state, `sessions::clip::Clip`, says what a recording does or how it ended. The recording's row, its reader,
 the banner, the rail and the session list draw their icon and words from it.
 
-- **Consent.** `Record` opens a popover over the page. It names the session and the microphone, reminds the DM
-  to tell everyone first, says that audio stays in Recordings until Process, and gives Ctrl+Shift+R as the way
-  to stop. `Not now` comes first and has the keyboard, so Enter twice on `Record` starts nothing. `Change input`
-  opens Settings and comes back to the question. When another session is played, name both and offer `Record active session` and
-  `Switch and record`; during a fight in it, `Pause fight` takes the place of the switch and the question opens
-  again after the pause.
+- **Consent.** `Record` and `Record again` open one popover before starting. It names the session and
+  microphone, asks the DM to start only if everyone agrees, says that audio stays in Recordings until
+  the separate Process decision, and gives Ctrl+Shift+R as the way to stop. `Not now` comes first and
+  has the keyboard, so Enter twice on `Record` starts nothing. `Change input` opens Settings and comes
+  back to the question. When another session is played, name both and offer `Record active session`
+  and `Switch and record`. During a fight in it, `Pause fight` takes the place of the switch and the
+  question opens again after the pause.
 - When Splat cannot record, block Record with its reason and offer `Recording settings`.
 - **While it records.** The Session header shows the status with the saved time, what the microphone hears and
   `Stop recording`. It names the session when another one is open. The rail shows the status and time on every
   page, and its link opens the recording's row. Ctrl+Shift+R stops from any page and moves no focus. When
   nothing records, it says so and names what a recording needs. Stopping
   waits in the background until the file is checked; a restart that waits offers `Cancel restart`.
-- After a minute of silence, say `Recording silence` in warning colour with `Check the input in Settings`, in
-  the header, the rail and the run's notice. Open no banner.
+- After a minute of silence, show `Recording silence` in warning colour with `Check mute. Speak into the mic.`
+  in the Session header, the rail and the run's notice. Keep the time in the header and rail. Keep
+  `Stop recording` in the header. Offer `Change input` when the recorder supports it. Clear the advice
+  when sound returns. Open no banner and never restart on a change of input or sound.
 - When the recorder stops saving audio, the state is `Not saving audio`. Its row, or a banner when the row is
   not on screen, says how much is kept and offers `Record again` in a new file. When the input is gone, offer
   `Choose an input`; when the session folder or the file is gone, only `Stop recording`.
@@ -5297,8 +5300,9 @@ the banner, the rail and the session list draw their icon and words from it.
 - **What leaves the computer.** Splat sends nothing before Process. Under the button, say which service gets the
   audio and which gets the transcript, the session's name, notes and events, and that it can take several
   minutes. `Preview notes and events` shows those words; they leave out Secrets and clues. Splat sends only
-  what is still missing, and never sends audio again after a complete transcript. A missing key or model blocks
-  the button and links to its setting.
+  what is still missing, and never sends audio again after a complete transcript. A missing key, model or
+  address blocks the button. Its link opens the service details as needed and focuses the field in view.
+  When the draft uses another service, focus the service choice and keep the draft.
 - Processing shows one line with its step and `Cancel`. One recording is processed at a time. What is done
   stays, and `Continue processing` adds the rest.
 - `Process again…` asks first, starts from the raw transcript, and says what it replaces and where the old files
@@ -5317,7 +5321,9 @@ the banner, the rail and the session list draw their icon and words from it.
   between the summary, the transcript, what the check changed, the first pass and the raw transcript, and
   keeps the time of the part. Earlier and Later step through the parts. Find (Ctrl+F) searches all parts. The
   summary offers `Add to notes`. Say that the text was written automatically and needs a check against the DM's
-  memory.
+  memory. While that recording is processing, show `Processing` and block `Add to notes`. When the job
+  ends, even after a failure, refresh its open result near the same time. If that result is gone, show its
+  row. Keep other recordings’ places. Check the summary again before adding it.
 
 ## Settings
 
@@ -5386,7 +5392,8 @@ apply](#how-settings-apply) for saving.
   `Splat sends nothing until you choose Process. Save settings includes any keys you paste.`
 - **Recording** has the input, `Refresh` and `Check input`, which listens for two seconds and keeps no audio.
   Name inputs with one description by their device. Say which recorders Splat can use when none is there. A new
-  input applies to the next recording.
+  input applies to the next recording. While recording, say beside `Check input` that the DM must stop
+  before testing or switching the input.
 - **Speech service** and **Transcript and summary** each have a service, an address, a model and a key, side by
   side when both columns fit. For a service that Splat knows, the address and the model stay closed in one line
   that gives both. The line is open for another service and while one of the two is blank.

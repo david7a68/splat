@@ -1168,6 +1168,80 @@ fn a_long_fight_says_in_words_what_the_dm_must_hear() {
     }
 }
 
+/// Silence still saves audio. The advice works without leaving the fight or stopping the recorder.
+#[test]
+fn recording_silence_during_play() {
+    use crate::gui::pages::sessions::tests::{new_session_on_page, set_note};
+    use crate::recording::Health;
+    let views = layouts("recording-silence", Seed::Campaign, |shell| {
+        new_session_on_page(shell, "Night watch");
+        set_note(shell, &"Wait until dark.\n\n".repeat(100));
+        open_saved(shell, RUN);
+        shell.click_through(&["Session", "Record"]);
+        shell.capture_layout("recording-consent");
+        shell.click("Start recording");
+        let recording = |shell: &mut Shell| {
+            shell.read_app(|app| {
+                app.sessions
+                    .live
+                    .as_ref()
+                    .map(|live| live.recorder.path().to_owned())
+            })
+        };
+        let wav = recording(shell).expect("a live recording");
+        shell.update_and_notify(|root| root.app.sessions.simulate_recorder_health(Health::Silent));
+        shell.update_and_notify(|root| root.app.processing.simulate_no_recorder());
+        shell.expect_no_target("id:session-check-input", "the input cannot be changed");
+        shell.expect_unclipped("Stop recording");
+        shell.update_and_notify(|root| {
+            root.app.processing.simulate_recorder_plugged_in();
+            root.app.processing.look_again();
+        });
+        assert!(shell.poll_until(200, |shell| {
+            shell.read_app(|app| app.processing.ready_recorder().is_ok())
+        }));
+        let advice = |shell: &mut Shell| {
+            shell.settle();
+            let notices = shell
+                .visible_words()
+                .filter(|words| words.contains("Check mute"))
+                .count();
+            assert_eq!(notices, 2, "show the next step here and in the rail");
+            shell.expect_unclipped("id:rail-recording");
+        };
+        advice(shell);
+        shell.expect_unclipped("Stop recording");
+        shell.expect_unclipped("Change input");
+        shell.capture_layout("recording-silent-session");
+        let note = shell.expect_unclipped("Note text").size;
+        shell.click("id:run-strip-back");
+        advice(shell);
+        shell.expect_unclipped("Next turn");
+        shell.capture_layout("recording-silent-fight");
+        let roster = shell.read(|root| root.pages.run.roster_scroll.bounds().size);
+        shell.click_through(&["id:rail-recording", "Change input"]);
+        shell.expect_contains("Stop recording to check");
+        shell.capture_layout("recording-silent-input");
+        shell.click("Check input");
+        assert!(shell.read_app(|app| app.processing.sound_status().is_none()));
+        shell.click("Session");
+        shell.update_and_notify(|root| root.app.sessions.simulate_recorder_health(Health::Hearing));
+        shell.expect_words("Hearing sound");
+        assert!(!shell.has_text(|text| text.contains("Check mute")));
+        assert_eq!(recording(shell), Some(wav), "the recording did not restart");
+        shell.click("Stop recording");
+        assert!(recording(shell).is_none());
+        (note, roster)
+    });
+    for size in [views.map(|v| v.0), views.map(|v| v.1)] {
+        assert!(size.minimum.height < size.narrow.height);
+        assert!(
+            size.compact.height < size.desktop.height && size.desktop.height < size.tall.height
+        );
+    }
+    assert!(views.narrow.1.width < views.desktop.1.width);
+}
+
 /// One fight through its phases at each window size: more room shows more rows and more words.
 #[test]
 fn fight_layouts() {

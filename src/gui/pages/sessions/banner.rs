@@ -70,6 +70,7 @@ fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot
     let session = live.session;
     let mut words = format!("The recording of “{}” stopped saving audio.", live.label);
     let mut choices = Vec::new();
+    let mut restart = None;
     if sessions.recording_file_gone() {
         words.push_str(" Stop recording and check the session folder.");
     } else {
@@ -78,10 +79,9 @@ fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot
         match root.app.processing.ready_recorder() {
             Ok(_) => {
                 words.push_str("Record again starts a new file.");
-                choices.push(button(0, "Record again", true, cx, |root| {
-                    let app = &mut root.app;
-                    app.sessions.record_again(&app.processing, &root.ctx);
-                }));
+                let label = "Record again";
+                let button = kit::Button::primary(id(0, label), label).density(Density::Read);
+                restart = Some(super::session::restart(root, live, button, cx));
             }
             Err(reason) => {
                 words.push_str(reason);
@@ -100,6 +100,7 @@ fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot
         }));
     }
     let message = kit::Message::new(Tone::Error, words);
+    let message = restart.into_iter().fold(message, kit::Message::action);
     let message = choices.into_iter().fold(message, kit::Message::action);
     rows.push(message.into_any_element());
 }

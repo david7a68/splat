@@ -122,6 +122,15 @@ pub enum Prompt {
 }
 
 impl Config {
+    pub(super) fn setting(&self, setting: Setting) -> &str {
+        match setting {
+            Setting::SpeechUrl => &self.speech_url,
+            Setting::SpeechModel => &self.speech_model,
+            Setting::LlmUrl => &self.llm_url,
+            Setting::LlmModel => &self.llm_model,
+        }
+    }
+
     fn prompt(&self, prompt: Prompt) -> &str {
         match prompt {
             Prompt::Clean => &self.clean_prompt,
@@ -387,7 +396,21 @@ pub enum ServiceEdit {
 #[derive(Clone, PartialEq, Eq)]
 pub struct SettingsLink {
     pub words: String,
-    key: Option<KeyService>,
+    repair: Repair,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum Repair {
+    Key(KeyService),
+    Field(Setting),
+    Service(KeySlot),
+}
+
+pub enum ServiceFocus {
+    Choice,
+    Field(Setting),
+    Key,
+    Mismatch(String),
 }
 
 pub enum RecordingDestination {
@@ -502,9 +525,12 @@ impl ProcessingSettings {
         self.probe.as_ref()?.tool
     }
 
+    pub fn can_choose_input(&self) -> bool {
+        self.tool().is_some_and(recording::Tool::can_choose_input)
+    }
+
     fn inputs(&self) -> &[recording::Input] {
-        let choose = self.tool().is_some_and(recording::Tool::can_choose_input);
-        let probe = self.probe.as_ref().filter(|_| choose);
+        let probe = self.probe.as_ref().filter(|_| self.can_choose_input());
         probe.map_or(&[], |probe| &probe.inputs)
     }
 
@@ -582,7 +608,11 @@ impl ProcessingSettings {
 
     pub fn sound_lock(&self) -> Option<&'static str> {
         if self.recording_now {
-            Some("A session is recording.")
+            Some(if self.can_choose_input() {
+                "Stop recording to check or switch inputs. A new input applies to the next recording."
+            } else {
+                "Stop recording to check the input."
+            })
         } else if self.probing() {
             Some("Looking for recording devices.")
         } else if self.missing(self.chosen_input()) {
@@ -637,12 +667,7 @@ impl ProcessingSettings {
     }
 
     pub fn setting(&self, setting: Setting) -> &str {
-        match setting {
-            Setting::SpeechUrl => &self.draft.speech_url,
-            Setting::SpeechModel => &self.draft.speech_model,
-            Setting::LlmUrl => &self.draft.llm_url,
-            Setting::LlmModel => &self.draft.llm_model,
-        }
+        self.draft.setting(setting)
     }
 
     pub fn setting_is_blank(&self, setting: Setting) -> bool {
@@ -1022,18 +1047,15 @@ impl ProcessingSettings {
                 format!("These settings were not saved. {error}{keys}"),
             );
         }
-        if self.recording_now && self.tool().is_some_and(recording::Tool::can_choose_input) {
-            let words =
-                "A new input applies to the next recording. Stop and record again to use it.";
-            note(Tone::Info, words.into());
-        }
         let changed = |slot| self.draft.service(slot) != self.saved.service(slot);
         if SLOTS.into_iter().any(changed) {
             note(
                 Tone::Info,
                 "Select Save settings to switch services.".into(),
             );
-        } else if let Some(SettingsLink { words, key: None }) = self.problem(AudioPlan::All) {
+        } else if let Some(SettingsLink { words, repair }) = self.problem(AudioPlan::All)
+            && !matches!(repair, Repair::Key(_))
+        {
             // The field of a missing key says so itself.
             let words = words.trim_end_matches('.').replace(" in Settings", "");
             note(Tone::Info, format!("{words}."));
@@ -1251,16 +1273,22 @@ impl ProcessingSettings {
     }
 
     pub fn problem(&self, plan: AudioPlan) -> Option<SettingsLink> {
-        let words = |words: String| Some(SettingsLink { words, key: None });
-        if let Some(reason) = self.saved.problem(plan) {
-            return words(reason);
+        if let Some((field, words)) = self.saved.field_problem(plan) {
+            return Some(SettingsLink {
+                words,
+                repair: Repair::Field(field),
+            });
         }
         let codex = self.saved.provider == CodexCli;
         let needs = |slot| !self.has_key(slot) && !super::is_local(self.saved.service(slot).1);
         let slot = if plan.sends_audio() && needs(KeySlot::Speech) {
             KeySlot::Speech
         } else if codex && !self.codex_found {
-            return words("The codex command was not found. Install Codex, or choose another transcript and summary service in Settings.".into());
+            let words = "The codex command was not found. Install Codex, or choose another transcript and summary service in Settings.".into();
+            return Some(SettingsLink {
+                words,
+                repair: Repair::Service(KeySlot::Llm),
+            });
         } else if !codex && needs(KeySlot::Llm) {
             KeySlot::Llm
         } else {
@@ -1271,8 +1299,11 @@ impl ProcessingSettings {
             "OpenAI" => "Save an OpenAI key in Settings".to_owned(),
             name => format!("Save a key for {name} in Settings"),
         };
-        let key = self.saved.key_service(slot);
-        Some(SettingsLink { words, key })
+        let repair = self
+            .saved
+            .key_service(slot)
+            .map_or(Repair::Service(slot), Repair::Key);
+        Some(SettingsLink { words, repair })
     }
 
     /// Takes the keys of the saved services now, and reads them on the worker.
@@ -1317,32 +1348,41 @@ impl ProcessingSettings {
         self.focus.take_if(input).is_some()
     }
 
-    fn wanted_key(&self, slot: KeySlot) -> Option<(&KeyService, bool)> {
-        let Some(RecordingDestination::Processing(SettingsLink { key: Some(key), .. })) =
-            &self.focus
-        else {
+    /// Wait for the right service before focusing a key, model or address in its draft.
+    pub fn take_service_focus(
+        &mut self,
+        slot: KeySlot,
+        fields: [Setting; 2],
+    ) -> Option<ServiceFocus> {
+        use ServiceFocus::*;
+        let Some(RecordingDestination::Processing(link)) = &self.focus else {
             return None;
         };
-        let shown = self.draft.key_service(slot);
-        (key.slot == slot).then(|| (key, shown.as_ref() == Some(key)))
-    }
-
-    pub fn key_mismatch(&self, slot: KeySlot) -> Option<String> {
-        let (wanted, false) = self.wanted_key(slot)? else {
-            return None;
+        let focus = match &link.repair {
+            Repair::Key(key) if key.slot == slot => {
+                if self.draft.key_service(slot).as_ref() != Some(key) {
+                    let name = service_name(slot, key.provider, &key.address);
+                    return Some(Mismatch(format!(
+                        "The recording needs a key for {name}. Your draft uses a different service. Check the service before pasting a key."
+                    )));
+                }
+                Key
+            }
+            Repair::Field(field) if fields.contains(field) => {
+                let saved = ServiceChoice::of(slot, self.saved.service(slot));
+                if self.selected_service(slot) != saved {
+                    return Some(Mismatch(format!(
+                        "Your draft uses a different service. Save your changes to use it, or return to “{}”.",
+                        saved.name()
+                    )));
+                }
+                Field(*field)
+            }
+            Repair::Service(at) if *at == slot => Choice,
+            _ => return None,
         };
-        let name = service_name(slot, wanted.provider, &wanted.address);
-        Some(format!(
-            "The recording needs a key for {name}. Your draft uses a different service. Check the service before pasting a key."
-        ))
-    }
-
-    pub fn take_focus_key(&mut self, slot: KeySlot) -> bool {
-        let take = matches!(self.wanted_key(slot), Some((_, true)));
-        if take {
-            self.focus = None;
-        }
-        take
+        self.focus = None;
+        Some(focus)
     }
 }
 
@@ -1685,5 +1725,10 @@ mod tests {
         assert!(form.ready_recorder().is_err() && form.sound_lock().is_none());
         form.save_settings();
         assert_eq!(form.ready_recorder(), Ok(recording::Tool::Arecord));
+        form.recording_now = true;
+        assert_eq!(
+            form.sound_lock(),
+            Some("Stop recording to check the input.")
+        );
     }
 }

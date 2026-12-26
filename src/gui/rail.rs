@@ -161,7 +161,7 @@ fn statuses(
     root: &mut SplatRoot,
     window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> (Option<kit::status::StatusLink>, Div) {
+) -> (Option<Div>, Div) {
     let c = colors();
     // The work that a blocked draft file does not hold, in the words of the close prompt.
     let at_risk = match root.app.recovery.failed() {
@@ -199,8 +199,12 @@ fn statuses(
             root.app.sessions.open_live_recording();
             root.show_page(Page::Sessions, cx);
         }));
-        if recording.is_some() {
-            live = Some(line);
+        if let Some(recording) = &app.sessions.live {
+            let silence = app.sessions.run_notice().map(|advice| {
+                let time = crate::sessions::page::clock(recording.recorder.seconds());
+                secondary_text(format!("{time} · {advice}")).px(XS)
+            });
+            live = Some(v_flex().child(line).children(silence));
         } else if clip == Clip::Warned {
             faults = faults.child(line);
         } else {

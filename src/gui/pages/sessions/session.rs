@@ -5,7 +5,7 @@ use super::recordings::open_settings;
 use super::{NoteView, SessionKey, clip_status, comparison, with_plan};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::Clip;
-use crate::sessions::page::{LastTimeView, Panel, RecordRequest, clock};
+use crate::sessions::page::{LastTimeView, Live, Panel, RecordRequest};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
@@ -424,18 +424,13 @@ fn record_line(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
     let sessions = &root.app.sessions;
     let live = sessions.live.as_ref()?;
     let (clip, words) = sessions.clip_line()?;
-    let mut status = clip_status(clip);
-    let mut detail = sessions.microphone_words()?.to_owned();
-    let mut check = None;
-    if clip != Clip::Silent {
-        status.word = words.into();
-    } else {
-        let time = clock(live.recorder.seconds());
-        detail = format!("{detail} · {time} recorded");
-        let input = kit::Button::quiet("session-check-input", "Check the input in Settings");
-        let input = input.density(Density::Read);
-        check = Some(input.on_click(kit::clicked(cx, open_settings)));
-    }
+    let status = clip_status(clip);
+    let detail = sessions.microphone_words()?;
+    let change = (clip == Clip::Silent && root.app.processing.can_choose_input()).then(|| {
+        kit::Button::quiet("session-check-input", "Change input")
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, open_settings))
+    });
     let owner = (sessions.gv_selected() != Some(live.session)).then(|| live.label.clone());
     let owner =
         owner.map(|label| kit::text::one_line(Type::Small, colors().muted, label).max_w(L * 9.));
@@ -443,18 +438,63 @@ fn record_line(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
     let status = kit::h_flex()
         .gap(XS)
         .child(kit::icon(clip.status().icon, Type::Strong, icon))
-        .child(kit::text(Type::Strong, status.color, status.word));
+        .child(kit::text(Type::Strong, status.color, words));
     Some(
         kit::wrapping_row()
             .gap(S)
             .child(status)
             .children(owner)
             .child(kit::secondary_text(detail))
-            .children(check),
+            .children(change),
     )
 }
 
 /// The first control has the keyboard, and it records nothing: Enter twice on Record is safe.
+fn consent(tone: kit::Tone, words: String, cx: &Context<SplatRoot>) -> kit::Message {
+    kit::Message::new(tone, words).action(
+        kit::Button::secondary("record-not-now", "Not now")
+            .density(Density::Read)
+            .on_click(cx.listener(|_, _, window, cx| {
+                kit::menu::close_open_popup(window, cx);
+                cx.notify();
+            })),
+    )
+}
+
+fn question(message: kit::Message) -> gpui::Div {
+    div().w(theme::FORM_WIDTH).max_w_full().p(S).child(message)
+}
+
+/// Both the stalled row and the banner ask before stopping the old file and opening another.
+pub(super) fn restart(
+    root: &SplatRoot,
+    live: &Live,
+    button: kit::Button,
+    cx: &Context<SplatRoot>,
+) -> kit::MenuButton {
+    let path = live.recorder.path().to_owned();
+    let input = root.app.processing.in_use().input.clone();
+    let words = live.restart_question(&root.app.processing);
+    let start = kit::Button::primary("record-restart", "Start recording")
+        .density(Density::Read)
+        .on_click(cx.listener(move |root, _, window, cx| {
+            kit::menu::close_open_popup(window, cx);
+            let app = &mut root.app;
+            if app
+                .sessions
+                .live
+                .as_ref()
+                .is_some_and(|live| live.recorder.path() == path)
+                && app.processing.in_use().input == input
+            {
+                app.sessions.record_again(&app.processing, &root.ctx);
+            }
+            cx.notify();
+        }));
+    let message = consent(kit::Tone::Warning, words, cx).action(start);
+    kit::MenuButton::popover("record-again", button, question(message))
+}
+
 fn record_question(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
     let settings = &root.app.processing;
     let sessions = &mut root.app.sessions;
@@ -465,16 +505,8 @@ fn record_question(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         true => kit::Tone::Warning,
         false => kit::Tone::Info,
     };
-    let mut message = kit::Message::new(tone, words).action(
-        kit::Button::secondary("record-not-now", "Not now")
-            .density(Density::Read)
-            .on_click(cx.listener(|_, _, window, cx| {
-                kit::menu::close_open_popup(window, cx);
-                cx.notify();
-            })),
-    );
-    let tool = root.app.processing.tool();
-    if tool.is_some_and(|tool| tool.can_choose_input()) {
+    let mut message = consent(tone, words, cx);
+    if settings.can_choose_input() {
         let change = kit::Button::quiet("record-change-input", "Change input");
         message = message.action(change.density(Density::Read).on_click(cx.listener(
             |root, _, window, cx| {
@@ -518,8 +550,7 @@ fn record_question(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
                 .on_click(answer(request, session, cx)),
         );
     }
-    let question = div().w(theme::FORM_WIDTH).max_w_full().p(S);
-    Some(question.child(message))
+    Some(question(message))
 }
 
 fn answer(
