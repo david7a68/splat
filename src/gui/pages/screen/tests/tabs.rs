@@ -135,6 +135,8 @@ fn section_tabs_keep_their_carets_and_a_composition() {
     shell.click("tab What happened");
     shell.press("alt-1 enter");
     shell.type_text("Rain");
+    let edited = section_strip(&mut shell, "note", "Open threads", "Edited");
+    shell.expect_unclipped(in_table("note", "Change section…"));
     let note = editor(&mut shell, "note").expect("the editor");
     super::sections::compose(&mut shell, "note", "か");
     shell.press("ctrl-tab");
@@ -151,6 +153,10 @@ fn section_tabs_keep_their_carets_and_a_composition() {
         caret,
         "each tab has its caret"
     );
+    shell.press("alt-1 enter ctrl-s");
+    let saved = section_strip(&mut shell, "note", "Open threads", "Saved");
+    assert_eq!(edited, saved, "the title stays still when the note saves");
+    shell.hint_at(saved.center(), "Saved");
 }
 
 const ROWS_SCREEN: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [

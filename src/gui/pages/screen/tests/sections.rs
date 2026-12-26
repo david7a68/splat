@@ -107,6 +107,8 @@ fn a_section_is_a_window_on_its_note() {
         assert_eq!(read(&mut shell, "happened").0, selection, "{key}");
     }
     shell.expect_note(WORDS, "no key of these writes");
+    let saved = shell.expect_unclipped(Query::under("screen-tile-notes-happened-box", "Saved"));
+    shell.expect_tile_text("happened", "Saved", "the file is up to date");
     shell.capture("screen-section-edges__01-focused__1920x1080");
 
     // A heading typed in the window ends it there. The caret's block stays in view.
@@ -121,8 +123,12 @@ fn a_section_is_a_window_on_its_note() {
     assert!(shows(&mut shell, "happened").contains("Rain at dusk."));
     let path = session_file(&mut shell);
     assert!(!fs::read_to_string(&path).unwrap().contains("## Later"));
+    let edited = shell.expect_unclipped(Query::under("screen-tile-notes-happened-box", "Edited"));
+    assert_eq!(edited, saved, "a save moves no control in the title");
+    shell.expect_tile_text("happened", "Edited", "the draft is ahead of disk");
     shell.press("ctrl-s");
     assert!(fs::read_to_string(&path).unwrap().contains("## Later"));
+    shell.expect_tile_text("happened", "Saved", "Ctrl+S wrote this draft");
     shell.press("ctrl-home");
     let left = shows(&mut shell, "happened");
     assert!(!left.contains("Rain at dusk."), "the caret left: {left}");
@@ -314,6 +320,13 @@ fn section_tiles_share_the_notes_one_draft() {
     let mut texts = shell.texts().into_iter();
     let in_panel = texts.any(|(words, at)| words.contains("Rain.") && at.left() > right);
     assert!(in_panel, "and the Notes panel");
+    shell.expect_tile_text("a", "Edited", "where the DM typed");
+    for id in ["a2", "b", "c"] {
+        assert!(
+            !words_in(&mut shell, id).contains("Edited"),
+            "{id} is not focused"
+        );
+    }
     shell.capture("screen-section-draft__01-one-edit__1920x1080");
 
     // A fold is the view's own.
@@ -379,6 +392,7 @@ fn section_tiles_share_the_notes_one_draft() {
         root.app.sessions.gv_conflict()
     });
     assert!(conflict, "the DM has a choice");
+    shell.expect_tile_text("b", "Changed on disk", "what stopped the save");
     let waits = |shell: &mut Shell| {
         let said = painted(shell).matches("changed on disk.").count();
         assert_eq!(said, 1, "the page says it once, with the choices");
@@ -493,6 +507,24 @@ fn the_whole_note_leaves_the_log_to_its_tile() {
     // Without that tile, the note is whole.
     write_screen(&mut shell, &grid(live));
     shell.expect_tile_text("live", "The ropes were cut.", "no other tile has it");
+
+    // A task in the log belongs to the title of the tile that shows it.
+    let tasks = words.replace(
+        "Who?",
+        "Who?\n\n```\n- [ ] Example\n```\n\n%%\n- [ ] Hidden\n%%",
+    );
+    let tasks = tasks.replace("cut.", "cut.\n\n- [x] Check the ropes.");
+    load_note(&mut shell, &tasks);
+    shell.click_through(&["End play", "DM screen"]);
+    write_screen(&mut shell, &grid(&format!("{live},{log}")));
+    shell.expect_unclipped(in_table("log", "Done task: Check the ropes."));
+    shell.capture("screen-whole-note__02-task-beside__1200x800");
+    shell.expect_no_target("Tasks locked", "no task outside the log");
+    assert!(in_table("live", "Play to edit").starting().is_none());
+    shell.expect_unclipped(in_table("log", "Play to edit"));
+    write_screen(&mut shell, &grid(live));
+    shell.expect_unclipped(in_table("live", "Done task: Check the ropes."));
+    shell.expect_unclipped(in_table("live", "Tasks locked"));
 }
 
 /// Before play each tile reads the note of the session on the screen. It opens no note and
@@ -526,16 +558,33 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
         shell.click("DM screen");
     };
     open_older(&mut shell);
+    shell.screen_reader();
     let reads = |shell: &mut Shell| {
         shell.expect_tile_text("live", "Find the key.", "the first section");
         shell.expect_tile_text("log", "The ropes were cut.", "the log");
         shell.expect_tile_text("none", "Nothing under “Rewards” yet.", "an empty section");
     };
     let first = "Play this session to write here.";
+    let tasks = "Play this session to change tasks.";
+    let waiting = "Choose what to keep in Session before changing tasks.";
+    let locked = |shell: &mut Shell, reason: &str| {
+        shell.expect_tile_text("live", "Tasks locked", "only tasks can change here");
+        let mark = shell.expect_unclipped(in_table("live", "Tasks locked"));
+        assert_eq!(
+            shell.accessible("Status", "Tasks locked")["description"],
+            reason
+        );
+        shell.hint_at(mark.center(), reason);
+    };
     let tiles = |shell: &mut Shell| ["live", "log", "none"].map(|tile| tile_box(shell, tile));
     let places = tiles(&mut shell);
     let refused = |shell: &mut Shell, why: &str| {
-        if why == first {
+        // The same words can be the focused task's hint. Leave the task to read the refusal.
+        if why == tasks || why == waiting {
+            shell.pointer_batch(vec![pointer::hover(places[0].center())]);
+            shell.press("alt-1");
+        }
+        if why == first || why == tasks {
             // It lies over the grid with the way to play, so no tile moves under the pointer.
             shell.expect_words(why);
             shell.expect_unclipped(Query::under("window-results", "label:Play session"));
@@ -561,24 +610,35 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
         }
         for (tile, task) in [("alt-1", "Find the key."), ("alt-2", "Count the ropes.")] {
             let task = format!("Open task: {task}");
+            let cue = if why == first { tasks } else { waiting };
+            assert_eq!(shell.accessible("CheckBox", &task)["description"], cue);
+            let at = shell.expect_unclipped(&task);
+            shell.hint_at(at.center(), cue);
             shell.click(&*task);
-            refused(shell, why);
+            let reason = if tile == "alt-1" { cue } else { why };
+            refused(shell, reason);
             tab_to(shell, tile, &task);
+            shell.expect_words(cue);
             shell.press("enter");
-            refused(shell, why);
+            refused(shell, reason);
         }
         shell.update_app(|app| app.sessions.flush());
         assert_eq!(kept(shell), before, "no file and no draft changes");
     };
     reads(&mut shell);
+    shell.capture("screen-before-play__01-reads__1920x1080");
+    locked(&mut shell, tasks);
+    for id in ["log", "none"] {
+        shell.expect_tile_text(id, "Play to edit", "before the first press");
+    }
     assert_eq!(
         shell.selected_session(),
         Some(older),
         "a tile opens no note"
     );
-    shell.capture("screen-before-play__01-reads__1920x1080");
     shell.click("Open task: Find the key.");
     shell.capture("screen-before-play__03-press__1920x1080");
+    refused(&mut shell, tasks);
     refuses(&mut shell, &older_file, first);
 
     // The form of a new session comes back here, with the keyboard in the tile that had it.
@@ -644,7 +704,20 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     assert_eq!(tile_box(&mut shell, "log"), log, "play moves no tile");
     reads(&mut shell);
     let waits = "The note open in Session has unsaved changes.";
+    locked(&mut shell, waiting);
+    for id in ["log", "none"] {
+        shell.expect_tile_text(id, "Read-only", "another note waits for a choice");
+    }
     refuses(&mut shell, &mill, waits);
+    super::current::take(&mut shell, "live", "Rewards");
+    shell.expect_tile_text(
+        "live",
+        "Nothing under “Rewards” yet.",
+        "a section without tasks",
+    );
+    shell.expect_no_target("Tasks locked", "no task waits here");
+    super::current::take(&mut shell, "live", "Dock");
+    locked(&mut shell, waiting);
     click_in(&mut shell, "log", "Open note");
     refused(&mut shell, waits);
     assert_eq!(shell.page(), Page::Screen, "and opens no other note");
@@ -664,6 +737,9 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     open_older(&mut shell);
     let old = fs::read(&older_file).unwrap();
     assert_eq!(shell.selected_session(), Some(older));
+    shell.expect_no_target("Read-only", "a task opens the session in play");
+    shell.expect_no_target("Tasks locked", "a task opens the session in play");
+    assert!(shell.accessible("CheckBox", "Open task: Find the key.")["description"].is_null());
     shell.click("Open task: Find the key.");
     shell.update_app(|app| app.sessions.flush());
     let ticked = now.replace("[ ] Find", "[x] Find");
@@ -840,6 +916,8 @@ fn sections_of_two_notes_keep_their_own_steps_and_rolls() {
     let (mut shell, ferry) = three_notes("screen-section-notes");
     let shown = words_in(&mut shell, "crossings");
     assert!(shown.contains("at dawn.") && !shown.contains("Two coppers"));
+    shell.expect_tile_text("trips", "Read-only", "a plain note before Enter");
+    assert!(!shown.contains("Read-only"), "the World note takes words");
     shell.press("alt-3 enter");
     let read_only = "This section is read-only. Open the note in Lookup.";
     shell.expect_painted(read_only, "a plain note is read");
@@ -847,6 +925,10 @@ fn sections_of_two_notes_keep_their_own_steps_and_rolls() {
     shell.type_text("Rain.");
     shell.expect_absent(read_only, "the message ends with the next tile");
     shell.press("alt-2 enter");
+    assert!(
+        !words_in(&mut shell, "crossings").contains("Edited"),
+        "a session edit belongs to the session"
+    );
     shell.type_text("Fast.");
     shell.press("alt-1 enter ctrl-z");
     shell.expect_note(WORDS, "Undo of A");

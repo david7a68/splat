@@ -275,6 +275,56 @@ fn words_in(shell: &mut Shell, id: &str) -> String {
     words_in_box(shell, tile)
 }
 
+/// A whole button can still have a shortened name. Check the ink as well as the targets.
+#[track_caller]
+fn section_strip(shell: &mut Shell, id: &str, other: &str, state: &str) -> Bounds<Pixels> {
+    let drawn = shell.drawn_words();
+    let control = |shell: &mut Shell, name: &str| {
+        let at = shell.expect_unclipped(in_table(id, name));
+        assert!(
+            at.size.width >= MIN_TARGET && at.size.height >= MIN_TARGET,
+            "{name} {at:?}"
+        );
+        at
+    };
+    let [first, next] = ["What happened", other].map(|name| {
+        let tab = control(shell, &format!("tab {name}"));
+        let words = drawn
+            .iter()
+            .filter(|(_, at)| tab.contains(&at.center()))
+            .collect::<Vec<_>>();
+        assert!(
+            words.iter().any(|(text, _)| text == name),
+            "{name} in {tab:?}: {words:?}"
+        );
+        tab
+    });
+    let mark = shell.expect_unclipped(in_table(id, state).role(gpui::Role::Status));
+    if shell.size().width == px(960.) {
+        assert_eq!(
+            mark.size.width,
+            crate::gui::kit::status::ICON_WIDTH,
+            "{state}"
+        );
+    } else if shell.size().width >= px(1920.) {
+        assert!(
+            drawn
+                .iter()
+                .any(|(word, at)| word == state && mark.contains(&at.center())),
+            "{state}"
+        );
+    }
+    let [open, menu, add] =
+        ["Open note", "Tab actions for What happened", "Add tab"].map(|name| control(shell, name));
+    let line = [first, next, mark, open, menu, add];
+    assert!(
+        line.windows(2)
+            .all(|pair| pair[0].right() <= pair[1].left()),
+        "{line:?}"
+    );
+    mark
+}
+
 /// The session in play and the one that waits, also when their files are gone.
 fn play_places(shell: &mut Shell) -> [Option<Resume>; 2] {
     shell.read_app(|app| {
