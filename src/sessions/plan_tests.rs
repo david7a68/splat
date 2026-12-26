@@ -49,7 +49,7 @@ fn read(body: &str, targets: &Arc<Targets>) -> Rows {
         runs: SavedRuns::none(),
         read: [None; 2],
     };
-    Rows::read(&words, &[], &[], files, None)
+    Rows::read(&words, &Book::default(), None, files, None)
 }
 
 /// A folder of sessions, each with `plan` in its note. The first is open.
@@ -629,6 +629,57 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
 }
 
 #[test]
+fn editing_a_plan_visits_only_its_session() {
+    let mut road = Road::new("- [[Wolves]]\n- [[Bridge]]\n");
+    road.open(0);
+    let (mine, other) = (road.page.notes[0].id, road.page.notes[1].id);
+    let (page, book) = (&mut road.page.it, &mut road.book);
+    let files = road.names.files();
+    let rows = |page: &mut Sessions, book: &Book| page.plan_rows(mine, book, files, None).unwrap();
+    let before = rows(page, book);
+    assert_eq!(before.list.len(), 1, "the wolves have been played");
+    assert_eq!(before.continues, Some(3));
+
+    // A fight begun elsewhere still belongs to this session after a continuation.
+    let bridge = &mut book.events_mut()[3];
+    bridge.move_run_to(other);
+    assert!(bridge.record_play(Some(mine), 10));
+    let more = (0..30_000)
+        .map(|at| timeline::Event::new(format!("elsewhere-{at}"), Kind::Event, Some(other)));
+    book.events_mut().extend(more);
+    book.touch();
+    let current = rows(page, book);
+    assert_eq!(current.fights, before.fights);
+
+    let draft = page.draft.as_mut().unwrap();
+    let words = draft.body.as_str().replace("[[Bridge]]", "[[Shrine]]");
+    draft.body.own_words(words, None);
+    draft.edited();
+    PLAY_VISITS.set(0);
+    let changed = rows(page, book);
+    assert_eq!(changed.list[0].name, "Shrine");
+    assert_eq!(changed.continues, Some(3));
+    assert_eq!(PLAY_VISITS.get(), 4, "a plan edit walked other sessions");
+
+    assert!(book.edit_event("elsewhere-1", |e| e.title = "A detour".into()));
+    assert!(
+        Rc::ptr_eq(&changed, &rows(page, book)),
+        "a title in a different session rebuilt the plan"
+    );
+    let bridge = book.events()[3].id.clone();
+    assert!(book.edit_event(&bridge, |e| e.result = "A truce".into()));
+    let updated = rows(page, book);
+    assert!(!Rc::ptr_eq(&changed, &updated), "a continued fight changed");
+    assert_eq!(updated.continues, Some(3));
+    book.add_long_rest(other);
+    assert_eq!(
+        rows(page, book).continues,
+        None,
+        "the later rest ends Continue"
+    );
+}
+
+#[test]
 fn a_fight_starts_at_the_check_that_its_plan_line_names() {
     let mut road = Road::new("");
     let (session, journey) = (Some(road.page.notes[0].id), road.journey.clone());
@@ -654,14 +705,25 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
         ..Plan::empty(Revised::new(()).revision())
     };
     road.open(0);
-    let rows = road.page.it.open_plan(&road.book, &shown, None);
-    let days = rows.list.iter().map(|row| match &row.what {
-        What::Fight(_, Some(day)) => day.as_str(),
-        _ => "no day",
-    });
-    assert!(days.eq(["Day 1 · Travel", "Day 2 · Travel"]));
+    let days = |road: &mut Road, expected: [&str; 2]| {
+        let rows = road.page.it.open_plan(&road.book, &shown, None);
+        let labels = rows.list.iter().map(|row| match &row.what {
+            What::Fight(_, Some(day)) => day.as_str(),
+            _ => "no day",
+        });
+        assert!(labels.eq(expected));
+    };
+    days(&mut road, ["Day 1 · Travel", "Day 2 · Travel"]);
+    assert!(
+        road.book
+            .edit_event(&journey, |e| e.title = "To sea".into())
+    );
+    days(&mut road, ["Day 1 · To sea", "Day 2 · To sea"]);
+    assert!(road.book.edit_event(&journey, |e| e.title.clear()));
+    road.book.save();
+    assert!(!road.book.unsaved());
     road.open(1);
-    let (page, book) = (&road.page.it, &mut road.book);
+    let (page, book) = (&mut road.page.it, &mut road.book);
     let (mark, within) = page.road_at_begin(book, session, &fight).unwrap().unwrap();
     assert_eq!(mark, marks[0]);
     let setup = timeline::RunFact {
@@ -693,7 +755,7 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
     assert_eq!(timeline::clock(book.events())[at], Some(2 * 1440));
 
     // The note is read as its file is now: the second line, no mark, no note.
-    let mark = page.road_mark(session, &fight, book.events());
+    let mark = page.road_mark(session, &fight, book, None);
     assert_eq!(mark.as_ref(), Some(&marks[1]));
     road.page.write(0, &plan("- [[Bridge]]\n- [[Bridge]]\n"));
     assert!(road.page.it.road_at_begin(book, session, &fight).is_none());
