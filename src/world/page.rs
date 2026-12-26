@@ -2312,6 +2312,77 @@ mod tests {
     }
 
     #[test]
+    fn plain_world_tasks_keep_their_properties_and_refuse_changed_files() {
+        let body = "## The docks\n- [ ] Who sent Ira?\n";
+        let properties = format!("---\ntags: [harbour]\nowner: 'Ira' # keep\n---\n\n{body}");
+        let empty = format!("---\n\n---\n{body}");
+        for open in [body.to_owned(), empty, properties, note(body)] {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = Campaign::local(Uuid::from_u128(7), "Sample", dir.path());
+            let path = dir.path().join("Docks.md");
+            let read = || std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, &open).unwrap();
+            let mut page = WorldPage::default();
+            let index = refresh_questions(&mut page, &campaign);
+            let id = draft(&mut page, &index, 0, "The captain");
+            let owner = page.answers[0].tick.note;
+            for changed in [
+                open.replace("Ira", "Rook"),
+                format!("---\ntags: [harbour\n---\n{body}"),
+                format!("---\nsplat_name: Another note\n---\n{body}"),
+                note(body).replace("splat_name: Docks\n", ""),
+                note(body).replace(
+                    &Uuid::from_u128(5).to_string(),
+                    &Uuid::from_u128(6).to_string(),
+                ),
+            ] {
+                std::fs::write(&path, &changed).unwrap();
+                assert!(!page.save_answer(id), "{changed}");
+                assert_eq!(read(), changed);
+            }
+            std::fs::write(&path, open.replace('\n', "\r\n")).unwrap();
+            assert!(page.save_answer(id), "{:?}", page.acts.refusal());
+            let answered = open.replace("[ ] Who sent Ira?", "[x] Who sent Ira? The captain");
+            assert_eq!(read(), answered);
+            let saved = page.acts.next(false).unwrap().id;
+            let step =
+                |page: &mut WorldPage, id| design::acts::undo(page, |page| &mut page.acts, id);
+            refresh_questions(&mut page, &campaign);
+            assert_eq!(step(&mut page, saved), None);
+            assert_eq!(read(), open);
+            assert_eq!(page.answers[0].tick.answer, "The captain");
+            assert_eq!(step(&mut page, saved), None);
+            assert_eq!(read(), answered);
+            assert_eq!(step(&mut page, saved), None);
+            let restored = page.answers[0].id;
+            page.discard_answer(restored);
+            let index = refresh_questions(&mut page, &campaign);
+            let task = index.world_checks.questions.iter().next().unwrap();
+            assert!(page.decide(page.question(&index, task).unwrap()));
+            assert_eq!(read(), open.replace("[ ]", "[x]"));
+            let index = refresh_questions(&mut page, &campaign);
+            let task = index.world_checks.resolved.iter().next().unwrap();
+            assert!(page.decide(page.question(&index, task).unwrap()));
+            assert_eq!(read(), open);
+            // The body write must not turn into an unchecked properties edit.
+            let texts = page.reader.texts();
+            let edited = texts.write(&campaign, "Docks.md", owner, |_| {
+                Ok(format!("---\ntags: [other]\n---\n{body}"))
+            });
+            assert!(edited.is_err());
+            assert_eq!(read(), open);
+
+            let outside = format!("{open}A line from sync.\n");
+            let raced = texts.write(&campaign, "Docks.md", owner, |_| {
+                std::fs::write(&path, &outside).unwrap();
+                Ok(answered)
+            });
+            assert!(raced.is_err());
+            assert_eq!(read(), outside);
+        }
+    }
+
+    #[test]
     fn an_answer_and_a_tick_belong_to_one_question() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = Campaign::local(Uuid::from_u128(7), "Sample", dir.path());
