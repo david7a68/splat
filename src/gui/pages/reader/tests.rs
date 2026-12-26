@@ -171,6 +171,22 @@ impl Art {
 
 #[test]
 fn copy_from_one_reader() {
+    let edges = |shell: &mut Shell, name: &str| {
+        let picture = shell.capture_pixels(name);
+        let selected = kit::probe::find_all("Selected words");
+        let edge = |span: gpui::Bounds<Pixels>| {
+            [span.left(), span.right() - px(1.)].map(|x| {
+                let strip = gpui::Bounds::new(
+                    point(x - px(1.), span.top()),
+                    gpui::size(px(3.), span.size.height),
+                );
+                shell.paints(&picture, strip, colors().accent_fill)
+            })
+        };
+        selected.into_iter().map(edge).collect::<Vec<_>>()
+    };
+    let start = |row: gpui::Bounds<Pixels>| point(row.left() + px(0.5), row.center().y);
+    let after = |row: gpui::Bounds<Pixels>| point(row.right() - px(1.), row.center().y);
     let mut shell = Shell::new("reader-copy", Seed::Empty);
     let source = "## North\n\nA **wide** [river](https://example.org) winds past the mill.\n\n<!-- secret -->\n\n- Raven\n\n> End";
     let state = Rc::new(RefCell::new((source.to_owned(), "First entry", 360.)));
@@ -184,6 +200,22 @@ fn copy_from_one_reader() {
     });
     let first = line(&mut shell, "North");
     let last = line(&mut shell, "End");
+    let other = line(&mut shell, "Other");
+    let beside = line(&mut shell, "Beside");
+    let next = line(&mut shell, "Across");
+    shell.drag(after(other), start(beside));
+    assert_eq!(copy(&mut shell), "\n");
+    shell.expect_no_target("Selected words", "only a paragraph break");
+    shell.drag(start(other), after(beside));
+    assert_eq!(copy(&mut shell), "Other\nBeside");
+    assert_eq!(
+        edges(&mut shell, "reader-copy__join__1200x800"),
+        [[true, false], [false, true]],
+        "no lines at the join"
+    );
+    shell.drag(after(other), start(next));
+    assert_eq!(copy(&mut shell), "\nBeside\n");
+    let middle = edges(&mut shell, "reader-copy__between__1200x800");
     let from = point(first.left() + px(0.5), first.center().y);
     let to = point(last.left() + px(180.), last.center().y);
     let expected = "North\nA wide river winds past the mill.\nRaven\nEnd";
@@ -230,6 +262,7 @@ fn copy_from_one_reader() {
 
     // Rows that were never drawn are copied too, with their headings and the links' words.
     use super::entry::{EntryView, Source};
+    let mut shell = Shell::new("reader-selection", Seed::Empty);
     let room =
         |n| format!("## Room {n}\n\nOn the way to [the ford {n}](https://example.com/ford).\n\n");
     let body: String = (0..180).map(room).collect();
@@ -253,6 +286,83 @@ fn copy_from_one_reader() {
     shell.release(point(last.left(), last.center().y));
     let room = |n| format!("Room {n}\nOn the way to the ford {n}.\n");
     assert_eq!(copy(&mut shell), (0..179).map(room).collect::<String>());
+    let mut scrolled = edges(&mut shell, "reader-copy__scrolled__1200x800");
+    assert!(scrolled.len() > 1);
+    let last = scrolled.pop().unwrap();
+    assert!(scrolled.iter().all(|row| *row == [false, false]));
+
+    // A selected missing link keeps its own ink even on the current match.
+    let find = kit::FindHandle::default();
+    let reader = find.clone();
+    show_scrolled(&mut shell, MEASURE, move |_| {
+        kit::markdown(
+            "gate",
+            "Take the [brass key](splat-missing:Vault) and the ==silver key==.",
+        )
+        .find(&reader)
+        .into_any_element()
+    });
+    assert!(shell.finds(&find, "key"));
+    let words = "Take the brass key and the ==silver key==.";
+    let row = line(&mut shell, words);
+    let at = |x| point(x, row.center().y);
+    shell.drag(at(row.left() + px(0.5)), at(row.right() + px(8.)));
+    assert_eq!(copy(&mut shell), words);
+    let picture = shell.capture_pixels("reader-copy__selected-match__1200x800");
+    let mark = shell.current_match().expect("the key in the missing link");
+    let c = colors();
+    assert!(shell.paints(&picture, mark, c.found.blend(c.selection)));
+    let span = shell.expect_bounds("Selected words", "the selected line");
+    for x in [span.left(), span.right() - px(1.)] {
+        assert!(
+            shell.has_ink(&picture, point(x, span.center().y), c.accent_fill),
+            "both ends of the selected line have an edge"
+        );
+    }
+    assert!(
+        shell.paints(&picture, mark, c.muted),
+        "the missing link keeps its ink"
+    );
+    assert!(
+        shell.paints(&picture, row, c.faint),
+        "the == signs keep their ink"
+    );
+    assert!(shell.has_ink(
+        &picture,
+        point(mark.center().x, mark.top()),
+        c.result.warning.blend(c.selection),
+    ));
+
+    // The folded body has no selected words. An empty table cell still has its separator.
+    let source = "## Gate\n\nHidden\n\n## Hall\n\nDoor\n\n| From | Via | To |\n|---|---|---|\n| North | | Ford |\n| | South | West |";
+    let note = splat_content_ui::note_draft::NoteBody::new(source).snapshot();
+    let hidden = note.folds.update(|folds| {
+        folds.follow(&note);
+        assert!(folds.fold(&note, 0));
+        kit::markdown::hidden_sections(folds, &(0..source.len()), None)
+    });
+    let folds = kit::markdown::HeadingFolds::reader(note, hidden);
+    show_scrolled(&mut shell, MEASURE, move |_| {
+        kit::markdown("folded", source)
+            .heading_folds(folds.clone())
+            .into_any_element()
+    });
+    assert!(!shell.shows_text("Hidden"));
+    let gate = after(line(&mut shell, "Gate"));
+    let door = start(line(&mut shell, "Door"));
+    shell.hold_and_move(door, gate);
+    let folded = edges(&mut shell, "reader-copy__folded__1200x800");
+    shell.release(gate);
+    assert_eq!(copy(&mut shell), "\nHall\n");
+    let north = after(line(&mut shell, "North"));
+    let south = start(line(&mut shell, "South"));
+    shell.drag(north, south);
+    assert_eq!(copy(&mut shell), "\t\tFord\n\t");
+    let cells = edges(&mut shell, "reader-copy__cells__1200x800");
+    assert_eq!(middle, [[true, true]], "mark both ends of Beside");
+    assert_eq!(folded, [[true, true]], "dragging back across a folded body");
+    assert_eq!(cells, [[true, true]], "skip empty cells at both ends");
+    assert_eq!(last, [false, true], "the real start is above the view");
 }
 
 #[test]
@@ -715,6 +825,23 @@ fn a_typed_jump_scrolls_to_its_heading() {
             ),
         }
     }
+
+    // A passage reached by a jump has its own underline, even with Find closed.
+    let excerpt = std::cell::OnceCell::new();
+    show_scrolled(&mut shell, MEASURE, move |column| {
+        let visit = excerpt.get_or_init(|| kit::markdown::Excerpt::new(note, 0..5, column).kept());
+        kit::markdown("marked", "North gate")
+            .document(crate::lookup::NoteFile::new(note, "Note.md"))
+            .excerpt(Some(visit))
+            .into_any_element()
+    });
+    let row = line(&mut shell, "North gate");
+    let picture = shell.capture_pixels("reader-jump__marked-passage__1200x800");
+    assert!(
+        shell.paints(&picture, row, colors().result.warning),
+        "a passage has an underline before the DM selects any text"
+    );
+    assert!(shell.paints(&picture, row, colors().found));
 }
 
 /// A long note builds only the rows near its view, and the keyboard still reaches every control.

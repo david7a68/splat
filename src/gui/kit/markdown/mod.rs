@@ -147,7 +147,7 @@ pub struct Options {
     table_editor: Option<table::Editor>,
     spelling: Option<super::spelling::Marks>,
     hole: Option<Hole>,
-    selection: Vec<Range<usize>>,
+    selection: Vec<(Range<usize>, super::field::SelectionEnds)>,
     start: usize,
     end: Option<usize>,
     writing: Option<usize>,
@@ -455,8 +455,13 @@ impl Markdown {
         self
     }
 
-    pub fn selections(mut self, ranges: impl IntoIterator<Item = Range<usize>>) -> Self {
-        self.selection = ranges.into_iter().filter(|r| !r.is_empty()).collect();
+    pub(super) fn selection(mut self, model: &splat_note_editor::NoteModel) -> Self {
+        if let Some(whole) = model.selection() {
+            for range in model.drawn_selection() {
+                let ends = super::field::SelectionEnds::in_part(&whole.range(), &range);
+                self.selection.push((range, ends));
+            }
+        }
         self
     }
 
@@ -1091,6 +1096,7 @@ impl RenderOnce for Markdown {
         let hidden = self.hidden_rows(&rows);
         let presses = (self.on_press_source.is_some()
             || !self.selection.is_empty()
+            || self.passage.is_some()
             || marks.is_some()
             || line.is_some()
             || self.spelling.is_some()
@@ -1123,7 +1129,6 @@ impl RenderOnce for Markdown {
             jump.opening = true;
         }
         let on_press_source = self.on_press_source.clone();
-        let selection = std::mem::take(&mut self.selection);
         let draw = Rc::new(Draw {
             reveal_cell: marks.as_ref().and_then(|marks| {
                 let hit = marks.found.get(marks.current.filter(|_| marks.reveal)?)?;
@@ -1184,7 +1189,6 @@ impl RenderOnce for Markdown {
                 scale: window.scale_factor(),
                 rem: window.rem_size(),
             },
-            selection,
             marks,
             line,
             jump,

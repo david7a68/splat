@@ -25,6 +25,11 @@ struct Line {
 }
 
 impl Line {
+    fn span(&self, part: usize, line: usize) -> Range<Place> {
+        let at = |byte| Place { part, line, byte };
+        at(0)..at(self.text.len())
+    }
+
     fn append(&self, range: Range<usize>, to: &mut String) {
         let kept = |at: usize| !self.added.iter().any(|added| added.contains(&at));
         let chars = self.text[range.clone()].char_indices();
@@ -161,13 +166,19 @@ struct Press {
     anchor: Option<Place>,
 }
 
+struct Selection {
+    /// Copy includes separators even when there are no letters to mark.
+    copy: Range<Place>,
+    paint: Range<Place>,
+}
+
 #[derive(Default)]
 enum Gesture {
     #[default]
     Idle,
     Pressed(Press),
-    Dragging(Press, Option<Place>),
-    Selected(Press, Place),
+    Dragging(Press, Option<Selection>),
+    Selected(Press, Selection),
     Cancelled,
 }
 
@@ -183,10 +194,6 @@ enum Event {
 impl Press {
     fn reader<'a>(&self, readers: &'a [Reader]) -> Option<&'a Reader> {
         readers.iter().find(|reader| reader.owner == self.owner)
-    }
-
-    fn head(&self, readers: &[Reader], at: Point<Pixels>) -> Option<Place> {
-        Some(self.reader(readers)?.near(at)?.at(at))
     }
 
     /// Whether the press still stands on the words this frame drew. A link index or an image
@@ -205,27 +212,64 @@ impl Press {
         Some(self)
     }
 
-    fn range(&self, head: Place) -> Option<Range<Place>> {
+    fn select(&self, readers: &[Reader], at: Point<Pixels>) -> Option<Selection> {
         let anchor = self.anchor?;
-        Some(anchor.min(head)..anchor.max(head))
+        let head = self.reader(readers)?.near(at)?.at(at);
+        if anchor == head {
+            return None;
+        }
+        let copy = anchor.min(head)..anchor.max(head);
+        let paint = self.edge(&copy, true)..self.edge(&copy, false);
+        Some(Selection { copy, paint })
     }
 
-    fn copy(&self, head: Place) -> Option<String> {
-        let range = self.range(head)?;
+    /// On a drag, look in from each end until a line contributes letters. A whole
+    /// fold takes one jump. The first line in the window may be well inside the range.
+    fn edge(&self, range: &Range<Place>, first: bool) -> Place {
+        let next = |items: &mut Range<usize>| {
+            if first {
+                items.next()
+            } else {
+                items.next_back()
+            }
+        };
+        let mut parts = range.start.part..range.end.part + 1;
+        while let Some(part) = next(&mut parts) {
+            let Part { doc, lines, hidden } = &self.parts[part];
+            let mut lines = lines.clone();
+            if part == range.start.part {
+                lines.start = range.start.line;
+            }
+            if part == range.end.part {
+                lines.end = range.end.line + 1;
+            }
+            while let Some(line) = next(&mut lines) {
+                let words = &doc.lines[line];
+                if let Some(fold) = hidden.holding(words.row) {
+                    if first {
+                        lines.start = doc.lines.partition_point(|l| l.row < fold.end);
+                    } else {
+                        lines.end = doc.lines.partition_point(|l| l.row < fold.start);
+                    }
+                    continue;
+                }
+                let Range { start, end } = words.span(part, line);
+                let (from, to) = (range.start.max(start), range.end.min(end));
+                if from < to {
+                    return if first { from } else { to };
+                }
+            }
+        }
+        range.start
+    }
+
+    fn copy(&self, range: &Range<Place>) -> Option<String> {
         let mut copied = String::new();
         let parts = self.parts.iter().enumerate().take(range.end.part + 1);
         for (part, Part { doc, lines, hidden }) in parts.skip(range.start.part) {
             for line in lines.clone() {
                 let words = &doc.lines[line];
-                let start = Place {
-                    part,
-                    line,
-                    byte: 0,
-                };
-                let end = Place {
-                    byte: words.text.len(),
-                    ..start
-                };
+                let Range { start, end } = words.span(part, line);
                 if end < range.start || start > range.end || hidden.holds(words.row) {
                     continue;
                 }
@@ -292,24 +336,23 @@ impl State {
             (Pressed(press), Event::Frame) => {
                 press.refresh(readers, true).map_or(Cancelled, Pressed)
             }
-            (Dragging(press, head), Event::Frame) => press
+            (Dragging(press, selection), Event::Frame) => press
                 .refresh(readers, false)
-                .map_or(Cancelled, |press| Dragging(press, head)),
-            (Selected(press, head), Event::Frame) => press
+                .map_or(Cancelled, |press| Dragging(press, selection)),
+            (Selected(press, selection), Event::Frame) => press
                 .refresh(readers, false)
-                .map_or(Idle, |press| Selected(press, head)),
+                .map_or(Idle, |press| Selected(press, selection)),
             (Pressed(press), Event::Move(at)) if draw::still(press.origin, at) => Pressed(press),
             (Pressed(press), Event::Up(at)) if draw::still(press.origin, at) => Idle,
             (Pressed(press) | Dragging(press, _), Event::Move(at)) => {
-                let head = press.head(readers, at);
-                Dragging(press, head)
+                let selection = press.select(readers, at);
+                Dragging(press, selection)
             }
             (Pressed(press) | Dragging(press, _), Event::Up(at)) => {
                 stop = true;
-                match (press.anchor, press.head(readers, at)) {
-                    (Some(anchor), Some(head)) if anchor != head => Selected(press, head),
-                    _ => Idle,
-                }
+                press
+                    .select(readers, at)
+                    .map_or(Idle, |selection| Selected(press, selection))
             }
             (Cancelled, Event::Up(_)) => {
                 stop = true;
@@ -348,7 +391,7 @@ pub(crate) fn begin_frame(window: &Window, cx: &mut App) {
 }
 
 pub(crate) fn field() -> impl IntoElement {
-    kit::on_paint(|bounds, window, cx| {
+    kit::on_prepaint(|bounds, window, cx| {
         let state = state(window, cx);
         if !state.stack.is_empty() {
             let first = state.readers.len();
@@ -359,7 +402,7 @@ pub(crate) fn field() -> impl IntoElement {
 
 pub(crate) fn entry(id: impl Into<ElementId>, file: Option<NoteFile>) -> impl IntoElement {
     let owner = (id.into(), file, None);
-    kit::on_paint(move |bounds, window, cx| {
+    kit::on_prepaint(move |bounds, window, cx| {
         let state = state(window, cx);
         let reader = state.begin(owner, seen(bounds, window));
         state.stack.push(Scope::Entry(reader));
@@ -367,7 +410,7 @@ pub(crate) fn entry(id: impl Into<ElementId>, file: Option<NoteFile>) -> impl In
 }
 
 pub(crate) fn body(id: ElementId, file: Option<NoteFile>) -> impl IntoElement {
-    kit::on_paint(move |bounds, window, cx| {
+    kit::on_prepaint(move |bounds, window, cx| {
         let state = state(window, cx);
         let reader = state.reader((id, file, None), seen(bounds, window));
         state.stack.push(Scope::Entry(reader));
@@ -375,7 +418,7 @@ pub(crate) fn body(id: ElementId, file: Option<NoteFile>) -> impl IntoElement {
 }
 
 pub(crate) fn editor() -> impl IntoElement {
-    kit::on_paint(|_, window, cx| state(window, cx).stack.push(Scope::Editor))
+    kit::on_prepaint(|_, window, cx| state(window, cx).stack.push(Scope::Editor))
 }
 
 pub(super) fn document(
@@ -386,7 +429,7 @@ pub(super) fn document(
     blocks: Range<usize>,
     hidden: Hidden,
 ) -> impl IntoElement {
-    kit::on_paint(move |bounds, window, cx| {
+    kit::on_prepaint(move |bounds, window, cx| {
         let state = state(window, cx);
         let Some(doc) = doc else {
             return state.stack.push(Scope::Editor);
@@ -406,13 +449,13 @@ pub(super) fn document(
 }
 
 pub(crate) fn end() -> impl IntoElement {
-    kit::on_paint(|_, window, cx| {
+    kit::on_prepaint(|_, window, cx| {
         state(window, cx).stack.pop();
     })
 }
 
 pub(super) fn labels(block: usize) -> impl IntoElement {
-    kit::on_paint(move |_, window, cx| {
+    kit::on_prepaint(move |_, window, cx| {
         if let Some(Scope::Markdown { next, .. }) = state(window, cx).stack.last_mut() {
             *next = Some((block, 0));
         }
@@ -428,6 +471,8 @@ pub(crate) struct Label {
     pub(super) source: Option<(source::Recorder, Range<usize>, Rc<source::Map>)>,
     pub(super) links: Vec<(Range<usize>, PlaceLink)>,
     found: Option<find::InLine>,
+    /// The reader and its hit in this frame, from prepaint to paint.
+    hit: Option<(usize, usize)>,
     /// The words with their own ground, such as code in a line.
     pub(super) fills: Fills,
     still: bool,
@@ -498,6 +543,7 @@ impl Label {
             source: None,
             links: Vec::new(),
             found: None,
+            hit: None,
             fills: Default::default(),
             still: false,
             dots: Vec::new(),
@@ -558,7 +604,7 @@ impl Label {
         }
     }
 
-    fn record(&self, window: &Window, cx: &mut App) {
+    fn record(&mut self, window: &Window, cx: &mut App) {
         let layout = self.text.layout();
         let state = state(window, cx);
         let (reader, part, line, words) = match state.stack.last_mut() {
@@ -606,6 +652,7 @@ impl Label {
         let seen = seen(layout.bounds(), window);
         if !seen.is_empty() {
             let byte = 0;
+            self.hit = Some((reader, state.readers[reader].hits.len()));
             state.readers[reader].hits.push(Hit {
                 start: Place { part, line, byte },
                 layout: layout.clone(),
@@ -666,6 +713,7 @@ impl Element for Label {
     ) -> Option<AnyElement> {
         self.text
             .prepaint(id, inspector, bounds, layout, window, cx);
+        self.record(window, cx);
         self.reveal_match(window, cx);
         let layout = self.text.layout();
         if let Some((recorder, range, map)) = self.source.take() {
@@ -713,9 +761,11 @@ impl Element for Label {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.record(window, cx);
         if let Some(marks) = self.found.as_ref().and_then(|found| found.marks()) {
             find::tint(self.matches(&marks).into_iter(), window);
+        }
+        if let Some(hit) = self.hit {
+            paint(state(window, cx), hit, window);
         }
         #[cfg(test)]
         if self.position.is_none() {
@@ -740,7 +790,7 @@ pub(crate) fn words(window: &mut Window, cx: &mut App) -> Option<String> {
         return None;
     }
     match &state(window, cx).gesture {
-        Gesture::Selected(press, head) => press.copy(*head),
+        Gesture::Selected(press, selection) => press.copy(&selection.copy),
         _ => None,
     }
 }
@@ -755,41 +805,69 @@ pub(crate) fn copy(_: &gpui_base::input::Copy, window: &mut Window, cx: &mut App
     }
 }
 
-fn paint(state: &State, window: &mut Window) {
-    let (Gesture::Dragging(press, Some(head)) | Gesture::Selected(press, head)) = &state.gesture
+fn paint(state: &State, (reader, hit): (usize, usize), window: &mut Window) {
+    let (Gesture::Dragging(press, Some(selection)) | Gesture::Selected(press, selection)) =
+        &state.gesture
     else {
         return;
     };
-    let Some((reader, range)) = press.reader(&state.readers).zip(press.range(*head)) else {
+    let reader = &state.readers[reader];
+    if reader.owner != press.owner {
         return;
+    }
+    let range = &selection.paint;
+    let hit = &reader.hits[hit];
+    let end = Place {
+        byte: hit.words.len(),
+        ..hit.start
     };
-    for hit in &reader.hits {
-        let end = Place {
-            byte: hit.words.len(),
-            ..hit.start
-        };
-        let (from, to) = (range.start.max(hit.start), range.end.min(end));
-        if from >= to {
-            continue;
+    let (from, to) = (range.start.max(hit.start), range.end.min(end));
+    if from >= to {
+        return;
+    }
+    let lines = Drawn::of(&hit.layout);
+    let bytes = from.byte..to.byte;
+    let parts = || Drawn::parts(&lines, &bytes);
+    #[cfg(test)]
+    for part in parts() {
+        let seen = part.intersect(&hit.seen);
+        if !seen.is_empty() {
+            kit::probe::note_selected(seen, window);
         }
-        for line in Drawn::of(&hit.layout) {
-            let part = line.part(&(from.byte..to.byte));
-            let part = part.map(|part| part.intersect(&hit.seen));
-            if let Some(part) = part.filter(|part| !part.is_empty()) {
-                window.paint_quad(gpui::fill(part, crate::gui::theme::colors().selection));
-                #[cfg(test)]
-                kit::probe::note_selected(part, window);
-            }
+    }
+    let clip = gpui::ContentMask { bounds: hit.seen };
+    window.with_content_mask(Some(clip), |window| {
+        let ends = kit::field::SelectionEnds::in_part(range, &(from..to));
+        tint(parts(), ends, window);
+    });
+}
+
+/// Mark the two ends of the range. A wrap adds no mark.
+pub(super) fn tint(
+    parts: impl Iterator<Item = Bounds<Pixels>>,
+    mut ends: kit::field::SelectionEnds,
+    window: &mut Window,
+) {
+    let mut parts = parts.peekable();
+    while let Some(part) = parts.next() {
+        window.paint_quad(gpui::fill(part, crate::gui::theme::colors().selection));
+        if ends.start {
+            kit::field::selection_edge(part, false, window);
+            ends.start = false;
+        }
+        if ends.end && parts.peek().is_none() {
+            kit::field::selection_edge(part, true, window);
         }
     }
 }
 
-/// Paint last: these handlers then run in capture, before a click, a link or a roll.
+/// Check the whole reader at the end of prepaint. Each label can then put the selection
+/// under its letters. Register the handlers last so they run before a click, link or roll.
 pub(crate) fn end_frame(focus: FocusHandle) -> impl IntoElement {
-    kit::on_paint(move |_, window, cx| {
-        let current = state(window, cx);
-        current.step(Event::Frame);
-        paint(current, window);
+    let finish = |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        state(window, cx).step(Event::Frame);
+    };
+    kit::covering_canvas(gpui::canvas(finish, move |_, (), window, _| {
         window.on_mouse_event(|event: &MouseDownEvent, phase, window, cx| {
             if !phase.capture() {
                 return;
@@ -857,5 +935,5 @@ pub(crate) fn end_frame(focus: FocusHandle) -> impl IntoElement {
             }
             cx.stop_propagation();
         });
-    })
+    }))
 }

@@ -46,7 +46,8 @@ macro_rules! palette {
 
 palette! {
     roles {
-        page, rail, raised, well, hover, raised_hover, selected, selected_mark, current_row, found,
+        page, rail, raised, well, hover, raised_hover, selected, selected_mark, current_row,
+        found, highlight, selection,
         hairline, rule, field_border, text, muted, faint, disabled, accent, stat_heading,
         accent_fill, accent_hover, on_accent, focus, destructive, recording
     }
@@ -82,6 +83,8 @@ pub const DARK: Colors = Colors {
     selected_mark: MUTED,
     current_row: Color(0x343D55),
     found: Color(0x2C1C00),
+    highlight: Color(0x412605),
+    selection: Color(0x091E91),
     hairline: Color(0x342E28),
     rule: Color(0x4A4238),
     field_border: Color(0x7A6E5F),
@@ -346,27 +349,28 @@ type_scale! {
 /// The height of a Library entry row.
 pub const ENTRY_ROW_HEIGHT: f32 = 44.0;
 
+/// WCAG contrast of two colours.
+#[cfg(any(test, feature = "test-support"))]
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let light = [a, b].map(|Color(hex)| {
+        let [_, r, g, b] = hex.to_be_bytes().map(|part| {
+            let part = f32::from(part) / 255.0;
+            match part <= 0.03928 {
+                true => part / 12.92,
+                false => ((part + 0.055) / 1.055).powf(2.4),
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+    });
+    light[0].max(light[1]) / light[0].min(light[1])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// WCAG contrast of two colours.
-    fn contrast(a: Color, b: Color) -> f32 {
-        let light = [a, b].map(|Color(hex)| {
-            let [_, r, g, b] = hex.to_be_bytes().map(|part| {
-                let part = f32::from(part) / 255.0;
-                match part <= 0.03928 {
-                    true => part / 12.92,
-                    false => ((part + 0.055) / 1.055).powf(2.4),
-                }
-            });
-            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
-        });
-        light[0].max(light[1]) / light[0].min(light[1])
-    }
-
     /// Every role is a text colour but these.
-    const NO_TEXT: [&str; 20] = [
+    const NO_TEXT: [&str; 22] = [
         "page",
         "rail",
         "raised",
@@ -377,6 +381,8 @@ mod tests {
         "selected_mark",
         "current_row",
         "found",
+        "highlight",
+        "selection",
         "hairline",
         "rule",
         "field_border",
@@ -401,6 +407,7 @@ mod tests {
             c.raised_hover,
             c.selected,
             c.found,
+            c.highlight,
         ];
         for (name, color) in c.named() {
             if NO_TEXT.contains(&name) {
