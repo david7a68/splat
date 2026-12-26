@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::EncounterSection as Section;
+use crate::encounter_run::WordsClock;
 use crate::encounters::RESUME_FIGHT;
 use crate::gui::kit::{RowIds as _, WithTooltip as _};
 use crate::gui::pages::screen::placement;
@@ -71,7 +72,7 @@ pub(crate) struct Column {
     /// What the search found in each row.
     found: BTreeMap<usize, FoundBy>,
     /// The words of a row that the search found and the row does not show else.
-    excerpts: RefCell<HashMap<usize, Option<SharedString>>>,
+    excerpts: RefCell<HashMap<usize, (WordsClock, Option<SharedString>)>>,
     /// The best match, the first row of the section, else the first fight in progress.
     first: Option<usize>,
     pub(crate) list: gpui::ListState,
@@ -235,6 +236,7 @@ impl Column {
         &self,
         at: usize,
         shown: &[&str],
+        clock: WordsClock,
         terms: &[String],
         notes: Option<&str>,
     ) -> Option<SharedString> {
@@ -243,7 +245,12 @@ impl Column {
             return None;
         }
         let mut kept = self.excerpts.borrow_mut();
-        let line = kept.entry(at).or_insert_with(|| {
+        if let Some((seen, line)) = kept.get(&at)
+            && seen.covers(clock)
+        {
+            return line.clone();
+        }
+        let find = || {
             let holds = |words: &str, term: &String| first_mark(words, term).is_some();
             let row = &self.ledger.rows[at];
             let told = |term: &&String| {
@@ -260,8 +267,10 @@ impl Column {
                     let (_, line) = crate::sessions::folder_read::excerpt(notes?, term)?;
                     Some(line.into())
                 })
-        });
-        line.clone()
+        };
+        let line = find();
+        kept.insert(at, (clock, line.clone()));
+        line
     }
 }
 
@@ -341,7 +350,7 @@ fn run(root: &mut SplatRoot, action: ListAction) {
             if let Some(row) = row.filter(|row| matches!(row.kind, RowKind::Run { .. })) {
                 state.asked = Some(Asked::DeleteFight {
                     name: row.name.clone(),
-                    detail: row.detail.clone(),
+                    detail: row.detail().into_owned(),
                     action,
                 });
                 return;
@@ -1063,14 +1072,15 @@ fn line(
         kit::marked(Type::Small, c.muted, line, &terms)
     };
     let title = kit::text::lines(Type::Body, c.text, row.name.clone(), 2);
+    let (description, clock) = row.detail_with_clock();
     let shown: &[&str] = match &row.kind {
         RowKind::Draft { summary, .. } => &[summary],
-        RowKind::Ready { planned, .. } => &[&row.detail, planned.as_deref().unwrap_or_default()],
+        RowKind::Ready { planned, .. } => &[&description, planned.as_deref().unwrap_or_default()],
         RowKind::Group { .. } => &[&row.creatures],
-        _ => &[&row.detail],
+        _ => &[&description],
     };
     let notes = root.app.encounters.row_notes(row);
-    let excerpt = column.excerpt(place, shown, &terms, notes);
+    let excerpt = column.excerpt(place, shown, clock, &terms, notes);
     let facts = kit::v_flex().flex_1().min_w_0().py(XS).child(title);
     let facts = facts.children(excerpt.as_deref().map(small));
     let path = row.id.split_once(':').map_or("", |(_, path)| path);
@@ -1088,7 +1098,7 @@ fn line(
                 .name(format!("Show {}", row.name))
                 .on_click(act(cx, ListAction::Draft(*id)));
             let held = kit::pane_step::held_row(kind, &row.name, show);
-            let warning = (row.detail != "Draft").then(|| small(&row.detail));
+            let warning = (description != "Draft").then(|| small(&description));
             content.push(
                 kit::v_flex()
                     .flex_1()
@@ -1106,10 +1116,10 @@ fn line(
             blocked,
             ..
         } => {
-            let detail = detail_line(&row.detail, true);
+            let detail = detail_line(&description, true);
             let detail = detail
                 .id(("run-detail", at))
-                .with_tooltip(row.detail.clone());
+                .with_tooltip(description.into_owned());
             content.push(facts.child(detail).into_any_element());
             let file = target.path.display();
             buttons.push(details::open_state(row, "resume", cx).unwrap_or_else(|| {
@@ -1140,14 +1150,14 @@ fn line(
             planned,
             ..
         } => {
-            let mut full = format!("{} · {}", row.name, row.detail);
+            let mut full = format!("{} · {}", row.name, description);
             for more in [
-                Some(context).filter(|words| **words != row.detail),
+                Some(context).filter(|words| words.as_str() != description.as_ref()),
                 planned.as_ref(),
             ] {
                 full.extend(more.map(|words| format!(" · {words}")));
             }
-            let facts = facts.child(small(&row.detail));
+            let facts = facts.child(small(&description));
             let facts = facts.children(planned.as_deref().map(small));
             let facts = facts.id(("ready-detail", at)).with_tooltip(full);
             content.push(facts.into_any_element());
@@ -1195,9 +1205,9 @@ fn line(
         RowKind::Past { target, .. } => {
             let runs = root.app.encounters.saved_files();
             let detail = if target.id.is_some_and(|id| runs.duplicate_on_disk(id)) {
-                detail_line(&row.detail, false)
+                detail_line(&description, false)
             } else {
-                small(&row.detail)
+                small(&description)
             };
             content.push(facts.child(detail).into_any_element());
         }

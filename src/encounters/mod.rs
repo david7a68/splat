@@ -164,7 +164,6 @@ pub struct Encounters {
     // The list.
     ledger_inputs: Revised<Option<list::LedgerInputs>>,
     ledger: Memo<Revision, Arc<Ledger>>,
-    ledger_clock: crate::encounter_run::WordsClock,
     note_words: list::NoteWords,
     /// The name, the creatures and the sessions of each row, by its id.
     row_words: KeyedNames<String>,

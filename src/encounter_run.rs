@@ -1310,7 +1310,7 @@ fn next_age(age: u64) -> u64 {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct WordsClock {
+pub struct WordsClock {
     made: u64,
     until: u64,
 }
@@ -1323,7 +1323,12 @@ impl WordsClock {
         }
     }
 
-    pub fn at(&self, now: u64) -> u64 {
+    /// Whether a later read still shows the same words for this time.
+    pub fn covers(self, next: Self) -> bool {
+        self.at(next.made) == self.made
+    }
+
+    fn at(&self, now: u64) -> u64 {
         if (self.made..self.until).contains(&now) {
             self.made
         } else {

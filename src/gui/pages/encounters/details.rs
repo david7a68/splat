@@ -66,6 +66,7 @@ pub(super) fn pane(
         return pane.child(empty);
     };
     let path = row.id.split_once(':').map_or("", |(_, path)| path);
+    let detail = row.detail();
     let mut body = kit::v_flex().w_full();
     let mut preview = None;
     let mut fold = false;
@@ -86,7 +87,7 @@ pub(super) fn pane(
                     .on_click(act(cx, item.action.clone()))
             });
             body = body
-                .child(title(&row.name, &row.detail))
+                .child(title(&row.name, &detail))
                 .child(kit::body_text(summary.clone()))
                 .child(actions().children(buttons))
                 .children(
@@ -139,7 +140,7 @@ pub(super) fn pane(
             let resume = open_state(row, "detail-resume", cx).unwrap_or_else(|| {
                 let id = name_id(format!("detail-resume:{}", target.path.display()));
                 kit::Button::primary(id, RESUME_FIGHT)
-                    .name(format!("{RESUME_FIGHT}, {}, {}", row.name, row.detail))
+                    .name(format!("{RESUME_FIGHT}, {}, {}", row.name, detail))
                     .icon(icons::RUN)
                     .blocked(blocked.clone())
                     .on_click(act(cx, ListAction::Resume(target.clone())))
@@ -147,7 +148,7 @@ pub(super) fn pane(
             });
             let line = actions().child(resume);
             let line = line.children(encounter.as_ref().map(|path| edit(path, cx)));
-            body = body.child(title(&row.name, &row.detail));
+            body = body.child(title(&row.name, &detail));
             body = body.child(line.child(more(root, row, &[], cx)));
             if open.is_none()
                 && let Some(why) = blocked
@@ -187,7 +188,7 @@ pub(super) fn pane(
             body = body
                 .child(title(&row.name, &row.under))
                 .child(edit)
-                .child(kit::text(Type::Body, colors().muted, row.detail.clone()))
+                .child(kit::text(Type::Body, colors().muted, detail.into_owned()))
                 .children(warning.map(kit::secondary_text))
                 .children(faults)
                 .children(problems)
