@@ -82,6 +82,13 @@ pub(super) fn events<'a>(
                 wiki = Some((range, how));
             }
             Event::Start(Tag::Link { dest_url, .. }) => {
+                // Indexed notes carry the original wiki target in a Markdown link.
+                if let Some(target) = dest_url.strip_prefix(NOTE_LINK)
+                    && WikiLink::attachment(target, inputs.index, inputs.from)
+                {
+                    wiki = Some((range, Wiki::Label));
+                    continue;
+                }
                 let url = read.destination(dest_url);
                 if read.figure(&range, &url) {
                     bracket = Some(range.end);
