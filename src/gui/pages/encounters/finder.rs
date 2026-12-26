@@ -242,7 +242,10 @@ fn search(
         cx,
     );
     let fits = root.app.encounters.rating_that_fits();
-    let filter = filter.facts(Filtered::Creature.facets()).fits(fits);
+    let filter = filter
+        .facts(Filtered::Creature.facets())
+        .fits(fits)
+        .counts_help("Catalogue counts ignore search and filters.");
     let filter = filter.on_change(kit::on_edit(cx, |root: &mut SplatRoot, filter: &Filter| {
         root.ctx.set(FILTER, filter.clone());
         root.pages.encounters.finder.restart();

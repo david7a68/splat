@@ -2,7 +2,7 @@
 extern crate self as splat;
 use splat_content::{content, dice};
 pub use splat_content_ui::stamp;
-use splat_content_ui::{design, hermetic, library, roll_table, session_notes as sessions};
+use splat_content_ui::{design, hermetic, roll_table, session_notes as sessions};
 pub use splat_design::state_context;
 pub mod encounter_run;
 pub mod encounters;

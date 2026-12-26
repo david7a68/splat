@@ -401,6 +401,7 @@ pub(super) fn render(
         cx,
     )
     .facts(splat::content::creature_filter::Filtered::World.facets())
+    .counts_help("Counts include all world notes.")
     .entries("notes")
     .on_change(cx.listener(|root: &mut SplatRoot, filter: &Filter, _, cx| {
         root.app.world_page.set_filter(filter.clone());

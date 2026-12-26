@@ -228,6 +228,8 @@ pub(super) struct Snapshot {
     pub entry_names: HashSet<String>,
     pub creatures: Vec<Arc<Creature>>,
     pub finder: OnceLock<crate::matching::shelf::Shelf>,
+    pub roster_choices: OnceLock<Arc<content::creature_filter::Choices>>,
+    pub group_choices: OnceLock<Arc<content::creature_filter::Choices>>,
     by_id: HashMap<Uuid, usize>,
     npc_names: NpcNames,
     pub templates: Templates,
@@ -339,6 +341,8 @@ impl Snapshot {
                 .collect(),
             creatures: creatures.into_iter().map(Arc::new).collect(),
             finder: OnceLock::new(),
+            roster_choices: OnceLock::new(),
+            group_choices: OnceLock::new(),
             npc_names,
             templates: Templates::default(),
             encounter_names: NameIndex::default(),
@@ -582,6 +586,14 @@ impl Snapshot {
             rows.iter()
                 .any(|row| row.id_in(&self.catalogue) == Some(id))
         })
+    }
+
+    pub(super) fn encounter_sides(&self, owner: Option<Uuid>) -> Sides {
+        owner
+            .and_then(|id| self.templates.first_with_id(id))
+            .and_then(|template| self.previews.get(&template.path))
+            .map(|preview| Sides::from_encounter(&preview.sides))
+            .unwrap_or_default()
     }
 
     pub fn run_creatures(&self) -> &Arc<RunCreatures> {

@@ -15,6 +15,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 const QUICK_ITEMS: usize = 6;
+const ROLL_TABLE: &str = "Roll on a table";
+const ALL_ITEMS: &str = "All items";
 
 /// What the page shows of one list. A list has the key of its draft or of its row.
 #[derive(Default)]
@@ -120,6 +122,14 @@ impl List {
         name_id(format!("loot-{part}:{}", self.key))
     }
 
+    fn destination(&self) -> &str {
+        if self.in_cell {
+            &self.name
+        } else {
+            "encounter loot"
+        }
+    }
+
     fn state<'a>(&self, root: &'a mut SplatRoot) -> &'a mut State {
         let rolled = root.app.encounters.typed(&self.key, ROLL).is_some();
         let lists = &mut root.pages.encounters.loot;
@@ -215,7 +225,8 @@ impl List {
         changed
     }
 
-    fn remove(&self, root: &mut SplatRoot, at: usize, words: String) {
+    fn remove(&self, root: &mut SplatRoot, at: usize, what: &str) {
+        let words = format!("Removed {what} from {}.", self.destination());
         self.change(root, words, "Undo remove loot", Some(at), Vec::new());
     }
 
@@ -235,15 +246,19 @@ impl List {
             self.state(root).reason = Some(loot_editor::NO_SEPARATOR.into());
             return false;
         }
+        let owner = self.destination();
         let (words, undo) = match (at, rewards.as_slice()) {
-            (Some(_), _) => ("Updated the roll.".to_owned(), "Undo change loot"),
+            (Some(_), _) => (format!("Updated the roll for {owner}."), "Undo change loot"),
             (None, [line]) => {
                 let line = loot_editor::plain(line);
-                (format!("Added “{line}” to loot."), "Undo add loot")
+                (format!("Added “{line}” to {owner}."), "Undo add loot")
             }
             (None, rewards) => {
                 let count = rewards.len();
-                (format!("Added {count} rewards to loot."), "Undo add loot")
+                (
+                    format!("Added {count} rewards to {owner}."),
+                    "Undo add loot",
+                )
             }
         };
         self.change(root, words, undo, at.flatten(), rewards)
@@ -282,8 +297,8 @@ pub(super) fn list(
     let mode = state.mode;
     let mut actions = kit::wrapping_row().gap(XS);
     for (part, act, icon, opens) in [
-        ("generate", "Roll on a table", icons::DICE, Mode::Tables),
-        ("items", "All items", icons::ADD, Mode::Items),
+        ("generate", ROLL_TABLE, icons::DICE, Mode::Tables),
+        ("items", ALL_ITEMS, icons::ADD, Mode::Items),
     ] {
         let press = list.set(cx, move |state| {
             state.show(if state.mode == opens {
@@ -303,7 +318,12 @@ pub(super) fn list(
         }
         actions = actions.child(button.on_click(press));
     }
-    let title = kit::text::group_label("Loot", lines.len());
+    let owner = if list.in_cell {
+        format!("Loot for {name}")
+    } else {
+        "Encounter loot".to_owned()
+    };
+    let title = kit::text::group_label(owner, lines.len());
     let mut body = if mode == Mode::Quick {
         kit::v_flex()
     } else {
@@ -321,6 +341,12 @@ pub(super) fn list(
         return body;
     }
     let (head, pager, rows) = panel(root, &list, catalogue.as_ref(), true, cx);
+    if mode == Mode::Tables {
+        body = body.child(kit::text::group_label(
+            format!("{ROLL_TABLE} for {name}"),
+            0,
+        ));
+    }
     body.child(head).children(pager).child(rows)
 }
 
@@ -340,9 +366,10 @@ pub(super) fn picker(
     let mode = list.state(root).mode;
     let title = match mode {
         Mode::Quick => return None,
-        Mode::Tables => "Roll on a table",
-        Mode::Items => "All items",
+        Mode::Tables => ROLL_TABLE,
+        Mode::Items => ALL_ITEMS,
     };
+    let title = format!("{title} for {}", list.name);
     let catalogue = loot_editor::catalogue(&root.ctx);
     let (head, pager, rows) = panel(root, &list, catalogue.as_ref(), false, cx);
     let back = kit::Button::quiet(list.id("close"), "Participants")
@@ -417,7 +444,7 @@ fn row(
         .child(stepper);
     let removed = loot_editor::plain(line);
     let remove = list.press(cx, move |root, list| {
-        list.remove(root, at, format!("Removed {removed}."));
+        list.remove(root, at, &removed);
     });
     let field = format!("loot line {at}");
     let pending = root
@@ -532,7 +559,7 @@ fn row(
             let finish = move |root: &mut SplatRoot| {
                 let edited = leaving.state(root).editing.take();
                 if edited.is_some_and(|(row, _, words)| row == at && words.trim().is_empty()) {
-                    leaving.remove(root, at, "Removed an empty line.".to_owned());
+                    leaving.remove(root, at, "an empty line");
                 }
             };
             let field = list.state(root).fields.numbers[at];
@@ -628,8 +655,13 @@ impl Suggestion {
             .child(title)
             .child(kit::secondary_text(self.detail.clone()).truncate());
         let line = self.line.clone();
+        let label = if list.in_cell {
+            format!("Add {} to {}", self.title, list.name)
+        } else {
+            format!("Add {} to loot", self.title)
+        };
         let add = kit::Button::row_add(name_id(format!("loot-suggest-{}", self.id)))
-            .name(format!("Add {} to loot", self.title))
+            .name(label)
             .key_when("Enter", selected && listens)
             .blocked(blocked)
             .selected(selected)
@@ -892,9 +924,14 @@ fn all_items(
 ) -> Panel {
     let (keys, rows) = browser(root, list, catalogue);
     let filter = rarity(root, list, catalogue, cx);
+    let heading = if inline {
+        format!("Items for {}", list.name)
+    } else {
+        "Items".into()
+    };
     let title = kit::wrapping_row()
         .gap(S)
-        .child(kit::text::group_label("Items", rows.len()))
+        .child(kit::text::group_label(heading, rows.len()))
         .child(filter);
     let mut head = kit::v_flex()
         .gap(XS)
@@ -967,6 +1004,7 @@ fn rarity(
         let none = "No items have a rarity.";
         return menu.item(kit::MenuItem::new(none).blocked(Some(none)));
     };
+    menu = menu.heading("Counts include all items.");
     for (rarity, count) in options {
         let value = rarity.clone();
         let toggle = list.set(cx, move |state| {

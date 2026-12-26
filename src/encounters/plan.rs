@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::design::resolved::Resolved as Found;
-use crate::difficulty::creature_xp;
 use crate::encounter_run::{GroupMember, MemberFault};
 use crate::file_batch::Print;
 use splat::content::list_formats;
@@ -135,10 +134,6 @@ fn resolve_group(entry: &Entry, snapshot: &Snapshot, campaign: Uuid) -> Option<A
         match member_problem(snapshot, reference, &side, changes) {
             Ok(()) => {
                 let (creature, overrides) = (resolved?, values.unwrap_or_default());
-                match creature_xp(creature) {
-                    Some(each) => group.xp = group.xp.saturating_add(each.saturating_mul(count)),
-                    None => group.xp_unknown.push(creature.name.clone()),
-                }
                 group.members.push(GroupMember {
                     entry: Arc::new(snapshot.run_entry(creature.id, overrides.name.as_deref())),
                     count,

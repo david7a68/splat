@@ -107,8 +107,6 @@ pub struct UnusedCreature {
 pub(super) struct Finder {
     asked: Option<Asked>,
     found: Arc<Found>,
-    choices: Memo<(Revision, Revision), Arc<content::creature_filter::Choices>>,
-    unlinked: Revised<bool>,
     replacing: Kept<(Revision, String), Creatures>,
     repairs: Kept<(u64, String), Arc<Vec<DuplicateRepair>>>,
     groups: Memo<Revision, NameList>,
@@ -294,14 +292,18 @@ impl Encounters {
         Arc::clone(&self.finder.found)
     }
 
-    pub fn filter_choices(&mut self, roster: Roster) -> Arc<content::creature_filter::Choices> {
+    pub fn filter_choices(&self, roster: Roster) -> Arc<content::creature_filter::Choices> {
         let unlinked = self.add_table(roster) != Some(Table::Roster);
         let Some(snapshot) = &self.snapshot else {
             return Arc::default();
         };
-        self.finder.unlinked.set(unlinked);
-        let key = (snapshot.revision, self.finder.unlinked.revision());
-        let choices = self.finder.choices.get_or(key, || {
+        // Groups exclude linked sheets. Keep both sets of counts until the catalogue changes.
+        let counts = if unlinked {
+            &snapshot.group_choices
+        } else {
+            &snapshot.roster_choices
+        };
+        let choices = counts.get_or_init(|| {
             let creatures = snapshot.creatures.iter().filter(|c| !unlinked || !c.linked);
             let facets = creatures.filter_map(|creature| creature.facets.as_ref());
             Arc::new(content::creature_filter::choices(facets))
@@ -517,7 +519,12 @@ impl Encounters {
 
     /// What the encounter becomes with this group, and the sides that turn.
     pub fn group_after(&self, group: &RunGroup) -> String {
-        let mut words = group.heading();
+        let sides = self
+            .open
+            .draft
+            .as_ref()
+            .map(|draft| Sides::from_encounter(&draft.more.sides));
+        let mut words = group.heading(group.xp_in(sides.as_ref().unwrap_or(&group.sides)));
         let (Some(draft), Some(snapshot)) = (&self.open.draft, &self.snapshot) else {
             return words;
         };

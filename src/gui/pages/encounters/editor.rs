@@ -687,7 +687,7 @@ fn roster(
         let why =
             "The Loot section of this note has more than a list. Edit it in Read-aloud and notes.";
         kit::v_flex()
-            .child(kit::group_heading("Loot", 0, false))
+            .child(kit::group_heading("Encounter loot", 0, false))
             .child(kit::secondary_text(why))
     };
     let options = options(root, cx);

@@ -4,7 +4,7 @@ use crate::design::{self, Tone};
 use splat::content::{
     Entry,
     overrides::{Base, Overrides, Resolved, Row},
-    sides::Sides,
+    sides::{Role, Sides},
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -14,6 +14,44 @@ pub struct GroupMember {
     pub entry: Arc<Entry>,
     pub count: u64,
     pub overrides: Overrides,
+}
+
+pub fn creature_xp(entry: &Entry) -> Option<u64> {
+    crate::library::presentation::challenge_text(entry).and_then(splat::content::challenge::xp)
+}
+
+/// Only members who can join and fight the party contribute to difficulty.
+#[derive(Clone, Copy, Default)]
+pub struct GroupXp {
+    known: u64,
+    missing: bool,
+}
+
+impl GroupXp {
+    pub fn add(&mut self, role: Role, entry: Option<&Entry>, count: u64) {
+        if role == Role::Foe {
+            match entry.and_then(creature_xp) {
+                Some(each) => self.known = self.known.saturating_add(each.saturating_mul(count)),
+                None => self.missing = true,
+            }
+        }
+    }
+
+    pub fn total(self) -> Option<u64> {
+        (!self.missing).then_some(self.known)
+    }
+
+    pub fn minimum(self) -> u64 {
+        self.known
+    }
+
+    pub fn label(self) -> String {
+        match self.total() {
+            Some(xp) => format!("XP {}", grouped_number(xp)),
+            None if self.known == 0 => "XP not known".to_owned(),
+            None => format!("XP {} + unknown", grouped_number(self.known)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -27,8 +65,6 @@ pub struct RunGroup {
     pub encounter_name: Option<String>,
     pub members: Vec<GroupMember>,
     pub notes: String,
-    pub xp: u64,
-    pub xp_unknown: Vec<String>,
     pub unavailable: u64,
     /// Every reason this group cannot be added now: first the lines of `warnings`.
     pub problem: Option<String>,
@@ -93,11 +129,26 @@ impl RunGroup {
         member.overrides.resolve(&base).ok()
     }
 
-    pub fn facts(&self, worth: bool) -> String {
-        let mut facts = vec![design::reader::human_label(&self.side), self.count_label()];
-        facts.extend(worth.then(|| self.xp_label()));
-        facts.retain(|words| !words.is_empty());
-        facts.join(" · ")
+    pub fn facts(&self) -> String {
+        design::joined([design::reader::human_label(&self.side), self.count_label()])
+    }
+
+    pub fn members_in<'a>(
+        &'a self,
+        sides: &'a Sides,
+    ) -> impl Iterator<Item = (&'a GroupMember, Role)> {
+        self.members.iter().map(|member| {
+            let side = member.overrides.side.as_deref().unwrap_or(&self.side);
+            (member, sides.joining(side, &self.sides))
+        })
+    }
+
+    pub fn xp_in(&self, sides: &Sides) -> GroupXp {
+        let mut xp = GroupXp::default();
+        for (member, role) in self.members_in(sides) {
+            xp.add(role, Some(&member.entry), member.count);
+        }
+        xp
     }
 
     pub fn changed(&self) -> bool {
@@ -105,11 +156,11 @@ impl RunGroup {
         members.any(|member| member.overrides.changes_creature())
     }
 
-    pub fn heading(&self) -> String {
+    pub fn heading(&self, xp: GroupXp) -> String {
         if self.joinable_count() == 0 && self.unavailable > 0 {
-            return self.facts(false);
+            return self.facts();
         }
-        let mut words = self.facts(true);
+        let mut words = design::joined([self.facts(), xp.label()]);
         if self.changed() {
             words += &format!(" · {}\u{a0}Changed", design::icons::CHANGED);
         }
@@ -125,11 +176,12 @@ impl RunGroup {
 
     pub fn summary(&self) -> String {
         let members = self.member_summary();
+        let heading = self.heading(self.xp_in(&self.sides));
         let nobody = self.joinable_count() == 0 && self.unavailable > 0;
         if nobody || members.is_empty() {
-            return self.heading();
+            return heading;
         }
-        format!("{} · {members}", self.heading())
+        format!("{heading} · {members}")
     }
 
     pub fn joinable_count(&self) -> u64 {
@@ -142,16 +194,6 @@ impl RunGroup {
             design::count(all as usize, "member", "members")
         } else {
             format!("{} of {all} can join", self.joinable_count())
-        }
-    }
-
-    pub fn xp_label(&self) -> String {
-        if self.xp_unknown.is_empty() {
-            format!("XP {}", grouped_number(self.xp))
-        } else if self.xp == 0 && self.members.len() == self.xp_unknown.len() {
-            "XP not known".to_owned()
-        } else {
-            format!("XP {} + unknown", grouped_number(self.xp))
         }
     }
 

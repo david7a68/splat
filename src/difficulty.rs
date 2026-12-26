@@ -7,9 +7,7 @@ use std::collections::BTreeMap;
 
 pub const CONTRACT: &str = "dnd2024:rules_combat_encounters_step_2_determine_your_xp_budget";
 
-pub fn creature_xp(entry: &Entry) -> Option<u64> {
-    crate::library::presentation::challenge_text(entry).and_then(splat::content::challenge::xp)
-}
+pub use splat_content_ui::roster::creature_xp;
 
 pub fn character_level(entry: &Entry) -> Option<Option<u64>> {
     let sheet = entry.fields.get("splat_character")?;

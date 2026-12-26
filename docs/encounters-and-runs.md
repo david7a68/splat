@@ -61,7 +61,7 @@ entry cannot be read, follow its repair link or remove the entry before starting
 
 ### Prepare loot
 
-Under **Loot**, type a reward and press Enter, or choose one of these actions.
+Under **Encounter loot**, type a reward and press Enter, or choose one of these actions.
 
 - **All items…** opens a scrolling list. Type in the same field to search the campaign and its
   packages. Filter by rarity, set the quantity and
@@ -74,7 +74,8 @@ Under **Loot**, type a reward and press Enter, or choose one of these actions.
 
 When the picker opens beside the roster, **Participants** brings back the
 creature search. To give a creature its own loot, select **Edit** on its
-roster or group row and expand **More changes**.
+roster or group row and expand **More changes**. Check the name above the field.
+When the row has several creatures, each one carries the quantity you enter.
 
 ## Prepare an encounter group
 
@@ -285,8 +286,10 @@ In **Find a creature or a group**, select a group. To make one, type a
 new name and choose **Make a group with this name**. With no groups yet,
 choose **New group**.
 
-**Fight after** shows the new total XP and difficulty when Splat can
-calculate them. Point at the name to see how much XP the group adds.
+The group shows how much XP it adds. Only hostile members add XP.
+If only some of their XP is known, **Adds at least** gives the known amount.
+The fight’s rules for a side take precedence over the group’s rules.
+**Fight after** shows the new total XP and difficulty when Splat can calculate them.
 Check any warnings about members who cannot join.
 
 - If the initiative field says **Roll** or **Side**, select **Add** once

@@ -2877,7 +2877,9 @@ fn a_members_changes_and_its_replacement() {
     other_side(&mut shell, "id:changes-side:", "Watch");
     let side = shell.read_app(|app| app.encounters.changing(&key).unwrap().values.unwrap().side);
     assert_eq!(side.as_deref(), Some("Watch"), "the member's side");
+    shell.expect_words("XP 600");
     shell.click("All members of Watch are hostile to the party");
+    shell.expect_words("XP 400");
     shell.capture("encounter-groups__03a-neutral-member__1200x800");
     shell.click("Same as group");
     assert_eq!(
@@ -2890,6 +2892,7 @@ fn a_members_changes_and_its_replacement() {
         (group.more.side.clone(), group.id)
     });
     assert_eq!(side, "Watch", "the group's Default side");
+    shell.expect_words("XP 0");
     assert_eq!(
         shell.read_app(|app| app.encounters.hostility(Table::Group(id), "Watch")),
         Some(false),
@@ -2898,6 +2901,7 @@ fn a_members_changes_and_its_replacement() {
     shell.click(&format!("id:changes-side:{key}"));
     shell.click(Query::menu("Enemies"));
     shell.click("Done with changes");
+    shell.expect_words("XP 200");
     assert!(!shell.has_target("Maximum HP: how it changes"));
     shell.click("Save group");
     shell.click("id:group-back");
@@ -3634,6 +3638,7 @@ fn an_encounters_own_groups() {
     shell.click("Done with changes");
     shell.type_in("Add loot to the encounter", "A separate reward");
     shell.press("enter");
+    shell.expect_contains("Added “A separate reward” to encounter loot.");
     shell.click_through(&["Add creatures to Ash Hounds", "Save encounter"]);
     shell.expect_no_target("Group name: Ash Hounds", "the move took effect");
     shell.expect_no_target("Undo move Ash Hounds", "Save ended Undo");
@@ -3787,6 +3792,7 @@ fn a_list_of_loot_takes_the_place_of_the_stat_block() {
     shell.capture("loot-beside-creature__01-creature__1920x1080");
     for open in ["Roll on a table", "All items"] {
         shell.click(&format!("{open} for the encounter"));
+        shell.expect_words(&format!("{open} for the encounter"));
         shell.expect_no_target(&block, "the creature has nothing to do with the loot");
         shell.capture(&format!(
             "loot-beside-creature__02-{}__1920x1080",
@@ -4207,6 +4213,7 @@ fn browse_loot_sources() {
             let field = "Add loot to the encounter";
             shell.scroll_into_view("All items for the encounter");
             let place = shell.expect_unclipped(field);
+            shell.expect_words("Encounter loot");
             shell.expect_flush("All items for the encounter", "All items…");
             shell.capture_layout("encounter-loot-field");
             shell.click("All items for the encounter");
@@ -4219,6 +4226,10 @@ fn browse_loot_sources() {
         |shell| {
             shell.expect_unclipped("Add loot to the encounter");
             let rows = shell.whole_rows("loot-suggest-item:");
+            shell.click("Filter loot by rarity");
+            shell.expect_words("Counts include all items.");
+            shell.capture_layout("encounter-item-rarity");
+            shell.press("escape");
             if shell.size().width == px(1200.) {
                 let [item, second] = shell.read(|root| {
                     use splat_encounters_ui::loot_editor::{self, Mode, Search};
@@ -4290,16 +4301,45 @@ fn browse_loot_sources() {
                 assert_eq!(loot(shell).last(), Some(&item.link));
             }
             shell.click("Back to participants");
-            let key = shell.roster_lines().pop().unwrap().key;
+            let actor = shell.roster_lines().pop().unwrap();
+            let key = actor.key;
+            shell.click(&format!("id:roster-count:{key}-more"));
+            let owner = format!("{} (each of {})", actor.name, actor.count + 1);
             shell.click(&format!("id:roster-edit:{key}"));
             shell.click_starting("More changes");
-            shell.click(&format!("id:loot-items:{key}"));
+            let field = format!("Add loot to {owner}");
+            let items = format!("id:loot-items:{key}");
+            shell.scroll_into_view(&items);
+            shell.expect_unclipped(&field);
+            shell.expect_words(&format!("Loot for {owner}"));
+            shell.click(&items);
             shell.scroll_into_view("Loot items");
+            shell.expect_words(&format!("Items for {owner}"));
             shell.capture_layout("creature-item-browser");
             assert!(
                 shell.whole_rows("loot-suggest-item:") > 0,
                 "items in a creature row"
             );
+            if shell.size().width == px(1200.) {
+                let before = loot(shell);
+                let held = shell.read_app(|app| app.encounters.loot(&key));
+                // The outside edit above renamed the lantern.
+                shell.type_in(&field, "Amber Lantern");
+                shell.press("enter");
+                shell.expect_contains(&format!("Added “Amber Lantern” to {owner}."));
+                let now = shell.read_app(|app| app.encounters.loot(&key));
+                assert_eq!(now.len(), held.len() + 1);
+                assert!(now.last().unwrap().contains("Amber Lantern"));
+                assert_eq!(loot(shell), before);
+                shell.click("Undo add loot");
+                assert_eq!(shell.read_app(|app| app.encounters.loot(&key)), held);
+                assert_eq!(loot(shell), before);
+            }
+            shell.click(&format!("id:loot-generate:{key}"));
+            shell.scroll_into_view("Choose gems");
+            shell.expect_unclipped("Find a roll table");
+            shell.expect_words(&format!("Roll on a table for {owner}"));
+            shell.capture_layout("creature-table-browser");
             rows
         },
     );
@@ -5413,7 +5453,7 @@ fn creature_finder_layout() {
         assert_eq!((minion.name.as_str(), minion.count), ("Goblin Minion", 4));
         shell.press("ctrl-a ctrl-c");
         shell.expect_clipboard("goblin", "Enter keeps the search active");
-        if shell.size() == size(px(960.), px(640.)) {
+        {
             shell.click("Filter by CR");
             shell.expect_unclipped("Filter CR 1");
             shell.expect_unclipped("Fits the party");
@@ -5427,6 +5467,7 @@ fn creature_finder_layout() {
             shell.press("escape");
             shell.expect_unclipped("Remove filter CR 1");
             shell.click("Filter by Type");
+            shell.expect_words("Catalogue counts ignore search and filters.");
             shell.expect_unclipped("Filter Type: Fey");
             shell.capture_layout("creature-finder-type");
             shell.click("Filter Type: Fey");
@@ -5443,6 +5484,7 @@ fn creature_finder_layout() {
             for name in ["Size", "Alignment", "Movement"] {
                 shell.click(fact(name));
             }
+            shell.expect_words("Catalogue counts ignore search and filters.");
             let frame = shell
                 .read_window(crate::gui::kit::menu::layer_scroll)
                 .unwrap();

@@ -284,14 +284,10 @@ fn group_row(
         gpui::Role::Label,
         grip_name,
     );
-    let fight = kit::target(
-        super::cut(
-            part("fight"),
-            kit::text::one_line(Type::Small, c.muted, fight.clone()),
-            hover,
-        ),
-        fight,
-    );
+    let facts = group.facts();
+    let label = format!("{facts} · {fight}");
+    let detail = kit::fact::dotted_facts([kit::secondary_text(facts), kit::secondary_text(fight)]);
+    let fight = kit::target(super::cut(part("fight"), detail, hover.clone()), label);
     let add = move |run: &mut Run| run.add_group_from_panel(id);
     let field = total_field(run, part("total"), id.to_string(), cx)
         .placeholder(blank.placeholder())
@@ -307,6 +303,7 @@ fn group_row(
     let button = kit::Button::quiet(part("add"), words)
         .icon(icons::ADD)
         .name(format!("Add {name} to the initiative list"))
+        .hint(hover)
         .density(Density::Read)
         .blocked(blocked.clone())
         .on_click(on_run(cx, add));

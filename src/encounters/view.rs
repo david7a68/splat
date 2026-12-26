@@ -1,7 +1,8 @@
 //! What the open editors show around their rows.
 
 use super::*;
-use crate::difficulty::{Difficulty, creature_xp, xp_words};
+use crate::difficulty::Difficulty;
+use splat_content_ui::roster::GroupXp;
 
 /// The HP or temporary HP that a row starts with, and what the creature has without it.
 pub struct Starting {
@@ -81,11 +82,20 @@ impl Encounters {
         let (Some(snapshot), Some(group)) = (&self.snapshot, self.group(group)) else {
             return String::new();
         };
+        if let Some(draft) = &self.open.draft
+            && group.belongs_to(draft.id)
+        {
+            return Self::cost_in(snapshot, group, &Sides::from_encounter(&draft.more.sides));
+        }
         Self::member_cost(snapshot, group)
     }
 
     pub(super) fn member_cost(snapshot: &Snapshot, group: &Doc<Team>) -> String {
-        let (mut faults, mut join, mut xp) = (!group.unread().is_empty(), 0, Some(0_u64));
+        Self::cost_in(snapshot, group, &snapshot.encounter_sides(group.owner()))
+    }
+
+    fn cost_in(snapshot: &Snapshot, group: &Doc<Team>, sides: &Sides) -> String {
+        let (mut faults, mut join, mut xp) = (!group.unread().is_empty(), 0, GroupXp::default());
         for row in &group.rows {
             let values = Overrides::parse(&row.overrides);
             let values = values.as_ref().map_err(String::as_str);
@@ -95,15 +105,14 @@ impl Encounters {
             });
             if joins {
                 join += row.number();
-                let each = row.entry(&snapshot.catalogue).and_then(creature_xp);
-                xp = xp
-                    .zip(each)
-                    .map(|(xp, each)| xp.saturating_add(each * row.number()));
+                let side = row.side_now(&group.more.side);
+                let role = sides.joining(side, &group.more.sides);
+                xp.add(role, row.entry(&snapshot.catalogue), row.number());
             } else {
                 faults = true;
             }
         }
-        let xp = xp.map_or_else(|| "XP not known".to_owned(), xp_words);
+        let xp = xp.label();
         match (faults, join) {
             (true, 0) => "None can join".into(),
             (true, join) => format!("{join} can join · {xp}"),

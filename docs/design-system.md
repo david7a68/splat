@@ -355,7 +355,7 @@ Read the part's doc comment and its callers. See
 | Edit a name at the head of a page | [`TextField::text_type`](../src/gui/kit/field.rs) gives the type its full line height | The name and type |
 | Send typing to a field from another control | [`TextField::focus_typed`](../src/gui/kit/field.rs) gives the field focus and lets it undo the edit. The input method keeps Enter while composing | Which keys to send and the new value |
 | Browse for a folder | [`TextField::with_browse`](../src/gui/kit/field.rs) keeps a quiet Browse beside the field | When to block Browse and how to use the path |
-| Filter a search in place | [`TextField::search_for`](../src/gui/kit/field.rs) keeps Clear, focus and Undo. [`FilterBar::search_actions`](../src/gui/kit/creature_filter.rs) adds search commands to the Filter menu and counts the typed filters. Use `with_shortcuts` to put frequent choices on the bar | Which words to insert or remove |
+| Filter a search in place | [`TextField::search_for`](../src/gui/kit/field.rs) keeps Clear, focus and Undo. [`FilterBar::search_actions`](../src/gui/kit/creature_filter.rs) adds search commands to the Filter menu and counts the typed filters. Use `with_shortcuts` to put frequent choices on the bar. Use `counts_help` to explain which entries the counts include | Which words to insert or remove and which entries count |
 | Choose a safe action for Enter | [`PickerSource::preselect`](../src/gui/kit/picker.rs) can select a match, select Create or wait for a choice. Use `suggests` when the rows are suggestions before a word is typed. Use `ranked` to refresh the suggestion after a sync. Use `Answer::Deferred` while the host handles a choice. Use `allow_create` and `create_detail` to control the creation row. Use `unusable` to say why a typed name is no choice | Which names are safe to accept, whether creation is available, where it writes, and what has a taken name |
 | Put the usual choices before the others | [`PickerSource::second_part`](../src/gui/kit/picker.rs) draws a heading over the second part when both parts have a match. The arrow keys pass over it | Where the second part starts and what its heading says |
 | Show a file and template under a creation action | [`Hosted::stacked`](../src/gui/kit/picker.rs) puts the detail below the name | The path and template |
@@ -490,7 +490,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).focus(bool).title().on_value(shown, button).search_name(..).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. The list announces its active choice, including the fixed last row. `Detail::Suffix` keeps a folder or number beside a cut name. Cut a long suffix at its start. See [Pickers](#pickers) |
 | Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_kind(label, action)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(cx)` | The list of a picker without its frame |
 | World type and place (`world_type`) | `world_type::menu_for(id, Action::{Field, Choose, Change, Create}, window, cx, pick)`, `world_type::place(id, Place, index, source, cx, pick)` | The same descriptions in World, Lookup and canvas. `Another type` searches the campaign types and takes a new one. Creation shows the folder and any campaign template. Keep an unavailable parent visible by name until the DM clears or replaces it |
-| Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).keeps_room(bool).search_actions(element, count).counts_help(words).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, one row of challenge ratings), a chip for each chosen value, and Clear filters. `FilterBar::with_shortcuts(id, &filter, choices, &[..], window, cx)` moves selected facts from Filter to their own menus with the same choices. `fits(Some(rating))` starts the challenge ratings with `Fits the party`. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. `beside` puts the page's controls in the line of the button and gives the chips the next line; `below` keeps that line without a chip. `keeps_room(true)` gives the button the room of a count up to 9, so that a filter does not move the controls: ask `FilterBar::room_beside(room, window)` if they still fit. The caller keeps the filter |
+| Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).keeps_room(bool).search_actions(element, count).counts_help(words).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, one row of challenge ratings), a chip for each chosen value, and Clear filters. `FilterBar::with_shortcuts(id, &filter, choices, &[..], window, cx)` moves selected facts from Filter to their own menus with the same choices. `counts_help` puts the scope of the counts above the choices in either menu. `fits(Some(rating))` starts the challenge ratings with `Fits the party`. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. `beside` puts the page's controls in the line of the button and gives the chips the next line; `below` keeps that line without a chip. `keeps_room(true)` gives the button the room of a count up to 9, so that a filter does not move the controls: ask `FilterBar::room_beside(room, window)` if they still fit. The caller keeps the filter |
 | Section (`section`) | `Section::new(id, title, open).blocked(..).warning().on_toggle(\|&bool, window, cx\|).children_when_open(\|window, cx\| ..).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. `children_when_open` makes a costly body only while it is open. See [Sections](#sections) |
 | Quiet section (`section`) | `QuietSection::new(id, title)`, a `Section` | A caret and muted `Small` words, closed at first, that open what most readers skip (Technical details), at a page's end |
 | Fold heading (`fold`) | `FoldHeading::new(id, name, open).small().blocked(..).on_toggle(\|&bool, window, cx\|).child(..)` | The heading of a part that a page folds itself. Every fold heading has one height. Left closes it and Right opens it |
@@ -630,7 +630,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
   choices. A label that needs more room is cut and shows its whole words on hover and keyboard focus.
 - The challenge has one button for each rating. One press chooses that rating, a second one the range between
   the two, and a third one starts again. It is open when the menu has the facts of creatures alone.
-- A page whose counts are not for its current matches says so under the open values (`counts_help`).
+- When counts include more than the current matches, use `counts_help` to say what they include
+  above the first value in both Filter and its shortcuts. Omit the label for ratings without counts.
 - A click inside keeps the menu open. A click outside it or Escape closes it, also with rows open. The rows
   open again as the DM left them.
 
@@ -3106,8 +3107,9 @@ When two saves share a fight ID, each
 row says `Two files have this fight` and names its file relative to the campaign folder. For more copies,
 say `Several files have this fight`. A creature opens in Lookup. A group names each
 member that cannot join, and says `Cannot join` only when none can. `Groups that can join` lists the
-groups of an encounter, each with the XP and the rating of the fight with it. A group on the side of the
-party or on a neutral side adds no XP. A fight in progress shows
+groups of an encounter, each with the XP and the rating of the fight with it. Count every member who
+can join. Only members hostile to the party add XP. Use each member’s side and let the encounter’s
+rules for that side take precedence over the group’s. A fight in progress shows
 `Now` first: each combatant with HP and conditions, and `Its turn` on the active one. What the encounter
 was before the fight stays in the closed section `Encounter preparation`. An ended fight shows its final
 state, read-only. Its log and rewards open below. `Continue fight` or its reason shows before the log, so
@@ -3269,7 +3271,9 @@ dismisses it or leaves the editor. Undo of a discard brings the draft back with 
 
 ### Loot lists
 
-One editor holds the loot of the encounter and, in Changes, that of one creature. Each line starts with a count.
+One editor holds both `Encounter loot` and, in `More changes`, `Loot for Ember Cultist`. Name the owner at
+the field, in the picker and in the result. When a row has several creatures, say `each of 3` so the DM
+knows that each carries the loot. Each line starts with a count of items or rolls.
 Ordinary words edit in place. An item name opens its entry in Lookup, and an explicit link keeps its own target.
 A quantity above one is part of the words (`2× A pearl`).
 
@@ -3809,8 +3813,9 @@ first, and a refused write keeps the roster and the typed words.
   member and puts an absent one last. In Setup it stays blank, as for the other players. Setup also names the
   members who have no row, with `Add`, and the encounter list says `5 of 6 party`.
 - **Groups.** Show the groups of this encounter, then tonight's plan, then those the DM found. The search shows a
-  folder when two groups share a name. Each group has a handle to drag to the roster, its side and count, `Fight after: XP 450 · Low`,
-  its members, the total and Add.
+  folder when two groups share a name. Each group has a handle to drag to the roster, its side and count,
+  the XP it adds and the new rating (`Adds 150 XP · Fight after: XP 450 · Low`), its members, the total and Add.
+  When some enemies have no known XP, keep a positive subtotal visible as `Adds at least 150 XP`.
 
 The total's hint says what a blank field does: `Side` joins the side's initiative, `Roll` rolls it and `Total`
 requires a number. Add, a drop and Enter use one step (`add_group_from_panel`).

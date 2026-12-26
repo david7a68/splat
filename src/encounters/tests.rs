@@ -2588,6 +2588,52 @@ fn a_group_from_a_session_plan_is_saved_discarded_and_renamed() {
 }
 
 #[test]
+fn mixed_group_cost_follows_the_encounter_without_losing_allies() {
+    let mut desk = Desk::patrol();
+    let (id, scout) = (desk.alone().id, desk.alone().rows[0].key.clone());
+    desk.page.set_side(&scout, "Watch");
+    desk.page.set_count(&scout, &Ok(2));
+    desk.page.add_creature(Roster::Group, desk.guard, true);
+    let guard = desk.alone().rows[1].key.clone();
+    desk.page.set_side(&guard, "party");
+    assert!(desk.page.save());
+    let text = desk.text("Guard.md");
+    let missing = text.replace("1/4 (XP 50; PB +2)", "");
+    assert_ne!(text, missing);
+    desk.write("Guard.md", &missing);
+    desk.read();
+    let group = desk.page.find_groups("Patrol").remove(0);
+    assert_eq!(group.joinable_count(), 3);
+    assert!(group.summary().contains("XP 100 ·"), "{}", group.summary());
+    assert_eq!(desk.page.members_heading(id), "XP 100");
+    desk.page.new_encounter();
+    desk.page.set_hostility(Table::Roster, "Watch", false);
+    let after = desk.page.group_after(&group);
+    assert!(after.contains("3 members · XP 0 ·"), "{after}");
+    assert!(after.contains("After Add: XP 0"), "{after}");
+    desk.page.start_owned_group(Some(&group));
+    let copy = desk.group().id;
+    assert_eq!(desk.page.members_heading(copy), "XP 0");
+    desk.page.add_saved_group(&group);
+    let difficulty = desk.page.difficulty().unwrap();
+    assert_eq!((difficulty.xp, difficulty.unknown), (0, 0));
+    desk.draft().name = "Watchtower".into();
+    desk.group().name = "Tower patrol".into();
+    desk.saves();
+    desk.read();
+    let ledger = desk.ledger();
+    let owned = ledger.note(copy).expect("the saved group");
+    assert!(matches!(&owned.kind, RowKind::Group { xp: Some(xp), .. } if xp == "0"));
+    assert!(owned.detail.contains("XP 0"), "{}", owned.detail);
+    desk.page.set_hostility(Table::Roster, "Watch", true);
+    assert_eq!(desk.page.members_heading(copy), "XP 100");
+    assert_eq!(desk.page.difficulty().unwrap().xp, 100);
+    let guard = desk.group().rows[1].key.clone();
+    desk.page.set_side(&guard, "enemies");
+    assert_eq!(desk.page.members_heading(copy), "XP 100 + unknown");
+}
+
+#[test]
 fn a_group_with_unread_members_says_so_and_keeps_the_others() {
     let mut desk = Desk::new();
     let text = format!(
@@ -3571,9 +3617,30 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         let found = desk.page.results(Roster::Encounter, &Filter::default());
         found.rows.iter().map(|row| row.name.clone()).collect()
     });
+    // A search and a change of destination keep the catalogue counts for each destination.
+    let group = desk.group().id;
+    let choices = |desk: &mut Desk, destination| {
+        desk.page.choose_destination(destination);
+        desk.page.filter_choices(Roster::Encounter)
+    };
+    let counts = choices(&mut desk, Some(group));
+    let challenge = content::creature_filter::Facet::Challenge;
+    let quarters = |counts: &content::creature_filter::Choices| {
+        counts[&challenge]
+            .iter()
+            .find(|(cr, _)| cr == "1/4")
+            .unwrap()
+            .1
+    };
+    let original = quarters(&counts);
+    assert!(original >= 2, "the local scout and guard plus the books");
+    let roster = choices(&mut desk, None);
+    assert!(Arc::ptr_eq(&counts, &choices(&mut desk, Some(group))));
+    assert!(Arc::ptr_eq(&roster, &choices(&mut desk, None)));
     // A number before a name is a count, but a name can start with one.
     creature(desk.dir.path(), "3 Blind Mice");
     desk.read();
+    assert_eq!(quarters(&choices(&mut desk, Some(group))), original + 1);
     for (words, name, count) in [
         ("6 scout", "Scout", 6),
         ("2x guard", "Guard", 2),
