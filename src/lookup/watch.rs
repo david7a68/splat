@@ -76,6 +76,19 @@ mod linux {
         /// Watch each directory before listing it. A folder moved in or
         /// created since the last check can already contain notes.
         fn add(&mut self, root: &Path, found: &mut impl FnMut(PathBuf)) -> Option<()> {
+            // Network and FUSE mounts can accept a watch but miss remote writes.
+            // Check each directory in case a mount starts below the root.
+            let kind = rustix::fs::statfs(root).ok()?.f_type;
+            if !matches!(
+                kind,
+                libc::BTRFS_SUPER_MAGIC
+                    | libc::EXT4_SUPER_MAGIC
+                    | libc::F2FS_SUPER_MAGIC
+                    | libc::TMPFS_MAGIC
+                    | libc::XFS_SUPER_MAGIC
+            ) {
+                return None;
+            }
             let changes = WatchMask::CREATE
                 | WatchMask::MODIFY
                 | WatchMask::ATTRIB

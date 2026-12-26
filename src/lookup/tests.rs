@@ -1890,6 +1890,14 @@ fn one_sync_change_checks_only_the_changed_file() {
         [1, 1],
         "files checked after one sync change in 16 and 512 notes"
     );
+
+    // The kernel accepts a watch here but cannot report changes to these files.
+    let proc = Campaign::local(Uuid::nil(), "Probe", "/proc/sys/fs/inotify");
+    let mut watches = watch::Watches::start(&[], Some(&proc));
+    assert!(
+        watches.paths(&proc.path).is_none(),
+        "a folder without reliable events needs a full check"
+    );
 }
 
 #[test]

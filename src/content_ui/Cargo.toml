@@ -42,6 +42,7 @@ proptest = { version = "1", default-features = false, features = ["std", "bit-se
 
 [target.'cfg(target_os = "linux")'.dependencies]
 inotify = { version = "0.11", default-features = false }
+rustix = { version = "1", features = ["fs"] }
 
 [features]
 test-support = ["dep:proptest", "splat-campaign/test-support", "splat-content/test-support", "splat-design/test-support"]

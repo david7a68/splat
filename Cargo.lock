@@ -6846,6 +6846,7 @@ dependencies = [
  "reqwest",
  "rfd",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "serde_yaml_ng",
