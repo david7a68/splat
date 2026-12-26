@@ -91,19 +91,39 @@ use splat_campaign::file_batch;
 use splat_campaign::note::first_number;
 pub use splat_content_ui::session_notes::*;
 
-fn new_identity(path: &Path, expected: Uuid) -> Result<(Uuid, WriteUndo), String> {
-    let name = path_name(path);
-    let before = fs::read_to_string(path);
-    let before = before.map_err(|error| format!("{name}: {}", not_read(&error)))?;
-    if SessionNote.note_id(path, &before) != Some(expected) {
-        return Err(format!(
-            "{name} no longer belongs to that session. Nothing was changed."
-        ));
+/// Only the bytes that the DM saw can receive a new identity.
+struct CheckedCopy<'a> {
+    path: &'a Path,
+    before: String,
+}
+
+impl<'a> CheckedCopy<'a> {
+    fn read(
+        path: &'a Path,
+        name: &str,
+        expected: Uuid,
+        seen: Option<file_batch::Print>,
+    ) -> Result<Self, String> {
+        let before =
+            fs::read_to_string(path).map_err(|error| format!("{name}: {}", not_read(&error)))?;
+        if SessionNote.note_id(path, &before) != Some(expected) {
+            return Err(format!(
+                "{name} no longer belongs to that session. Nothing was changed."
+            ));
+        }
+        if Some(file_batch::Print::of(before.as_bytes())) != seen {
+            return Err(format!(
+                "{name} changed on disk. Check the files and try again."
+            ));
+        }
+        Ok(Self { path, before })
     }
-    let id = crate::hermetic::new_uuid();
-    let after = patch_fields(&before, &[("session_id", Some(id.to_string().into()))])?;
-    #[allow(clippy::disallowed_methods, reason = "the bytes are checked here")]
-    splat_content_ui::file_act::replace_session(path, &before, &after).map(|undo| (id, undo))
+
+    fn new_identity(self, id: Uuid) -> Result<WriteUndo, String> {
+        let after = patch_fields(&self.before, &[("session_id", Some(id.to_string().into()))])?;
+        #[allow(clippy::disallowed_methods, reason = "the bytes are checked here")]
+        splat_content_ui::file_act::replace_session(self.path, &self.before, &after)
+    }
 }
 
 fn free_path(folder: &Path, stem: &str, extension: &str) -> PathBuf {
@@ -2060,7 +2080,9 @@ mod tests {
         fs::copy(&note.path, &copy).unwrap();
         assert!(listed(&copy), "a shorter name does not take the session");
         let before = fs::read(&copy).unwrap();
-        let (_, undo) = new_identity(&copy, note.id).unwrap();
+        let print = file_batch::Print::of(&before);
+        let checked = CheckedCopy::read(&copy, "Session 4.md", note.id, Some(print)).unwrap();
+        let undo = checked.new_identity(Uuid::new_v4()).unwrap();
         assert_eq!(list_notes(dir.path()).len(), 2);
         assert!(fs::read_to_string(&copy).unwrap().contains("DM's words"));
         undo.restore_session().unwrap();

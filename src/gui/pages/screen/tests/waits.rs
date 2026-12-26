@@ -284,7 +284,9 @@ fn two_files_of_one_session_stop_play_until_the_dm_chooses() {
     shell.click_through(&["DM screen", "id:play-repair"]);
     let shown = (shell.page(), shell.selected_session());
     assert_eq!(shown, (Page::Sessions, session));
-    shell.click_starting("Make ");
+    shell.expect_unclipped(&format!("Make {name} a separate session"));
+    shell.click("Make Twin.md a separate session");
+    assert_eq!(session_file(&mut shell), file);
     shell.click_through(&["DM screen", "Play session"]);
     assert_eq!(shell.explicit_play(), session);
 }

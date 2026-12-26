@@ -161,11 +161,10 @@ impl Sessions {
     /// The file of a session with a twin, and the line that the search found.
     pub fn list_facts(&self, model: &ListModel, row: usize) -> (Option<String>, Option<String>) {
         let note = &self.notes[model.rows[row]];
-        let file = model.twins.contains(&note.id).then(|| {
-            let folder = self.folder.as_deref().unwrap_or(Path::new(""));
-            let path = note.path.strip_prefix(folder).unwrap_or(&note.path);
-            path.to_string_lossy().into_owned()
-        });
+        let file = model
+            .twins
+            .contains(&note.id)
+            .then(|| self.relative_file(&note.path));
         let excerpt = model.excerpts.get(row).and_then(|slot| {
             slot.get_or_init(|| self.folder_read.excerpt(note, &model.words))
                 .clone()

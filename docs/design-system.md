@@ -2342,9 +2342,10 @@ draft whose file changed keeps both versions, and the DM chooses.
 link, a pin, an NPC note, a new World name. Rows say `Same note in two files` for World notes and
 `Same entry in two files` for the others, with the warning icon. Only a file that cannot be read is an error.
 
-The repair is `Make <file> a separate note`, `entry` or `session`, one button for each file, under `These
-two files claim to be the same note.` The file with the longest path comes first, because a copy has the
-longer name. Under each button, help says what follows for the encounters or the links that use the id
+The repair offers `Make <file> a separate note`, `entry` or `session`, one button for each file.
+For notes and entries, the file with the longest path comes first, because a copy has the longer name.
+For sessions, offer to separate the other files before the file that Splat opened.
+By each button, help says what follows for the encounters or the links that use the ID
 (`Existing links keep Rook.md.`, `Ash Watch will then use Rook copy.md.`). Library shows the repair in a
 section under the reader, open at first, so the DM can fold it while they compare the files. For a copied
 folder it also offers `Make all <N> files in <folder>/ separate entries`.
@@ -4158,9 +4159,13 @@ newest. When it is not the open note, a line says where events go, with a button
 **Markdown** stand below the editor. The note, **Templates** and the form of a new session share
 the window's result line. A file conflict, a missing file and a
 failed save show a banner above the draft ([Keeping a draft](#keeping-a-draft)); **Compare changes** then puts
-the disk version above the local draft. When two files claim one session, the banner offers to make one a
-separate session.
-
+the disk version above the local draft. When files share a session ID, the banner offers to make any one a
+separate session. Name the file that keeps the recordings, fights and Timeline events beside each choice
+and in the result. Keep wrapped help closer to its choice (`XS`) than to the next choice (`S`).
+Use paths from the session folder in the choices, result, Undo and deletion question.
+If a Session link in Timeline.md would move an event to another session or lose its session, keep both
+files as they are. Name the file to rename. Show which file each affected Session link must name
+before the DM tries again.
 Before Undo removes a session ID, check the files and the open drafts. Keep the ID if play, a recording,
 a processing job, a scene draft, a tracker change or a Timeline event still needs it. Apply the same check
 to Undo of a separation and Undo of **Use them as sessions**.
