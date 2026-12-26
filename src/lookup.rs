@@ -37,6 +37,8 @@ pub mod panel_view;
 mod rule_links;
 #[path = "lookup/search.rs"]
 mod search;
+#[path = "lookup/watch.rs"]
+mod watch;
 pub use panel_view::*;
 
 pub const SEARCH_NAME: &str = "Search everything";
@@ -369,7 +371,7 @@ pub struct ContentIndex {
     /// The place that each note is in.
     parents: Arc<HashMap<usize, usize>>,
     /// Each file and its stamp before it was read.
-    files_seen: imbl::HashMap<PathBuf, world::Stamp>,
+    files_seen: imbl::OrdMap<PathBuf, world::Stamp>,
     pub errors: Vec<String>,
     loot: std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>,
     note_faults: std::sync::OnceLock<world::NoteFaults>,
