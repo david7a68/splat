@@ -44,6 +44,11 @@ impl Campaign {
         (self.id, &self.path)
     }
 
+    /// The notes of this campaign, even if another campaign was put in its folder.
+    pub fn read_folder(&self) -> Result<std::sync::Arc<crate::content::Folder>, String> {
+        crate::content::read_campaign(&self.path, Some(self.id))
+    }
+
     pub fn same_metadata(&self, other: &Self) -> bool {
         let path = self.path.clone();
         *self
