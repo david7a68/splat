@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-pub use splat_combat::encounter_run::{FightRow, FightSummary};
+pub use splat_combat::encounter_run::{FightRow, FightSummary, PlanPlace};
 pub use splat_content_ui::roster::{RunGroup, grouped_number};
 
 pub const KEEP_ONE_SAVE: &str = "Keep one file for this fight.";
@@ -140,6 +140,7 @@ pub struct SavedRunInfo {
     pub path: PathBuf,
     pub id: Option<Uuid>,
     pub source: Uuid,
+    pub plan: Option<PlanPlace>,
     pub encounter: String,
     /// Who fought in it, also when the encounter has other creatures now.
     pub creatures: String,
@@ -165,6 +166,7 @@ impl SavedRunInfo {
             standing,
             id: None,
             source: Uuid::new_v4(),
+            plan: None,
             creatures: String::new(),
             label: String::new(),
             round: 1,

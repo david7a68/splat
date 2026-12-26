@@ -4217,9 +4217,13 @@ Where there is room, the parts are named beside the button. When a line of the l
 button waits until Splat has read the campaign's fights, and says why it waits. It is offered for the current
 session and for the newest until a fight is played, a run is open or a recording is live. All parts go in, or
 none: a code block that is not closed in the last note stops the act, with the reason. The note's `carried_from`
-and `carried_parts` properties record it. Check both notes' IDs and carry properties before
-offering the action and again before writing. If a value is wrong, name the file and leave both notes
-unchanged. The result has an Undo.
+and `carried_parts` properties record it. For a paused fight or setup, `carried_fights` links the run
+to its line in this plan. Reuse the same item if each fight to resume appears once in each plan,
+has the same context, has no special mark and has no setup here. Otherwise insert the item.
+Keep separate setups on separate lines. Check both notes'
+IDs and carry properties before offering the action and again before writing. If a value is wrong,
+name the file and leave both notes unchanged. Write the links and lines in one act. Its Undo removes
+both and keeps unrelated edits.
 
 **Delete session.** The act is in the session's menu and in its row's menu. One file goes to the Trash at once,
 and the result says what stays (its fights and recordings) with an Undo. Splat asks first when several files

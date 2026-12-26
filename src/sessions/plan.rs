@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     design::{memo::Revision, resolved::Resolved},
-    encounter_run::{DeletedRun, FightSummary, RunTarget, SavedRunInfo},
+    encounter_run::{DeletedRun, FightSummary, PlanPlace, RunTarget, SavedRunInfo},
     encounters::{DraftFight, PlanFight},
     lookup::{ContentIndex, card::Destination},
     saved_runs::SavedRuns,
@@ -208,6 +208,7 @@ pub struct Rows {
 /// The words of a note, for `Rows::read`.
 pub(super) struct Words<'a, 'b> {
     pub session: Option<Uuid>,
+    pub carried: Carried,
     pub path: Option<&'a Path>,
     pub headings: &'a Headings<'b>,
     pub linked: &'a [String],
@@ -308,51 +309,201 @@ thread_local! {
     static PLAY_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn plays(book: &Book, session: Option<Uuid>) -> impl Iterator<Item = (u64, usize, Uuid)> {
+fn plays(
+    book: &Book,
+    session: Option<Uuid>,
+) -> impl Iterator<Item = (&timeline::Event, usize, Uuid)> {
     book.of_session(session).filter_map(|(at, event)| {
         #[cfg(test)]
         PLAY_VISITS.set(PLAY_VISITS.get() + 1);
-        Some((event.played_order, at, event.played_run()?))
+        Some((event, at, event.played_run()?))
     })
 }
 
-/// How often each encounter was played in the session, by its id.
-fn played_in(
-    starts: impl Iterator<Item = Uuid>,
+/// A carried run is attached to the link as inserted in this note. The run
+/// keeps its own original choice. A later carry may put it on another line.
+pub(super) type Carried = BTreeMap<Uuid, PlanPlace>;
+
+pub(super) fn local<'a>(run: &'a SavedRunInfo, carried: &'a Carried) -> Option<&'a PlanPlace> {
+    let original = run.plan.as_ref()?;
+    run.id.and_then(|id| carried.get(&id)).or(Some(original))
+}
+
+impl PlanLink {
+    pub(super) fn place(&self, session: Uuid) -> PlanPlace {
+        PlanPlace {
+            session,
+            key: self.key.as_str().into(),
+            copies: self.copies,
+            single: self.single,
+        }
+    }
+
+    pub(super) fn matches(&self, place: &PlanPlace) -> bool {
+        self.holds(
+            (self.key == place.key.as_ref()).then_some(place.copies),
+            place.single,
+        )
+    }
+}
+
+type PlanKey = (Uuid, Option<Arc<str>>);
+
+/// Index waiting runs once for this plan. A new setup here comes before a carried one.
+#[derive(Default)]
+pub(super) struct Paused<'a> {
+    lines: HashMap<PlanKey, (&'a PlanPlace, Uuid, bool)>,
+}
+
+impl<'a> Paused<'a> {
+    pub(super) fn new(session: Option<Uuid>, carried: &'a Carried, runs: &'a SavedRuns) -> Self {
+        let here = session.into_iter().flat_map(|id| runs.paused_in(id));
+        let here = runs
+            .open()
+            .into_iter()
+            .chain(here)
+            .filter(|r| r.standing == crate::encounter_run::Standing::Unfinished);
+        let here = here.filter_map(|run| Some((run, run.plan.as_ref()?, false)));
+        let earlier = carried.iter().filter_map(|(id, place)| {
+            let run = runs.unique(*id)?;
+            (run.plan.is_some() && run.standing == crate::encounter_run::Standing::Unfinished)
+                .then_some((run, place, true))
+        });
+        let mut waiting = Self::default();
+        for (run, place, inherited) in here.chain(earlier) {
+            let Some(id) = run.id else { continue };
+            if Some(place.session) != session || runs.duplicate_on_disk(id) {
+                continue;
+            }
+            let value = (place, id, inherited);
+            waiting
+                .lines
+                .entry((run.source, Some(place.key.clone())))
+                .or_insert(value);
+            if place.single {
+                waiting.lines.entry((run.source, None)).or_insert(value);
+            }
+        }
+        waiting
+    }
+
+    pub(super) fn at(&self, source: Uuid, link: &PlanLink) -> Option<Uuid> {
+        let exact = self.lines.get(&(source, Some(link.key.as_str().into())));
+        let sole = self.lines.get(&(source, None)).filter(|_| link.single);
+        exact
+            .into_iter()
+            .chain(sole)
+            .filter(|(place, _, _)| link.matches(place))
+            .min_by_key(|(_, _, inherited)| *inherited)
+            .map(|(_, id, _)| *id)
+    }
+}
+
+/// Count by encounter before filtering out played fights. The last pending line of a
+/// repeated encounter still needs its own key. A lone ordinary line can survive edits.
+pub(super) fn fight_entries(
+    found: &Headings<'_>,
+    targets: &Targets,
+) -> Vec<crate::sessions::PlanEntry> {
+    let mut entries = plan_entries_in(found);
+    let mut single = HashMap::new();
+    for entry in &mut entries {
+        if !entry.is_fight_line(targets) {
+            continue;
+        }
+        for link in &mut entry.links {
+            if let Some(id) = targets.occurrence_id(&targets.resolve(&link.name)) {
+                single
+                    .entry(id)
+                    .and_modify(|one| *one = None)
+                    .or_insert(Some(link));
+            }
+        }
+    }
+    for link in single.into_values().flatten() {
+        link.single =
+            link.mark.is_none() && crate::sessions::block_id(link.words.trim_end()).is_none();
+    }
+    entries
+}
+
+/// A play from a plan takes only its own line. Other plays take the first lines left.
+#[derive(Default)]
+pub(super) struct Played {
+    pub(super) counts: BTreeMap<Uuid, usize>,
+    pub(super) chosen: HashMap<Uuid, HashMap<Arc<str>, usize>>,
+    pub(super) single: HashSet<Uuid>,
+}
+
+fn played_in<'a>(
+    starts: impl Iterator<Item = (&'a timeline::Event, usize, Uuid)>,
+    session: Option<Uuid>,
+    carried: &Carried,
     runs: &SavedRuns,
     carry: bool,
-) -> BTreeMap<Uuid, usize> {
-    let mut played = BTreeMap::new();
-    for run in starts {
+) -> Played {
+    let mut played = Played::default();
+    for (event, _, run) in starts {
         if carry && runs.unfinished_with_id(run).is_some() {
             continue;
         }
         let mut files = runs.with_id(run);
         if let Some(file) = files.next()
-            && files.all(|other| other.source == file.source)
+            && files.all(|other| other.source == file.source && other.plan == file.plan)
         {
-            *played.entry(file.source).or_default() += 1;
+            match local(file, carried) {
+                // A continuation belongs to this session too. Choosing a different
+                // session for round one alone gives it no claim on that plan.
+                Some(place) if event.session != session || Some(place.session) == session => {
+                    if place.single && Some(place.session) == session {
+                        played.single.insert(file.source);
+                    }
+                    played
+                        .chosen
+                        .entry(file.source)
+                        .or_default()
+                        .entry(place.key.clone())
+                        .and_modify(|n| *n = (*n).min(place.copies))
+                        .or_insert(place.copies);
+                }
+                Some(_) => {}
+                None => *played.counts.entry(file.source).or_default() += 1,
+            }
         }
     }
     played
 }
 
-pub(super) fn finished_in(book: &Book, session: Uuid, runs: &SavedRuns) -> BTreeMap<Uuid, usize> {
-    played_in(
-        plays(book, Some(session)).map(|(_, _, run)| run),
-        runs,
-        true,
-    )
+pub(super) fn finished_in(
+    book: &Book,
+    session: Uuid,
+    carried: &Carried,
+    runs: &SavedRuns,
+) -> Played {
+    let session = Some(session);
+    played_in(plays(book, session), session, carried, runs, true)
 }
 
-/// Whether this plan line is still to come. Each play takes the first line of its encounter.
+/// Whether this plan line is still to come. Check the chosen lines first so a play without
+/// a choice never takes a line twice.
 pub(super) fn take_played(
-    played: &mut BTreeMap<Uuid, usize>,
+    played: &mut Played,
     targets: &Targets,
     found: &Resolved<Target>,
+    link: &PlanLink,
 ) -> bool {
-    let id = targets.occurrence_id(found);
-    let done = id.and_then(|id| played.get_mut(&id));
+    let Some(id) = targets.occurrence_id(found) else {
+        return true;
+    };
+    let copies = played
+        .chosen
+        .get(&id)
+        .and_then(|keys| keys.get(link.key.as_str()))
+        .copied();
+    if link.holds(copies, played.single.contains(&id)) {
+        return false;
+    }
+    let done = played.counts.get_mut(&id);
     let done = done.filter(|done| **done > 0);
     done.map(|done| *done -= 1).is_none()
 }
@@ -385,13 +536,20 @@ impl Rows {
         let mut started: Vec<_> = plays(book, note.session)
             .filter(|(_, _, run)| Some(*run) != before)
             .collect();
-        let mut played = played_in(started.iter().map(|&(_, _, run)| run), runs, false);
+        let mut played = played_in(
+            started.iter().copied(),
+            note.session,
+            &note.carried,
+            runs,
+            false,
+        );
         // A group has one row, however often the plan links it.
         let mut groups = Vec::new();
-        let mut read = |name: &str, scene: bool| {
+        let mut read = |link: &PlanLink, scene: bool| {
+            let name = &link.name;
             let (found, fight) = (targets.resolve(name), targets.has_fight(name));
             let to_come = match fight {
-                true => !scene && take_played(&mut played, targets, &found),
+                true => !scene && take_played(&mut played, targets, &found, link),
                 false => !groups.contains(&found),
             };
             if !to_come {
@@ -407,7 +565,7 @@ impl Rows {
                 }
                 Resolved::Many(all) => {
                     let paths = all.iter().map(|target| file(target).1.to_owned());
-                    (name.to_owned(), What::Many(paths.collect(), !fight))
+                    (name.to_string(), What::Many(paths.collect(), !fight))
                 }
                 Resolved::None => return None,
             };
@@ -418,7 +576,7 @@ impl Rows {
         };
         let mut list = Vec::new();
         let (mut seen, mut fights) = (HashMap::new(), HashSet::new());
-        for entry in plan_entries_in(note.headings) {
+        for entry in fight_entries(note.headings, targets) {
             let item = Item::read(&lines, entry.at);
             let id = item.id(&mut seen);
             let mut rows = Vec::new();
@@ -427,7 +585,7 @@ impl Rows {
             let rest = planned_rest(entry.line.as_ref());
             rows.extend(rest.map(|rest| (rest.word().to_owned(), What::Rest(rest), None)));
             for link in entry.links {
-                let Some((name, mut what)) = read(&link.name, scene) else {
+                let Some((name, mut what)) = read(&link, scene) else {
                     continue;
                 };
                 if let What::Fight(_, day) = &mut what {
@@ -453,7 +611,7 @@ impl Rows {
         let continues = started
             .iter()
             .find_map(|&(_, at, run)| (Some(run) == last).then_some(at));
-        started.sort_by_key(|(order, at, _)| std::cmp::Reverse((*order, *at)));
+        started.sort_by_key(|(event, at, _)| std::cmp::Reverse((event.played_order, *at)));
         let fights = started.into_iter().map(|(_, at, run)| (at, run));
         Self {
             list,
@@ -575,7 +733,7 @@ struct Watched {
     also: Vec<PathBuf>,
     check: u64,
     read: u64,
-    body: Result<String, PlayedFault>,
+    body: Result<(String, Carried), PlayedFault>,
     snapshot: Option<Snapshot>,
 }
 
@@ -600,7 +758,7 @@ impl Watched {
         path: &Path,
         also: &[PathBuf],
         root: Option<&Path>,
-    ) -> Result<String, PlayedFault> {
+    ) -> Result<(String, Carried), PlayedFault> {
         let name = |path: &Path| named(path, root);
         let fault = |words, next| Err(PlayedFault { words, next });
         const CHECK: &str = "Check the file, then open it in Session.";
@@ -629,7 +787,10 @@ impl Watched {
             );
             return fault(words, CHECK);
         }
-        Ok(crate::sessions::body_of(&text).to_owned())
+        Ok((
+            crate::sessions::body_of(&text).to_owned(),
+            super::carry::fights(&text),
+        ))
     }
 }
 
@@ -804,7 +965,10 @@ impl Sessions {
             return Ok(draft.body.as_str());
         }
         let read = self.reads.notes.get(&note).ok_or(None)?;
-        read.body.as_deref().map_err(Some)
+        read.body
+            .as_ref()
+            .map(|(text, _)| text.as_str())
+            .map_err(Some)
     }
 
     /// The words of a note that is not open, for a reader that keeps its place. A file that is
@@ -812,7 +976,7 @@ impl Sessions {
     pub(super) fn read_snapshot(&mut self, note: Uuid) -> Option<Snapshot> {
         self.words_revision(note);
         let kept = self.reads.notes.get_mut(&note)?;
-        let body = kept.body.as_ref().ok()?;
+        let (body, _) = kept.body.as_ref().ok()?;
         let read = || splat_content_ui::note_draft::NoteBody::new(body).snapshot();
         Some(kept.snapshot.get_or_insert_with(read).clone())
     }
@@ -859,21 +1023,30 @@ impl Sessions {
             Err(None) => return Ok(Rc::default()),
         };
         let draft = self.draft.as_ref().filter(|_| self.selected == Some(note));
-        let (headings, linked, path);
+        let (headings, linked, path, carried);
         match draft {
             Some(draft) => {
                 headings = draft.body.headings();
                 linked = draft.body.mentions().to_vec();
                 path = Some(draft.path.as_path());
+                carried = super::carry::fights(draft.header());
             }
             None => {
                 headings = Arc::new(crate::sessions::headings(body));
                 linked = timeline::referenced_ids(body);
-                path = self.reads.notes.get(&note).map(|kept| kept.path.as_path());
+                let read = &self.reads.notes[&note];
+                path = Some(read.path.as_path());
+                carried = read
+                    .body
+                    .as_ref()
+                    .ok()
+                    .map(|(_, runs)| runs.clone())
+                    .unwrap_or_default();
             }
         }
         let words = Words {
             session: Some(note),
+            carried,
             path,
             headings: &headings,
             linked: &linked,

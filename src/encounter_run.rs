@@ -41,7 +41,7 @@ pub(crate) use splat_combat::encounter_run::CarryHp;
 use splat_combat::encounter_run::Changes;
 pub use splat_combat::encounter_run::FightSummary;
 pub use splat_combat::encounter_run::{
-    AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, Participant, Phase,
+    AddedFrom, Carry, FightRow, MAX_PARTICIPANTS, Participant, Phase, PlanPlace,
 };
 use splat_combat::encounter_run::{Mark, Recovery, SheetShadow, read_saved_bytes};
 pub use splat_combat::encounter_run::{is_player, party_member};
@@ -285,6 +285,7 @@ pub struct Run {
     pub name: String,
     pub id: Uuid,
     pub source: Uuid,
+    pub plan: Option<PlanPlace>,
     pub roster_source: Option<(PathBuf, String)>,
     roster_stamp: Option<(Option<std::time::SystemTime>, u64)>,
     pub roster_faults: Vec<crate::encounters::RosterFault>,
@@ -1201,6 +1202,7 @@ impl Run {
         storage.logged = run.state.log.len();
         run.storage = Some(storage);
         run.unsaved = false;
+        run.plan = saved.plan;
         run.recovery = saved.recovery;
         run.initiative = saved.initiative;
         run.inspiration = saved.inspiration;
@@ -1283,6 +1285,7 @@ impl Run {
         SavedRunInfo {
             id: Some(self.id),
             source: self.source,
+            plan: self.plan.clone(),
             encounter: self.name.clone(),
             creatures: creatures.join(", "),
             label,
@@ -2676,6 +2679,7 @@ mod tests {
         }
         let external = fs::read(&path).unwrap();
         let mut broken: serde_json::Value = serde_json::from_slice(&external).unwrap();
+        assert!(broken.get("plan").is_none() && reopened.plan.is_none());
         broken["state"]["order"][1] = broken["state"]["order"][0].clone();
         let broken = serde_json::to_vec(&broken).unwrap();
         fs::write(&path, &broken).unwrap();

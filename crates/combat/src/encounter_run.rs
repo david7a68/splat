@@ -947,6 +947,19 @@ pub struct Recovery {
     pub copy_number: u64,
 }
 
+/// The plan line chosen at Setup. The key contains no text from the session note.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanPlace {
+    pub session: Uuid,
+    pub key: Arc<str>,
+    /// A smaller set of indistinguishable copies cannot identify the same line.
+    pub copies: usize,
+    /// This encounter had just one line and it had no block ID or travel mark.
+    #[serde(default)]
+    pub single: bool,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedRun {
@@ -959,6 +972,8 @@ pub struct SavedRun {
     pub id: Uuid,
     pub name: String,
     pub source: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<PlanPlace>,
     pub initiative: Initiative,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inspiration: Option<Inspiration>,

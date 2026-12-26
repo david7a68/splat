@@ -980,18 +980,23 @@ impl StoryTask {
     }
 }
 
-fn story_owners(body: &str) -> std::collections::HashMap<String, Option<usize>> {
+fn block_id(line: &str) -> Option<&str> {
     use splat_content_ui::note_draft::headings::block_id_start;
-    use std::collections::HashMap;
 
-    fn block_id(line: &str) -> Option<&str> {
-        block_id_start(line).map(|i| &line[i..])
-    }
-    let mut counts = HashMap::new();
+    block_id_start(line).map(|i| &line[i..])
+}
+
+fn block_counts(body: &str) -> std::collections::HashMap<&str, usize> {
+    let mut counts = std::collections::HashMap::new();
     for id in body.lines().map(str::trim_end).filter_map(block_id) {
         *counts.entry(id).or_insert(0) += 1;
     }
-    let mut owners = HashMap::new();
+    counts
+}
+
+fn story_owners(body: &str) -> std::collections::HashMap<String, Option<usize>> {
+    let counts = block_counts(body);
+    let mut owners = std::collections::HashMap::new();
     let lines: Vec<_> = body.split('\n').collect();
     let mut start = 0;
     for (at, line) in lines.iter().enumerate() {
@@ -1057,12 +1062,21 @@ pub fn plan_lines(body: &str) -> Vec<Option<TaskLine>> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanLink {
     pub name: String,
+    /// The link within its line. The parent and headings matter without a block ID or road mark.
+    key: String,
+    copies: usize,
+    single: bool,
+    mark: Option<crate::timeline::checks::RoadMark>,
     pub line: Range<usize>,
     pub words: String,
     pub link: Range<usize>,
 }
 
 impl PlanLink {
+    fn holds(&self, copies: Option<usize>, single: bool) -> bool {
+        self.single && single || copies.is_some_and(|copies| self.copies >= copies)
+    }
+
     pub fn stands_in(&self, body: &str) -> bool {
         body.get(self.line.clone())
             .is_some_and(|line| line.trim_end_matches(['\n', '\r']) == self.words)
@@ -1096,13 +1110,103 @@ impl PlanEntry {
     }
 }
 
+fn plan_items(body: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    use pulldown_cmark::{Event, Options, Tag};
+    let options = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS;
+    splat_content::markdown_events::offset_events(body, options)
+        .filter_map(|(event, span)| matches!(event, Event::Start(Tag::Item)).then_some(span))
+}
+
+/// Read the plan in file order. A road mark or a unique block ID survives an edit to the
+/// directions. Otherwise use the scene, item and directions. Ignore task ticks at every depth.
+fn plan_keys(headings: &Headings<'_>, start: usize, entries: &mut [PlanEntry]) {
+    use sha2::{Digest, Sha256};
+    let mut lines = entries
+        .iter_mut()
+        .filter(|entry| !entry.links.is_empty())
+        .peekable();
+    if lines.peek().is_none() {
+        return;
+    }
+    let body = headings.body();
+    let counts = block_counts(body);
+    let mut sections = headings
+        .iter()
+        .skip_while(|h| h.lines.start < start)
+        .peekable();
+    let mut levels = Vec::<(u8, Sha256)>::new();
+    let mut items = plan_items(body)
+        .filter(|item| item.start >= start)
+        .peekable();
+    let mut parents = Vec::<(Range<usize>, Sha256)>::new();
+    let extend = |scope: Sha256, line: &str| {
+        let words = task_parts(line.trim_start()).map_or(line, |(_, words)| words);
+        scope.chain_update(words.trim_end()).chain_update([0])
+    };
+    let section = |levels: &[(u8, Sha256)]| {
+        levels
+            .last()
+            .map(|(_, key)| key.clone())
+            .unwrap_or_default()
+    };
+    while let Some(entry) = lines.next() {
+        let first = &entry.links[0];
+        let line = &first.words;
+        let at = first.link.start;
+        while let Some(heading) = sections.next_if(|h| h.lines.start <= at) {
+            while levels
+                .last()
+                .is_some_and(|(level, _)| *level >= heading.level)
+            {
+                levels.pop();
+            }
+            levels.push((heading.level, extend(section(&levels), &heading.words)));
+        }
+        while parents.last().is_some_and(|(span, _)| !span.contains(&at)) {
+            parents.pop();
+        }
+        while let Some(span) = items.next_if(|span| span.start <= at) {
+            if !span.contains(&at) {
+                continue;
+            }
+            let above = parents
+                .last()
+                .map_or_else(|| section(&levels), |(_, key)| key.clone());
+            let text = body[span.clone()].lines().next().unwrap_or_default();
+            parents.push((span, extend(above, text)));
+        }
+        let key = if let Some(mark) = &first.mark {
+            Sha256::new().chain_update(mark.comment())
+        } else if let Some(id) = block_id(line.trim_end()).filter(|id| counts[id] == 1) {
+            Sha256::new().chain_update(id)
+        } else if let Some((item, key)) = parents.last() {
+            // Stop at the next linked line. Each direction is read once, including in nested lists.
+            let end = lines
+                .peek()
+                .map_or(item.end, |next| next.links[0].line.start.min(item.end));
+            let mut key = extend(key.clone(), line);
+            for part in body[first.line.start..end].trim_end().lines().skip(1) {
+                key = extend(key, part);
+            }
+            key
+        } else {
+            extend(section(&levels), line)
+        };
+        let owner = format!("{:x}", key.finalize());
+        for (nth, link) in entry.links.iter_mut().enumerate() {
+            link.key = format!("{owner}-{nth}");
+        }
+    }
+}
+
 pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
     let body = headings.body();
     let Some(plan) = plan_section(headings) else {
         return Vec::new();
     };
+    let start = plan.words.start;
     let comments = crate::note_editor::comments::Commented::of(body);
-    headings
+    let mut entries: Vec<_> = headings
         .blocks(plan.words)
         .filter_map(|block| {
             let start = block.lines.start;
@@ -1119,10 +1223,18 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
             }
             let end = body[start..].find('\n');
             let span = start..end.map_or(body.len(), |at| start + at + 1);
-            let links = each_link(line)
+            let links = each_link(line);
+            let mark = links
+                .first()
+                .and_then(|_| crate::timeline::checks::marked(line).1);
+            let links = links
                 .into_iter()
                 .map(|(name, link)| PlanLink {
                     name,
+                    key: String::new(),
+                    copies: 1,
+                    single: false,
+                    mark: mark.clone(),
                     line: span.clone(),
                     words: line.to_owned(),
                     link: span.start + link.start..span.start + link.end,
@@ -1143,7 +1255,24 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
                 links,
             })
         })
-        .collect()
+        .collect();
+    plan_keys(headings, start, &mut entries);
+    // Appending another identical line keeps every earlier choice in place. A smaller
+    // set leaves the old choices unassigned because we cannot tell which one went.
+    let mut copies = std::collections::HashMap::<String, Vec<&mut PlanLink>>::new();
+    for link in entries.iter_mut().flat_map(|entry| &mut entry.links) {
+        copies.entry(link.key.clone()).or_default().push(link);
+    }
+    for (key, links) in copies.into_iter().filter(|(_, links)| links.len() > 1) {
+        let total = links.len();
+        for (n, link) in links.into_iter().enumerate() {
+            link.copies = total;
+            if n > 0 {
+                link.key = format!("{key}-{n}");
+            }
+        }
+    }
+    entries
 }
 
 pub fn add_scene(body: &mut String, words: &str) -> Result<Range<usize>, NotShown> {

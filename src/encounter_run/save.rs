@@ -103,6 +103,7 @@ impl Run {
             id: self.id,
             name: self.name.clone(),
             source: self.source,
+            plan: self.plan.clone(),
             initiative: self.initiative.clone(),
             inspiration: self.inspiration,
             state: state.clone(),
