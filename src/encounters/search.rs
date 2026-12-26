@@ -512,8 +512,9 @@ impl Encounters {
             NameList::new(snapshot.groups.of(None).map(|group| group.name.as_str()))
         });
         let shown = names.holding(&words.trim().to_lowercase());
-        (0..shown.len())
-            .filter_map(|row| snapshot.groups.shared_at(shown.at(row)?).cloned())
+        shown
+            .places()
+            .filter_map(|at| snapshot.groups.shared_at(at).cloned())
             .collect()
     }
 

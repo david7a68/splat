@@ -1,4 +1,5 @@
-use super::{NameList, Shown};
+use super::NameList;
+pub use super::Shown as Found;
 use imbl::{HashMap, Vector};
 use std::hash::Hash;
 
@@ -47,39 +48,9 @@ impl<K> Default for ChoiceList<K> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Found {
-    shown: Shown,
-    skip: Vec<usize>,
-}
-
 impl Found {
-    pub fn len(&self) -> usize {
-        self.shown.len() - self.skip.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
     pub fn place(&self, row: usize) -> Option<usize> {
-        let mut row = row;
-        for &skip in &self.skip {
-            if skip <= row {
-                row += 1;
-            } else {
-                break;
-            }
-        }
-        self.shown.at(row)
-    }
-
-    pub fn row_of(&self, place: usize) -> Option<usize> {
-        let row = self.shown.row_of(place)?;
-        match self.skip.binary_search(&row) {
-            Ok(_) => None,
-            Err(before) => Some(row - before),
-        }
+        self.at(row)
     }
 }
 
@@ -182,21 +153,22 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
     pub fn find(&self, words: &str, leave_out: &[K]) -> Found {
         #[cfg(any(test, feature = "test-support"))]
         SEARCHES.with(|count| count.set(count.get() + 1));
-        let shown = self.names.holding(words);
-        let mut skip: Vec<usize> = leave_out
-            .iter()
-            .filter_map(|key| self.place(key))
-            .filter_map(|place| shown.row_of(place))
-            .collect();
-        skip.sort_unstable();
-        skip.dedup();
-        Found { shown, skip }
+        let mut found = self.names.holding(words);
+        for place in leave_out.iter().filter_map(|key| self.place(key)) {
+            found.remove(place);
+        }
+        found
     }
 
     /// The first row that starts with these words, which are in lower case.
     pub fn starting(&self, found: &Found, words: &str) -> Option<usize> {
-        let starts = |place| self.names.starts(place, words);
-        (0..found.len()).find(|&row| found.place(row).is_some_and(starts))
+        if words.is_empty() {
+            return (!found.is_empty()).then_some(0);
+        }
+        self.names
+            .starting_at(0, words)
+            .iter()
+            .find_map(|at| found.row_of(at as usize))
     }
 
     pub fn rows(&self, found: &Found, range: std::ops::Range<usize>) -> Vec<ChoiceRow<K>> {
@@ -208,5 +180,76 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
 
     pub fn position(&self, found: &Found, key: &K) -> Option<usize> {
         found.row_of(self.place(key)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::matching::{NAMES_TESTED, POSTINGS_READ};
+
+    #[test]
+    fn a_common_word_reads_only_the_requested_rows_and_exclusions() {
+        let reads = [2_500, 10_000].map(|size| {
+            let list = ChoiceList::new((0..size).map(|at| {
+                let prefix = if at < size - 2 { "Old " } else { "" };
+                (at, format!("{prefix}Mimic {at}"), None)
+            }));
+            ["m", "mi", "mimic"].map(|words| {
+                POSTINGS_READ.set(0);
+                NAMES_TESTED.set(0);
+                ROWS_GIVEN.set(0);
+                let found = list.find(words, &[1, size - 2, 1]);
+                assert_eq!(found.len(), size - 2);
+                let last = size - 3;
+                assert_eq!(list.starting(&found, words), Some(last));
+                assert_eq!(list.position(&found, &(size - 1)), Some(last));
+                assert_eq!(list.position(&found, &1), None);
+                let rows = list.rows(&found, last - 7..last + 1);
+                assert_eq!(rows[0].key, size - 9);
+                assert_eq!(rows[7].key, size - 1);
+                assert_eq!(ROWS_GIVEN.get(), 8);
+                (POSTINGS_READ.get(), NAMES_TESTED.get())
+            })
+        });
+        assert!(
+            reads
+                .iter()
+                .flatten()
+                .all(|&(places, names)| (8..=24).contains(&places) && names == 0),
+            "places and names read for 8 rows at 2,500 and 10,000 choices: {reads:?}"
+        );
+    }
+
+    #[test]
+    fn a_rename_preserves_old_results_and_matches_only_contiguous_words() {
+        let names = [
+            "Écho",
+            "Old Écho lake",
+            "Echo",
+            "Écho la ho lake",
+            "Écho Lake",
+        ];
+        let mut list = ChoiceList::new(
+            names
+                .into_iter()
+                .enumerate()
+                .map(|(at, name)| (at, name.to_owned(), None)),
+        );
+        let words = "écho lake";
+        let before = list.find(words, &[]);
+        assert_eq!(list.starting(&before, words), Some(1));
+        list.set_words(&4, "Lake".into());
+        list.set_words(&2, "Old Écho Lake".into());
+        let after = list.find(words, &[]);
+        let keys = |found: &Found| {
+            (0..found.len())
+                .map(|row| found.place(row).unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&before), [1, 4]);
+        assert_eq!(keys(&after), [1, 2]);
+        assert_eq!(list.starting(&after, words), None);
+        assert_eq!(keys(&list.find("", &[2])), [0, 1, 3, 4]);
     }
 }
