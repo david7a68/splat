@@ -1293,6 +1293,13 @@ impl Render for SplatRoot {
             column.render(room, side, window, cx)
         });
         pages::run::end_draw(self);
+        // Session and the Notes panel already show the reason beside the action.
+        if let Some(why) = self.app.sessions.identity_refusal.take()
+            && self.app.page != Page::Sessions
+            && (self.lookup_beside() || !self.notes_beside())
+        {
+            self.undo.notice = Some(why);
+        }
         let results = kit::results::Overlay {
             width: self.page_width(window, cx),
             page: self.app.page,

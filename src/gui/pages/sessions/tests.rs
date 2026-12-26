@@ -3215,6 +3215,62 @@ fn the_list_finds_and_opens_sessions() {
     assert_eq!(shell.read(active), Some(3));
 }
 
+/// Both Undo paths must keep a new session while its recording is live or saved.
+#[test]
+fn undo_of_a_split_keeps_the_recording() {
+    let recording = |name| {
+        let mut shell = Shell::new(name, Seed::Campaign);
+        new_session_on_page(&mut shell, "Ford");
+        let file = session_file(&mut shell);
+        let copy = file.with_file_name("Second.md");
+        std::fs::copy(&file, &copy).unwrap();
+        shell.refresh_sessions();
+        shell.click("Make Second.md a separate session");
+        let new = shell.read_app(|app| {
+            app.sessions
+                .gv_notes()
+                .iter()
+                .find(|note| note.path == copy)
+                .unwrap()
+                .id
+        });
+        shell.open_session(Some(new));
+        shell.update_app(|app| app.processing.simulate_input("table.mic"));
+        shell.click_through(&["Record", "Start recording"]);
+        assert!(is_recording(&mut shell));
+        (shell, new)
+    };
+    let (mut screen, id) = recording("session-copy-hidden");
+    screen.click("DM screen");
+    screen.press("ctrl-z");
+    screen.expect_contains("Second.md is now a separate session.");
+    screen.expect_contains("Press again to undo.");
+    screen.press("ctrl-z");
+    screen.settle();
+    assert_eq!(screen.page(), Page::Screen);
+    assert_eq!(screen.selected_session(), Some(id));
+    assert!(is_recording(&mut screen));
+    screen.expect_words("This session is recording. Stop the recording first.");
+    screen.capture("session-copy-hidden__refused__1200x800");
+    drop(screen);
+
+    let (mut shell, new) = recording("session-copy-recording");
+    shell.press("ctrl-z");
+    shell.settle();
+    assert_eq!(shell.selected_session(), Some(new));
+    shell.expect_contains("This session is recording. Stop the recording first.");
+    shell.click("Stop recording");
+    shell.settle();
+    assert!(!is_recording(&mut shell));
+    shell.update_app(|app| assert!(app.sessions.gv_end_play()));
+    shell.settle();
+    shell.click_through(&["Recent actions", "Undo separate session"]);
+    shell.settle();
+    assert_eq!(shell.selected_session(), Some(new));
+    shell.expect_contains("Undo would leave a recording without its session.");
+    shell.capture("session-copy-recording__saved__1200x800");
+}
+
 /// Undo of a delete puts back the exact bytes. A file that a sync changed stays.
 #[test]
 fn session_delete_and_undo() {
@@ -3609,6 +3665,23 @@ fn the_notes_of_a_vault_become_sessions() {
     // A file that changed after the act stops the whole Undo.
     let mill = folder.join(files[0].0);
     std::fs::write(&mill, format!("{}More.\n", after[0])).unwrap();
+    // A form on another page keeps the keyboard and shows the reason for refusing Undo.
+    shell.expect_index();
+    shell.show_page(Page::World);
+    shell.press("ctrl-n");
+    shell.expect_focus("Name");
+    shell.press("ctrl-z");
+    shell.expect_contains("2 notes are now sessions. Press again to undo.");
+    shell.press("ctrl-z");
+    shell.settle();
+    assert_eq!(shell.page(), Page::World);
+    shell.expect_focus("Name");
+    shell.expect_contains("Session 1 - The Mill.md changed on disk.");
+    shell.expect_contains("No note changed.");
+    assert_eq!(read(&folder)[1], after[1]);
+    shell.capture("vault-sessions__hidden-form__1200x800");
+    shell.press("escape");
+    shell.show_page(Page::Sessions);
     shell.click(UNDO);
     shell.expect_contains("Session 1 - The Mill.md changed on disk.");
     shell.expect_contains("No note changed.");
@@ -6037,6 +6110,26 @@ fn many_notes_of_a_vault_become_sessions() {
     shell.click("Undo use as sessions");
     idle(&mut shell);
     assert_eq!(sessions(&mut shell), 0);
+    // The worker checks the files again for Redo. Its reply still belongs to this press.
+    shell.show_page(Page::Screen);
+    std::fs::write(file(2), "Outside words.\n").unwrap();
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("201 notes are now sessions. Press again to redo.");
+    shell.press("ctrl-shift-z");
+    idle(&mut shell);
+    shell.settle();
+    assert_eq!(shell.page(), Page::Screen);
+    shell.expect_contains("Session 2 - Night 2.md changed on disk.");
+    shell.expect_contains("No note changed.");
+    assert_eq!(sessions(&mut shell), 0);
+    assert_eq!(
+        std::fs::read_to_string(file(2)).unwrap(),
+        "Outside words.\n"
+    );
+    shell.capture("vault-many__hidden-redo__1200x800");
+    std::fs::write(file(2), words(2)).unwrap();
+    shell.refresh_sessions();
+    shell.show_page(Page::Sessions);
     // The DM goes to Lookup while Splat writes, and stays there.
     shell.update_unsettled(|root, _, _| root.app.sessions.use_old_notes());
     shell.press("ctrl-k");
@@ -6109,6 +6202,16 @@ fn undo_use(shell: &mut Shell, then: impl FnOnce(&mut Sessions)) -> Option<Strin
             .unwrap()
             .id;
         let why = crate::design::acts::undo(sessions, |sessions| &mut sessions.acts, id);
+        // Start the write before the next keystroke, as the app does after dispatch.
+        sessions.answer_identity_undo(&mut root.app.timeline);
+        let why = why.or_else(|| {
+            sessions
+                .acts
+                .newest_first()
+                .find(|act| act.id == id)?
+                .refused
+                .clone()
+        });
         then(sessions);
         cx.notify();
         why

@@ -49,17 +49,20 @@ use uuid::Uuid;
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn open_folder(campaign: &Campaign) -> Result<PathBuf, String> {
-    open_folder_typed(campaign).map_err(String::from)
+    Ok(open_folder_typed(campaign)?.0)
 }
 
-pub(crate) fn open_folder_typed(campaign: &Campaign) -> Result<PathBuf, page::FolderFault> {
+pub(crate) fn open_folder_typed(
+    campaign: &Campaign,
+) -> Result<(PathBuf, CampaignDocument), page::FolderFault> {
     let document = CampaignDocument::load(campaign)?;
     let entry = Entry::parse(&document.path, &document.text)?;
-    if !entry.fields.contains_key(FOLDER_FIELD) {
-        save_folder(campaign, &folder_setting(campaign)?).map_err(page::FolderFault::NotSaved)
+    let folder = if !entry.fields.contains_key(FOLDER_FIELD) {
+        save_folder(campaign, &folder_setting(campaign)?).map_err(page::FolderFault::NotSaved)?
     } else {
-        folder_typed(campaign)
-    }
+        folder_of(&document)?
+    };
+    Ok((folder, document))
 }
 
 pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
