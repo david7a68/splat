@@ -1303,6 +1303,9 @@ fn plan_scene_field() {
     shell.replace_in(field, &linked);
     shell.click(undo);
     assert!(sentry.exists(), "another scene has the same link");
+    let other_file = crate::world::indexed_path(&shell.campaign().path, &session_file(shell));
+    shell.expect_contains(&format!("unsaved changes in {other_file}"));
+    shell.capture_step("session-plan-scene__02-other-undo-refused");
     shell.replace_in(field, "Cross the bridge");
     shell.click(undo);
     assert!(!sentry.exists());
