@@ -598,7 +598,7 @@ fn notes_view(
             return (form.into_any_element(), Columns::single(width));
         }
         let left = session::left_column(width, width);
-        let last = comparison::render(root, cx);
+        let last = comparison::render(root, left.width(width, cx) - theme::S, cx);
         let last = div().size_full().pr(theme::S).child(last);
         let body = kit::flex_row()
             .size_full()
