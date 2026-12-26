@@ -48,16 +48,22 @@ pub(super) fn excerpt_source(
         .then_some(before + (excerpt.at - start))
 }
 
+/// References alone are neither a recap nor an instruction in the plan.
+pub(super) fn has_prose(line: &str) -> bool {
+    let mut start = 0;
+    for (link, _) in splat::content::uses::link_spans(line, "[[") {
+        if !line[start..link.start].trim().is_empty() {
+            return true;
+        }
+        start = link.end;
+    }
+    !line[start..].trim().is_empty()
+}
+
 fn prose<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
     let lines: Vec<_> = lines
         .into_iter()
-        .filter(|line| {
-            let line = line.trim().trim_start_matches(['-', '*', ' ']);
-            let links = splat::content::uses::link_spans(line, "[[");
-            let links: Vec<_> = links.map(|(at, _)| (at, String::new())).collect();
-            let prose = splat::content::links::with_edits(line, &links);
-            !prose.trim().is_empty()
-        })
+        .filter(|line| has_prose(line.trim().trim_start_matches(['-', '*', ' '])))
         .collect();
     (!lines.is_empty()).then(|| plain_links(lines.join("\n").trim()))
 }

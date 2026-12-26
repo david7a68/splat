@@ -312,6 +312,7 @@ pub struct Applied {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Step {
+    pub result: Option<crate::design::ResultOrder>,
     pub at: usize,
     pub old: String,
     pub new: String,

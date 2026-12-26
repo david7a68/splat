@@ -175,6 +175,7 @@ impl NoteBody {
         let after = place(edit.after.clipped(&self.text));
         self.record(
             Step {
+                result: None,
                 at,
                 open: Open::of(edit.joining, &old, &new),
                 old,
@@ -244,6 +245,7 @@ impl NoteBody {
             cell: false,
         });
         let step = Step {
+            result: None,
             at: start,
             old: self.text[start..self.text.len() - tail].to_owned(),
             new: new[start..new.len() - tail].to_owned(),
@@ -271,7 +273,23 @@ impl NoteBody {
         self.load = self.revision;
     }
 
+    /// The same insertion has a result outside the editor. A later edit, even
+    /// one with identical words, owns a separate step.
+    pub fn attach_result(&mut self, order: crate::design::ResultOrder) {
+        if let Some(last) = self.done.last_mut() {
+            last.result = Some(order);
+        }
+    }
+
     pub fn step(&mut self, back: bool) -> bool {
+        self.step_with_result(back, |_| {})
+    }
+
+    pub fn step_with_result(
+        &mut self,
+        back: bool,
+        paired: impl FnOnce(crate::design::ResultOrder),
+    ) -> bool {
         let (from, to) = if back {
             (&mut self.done, &mut self.undone)
         } else {
@@ -293,6 +311,9 @@ impl NoteBody {
             selection: place.selection.clipped(&self.text),
             ..place
         });
+        if let Some(result) = step.result {
+            paired(result);
+        }
         to.push(step);
         self.wrote(changes, place, true);
         true

@@ -35,7 +35,7 @@ pub(crate) struct State {
 
 /// The plan as the page places it: beside the note, or above it with the rows on the note's page.
 pub(super) struct Drawn {
-    /// The Add strip and the rests of the play.
+    /// The Add strip, the rests of the play and the open Scene field.
     pub head: Div,
     pub rows: Div,
 }
@@ -135,6 +135,9 @@ pub(super) fn render(
         kit::v_flex().child(heading).children(lines)
     });
     let empty = lines.is_empty() && scene.is_none();
+    // The note scrolls to the new task on Enter. Its field stays at the Add
+    // strip, even when Events and the note share a scroll.
+    let head = head.children(scene);
     let empty = empty.then(|| {
         let first = match carry {
             true => "Choose Carry over to bring in last time’s notes.",
@@ -149,7 +152,6 @@ pub(super) fn render(
         .children(lines)
         .children(rows.xp.clone().map(small))
         .children(empty.into_iter().flatten())
-        .children(scene)
         // Events that open start at their first row.
         .children(opening.then(|| kit::reveal::reveal(kit::reveal::Align::Top)));
     Drawn { head, rows }
@@ -1353,7 +1355,6 @@ fn scene_field(sessions: &mut Sessions, cx: &mut Context<SplatRoot>) -> Option<A
             Some(close),
             blocked.map(small),
             add,
-        ))
-        .children(focus.then(|| kit::reveal::reveal(kit::reveal::Align::Least)));
+        ));
     Some(column.into_any_element())
 }

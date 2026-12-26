@@ -1,6 +1,6 @@
 //! Carry-over: what the last session left, added to this session's note in one act with its Undo.
 use super::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
-use super::{Plan, Sessions, written_prose};
+use super::{Plan, Sessions, plan_order::item_words, recap::has_prose, written_prose};
 use crate::note_editor::comments::Commented;
 use crate::{
     content_workspace::patch_fields,
@@ -32,20 +32,44 @@ pub(super) fn threads_heading(found: &Headings<'_>) -> &'static str {
     names.into_iter().find(shown).unwrap_or(names[0])
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct Carried {
+    session_id: Uuid,
     carried_from: Option<Uuid>,
     #[serde(default)]
     carried_parts: Vec<String>,
 }
 
-fn carried(text: &str) -> Carried {
-    properties_yaml(text)
-        .and_then(|inner| serde_yaml_ng::from_str(inner).ok())
-        .unwrap_or_default()
+/// Replacing an unknown part with our own list could erase the DM's words.
+fn markers(text: &str) -> Option<Carried> {
+    let note: Carried = serde_yaml_ng::from_str(properties_yaml(text)?).ok()?;
+    note.carried_parts
+        .iter()
+        .all(|part| PARTS.contains(&part.as_str()))
+        .then_some(note)
 }
 
-fn units(found: &Headings<'_>, section: Option<Section>) -> Vec<String> {
+fn checked_markers(
+    text: &str,
+    path: &Path,
+    folder: &Path,
+    expected: Uuid,
+) -> Result<Carried, String> {
+    let file = path.strip_prefix(folder).unwrap_or(path).display();
+    let Some(note) = markers(text) else {
+        return Err(format!(
+            "Check the session ID, carried_from and carried_parts in {file}."
+        ));
+    };
+    if note.session_id != expected {
+        return Err(format!(
+            "{file} now belongs to another session. Check the file, then try again."
+        ));
+    }
+    Ok(note)
+}
+
+fn units(found: &Headings<'_>, section: Option<Section>, part: &str) -> Vec<String> {
     let body = found.body();
     let comments = Commented::of(body);
     let source: Vec<_> = body.lines().collect();
@@ -57,7 +81,9 @@ fn units(found: &Headings<'_>, section: Option<Section>) -> Vec<String> {
         }
         let text = &body[block.lines.clone()];
         match block.kind {
-            Kind::Words(line) if task_parts(line).is_some() => {
+            Kind::Words(line)
+                if task_parts(line).is_some() || part == "plan" && item_words(line).is_some() =>
+            {
                 next = crate::sessions::item_end(&source, block.number);
                 units.push(source[block.number..next].join("\n"));
             }
@@ -99,12 +125,15 @@ impl Source {
         book: &Book,
     ) -> Result<Self, String> {
         let name = format!("Session {}", note.number);
-        let text = fs::read_to_string(&note.path)
-            .map_err(|_| format!("Splat cannot read {name}’s note."))?;
+        let text = fs::read_to_string(&note.path).map_err(|_| {
+            let file = note.path.strip_prefix(folder).unwrap_or(&note.path);
+            format!("Splat cannot read {}.", file.display())
+        })?;
+        checked_markers(&text, &note.path, folder, note.id)?;
         let played = super::plan::played_in(book.events(), Some(note.id), plan.saved_runs, true);
         let found = headings(body_of(&text));
         let (lines, unread) = to_come(&found, &plan.targets, played, plan.group_blocked);
-        let mut threads = units(&found, found.section(threads_heading(&found)));
+        let mut threads = units(&found, found.section(threads_heading(&found)), "threads");
         threads.retain(|unit| !task_parts(unit).is_some_and(|(done, _)| done));
         Ok(Self {
             id: note.id,
@@ -135,36 +164,132 @@ fn to_come(
     mut played: BTreeMap<Uuid, usize>,
     unread: Option<&str>,
 ) -> (Vec<String>, Option<String>) {
-    let (mut lines, mut waits) = (Vec::new(), None);
-    let source: Vec<_> = found.body().lines().collect();
-    let mut copied_until = 0;
-    for entry in crate::sessions::plan_entries_in(found) {
+    let mut waits = None;
+    let mut entries = crate::sessions::plan_entries_in(found)
+        .into_iter()
+        .peekable();
+    let mut items = Items::default();
+    for (at, line) in found.body().lines().enumerate() {
+        let Some(entry) = entries.next_if(|entry| entry.at == at) else {
+            items.line(line, Part::Detail);
+            continue;
+        };
         let unread = unread.filter(|_| entry.form().may_plan());
         waits = waits.or(unread);
-        let keep = if entry.is_fight_line(targets) {
-            let mut waiting = false;
+        let task = task_parts(line.trim_start());
+        let part = if entry.is_fight_line(targets) {
+            // Consume every occurrence in order, including children of carried scenes.
+            let mut pending = false;
+            let mut finished = Vec::new();
             for link in &entry.links {
                 let found = targets.resolve(&link.name);
-                if found != crate::design::resolved::Resolved::None {
-                    waiting |= super::plan::take_played(&mut played, targets, &found);
+                if found == crate::design::resolved::Resolved::None {
+                    continue;
+                }
+                if super::plan::take_played(&mut played, targets, &found) {
+                    pending = true;
+                } else {
+                    let span = link.link.start - link.line.start..link.link.end - link.line.start;
+                    let label = crate::sessions::plain_links(&line[span.clone()]);
+                    finished.push((span, label));
                 }
             }
-            waiting
-        } else {
-            entry.line.as_ref().is_some_and(|task| !task.done)
-        };
-        if !keep && unread.is_none() || entry.at < copied_until {
-            continue;
-        }
-        match entry.line {
-            Some(_) => {
-                copied_until = crate::sessions::item_end(&source, entry.at);
-                lines.push(ticked(&source[entry.at..copied_until].join("\n"), false));
+            if pending {
+                // On a shared line the words of a completed link stay. A task that no
+                // longer starts with a fight becomes an ordinary list item so the later
+                // link is still a plan, as it was in the old session.
+                let mut words = splat::content::links::with_edits(line, &finished);
+                if task.is_some() && !finished.is_empty() && !bare(&words).starts_with("[[") {
+                    let mark = words.len() - words.trim_start().len() + "- ".len();
+                    words.replace_range(mark..mark + "[ ] ".len(), "");
+                } else if task.is_some_and(|(done, _)| done) {
+                    words = ticked(&words, false);
+                }
+                Part::Open(words)
+            } else {
+                Part::Done
             }
-            None => lines.push(source[entry.at].trim_start_matches([' ', '\t']).to_owned()),
-        }
+        } else if unread.is_none() && task.is_some_and(|(done, _)| done) {
+            Part::Done
+        } else if unread.is_some()
+            || task.is_some()
+            || item_words(line).is_some_and(|words| {
+                !matches!(words.trim(), "[ ]" | "[x]" | "[X]") && has_prose(words)
+            })
+        {
+            Part::Open(line.to_owned())
+        } else {
+            Part::Detail
+        };
+        items.line(line, part);
     }
-    (lines, waits.map(str::to_owned))
+    (items.lines, waits.map(str::to_owned))
+}
+
+enum Part {
+    Open(String),
+    Done,
+    Detail,
+}
+
+/// An ordinary direction follows its enclosing plan item. A task or a fight can
+/// outlive that item, in which case it takes the item's indent with its own children.
+struct Parent {
+    indent: usize,
+    cut: usize,
+    kept: bool,
+}
+
+#[derive(Default)]
+struct Items {
+    lines: Vec<String>,
+    parents: Vec<Parent>,
+    gap: String,
+}
+
+impl Items {
+    fn line(&mut self, line: &str, part: Part) {
+        let words = line.trim_start_matches([' ', '\t']);
+        if words.is_empty() {
+            self.gap.push('\n');
+            self.gap.push_str(line);
+            return;
+        }
+        let indent = line.len() - words.len();
+        while self.parents.pop_if(|item| item.indent >= indent).is_some() {}
+        let parent = self.parents.last();
+        let cut = parent.map_or(indent, |p| {
+            if p.kept {
+                p.cut
+            } else {
+                p.cut + indent - p.indent
+            }
+        });
+        let kept = match &part {
+            Part::Open(words) => Some(words.as_str()),
+            Part::Done => None,
+            Part::Detail => parent.filter(|p| p.kept).map(|_| line),
+        };
+        if !matches!(part, Part::Detail) {
+            self.parents.push(Parent {
+                indent,
+                cut,
+                kept: kept.is_some(),
+            });
+        }
+        if let Some(line) = kept {
+            if cut < indent
+                && let Some(last) = self.lines.last_mut()
+            {
+                last.push_str(&self.gap);
+                last.push('\n');
+                last.push_str(&line[cut..]);
+            } else {
+                self.lines.push(line[cut..].to_owned());
+            }
+        }
+        self.gap.clear();
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,14 +313,13 @@ fn draft_block(recap: &str) -> String {
     format!("{DRAFT_LINE}\n\n{}", recap.trim())
 }
 
-impl Offer {
-    pub(super) fn of(text: &str, source: &Source) -> Option<Self> {
-        let carried = carried(text);
-        if carried.carried_from.is_some_and(|from| from != source.id) {
+impl Carried {
+    fn offer(&self, text: &str, source: &Source) -> Option<Offer> {
+        if self.carried_from.is_some_and(|from| from != source.id) {
             return None;
         }
         let body = body_of(text);
-        let done = |part: &str| carried.carried_parts.iter().any(|carried| carried == part);
+        let done = |part: &str| self.carried_parts.iter().any(|carried| carried == part);
         let own = section_text(body, RECAP);
         let draft = source.processed.as_deref().map(draft_block);
         let recap = match (done("recap"), source.written) {
@@ -208,14 +332,26 @@ impl Offer {
         };
         let found = headings(body);
         let fresh = |part, section, lines: &[String]| -> Vec<String> {
-            let held = units(&found, section);
-            let has: std::collections::HashSet<_> = held.iter().map(|unit| bare(unit)).collect();
-            let new = lines
-                .iter()
-                .filter(|line| !done(part) && !has.contains(bare(line)));
+            if done(part) {
+                return Vec::new();
+            }
+            let held = units(&found, section, part);
+            let mut has = HashMap::new();
+            for unit in &held {
+                *has.entry(bare(unit)).or_insert(0_usize) += 1;
+            }
+            let new = lines.iter().filter(|line| {
+                let Some(n) = has.get_mut(bare(line)).filter(|n| **n > 0) else {
+                    return true;
+                };
+                if part == "plan" {
+                    *n -= 1;
+                }
+                false
+            });
             new.cloned().collect()
         };
-        let offer = Self {
+        let offer = Offer {
             recap,
             plan: fresh("plan", plan_section(&found), &source.plan),
             threads: fresh(
@@ -225,6 +361,12 @@ impl Offer {
             ),
         };
         (!offer.listed().is_empty()).then_some(offer)
+    }
+}
+
+impl Offer {
+    fn of(text: &str, source: &Source) -> Option<Self> {
+        markers(text)?.offer(text, source)
     }
 
     fn listed(&self) -> String {
@@ -254,7 +396,8 @@ impl Offer {
 }
 
 fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
-    let offer = Offer::of(text, source).ok_or(ActFault::LineChanged)?;
+    let note = markers(text).ok_or(ActFault::LineChanged)?;
+    let offer = note.offer(text, source).ok_or(ActFault::LineChanged)?;
     let (prefix, body) = split_note(text).unwrap_or(("", text));
     let mut body = body.to_owned();
     let recap = match offer.recap {
@@ -272,7 +415,7 @@ fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
         said = said_of_plan(&body, said);
     }
     let threads = threads_heading(&headings(&body));
-    let mut parts = carried(text).carried_parts;
+    let mut parts = note.carried_parts;
     for (part, heading, block) in [
         (PARTS[0], RECAP, recap),
         (PARTS[1], PLAN, offer.plan.join("\n")),
@@ -327,13 +470,17 @@ impl Sessions {
         plan: &Plan<'_>,
         book: &Book,
     ) -> Option<Result<Source, String>> {
-        let draft = self.draft.as_ref();
-        let from = draft.and_then(|draft| carried(&draft.text()).carried_from);
-        let note = match from {
+        let draft = self.draft.as_ref()?;
+        let folder = self.folder.as_deref()?;
+        let markers = match checked_markers(draft.header(), &draft.path, folder, draft.owner()?) {
+            Ok(markers) => markers,
+            Err(why) => return Some(Err(why)),
+        };
+        let note = match markers.carried_from {
             Some(id) => &self.notes[self.place_of(id)?],
             None => previous,
         };
-        Some(Source::read(note, self.folder.as_deref()?, plan, book))
+        Some(Source::read(note, folder, plan, book))
     }
 
     pub(super) fn carry_offer(&mut self) -> Option<Result<String, String>> {
@@ -832,6 +979,27 @@ mod tests {
             said.ends_with("Splat added the section “Plan for tonight”."),
             "{said}"
         );
+        // Copy a whole ordinary list item. Equal titles with different directions are distinct.
+        let dusk = "- [[Ford Ambush]]\n  - at dusk\n    - from the west";
+        let dawn = "- [[Ford Ambush]]\n  - at dawn";
+        let from = LAST.replace("- [[Ford Ambush]]", dusk);
+        let last = note(dir.path(), 3, "River", &from);
+        let source = with_plan(&names.map(fight), |plan| {
+            Source::read(&last, dir.path(), plan, &Book::default()).unwrap()
+        });
+        let here = before.replace("- [[Ashfall]]", dawn);
+        let (written, _) = carry(&here, &source).unwrap();
+        assert!(
+            written.contains(dusk) && written.contains(dawn),
+            "{written}"
+        );
+        let here = before.replace("- [[Ashfall]]", dusk);
+        let (written, _) = carry(&here, &source).unwrap();
+        assert_eq!(written.matches("Ford Ambush").count(), 1);
+        let mut twice = source;
+        twice.plan.push(dusk.into());
+        let (written, _) = carry(&here, &twice).unwrap();
+        assert_eq!(written.matches(dusk).count(), 2);
     }
 
     #[test]
@@ -1023,6 +1191,64 @@ mod tests {
         page.follow_left();
         undo(&mut page, label);
         assert_eq!(read(), changed, "a later save keeps the Undo");
+
+        // A scene can stay open through a fight. Its later occurrence has its own directions.
+        let first = "- [ ] Meet Wren\n  - [[Bridge Ambush]]\n  - Ask about the road";
+        let later = "- [[Bridge Ambush]]\n  - at dusk\n    - from the west";
+        let from = format!("## Plan for tonight\n\n{first}\n{later}\n");
+        let text = fs::read_to_string(&last.path).unwrap();
+        let from = text.replace(body_of(&text), &from);
+        fs::write(&last.path, &from).unwrap();
+        let mut page = open_page();
+        assert_eq!(offer(&mut page, &book), Some(Ok("2 plan lines".into())));
+        carry_over(&mut page, &book);
+        let rows = with_plan(&fights, |plan| page.open_plan(&book, plan, None));
+        assert_eq!(
+            rows.list.len(),
+            1,
+            "only the later Bridge Ambush is pending"
+        );
+        assert_eq!(rows.list[0].name, "Bridge Ambush");
+        let expected = format!("- [[Ashfall]]\n- [ ] Meet Wren\n  - Ask about the road\n{later}");
+        assert_eq!(section_text(body_of(&read()), PLAN).unwrap(), expected);
+        assert_eq!(fs::read_to_string(&last.path).unwrap(), from);
+        assert_eq!(undo(&mut page, label), None);
+        assert_eq!(read(), changed);
+        assert_eq!(fs::read_to_string(&last.path).unwrap(), from);
+        with_plan(&fights, |plan| {
+            assert!(page.open_plan(&book, plan, None).list.is_empty());
+        });
+
+        // A mistaken carry property can contain the DM's own words. A stale press
+        // must leave those words in place as well as the rest of tonight's note.
+        for field in [
+            "carried_parts: [my notes]",
+            "carried_parts: my notes",
+            "carried_from: my notes",
+        ] {
+            let bad = before.replacen("---\n", &format!("---\n{field}\n"), 1);
+            fs::write(&tonight.path, &bad).unwrap();
+            let mut page = open_page();
+            let listed = offer(&mut page, &book);
+            carry_over(&mut page, &book);
+            assert_eq!(read(), bad, "{field}");
+            let file = tonight.path.file_name().unwrap().to_str().unwrap();
+            assert!(listed.unwrap().unwrap_err().contains(file));
+            assert!(says(&page, "Nothing was carried over.") && says(&page, file));
+        }
+
+        // A sync tool can replace the file after the offer appears. The words
+        // still match, but this is a different session at the same path.
+        fs::write(&tonight.path, &before).unwrap();
+        let mut page = open_page();
+        assert!(offer(&mut page, &book).unwrap().is_ok());
+        let changed_id = from.replace(&last.id.to_string(), &Uuid::new_v4().to_string());
+        fs::write(&last.path, &changed_id).unwrap();
+        carry_over(&mut page, &book);
+        assert_eq!(read(), before, "same words from another session");
+        let file = last.path.file_name().unwrap().to_str().unwrap();
+        assert!(says(&page, "Nothing was carried over.") && says(&page, file));
+        assert_eq!(fs::read_to_string(&last.path).unwrap(), changed_id);
     }
 
     #[test]
@@ -1048,7 +1274,34 @@ mod tests {
         assert_eq!(pending(&done, 0), ford, "a fight outlives its scene");
         assert_eq!(pending(&format!("{done}\n{later}"), 1), later);
         let both = format!("{open}\n{later}");
-        assert_eq!(pending(&both, 1), both);
+        assert_eq!(pending(&both, 0), both);
+        assert_eq!(pending(&both, 1), format!("- [ ] Cross the ford\n{later}"));
+        let group = "- [[Groups/Ash Pack.md|wolves]]\n  - at dusk\n    - from the west";
+        assert_eq!(pending(group, 0), group);
+        let nested = format!("{done}\n    - from the shore\n  - completed scene detail");
+        assert_eq!(pending(&nested, 0), format!("{ford}\n  - from the shore"));
+        let mixed = "- [[Ford Ambush|the ford]], then [[Bridge Ambush]]\n  - at dusk";
+        assert_eq!(
+            pending(mixed, 1),
+            "- the ford, then [[Bridge Ambush]]\n  - at dusk"
+        );
+        let task = "- [ ] [[Ford Ambush]], then [[Bridge Ambush]]";
+        assert_eq!(pending(task, 1), "- Ford Ambush, then [[Bridge Ambush]]");
+        let rest = "- [ ] Ask about the road\n  - [x] Find a map\n    - red ink\n  - [ ] Read it";
+        assert_eq!(
+            pending(rest, 0),
+            "- [ ] Ask about the road\n  - [ ] Read it"
+        );
+        let ordinary = "1. Visit the pier\n   * when it gets dark";
+        assert_eq!(pending(ordinary, 0), ordinary);
+        let visit = "- Buy rope\n- Meet [[Hobb]] at the mill\n  - he wants the ledger";
+        assert_eq!(pending(visit, 0), visit);
+        let calls = "1) [[NPCs/Hobb|The miller]] visits [[Wren]]\n   * bring the key";
+        assert_eq!(pending(calls, 0), calls);
+        // A list of references is not an instruction. An open task is explicit.
+        let links = "- [[Hobb]]\n1. [[Hobb]] [[Wren]]\n- [ ] [[Wren]]";
+        assert_eq!(pending(links, 0), "- [ ] [[Wren]]");
+        assert_eq!(pending("- \n- [ ] \n+ [x] ", 0), "");
 
         let dir = tempfile::tempdir().unwrap();
         let read = |from: &Note| {

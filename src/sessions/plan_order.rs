@@ -79,23 +79,23 @@ impl Item {
     }
 }
 
-/// Whether `line` starts a list item at the line's start: `- `, `* `, `+ `, `1. ` or `1) `.
-fn is_item(line: &str) -> bool {
-    if splat::content::written::bullet(line).is_some() {
-        return true;
+/// The text after a list marker at the start of the line. Nested lines belong to their parent.
+pub(super) fn item_words(line: &str) -> Option<&str> {
+    if let Some(words) = splat::content::written::bullet(line) {
+        return Some(words);
     }
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();
-    digits > 0 && (line[digits..].starts_with(". ") || line[digits..].starts_with(") "))
+    let rest = (digits > 0).then_some(&line[digits..])?;
+    rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") "))
 }
 
 /// The lines of the list item at `at`. `None` when its end is not sure: a nested item moves with
 /// its parent, and text straight after an item can go on with it.
 pub(super) fn item_span(lines: &[&str], at: usize) -> Option<Range<usize>> {
-    if !is_item(lines.get(at)?) {
-        return None;
-    }
+    item_words(lines.get(at)?)?;
     let end = crate::sessions::item_end(lines, at);
-    let ends = |next: &&str| next.trim().is_empty() || is_item(next) || next.starts_with('#');
+    let ends =
+        |next: &&str| next.trim().is_empty() || item_words(next).is_some() || next.starts_with('#');
     lines.get(end).is_none_or(ends).then_some(at..end)
 }
 

@@ -215,6 +215,7 @@ impl Sessions {
                 Ok(())
             },
         );
+        self.pair_step(session, format!("scene-task:{session}"));
     }
 
     /// The words of the session on the DM screen: its open draft, also while that waits for the
@@ -355,7 +356,9 @@ impl Sessions {
 
     pub fn gv_note_step(&mut self, back: bool) {
         if let Some(draft) = &mut self.draft
-            && draft.body.step(back)
+            && draft
+                .body
+                .step_with_result(back, |id| self.acts.draft_stepped(id, back))
         {
             draft.edited();
             self.break_before_words = None;
@@ -426,7 +429,17 @@ impl Sessions {
             Ok(body)
         });
         self.note_done(said, undo, act.map_err(|fault| fault.words().to_owned())?);
+        self.pair_step(session, session);
         Ok(())
+    }
+
+    fn pair_step(&mut self, session: Uuid, owner: impl ToString) {
+        let result = self.acts.of(owner).map(|act| act.id);
+        if let Some(id) = result
+            && let Some(draft) = self.session_draft(session)
+        {
+            draft.body.attach_result(id);
+        }
     }
 
     /// A line for the plan, shown in the note. The result says when the plan section is new.
