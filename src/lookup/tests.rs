@@ -438,11 +438,27 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         [(false, false), (true, true)],
         "only Quay is unreadable"
     );
-    assert!(repaired.template_hints["npc"].is_ok());
+    assert!(repaired.template_hints.previews["npc"].is_ok());
     std::fs::write(dir.path().join(template), [0xff]).unwrap();
     let again = repaired.followed(&templates).unwrap();
     assert_eq!(faults(&again), [(true, true); 2]);
     assert_eq!(again.errors, broken.errors);
+    // Malformed properties affect the catalogue even with a readable template preview.
+    let bad = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
+    std::fs::write(dir.path().join(template), bad).unwrap();
+    let malformed = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    assert!(malformed.template_hints.previews["npc"].is_ok());
+    assert_eq!(faults(&malformed), [(true, true); 2]);
+    std::fs::write(dir.path().join(template), "## Their secret\n").unwrap();
+    let fixed = malformed.followed(&templates).unwrap();
+    assert_eq!(
+        faults(&fixed),
+        [(false, false), (true, true)],
+        "repaired properties"
+    );
+    std::fs::write(dir.path().join(template), bad).unwrap();
+    let broken = fixed.followed(&templates).unwrap();
+    assert_eq!(faults(&broken), [(true, true); 2]);
     // The same repair outside the campaign never needs another catalogue read.
     let away = tempfile::tempdir().unwrap();
     let file = away.path().join("Templates/NPC.md");
@@ -455,10 +471,10 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     .unwrap();
     put(dir.path(), "Campaign.md", &text);
     let external = ContentIndex::load(&modules, Some(&campaign)).unwrap();
-    assert!(external.template_hints["npc"].is_err());
+    assert!(external.template_hints.previews["npc"].is_err());
     std::fs::write(file, "## The quay\n").unwrap();
     let followed = external.followed(&templates).unwrap();
-    assert!(followed.template_hints["npc"].is_ok());
+    assert!(followed.template_hints.previews["npc"].is_ok());
     assert_eq!(followed.last_full_read, external.last_full_read);
     assert_eq!(followed.errors, external.errors);
 }

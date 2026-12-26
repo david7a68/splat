@@ -303,6 +303,9 @@ fn world_follows_templates_outside_the_campaign() {
     shell.click("Create NPC");
     assert!(!file.exists());
     // Sync repairs the file while the form keeps the keyboard.
+    // Any request for another campaign read will stay pending.
+    assert!(shell.read_app(|app| app.encounters.is_read() && !app.encounters.busy()));
+    shell.update_app(|app| app.encounters.hold_reads = true);
     let wait = std::time::Duration::from_secs(6);
     let before = shell.index_generation();
     shell.advance_clock(wait);
@@ -324,6 +327,11 @@ fn world_follows_templates_outside_the_campaign() {
     shell.settle();
     shell.expect_words("Template · NPC.md");
     assert!(!file.exists(), "a repair does not press Create");
+    assert!(
+        !shell.read_app(|app| app.encounters.busy()),
+        "the external repair needs no campaign read"
+    );
+    shell.capture("world-outside-template__repaired__1200x800");
 
     // Coming back from the editor still checks immediately.
     std::fs::write(&template, [0xff]).unwrap();
@@ -331,6 +339,11 @@ fn world_follows_templates_outside_the_campaign() {
     shell.expect_contains("NPC.md as text.");
     std::fs::write(&template, "## Their secret\n").unwrap();
     shell.focus_window_again();
+    assert!(
+        !shell.read_app(|app| app.encounters.busy()),
+        "an external template changed on focus"
+    );
+    shell.update_app(|app| app.encounters.hold_reads = false);
     let repaired = shell.index_generation();
     std::fs::write(&template, "## Their secret\n\nA new clue.\n").unwrap();
     shell.advance_clock(wait);
