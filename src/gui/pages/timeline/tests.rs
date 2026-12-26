@@ -1081,10 +1081,29 @@ fn journey_form_layout() {
         let fits = shell
             .bounds("Enter a roll for Day 3")
             .is_some_and(|last| last.bottom() < view.bottom());
+        let max_offset = shell.read(|root| root.pages.timeline.form.max_offset().y);
+        shell.click("Close details");
+        edit(shell, id, |event| {
+            event.checks = [(0, "4 · Nothing stirs."), (48, "7 · Nothing stirs.")]
+                .map(|(at, words)| crate::timeline::Check::new(at, words.into()))
+                .to_vec();
+        });
+        shell.replace_in("Search the timeline", "day 3 stirs");
+        shell.settle();
+        assert_eq!(rows(shell), [1], "find the check two days after departure");
+        shell.capture_step("timeline-hits__dated-row");
+        shell.expect_text(Query::under(
+            format!("timeline-row-{id}"),
+            "Day 3 · 7 · Nothing stirs.",
+        ));
+        shell.press("down enter");
+        shell.settle();
+        shell.expect_unclipped("Clear the check for Day 3");
+        shell.capture_step("timeline-hits__dated-check");
         (
             all.size.width,
             title.size.width,
-            shell.read(|root| root.pages.timeline.form.max_offset().y),
+            max_offset,
             view.size.height,
             beside && fits,
         )

@@ -4507,8 +4507,10 @@ comes and goes when the DM leaves `How long`, and never between a press and its 
 in place as the DM types, and a press meets the row under it. The row of the open event stays whole when the line
 comes.
 Use `No session` in both the filter and the event. Explain on the empty page that days count story time.
-The search reads titles, places, notes, results and checks;
-`day 3` finds one day. Keep a new event or one opened from another page visible until a filter changes.
+The search reads titles, places, notes, results and checks. `day 3` finds events that start on Day 3
+and journeys with a saved check on Day 3. Only checks on that day can supply words of a dated search.
+List the journey once. Show the day beside the matching check and open the form at that check.
+Keep a new event or one opened from another page visible until a filter changes.
 The count of events outside the filters stands in the header, so the fields stay in place as the DM types.
 
 **Adding.** Each kind has its own add button: day, travel, fight, short rest, long rest and major event.
