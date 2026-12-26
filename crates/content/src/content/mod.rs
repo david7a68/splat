@@ -1531,6 +1531,19 @@ struct FolderRead {
     paths: Mutex<Option<CampaignPaths>>,
 }
 
+/// The open campaign keeps its ownership history across package reads.
+/// The first read still decides when to scan and start a watch.
+#[must_use]
+pub struct CampaignReader {
+    _slot: Arc<FolderRead>,
+}
+
+pub fn keep_campaign_reader(root: &Path, owner: Uuid) -> CampaignReader {
+    CampaignReader {
+        _slot: folder_slot(root, Some(owner)),
+    }
+}
+
 /// A save checks the files that changed, including a note that became a
 /// campaign in place. Without a reliable watch, compare all direct siblings
 /// at each level. Destructive actions always read those files afresh.
@@ -1624,13 +1637,13 @@ fn folder_slot(root: &Path, owner: Option<Uuid>) -> Arc<FolderRead> {
             .position(|(path, _)| *path == key)
             .map(|i| cache.remove(i).1)
             .unwrap_or_default();
-        if cache.len() >= 64
-            && let Some(i) = cache
-                .iter()
-                .position(|(_, slot)| Arc::strong_count(slot) == 1)
-        {
-            cache.remove(i);
-        }
+        // An operation or an open campaign holds its slot. Once they
+        // finish, trim the oldest unused slots in one pass.
+        let excess = (cache.len() + 1).saturating_sub(64);
+        cache
+            .extract_if(.., |(_, slot)| Arc::strong_count(slot) == 1)
+            .take(excess)
+            .for_each(drop);
         cache.push((key, slot.clone()));
         slot
     }

@@ -85,6 +85,8 @@ struct Fault {
 pub struct Campaigns {
     store: Option<Store>,
     data: UserData,
+    /// Keep the selected campaign's reader here, out of Undo and saved settings.
+    reader: Option<splat::content::CampaignReader>,
     /// The settings file was read, so a save keeps what it holds.
     pub writable: bool,
     error: Option<String>,
@@ -848,7 +850,10 @@ impl Campaigns {
                 self.switch_error = None;
                 self.error = None;
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => {
+                self.reader = None;
+                self.error = Some(error);
+            }
         }
     }
 
@@ -1047,6 +1052,10 @@ impl Campaigns {
             self.packages.clear();
         }
         let old = std::mem::replace(&mut self.data, data);
+        self.reader = self
+            .active_id()
+            .and_then(|id| self.campaign(id))
+            .map(|game| splat::content::keep_campaign_reader(&game.path, game.id));
         let ids = old.campaigns.iter().chain(&self.data.campaigns);
         for id in ids.map(|c| c.id).collect::<std::collections::HashSet<_>>() {
             let before = old.campaigns.iter().find(|c| c.id == id);
@@ -1398,6 +1407,91 @@ mod tests {
             self.save_form().unwrap();
         }
     }
+    #[test]
+    fn only_the_open_campaign_keeps_its_ownership_checks() {
+        use splat::content::{
+            campaign_paths, check_campaign_note, read_folder, work::folders_walked,
+        };
+        use std::fs;
+        use std::sync::Arc;
+
+        let temp = tempfile::tempdir().unwrap();
+        let settings = temp.path().join("settings.json");
+        let mut campaigns = Campaigns::at(settings.clone());
+        for name in ["North", "South"] {
+            campaigns.add_folder(name, &temp.path().join(name));
+        }
+        let north = campaigns.all()[0].clone();
+        let south = campaigns.active_campaign().unwrap();
+        let path = "NPCs/Odo.md";
+        let check = |game: &Campaign| check_campaign_note(&game.path, game.id, path);
+        let packages = || {
+            for i in 0..64 {
+                let package = temp.path().join(format!("Package {i}"));
+                fs::create_dir_all(&package).unwrap();
+                read_folder(&package).unwrap();
+            }
+        };
+        let still_open = |game: &Campaign| {
+            let known = campaign_paths(&game.path, game.id, path).unwrap();
+            known.check_destination(path).unwrap();
+            let kept = Arc::downgrade(&known);
+            drop(known);
+            packages();
+            assert!(kept.upgrade().is_some(), "forgot {}", game.name);
+            let walks = folders_walked();
+            check(game).unwrap();
+            assert_eq!(folders_walked(), walks, "reread {}", game.name);
+            kept
+        };
+
+        // A sync can empty a known manifest before the next save.
+        let other = south.path.join("NPCs/Game.md");
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
+        fs::copy(north.path.join("Campaign.md"), &other).unwrap();
+        let catalogue = south.read_folder().unwrap();
+        assert!(check(&south).is_err());
+        fs::write(&other, "").unwrap();
+        packages();
+        assert!(
+            check(&south).is_err_and(|why| why.contains(path)),
+            "an empty manifest still belongs to North"
+        );
+        drop(catalogue);
+        packages();
+        assert!(check(&south).is_err(), "only the open campaign remains");
+        fs::remove_file(&other).unwrap();
+        let previous = still_open(&south);
+
+        campaigns.remove_from_splat(south.id);
+        assert_eq!(campaigns.active_id(), Some(north.id));
+        let north_reader = still_open(&north);
+        assert!(previous.upgrade().is_none(), "Undo kept South open");
+        let undo = campaigns.acts.of(south.id).unwrap().id;
+        assert_eq!(
+            design::acts::undo(&mut campaigns, |c| &mut c.acts, undo),
+            None
+        );
+        assert_eq!(campaigns.active_id(), Some(south.id));
+        let old_folder = still_open(&south);
+        assert!(north_reader.upgrade().is_none(), "North is closed");
+
+        let moved = temp.path().join("Moved");
+        fs::rename(&south.path, &moved).unwrap();
+        campaigns.follow_folder(south.id, &moved).unwrap();
+        let moved = campaigns.active_campaign().unwrap();
+        assert_ne!(moved.path, south.path);
+        still_open(&moved);
+        assert!(old_folder.upgrade().is_none(), "the old path is closed");
+        drop(campaigns);
+        let mut campaigns = Campaigns::at(settings);
+        let last = still_open(&moved);
+        campaigns.choose(None);
+        assert_eq!(campaigns.active_id(), None);
+        packages();
+        assert!(last.upgrade().is_none(), "the campaign is closed");
+    }
+
     #[test]
     fn broken_campaign_manifest_does_not_hide_other_campaigns() {
         let temp = tempfile::tempdir().unwrap();

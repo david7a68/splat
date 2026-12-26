@@ -151,6 +151,19 @@ fn parallel_directory_reads_preserve_order_errors_and_external_edits() {
 }
 
 #[test]
+fn the_folder_cache_shrinks_after_a_burst_of_readers() {
+    let dir = tempfile::tempdir().unwrap();
+    let readers: Vec<_> = (0..66)
+        .map(|n| folder_slot(&dir.path().join(n.to_string()), None))
+        .collect();
+    let held: Vec<_> = readers.iter().map(Arc::downgrade).collect();
+    drop(readers);
+    read_folder(dir.path()).unwrap();
+    let remaining = held.iter().filter(|slot| slot.strong_count() > 0).count();
+    assert!(remaining < 64, "{remaining} old readers and the new one");
+}
+
+#[test]
 fn a_save_follows_the_campaigns_on_its_path() {
     for compare in [false, true] {
         check_campaign_saves(compare);
