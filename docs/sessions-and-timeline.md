@@ -498,10 +498,12 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   words of the note in the event.
   If you create a note or add a new image, **Undo add** removes the file and
   restores the text it replaced. This starts a new typing history.
-- Press **Escape** or choose **Close details** to return to the list. Search for a
-  date such as `Day 3` to see only that day. An event matches when it holds each word, in any
-  order: `ferry varra day 3`. `session 7` finds the events of that session. Open a match to see the line
-  in **Notes** or the saved encounter check. Lookup finds these checks too.
+- Press **Escape** or choose **Close details** to return to the list. Search for
+  `Day 3` to see events that start that day and journeys with a saved check that day.
+  Each journey appears once. Add words in any order, as in `ferry varra day 3`.
+  For a journey, `day 3 stirs` looks for “stirs” in the event details and the checks
+  on Day 3. Open a match to see the line in **Notes** or the saved check.
+  Lookup finds these checks too. Use `session 7` to find the events of that session.
   Choose **No session** to find events without a session. Use the arrow
   keys and Enter to open a result.
 - Use **Ctrl+N** to choose an event to add. To fill a gap, point at the line beside the events and

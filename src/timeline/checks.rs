@@ -1,5 +1,5 @@
 //! The encounter checks of a journey: its table, its rolls, and a fight that one of them gives.
-use super::{Book, Check, DAY, Event, HOUR, Kind, Moment, Within, covers, read_duration};
+use super::{Book, Check, Event, HOUR, Kind, Moment, Within, covers, read_duration};
 use crate::design;
 use crate::roll_table::{Per, Table};
 use splat::dice::Random;
@@ -156,13 +156,17 @@ pub fn offsets(length: &str, every: u64) -> Result<Vec<u64>, usize> {
     Ok((0..count).map(|at| at * every).collect())
 }
 
+/// Use the same clock for the check's label and its date in a Timeline search.
+pub fn moment(start: Option<Moment>, at: u64) -> Option<Moment> {
+    Some(start?.after(at * HOUR))
+}
+
 fn name(start: Option<Moment>, at: u64, per: &Per) -> String {
-    let Some(start) = start else {
+    let Some(moment) = moment(start, at) else {
         return super::journey_elapsed(at);
     };
-    let moment = start.after(at * HOUR);
     match per {
-        Per::Day | Per::NotRead(_) => format!("Day {}", moment.minute() / DAY + 1),
+        Per::Day | Per::NotRead(_) => format!("Day {}", super::day_number(Some(moment.minute()))),
         Per::Watch | Per::Hours(_) => moment.words(),
     }
 }
@@ -403,6 +407,7 @@ pub fn span(start: Option<Moment>, length: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::DAY;
     use super::*;
     use crate::roll_table::RollRow;
 
