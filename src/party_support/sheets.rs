@@ -1,6 +1,6 @@
 //! The party: its sheets, the HP that each member has now, and what the pages show of a sheet.
 use crate::library::reader::SpellDisplay;
-use crate::party_bar::{Glance, HpFrom, Source, common_source, known};
+use crate::party_bar::{Glance, HpFrom, Source, Sources, known};
 use crate::rolls::{Chip, SpellOccurrence};
 use crate::state_context::StateContext;
 use crate::{
@@ -451,7 +451,7 @@ impl Party {
 
     /// Where most members' HP comes from, and who differs. A member made by hand has no other
     /// place to read.
-    pub fn glance_source(&self, glances: &[Glance]) -> Source {
+    pub fn glance_source(&self, sources: &Sources) -> Source {
         const MIXED: &str = "Mixed HP";
         let plain = |icon, word: String, short| Source {
             icon,
@@ -462,8 +462,7 @@ impl Party {
         };
         let oldest = self.places(|places| places.oldest.clone());
         let oldest = oldest.and_then(|id| self.sheet(&id));
-        let by_hand = !glances.is_empty() && glances.iter().all(|member| member.by_hand);
-        let source = match (common_source(glances), oldest) {
+        let source = match (&sources.common, oldest) {
             (HpFrom::Fight, _) => plain(icons::RUN, "From the open fight".into(), "This fight"),
             (HpFrom::LongRest, _) => {
                 plain(icons::LONG_REST, "After the long rest".into(), "Long rest")
@@ -482,14 +481,13 @@ impl Party {
                 }
             }
             (HpFrom::Page, _) => plain(icons::PARTY, "From the Party page".into(), "Party page"),
-            _ if by_hand => plain(icons::PARTY, "From the Party page".into(), "Party page"),
+            _ if sources.by_hand => plain(icons::PARTY, "From the Party page".into(), "Party page"),
             _ => plain(icons::WARN, "No sheets yet".into(), "No sheets"),
         };
-        let mut apart = glances.iter().filter(|member| member.hp_apart);
-        match (apart.next(), apart.next()) {
-            (None, _) => source,
-            (Some(one), None) => {
-                let word = format!("{}, except {}", source.word, one.first_name);
+        match sources.apart.as_slice() {
+            [] => source,
+            [one] => {
+                let word = format!("{}, except {one}", source.word);
                 plain(source.icon, word, MIXED)
             }
             _ => plain(icons::PARTY, "HP sources vary by character".into(), MIXED),

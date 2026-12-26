@@ -29,6 +29,7 @@ pub(crate) struct Kept {
     rolls: splat_party::party_sync::live_rolls::Reading,
     pub(crate) section: section::Kept,
     sections: Option<current::List>,
+    party: party::Layouts,
 }
 
 pub(super) fn asked_in(key: &TabKey) -> crate::trackers::view::AskedIn {

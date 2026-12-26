@@ -63,6 +63,27 @@ impl HpFrom {
     }
 }
 
+/// The facts behind the source line. The sheet age and connection stay live.
+pub struct Sources {
+    pub common: HpFrom,
+    pub(crate) by_hand: bool,
+    pub(crate) apart: Vec<String>,
+}
+
+impl Sources {
+    pub fn of(glances: &[Glance]) -> Self {
+        let apart = glances.iter().filter(|member| member.hp_apart);
+        Self {
+            common: common_source(glances),
+            by_hand: !glances.is_empty() && glances.iter().all(|member| member.by_hand),
+            apart: apart
+                .take(2)
+                .map(|member| member.first_name.clone())
+                .collect(),
+        }
+    }
+}
+
 pub struct Source {
     pub icon: &'static str,
     pub word: String,
@@ -319,7 +340,11 @@ mod tests {
             ..Glance::default()
         };
         let read = Some(9);
-        let words = |party: &[Glance]| crate::party::Party::default().glance_source(party).word;
+        let words = |party: &[Glance]| {
+            crate::party::Party::default()
+                .glance_source(&Sources::of(party))
+                .word
+        };
         assert_eq!(
             words(&[member(read, true, HpFrom::Sheet)]),
             "From the Party page"

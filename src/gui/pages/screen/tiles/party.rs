@@ -1,6 +1,7 @@
 //! The party: a table while the whole first names fit, else two or three lines for each player.
 use super::super::placement;
 use super::super::tile::{self, Control, Room, RowAct, RowContent, View};
+use crate::design::memo::{Kept, Revised, kept};
 use crate::gui::pages::party::{self, SCALES, bar};
 use crate::gui::theme::{self, Density, RunScale, S, Type, TypeExt as _, XS};
 use crate::gui::{SplatRoot, icons, kit};
@@ -11,6 +12,11 @@ use kit::WithTooltip as _;
 use splat_party::party_bar::{Glance, Measured, Names, Source, Step};
 use std::rc::Rc;
 use uuid::Uuid;
+
+#[cfg(test)]
+thread_local! {
+    pub(in super::super) static MEASURED: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
 
 const XS_F: f32 = crate::design::XS;
 const S_F: f32 = crate::design::S;
@@ -130,6 +136,8 @@ impl Layout {
         let line = f32::from(width) - S_F * 2.0;
         let whole = |form: &Self| (height / form.height(1)).max(0.0) as usize;
         let players = widths[0].len();
+        #[cfg(test)]
+        MEASURED.set(MEASURED.get() + players);
         let most = widths[0].iter().map(|row| row.stats.len()).max();
         let most = most.unwrap_or(0);
         // One line for each player reads best, when it costs no value.
@@ -420,9 +428,48 @@ impl Layout {
     }
 }
 
+type Size = (Pixels, Pixels);
+type BodyKey = (party::Stamp, Size, Option<f32>, bool);
+
+#[derive(Default)]
+pub(super) struct Layouts {
+    title: Kept<(party::Stamp, Size), bool>,
+    body: Kept<BodyKey, Rc<Revised<Drawing>>>,
+}
+
+struct Drawing {
+    layout: Layout,
+    below: bool,
+    live: Vec<Live>,
+    hover_width: Option<Pixels>,
+}
+
+fn drawing(widths: &party::Widths, (_, size, rests, foot): BodyKey, window: &Window) -> Drawing {
+    let (layout, below) = Layout::over_rests(widths, size, (rests, foot), window);
+    let rows = party::widths_at(widths, layout.scale);
+    let small = party::widths_at(widths, theme::PARTY_SMALL);
+    let live = Vec::from_iter(
+        rows.iter()
+            .zip(small)
+            .map(|(row, small)| layout.live(row, small)),
+    );
+    let hover_width = layout.rests.map(|rests| {
+        let shown = live.iter().filter_map(|live| live.conditions.as_ref());
+        let shown = shown.map(|(_, width)| *width);
+        let used = layout.table_width(layout.stats.len()) + S_F + most(shown);
+        px(used.min(layout.line) + rests + S_F * 2.0 + XS_F * 2.0)
+    });
+    Drawing {
+        layout,
+        below,
+        live,
+        hover_width,
+    }
+}
+
 pub(super) fn view(room: &mut Room) -> View {
     let (glances, widths) = party::measured(room.root, room.window);
-    let source = room.root.app.party.glance_source(&glances);
+    let source = party::source(room.root);
     if glances.is_empty() {
         let open = room.page_link("Open Party", crate::Page::Party);
         let words = "No players in this campaign’s party yet.";
@@ -443,8 +490,13 @@ pub(super) fn view(room: &mut Room) -> View {
     // One answer for the foot and each player.
     let blocked = room.root.app.rest_blocker(&Who::Party);
     let foot = foot(room, blocked.as_deref());
-    let (layout, below) = Layout::over_rests(&widths, size, (rests, foot.is_some()), room.window);
-    let foot = foot.filter(|_| below);
+    let key = (party::stamp(room.root), size, rests, foot.is_some());
+    let tab = room.root.pages.screen.tab(&room.key, room.cx);
+    let draw = kept(&mut tab.kind.party.body, key, |key| {
+        Rc::new(Revised::new(drawing(&widths, *key, room.window)))
+    })
+    .clone();
+    let foot = foot.filter(|_| draw.below);
     let rest = foot.is_none() && !room.arranging;
     let mut actions = Vec::new();
     let mut left = room.actions - S;
@@ -456,32 +508,19 @@ pub(super) fn view(room: &mut Room) -> View {
         left -= kit::IconButton::SIZE + XS;
     }
     actions.splice(0..0, source_status(&source, left, room.window));
-    let rows = party::widths_at(&widths, layout.scale);
-    let small = party::widths_at(&widths, theme::PARTY_SMALL);
-    let live = Vec::from_iter(
-        rows.iter()
-            .zip(small)
-            .map(|(row, small)| layout.live(row, small)),
-    );
-    let hover_width = layout.rests.map(|rests| {
-        let shown = live.iter().filter_map(|live| live.conditions.as_ref());
-        let shown = shown.map(|(_, width)| *width);
-        let used = layout.table_width(layout.stats.len()) + S_F + most(shown);
-        px(used.min(layout.line) + rests + S_F * 2.0 + XS_F * 2.0)
-    });
-    let height = layout.height(1);
+    let height = draw.layout.height(1);
     let items = |_: &Room| {
         let glances = glances.iter();
         glances.map(|glance| (glance.id.clone(), height)).collect()
     };
-    let rows = room.rows(None, items, foot, |room, at, _| {
-        let hover_width = hover_width.filter(|_| !glances[at].by_hand);
+    let rows = room.rows(Some(draw.revision()), items, foot, |room, at, _| {
+        let hover_width = draw.hover_width.filter(|_| !glances[at].by_hand);
         let at = (at, hover_width);
         item(
             room,
             &glances[at.0],
-            &layout,
-            &live[at.0],
+            &draw.layout,
+            &draw.live[at.0],
             at,
             blocked.as_deref(),
         )
@@ -562,19 +601,27 @@ fn age_width(window: &Window, age: &str) -> Pixels {
 /// A second line must never put a player out of view.
 pub(in super::super) fn source_below(
     root: &mut SplatRoot,
-    (width, height): (Pixels, Pixels),
+    tab: &TabKey,
+    (width, height): Size,
     actions: Pixels,
     window: &Window,
+    cx: &mut Context<SplatRoot>,
 ) -> bool {
-    let (glances, widths) = party::measured(root, window);
-    let source = root.app.party.glance_source(&glances);
+    let source = party::source(root);
     let least = match source.sheet_age {
         Some(age) => age_width(window, &age),
         None => kit::measure::width(window, Type::Small, source.short),
     };
+    if actions >= S + least + XS + kit::IconButton::SIZE {
+        return false;
+    }
     let size = (width - theme::SCROLL_BAR_WIDTH, height);
-    actions < S + least + XS + kit::IconButton::SIZE
-        && Layout::new(&widths, size, None, window).height(glances.len()) <= height
+    let (glances, widths) = party::measured(root, window);
+    let key = (party::stamp(root), size);
+    let title = &mut root.pages.screen.tab(tab, cx).kind.party.title;
+    *kept(title, key, |_| {
+        Layout::new(&widths, size, None, window).height(glances.len()) <= height
+    })
 }
 
 fn party_tiles(root: &mut SplatRoot) -> Vec<TabKey> {
