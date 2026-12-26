@@ -461,7 +461,7 @@ impl ContentIndex {
         next
     }
 
-    fn read_templates(&self) -> imbl::OrdMap<String, Result<String, String>> {
+    fn read_templates(&self) -> crate::note_template::Hints {
         let Some(campaign) = &self.campaign else {
             return Default::default();
         };
@@ -469,9 +469,11 @@ impl ContentIndex {
         let folder = self.timeline_folder.as_ref().unwrap_or(&default);
         let files = crate::note_template::stored(folder);
         crate::note_template::hints(
+            &campaign.path,
+            folder,
             files
                 .iter()
-                .map(|file| (file.path.as_path(), file.body.as_ref().err())),
+                .map(|file| (file.path.as_path(), file.body.as_deref())),
         )
     }
 
@@ -481,11 +483,11 @@ impl ContentIndex {
         &self,
         campaign: &Campaign,
         folder: &std::path::Path,
-        files: impl Iterator<Item = (&'a std::path::Path, Option<&'a String>)>,
+        files: impl Iterator<Item = (&'a std::path::Path, Result<&'a str, &'a String>)>,
     ) -> bool {
         self.campaign.as_ref().map(Campaign::place) == Some(campaign.place())
             && self.timeline_folder.as_deref() == Some(folder)
-            && self.template_hints != crate::note_template::hints(files)
+            && self.template_hints != crate::note_template::hints(&campaign.path, folder, files)
     }
 
     fn moved_files(&self, mut watches: Option<&mut watch::Watches>) -> Vec<PathBuf> {
@@ -580,6 +582,9 @@ impl ContentIndex {
                 && path == crate::session_notes::TEMPLATES
             {
                 next.template_hints = self.read_templates();
+                if self.template_hints.catalogue != next.template_hints.catalogue {
+                    return None;
+                }
                 continue;
             }
             if let Some(campaign) = &self.campaign

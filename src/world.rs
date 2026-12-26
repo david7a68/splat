@@ -1009,7 +1009,7 @@ pub(crate) fn campaign_template<'a>(
     if kind.is_none() {
         return None;
     }
-    index.template_hints.get(&template_name(kind))
+    index.template_hints.previews.get(&template_name(kind))
 }
 
 /// A template may change after the preview. Its next read can resolve this

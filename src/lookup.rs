@@ -376,7 +376,7 @@ pub struct ContentIndex {
     loot: std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>,
     note_faults: std::sync::OnceLock<world::NoteFaults>,
     pub world_lists: Arc<WorldLists>,
-    pub(crate) template_hints: imbl::OrdMap<String, Result<String, String>>,
+    pub(crate) template_hints: crate::note_template::Hints,
     pub broken_world: Vec<(String, String)>,
     pub duplicate_world: BTreeMap<String, Arc<[DuplicateCopy]>>,
     pub(crate) session_names: Arc<HashMap<String, String>>,
@@ -801,6 +801,18 @@ pub enum Changed {
 }
 
 impl Changed {
+    /// A template preview alone can belong to an external folder. The index reports
+    /// a change to the campaign’s unreadable files when the new reading lands.
+    fn affects_other_readers(&self) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Notes(files) => files
+                .iter()
+                .any(|(_, path)| path != crate::session_notes::TEMPLATES),
+            Self::Everything => true,
+        }
+    }
+
     pub fn note(campaign: Uuid, path: &str) -> Self {
         Self::file(crate::library::OwnerKey::Campaign(campaign), path)
     }

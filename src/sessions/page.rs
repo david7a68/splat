@@ -376,10 +376,10 @@ impl Sessions {
                 && matches!(self.folder_error, None | Some(FolderFault::NotSaved(_)))
                 && let Some(index) = ctx.get(LINK_INDEX)
             {
-                let files = self
-                    .templates
-                    .iter()
-                    .filter_map(|file| Some((file.path.as_deref()?, file.body.as_ref().err())));
+                let files = self.templates.iter().filter_map(|file| {
+                    let body = file.body.as_ref().map(|body| body.source.as_str());
+                    Some((file.path.as_deref()?, body))
+                });
                 if index.templates_changed(campaign, folder, files) {
                     self.index_change
                         .add(crate::lookup::Changed::templates(campaign.id));
