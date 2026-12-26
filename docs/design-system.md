@@ -2503,9 +2503,11 @@ to update path links after a move by hand. The help of each folder starts with w
 `If you save without moving, Splat no longer shows these files.` The run folder does the same for saved runs,
 with unreadable files and other campaigns' runs counted apart. The Save of that folder waits, disabled, and the
 warning below it offers the two choices: `Move files and save` or `Move fights and save`, and
-`Save without moving`. So a second press where Save was never moves files. A move of runs copies only verified
-runs of this campaign, replaces nothing, saves the setting, and then removes the unchanged originals. It says
-before the press that it has no Undo.
+`Save without moving`. So a second press where Save was never moves files. Count each linked Markdown file
+or folder once. A link stops the move and leaves `Save without moving` available. An unreadable session file
+stops either change. Name the path from the session folder in both refusals. A move of runs copies only
+verified runs of this campaign, replaces nothing, saves the setting, and then removes the unchanged originals.
+It says before the press that it has no Undo.
 
 **D&D Beyond.** The link applies at once and has Undo. The picker names two campaigns with one name apart and
 says why one is blocked. Splat reads the campaign list when the block first shows. A successful read
