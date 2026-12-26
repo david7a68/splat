@@ -578,6 +578,8 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   If you have no tables, open a table in World and choose **Add to roll tables**.
   If a roll links to an encounter or group, use **Assign session** to choose a
   session for the journey. Then you can plan the encounter without rolling again.
+  You can plan the same fight on different days. In **Events**, **Plan** keeps the
+  journey open and moves the keyboard to the new row's main action.
 - Use **Add to** to file manual entries in another session or choose **No session**.
   A session filter sets **Add to** for as long as the filter is on. Clear it to return to your choice.
   This choice lasts until you leave Timeline or use the link beside it. Play stays in the same session.

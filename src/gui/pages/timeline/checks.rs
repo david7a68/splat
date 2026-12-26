@@ -105,7 +105,7 @@ pub(crate) fn render_in(
         event: &event,
         start,
         tables,
-        planned: &|name| rows.plans(name),
+        planned: &|name, mark| rows.plans(name, Some(mark)),
     };
     let block = logic::block(&view);
     let mut column = kit::v_flex()
@@ -315,7 +315,12 @@ fn result(
             let key = part(host, id, &format!("plan-{name}-{}", check.label));
             let button = kit::Button::quiet(key, format!("Plan “{name}”")).density(Density::Read);
             let check = check.clone();
-            let button = button.on_click(press(host, id, Act::Plan(Planned { name, check }), cx));
+            let planned = Planned {
+                name,
+                check,
+                session: view.event.session,
+            };
+            let button = button.on_click(press(host, id, Act::Plan(planned), cx));
             column.child(kit::button::line([button]))
         };
     }
