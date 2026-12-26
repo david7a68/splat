@@ -384,7 +384,7 @@ fn turn_row(
         .gap(theme::L)
         .min_h(height)
         .child(names.flex_1().min_w_0().child(heading).children(next))
-        .child(
+        .child(kit::target(
             div()
                 .flex_none()
                 .ty(Type::Round)
@@ -398,7 +398,8 @@ fn turn_row(
                     round.child(tint.bg(c.current_row.opacity(0.5 * new_round)))
                 })
                 .child(round),
-        )
+            "Round number",
+        ))
         .child(button)
 }
 
