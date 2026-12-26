@@ -72,17 +72,14 @@ pub(super) fn render(root: &mut SplatRoot, id: &str, cx: &mut Context<SplatRoot>
     let (names, sources) = (&page.plan_names, page.tables.clone());
     let plan = app.sessions.journey_plan(&app.timeline, id, names.files());
     let tables = sources.as_ref().map_or(&[][..], |sources| &sources.tables);
-    let sources: Sources<'_> = (tables, &|name| plan.plans(name));
-    render_in(root, Host::Timeline, id, sources, cx)
+    render_in(root, Host::Timeline, id, (tables, &plan), cx)
 }
-
-pub(crate) type Sources<'a> = (&'a [Table], &'a dyn Fn(&str) -> Option<bool>);
 
 pub(crate) fn render_in(
     root: &mut SplatRoot,
     host: Host,
     id: &str,
-    (tables, planned): Sources<'_>,
+    (tables, rows): (&[Table], &crate::sessions::page::Rows),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -108,7 +105,7 @@ pub(crate) fn render_in(
         event: &event,
         start,
         tables,
-        planned,
+        planned: &|name| rows.plans(name),
     };
     let block = logic::block(&view);
     let mut column = kit::v_flex()
@@ -128,6 +125,12 @@ pub(crate) fn render_in(
     }
     if !logic::shown(&event) {
         return column.into_any_element();
+    }
+    if host == Host::Timeline
+        && let Some(why) = rows.fight_problem()
+    {
+        let words = format!("Planned fights are hidden. {why}");
+        column = column.child(kit::Message::new(kit::Tone::Warning, words).small());
     }
     let line = |label: &str, inside: AnyElement| {
         let label = div()

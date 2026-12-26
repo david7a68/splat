@@ -211,6 +211,12 @@ pub(crate) fn session_file(shell: &mut Shell) -> std::path::PathBuf {
     shell.read_app(|app| app.sessions.gv_selected_note().unwrap().path.clone())
 }
 
+/// Valid properties, but text where the map of carried fight links belongs.
+pub(crate) fn bad_fight_links(text: &str) -> String {
+    crate::content_workspace::patch_fields(text, &[("carried_fights", Some("my notes".into()))])
+        .unwrap()
+}
+
 /// A sync tool has moved a run file or its folder outside Splat.
 pub(crate) fn move_run_outside(from: &std::path::Path, to: &std::path::Path) {
     std::fs::rename(from, to).expect("an outside move of a run fixture");

@@ -4,7 +4,9 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Query, Shell, pointer};
-use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
+use crate::gui::pages::sessions::tests::{
+    bad_fight_links, change_note_outside, new_session, new_session_on_page, session_file,
+};
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH};
 use crate::sessions::page::PlanAct;
 use crate::timeline::{Event, Kind, Moment};
@@ -1313,12 +1315,40 @@ fn journey_form_layout() {
         shell.settle();
         shell.expect_unclipped("Clear the check for Day 3");
         shell.capture_step("timeline-hits__dated-check");
+
+        shell.click("Close details");
+        shell.replace_in("Search the timeline", "");
+        new_session_on_page(shell, "The Crossing");
+        let session = shell.selected_session().unwrap();
+        shell.click("id:nav-Timeline");
+        edit(shell, id, |event| {
+            event.session = Some(session);
+            event.checks[0].words = "16 · [[Bridge Ambush]] waits by the quarry.".into();
+        });
+        assert_eq!(event(shell, id).session, Some(session));
+        shell.click(&row(id));
+        shell.settle();
+        assert!(
+            shell.has_target("Plan “Bridge Ambush”"),
+            "{:?}",
+            crate::gui::kit::probe::names()
+        );
+        shell.scroll_into_view("Plan “Bridge Ambush”");
+        shell.expect_unclipped("Plan “Bridge Ambush”");
+        change_note_outside(shell, |_, text| bad_fight_links(text));
+        shell.scroll_into_view("Clear the check for Day 1");
+        shell.expect_no_target("Plan “Bridge Ambush”", "unreadable fight links");
+        shell.expect_contains("carried_fights");
+        shell.expect_unclipped("Clear the check for Day 1");
+        shell.capture_layout("invalid-carry-journey");
+        let scroll = shell.read(|root| root.pages.timeline.form.max_offset().y);
         (
             all.size.width,
             title.size.width,
             max_offset,
             view.size.height,
             beside && fits,
+            scroll,
         )
     });
     assert!(sizes.compact.0 < sizes.compact.1, "Roll all fits its words");
@@ -1326,6 +1356,7 @@ fn journey_form_layout() {
     assert!(sizes.minimum.2 > sizes.narrow.2 && sizes.compact.2 > sizes.desktop.2);
     assert!(sizes.narrow.1 < sizes.desktop.1, "{sizes:?}");
     assert!(sizes.desktop.3 < sizes.tall.3);
+    assert!(sizes.minimum.5 > sizes.narrow.5 && sizes.compact.5 > sizes.desktop.5);
     assert!(
         sizes.full_4k.4,
         "Notes beside the form and all checks in view"
@@ -1411,6 +1442,17 @@ fn a_journeys_checks() {
     shell.type_in("Assign session", "Crossing");
     shell.press("enter");
     dismiss(&mut shell);
+    change_note_outside(&mut shell, |_, text| bad_fight_links(text));
+    shell.scroll_into_view("Enter a roll for Day 3");
+    shell.expect_no_target(
+        "Plan “Bridge Ambush”",
+        "the plan has unreadable fight links",
+    );
+    shell.expect_contains("carried_fights");
+    shell.capture_step("invalid-carry-timeline");
+    change_note_outside(&mut shell, |_, text| {
+        text.replace("carried_fights: my notes\n", "")
+    });
     shell.click("Plan “Bridge Ambush”");
     shell.expect_words("Added “Bridge Ambush” to the plan.");
     dismiss(&mut shell);

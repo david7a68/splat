@@ -4250,6 +4250,11 @@ IDs and carry properties before offering the action and again before writing. If
 name the file and leave both notes unchanged. Write the links and lines in one act. Its Undo removes
 both and keeps unrelated edits.
 
+When Splat cannot read a plan’s fight links, name the note and the property to check.
+Keep the warning with the Add strip in **Events**, even with no rows. Hide the planned fights
+and their actions in this note. Keep its events, groups, rests and editor available.
+Journey checks still work, but cannot add a fight to this plan until its links can be read.
+
 **Delete session.** The act is in the session's menu and in its row's menu. One file goes to the Trash at once,
 and the result says what stays (its fights and recordings) with an Undo. Splat asks first when several files
 share the ID, and names each file, or when the disk has no Trash, because that delete has no Undo. An open
@@ -5246,6 +5251,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   the DM set, then the text. The lines, numbers and sides are those of the preview in Encounters.
 - A plan line that names two files says `2 files match:` with the paths in hover, has no link, and offers
   `Open Session`.
+- If a note’s fight links cannot be read, show the file and **Open Session** above the other rows.
+  Keep the fights with Timeline events and the groups.
 - With no line at all, say `No upcoming fights or groups.` and offer `Open Session`. When the session's file
   cannot be read, name it.
 

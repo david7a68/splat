@@ -46,6 +46,14 @@ struct Carried {
 /// Replacing an unknown part with our own list could erase the DM's words.
 fn markers(text: &str) -> Option<Carried> {
     let note: Carried = serde_yaml_ng::from_str(properties_yaml(text)?).ok()?;
+    if note
+        .carried_fights
+        .values()
+        .any(|place| place.session == note.session_id)
+        && (note.carried_from.is_none() || !note.carried_parts.iter().any(|part| part == "plan"))
+    {
+        return None;
+    }
     note.carried_parts
         .iter()
         .all(|part| PARTS.contains(&part.as_str()))
@@ -72,15 +80,36 @@ fn checked_markers(
     Ok(note)
 }
 
-pub(super) fn fights(text: &str) -> plan::Carried {
-    markers(text).map(Carried::fights).unwrap_or_default()
+/// A note without fight links can have older, unrelated carry properties. Only
+/// a map needs its source and list of parts to decide which setup belongs here.
+pub(super) fn fights(text: &str, session: Uuid, file: impl std::fmt::Display) -> plan::FightLinks {
+    if let Some(note) = markers(text)
+        && note.session_id == session
+    {
+        return Ok(note.fights());
+    }
+    // An absent or null map makes no claims, even if Carry over itself needs
+    // another property fixed. Never accept the header of a different session.
+    #[derive(Deserialize)]
+    struct Links {
+        session_id: Uuid,
+        carried_fights: Option<plan::Carried>,
+    }
+    let links = properties_yaml(text).and_then(|yaml| serde_yaml_ng::from_str::<Links>(yaml).ok());
+    let Some(note) = links else {
+        return Err(format!("Check carried_fights in {file}."));
+    };
+    if note.session_id != session {
+        return Err(format!("Check the session ID in {file}."));
+    }
+    if note.carried_fights.is_some_and(|map| !map.is_empty()) {
+        return Err(format!("Check carried_from and carried_parts in {file}."));
+    }
+    Ok(plan::Carried::new())
 }
 
 impl Carried {
     fn fights(mut self) -> plan::Carried {
-        if self.carried_from.is_none() || !self.carried_parts.iter().any(|part| part == "plan") {
-            return plan::Carried::new();
-        }
         self.carried_fights
             .retain(|_, place| place.session == self.session_id);
         self.carried_fights
@@ -1594,13 +1623,51 @@ mod tests {
         };
         let mut page = press(&here, true);
         let copied = read();
-        let carried = super::fights(&copied);
+        let carried = super::fights(&copied, tonight.id, tonight.path.display()).unwrap();
         let rows = plan::fight_entries(&headings(body_of(&copied)), &targets);
         let links: Vec<_> = rows.iter().flat_map(|row| &row.links).collect();
         assert_eq!(links.len(), 2);
         assert_eq!(carried[&FORD_RUN], links[1].place(tonight.id));
         assert!(!links[0].matches(&carried[&FORD_RUN]));
         assert_eq!(fs::read_to_string(&last.path).unwrap(), from);
+
+        // Another note is open while the screen watches this file. Breaking a
+        // companion field must not make a good map look empty.
+        let mut other = open(dir.path(), last.id);
+        with_runs(&fights, std::slice::from_ref(&setup), |plan| {
+            let watched = |page: &mut Sessions| {
+                page.disk_checks += 1;
+                page.plan_rows(tonight.id, &book, plan.files(), None)
+                    .unwrap()
+            };
+            assert_eq!(watched(&mut other).list.len(), 2);
+            for (field, value) in [
+                ("carried_from", None),
+                ("carried_parts", None),
+                ("carried_from", Some("my notes".into())),
+                ("carried_parts", Some("my notes".into())),
+                ("carried_fights", Some("my notes".into())),
+            ] {
+                let bad = patch_fields(&copied, &[(field, value)]).unwrap();
+                fs::write(&tonight.path, &bad).unwrap();
+                assert!(
+                    watched(&mut other).list.is_empty(),
+                    "{field} cannot be read"
+                );
+                assert_eq!(other.open_plan(&book, plan, None).list.len(), 1);
+                assert_eq!(read(), bad);
+                fs::write(&tonight.path, &copied).unwrap();
+                assert_eq!(watched(&mut other).list.len(), 2);
+            }
+            let old = here.replacen(
+                "---\n",
+                "---\ncarried_parts: null\ncarried_fights: null\n",
+                1,
+            );
+            fs::write(&tonight.path, &old).unwrap();
+            assert_eq!(watched(&mut other).list.len(), 1);
+            fs::write(&tonight.path, &copied).unwrap();
+        });
 
         // A later edit in another section stays. Editing the new property itself
         // refuses the named Undo. A malformed field refuses the initial act.
@@ -1681,7 +1748,7 @@ mod tests {
                 if owners.len() == 1 {
                     assert_eq!(body_of(&copied), body_of(&here));
                 }
-                let carried = super::fights(&copied);
+                let carried = super::fights(&copied, tonight.id, tonight.path.display()).unwrap();
                 let waiting = Paused::new(Some(tonight.id), &carried, plan.saved_runs);
                 let rows = plan::fight_entries(&headings(body_of(&copied)), &targets);
                 let links: Vec<_> = rows.iter().flat_map(|row| &row.links).collect();
@@ -1729,7 +1796,8 @@ mod tests {
                 for written in [&before, &here.replace(line, &other)] {
                     let (after, _) = carry(written, &source, plan.files()).unwrap();
                     assert_eq!(body_of(&after), body_of(written));
-                    let choices = super::fights(&after);
+                    let choices =
+                        super::fights(&after, tonight.id, tonight.path.display()).unwrap();
                     for i in [0, 1] {
                         assert_eq!(choices[&runs[i].id.unwrap()], links[i].place(tonight.id));
                     }

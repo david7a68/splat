@@ -190,6 +190,10 @@ previous session’s ID. The list in `carried_parts` can contain `recap`, `plan`
 `threads`. For a paused fight or setup, `carried_fights` links the saved fight to its
 line in this plan. Keep other words in the body of the note.
 
+If Splat cannot read those fight links, **Events** and **Fights and groups** name the
+note and hide its planned fights. You can still edit the note, use groups and follow the
+session’s events. Restore the property in the named file to see the planned fights again.
+
 A word after the title says where a session stands: **Planned**, **In play** or
 **Played**. Quick notes, automatic World
 Log entries, party rests, recordings and fights use the session in play. You can open and prepare

@@ -55,7 +55,7 @@ fn planned_key(encounter: Uuid) -> String {
 }
 
 fn read(
-    head: &str,
+    carried: super::plan::FightLinks,
     body: &str,
     session: Uuid,
     book: &Book,
@@ -64,7 +64,7 @@ fn read(
 ) -> Rows {
     let words = Words {
         session: Some(session),
-        carried: super::carry::fights(head),
+        carried,
         path: None,
         headings: &crate::sessions::headings(body),
         linked: &[],
@@ -218,11 +218,9 @@ impl Sessions {
             read: [None; 2],
         };
         let body = crate::sessions::body_of(&text);
-        let rows = read(&text, body, session, book, before, files);
-        let place = fight
-            .runs
-            .open()
-            .and_then(|run| super::plan::local(run, &rows.carried));
+        let links = super::carry::fights(&text, session, self.relative_file(&path));
+        let rows = read(links, body, session, book, before, files);
+        let place = fight.runs.open().and_then(|run| rows.local(run));
         rows.fight_line(Some(at), place).cloned()
     }
 
@@ -316,18 +314,24 @@ impl Sessions {
         chosen: &checks::Planned,
         files: Files<'_>,
     ) -> Result<(), String> {
-        let at = book.position(journey);
-        let note = at.and_then(|at| book.events()[at].session);
-        let note = note.filter(|note| self.gv_note_of(*note).is_some());
-        let note = note.ok_or("Plan line not added. This journey’s session note is gone.")?;
+        let gone = "Plan line not added. This journey’s session note is gone.";
+        let event = &book.events()[book.position(journey).ok_or(gone)?];
+        let note = event.session.ok_or(gone)?;
+        let path = self.gv_note_of(note).ok_or(gone)?.path.clone();
+        let file = self.relative_file(&path);
         let line = plan_line(book, journey, chosen);
         let name = &chosen.name;
         let mut said = String::new();
         let mut there = false;
         let written = self.with_note(note, |draft| {
             draft.change(note, false, |head, body| {
-                let rows = read(head, body, note, book, None, files);
-                there = rows.plans(&chosen.name) == Some(true);
+                let links = super::carry::fights(head, note, &file);
+                let rows = read(links, body, note, book, None, files);
+                there = rows.plans(name).ok_or_else(|| {
+                    rows.fight_problem()
+                        .map(|why| ActFault::Why(why.to_owned()))
+                        .unwrap_or(ActFault::LineChanged)
+                })?;
                 if there {
                     return Err(ActFault::LineChanged);
                 }

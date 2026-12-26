@@ -25,7 +25,12 @@ pub(super) fn view(room: &mut Room) -> View {
     let found = with_plan(room.root, |sessions, _, book, plan| {
         let index = index.as_deref();
         let rows = sessions.plan_rows(shown, book, plan.files(), index);
-        let coming = rows.map(|rows| coming(&rows, book, plan, index));
+        let coming = rows.map(|rows| {
+            (
+                coming(&rows, book, plan, index),
+                rows.fight_problem().map(str::to_owned),
+            )
+        });
         // A fight that ended goes on by the Timeline.
         let unsettled = book.conflict().then_some(CONTINUE_DISK_CHANGED);
         (coming, plan.blocked.or(unsettled).map(str::to_owned))
@@ -33,10 +38,20 @@ pub(super) fn view(room: &mut Room) -> View {
     let Some((coming, blocked)) = found else {
         return View::empty(NOTHING_LEFT, None);
     };
-    let coming = match coming {
+    let (mut coming, problem) = match coming {
         Ok(coming) => coming,
         Err(fault) => return View::missing(fault.words, Some(fault.next)),
     };
+    if let Some(why) = &problem {
+        coming.insert(
+            0,
+            Coming {
+                key: "plan-problem".into(),
+                name: "Planned fights are hidden".into(),
+                what: ComingWhat::Problem(why.clone()),
+            },
+        );
+    }
     if coming.is_empty() {
         let open = room.link("plan", "Open Session", |root, _, _| read(root, None));
         return View::empty(NOTHING_LEFT, Some(open.into_any_element()));
@@ -79,12 +94,14 @@ pub(super) fn view(room: &mut Room) -> View {
         rows.map(|(at, row)| (row.key.clone(), height(at)))
             .collect()
     };
-    View::body(
+    let mut view = View::body(
         room.rows(None, items, None, |room, at, controls| RowContent {
             below,
             ..row(room, &coming[at], buttons[at].clone(), two[at], controls)
         }),
-    )
+    );
+    view.warning = problem;
+    view
 }
 
 /// A fight of the session, or a group still to come.
@@ -98,7 +115,9 @@ impl Coming {
     /// The second line, which can need more room than one line.
     fn second(&self) -> Option<String> {
         match &self.what {
-            ComingWhat::Played(words, ..) | ComingWhat::Fight(_, words, ..) => Some(words.clone()),
+            ComingWhat::Played(words, ..)
+            | ComingWhat::Fight(_, words, ..)
+            | ComingWhat::Problem(words) => Some(words.clone()),
             ComingWhat::Group(group, _) => Some(format!("Group · {}", group.summary())),
             ComingWhat::Many(_) => None,
         }
@@ -114,6 +133,7 @@ enum ComingWhat {
     /// Whether it can join the fight that is open.
     Group(Arc<RunGroup>, bool),
     Many(Vec<String>),
+    Problem(String),
 }
 
 fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex>) -> Vec<Coming> {
@@ -224,7 +244,7 @@ impl Act {
                 Some(run) => Self::Join(run, group.clone()),
                 None => Self::Group(group.id),
             },
-            ComingWhat::Many(_) => Self::Session,
+            ComingWhat::Many(_) | ComingWhat::Problem(_) => Self::Session,
         })
     }
 
@@ -307,10 +327,14 @@ fn button(room: &Room, row: &Coming, blocked: Option<&str>, run: Option<Uuid>) -
         _ => None,
     };
     let word = act.word();
+    let name = match &row.what {
+        ComingWhat::Problem(_) => "Open Session to check planned fights".to_owned(),
+        _ => format!("{word} for {}", row.name),
+    };
     Some(Control {
         icon: held.as_ref().map(|_| icons::READ_ONLY),
         hint: held.as_ref().map(|why| format!("{word} · {why}")),
-        ..Control::new(word, format!("{word} for {}", row.name), press(act, held))
+        ..Control::new(word, name, press(act, held))
     })
 }
 
@@ -351,6 +375,10 @@ fn row(
         ComingWhat::Group(group, _) => {
             let read = format!("Read group: {name}");
             (Some(group.id), long(Vec::new()).into_any_element(), read)
+        }
+        ComingWhat::Problem(why) => {
+            let words = long(Vec::new()).text_color(c.result.warning);
+            (None, words.into_any_element(), format!("{name}. {why}"))
         }
         ComingWhat::Many(paths) => {
             let icon = kit::icon(icons::WARN, Type::Small, c.result.warning);
@@ -393,6 +421,7 @@ fn row(
     };
     let hover = match &row.what {
         ComingWhat::Many(paths) => Some(format!("{}\n{}", many(paths), paths.join("\n"))),
+        ComingWhat::Problem(why) => Some(why.clone()),
         _ => None,
     };
     RowContent {

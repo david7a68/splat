@@ -40,7 +40,7 @@ fn ended(fight: &PlanFight, run: u128) -> SavedRunInfo {
 fn read(body: &str, targets: &Arc<Targets>) -> Rows {
     let words = Words {
         session: None,
-        carried: Carried::default(),
+        carried: Ok(Carried::default()),
         path: None,
         headings: &headings(body),
         linked: &[],
@@ -563,6 +563,30 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
 
 #[test]
 fn a_check_plans_into_its_session_and_the_open_one_stays() {
+    // A stale check offer also reads the session that receives the fight.
+    let mut road = Road::new("- [[Bridge]]\n");
+    let before = road.page.file(0);
+    assert_eq!(road.planned("Shrine"), Some(false));
+    let bad = before.replacen("---\n", "---\ncarried_fights: my notes\n", 1);
+    road.page.write(0, &bad);
+    let why = road
+        .plan("Shrine")
+        .expect_err("no reliable place for this fight");
+    let file = road.page.notes[0]
+        .path
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(
+        why.contains(file) && why.contains("carried_fights"),
+        "{why}"
+    );
+    assert_eq!(road.page.file(0), bad);
+    assert_eq!(road.planned("Shrine"), None);
+    road.page.write(0, &before);
+    assert_eq!(road.planned("Shrine"), Some(false));
+
     let mut road = Road::new("");
     let (mine, open) = (road.page.notes[0].id, road.page.notes[1].id);
     road.page.it.add_scene("Pay the toll");
@@ -920,6 +944,18 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
     // The note is read as its file is now: the second line, no mark, no note.
     let mark = page.road_mark(session, &fight, book, None);
     assert_eq!(mark.as_ref(), Some(&marks[1]));
+    let bad = road
+        .page
+        .file(0)
+        .replacen("---\n", "---\ncarried_fights: my notes\n", 1);
+    road.page.write(0, &bad);
+    assert!(
+        road.page
+            .it
+            .road_mark(session, &fight, book, None)
+            .is_none()
+    );
+    assert_eq!(road.page.file(0), bad);
     road.page.write(0, &plan("- [[Bridge]]\n- [[Bridge]]\n"));
     assert!(road.page.it.road_at_begin(book, session, &fight).is_none());
     fs::remove_file(&road.page.notes[0].path).unwrap();
