@@ -112,8 +112,16 @@ fn account_states() {
     shell.expect_no_target("Paste sign-in cookie", "local campaigns need no sign-in");
     shell.expect_no_target("id:rail-account", "Splat works without an account");
     shell.capture("settings__00-account-idle__1200x800");
+    shell.screen_reader();
     shell.click("Connect…");
+    shell.expect_no_target("Connect…", "the form replaces its opener");
+    shell.accessible("Button", "Cancel sign-in");
+    shell.expect_accessible_focus("Paste sign-in cookie");
     shell.capture("settings__01-connect-form__1200x800");
+    shell.press("escape");
+    shell.expect_accessible_focus("Connect…");
+    shell.press("enter");
+    shell.expect_accessible_focus("Paste sign-in cookie");
     shell.type_text("synthetic-not-a-real-cookie");
     shell.press("enter");
     assert!(shell.poll_until(200, |shell| {
@@ -123,12 +131,18 @@ fn account_states() {
     shell.click("Session");
     shell.expect_unclipped("id:rail-account");
     shell.click("Settings");
+    shell.accessible("Button", "Cancel sign-in");
     shell.click("Cancel sign-in");
     assert!(
         shell.read_app(|app| app.settings.cookie().is_empty()
             && app.settings.account() == Account::NotConnected)
     );
     shell.expect_no_target("Paste sign-in cookie", "the failed attempt closed");
+    shell.update_app(|app| app.settings.simulate(Account::Connecting));
+    shell.accessible("Button", "Cancel sign-in");
+    shell.expect_no_target("Connect…", "sign-in is already in progress");
+    shell.click("Cancel sign-in");
+    shell.expect_no_target("Paste sign-in cookie", "the pending attempt closed");
     shell.click("Connect…");
     shell.press("ctrl-z");
     assert!(shell.read_app(|app| app.settings.cookie().is_empty()));

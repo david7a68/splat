@@ -1277,9 +1277,21 @@ fn a_notice_from_its_mark_to_done() {
         ["rival_track", "wander_early"].map(|key| rules.table_name(key)) == ["Encounters"; 2]
     });
     // The count stands after the word. The bell and the word have one place with any count.
+    shell.screen_reader();
     let rail = |shell: &mut Shell, due: usize| {
         let row = shell.read_app(|app| app.trackers.due_rows[0].clone());
-        shell.update_app(|app| app.trackers.due_rows = vec![row.clone(); due]);
+        shell.update_app(|app| {
+            app.trackers.due_rows = (0..due)
+                .map(|i| {
+                    let mut copy = row.clone();
+                    let NoticeRef::Value { change, .. } = &mut copy.notice.id else {
+                        panic!("a notice from a change to the race clock")
+                    };
+                    *change = format!("c-{i:08}");
+                    copy
+                })
+                .collect();
+        });
         let parts = ["icon of Trackers", "word of Trackers"];
         let places = parts.map(|part| shell.expect_unclipped(part));
         if due == 0 {
