@@ -1274,6 +1274,11 @@ pub struct WalkFault<'a> {
 
 type WalkItem<'a> = Result<PathBuf, WalkFault<'a>>;
 
+pub fn hidden(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+}
+
 pub fn walk_files(root: &Path, visit: &mut impl FnMut(WalkItem<'_>)) -> io::Result<()> {
     let mut paths = Vec::new();
     for entry in std::fs::read_dir(root)? {
@@ -1287,10 +1292,7 @@ pub fn walk_files(root: &Path, visit: &mut impl FnMut(WalkItem<'_>)) -> io::Resu
     }
     paths.sort();
     for path in paths {
-        if path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with('.'))
-        {
+        if hidden(&path) {
             continue;
         }
         match unless_vanished(std::fs::symlink_metadata(&path)) {
