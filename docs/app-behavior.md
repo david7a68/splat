@@ -81,10 +81,11 @@ This reference describes how Splat behaves across pages. The
   pressed last. Elsewhere it goes to the page's search field and selects its words. In a dialog or
   a menu it finds only there. It ignores case by default and shows the position, such as
   `3 of 12`. **Find options** has **Match case** and **Whole word**, which reset when you close
-  Find. Enter and Shift+Enter bring the next and the previous match into view. In a note,
-  Escape closes the bar and selects an editable match. Typing replaces it. With no match to
-  edit, Escape gives the keyboard back. Even if you opened Find elsewhere, Ctrl+Enter or
-  **Find options → Edit match** selects an editable match.
+  Find. Enter and Shift+Enter bring the next and the previous match into view.
+  If you opened Find in a note, Escape closes the bar and selects the editable match.
+  Typing replaces it. Press Ctrl+Z to undo that change. If the match is read-only, there is
+  no match or you opened Find elsewhere, Escape gives the keyboard back to the earlier control.
+  Ctrl+Enter or **Find options → Edit match** selects an editable match from any starting point.
 - In an editable note, Ctrl+H adds a `Replace with` row. Enter in it replaces the current match.
   Ctrl+Alt+Enter or `Replace all` replaces every editable match, and one Ctrl+Z in the note undoes
   it. Replace skips read-only previews and matches that cross formatting (`**bold** word`). It

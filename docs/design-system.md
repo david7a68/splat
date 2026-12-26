@@ -5342,7 +5342,8 @@ apply](#how-settings-apply) for saving.
 - Sign-in is optional, and the help says so. `Connect…` gives way to the form under the status. It has a masked cookie
   field, how to find the cookie, what Splat does with it and `Remember my D&D Beyond sign-in on this computer`,
   off at first. The steps to the cookie are open when no sign-in is saved. `Cancel` and `Connect` stand at the
-  text edge under the reason. `Cancel` closes the form and clears the paste. Escape returns to `Connect…`.
+  text edge under the reason. `Cancel` closes the form and clears the paste.
+  When you open the form with `Connect…`, Escape returns to that button.
 - `Settings::status` gives the one state for this page and the rail. A failed sign-in says so with its reason
   and keeps the form. The rail leaves that out while this page shows it.
 - Ask before a sign-in replaces or removes a saved one, and before `Disconnect`. The safe choice comes first.
