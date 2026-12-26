@@ -493,11 +493,13 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
             reason.clone(),
         )),
         (None, Some(roll)) => {
-            let (line, total) = (roll.line(), roll.total);
-            let words = kit::text::one_line(Type::Small, c.muted, line);
+            let total = roll.total;
+            let detail = format!("Roll {} · {}", run.dice_rolls, roll.dice_words());
+            let words = kit::text::one_line(Type::Small, c.muted, detail);
+            let sum = kit::text(Type::Strong, c.text, format!("= {total}")).flex_none();
             answer
-                .child(kit::target(words, format!("Rolled {total}")))
-                .child(kit::text(Type::Strong, c.text, format!("= {total}")))
+                .child(words)
+                .child(kit::target(sum, format!("Rolled {total}")))
         }
         _ => answer,
     };

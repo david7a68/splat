@@ -133,6 +133,8 @@ such as `Red base` and select **Set short note**. You can also change it in
 To change initiative during combat, select the total, type the new value and
 press Enter. Escape keeps the old value. The current participant keeps its turn.
 Moving the current participant takes effect after **Next turn**.
+A star marks the current turn on the roster and the DM screen. A chevron marks the next
+participant. If the same participant acts again, the star stays.
 
 ### Record damage, conditions and effects
 
@@ -221,6 +223,8 @@ Moving the current participant takes effect after **Next turn**.
   `from magic weapons`, shows its words and both numbers. You decide.
 - **Copy log** in the Log tab copies the whole log, oldest first, as text.
 - Enter a dice expression such as `2d6 + 3` in **Dice**, then select **Roll**.
+  **Roll 1**, **Roll 2** and so on count successful rolls since you opened the fight.
+  Check the number when two results match.
   Beside Lookup or Notes, Ctrl+Shift+D opens Dice when space is short.
   The roll stays in the log and ends Redo across pages. Undo applies to the preceding change.
 
@@ -407,9 +411,11 @@ in Splat.
 
 For a test or flashback, turn the encounter option off. The run then starts
 from [Party and any starting values you set](sessions-and-timeline.md#starting-hp-and-rests).
-In a run, select **Start combat sync** for all linked players or **Stop sync**
-to stop it for everyone.
-**Sync on · Not connected** means the fight will sync when you connect.
+In a run, open **Fight** and select **Start combat sync** for all linked players or **Stop sync**
+to stop it for everyone. **Combat sync off** by HP means changes stay in this fight
+even if the account says **Connected**. A narrow column says **Sync off**.
+If the account says **Not connected** and the fight is waiting to sync, open
+**Fight** and select **Connect D&D Beyond**.
 Use **Edit** to check a player's values. This leaves the fight's sync setting
 unchanged. An ended run can finish pending sync
 work. If you continue the fight, sync resumes if it was on.

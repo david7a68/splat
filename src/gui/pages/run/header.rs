@@ -118,6 +118,14 @@ fn connect(cx: &mut Context<SplatRoot>) -> kit::Button {
         }))
 }
 
+/// A connected account does not mean that changes reach the players.
+pub(super) const COMBAT_SYNC_OFF: &str = "Combat sync off";
+
+pub(super) fn combat_sync_off(run: &Run) -> Option<kit::Status> {
+    run.party_sync_off()
+        .then(|| kit::Status::new(icons::SYNC_OFF, COMBAT_SYNC_OFF, colors().sync.off))
+}
+
 pub(super) fn sync_alert(
     run: &Run,
     room: Pixels,
@@ -156,7 +164,11 @@ pub(super) fn sync_alert(
             words,
         )
         .into_any_element(),
-        None => review_link(run, "run-review-sync", room, window, cx)?,
+        None => match review_link(run, "run-review-sync", room, window, cx) {
+            Some(link) => link,
+            None if super::is_running(run) => return None, // The HP column says it.
+            None => kit::status(&combat_sync_off(run)?).into_any_element(),
+        },
     };
     let connect = stopped.then(|| connect(cx));
     Some(
@@ -278,9 +290,8 @@ fn next_turn(run: &Run, key: bool, cx: &mut Context<SplatRoot>) -> kit::Button {
     }
 }
 
-/// Who acts and who is next are the large words. The key of `Next turn` goes before a word is
-/// cut, then the turn takes its smaller size, then both names are cut. Over rows in the large type
-/// the turn is large too, while it has the room.
+/// The width of the roster decides the button and the height of this line. A change of names
+/// or round can shrink the heading, but must never move the button under the pointer.
 fn turn_row(
     run: &Run,
     width: Pixels,
@@ -300,7 +311,9 @@ fn turn_row(
         window,
         cx,
     );
+    let button = next_turn(run, width >= px(scale.max_width), cx);
     let around = measure::width_at(window, Type::Round, round_size, &round) + theme::L * 2.0;
+    let room = width - around - button.width(window);
     let (next_ty, next_size) = match narrow {
         true => (Type::Body, Type::Body.size_px()),
         false => (Type::Name, px(theme::RUN_COMPACT.name)),
@@ -317,15 +330,19 @@ fn turn_row(
     let name = name.map(|p| p.shown_name()).unwrap_or_default();
     let whole = format!("{name}\u{2019}s turn");
     let title = |size| measure::width_at(window, Type::Title, size, &whole);
-    let (large, small) = (px(scale.hp), px(scale.name));
-    let tries = [(true, large), (false, large), (false, small)];
-    let largest = (rows.hp > scale.hp).then(|| (true, px(rows.hp)));
-    let mut tries = largest.into_iter().chain(tries);
-    let room = |key, cx: &mut _| width - around - next_turn(run, key, cx).width(window);
-    let fits =
-        tries.find(|(key, size)| (!narrow || !key) && title(*size) + beside <= room(*key, cx));
-    let (key, size) = fits.unwrap_or((false, small));
-    let room = room(key, cx);
+    let large = (rows.hp > scale.hp).then_some(rows.hp);
+    let fits = large
+        .into_iter()
+        .chain([scale.hp, scale.name])
+        .map(px)
+        .find(|size| title(*size) + beside <= room);
+    let size = fits.unwrap_or(px(scale.name));
+    let heading_line = |size: Pixels| Type::Title.line_px().max(size * 1.2);
+    let height = if narrow {
+        heading_line(px(scale.hp)) + next_ty.line_px()
+    } else {
+        TURN_ROW
+    };
     let words = match fits {
         Some(_) => whole.clone(),
         None => {
@@ -340,7 +357,7 @@ fn turn_row(
             .whitespace_nowrap()
             .ty(Type::Title)
             .text_size(size)
-            .line_height(Type::Title.line_px().max(size * 1.2))
+            .line_height(heading_line(size))
             .text_color(c.text)
             .child(words.clone());
         kit::target(heading, format!("Turn heading: {words}"))
@@ -365,7 +382,7 @@ fn turn_row(
     };
     kit::h_flex()
         .gap(theme::L)
-        .min_h(TURN_ROW)
+        .min_h(height)
         .child(names.flex_1().min_w_0().child(heading).children(next))
         .child(
             div()
@@ -382,7 +399,7 @@ fn turn_row(
                 })
                 .child(round),
         )
-        .child(next_turn(run, key, cx))
+        .child(button)
 }
 
 /// `Undo: 4 damage` is whole, with the start of a name.
