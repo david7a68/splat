@@ -1896,6 +1896,17 @@ fn a_linked_player_plays_from_the_sheet() {
     assert!(!own.trim_start().starts_with('·'), "{own:?} at {wrapped:?}");
     let above = fact("Last read").1;
     assert!(above.bottom() <= wrapped.top(), "{above:?} {wrapped:?}");
+    let off = "Combat sync off";
+    let roster = shell.read(|root| root.pages.run.roster_scroll.bounds());
+    let states = || texts.iter().filter(|(word, _)| word == off);
+    assert!(
+        states().any(|(_, at)| at.right() <= roster.right()),
+        "roster sync state"
+    );
+    assert!(
+        states().any(|(_, at)| at.left() > roster.right()),
+        "sheet sync state"
+    );
     shell.capture("run-sync-states__07-facts-of-the-sheet__960x640");
     shell.resize(1200.0, 1600.0);
     on_run(&mut shell, |run| run.simulate_connection = true);
@@ -1903,6 +1914,8 @@ fn a_linked_player_plays_from_the_sheet() {
     on_run(&mut shell, |run| {
         run.simulate_sync_state(PLAYER, SyncState::Matching)
     });
+    assert!(!shell.shows_text(off), "sync started");
+    shell.expect_words("Matched at last read");
     shell.click_through(&[PLAYER, "Edit"]);
     let before = hp(&mut shell, PLAYER);
     let at = shell.expect_unclipped("Decrease Current HP");

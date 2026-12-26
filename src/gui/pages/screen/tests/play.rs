@@ -92,6 +92,22 @@ fn play_shows_the_party_and_the_fight() {
     };
     let current = |shell: &mut Shell| shell.read_run(|run| run.current_name().unwrap());
     assert_eq!(marked(), [current(&mut shell)]);
+    let next_mark =
+        |shell: &mut Shell, who: &str| {
+            let mark = shell.expect_unclipped(&format!("Next mark of {who}"));
+            assert!(
+                shell
+                    .expect_unclipped(&format!("turn of {who}"))
+                    .contains(&mark.center())
+            );
+            // The chevron is thin enough for every pixel to be antialiased.
+            let image = shell.screenshot();
+            let c = crate::gui::theme::colors();
+            assert!([1., 0.9, 0.8, 0.7].into_iter().any(|alpha| {
+                shell.paints(&image, mark, c.page.blend(c.turn.next.opacity(alpha)))
+            }));
+        };
+    next_mark(&mut shell, &hurt.0);
     shell.update_app(|app| app.encounters.run_mut().unwrap().next_turn());
     let second = turns(&mut shell);
     assert_eq!(marked(), std::slice::from_ref(&hurt.0), "the mark goes on");
@@ -111,6 +127,7 @@ fn play_shows_the_party_and_the_fight() {
         names(&second)[..kept],
         "the others move up"
     );
+    next_mark(&mut shell, &second[1].0);
     let (last, _) = second.last().unwrap();
     let summary = shell.expect_unclipped(&*format!("turn of {last}")).center();
     assert!(fight.contains(&summary));

@@ -1285,8 +1285,8 @@ an input is not a key.
 
 - The run's first line holds the current turn's name, the round and `Next turn`. The name gives way first:
   a smaller size, then a cut name with no `’s turn`. Its hover has the whole words. The key `Ctrl+Enter`
-  shows when the header is wide enough, also beside a panel. The next name and the turn's reminders
-  follow on their own line.
+  shows when the header is wide enough, also beside a panel. The next name stands beside the turn
+  or below it. The turn's reminders are on the tools line.
 - On other pages, the run strip shows the encounter, the state, the current and the next turn. The turn
   colours mark both names. Reminders show on a button that opens the full list. Actions stay whole, and
   names shorten. The strip's Undo says `Undo turn`.
@@ -3468,8 +3468,9 @@ the rows or their places. In a list below 640 px the phase has one more line, ov
    of the phase at the right, and one line under the title. In Setup these are `Roll NPCs`, `Start round 1` and the
    ready line. In the results they are `Continue fight`, `Close fight`, and the outcome with the XP. In the fight:
    whose turn it is and who is next, in the two largest sizes of the page, then the round and `Next turn`. Below
-   560 px who is next stands under the turn in Body. `Next turn` drops its `Ctrl+Enter` first, then the turn takes
-   its smaller size, then both names are cut.
+   560 px who is next stands under the turn in Body. Keep the height of both lines even for short names.
+   `Next turn` shows `Ctrl+Enter` from 640 px of roster width. Changes to the names, round or reminders
+   never move the button. Fit the heading in the remaining space, first at a smaller size, then cut both names.
 2. Undo and Redo, one place for what the DM must hear now (the turn's reminders and the last D&D Beyond roll, else
    the fight's name when it has room), `Add to fight`, the `Fight` menu and the `Log` and `Prep` tabs. The last roll
    always shows, in a small place its total only, because the DM waits for it. The reminders get the room beside it.
@@ -3769,7 +3770,9 @@ concentration and ends the earlier spell. `Cast` does it for a spell that rolls 
 **Inspiration** follows the campaign's rule: advantage before the roll, or one die rolled again from the row's
 menu. The run remembers a spent inspiration until the sheet shows none.
 
-**Free dice** stay at the panel's foot. A card's own roll shows with its total. `Apply 17 to…` puts a damage
+**Free dice** stay at the panel's foot. Number each successful free roll since the fight opened,
+so the DM can see another roll even when its faces repeat. Show the expression, faces and one total.
+Keep the total whole and the log sentence unchanged. A card's own roll shows with its total. `Apply 17 to…` puts a damage
 total in the chosen row's Amount and applies nothing by itself.
 
 A right-click, Shift+F10 or the Menu key on a number or an attack opens `Roll`, `Roll with advantage` and
@@ -3881,7 +3884,12 @@ the Log or Prep.
   several sessions asks which. A fight of no session offers `Open in Timeline`.
 
 **Sync in a fight.** One button starts or stops sync for every linked character (`Start combat sync`,
-`Stop sync`). A stop with unsent changes asks first. A conflict shows both values once, on that character's
+`Stop sync`). A stop with unsent changes asks first. When all linked sheets are off, show `Combat sync off`
+once for the roster and beside the selected sheet's age and HP source. In combat, put it by the HP
+heading. Use `Sync off` there when the states need the room. In Setup put it below the list.
+Keep messages for a signed-out account, unsent changes, a conflict or a sync error. Keep individual
+exceptions on the affected rows.
+A conflict shows both values once, on that character's
 card, with `Use D&D Beyond’s value` and the button that keeps Splat's. The choice is a named Undo step. A sheet
 that lost its access, a failed read or a conflict affects only its own row.
 
@@ -5058,7 +5066,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### Run tile
 
 - **Fight** gives the round and whose turn it is, the turn reminders, then the order of the turns: the name, the
-  conditions, the HP state and the HP. The row of the current turn is marked. When the tile has no room for all of
+  conditions, the HP state and the HP. As on Run, a star marks the current turn and a chevron marks the next.
+  When one creature has both turns, keep the star. When the tile has no room for all of
   them, the list starts at the current one and ends with `N more`, and with one line it says `Next: …`. Enter or a
   press opens the Run page. Without a fight, offer `Open Encounters`.
 

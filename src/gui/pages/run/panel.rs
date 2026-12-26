@@ -390,8 +390,11 @@ fn linked_sheet(
         death_saves: (!p.shows_death_saves()).then(|| (p.successes.into(), p.failures.into())),
     };
     let known = || kit::Status::of(&crate::party::connection(run.connected));
-    let state = run.row_sync_word(index);
-    let status = state.map_or_else(known, super::roster::sync_status);
+    let status = run
+        .row_sync_word(index)
+        .map(super::roster::sync_status)
+        .or_else(|| super::header::combat_sync_off(run))
+        .unwrap_or_else(known);
     let age = splat_party::party::record_age(record);
     let facts = [
         kit::status(&status).into_any_element(),

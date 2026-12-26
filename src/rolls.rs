@@ -401,7 +401,8 @@ impl Rolled {
         Some(format!("{} (changed from {printed})", signed(self.flat)))
     }
 
-    fn dice_words(&self) -> String {
+    /// The expression and faces, for the log and for a result that shows the total separately.
+    pub fn dice_words(&self) -> String {
         let faces = self.pieces.iter().flat_map(|piece| &piece.faces);
         let faces: Vec<i64> = faces.map(|(face, _)| *face).collect();
         let mode = match self.mode {

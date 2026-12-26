@@ -307,6 +307,8 @@ pub struct Run {
     pub effect_refused: Option<(String, String)>,
     pub dice: String,
     pub dice_error: Option<String>,
+    /// Successful uses of the free dice since opening this fight.
+    pub dice_rolls: usize,
     pub outcome: String,
     pub error: Option<String>,
     pub setup_details: String,

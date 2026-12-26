@@ -129,6 +129,7 @@ pub(super) struct Plan {
     ac: f32,
     perception: f32,
     hp: f32,
+    sync_off: Option<&'static str>,
     states: f32,
 }
 
@@ -239,6 +240,16 @@ impl Plan {
         } else {
             free.min(limit)
         };
+        // Keep the sync state beside HP. A permanent message below the roster would hide a row.
+        let sync_off = (!ended && run.party_sync_off()).then(|| {
+            let full = super::header::COMBAT_SYNC_OFF;
+            let need = measure::width(window, Type::Small, full) + theme::XL + theme::S;
+            if beside && px(hp) < need {
+                view::sync_status(SyncState::Off).word
+            } else {
+                full
+            }
+        });
         Self {
             height,
             heights,
@@ -254,6 +265,7 @@ impl Plan {
             ac,
             perception,
             hp,
+            sync_off,
             states: if beside { (free - name).max(0.0) } else { 0.0 },
         }
     }
@@ -290,6 +302,16 @@ impl Plan {
         } else {
             ("PP", "Passive Perception")
         };
+        let hp = kit::h_flex()
+            .w(px(self.hp))
+            .flex_none()
+            .when(!self.beside, |hp| hp.flex_1())
+            .gap(theme::XS)
+            .child(kit::text(Type::Label, colors().muted, "HP"))
+            .children(
+                self.sync_off
+                    .map(|word| kit::text::one_line(Type::Small, colors().sync.off, word)),
+            );
         kit::h_flex()
             .flex_none()
             .h(LINE)
@@ -306,7 +328,7 @@ impl Plan {
                         .with_tooltip(hint),
                 )
             })
-            .child(label(self.hp, "HP".into()))
+            .child(hp)
             .when(self.beside, |row| {
                 row.child(label(self.states, "STATES".into()))
             })
@@ -1379,6 +1401,24 @@ fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::IconB
         .on_click(on_row(cx, p, in_row(Run::toggle_half)))
 }
 
+/// The roster and the Fight tile read the same order. When a delayed creature is next again,
+/// the current turn takes precedence.
+pub(crate) fn turn_mark(run: &Run, index: usize) -> Option<gpui::Div> {
+    let c = colors().turn;
+    let (mark, glyph, color) = if super::is_running(run) && run.current() == Some(index) {
+        ("Turn", icons::MAJOR_EVENT, c.current)
+    } else if run.next_up() == Some(index) {
+        ("Next", icons::NEXT, c.next)
+    } else {
+        return None;
+    };
+    let name = run.rows()[index].shown_name();
+    Some(kit::target(
+        kit::icon(glyph, Type::Strong, color),
+        format!("{mark} mark of {name}"),
+    ))
+}
+
 fn initiative(
     run: &Run,
     index: usize,
@@ -1416,14 +1456,7 @@ fn initiative(
             .w_full();
         return place.child(field).into_any_element();
     }
-    let mark = |icon, color| kit::icon(icon, Type::Strong, color);
-    let mark = if current {
-        Some(mark(icons::MAJOR_EVENT, c.turn.current))
-    } else if live && run.next_up() == Some(index) {
-        Some(mark(icons::NEXT, c.turn.next))
-    } else {
-        None
-    };
+    let mark = turn_mark(run, index);
     let total = kit::text(
         Type::Numeral,
         if current { c.turn.current } else { c.muted },

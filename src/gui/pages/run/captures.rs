@@ -738,6 +738,108 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
 }
 
 #[test]
+fn next_turn_stays_under_the_pointer() {
+    let round = |shell: &mut Shell| {
+        let next = shell.expect_unclipped("Next turn");
+        let at = point(next.left() + theme::L, next.center().y);
+        let before = shell.read_run(|run| run.state().round);
+        for step in 1..=20 {
+            let expected = shell.read_run(|run| run.next_up().unwrap());
+            shell.click_at(at);
+            assert_eq!(shell.read_run(Run::current), Some(expected), "click {step}");
+            assert_eq!(shell.expect_unclipped("Next turn"), next, "click {step}");
+            let current = turn(shell).unwrap();
+            shell.expect_unclipped(&current);
+        }
+        assert_eq!(shell.read_run(|run| run.state().round), before + 1);
+    };
+    let views = layouts("run-turns", Seed::LargeRosters, |shell| {
+        open_saved(shell, RUN_20);
+        on_run(shell, |run| {
+            let long = index_in(run, "Cinder Wolf 3");
+            let state = run.fixture_state();
+            state.round = 9;
+            state.participants[long].name =
+                "Sable, guardian of the old bridge at Raven Hill".into();
+        });
+        let who = turn(shell).unwrap();
+        give(shell, &who, "Bless 1 round");
+        shell.expect_unclipped("id:run-turn-reminders");
+        shell.capture_layout("run-turns");
+        let roster = shell.read(|root| root.pages.run.roster_scroll.bounds());
+        let shortcut = shell.shows_text("Ctrl+Enter");
+        round(shell);
+        assert!(
+            shell.drawn_words().iter().any(|(word, at)| {
+                matches!(word.as_str(), "Sync off" | "Combat sync off")
+                    && at.bottom() <= roster.top()
+                    && at.right() <= roster.right()
+            }),
+            "the roster heading keeps its sync state"
+        );
+        if shell.size() == gpui::size(px(1920.), px(1080.)) {
+            shell.press("ctrl-= ctrl-= ctrl-=");
+            assert_eq!(shell.size(), gpui::size(px(1280.), px(720.)));
+            round(shell);
+        }
+        (roster.size, shortcut)
+    });
+    assert!(views.narrow.0.height > views.minimum.0.height);
+    assert!(views.desktop.0.width > views.compact.0.width);
+    assert!(views.tall.0.height > views.desktop.0.height);
+    assert!(!views.minimum.1 && views.desktop.1 && views.full_4k.1);
+}
+
+#[test]
+fn free_dice_distinguish_equal_rolls() {
+    let views = layouts("run-free-dice", Seed::Campaign, |shell| {
+        connected(shell);
+        open_saved(shell, RUN);
+        shell.wait_until("the party’s sheets", |root| {
+            !root.app.party.reader.sheets.is_empty()
+        });
+        shell.click(PLAYER);
+        shell.replace_in("Dice", "2d6");
+        dice(shell, &[3, 3, 3, 3, 3, 3]);
+        let lines = shell.read_run(Run::log_len);
+        let button = shell.expect_unclipped("Roll dice");
+        for n in 1..=3 {
+            if n == 3 {
+                shell.replace_in("Dice", "1d");
+                shell.press("enter");
+                assert!(shell.read_run(|run| run.dice_error.is_some()));
+                assert_eq!(shell.read_run(Run::log_len), lines + 2);
+                shell.replace_in("Dice", "2d6");
+                shell.press("enter");
+            } else {
+                shell.click_at(button.center());
+            }
+            assert_eq!(shell.expect_unclipped("Roll dice"), button);
+            assert_eq!(shell.read_run(Run::log_len), lines + n);
+            assert_eq!(last_log(shell), "DM roll 2d6: [3, 3] = 6.");
+            shell.expect_unclipped("Rolled 6");
+            let words = shell.drawn_words().into_iter();
+            let line = words.filter(|(_, at)| {
+                at.left() >= button.right()
+                    && at.top() <= button.center().y
+                    && at.bottom() >= button.center().y
+            });
+            let shown = line.map(|(words, _)| words).collect::<Vec<_>>().join(" ");
+            assert_eq!(shown.matches("= 6").count(), 1, "{shown}");
+            assert!(shown.contains(&format!("Roll {n}")), "{shown}");
+            assert!(shown.contains("2d6: [3, 3]"), "{shown}");
+        }
+        shell.capture_layout("run-free-dice");
+        let area = shell.read(|root| root.pages.run.roster_scroll.bounds().size);
+        (area, shell.shows_text("Recent log"))
+    });
+    assert!(views.narrow.0.height > views.minimum.0.height);
+    assert!(views.compact.0.width > views.minimum.0.width);
+    assert!(views.tall.0.height > views.desktop.0.height);
+    assert!(!views.compact.1 && views.desktop.1 && views.full_4k.1);
+}
+
+#[test]
 fn a_long_roster_builds_only_the_rows_in_view() {
     let mut shell = Shell::small("run-large-roster", Seed::LargeRosters);
     open_saved(&mut shell, RUN_20);

@@ -35,6 +35,7 @@ use gpui::{
 pub(crate) use header::turn_reminder;
 pub(crate) use keys::{KeySource, key_listener, note_keyboard, sections as key_sections};
 pub(crate) use live::{beside, beside_has_keyboard};
+pub(crate) use roster::turn_mark;
 pub(crate) use strip::{back_label, render_strip, strip_height};
 
 fn review(root: &mut SplatRoot, find: impl FnOnce(&mut Run) -> Option<usize>) {

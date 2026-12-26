@@ -1062,6 +1062,7 @@ impl Run {
             |random| rolls::roll("DM", &link, Mode::Normal, 0, random),
             |rolled| vec![rolled.line()],
         )?;
+        self.dice_rolls += 1;
         self.standalone = Some((None, rolled));
         Ok(())
     }
