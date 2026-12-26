@@ -247,8 +247,11 @@ Open **Rest** in **Events**. Each part has a short and a long rest.
   record a rest on **Timeline**. Recording alone changes no HP. To count
   a long rest, select **Start at full HP** in the result or tick **Party
   starts at full HP** on the event. The rest needs a session. In a future
-  session it waits until you play that session or a newer one. Clear the
-  tick to keep the event without that effect. This never changes sheets.
+  session it waits until you play that session. Once its date has passed,
+  starting a newer session also counts the rest. **Resume play** continues
+  the same session. Clear the tick to keep the event without its effect.
+  If you restore a rest with **Undo**, it keeps its place in play order.
+  Later fights still count. This never changes sheets.
 - **Now** applies the rest to the session in play and adds its event. The heading says whether
   it also goes to D&D Beyond. A long rest counts for starting HP. A short rest spends no
   Hit Dice. The DM screen and **Party** offer the same actions. Before sending, Splat gives the
