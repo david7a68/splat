@@ -343,6 +343,10 @@ fn a_new_session_says_why_it_waits() {
     shell.click("Session");
     shell.press("ctrl-n");
     shell.expect_words(why);
+    shell.update_app(|app| {
+        assert_eq!(app.sessions.acts.take_refusal().as_deref(), Some(why));
+    });
+    assert!(!shell.shows_text(why), "the shortcut’s reason has gone");
     shell.click("Prepare the next session");
     assert_eq!(shell.page(), Page::Sessions);
     assert!(shell.read_app(|app| app.sessions.form.is_none()));

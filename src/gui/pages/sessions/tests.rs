@@ -1851,6 +1851,21 @@ fn typed_words_reach_the_file() {
     assert_eq!(read(), saved);
     shell.press("ctrl-s");
     assert!(read().ends_with(" Ogre."));
+    // A retry can also settle the note while the reason from Ctrl+N is still visible.
+    shell.end_of_note();
+    shell.type_text(" Giant.");
+    shell.update_app(|app| app.sessions.gv_fail_note_writes(Some(28)));
+    shell.press("ctrl-s ctrl-n");
+    assert!(shell.read_app(|app| app.sessions.acts.refusal() == Some(why)));
+    shell.expect_words(why);
+    shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
+    shell.click("Try to save again");
+    assert!(read().ends_with(" Ogre. Giant."));
+    assert!(!shell.read_app(|app| app.sessions.gv_locked()));
+    assert!(
+        !shell.shows_text(why),
+        "the retry ended the wait for a new Session"
+    );
     // An outside edit goes through a selection: the next key erases nothing.
     let body = "## What happened\n\nThe scout reached the red tower at noon.\n";
     load_note(&mut shell, body);

@@ -1304,7 +1304,7 @@ fn new_session(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
 /// Only the key of the DM screen gets here while a note waits: the buttons are blocked.
 pub(crate) fn start_new_session(root: &mut SplatRoot) {
     if let Err(why) = root.app.sessions.gv_start_new_session() {
-        crate::gui::pages::screen::new_session_waits(root, why);
+        root.app.screen.acts.refuse(why);
     }
 }
 

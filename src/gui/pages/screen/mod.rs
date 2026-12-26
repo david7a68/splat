@@ -120,7 +120,6 @@ pub struct State {
     /// The tile that had the keyboard last.
     last: Option<TileKey>,
     pinned: Option<Pinned>,
-    new_session_wait: Option<crate::design::ResultOrder>,
     /// The tile that has the last pin, until the layout changes again.
     fresh: Option<(TileKey, crate::design::memo::Revision)>,
     drag: Option<placement::Drag>,
@@ -196,11 +195,6 @@ impl State {
 }
 
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if root.app.sessions.others_wait().is_none()
-        && let Some(wait) = root.pages.screen.new_session_wait.take()
-    {
-        root.app.screen.acts.dismiss(wait);
-    }
     let composing = tiles::poll_editor(root, window, cx);
     let session = composing.as_ref().and_then(tiles::Composing::session);
     root.app.sessions.gv_composing(session);
@@ -356,15 +350,7 @@ fn refuse(root: &mut SplatRoot, why: String) {
     }
 }
 
-/// When the note settles, dismiss only this press of Ctrl+N.
-pub(crate) fn new_session_waits(root: &mut SplatRoot, why: &str) {
-    let acts = &mut root.app.screen.acts;
-    acts.refuse(why);
-    root.pages.screen.new_session_wait = acts.newest_first().next().map(|act| act.id);
-}
-
 pub(crate) fn end_refusal(root: &mut SplatRoot) {
-    root.pages.screen.new_session_wait = None;
     root.app.screen.acts.take_refusal();
 }
 
