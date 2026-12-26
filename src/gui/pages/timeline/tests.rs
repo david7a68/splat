@@ -2691,6 +2691,31 @@ fn the_timeline_at_each_window_size() {
             "notes below their title: {heading:?} {note:?}"
         );
         let events = ids(shell);
+        // Check each frame. The next draw can put a note that wrapped over the row below
+        // back in place before the pointer moves again.
+        let bargain = row(&events[events.len() - 5]);
+        let rest = row(&events[events.len() - 4]);
+        let story = || {
+            use crate::gui::kit::probe;
+            let note = probe::text_bounds(|text| text.starts_with("Mara agreed")).unwrap();
+            let event = probe::find(&bargain).unwrap();
+            (event, note, probe::find(&rest).unwrap())
+        };
+        let before = story();
+        let (event, note, next) = before;
+        assert!(note.bottom() <= event.bottom() && event.bottom() <= next.top());
+        for at in [
+            event.center(),
+            note.center(),
+            gpui::point(note.left(), event.bottom() - px(0.5)),
+            gpui::point(note.left(), event.bottom() + px(0.5)),
+            gpui::point(event.left() - px(4.), event.bottom()),
+        ] {
+            shell.input_frame(pointer::hover(at));
+            assert_eq!(story(), before, "pointer moving to {at:?}");
+            shell.display_frame(Duration::from_millis(16));
+            assert_eq!(story(), before, "pointer at rest at {at:?}");
+        }
         let dock = &events[events.len() - 3];
         hover_gap(shell, dock);
         shell.capture_step("timeline-story__gap");

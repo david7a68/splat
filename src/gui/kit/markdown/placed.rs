@@ -62,6 +62,7 @@ struct Shown {
     drawn: Range<usize>,
     hidden: Hidden,
     covered: Option<Range<usize>>,
+    in_row: bool,
 }
 
 struct Slot {
@@ -206,6 +207,7 @@ impl Heights {
             drawn,
             hidden,
             covered,
+            in_row,
         } = shown;
         let (mut slots, mut flow, mut stops) = (Vec::new(), Vec::new(), Vec::new());
         let apart = covered.clone().and_then(|covered| self.sum(covered));
@@ -238,7 +240,9 @@ impl Heights {
                 }
                 continue;
             }
-            if self.rows[row].1.is_none() {
+            // A list row can take its width from the preview. A box with just the saved
+            // height would lose that width and wrap the words over the next row.
+            if self.rows[row].1.is_none() || (*in_row && drawn.len() == 1) {
                 flow.push(slots.len());
             }
             if draw.stops(&draw.rows[row]) {
@@ -469,6 +473,7 @@ impl Element for PlacedRows {
             drawn: self.drawn.clone(),
             hidden: self.hidden.clone(),
             covered: self.hole.as_ref().map(|hole| hole.covered.clone()),
+            in_row: self.draw.doc.in_row,
         };
         let layout = {
             let mut heights = self.heights.borrow_mut();
