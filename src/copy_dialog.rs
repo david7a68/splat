@@ -605,7 +605,8 @@ impl CopyDialog {
         let written = to
             .ok_or_else(|| "The place to copy to is no longer in Splat.".to_owned())
             .and_then(|to| {
-                check_destination(&to.path, to.id, to.campaign)?;
+                // The copy and all entries coming with it share the chosen folder.
+                check_destination(&to.path, to.id, to.campaign, &plan.relative)?;
                 if to.path != plan.root {
                     return Err("Destination folder changed. Review the copy again.".into());
                 }
@@ -622,7 +623,7 @@ impl CopyDialog {
                 return None;
             }
         };
-        let mut made = Made::new(act, &plan.root, campaigns);
+        let mut made = Made::new(act, &plan.root, to.owner(), campaigns);
         let two_kinds = destinations
             .iter()
             .any(|other| other.campaign != to.campaign && other.label == to.label);

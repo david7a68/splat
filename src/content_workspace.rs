@@ -2533,8 +2533,14 @@ fn selections_of(entry: &Entry) -> Result<Vec<PackageSelection>, String> {
     }
 }
 
-pub fn check_destination(root: &Path, id: Uuid, private: bool) -> Result<(), String> {
-    let folder = content::read_folder(root)?;
+pub fn check_destination(
+    root: &Path,
+    id: Uuid,
+    private: bool,
+    relative: &str,
+) -> Result<(), String> {
+    let folder = content::read_campaign(root, private.then_some(id))?;
+    folder.other_campaigns.check_destination(relative)?;
     let (kind, file) = if private {
         ("campaign", "Campaign.md")
     } else {
@@ -3174,6 +3180,7 @@ impl CopyPlan {
         Ok(Made {
             act,
             root: self.root.clone(),
+            destination: None,
             campaign: None,
             choice: None,
         })
@@ -3207,6 +3214,8 @@ impl CopyPlan {
 pub struct Made {
     act: FileAct<Option<String>, String>,
     root: PathBuf,
+    /// A copy may go to a different campaign than the one that is open.
+    destination: Option<Uuid>,
     campaign: OpenAt,
     choice: Option<ChoiceWrite>,
 }
@@ -3216,10 +3225,19 @@ impl Made {
         &self.act
     }
 
-    pub fn new(act: FileAct<Option<String>, String>, root: &Path, campaigns: &Campaigns) -> Self {
+    pub fn new(
+        act: FileAct<Option<String>, String>,
+        root: &Path,
+        owner: OwnerKey,
+        campaigns: &Campaigns,
+    ) -> Self {
         Self {
             act,
             root: root.to_owned(),
+            destination: match owner {
+                OwnerKey::Campaign(id) => Some(id),
+                _ => None,
+            },
             campaign: campaigns.open_at(),
             choice: None,
         }
@@ -3241,10 +3259,17 @@ impl Made {
 
     pub fn undo(&self, campaigns: &Campaigns) -> Result<(), String> {
         campaigns.still_open(&self.campaign)?;
+        let folder = self
+            .destination
+            .map(|id| content::read_campaign(&self.root, Some(id)))
+            .transpose()?;
         for file in self.act.files() {
             let relative = file.path.strip_prefix(&self.root).ok();
-            let relative = relative.and_then(Path::to_str);
-            note_path(&self.root, relative.unwrap_or_default())?;
+            let relative = relative.and_then(Path::to_str).unwrap_or_default();
+            note_path(&self.root, relative)?;
+            if let Some(folder) = &folder {
+                folder.other_campaigns.check_destination(relative)?;
+            }
         }
         let Some(choice) = &self.choice else {
             return self.act.undo();
@@ -4722,7 +4747,10 @@ mod tests {
                 "Shared/Package.md is the file of a package. Move its folder out of this campaign folder.",
             ]
         );
-        assert_eq!(check_destination(temp.path(), campaign.id, true), Ok(()));
+        assert_eq!(
+            check_destination(temp.path(), campaign.id, true, "Older/Guard.md"),
+            Ok(())
+        );
         // The same folder opens again on another computer when it holds one campaign.
         assert!(found.is_err(), "two campaigns: the DM chooses the folder");
         fs::remove_dir_all(temp.path().join("Old")).unwrap();

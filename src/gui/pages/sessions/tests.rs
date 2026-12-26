@@ -5435,6 +5435,48 @@ fn a_pasted_image_has_its_own_undo() {
     shell.expect_note(&left, "a changed image keeps its embed");
     assert_eq!(std::fs::read(folder.join(&second)).unwrap(), edited);
     shell.expect_contains(&format!("{second} changed on disk."));
+
+    // The vault's attachment folder can change campaigns between Paste and Undo.
+    outside::create(
+        campaign.join(".obsidian/app.json"),
+        r#"{"attachmentFolderPath":"Old"}"#,
+    )
+    .unwrap();
+    let old = campaign.join("Old");
+    let owner = old.join("Game.md");
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Webp, bytes[0].to_vec());
+    shell.clip(gpui::ClipboardItem::new_image(&image));
+    shell.end_of_note();
+    shell.press("ctrl-v");
+    let with_map = format!("{left}![[Old/{first}]]");
+    shell.expect_note(&with_map, "the chosen folder is available");
+    std::fs::write(
+        &owner,
+        crate::library::note_text("Other", "campaign", Some("other")),
+    )
+    .unwrap();
+    let undo = format!("Undo add “{first}”");
+    shell.click(&undo);
+    shell.expect_note(
+        &with_map,
+        "Undo must keep the other campaign’s image and its embed",
+    );
+    assert_eq!(std::fs::read(old.join(&first)).unwrap(), bytes[0]);
+    shell.expect_contains(&format!("Old/{first} belongs to another campaign"));
+    shell.capture("session-image__other-campaign__1200x800");
+    let address = url::Url::from_file_path(old.join(&first)).unwrap();
+    shell.end_of_note();
+    shell.clip(gpui::ClipboardItem::new_string(address.to_string()));
+    shell.press("ctrl-v");
+    shell.expect_note(&with_map, "no broken link to a hidden image");
+    shell.clip(gpui::ClipboardItem::new_image(&image));
+    shell.press("ctrl-v");
+    shell.expect_note(
+        &format!("{with_map}![[{inside}/{first}]]"),
+        "paste beside the note instead",
+    );
+    assert_eq!(std::fs::read(folder.join(&first)).unwrap(), bytes[0]);
+    assert!(!old.join(&second).exists());
 }
 
 /// The NPC card belongs to its session. It comes back after a crash, and only Save writes.

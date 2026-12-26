@@ -4406,7 +4406,9 @@ and date lines hide above the body; Source shows them. Every other line shows as
 during play: the plan, and a heading with no words below it.
 
 **Images.** An image from the clipboard, a drop or the `/` command goes into the campaign as a file, where
-Obsidian keeps the vault's attachments, else beside the note. PNG, JPEG and WebP are accepted, by content, not
+Obsidian keeps the vault's attachments, else beside the note. If another campaign owns that folder, use the
+note’s folder. Do not embed an image from the other campaign or remove it on Undo.
+PNG, JPEG and WebP are accepted, by content, not
 by name. The embeds of one act are one edit. The result's Undo removes the embed and the file while both are as
 Splat wrote them. An image that the campaign already holds is embedded with no copy.
 The DM can keep working while the files load. If the note, its words or the selection change first, Splat

@@ -378,7 +378,7 @@ impl Splat {
         if entry.id != note || !super::is_house_rule_note(&entry) {
             return Err(format!("{} changed. {CHANGED}", path));
         }
-        Members::read(file, text, entry, key).map_err(|why| format!("{path}: {why}"))
+        Members::read(campaign, text, entry, key).map_err(|why| format!("{path}: {why}"))
     }
 
     fn checked_rules(&self) -> Result<Rules, String> {
@@ -583,7 +583,7 @@ impl Splat {
         }
         match made {
             Some(made)
-                if made.files().iter().any(|file| file.path == members.file)
+                if made.files().iter().any(|file| file.path == members.file())
                     && made.verify().is_ok() =>
             {
                 made.swap()
