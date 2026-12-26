@@ -2278,6 +2278,37 @@ mod tests {
             words.collect::<Vec<_>>(),
             ["The old answer", "The captain", "The ferryman"]
         );
+
+        // Undo of a discard can also bring back an answer at the old
+        // count. Undoing the save must not give both drafts the same place.
+        let mut page = WorldPage::default();
+        let index = refresh_questions(&mut page, &campaign);
+        let first = draft(&mut page, &index, 0, "The captain");
+        let second = draft(&mut page, &index, 1, "The ferryman");
+        page.discard_answer(second);
+        let discarded = page.acts.next(false).unwrap().id;
+        assert!(page.save_answer(first));
+        let saved = page.acts.next(false).unwrap().id;
+        let index = refresh_questions(&mut page, &campaign);
+        draft(&mut page, &index, 0, "A pirate");
+        let undo = |page: &mut WorldPage, id| design::acts::undo(page, |p| &mut p.acts, id);
+        assert_eq!(undo(&mut page, discarded), None);
+        let why = undo(&mut page, saved).expect("two drafts would claim the same task on Undo");
+        assert!(
+            why.contains("An unfinished answer in Docks could go to the wrong question"),
+            "{why}"
+        );
+        let one = note("## The docks\n- [x] Who sent Ira? The captain\n- [ ] Who sent Ira?\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), one);
+        let mut page = restart(page, &campaign);
+        let index = refresh_questions(&mut page, &campaign);
+        let remaining = index.world_checks.questions.iter().next().unwrap();
+        let answer = page.answer_for(&index, remaining).unwrap();
+        assert_eq!(answer.tick.answer, "A pirate");
+        let lost = page.lost_answers(&index);
+        assert_eq!(lost.len(), 1);
+        assert_eq!(lost[0].0.tick.answer, "The ferryman");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), one);
     }
 
     #[test]
