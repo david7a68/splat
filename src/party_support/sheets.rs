@@ -689,8 +689,12 @@ pub const SHEET_PORTRAIT: f32 = 56.0;
 
 pub fn sheet_conditions(record: &EntitySnapshot) -> Vec<String> {
     let conditions = record.initial.conditions.iter();
-    let names = conditions.filter_map(|condition| condition["name"].as_str());
-    names.map(str::to_owned).collect()
+    let names = conditions.filter_map(|condition| {
+        let name = condition["name"].as_str()?;
+        let level = condition["level"].as_u64();
+        Some(splat_content::combat::condition_label(name, level))
+    });
+    names.collect()
 }
 
 pub fn spell_dc(record: &EntitySnapshot) -> Option<i64> {

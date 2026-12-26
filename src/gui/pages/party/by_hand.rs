@@ -181,19 +181,20 @@ fn conditions(
             names.push(name.clone());
         }
     }
+    let level = held.iter().find_map(|held| exhaustion(held));
     let boxes = names.into_iter().map(|name| {
         let is = |held: &&String| one_condition(held, &name);
         let on = held.iter().any(|held| is(&held));
         // Off and on again gives the words of the note, with the level of Exhaustion.
         let words = saved.iter().find(is).unwrap_or(&name).clone();
-        kit::Checkbox::new(named(&format!("condition-{name}"), place), name.clone(), on).on_click(
-            kit::clicked(cx, move |root| {
+        let shown = splat_content::combat::condition_label(&name, level);
+        kit::Checkbox::new(named(&format!("condition-{name}"), place), shown, on)
+            .name(name)
+            .on_click(kit::clicked(cx, move |root| {
                 root.app.party.by_hand.set_condition(&words, !on)
-            }),
-        )
+            }))
     });
     let boxes = super::sync_editor::condition_boxes(boxes.collect(), window);
-    let level = held.iter().find_map(|held| exhaustion(held));
     let level = level.map(|level| {
         let label = "Exhaustion level";
         let saved = saved.clone();

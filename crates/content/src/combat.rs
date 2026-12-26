@@ -20,6 +20,14 @@ pub const CONDITIONS: [(u64, &str); 15] = [
     (15, "Unconscious"),
 ];
 
+/// The level belongs beside the condition, even in a grid with a separate control for the number.
+pub fn condition_label(name: &str, level: Option<impl std::fmt::Display>) -> String {
+    match (name, level) {
+        ("Exhaustion", Some(level)) => format!("Exhaustion {level}"),
+        _ => name.to_owned(),
+    }
+}
+
 /// The level after the word `Exhaustion`, as in `(2)`, `level 2` or `: 2`, and the words after its
 /// number. A number of rounds or of another unit of time is one of the words, as in
 /// `Exhaustion 5 minutes`.

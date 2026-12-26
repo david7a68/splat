@@ -3328,7 +3328,24 @@ fn the_pointer_moves_a_card_and_the_view() {
         board(&mut shell).cards().is_empty(),
         "the input method owns Enter"
     );
-    shell.expect_unclipped("Find or create a note");
+    let search = "Find or create a note";
+    shell.expect_unclipped(search);
+    for filled in [true, false] {
+        shell.update(|_, window, cx| {
+            crate::gui::kit::field::compose_in_focused_field("庭", window, cx);
+        });
+        shell.press("escape");
+        shell.expect_focus(search);
+        shell.expect_unclipped(search);
+        if filled {
+            shell.expect_contains("Beacon");
+        }
+        shell.press("escape");
+        shell.expect_words("Type a name to create your first note.");
+        shell.press("escape");
+        shell.expect_no_target(search, "the next Escape leaves the form");
+        shell.click("Add note");
+    }
     shell.click_through(&["Cancel", "Add note"]);
     shell.type_text("Beacon");
     shell.expect_contains("Press Enter to create");
