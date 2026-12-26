@@ -245,7 +245,7 @@ impl Sessions {
                 undo = sessions
                     .with_thread_note(session, |draft| undo.undo(draft))
                     .map_err(|fault| fault.words_of(Some(&label)))?;
-                sessions.wants_index_refresh = true;
+                sessions.index_change = crate::lookup::Changed::Everything;
                 Ok(())
             });
         true

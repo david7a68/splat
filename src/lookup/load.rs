@@ -312,6 +312,7 @@ impl ContentIndex {
             session_names: Arc::new(session_names),
             ..Default::default()
         };
+        index.template_hints = index.read_templates();
         index.tables = Arc::new(Tables::of(&index));
         let roots: HashMap<_, _> = modules.iter().map(|m| (m.id, m.path.as_path())).collect();
         index.bodies = Arc::new(crate::body_search::Bodies::new(
@@ -457,6 +458,22 @@ impl ContentIndex {
         next
     }
 
+    fn read_templates(&self) -> imbl::OrdMap<String, Result<String, String>> {
+        let mut hints = imbl::OrdMap::new();
+        if let Some(campaign) = &self.campaign {
+            let default = campaign.path.join(crate::session_notes::DEFAULT_FOLDER);
+            let folder = self.timeline_folder.as_ref().unwrap_or(&default);
+            for (name, template) in crate::note_template::by_type(folder) {
+                let hint = template.and_then(|template| {
+                    let file = template.file_name();
+                    template.body.map(|_| format!("Template · {file}"))
+                });
+                hints.insert(name, hint);
+            }
+        }
+        hints
+    }
+
     fn moved_files(&self) -> Vec<PathBuf> {
         let now = walk_stamps(&self.modules, self.campaign.as_ref());
         let seen = self.files_seen.iter();
@@ -487,10 +504,14 @@ impl ContentIndex {
             let path = path.replace(std::path::MAIN_SEPARATOR, "/");
             changed.add(Changed::file(owner, &path));
         }
-        if let Some(campaign) = &self.campaign
-            && world::canvas::list(&campaign.path).is_ok_and(|now| now != *self.canvases)
-        {
-            changed.add(Changed::canvases(campaign.id));
+        if let Some(campaign) = &self.campaign {
+            // The session folder may be outside the folders in moved_files.
+            if self.read_templates() != self.template_hints {
+                changed.add(Changed::templates(campaign.id));
+            }
+            if world::canvas::list(&campaign.path).is_ok_and(|now| now != *self.canvases) {
+                changed.add(Changed::canvases(campaign.id));
+            }
         }
         changed
     }
@@ -519,6 +540,13 @@ impl ContentIndex {
         let (mut gone, mut notes) = (None, Vec::new());
         let mut canvases = false;
         for (owner, path) in files {
+            if let Some(campaign) = &self.campaign
+                && *owner == OwnerKey::Campaign(campaign.id)
+                && path == crate::session_notes::TEMPLATES
+            {
+                next.template_hints = self.read_templates();
+                continue;
+            }
             if let Some(campaign) = &self.campaign
                 && *owner == OwnerKey::Campaign(campaign.id)
                 && path == world::canvas::FOLDER

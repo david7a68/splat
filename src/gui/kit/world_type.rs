@@ -164,7 +164,7 @@ fn with_types(
             item = item
                 .accessible_name(command)
                 .detail(detail)
-                .blocked(world::entry_path_problem(index, &path));
+                .blocked(world::destination(index, name, &kind).err());
         } else {
             item = item.detail(description);
         }

@@ -955,6 +955,14 @@ impl WorldPage {
         }
     }
 
+    fn refused_create(&mut self, campaign: &Campaign, error: world::CreateError) {
+        match error {
+            // The form or card shows the current problem at its button.
+            world::CreateError::Template(..) => self.reload.add(Changed::templates(campaign.id)),
+            world::CreateError::Other(why) => self.acts.refuse(why),
+        }
+    }
+
     pub fn create(&mut self, campaign: &Campaign, index: &ContentIndex) {
         let form = self.form.as_mut().filter(|_| self.open == Open::Form);
         let Some(form) = form.filter(|_| self.campaign == Some(campaign.id)) else {
@@ -974,7 +982,7 @@ impl WorldPage {
                 self.form = None;
                 self.made(campaign, made, None);
             }
-            Err(why) => self.acts.refuse(why),
+            Err(error) => self.refused_create(campaign, error),
         }
     }
 
@@ -1077,7 +1085,7 @@ impl WorldPage {
                         self.card = None;
                         self.made(campaign, made, Some(SavedCard::World(card)));
                     }
-                    Err(why) => self.acts.refuse(why),
+                    Err(error) => self.refused_create(campaign, error),
                 }
                 return;
             }
