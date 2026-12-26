@@ -500,10 +500,16 @@ fn controls<V: Host>(
         })
     };
     let values = || {
-        std::sync::Arc::new(std::collections::BTreeMap::from([
-            (Facet::Challenge, vec![("1/4".into(), 3), ("1".into(), 2)]),
-            (Facet::Type, vec![("Fey".into(), 3), ("Dragon".into(), 2)]),
-            (Facet::Size, vec![("Small".into(), 5)]),
+        std::sync::Arc::new(kit::creature_filter::Choices::from([
+            (
+                Facet::Challenge,
+                [("1/4".into(), 3), ("1".into(), 2)].into(),
+            ),
+            (
+                Facet::Type,
+                [("Fey".into(), 3), ("Dragon".into(), 2)].into(),
+            ),
+            (Facet::Size, [("Small".into(), 5)].into()),
         ]))
     };
     let filter = kit::FilterBar::with_shortcuts(

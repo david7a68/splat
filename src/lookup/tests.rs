@@ -192,6 +192,83 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
 }
 
 #[test]
+fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
+    use creature_filter::{FACT_NOTES, FACT_VISITS, Facet, Filter};
+    use splat::content::work::folders_walked;
+
+    let work = [128, 20_000].map(|count| {
+        let (dir, campaign) = campaign_with(&[]);
+        let middle = count / 2;
+        let note = |n: usize, status: &str, tag: &str| {
+            let fields = format!("type: npc\nstatus: {status}\ntags: [coast, {tag}]");
+            world_file(
+                Uuid::from_u128(n as u128 + 1),
+                &format!("Keeper {n}"),
+                &fields,
+                "",
+            )
+            .replace("splat_tags:", "tags:")
+        };
+        for n in 0..count {
+            let text = note(n, "Missing", &format!("quay{n}"));
+            put(dir.path(), &format!("Keeper {n}.md"), &text);
+        }
+        let before = load(&campaign);
+        let path = format!("Keeper {middle}.md");
+        let at = before.at_path(&path).unwrap();
+        put(dir.path(), &path, &note(middle, "Found", "bridge"));
+        let walks = folders_walked();
+        let notes = FACT_NOTES.get();
+        let visits = FACT_VISITS.get();
+        let after = before.followed(&[path].into()).unwrap();
+        let visits = FACT_VISITS.get() - visits;
+        assert_eq!(folders_walked(), walks);
+        assert_eq!(after.last_full_read, before.last_full_read);
+        assert_eq!(FACT_NOTES.get() - notes, 1);
+        assert_eq!(
+            after.changed_since(before.generation()),
+            Some([at].as_slice())
+        );
+
+        let check = |index: &ContentIndex, facet, value: &str, expected, includes| {
+            let choices = &index.world_choices[&facet];
+            let counted = choices.iter().find(|(word, _)| word == value);
+            assert_eq!(
+                counted.map(|(_, n)| *n),
+                (expected > 0).then_some(expected),
+                "{value}"
+            );
+            let mut filter = Filter::default();
+            filter.toggle(facet, value);
+            let (found, _) = index.world_found("", &filter);
+            assert_eq!(found.len(), expected, "{value}");
+            assert_eq!(found.contains(&at), includes, "{value}");
+        };
+        for (index, changed) in [(&before, false), (&after, true)] {
+            let n = usize::from(changed);
+            check(index, Facet::WorldType, "NPC", count, true);
+            check(index, Facet::WorldStatus, "Missing", count - n, !changed);
+            check(index, Facet::WorldStatus, "Found", n, changed);
+            check(index, Facet::WorldTag, "Coast", count, true);
+            check(
+                index,
+                Facet::WorldTag,
+                &format!("Quay{middle}"),
+                1 - n,
+                !changed,
+            );
+            check(index, Facet::WorldTag, "Bridge", n, changed);
+        }
+        visits
+    });
+    eprintln!("fact visits at 128 and 20,000: {work:?}");
+    assert!(
+        work.iter().all(|&n| (1..128).contains(&n)),
+        "fact rows visited: {work:?}"
+    );
+}
+
+#[test]
 fn a_followed_change_gives_the_index_that_a_load_gives() {
     let [mill, ferry, rook, raid, played, pier] = std::array::from_fn(|_| Uuid::new_v4());
     let (shelf, modules) = package();
