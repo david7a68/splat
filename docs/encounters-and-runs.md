@@ -145,8 +145,12 @@ participant. If the same participant acts again, the star stays.
   If a change fails, Splat keeps the amount and targets and says why.
 - A number that you do not apply waits for you. If you select another row or go
   to the next turn, the row shows **Apply 8 damage** and a message below the
-  list says for whom it is. Select **Apply** or **Drop** there, or use the
-  row menu. The number also waits when you pause the fight. If you stop a spell
+  list says for whom it is. To drop a number for one target, open that row’s
+  menu and choose **Drop 8 damage…**. **Drop all 4 amounts…** below the list
+  includes every waiting amount, even one with no target. Check the amounts
+  and names before you confirm.
+  You cannot undo a drop. **Apply** still has Undo.
+  The number also waits when you pause the fight. If you stop a spell
   while a save is open, the row shows **Save needed: 9 damage**. Select it to
   choose full or half damage, or to drop it. If you typed the number before you
   chose a target, select the target, then **Put 9 damage in Amount**.

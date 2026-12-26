@@ -89,16 +89,19 @@ impl Run {
         }
         if let Some(words) = self.unapplied_note() {
             let mut note = Note::new(Tone::Warning, words);
-            let on_a_row =
-                |it: &super::dock::Number| it.row.is_some() && !self.left_with_its_row(it);
-            if self.waits().any(on_a_row) {
+            let pending = || self.waits().filter(|it| !self.left_with_its_row(it));
+            if pending().any(|it| it.row.is_some()) {
                 note = note.choice("Apply", Fix::Unapplied(true));
             }
             if let Some(number) = self.untargeted() {
                 let number = super::dock::amount_words(&number.words);
                 note = note.choice(format!("Put {number} in Amount"), Fix::Untargeted);
             }
-            notes.push(note.choice("Drop", Fix::Unapplied(false)));
+            let drop = match pending().count() {
+                1 => "Drop amount…".to_owned(),
+                count => format!("Drop all {count} amounts…"),
+            };
+            notes.push(note.choice(drop, Fix::Unapplied(false)));
         }
         if let Some(words) = self
             .notice
@@ -214,7 +217,7 @@ impl Run {
                 self.page.give_keyboard_back();
             }
             Fix::Show(place) => self.review(&place),
-            Fix::Unapplied(apply) => self.settle_unapplied(None, apply),
+            Fix::Unapplied(apply) => self.request_unapplied(None, apply),
             Fix::Untargeted => self.take_untargeted(),
             Fix::Log => {
                 self.page.show(super::Panel::Log);

@@ -124,6 +124,7 @@ enum Dialog {
     None,
     Close,
     End,
+    DropAmounts(Vec<dock::Number>),
     Stop(Vec<String>),
 }
 

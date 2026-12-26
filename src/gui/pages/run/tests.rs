@@ -533,9 +533,68 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     assert_eq!(amount(&mut shell), "");
     shell.click(&format!("Apply 3 damage to {WOLF}"));
     assert_eq!(both(&mut shell), [cultist - 8, wolf - 8], "applied");
+    shell.screen_reader();
     shell.press("6 up 2 down shift-f10");
-    shell.click(Query::menu("Drop 6 damage"));
+    let before = shell.read_run(Run::unapplied_note);
+    shell.expect_unclipped(Query::menu("Drop 6 damage…"));
+    shell.click(Query::menu("Drop 6 damage…"));
+    assert_eq!(
+        shell.read_run(Run::unapplied_note),
+        before,
+        "ask before dropping the amount on one row"
+    );
+    shell.expect_focus("Cancel");
+    shell.expect_accessible_focus("Cancel");
+    shell.expect_words(&format!("6 damage for {WOLF}"));
+    shell.press("escape");
+    assert_eq!(shell.read_run(Run::unapplied_note), before);
+    shell.right_click(WOLF);
+    shell.click(Query::menu("Drop 6 damage…"));
+    shell.press("tab enter");
+    assert_eq!(
+        shell.read_run(|run| run.unapplied(index_in(run, WOLF))),
+        None
+    );
     shell.expect_contains("Not applied: 2 damage for");
+    // Two rows share one number. A drop on one keeps the other's share.
+    shell.press("escape");
+    shell.click(WOLF);
+    ctrl_click(&mut shell, OTHER);
+    shell.press("8 escape shift-f10 down");
+    shell.expect_accessible_focus(&format!("Drop 8 damage after confirmation. For {WOLF}"));
+    shell.press("enter");
+    shell.expect_words(&format!("8 damage for {WOLF}"));
+    shell.click("Drop amount");
+    let waiting = |run: &Run| [WOLF, OTHER].map(|who| run.unapplied(index_in(run, who)));
+    assert_eq!(shell.read_run(waiting), [None, Some("8 damage".into())]);
+    // A batch can include a number without a target and a spell set aside with an
+    // open save. A new amount being typed isn't part of the batch.
+    shell.click(CASTER);
+    shell.press("ctrl-2 9");
+    shell.click("Stop action");
+    shell.press("ctrl-2");
+    shell.click(HERO);
+    shell.press("6");
+    shell.right_click(WOLF);
+    shell.click(Query::menu("Conditions"));
+    shell.expect_unclipped("Resume Ember Burst");
+    shell.press("escape 4");
+    let now = state(&mut shell);
+    let held = aim(&mut shell);
+    assert_eq!(held.2, "4");
+    shell.accessible("Button", "Drop all 4 amounts…");
+    shell.click("Drop all 4 amounts…");
+    shell.expect_words("This also ends Ember Burst.");
+    shell.expect_words(&format!("6 damage for {HERO} (save needed)"));
+    shell.expect_words("9 damage with no target");
+    shell.expect_words(&format!("8 damage for {OTHER}"));
+    shell.click("Drop 4 amounts");
+    assert_eq!(shell.read_run(Run::unapplied_note), None);
+    assert_eq!(aim(&mut shell), held);
+    assert_eq!(state(&mut shell), now, "Drop applies no damage");
+    shell.press("ctrl-a backspace");
+    assert_eq!(shell.read_run(Run::waiting_action), None);
+    shell.expect_no_target("Drop amount…", "nothing waits");
     // A number that comes back is whole: a digit takes its place, and does not go on after it.
     shell.click(CASTER);
     let mut got = Vec::new();
