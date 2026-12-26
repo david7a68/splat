@@ -110,8 +110,8 @@ The optional text properties `splat_encounter_folder` and `splat_group_folder` i
 `Encounters` and `Encounter Groups`. Each path names a visible folder within the
 campaign, outside `Campaign Package`. The saved run location is `splat_run_folder`
 (default `Encounter Runs`). The session notes use `splat_session_folder`. Write these
-properties at the same level as `splat_name`. Splat names a folder property that sits
-under another property and leaves the file as it is.
+properties at the same level as `splat_name`. If a folder property sits under another
+property or in a list row, Splat names the property and its line. The file stays as it is.
 See [Combat folders](../encounters-and-runs.md#combat-folders).
 
 `splat_encounter` contains `roster`, `sides`, `limits`

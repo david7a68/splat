@@ -308,46 +308,56 @@ pub(super) fn campaign_folder_key(key: &str) -> Option<&str> {
     }
 }
 
-/// A folder belongs at the top of Campaign.md. Read keys from the parsed mapping,
-/// so examples in comments and multiline text are not settings.
-fn misplaced_folders(text: &str, fields: &Mapping, flags: &mut Vec<Flag>) {
-    let Some(yaml) = crate::properties_yaml(text) else {
-        return;
-    };
-    let mut parents = Vec::new();
-    for (at, row) in yaml.lines().enumerate() {
-        let trimmed = row.trim_start();
-        let indent = row.len() - trimmed.len();
-        let Some(key) = super::line_key(trimmed) else {
-            continue;
-        };
-        while parents.last().is_some_and(|&(level, _)| level >= indent) {
-            parents.pop();
+/// The YAML reader drops line numbers. Number each possible folder key in a
+/// temporary copy, then let YAML decide which are keys and which are examples.
+fn numbered_folders(text: &str) -> Option<Value> {
+    const BREAKS: [char; 9] = [' ', '\t', '\'', '"', ':', '{', '[', ',', '@'];
+    let yaml = crate::properties_yaml(text)?;
+    let mut numbered = String::with_capacity(yaml.len());
+    for (at, row) in yaml.split_inclusive('\n').enumerate() {
+        for word in row.split_inclusive(BREAKS) {
+            let key = word.trim_end_matches(BREAKS);
+            if campaign_folder_key(key).is_some() {
+                numbered.push_str(&format!("{}@", at + 2));
+            }
+            numbered.push_str(word);
         }
-        let nested = !parents.is_empty();
-        let owner = parents.last().map_or(Some(fields), |&(_, owner)| owner);
-        let value = owner.and_then(|group| group.get(key.as_str()));
-        parents.push((indent, value.and_then(Value::as_mapping)));
-        let (Some(_), Some(expected)) = (value, campaign_folder_key(&key)) else {
-            continue;
-        };
-        let why = if key != expected {
-            format!(
-                "Splat did not read “{key}”. Use “{expected}” at the same level as “splat_name”."
-            )
-        } else if nested {
-            format!("Splat reads “{key}” only at the same level as “splat_name”.")
-        } else {
-            continue;
-        };
-        flags.push(Flag::new(at + 2, why));
+    }
+    if numbered.len() == yaml.len() {
+        return None;
+    }
+    serde_yaml_ng::from_str(&numbered).ok()
+}
+
+fn folder_warning(key: &Value, nested: bool) -> Option<Flag> {
+    let (line, key) = key.as_str()?.split_once('@')?;
+    let expected = campaign_folder_key(key)?;
+    let why = if key != expected {
+        format!("Splat did not read “{key}”. Use “{expected}” at the same level as “splat_name”.")
+    } else if nested {
+        format!("Splat reads “{key}” only at the same level as “splat_name”.")
+    } else {
+        return None;
+    };
+    Some(Flag::new(line.parse().ok()?, why))
+}
+
+fn misplaced_folders(value: &Value, nested: bool, flags: &mut Vec<Flag>) {
+    for (key, value) in value.as_mapping().into_iter().flatten() {
+        flags.extend(folder_warning(key, nested));
+        misplaced_folders(value, true, flags);
+    }
+    for row in value.as_sequence().into_iter().flatten() {
+        misplaced_folders(row, true, flags);
     }
 }
 
 pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
     let mut flags = Vec::new();
-    if fields.field("splat_kind").as_str() == Some("campaign") {
-        misplaced_folders(text, fields, &mut flags);
+    if fields.field("splat_kind").as_str() == Some("campaign")
+        && let Some(numbered) = numbered_folders(text)
+    {
+        misplaced_folders(&numbered, false, &mut flags);
     }
     if let Some(Value::Mapping(payload)) = fields.remove("splat_payload") {
         for (key, value) in payload {
