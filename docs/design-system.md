@@ -2113,8 +2113,10 @@ Search, so that its row can still be dragged. An open note that an edit took out
 `Outside these results`. The row menu has what the reader offers for the same entry: `Open in <page>`, `Pin to DM screen…`,
 `Add to fight` during a fight, `Copy link`, `Add to <name>` for the selected group or the starting roster,
 and `Add to encounter…` to choose a starting roster or a new encounter. Both Add commands stay in the
-menu beside the editor. Ctrl+Z can take back an addition while Lookup shows its result. When Trackers
-covers Lookup and the editor is on another page, the first press names the change. `Add to fight`
+menu beside the editor. Ctrl+Z can take back an addition in one press while Lookup shows its result,
+including in **Recent actions**. If the editor is on another page and the result is hidden, the first
+press names the change. Press again to take it back. This applies when the message closes or when
+Trackers or a generated NPC covers the reader. `Add to fight`
 waits while several files have the id of the creature, and its reason names them. The menu leaves the mark on
 the open row, and Ctrl+C copies the marked row. A
 drop and the copy both check the file and the heading again.

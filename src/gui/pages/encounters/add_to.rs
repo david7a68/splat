@@ -193,15 +193,15 @@ pub(super) fn poll(root: &mut SplatRoot) {
 }
 
 /// Trackers can cover Lookup without ending its visit.
-fn shown_add(root: &SplatRoot) -> Option<(ResultOrder, From)> {
+fn reader_add(root: &SplatRoot) -> Option<(ResultOrder, From)> {
     let (id, from, page) = root.pages.encounters.add_to.added?;
     let covered = from == From::Lookup && root.app.lookup.on_trackers();
     (page == root.app.page && !covered).then_some((id, from))
 }
 
-/// Whether the result `id` is on screen beside the creature.
-pub(crate) fn shows(root: &SplatRoot, id: ResultOrder) -> bool {
-    shown_add(root).is_some_and(|(shown, _)| shown == id)
+/// A reader can keep a result for Recent actions after its message closes.
+pub(crate) fn reader_owns(root: &SplatRoot, id: ResultOrder) -> bool {
+    reader_add(root).is_some_and(|(owned, _)| owned == id)
 }
 
 /// The result of the last add from this part of the window.
@@ -211,7 +211,7 @@ pub(crate) fn results(root: &SplatRoot, from: From, cx: &Context<SplatRoot>) -> 
         From::World => "world-encounter-add",
         From::Lookup => "lookup-encounter-add",
     };
-    let Some((shown, _)) = shown_add(root).filter(|(_, asked)| *asked == from) else {
+    let Some((shown, _)) = reader_add(root).filter(|(_, asked)| *asked == from) else {
         return Vec::new();
     };
     let page = &root.app.encounters;

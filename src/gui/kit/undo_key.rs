@@ -47,7 +47,12 @@ use Site::*;
 
 impl Site {
     /// The name of the place, and whether the DM sees there what the step changes.
-    fn location(self, root: &mut SplatRoot, step: &Choice) -> (&'static str, bool) {
+    fn location(
+        self,
+        root: &mut SplatRoot,
+        step: &Choice,
+        cx: &Context<SplatRoot>,
+    ) -> (&'static str, bool) {
         let (id, owner) = (step.id, step.owner.as_str());
         let app = &root.app;
         let session = app.sessions.gv_selected();
@@ -56,11 +61,13 @@ impl Site {
         let campaign = |tab| app.page == Campaign && app.campaign_tab() == tab;
         let world = || pages::world::reading(root);
         let lookup = || pages::lookup::reading(root);
+        let reader_add = || {
+            pages::encounters::add_to::reader_owns(root, id) && super::results::shows_undo(cx, id)
+        };
         match self {
             Rows => (
                 Encounters.name(),
-                app.page == Encounters && app.encounters.owns_row_act(owner)
-                    || pages::encounters::add_to::shows(root, id),
+                app.page == Encounters && app.encounters.owns_row_act(owner) || reader_add(),
             ),
             On(Timeline) => {
                 let plan = plan && app.timeline.shows_act(owner, session);
@@ -125,8 +132,7 @@ impl Site {
             Inventory => (Party.name(), app.page == Party),
             On(Encounters) => (
                 Encounters.name(),
-                app.page == Encounters && !app.encounters.editor_covers(owner)
-                    || pages::encounters::add_to::shows(root, id),
+                app.page == Encounters && !app.encounters.editor_covers(owner) || reader_add(),
             ),
             On(page) => (page.name(), app.page == page),
             Lookup => ("Lookup", app.lookup.drawn() && !app.lookup.on_trackers()),
@@ -570,7 +576,7 @@ impl SplatRoot {
         let Some((step, site, visit)) = next else {
             return Some(format!("Nothing more to {verb}."));
         };
-        let (where_, in_view) = site.location(self, &step);
+        let (where_, in_view) = site.location(self, &step, cx);
         let here = in_view && !covered;
         let id = step.id;
         #[cfg(test)]
@@ -618,7 +624,7 @@ impl SplatRoot {
             pages::trackers::show_changed(self, &step.owner);
         }
         // A visible owner already shows the reason.
-        why.filter(|_| covered || !site.location(self, &step).1)
+        why.filter(|_| covered || !site.location(self, &step, cx).1)
     }
 }
 

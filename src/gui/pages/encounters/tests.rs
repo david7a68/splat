@@ -3218,6 +3218,18 @@ fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
     assert_eq!(guards(&mut shell), [4]);
     shell.press("ctrl-z");
     assert_eq!(guards(&mut shell), [1], "one press for the visible result");
+    // A closed result is still in Recent actions. Opening it makes the change visible again.
+    shell.click_through(&[add, "Dismiss this message"]);
+    shell.expect_no_target("Undo add Guard", "the result is closed");
+    shell.click("Recent actions");
+    shell.expect_unclipped("Undo add Guard");
+    assert_eq!(guards(&mut shell), [4]);
+    shell.press("ctrl-z");
+    assert_eq!(
+        guards(&mut shell),
+        [1],
+        "one press with Recent actions open"
+    );
     shell.click(add);
     shell.press("ctrl-t");
     shell.expect_no_target("Undo add Guard", "Trackers covers the reader");
@@ -3230,6 +3242,49 @@ fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
     shell.expect_contains("Press again to undo.");
     shell.press("ctrl-z");
     assert_eq!(guards(&mut shell), [1]);
+    shell.press("ctrl-t");
+
+    let hidden = |shell: &mut Shell, reason: &str, capture: &str| {
+        shell.expect_no_target("Undo add Guard", reason);
+        assert!(!shell.read_window(|window, _| crate::gui::kit::field::typing(window)));
+        assert_eq!(guards(shell), [4]);
+        shell.press("ctrl-z");
+        assert_eq!(
+            guards(shell),
+            [4],
+            "{reason} must ask before changing the group"
+        );
+        shell.expect_words("Encounters · Added 3 × “Guard” to Group 2 · New group. Count is now 4. Press again to undo.");
+        shell.capture(capture);
+        shell.press("ctrl-z");
+        assert_eq!(guards(shell), [1]);
+    };
+    shell.click_through(&[add, "Dismiss this message"]);
+    hidden(
+        &mut shell,
+        "a dismissed result",
+        "encounter-destinations__04-dismissed__960x640",
+    );
+
+    // The NPC can cover the result without closing Lookup or losing the draft.
+    shell.click_through(&["Clear", "Generate NPC"]);
+    shell.replace_in("NPC name", "Brass Herald");
+    shell.press("escape");
+    shell.replace_in(crate::lookup::SEARCH_NAME, "Guard");
+    shell.replace_in("How many to fight", "3");
+    shell.click(add);
+    shell.expect_unclipped("Undo add Guard");
+    shell.click("id:lookup-unsaved-show");
+    shell.tab_into("Reroll look", 30);
+    hidden(
+        &mut shell,
+        "the NPC card",
+        "encounter-destinations__05-npc__960x640",
+    );
+    assert_eq!(
+        shell.read_app(|app| app.lookup.generated().unwrap().name.clone()),
+        "Brass Herald"
+    );
 }
 
 #[test]
@@ -6444,6 +6499,22 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     assert_eq!(counts(&mut shell, "Duskfall"), [3]);
     shell.expect_words("Added 2 × “Aboleth” to the draft of “Duskfall”. Count is now 3.");
     shell.click("Undo add Aboleth");
+    assert_eq!(counts(&mut shell, "Duskfall"), [1]);
+    // The timed result ends but the change is still the latest one.
+    shell.click("Add 2 × Aboleth to Duskfall");
+    shell.expect_unclipped("Undo add Aboleth");
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Undo add Aboleth", "the result timed out");
+    assert_eq!(counts(&mut shell, "Duskfall"), [3]);
+    shell.press("ctrl-z");
+    assert_eq!(
+        counts(&mut shell, "Duskfall"),
+        [3],
+        "the first press only asks"
+    );
+    shell.expect_words("Encounters · Added 2 × “Aboleth” to the draft of “Duskfall”. Count is now 3. Press again to undo.");
+    shell.capture("creature-to-encounter__06a-expired__1200x800");
+    shell.press("ctrl-z");
     assert_eq!(counts(&mut shell, "Duskfall"), [1]);
     shell.click("Close Lookup");
     shell.show_page(Page::Library);
