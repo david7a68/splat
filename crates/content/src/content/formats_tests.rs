@@ -322,6 +322,51 @@ fn bad_values_are_flagged_where_they_were_written() {
         parse(&text).fields["splat_creature"]["cr_text"],
         "5 (XP 1800; PB +3)"
     );
+    for (key, folder) in [
+        ("splat_run_storage", "splat_run_folder"),
+        ("splat_session_storage", "splat_session_folder"),
+        ("splat_run_folder", "splat_run_folder"),
+        ("splat_session_folder", "splat_session_folder"),
+        ("splat_encounter_folder", "splat_encounter_folder"),
+        ("splat_group_folder", "splat_group_folder"),
+    ] {
+        let row = if key == folder {
+            format!("  {key}: Games")
+        } else {
+            format!("  {key}:\n    directory: Games")
+        };
+        let plain = format!("memo: |\n{row}\n{folder}: Home\n# {key}: Example\n");
+        let text = fixture("campaign").replacen("---\n", &format!("---\n{plain}"), 1);
+        let text = format!("{text}\n{row}\n");
+        assert!(parse(&text).flags.is_empty());
+        let nested = text.replace("memo: |", "memo:");
+        let entry = parse(&nested);
+        assert_eq!(entry.fields[folder], "Home");
+        let named = entry.flags.iter().any(|flag| {
+            flag.line == 3 && flag.message.contains(key) && flag.message.contains(folder)
+        });
+        assert!(named, "name the misplaced {key}: {:?}", entry.flags);
+        let report = super::validate(&[parse(&text)]);
+        assert!(
+            report.warnings.iter().all(|w| !w.message.contains(folder)),
+            "{:?}",
+            report.warnings
+        );
+        let rename = [("splat_name", Some("Changed".into()))];
+        let after = formats::patch_model(&nested, &rename).unwrap();
+        assert_eq!(
+            after,
+            nested.replace("splat_name: Fixture", "splat_name: Changed")
+        );
+    }
+    let other = fixture("campaign").replacen("---\n", "---\nsplat_odd_folder: Games\n", 1);
+    let report = super::validate(&[parse(&other)]);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.message.contains("splat_odd_folder"))
+    );
 }
 
 #[test]

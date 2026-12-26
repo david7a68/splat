@@ -109,7 +109,10 @@ The optional text properties `splat_encounter_folder` and `splat_group_folder` i
 `Campaign.md` set the destination for new encounter and group notes. They default to
 `Encounters` and `Encounter Groups`. Each path names a visible folder within the
 campaign, outside `Campaign Package`. The saved run location is `splat_run_folder`
-(default `Encounter Runs`). See [Combat folders](../encounters-and-runs.md#combat-folders).
+(default `Encounter Runs`). The session notes use `splat_session_folder`. Write these
+properties at the same level as `splat_name`. Splat names a folder property that sits
+under another property and leaves the file as it is.
+See [Combat folders](../encounters-and-runs.md#combat-folders).
 
 `splat_encounter` contains `roster`, `sides`, `limits`
 and optional `phases`, `containers`, `objects`, and `strategies`.

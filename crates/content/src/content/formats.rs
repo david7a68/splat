@@ -296,8 +296,59 @@ fn unread_value(text: &str, key_line: usize) -> (String, usize) {
         .map_or((on_key, key_line), |(line, item)| (item, line))
 }
 
+pub(super) fn campaign_folder_key(key: &str) -> Option<&str> {
+    match key {
+        "splat_run_storage" => Some("splat_run_folder"),
+        "splat_session_storage" => Some("splat_session_folder"),
+        "splat_run_folder"
+        | "splat_session_folder"
+        | "splat_encounter_folder"
+        | "splat_group_folder" => Some(key),
+        _ => None,
+    }
+}
+
+/// A folder belongs at the top of Campaign.md. Read keys from the parsed mapping,
+/// so examples in comments and multiline text are not settings.
+fn misplaced_folders(text: &str, fields: &Mapping, flags: &mut Vec<Flag>) {
+    let Some(yaml) = crate::properties_yaml(text) else {
+        return;
+    };
+    let mut parents = Vec::new();
+    for (at, row) in yaml.lines().enumerate() {
+        let trimmed = row.trim_start();
+        let indent = row.len() - trimmed.len();
+        let Some(key) = super::line_key(trimmed) else {
+            continue;
+        };
+        while parents.last().is_some_and(|&(level, _)| level >= indent) {
+            parents.pop();
+        }
+        let nested = !parents.is_empty();
+        let owner = parents.last().map_or(Some(fields), |&(_, owner)| owner);
+        let value = owner.and_then(|group| group.get(key.as_str()));
+        parents.push((indent, value.and_then(Value::as_mapping)));
+        let (Some(_), Some(expected)) = (value, campaign_folder_key(&key)) else {
+            continue;
+        };
+        let why = if key != expected {
+            format!(
+                "Splat did not read “{key}”. Use “{expected}” at the same level as “splat_name”."
+            )
+        } else if nested {
+            format!("Splat reads “{key}” only at the same level as “splat_name”.")
+        } else {
+            continue;
+        };
+        flags.push(Flag::new(at + 2, why));
+    }
+}
+
 pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
     let mut flags = Vec::new();
+    if fields.field("splat_kind").as_str() == Some("campaign") {
+        misplaced_folders(text, fields, &mut flags);
+    }
     if let Some(Value::Mapping(payload)) = fields.remove("splat_payload") {
         for (key, value) in payload {
             if fields.contains_key(&key) {
