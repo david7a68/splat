@@ -299,7 +299,7 @@ impl SplatRoot {
                 || escape
                     && (cx.stop_active_drag(window)
                         || kit::link_card::escape(window, cx)
-                        || !kit::field::clears_on_escape(window)
+                        || !kit::field::keeps_escape(window)
                             && !kit::find::bar_has_keyboard(window)
                             && !kit::note_editor::link_picker_has_keyboard(window)
                             && root
@@ -733,7 +733,7 @@ impl SplatRoot {
     /// A raised layer first, then the active edit (which the focused view's own listener ends,
     /// so this returns false), then the side panel.
     fn take_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if kit::field::clears_on_escape(window) {
+        if kit::field::keeps_escape(window) {
             return false;
         }
         if kit::menu::close_open_popup(window, cx) || kit::dialog::escape_open_dialog(window, cx) {
