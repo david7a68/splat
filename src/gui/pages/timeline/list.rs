@@ -102,13 +102,13 @@ impl Marks {
 
 pub(super) type KeptMarks = Memo<(Revision, Revision), Arc<Marks>>;
 
-fn view(root: &mut SplatRoot) -> Arc<Vec<usize>> {
+fn view(root: &mut SplatRoot) -> Option<Arc<Vec<usize>>> {
     root.app.timeline_page.view(&root.app.timeline)
 }
 
 fn row_of(root: &mut SplatRoot, id: &str) -> Option<usize> {
     let at = root.app.timeline.position(id)?;
-    view(root).binary_search(&at).ok()
+    view(root)?.binary_search(&at).ok()
 }
 
 pub(super) fn open_row(root: &mut SplatRoot) -> Option<usize> {
@@ -129,12 +129,12 @@ pub(super) fn focus_row(
 }
 
 fn event_id(root: &mut SplatRoot, row: usize) -> Option<String> {
-    let at = *view(root).get(row)?;
+    let at = *view(root)?.get(row)?;
     Some(root.app.timeline.events().get(at)?.id.clone())
 }
 
 pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
-    let count = view(root).len();
+    let count = view(root).map_or(0, |rows| rows.len());
     let page = root.pages.timeline.column.as_ref().map_or(10, |(_, list)| {
         let first = first_whole(list);
         let bottom = list.viewport_bounds().bottom();
@@ -182,7 +182,9 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
 }
 
 fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
-    let view = view(root);
+    let Some(view) = view(root) else {
+        return Default::default();
+    };
     let events = root.app.timeline.events();
     let id = |&at: &usize| Some(SharedString::from(events.get(at)?.id.clone()));
     let index = &mut root.pages.timeline.index;
@@ -205,14 +207,16 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let rows = view(root);
+    let Some(rows) = view(root) else {
+        let list = &mut root.pages.timeline.list;
+        return list
+            .loading(kit::reading("Searching events…"), window, cx)
+            .into_any_element();
+    };
     if rows.is_empty() {
         root.pages.timeline.last_list = None;
         if root.app.timeline.unreadable().is_some() {
             return div().into_any_element();
-        }
-        if root.app.timeline_page.searching() {
-            return kit::reading("Searching events…").into_any_element();
         }
         let all = kit::Link::new("timeline-show-all", "Show all events").on_click(kit::clicked(
             cx,
@@ -426,13 +430,15 @@ fn drop_event(root: &mut SplatRoot, drag: &Drag, window: &mut Window, cx: &mut C
         .column
         .as_ref()
         .and_then(|(_, list)| nearest(list, window.mouse_position()));
+    // Return the keyboard while the old rows are still current. A successful
+    // move asks to reveal this same event in its new place.
+    focus_row(root, &drag.0, window, cx);
     if let Some((row, _)) = target {
         let after = row.checked_sub(1).and_then(|n| event_id(root, n));
         super::place(root, &drag.0, after.as_deref(), &order);
     } else {
         root.app.timeline.acts.refuse("Move cancelled.");
     }
-    focus_row(root, &drag.0, window, cx);
     cx.notify();
 }
 
@@ -611,7 +617,11 @@ pub(super) fn delete_event(
     window: &mut gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let row = row_of(root, id);
+    // As with an outside deletion, Keys follows the old id to its neighbour
+    // when the new rows arrive. A search may need another frame.
+    if let Some(row) = row_of(root, id) {
+        keys(root).track_active(root, row);
+    }
     let app = &mut root.app;
     if !app.timeline.remove(id, app.sessions.mentioning(id)) {
         cx.notify();
@@ -621,22 +631,13 @@ pub(super) fn delete_event(
         app.timeline_page.selected = None;
     }
     cx.notify();
-    let rows = view(root);
-    if rows.is_empty() {
-        root.pages.timeline.list.reset();
-        return;
-    }
-    if let Some(row) = row {
-        keys(root).set_active(root, row.min(rows.len() - 1));
-    }
     super::focus_list(root, window, cx);
 }
 
 fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
-    let Some(row) = row_of(root, id) else {
+    let (Some(rows), Some(row)) = (view(root), row_of(root, id)) else {
         return Vec::new();
     };
-    let rows = view(root);
     let (at, book) = (rows[row], &root.app.timeline);
     let (events, event) = (book.events(), &book.events()[at]);
     let move_one = |up: bool, action, words| {

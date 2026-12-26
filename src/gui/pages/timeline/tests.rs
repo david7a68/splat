@@ -96,7 +96,7 @@ fn list_focused(shell: &mut Shell) -> bool {
 }
 
 fn rows(shell: &mut Shell) -> Vec<usize> {
-    shell.update_app(|app| app.timeline_page.view(&app.timeline).to_vec())
+    shell.update_app(|app| app.timeline_page.view(&app.timeline).unwrap().to_vec())
 }
 
 fn edit(shell: &mut Shell, id: &str, change: impl FnOnce(&mut Event)) {
@@ -1643,6 +1643,20 @@ fn moving_and_adding_follow_the_event_on_disk() {
     assert_eq!(ids(&mut shell), moved, "Redo the move after a named Undo");
     shell.press("ctrl-z");
     assert_eq!(ids(&mut shell), original);
+
+    // Dropping a search result gives the keyboard to its new row.
+    shell.click("All");
+    shell.type_in("Search the timeline", "Stop");
+    let from = shell.expect_unclipped(&row(&original[2])).center();
+    let above = shell.expect_unclipped(&row(&original[0]));
+    shell.drag(from, gpui::point(from.x, above.bottom() - px(1.)));
+    assert_eq!(ids(&mut shell), moved);
+    assert!(list_focused(&mut shell), "the drag returned to the matches");
+    shell.press("f12"); // A key makes the focus ring visible after a drag.
+    expect_active(&mut shell, &original[2]);
+    shell.press("alt-down");
+    assert_eq!(ids(&mut shell), original);
+    expect_active(&mut shell, &original[2]);
 }
 
 /// The rows above the view are new, and each third one is higher than the others. Each frame counts,
@@ -1961,6 +1975,24 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
         shell.press("enter");
         assert_eq!(selected(&mut shell), Some(next));
     }
+
+    // A search is still active. Delete twice below the first visible row.
+    let mut order = self::ids(&mut shell);
+    show_row(&mut shell, 38);
+    shell.click(&row(&order[39]));
+    for _ in 0..2 {
+        shell.press("delete");
+        order.remove(39);
+        assert_eq!(self::ids(&mut shell), order, "deleted the active match");
+        assert!(list_focused(&mut shell), "the list kept the keyboard");
+        expect_active(&mut shell, &order[39]);
+    }
+
+    // After the last match, continue from the previous one.
+    shell.press("end delete");
+    order.pop();
+    assert_eq!(self::ids(&mut shell), order);
+    expect_active(&mut shell, order.last().unwrap());
 
     // Taking the checked place leaves a hidden event out of the filtered list.
     let (mut shell, ids) = long_timeline("timeline-same-place", 60);
