@@ -339,13 +339,41 @@ fn bad_values_are_flagged_where_they_were_written() {
         let text = fixture("campaign").replacen("---\n", &format!("---\n{plain}"), 1);
         let text = format!("{text}\n{row}\n");
         assert!(parse(&text).flags.is_empty());
-        let nested = text.replace("memo: |", "memo:");
-        let entry = parse(&nested);
-        assert_eq!(entry.fields[folder], "Home");
-        let named = entry.flags.iter().any(|flag| {
-            flag.line == 3 && flag.message.contains(key) && flag.message.contains(folder)
-        });
-        assert!(named, "name the misplaced {key}: {:?}", entry.flags);
+        let check = |properties: &str, line| {
+            let nested = text.replacen(&format!("memo: |\n{row}"), properties, 1);
+            let entry = parse(&nested);
+            assert_eq!(entry.fields[folder], "Home");
+            let [flag] = entry.flags.as_slice() else {
+                panic!("name the misplaced {key} on line {line}: {:?}", entry.flags);
+            };
+            assert_eq!(flag.line, line, "{properties}");
+            assert!(flag.message.contains(key) && flag.message.contains(folder));
+            nested
+        };
+        let nested = check(&format!("memo:\n{row}"), 3);
+        check(
+            &format!("splat_in_play:\n- id: 00000000-0000-0000-0000-000000000002\n{row}"),
+            4,
+        );
+        check(&format!("memo:\n  earlier:\n    title: Winter\n{row}"), 5);
+        check(
+            &format!("memo:\n  - |\n    {key}: Example\n  - '{key}: Example'\n  - '{key}': Games"),
+            6,
+        );
+        check(
+            &format!("memo: [{{title: Winter}}, {{title: Spring, {key}: Games}}]"),
+            2,
+        );
+        if key != folder {
+            let old = check(&format!("{key}: Games"), 2);
+            let report = super::validate(&[parse(&old)]);
+            assert!(
+                report
+                    .warnings
+                    .iter()
+                    .any(|w| w.message.contains(&format!("Unknown field {key}")))
+            );
+        }
         let report = super::validate(&[parse(&text)]);
         assert!(
             report.warnings.iter().all(|w| !w.message.contains(folder)),
