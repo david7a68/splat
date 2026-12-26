@@ -373,7 +373,7 @@ pub struct ContentIndex {
     /// Each file and its stamp before it was read.
     files_seen: imbl::OrdMap<PathBuf, world::Stamp>,
     pub errors: Vec<String>,
-    loot: std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>,
+    loot: Arc<std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>>,
     note_faults: std::sync::OnceLock<world::NoteFaults>,
     pub world_lists: Arc<WorldLists>,
     pub(crate) template_hints: imbl::OrdMap<String, Result<String, String>>,

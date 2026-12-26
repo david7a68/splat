@@ -213,6 +213,22 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let pier = |name: &str| world_file(pier, name, "  type: location\n  aliases: [Quay]", "Wet.\n");
     let harbour = |front: &str, body: &str| format!("---\n{front}---\n# Harbour\n\n{body}");
     let docks = "Boats. Rook drinks here.\n\n## Docks\n\nWet.\n";
+    fn sunstone_in(loot: &splat_campaign::loot::Sources) -> &splat_campaign::loot::Item {
+        loot.items
+            .iter()
+            .find(|item| item.name == "Sunstone")
+            .unwrap()
+    }
+    let stone = "Items/Sunstone.md";
+    let id = Uuid::new_v4();
+    let sunstone = |rarity: &str| {
+        let fields = format!(
+            "splat_id: {id}\nsplat_kind: item\nsplat_name: Sunstone\nsplat_item: {{category: wondrous_item, rarity: {rarity}}}\n"
+        );
+        splat::content::formats::fixture(stone, &fields, "").unwrap()
+    };
+    let good = "<!-- splat:rolls key=gems dice=1d2 -->\n\n| d2 | Gem |\n|---|---|\n| 1 | Ruby |\n| 2 | Opal |\n";
+    let bad = good.replace("| 2 | Opal |\n", "");
     let storm = "  type: event\n  when: 5 years ago\n  in: '[[Drowned Road]]'";
     let (dir, campaign) = campaign_with(&[
         (
@@ -225,6 +241,7 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             "NPCs/Rook.md",
             &rook("Rook", "  status: Missing\n  in: '[[Old Mill]]'"),
         ),
+        (stone, &sunstone("rare")),
         ("Events/Raid.md", &raid("  when: 3 years ago")),
         (
             "Events/Storm.md",
@@ -288,6 +305,13 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         ("a date", raids, raid(ago)),
         ("a loose date", raids, raid("  when: long ago")),
         ("a tag", port, harbour(many, docks)),
+        ("a table", port, harbour(one, good)),
+        ("a duplicate", old, mill(&bad)),
+        ("the first table goes", old, mill("Barrels.\n")),
+        ("the last table goes", port, harbour(one, docks)),
+        ("an item", stone, sunstone("uncommon")),
+        ("an item alias", at, rook("Rook", "aliases: [Sunstone]")),
+        ("the alias goes", at, rook("Rook", found)),
         ("a plain heading", port, harbour(one, boats)),
         ("a plain alias", port, harbour("aliases: [Port]\n", docks)),
         ("wrong properties", port, harbour("tags: [harbour\n", docks)),
@@ -350,6 +374,7 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         index.link_words();
         let changed = files.iter().map(|file| file.1.to_owned()).collect();
         let before = facts(&index, &words);
+        let loot = index.loot_sources();
         let next = index.followed(&changed).unwrap();
         assert_eq!(before, facts(&index, &words), "{what}: the old index stays");
         let fresh = ContentIndex::load(&modules, Some(&campaign)).unwrap();
@@ -357,6 +382,34 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             next.files_seen == fresh.files_seen,
             "{what}: the stamps follow"
         );
+        let sources = next.loot_sources();
+        assert_eq!(
+            sources,
+            fresh.loot_sources(),
+            "{what}: loot follows the file"
+        );
+        match what {
+            "words" | "a question" | "a status" | "a tag" => {
+                assert!(
+                    Arc::ptr_eq(&sources, &loot),
+                    "{what}: keep the loot sources"
+                );
+            }
+            "a table" | "the first table goes" => {
+                assert_eq!(sources.table("gems").unwrap().path, port);
+                assert!(sources.roll("gems").is_ok());
+            }
+            "a duplicate" => {
+                assert_eq!(sources.table("gems").unwrap().path, old);
+                assert!(sources.roll("gems").is_err());
+            }
+            "the last table goes" => assert!(sources.table("gems").is_none()),
+            "an item" => assert_ne!(sunstone_in(&sources).facts, sunstone_in(&loot).facts),
+            "an item alias" | "the alias goes" => {
+                assert_ne!(sunstone_in(&sources).link, sunstone_in(&loot).link)
+            }
+            _ => {}
+        }
         let (followed, loaded) = (facts(&next, &words), facts(&fresh, &words));
         for (key, expected) in &loaded {
             assert_eq!(followed.get(key), Some(expected), "{what}: {key}");
