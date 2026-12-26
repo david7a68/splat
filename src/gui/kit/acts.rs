@@ -1,6 +1,6 @@
 use super::WithTooltip as _;
 use super::{Button, IconButton, Message, OnClick, Status};
-use crate::design::acts::{Act, Acts, undo};
+use crate::design::acts::{Act, Acts, refused_undo, undo};
 use crate::design::{NO_CHANGES, Save, SaveWord, Tone};
 use crate::gui::SplatRoot;
 use crate::gui::icons;
@@ -76,7 +76,7 @@ fn lines<'a, W: ?Sized + 'static>(
         let build = || {
             let (tone, words) = match &act.refused {
                 _ if refusal => (Tone::Warning, act.words.clone()),
-                Some(why) => (Tone::Warning, format!("{why} {}", act.words)),
+                Some(why) => (Tone::Warning, refused_undo(why, &act.words)),
                 None if act.undo.is_some() => (Tone::Success, act.words.clone()),
                 None => (Tone::Info, act.words.clone()),
             };

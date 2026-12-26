@@ -709,6 +709,12 @@ fn change_a_tracker() {
     assert_eq!(trackers.top(), lookup.top());
     shell.expect_no_target("Back", "`Lookup` leads there");
     shell.capture("tracker-changes__over-lookup__1200x800");
+    shell.screen_reader();
+    for tracker in ["Wards", "Meals", "Dr. Vale"] {
+        for change in ["+1", "−1"] {
+            shell.accessible("Button", &format!("{tracker} · {change}"));
+        }
+    }
     shell.click("id:trackers-lookup");
     shell.expect_focus("Search everything");
 }
@@ -942,10 +948,18 @@ fn quick_actions_amounts_and_values() {
     fs::write(&ledger, &before).unwrap();
     shell.click("Undo: Enter room");
     assert!(shell.has_text(|words| words.contains("Trackers.md changed.")));
+    shell.settle();
+    shell.expect_contains("Trackers.md changed. An entry is missing.");
+    shell.expect_contains("Earlier result (Undo failed) · Elapsed race time changed to 10.");
+    assert!(!shell.has_text(|words| words.contains("Check the new values, then press again.")));
+    shell.expect_no_target("Undo: Enter room", "the entry is gone");
+    shell.capture_step("trackers__missing-press");
+    assert_eq!(fs::read(&ledger).unwrap(), before);
 
     // The Timeline event is a second act, with its own Undo.
     let count = shell.event_count();
     press_in_view(&mut shell, "Crowd loves it");
+    assert!(!shell.has_text(|words| words.contains("An entry is missing.")));
     shell.click("Add to Timeline");
     assert_eq!(shell.event_count(), count + 1);
     let event = |shell: &mut Shell| {
@@ -1007,6 +1021,7 @@ fn quick_actions_amounts_and_values() {
         |words| words.contains("Added “Crowd loves it” to the Timeline.")
             && words.contains("Timeline.md")
     ));
+    shell.expect_contains("Earlier result (Undo failed) · Added “Crowd loves it” to the Timeline.");
     // The refusal takes room in each place that has the event: the plan and the trackers.
     let refused = || Query::under("lookup-panel", undo_add());
     shell.capture("trackers__08-undo-add-refused__1200x800");
@@ -1131,6 +1146,7 @@ fn quick_actions_amounts_and_values() {
     shell.type_text("9");
     fs::write(&ledger, "unreadable ledger").unwrap();
     shell.press("tab");
+    shell.settle();
     let why = "Nothing was recorded for Crowd Favor. Trackers.md cannot be read: Trackers.md has no properties block at its top.";
     shell.expect_text(Query::under("trackers-scroll", why));
     fs::write(&ledger, &before).unwrap();
@@ -1161,6 +1177,18 @@ fn a_notice_from_its_mark_to_done() {
     assert_eq!(shell.expect_unclipped("Cistern or Sands"), at);
     shell.click_at(at.center());
     assert_eq!(shell.due_count(), 2);
+    shell.screen_reader();
+    for at in [20, 40] {
+        let bell = format!("Bell at {at} · Elapsed race time");
+        shell.accessible(
+            "Button",
+            &format!("{bell} · Roll Rival Track (1d6) · Old Guard"),
+        );
+        shell.accessible(
+            "TextInput",
+            &format!("Enter a roll for Rival Track (1d6) · {bell} · Old Guard"),
+        );
+    }
     shell.press("ctrl-z ctrl-z");
     assert_eq!(shell.due_count(), 0);
     shell.click("Cistern or Sands");
@@ -1186,8 +1214,12 @@ fn a_notice_from_its_mark_to_done() {
     shell.expect_focus("Roll Rival Track");
     shell.capture("trackers__03-trackers-a-notice__960x640");
     // A physical die: a wrong one rolls nothing.
-    let field = "Enter a roll for Rival Track";
+    shell.expect_accessible_focus("Bell · Roll Rival Track (1d6) · Old Guard");
+    let field = "Enter a roll for Rival Track (1d6) · Bell · Old Guard";
+    shell.accessible("TextInput", field);
     shell.type_in(field, "7");
+    shell.expect_accessible_focus(field);
+    shell.accessible("Button", "Bell · Use roll · Rival Track (1d6) · Old Guard");
     shell.press("enter");
     assert!(shell.shows_text("Enter a whole number from 1 to 6."));
     shell.press("escape");
@@ -1209,6 +1241,7 @@ fn a_notice_from_its_mark_to_done() {
     shell.click_through(&["Recent actions", "Undo: Rival Track roll"]);
     shell.click("Roll Rival Track");
     // The list stands still after a wrong die, also with the last result out of view.
+    let field = "Enter a roll for Rival Track (1d6) · Bell · Keyring";
     shell.replace_in(field, "7");
     let at = shell.expect_bounds(field, "the die is typed there");
     shell.press("enter");
@@ -1220,6 +1253,33 @@ fn a_notice_from_its_mark_to_done() {
     shell.click("Undo: Cistern or Sands");
     assert!(shell.has_text(|words| words.contains("Undo or delete “Rival Track roll")));
     assert_eq!(value(&mut shell, "race_clock", None), 20);
+    // Review uses the history when opened. A sync can change an earlier count,
+    // or edit one of the entries that the refused Undo would remove.
+    let ledger = ledger_file(&mut shell);
+    let original = fs::read_to_string(&ledger).unwrap();
+    let sync = |shell: &mut Shell, text: &str| {
+        fs::write(&ledger, text).unwrap();
+        shell.update_and_notify(|root| root.app.trackers.read_disk());
+    };
+    let shifted = original.replacen(
+        "changes:\n",
+        "changes:\n- {id: c-0b51de01, tracker: race_clock, add: 1}\n",
+        1,
+    );
+    sync(&mut shell, &shifted);
+    assert_eq!(value(&mut shell, "race_clock", None), 21);
+    shell.click("Review delete…");
+    shell.expect_contains("This session: Elapsed race time changed to 21.");
+    shell.click("Cancel");
+    let edited = original.replace("Cistern or Sands", "Walk");
+    assert_ne!(edited, original);
+    sync(&mut shell, &edited);
+    shell.click("Review delete…");
+    shell.expect_no_target("Delete together", "the original entry has changed");
+    shell.expect_contains("Trackers.md changed. Check the tracker’s history.");
+    assert_eq!(fs::read_to_string(&ledger).unwrap(), edited);
+    sync(&mut shell, &original);
+    shell.click("Undo: Cistern or Sands");
     // Its button shows what would go too, with the session of each change.
     shell.click("Review delete…");
     let what = "also removes these changes. This session: Rolled";
@@ -1363,7 +1423,7 @@ fn a_notice_from_its_mark_to_done() {
 
     // With older results open, the second table barely fits. Reveal the new
     // answer even when the first one has scrolled out of view.
-    let die = "Enter a roll for Encounters (2, 1d8)";
+    let die = "Enter a roll for Encounters (2, 1d8) · Bell";
     let roll = if shell.has_text(|s| s.starts_with("Encounters: 8 ")) {
         "7"
     } else {
@@ -1460,6 +1520,16 @@ fn a_notice_from_its_mark_to_done() {
     shell.expect_focus(&*change);
 }
 
+fn expect_delete_together(shell: &mut Shell) {
+    use crate::gui::theme::{HAIRLINE_WIDTH, L};
+
+    shell.expect_focus("Cancel");
+    // The probe measures inside each frame. Check the gap between the frames.
+    let [cancel, delete] = ["Cancel", "Delete together"]
+        .map(|label| shell.expect_unclipped(label).dilate(HAIRLINE_WIDTH));
+    assert_eq!(delete.left() - cancel.right(), L);
+}
+
 /// The histories under the rule's note: long ones build the rows in view only, in each reader,
 /// and a row's menu deletes the change with what needs it.
 #[test]
@@ -1468,6 +1538,33 @@ fn histories_in_the_readers() {
     race_in_play(&mut shell);
     the_race_session(&mut shell);
     shell.press("ctrl-t");
+    // The same press made two changes. Review both, even when neither raised a notice.
+    press_in_view(&mut shell, "Collect soul");
+    press_in_view(&mut shell, "History of Elapsed race time");
+    let menu = "More actions for Collect soul: +10";
+    shell.click_through(&[menu, "Delete 2 tracker changes…"]);
+    expect_delete_together(&mut shell);
+    shell.expect_contains("This session: Elapsed race time changed to 10.");
+    shell.expect_contains("Souls in the jar changed to 1.");
+    shell.capture_step("tracker-roll__same-press");
+    shell.press("enter");
+    assert_eq!(value(&mut shell, "race_clock", None), 10);
+    assert_eq!(value(&mut shell, "souls", None), 1);
+    shell.resize(960., 640.);
+    shell.click(menu);
+    shell.expect_unclipped(Query::menu("Delete 2 tracker changes…"));
+    shell.capture_step("tracker-roll__same-press-menu");
+    shell.click("Delete 2 tracker changes…");
+    expect_delete_together(&mut shell);
+    shell.capture_step("tracker-roll__same-press");
+    shell.click("Delete together");
+    shell.resize(1200., 800.);
+    assert_eq!(value(&mut shell, "race_clock", None), 0);
+    assert_eq!(value(&mut shell, "souls", None), 0);
+    shell.click("Undo delete Collect soul: Elapsed race time +10, Souls in the jar +1");
+    assert_eq!(value(&mut shell, "race_clock", None), 10);
+    assert_eq!(value(&mut shell, "souls", None), 1);
+    shell.click("id:lookup-back");
     press_in_view(&mut shell, "Take seal: Old Guard");
     write_ledger(
         &mut shell,
@@ -1563,14 +1660,23 @@ fn delete_a_press_with_its_roll() {
         ],
     );
     shell.press("ctrl-t");
-    shell.type_in("Enter a roll for Rival Track", "6");
-    shell.click("Use roll");
+    let field = shell
+        .target_starting(Query::from("Enter a roll for Rival Track").role(gpui::Role::TextInput));
+    shell.type_in(&field, "6");
+    shell.click("Use roll · Rival Track");
     press_in_view(&mut shell, "History of Elapsed race time");
     let count = |shell: &mut Shell| shell.read_app(|app| app.trackers.ledger.changes.len());
     let menu = "id:tracker-history-c-10000003-more";
     shell.click_through(&[menu, "Delete 2 tracker changes…"]);
     let roll = "Rolled 6 on Rival Track for Old Guard: Takes a seal and wounds a rival";
     assert!(shell.has_text(|words| words.contains("also removes") && words.contains(roll)));
+    shell.expect_contains("Missing session: Elapsed race time changed to 40.");
+    assert!(
+        !shell.has_text(|words| words.contains("Bell is due.")),
+        "the old press should not report a current notice"
+    );
+    shell.expect_contains("This session: Rolled 6 on Rival Track");
+    expect_delete_together(&mut shell);
     shell.capture("tracker-roll__review__1200x800");
     shell.click("Cancel");
     assert_eq!(count(&mut shell), 4, "Cancel keeps both");
@@ -1607,6 +1713,26 @@ fn tracker_panel_layout() {
                 next.top() - take.top() < take.size.height * 2.,
                 "{take:?} {next:?}"
             );
+            // Keep a rejected entry and show the saved count as it changes.
+            let field = "Set value: Crowd Favor";
+            press_in_view(shell, field);
+            shell.type_text("-1");
+            shell.press("tab");
+            press_in_view(shell, "Crowd loves it");
+            let refused = |shell: &mut Shell, now| {
+                shell.settle();
+                let words = format!("Could not set “-1”. Current value · {now}");
+                let shown = shell.expect_text(Query::under("trackers-scroll", &words));
+                assert!(shown.top() >= shell.expect_unclipped(field).bottom());
+                assert_eq!(typed(shell).as_deref(), Some("-1"));
+                assert_eq!(value(shell, "favor", None), now);
+            };
+            refused(shell, 1);
+            shell.capture_layout("tracker-refused");
+            shell.click("Undo: Crowd loves it");
+            refused(shell, 0);
+            shell.replace_in(field, "3");
+            shell.press("escape");
             shell.press("ctrl-t");
             let path = shell.campaign().path.join("Tournament.md");
             let note = fs::read_to_string(path).unwrap();

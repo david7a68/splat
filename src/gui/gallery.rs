@@ -208,10 +208,17 @@ fn undo_pane<V: Host>(
     cx: &mut Context<V>,
 ) -> AnyElement {
     let id = name.to_lowercase();
-    let mut message = kit::Message::new(kit::Tone::Success, format!("Removed “{name}”."));
-    if name == "Ash" {
-        message = message.detail(kit::help("Its notes stay in the campaign folder."));
-    }
+    let result = format!("Removed “{name}”.");
+    let message = if name == "Ash" {
+        kit::Message::new(kit::Tone::Success, result)
+            .detail(kit::help("Its notes stay in the campaign folder."))
+    } else {
+        let why = "Save or discard the open note first.";
+        kit::Message::new(
+            kit::Tone::Warning,
+            crate::design::acts::refused_undo(why, &result),
+        )
+    };
     let undo = kit::undo_button(
         kit::Button::quiet(gpui::SharedString::from(format!("g-undo-{id}")), "Undo")
             .name(word)
