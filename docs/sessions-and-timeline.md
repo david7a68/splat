@@ -413,6 +413,11 @@ If several files share the session ID, Splat lists them before deleting. To keep
 fight runs and recordings keep the original ID. A new note with
 the same name gets none of them.
 
+**Undo separate session** puts the files back as they were. Splat keeps
+the new session if removing it would leave work without a session. For example,
+if you recorded part of the game in that session, the recording needs it.
+The same check applies to **Undo use as sessions**.
+
 **Undo delete** restores the original files and links, even after you delete the
 last note. If another file now occupies the same path, Splat leaves it alone
 and tells you why it cannot restore the note. On a disk without a Trash,

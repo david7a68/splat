@@ -2,7 +2,7 @@
 //! can use them as sessions: Splat writes the four properties of a session, as one act.
 use super::*;
 use crate::design::{HasUndo, ResultOrder};
-use crate::sessions::{Note, patch_fields, path_name};
+use crate::sessions::{patch_fields, path_name};
 use splat_campaign::file_batch::{Change, FileAct, Print, Refusal};
 use splat_content_ui::note_template::{Date, note_from};
 use splat_content_ui::session_notes::split_note;
@@ -248,7 +248,7 @@ impl Sessions {
     }
 
     pub fn use_old_notes(&mut self) {
-        if self.using_old_notes() {
+        if self.using_old_notes() || self.identity_undo.is_some() {
             return;
         }
         let (mut files, mut left) = (Vec::new(), Vec::new());
@@ -289,9 +289,6 @@ impl Sessions {
             let wrote = swap(&step.files);
             return self.wrote_old(step, wrote, true);
         }
-        if step.press.is_none() {
-            self.acts.wait(step.id);
-        }
         let (sender, receiver) = mpsc::channel();
         let files = Arc::clone(&step.files);
         self.old_write = OldWrite::Writing(step, receiver);
@@ -317,7 +314,7 @@ impl Sessions {
             // The DM can be in another place by now, and types there.
             let answer = self.wrote_old(step, wrote, !id.input_since());
             if !press {
-                self.acts.answered(id, answer.err());
+                self.record_identity_answer(id, answer);
             }
         }
     }
@@ -365,8 +362,11 @@ impl Sessions {
             let page = super::files::EACH_PAGE;
             self.acts
                 .swap_at(id, page, words, "Undo use as sessions", move |sessions| {
-                    sessions.may_swap(&undo.files)?;
-                    sessions.write_old(undo.clone())
+                    let step = undo.clone();
+                    sessions.with_timeline(id, move |sessions, book| {
+                        sessions.may_swap(&step, book)?;
+                        sessions.write_old(step)
+                    })
                 });
         }
         if !why.is_empty() {
@@ -380,26 +380,42 @@ impl Sessions {
     }
 
     /// The DM has no new words in these notes, and plays none of them.
-    fn may_swap(&mut self, files: &Files) -> Result<(), String> {
-        let files = files.lock().unwrap_or_else(PoisonError::into_inner);
-        let ours = |path: &Path| files.files().iter().any(|file| file.path == path);
-        let held = self.draft.as_ref().filter(|draft| ours(&draft.path));
-        let edits = |form: &Form| form.changed() && form.editing.iter().any(|n| ours(&n.path));
-        if held.is_some_and(|draft| draft.unsaved() || self.draft_held())
-            || self.form.iter().chain(&self.other_forms).any(edits)
-        {
+    fn may_swap(&mut self, step: &Step, book: &Book) -> Result<(), String> {
+        let files = step.files.lock().unwrap_or_else(PoisonError::into_inner);
+        let paths: BTreeSet<_> = files
+            .files()
+            .iter()
+            .map(|file| file.path.as_path())
+            .collect();
+        let ours = |path: &Path| paths.contains(path);
+        if self.draft_affected(|path, _| ours(path)) {
             return Err("Save or discard this draft to undo.".to_owned());
         }
         if let Some(path) = files.saved_since() {
             let file = path.file_name().unwrap_or_default().to_string_lossy();
             return Err(format!("{file} has new words since then. No note changed."));
         }
-        let playing = self.explicit_play().or(self.in_play());
-        let playing = playing.and_then(|id| self.gv_note_of(id));
-        match playing.is_some_and(|note: &Note| ours(&note.path)) {
-            true => Err("End play to undo.".to_owned()),
-            false => Ok(()),
+        if self.acts.applied(step.id) == Some(true) {
+            files
+                .verify()
+                .map_err(|why| format!("{why} No note changed."))?;
+            let removing = self.notes.iter().filter(|note| ours(&note.path));
+            let mut ids = BTreeSet::new();
+            for note in removing {
+                if !note.also.is_empty() {
+                    return Err(format!(
+                        "{} has another copy. Check the files first.",
+                        note.label()
+                    ));
+                }
+                ids.insert(note.id);
+            }
+            if ids.len() != paths.len() {
+                return Err("The session files changed. Check the files and try again.".into());
+            }
+            self.may_remove_sessions(book, &ids, None)?;
         }
+        Ok(())
     }
 }
 

@@ -1227,6 +1227,8 @@ no keyboard equivalent, such as taking back the file of a pasted picture.
 A button takes back its named step. Ctrl+Shift+Z restores that step, if it supports Redo. Ctrl+Z
 takes back the newest change that still applies. A scene task names its scene. Check that one scene
 and one task still match. A refused or locked step leaves the key order. Give the reason.
+After separating a copy or using notes as sessions, show a refused Undo or Redo on the Session page
+or in the Notes panel. If both are hidden, show the reason on the current page, even for a late reply.
 A refused Undo keeps its button while a retry can help. If a tracker entry is missing from a readable
 ledger, end just that step (`Acts::forget`) and direct the DM to the history. A refused Redo leaves only the reason.
 Check the object, dependencies and drafts before writing. Keep later words. An action with no Undo asks first.
@@ -3991,8 +3993,9 @@ it, before `New session…`. Splat writes only on the press.
   stays as it is. All the files change, or none does. The words of the last read count, so an edit from
   before it goes along. A file that changed after that read takes no part: Splat says why, and offers
   `Use the rest as sessions`.
-- Undo gives all the exact files back, or none when one of them has other words. Redo gives the same ids. Words
-  that are not saved stay in their draft, also when the open session is gone after the act.
+- Undo gives all the exact files back. If a file changed or a new session has work that needs its ID,
+  keep all the files and say why. Redo gives the same IDs. Unsaved words stay in their draft, including
+  words typed while the files change.
 - More than 100 files are written on another thread, and the page says so in the place of the buttons.
 - The number of a first `New session…` follows these notes, also when the DM does not use them.
 
@@ -4156,6 +4159,10 @@ the window's result line. A file conflict, a missing file and a
 failed save show a banner above the draft ([Keeping a draft](#keeping-a-draft)); **Compare changes** then puts
 the disk version above the local draft. When two files claim one session, the banner offers to make one a
 separate session.
+
+Before Undo removes a session ID, check the files and the open drafts. Keep the ID if play, a recording,
+a processing job, a scene draft, a tracker change or a Timeline event still needs it. Apply the same check
+to Undo of a separation and Undo of **Use them as sessions**.
 
 **Last time.** One line above the draft, beside **Events** where there is room, links the previous session and
 shows its recap: the words under **What happened**, else the recap of its newest processed recording, else the
