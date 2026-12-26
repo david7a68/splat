@@ -763,14 +763,18 @@ pub fn destinations(
     let whole = |choice: &PackageSelection| {
         choice.selection == Selection::All && choice.package.id.is_some()
     };
-    let faults = document.package_faults;
+    let load = std::cell::LazyCell::new(|| Catalogue::load(modules, None).ok());
+    let faults = content::list_formats::package_faults(&document.text, &document.path, |name| {
+        load.as_deref()
+            .is_some_and(|all| all.packages().is_package(name))
+    });
     let catalogue = (!faults.names.is_empty() || !document.selections.iter().all(whole))
-        .then(|| Catalogue::load(modules, None).ok())
+        .then(|| load.as_deref())
         .flatten();
     let empty = content::formats::Readable::default();
-    let names = catalogue.as_deref().map_or(&empty, Catalogue::packages);
+    let names = catalogue.map_or(&empty, Catalogue::packages);
     let (selections, missing) = resolve_packages(&document.selections, names);
-    let enabled: Option<Vec<Reference>> = catalogue.as_ref().map(|catalogue| {
+    let enabled: Option<Vec<Reference>> = catalogue.map(|catalogue| {
         let closure = catalogue.closure(&selections, document.campaign.id);
         closure
             .direct
@@ -828,11 +832,7 @@ pub fn destinations(
     for id in document.selections.iter().flat_map(|choice| &choice.not) {
         answers.entry(*id).or_default();
     }
-    let readable = |id: &Uuid| {
-        catalogue
-            .as_ref()
-            .is_some_and(|all| all.files.contains_key(id))
-    };
+    let readable = |id: &Uuid| catalogue.is_some_and(|all| all.files.contains_key(id));
     for id in modules.iter().map(|module| module.id).filter(readable) {
         answers.entry(id).or_insert_with(|| {
             let matches = |name: &str| names.can_mean(name, id);
@@ -2111,7 +2111,6 @@ pub struct CampaignDocument {
     pub baseline: Option<String>,
     pub text: String,
     pub selections: Vec<PackageSelection>,
-    package_faults: content::list_formats::PackageFaults,
 }
 
 #[derive(Default)]
@@ -2472,7 +2471,6 @@ impl CampaignDocument {
             campaign,
             path: entry.path.clone(),
             baseline,
-            package_faults: content::list_formats::package_faults(&text, entry),
             text,
             selections,
         })
@@ -4652,6 +4650,18 @@ mod tests {
         for tasks in [
             "- [x] P ^not-a-uuid".to_owned(),
             "- [?] P".to_owned(),
+            "- [x ] P".to_owned(),
+            "- [ x] P".to_owned(),
+            "- [x ] P ^bad".to_owned(),
+            "- x] P".to_owned(),
+            "- [x [[Guide]]".to_owned(),
+            "- [ x [[Guide]]".to_owned(),
+            "- [x]P".to_owned(),
+            "-[x] P".to_owned(),
+            "*\t[X] Guide".to_owned(),
+            "- [x] P^bad".to_owned(),
+            format!("- [x] P^{package}"),
+            format!("- [x] Old name^{package}"),
             "- [x P".to_owned(),
             "- [[Guide]]".to_owned(),
             "- [?] Q\n- [?] P".to_owned(),
@@ -4674,6 +4684,16 @@ mod tests {
             format!("- [ ] P ^{package}\n  - Only: [[unclosed"),
             "- [?] Q".to_owned(),
             "- [x] Unrelated ^bad".to_owned(),
+            "- [x ] Q".to_owned(),
+            "- x] Q".to_owned(),
+            "- [x [[Q]]".to_owned(),
+            "-[x] Q".to_owned(),
+            "-[ ] P".to_owned(),
+            "See -[x] P".to_owned(),
+            "- [ ] P^bad".to_owned(),
+            format!("- [x] P^{q}"),
+            format!("- [x] Q^{q}"),
+            format!("- [ ] P ^{package}\n- [x ] Guide"),
             format!("- [ ] Q ^{q}\n- [x] Q ^{q}"),
             format!("- [?] P ^{q}\n- [ ] P ^{package}"),
         ] {
@@ -4684,6 +4704,15 @@ mod tests {
         let chosen = routes(&both);
         assert!(chosen.lists("item:needed"));
         assert!(review(&chosen).is_none());
+
+        // A caret can be part of a real package name.
+        let literal =
+            crate::library::create_module(&root.path().join("book"), "P^bad", "book").unwrap();
+        choose("- [x] P^bad");
+        assert_eq!(
+            review(&routes(&[both[0].clone(), literal])).as_ref(),
+            Some(&back)
+        );
     }
 
     #[test]
