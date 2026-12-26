@@ -142,6 +142,13 @@ fn same_identity(a: &Item, b: &Item) -> bool {
         && a.origin == b.origin
 }
 
+/// With unchanged links, only items and marked tables can change the loot choices.
+fn changes_loot(old: &Item, new: &Item) -> bool {
+    let marked = |item: &Item| item.entry.body.contains(splat::content::ROLLS_MARKER);
+    new.entry.kind == "item"
+        || (new.is_private() && old.entry.body != new.entry.body && (marked(old) || marked(new)))
+}
+
 pub(super) fn roots<'a>(
     modules: &'a [Module],
     campaign: Option<&'a Campaign>,
@@ -457,6 +464,7 @@ impl ContentIndex {
         item.lower = name.to_lowercase();
         let mut next = self.clone();
         next.items[at] = Arc::new(item);
+        next.loot = Default::default();
         next.tables = Arc::new(Tables::of(&next));
         next
     }
@@ -571,7 +579,6 @@ impl ContentIndex {
         let mut next = Self {
             generation: next_made(),
             spell_cache: Default::default(),
-            loot: Default::default(),
             ..self.clone()
         };
         let (mut gone, mut notes) = (None, Vec::new());
@@ -657,6 +664,15 @@ impl ContentIndex {
                 }
             }
             next.put(at, item);
+        }
+        // A new name or alias can change the link that selects an item.
+        if !in_place
+            || canvases
+            || read
+                .iter()
+                .any(|&at| changes_loot(&self.items[at], &next.items[at]))
+        {
+            next.loot = Default::default();
         }
         if in_place {
             read.retain(|&at| next.items[at].in_world());

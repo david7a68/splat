@@ -198,14 +198,22 @@ impl Table {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static TABLE_KEY_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn tables_in<'a>(notes: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<Table> {
-    let mut tables: Vec<Table> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut tables = Vec::new();
     for (path, body) in notes {
         for found in marked_tables(body) {
             let Ok(Marker { key, dice, per }) = found.marker else {
                 continue;
             };
-            if tables.iter().any(|table| table.key == key) {
+            #[cfg(test)]
+            TABLE_KEY_PROBES.set(TABLE_KEY_PROBES.get() + 1);
+            if !seen.insert(key.clone()) {
                 continue;
             }
             let (rows, problem) = match table_rows_at(&dice, &found.rows) {
@@ -436,6 +444,33 @@ pub fn table_rows_at(dice: &str, rows: &[Vec<String>]) -> Result<Vec<(usize, Rol
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_keys_are_checked_once_across_the_campaign() {
+        let sizes = [128, 20_000];
+        let visits = sizes.map(|count| {
+            let notes: Vec<_> = (0..count).map(|n| {
+                let path = format!("Gifts/{n:05}.md");
+                let text = format!("<!-- splat:rolls key=gift{n} dice=1d2 -->\n\n| d2 | Gift |\n|---|---|\n| 1–2 | A net |\n");
+                (path, text)
+            }).collect();
+            let files = notes.iter().map(|(path, body)| (path.as_str(), body.as_str()));
+            TABLE_KEY_PROBES.set(0);
+            let tables = tables_in(files.chain([("Twin.md", notes[0].1.as_str())]));
+            assert_eq!(tables.len(), count);
+            assert_eq!(tables[0].path, notes[0].0);
+            assert_eq!(tables[count - 1].path, notes[count - 1].0);
+            TABLE_KEY_PROBES.get()
+        });
+        eprintln!("table key probes at 128 and 20,000 notes: {visits:?}");
+        assert!(
+            visits
+                .iter()
+                .zip(sizes)
+                .all(|(&seen, count)| (1..=count + 1).contains(&seen)),
+            "table key probes at 128 and 20,000 notes: {visits:?}"
+        );
+    }
 
     #[test]
     fn small_dice_tables_cover_each_total_once_and_keep_source_rows() {
