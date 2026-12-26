@@ -1249,8 +1249,7 @@ impl CampaignLinks {
         folder: String,
         cx: &mut App,
     ) -> kit::MadeFile {
-        let relative = indexed_path(&campaign.path, &made.path);
-        let written = Changed::note(campaign.id, &relative);
+        let written = Changed::note(campaign.id, &indexed_path(&campaign.path, &made.path));
         let _ = self.in_root(cx, |root| {
             root.app.lookup.files_written(written.clone());
             Ok(())
@@ -1260,8 +1259,7 @@ impl CampaignLinks {
         let campaign = campaign.clone();
         let unmake = move |cx: &mut App| {
             campaign
-                .read_folder()
-                .and_then(|folder| folder.other_campaigns.check_destination(&relative))
+                .check_files([made.path.as_path()])
                 .map_err(UnmakeError::Retry)?;
             attach::unmake(&made)?;
             let _ = root.update(cx, |root, cx| {

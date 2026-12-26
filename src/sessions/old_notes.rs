@@ -399,8 +399,8 @@ impl Sessions {
             self.acts
                 .swap_at(id, page, words, "Undo use as sessions", move |sessions| {
                     let step = undo.clone();
-                    sessions.with_timeline(id, move |sessions, book| {
-                        let ids = sessions.may_swap(&step, book)?;
+                    sessions.with_timeline(id, move |sessions, book, runs| {
+                        let ids = sessions.may_swap(&step, book, runs)?;
                         let removing = book.removing_sessions(ids);
                         sessions.write_old(step, removing)
                     })
@@ -417,7 +417,12 @@ impl Sessions {
     }
 
     /// Check the files and keep the IDs that this write will remove.
-    fn may_swap(&mut self, step: &Step, book: &Book) -> Result<BTreeSet<Uuid>, String> {
+    fn may_swap(
+        &mut self,
+        step: &Step,
+        book: &Book,
+        runs: &SavedRuns,
+    ) -> Result<BTreeSet<Uuid>, String> {
         let files = step.files.lock().unwrap_or_else(PoisonError::into_inner);
         let paths: BTreeSet<_> = files
             .files()
@@ -450,7 +455,7 @@ impl Sessions {
             if ids.len() != paths.len() {
                 return Err("The session files changed. Check the files and try again.".into());
             }
-            self.may_remove_sessions(book, &ids, None)?;
+            self.may_remove_sessions(book, runs, &ids, None)?;
         }
         Ok(ids)
     }

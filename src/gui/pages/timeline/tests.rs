@@ -4,7 +4,9 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Query, Shell, pointer};
-use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
+use crate::gui::pages::sessions::tests::{
+    bad_fight_links, change_note_outside, new_session, new_session_on_page, session_file,
+};
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH};
 use crate::sessions::page::PlanAct;
 use crate::timeline::{Event, Kind, Moment};
@@ -1313,12 +1315,40 @@ fn journey_form_layout() {
         shell.settle();
         shell.expect_unclipped("Clear the check for Day 3");
         shell.capture_step("timeline-hits__dated-check");
+
+        shell.click("Close details");
+        shell.replace_in("Search the timeline", "");
+        new_session_on_page(shell, "The Crossing");
+        let session = shell.selected_session().unwrap();
+        shell.click("id:nav-Timeline");
+        edit(shell, id, |event| {
+            event.session = Some(session);
+            event.checks[0].words = "16 · [[Bridge Ambush]] waits by the quarry.".into();
+        });
+        assert_eq!(event(shell, id).session, Some(session));
+        shell.click(&row(id));
+        shell.settle();
+        assert!(
+            shell.has_target("Plan “Bridge Ambush”"),
+            "{:?}",
+            crate::gui::kit::probe::names()
+        );
+        shell.scroll_into_view("Plan “Bridge Ambush”");
+        shell.expect_unclipped("Plan “Bridge Ambush”");
+        change_note_outside(shell, |_, text| bad_fight_links(text));
+        shell.scroll_into_view("Clear the check for Day 1");
+        shell.expect_no_target("Plan “Bridge Ambush”", "unreadable fight links");
+        shell.expect_contains("carried_fights");
+        shell.expect_unclipped("Clear the check for Day 1");
+        shell.capture_layout("invalid-carry-journey");
+        let scroll = shell.read(|root| root.pages.timeline.form.max_offset().y);
         (
             all.size.width,
             title.size.width,
             max_offset,
             view.size.height,
             beside && fits,
+            scroll,
         )
     });
     assert!(sizes.compact.0 < sizes.compact.1, "Roll all fits its words");
@@ -1326,6 +1356,7 @@ fn journey_form_layout() {
     assert!(sizes.minimum.2 > sizes.narrow.2 && sizes.compact.2 > sizes.desktop.2);
     assert!(sizes.narrow.1 < sizes.desktop.1, "{sizes:?}");
     assert!(sizes.desktop.3 < sizes.tall.3);
+    assert!(sizes.minimum.5 > sizes.narrow.5 && sizes.compact.5 > sizes.desktop.5);
     assert!(
         sizes.full_4k.4,
         "Notes beside the form and all checks in view"
@@ -1411,6 +1442,17 @@ fn a_journeys_checks() {
     shell.type_in("Assign session", "Crossing");
     shell.press("enter");
     dismiss(&mut shell);
+    change_note_outside(&mut shell, |_, text| bad_fight_links(text));
+    shell.scroll_into_view("Enter a roll for Day 3");
+    shell.expect_no_target(
+        "Plan “Bridge Ambush”",
+        "the plan has unreadable fight links",
+    );
+    shell.expect_contains("carried_fights");
+    shell.capture_step("invalid-carry-timeline");
+    change_note_outside(&mut shell, |_, text| {
+        text.replace("carried_fights: my notes\n", "")
+    });
     shell.click("Plan “Bridge Ambush”");
     shell.expect_words("Added “Bridge Ambush” to the plan.");
     dismiss(&mut shell);
@@ -2691,6 +2733,31 @@ fn the_timeline_at_each_window_size() {
             "notes below their title: {heading:?} {note:?}"
         );
         let events = ids(shell);
+        // Check each frame. The next draw can put a note that wrapped over the row below
+        // back in place before the pointer moves again.
+        let bargain = row(&events[events.len() - 5]);
+        let rest = row(&events[events.len() - 4]);
+        let story = || {
+            use crate::gui::kit::probe;
+            let note = probe::text_bounds(|text| text.starts_with("Mara agreed")).unwrap();
+            let event = probe::find(&bargain).unwrap();
+            (event, note, probe::find(&rest).unwrap())
+        };
+        let before = story();
+        let (event, note, next) = before;
+        assert!(note.bottom() <= event.bottom() && event.bottom() <= next.top());
+        for at in [
+            event.center(),
+            note.center(),
+            gpui::point(note.left(), event.bottom() - px(0.5)),
+            gpui::point(note.left(), event.bottom() + px(0.5)),
+            gpui::point(event.left() - px(4.), event.bottom()),
+        ] {
+            shell.input_frame(pointer::hover(at));
+            assert_eq!(story(), before, "pointer moving to {at:?}");
+            shell.display_frame(Duration::from_millis(16));
+            assert_eq!(story(), before, "pointer at rest at {at:?}");
+        }
         let dock = &events[events.len() - 3];
         hover_gap(shell, dock);
         shell.capture_step("timeline-story__gap");
@@ -2874,7 +2941,7 @@ fn the_timeline_at_each_window_size() {
         shell.capture_step("timeline-length__read");
         shell.scroll_into_view(NOTES);
         let height = shell.expect_bounds(NOTES, "the notes").size.height;
-        (
+        let view = (
             height,
             shell.whole_rows("timeline-row-t-"),
             width,
@@ -2882,7 +2949,30 @@ fn the_timeline_at_each_window_size() {
             reading,
             search,
             whole,
-        )
+        );
+        // The last row fits exactly until a press on the row above adds the warning.
+        shell.press("enter");
+        shell.replace_in("How long", "soon");
+        shell.update_and_notify(|root| {
+            let (_, list) = root.pages.timeline.column.as_ref().unwrap();
+            let last = list.bounds_for_item(events.len()).unwrap();
+            list.scroll_by(last.bottom() - list.viewport_bounds().bottom());
+        });
+        shell.settle();
+        let before = shell.expect_unclipped(&row(&rest));
+        let other = events.last().unwrap();
+        shell.click(&row(other));
+        shell.settle();
+        assert_eq!(selected(shell).as_ref(), Some(other));
+        shell.expect_unclipped(&row(other));
+        let after = shell.expect_unclipped(&row(&rest));
+        assert!(
+            after.size.height > before.size.height,
+            "the warning has its own line"
+        );
+        shell.expect_text(Query::under(format!("timeline-row-{rest}"), &warning));
+        shell.capture_layout("timeline-warning-after-click");
+        view
     });
     assert_eq!(views.full_4k.6, 2, "each fact has room");
     assert!(views.minimum.6 < 2, "the last fact gives way to the title");

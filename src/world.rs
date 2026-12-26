@@ -57,7 +57,8 @@ use serde_yaml_ng::{Mapping, Value};
 use splat::character::stable_id;
 use splat::content::links::with_edits;
 use splat::content::{
-    Entry, Reference, art::FORMATS, overrides::Overrides, resource_key, written::Written as Read,
+    Entry, Reference, art::FORMATS, hidden, overrides::Overrides, resource_key,
+    written::Written as Read,
 };
 use splat_campaign::file_batch as batch;
 use splat_campaign::timeline;
@@ -197,11 +198,6 @@ pub fn image_words(found: &ImageFound, target: &str, name: impl Fn(&str) -> Stri
             format!("(Image not found: {})", name(target))
         }
     }
-}
-
-pub(crate) fn hidden(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
 }
 
 pub fn scan_reaches(root: &Path, folder: &Path) -> bool {

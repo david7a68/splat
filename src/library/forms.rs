@@ -340,10 +340,7 @@ impl Library {
         let text = note_text(self.new_entry.name.trim(), &self.new_entry.kind, None);
         let path = self.new_entry.path();
         if let Owner::Campaign(campaign) = &owner {
-            campaign
-                .read_folder()?
-                .other_campaigns
-                .check_destination(&path)?;
+            content::check_campaign_note(&root, campaign.id, &path)?;
         }
         let used = !self.new_entry.not_used;
         #[allow(clippy::disallowed_methods, reason = "create an entry in a free file")]

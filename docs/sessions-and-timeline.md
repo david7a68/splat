@@ -160,6 +160,21 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   The link opens the file in Obsidian. You can also use a path with `.md`,
   the encounter ID or a unique name. Each link plans one fight.
 - Select **Start fight** to enter setup or **Resume fight** to open a paused fight.
+  If the plan uses the same encounter twice, the numbers follow the order in the note.
+  Start either one first. The other stays in the plan. Ticking a task under a fight
+  keeps its place. You can edit directions for a fight that appears once. For repeated
+  fights, give each line a unique block ID such as `^dusk` before you start setup.
+  If you remove one of two identical lines, the other can stay pending even after play.
+  You can use **Carry over** several times before you resume a paused fight or setup.
+  If you wrote the same item once in each plan, **Carry over** can use the line you
+  wrote. It keeps separate setups on separate lines. If you continue a fight in another
+  session without using **Carry over**, it can complete a matching line there. The words
+  must match and the line must have no setup of its own. If you choose **Start another
+  fight** on a row, playing the new fight completes that row. The earlier setup stays in
+  **Encounters**. If you start from **Encounters**, Splat uses the first line for that
+  encounter that has no setup. The fight takes that line’s travel day. If all the
+  lines have setups, the fight follows the last event and each line stays in the plan.
+  Once you start round one, deleting an older setup cannot change which line you played.
   **Pause fight** on the run page returns to the page where you opened it.
   In setup, choose **Close fight** in the **Fight** menu. After the fight ends, choose it beside the title.
 - Open a row to read the event's title, length, place and notes or the
@@ -187,7 +202,12 @@ The previous session stays as it was. The result has an Undo.
 
 If Splat asks you to check the properties of a session note, `carried_from` holds the
 previous session’s ID. The list in `carried_parts` can contain `recap`, `plan` and
-`threads`. Keep other words in the body of the note.
+`threads`. For a paused fight or setup, `carried_fights` links the saved fight to its
+line in this plan. Keep other words in the body of the note.
+
+If Splat cannot read those fight links, **Events** and **Fights and groups** name the
+note and hide its planned fights. You can still edit the note, use groups and follow the
+session’s events. Restore the property in the named file to see the planned fights again.
 
 A word after the title says where a session stands: **Planned**, **In play** or
 **Played**. Quick notes, automatic World
@@ -247,8 +267,11 @@ Open **Rest** in **Events**. Each part has a short and a long rest.
   record a rest on **Timeline**. Recording alone changes no HP. To count
   a long rest, select **Start at full HP** in the result or tick **Party
   starts at full HP** on the event. The rest needs a session. In a future
-  session it waits until you play that session or a newer one. Clear the
-  tick to keep the event without that effect. This never changes sheets.
+  session it waits until you play that session. Once its date has passed,
+  starting a newer session also counts the rest. **Resume play** continues
+  the same session. Clear the tick to keep the event without its effect.
+  If you restore a rest with **Undo**, it keeps its place in play order.
+  Later fights still count. This never changes sheets.
 - **Now** applies the rest to the session in play and adds its event. The heading says whether
   it also goes to D&D Beyond. A long rest counts for starting HP. A short rest spends no
   Hit Dice. The DM screen and **Party** offer the same actions. Before sending, Splat gives the
@@ -422,6 +445,8 @@ When the list updates, select the new name.
 **Undo separating `filename`** puts the files back as they were. Splat keeps
 the new session if removing it would leave work without a session. For example,
 if you recorded part of the game in that session, the recording needs it.
+If you started a fight from the plan, Splat keeps the session so you can
+resume the unfinished fight, even before round one.
 The same check applies to **Undo use as sessions**.
 
 **Undo delete** restores the original files and links, even after you delete the

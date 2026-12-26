@@ -142,10 +142,7 @@ fn top(
         .when_some(begin_focus, |button, handle| button.focus_handle(handle))
         .blocked(blocked.clone())
         .on_click(kit::clicked(cx, |root| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.page.show(Panel::Reference);
-                run.run_command(Command::Begin);
-            }
+            root.app.begin_round_one(root.app.sessions.current());
         }));
     let acts = kit::h_flex()
         .gap(theme::S)

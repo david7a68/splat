@@ -4681,15 +4681,14 @@ fn browse_loot_sources() {
             && visible.full_4k >= visible.tall,
         "a taller browser shows more items: {visible:?}"
     );
-    for (width, height) in [(960, 1080), (1200, 1400)] {
-        let mut shell = Shell::sized("loot-sources", Seed::Loot, width as f32, height as f32);
-        ready(&mut shell);
-        reads_done(&mut shell);
-        open_encounter(&mut shell, crate::fixtures::RUN);
+    let linked = |shell: &mut Shell| {
+        ready(shell);
+        reads_done(shell);
+        open_encounter(shell, crate::fixtures::RUN);
         shell.click("Roll on a table for the encounter");
         shell.click_through(&["Choose gems", "Roll now"]);
         shell.scroll_into_view("Add to loot");
-        shell.capture(&format!("loot-sources__00-preview__{width}x{height}"));
+        shell.capture_step("loot-sources__00-preview");
         shell.click_through(&[
             "Clear roll",
             "All items for the encounter",
@@ -4706,7 +4705,7 @@ fn browse_loot_sources() {
         shell.click("Increase loot quantity");
         shell.scroll_into_view("Add Veilglass Lantern to loot");
         shell.click("Add Veilglass Lantern to loot");
-        let lines = loot(&mut shell);
+        let lines = loot(shell);
         let line = lines.last().expect("an item in the draft");
         assert_eq!(
             splat_encounters_ui::loot_editor::shown(line),
@@ -4721,26 +4720,63 @@ fn browse_loot_sources() {
             "the saved encounter keeps the displayed item's quantity and target"
         );
         shell.click("Open Veilglass Lantern in Lookup");
-        shell.capture(&format!("loot-sources__03-linked__{width}x{height}"));
+        shell.capture_step("loot-sources__03-linked");
         assert!(!shell.has_text(|text| text.contains("The items changed")));
         assert_eq!(
             shell.lookup_entry_name().as_deref(),
             Some("Veilglass Lantern"),
         );
+        let header = |shell: &mut Shell| {
+            let saved = shell.expect_text(crate::design::SaveWord::Saved.words().into());
+            let save = shell.expect_unclipped("Save encounter");
+            let split = shell.expect_unclipped("Resize Lookup column").left();
+            for button in ["Resume fight", "Start another fight"] {
+                let fight = shell.expect_unclipped(button);
+                assert!(
+                    !saved.intersects(&fight) && !save.intersects(&fight) && fight.right() <= split,
+                    "save state {saved:?} and Save {save:?} must clear {button} {fight:?} before Lookup at {split:?}"
+                );
+            }
+            (
+                shell.expect_unclipped("Encounter name").top(),
+                shell.whole_rows("loot-suggest-item:"),
+            )
+        };
+        let view = header(shell);
+        if shell.size().height == px(1400.) {
+            for w in [1080., 1140., 1160., 1220., 1260., 1440., 1540., 1600.] {
+                shell.resize(w, 1400.);
+                header(shell);
+            }
+            shell.resize(1200., 1400.);
+        }
         shell.click("Close Lookup");
         shell.click("id:encounter-back");
         let text = std::fs::read_to_string(&note).unwrap();
         let edited = text.replace("## Loot", "A new clue.\n\n## Loot");
         assert_ne!(edited, text);
         std::fs::write(&note, edited).unwrap();
-        reload(&mut shell);
-        open_encounter(&mut shell, crate::fixtures::RUN);
-        assert_eq!(loot(&mut shell), lines);
+        reload(shell);
+        open_encounter(shell, crate::fixtures::RUN);
+        assert_eq!(loot(shell), lines);
         shell.expect_no_target(
             "Undo add loot",
             "the old addition belongs to the previous draft",
         );
-    }
+        view
+    };
+    linked(&mut Shell::sized("loot-sources", Seed::Loot, 1200., 1400.));
+    let views = crate::gui::harness::layouts("loot-sources", Seed::Loot, linked);
+    let top = views.map(|view| view.0);
+    let items = views.map(|view| view.1);
+    assert!(
+        top.compact < top.narrow && top.desktop < top.compact && top.full_4k < top.tall,
+        "a wider header needs fewer lines above the name: {top:?}"
+    );
+    assert!(
+        items.narrow > items.minimum && items.tall > items.desktop && items.full_4k >= items.tall,
+        "a taller editor shows more items: {items:?}"
+    );
 }
 
 fn expect_save_key(shell: &mut Shell, owner: &str) {

@@ -10,6 +10,7 @@ use crate::design::{self, SaveWord, Status, memo::Changed};
 use crate::processing::settings::{ProcessingSettings, SettingsLink};
 use crate::processing::{self, Job, Request};
 use crate::recording::{Health, Recorder};
+use crate::saved_runs::SavedRuns;
 use crate::state_context::StateContext;
 use crate::timeline::{self, Book};
 use crate::{encounters::PlanFight, persistence::Campaign};
@@ -323,7 +324,13 @@ impl Sessions {
         Names::of(self.campaign.as_ref())
     }
 
-    pub fn poll(&mut self, ctx: &StateContext, active: Option<&Campaign>, book: &mut Book) {
+    pub fn poll_with_runs(
+        &mut self,
+        ctx: &StateContext,
+        active: Option<&Campaign>,
+        book: &mut Book,
+        runs: impl FnOnce() -> SavedRuns,
+    ) {
         if self.campaign.as_ref().map(Campaign::place) != active.map(Campaign::place) {
             self.open_campaign(active);
         } else if self.campaign.as_ref() != active {
@@ -333,7 +340,7 @@ impl Sessions {
         self.acts.open(self.page_shown());
         self.link_book(book);
         book.open(self.folder.as_deref());
-        self.answer_identity_undo(book);
+        self.answer_identity_undo(book, runs);
         self.follow_fight(book);
         self.move_run_here(book);
         self.follow_run_that_stays(book);
@@ -1001,6 +1008,11 @@ impl Sessions {
 
 #[cfg(any(test, feature = "test-support"))]
 impl Sessions {
+    /// A fixture without saved fights.
+    pub fn poll(&mut self, ctx: &StateContext, active: Option<&Campaign>, book: &mut Book) {
+        self.poll_with_runs(ctx, active, book, SavedRuns::default);
+    }
+
     pub fn simulate_job(&mut self, progress: processing::Progress) {
         let session = self.selected.expect("an open session");
         let path = self.recordings[0].path.clone();
@@ -2031,16 +2043,18 @@ mod tests {
     }
 
     fn undo_identity(sessions: &mut Sessions, book: &mut Book, label: &str) -> Option<String> {
-        undo(sessions, label).or_else(|| finish_identity_undo(sessions, book, label))
+        undo(sessions, label)
+            .or_else(|| finish_identity_undo(sessions, book, label, SavedRuns::default()))
     }
 
     fn finish_identity_undo(
         sessions: &mut Sessions,
         book: &mut Book,
         label: &str,
+        runs: SavedRuns,
     ) -> Option<String> {
         let walks = splat_content::content::work::folders_walked();
-        sessions.answer_identity_undo(book);
+        sessions.answer_identity_undo(book, || runs);
         assert_eq!(splat_content::content::work::folders_walked(), walks);
         sessions
             .acts
@@ -2056,6 +2070,7 @@ mod tests {
             "event",
             "synced",
             "continued fight",
+            "unfinished fight",
             "processing",
             "scene",
             "parked draft",
@@ -2085,6 +2100,7 @@ mod tests {
             sessions.open(new);
             sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
             match work {
+                "unfinished fight" => {}
                 "event" => {
                     book.add(Kind::Travel, Some(new));
                 }
@@ -2148,7 +2164,23 @@ mod tests {
             let label = "Undo separating Second.md";
             assert_eq!(undo(&mut sessions, label), None);
             // Sync can change the folder after the key and before the next poll.
+            let mut runs = SavedRuns::default();
             match work {
+                "unfinished fight" | "other" => {
+                    use crate::encounter_run::{PlanPlace, SavedRunInfo, Standing};
+                    let session = if work == "other" { note.id } else { new };
+                    let mut setup =
+                        SavedRunInfo::fixture("Setup.json", "Ford", Standing::Unfinished);
+                    setup.id = Some(Uuid::new_v4());
+                    setup.round = 0;
+                    setup.plan = Some(PlanPlace {
+                        session,
+                        key: "dusk".into(),
+                        copies: 1,
+                        single: true,
+                    });
+                    runs = SavedRuns::new(vec![setup]);
+                }
                 "changed files" => {
                     fs::copy(&copy, note.path.with_file_name("Third.md")).unwrap();
                 }
@@ -2157,7 +2189,7 @@ mod tests {
                 }
                 _ => {}
             }
-            let refused = finish_identity_undo(&mut sessions, &mut book, label);
+            let refused = finish_identity_undo(&mut sessions, &mut book, label, runs);
             if work == "other" {
                 assert_eq!(refused, None);
                 assert_eq!(fs::read(&copy).unwrap(), fs::read(&note.path).unwrap());

@@ -54,9 +54,17 @@ fn planned_key(encounter: Uuid) -> String {
     format!("planned:{encounter}")
 }
 
-fn read(body: &str, session: Uuid, book: &Book, before: Option<Uuid>, files: Files<'_>) -> Rows {
+fn read(
+    carried: super::plan::FightLinks,
+    body: &str,
+    session: Uuid,
+    book: &Book,
+    before: Option<Uuid>,
+    files: Files<'_>,
+) -> Rows {
     let words = Words {
         session: Some(session),
+        carried,
         path: None,
         headings: &crate::sessions::headings(body),
         linked: &[],
@@ -76,7 +84,7 @@ fn plan_line(book: &Book, journey: &str, chosen: &checks::Planned) -> String {
 /// The words with `line` before the first fight still to come, else at the end of the plan.
 fn plan_first(body: &str, line: &str, rows: &Rows) -> Result<String, NotShown> {
     let mut words = body.to_owned();
-    let Some(first) = rows.fight_line(None) else {
+    let Some(first) = rows.fight_line(None, None) else {
         insert_in_plan(&mut words, line)?;
         return Ok(words);
     };
@@ -183,7 +191,67 @@ impl Sessions {
         &mut self.travel
     }
 
-    /// The mark of the next plan line of this encounter, as the file is now.
+    /// The plan and encounter as they stand at this read.
+    fn fight_plan(
+        &mut self,
+        session: Option<Uuid>,
+        fight: &RoadFight,
+        book: &Book,
+        before: Option<Uuid>,
+    ) -> Option<(Rows, usize)> {
+        let session = session?;
+        let path = self.gv_note_of(session)?.path.clone();
+        let disk = std::fs::read_to_string(&path).ok()?;
+        // A fresh choice can still be waiting for autosave. Use the open note
+        // only while the file still has the words that the DM edited.
+        let draft = self.draft.as_ref().filter(|draft| {
+            draft.note_id() == Some(session)
+                && draft.path == path
+                && draft.autosaves()
+                && draft.file_text() == Some(&disk)
+        });
+        let text = draft.map_or(disk, |draft| draft.text());
+        let at = fight.targets.run_fight(fight.source?)?;
+        let files = Files {
+            targets: &fight.targets,
+            runs: &fight.runs,
+            read: [None; 2],
+        };
+        let body = crate::sessions::body_of(&text);
+        let links = super::carry::fights(&text, session, self.relative_file(&path));
+        let rows = read(links, body, session, book, before, files);
+        Some((rows, at))
+    }
+
+    pub fn first_free_at_start(
+        &mut self,
+        book: &mut Book,
+        session: Option<Uuid>,
+        fight: &RoadFight,
+    ) -> Option<crate::encounter_run::PlanPlace> {
+        let session = session?;
+        if fight.runs.open()?.plan.is_some()
+            || !book.read_if_changed()
+            || book.unreadable().is_some()
+        {
+            return None;
+        }
+        let (rows, at) = self.fight_plan(Some(session), fight, book, None)?;
+        rows.first_free(at, session)
+    }
+
+    fn planned_line(
+        &mut self,
+        session: Option<Uuid>,
+        fight: &RoadFight,
+        book: &Book,
+        before: Option<Uuid>,
+    ) -> Option<crate::sessions::PlanLink> {
+        let (rows, at) = self.fight_plan(session, fight, book, before)?;
+        let place = fight.runs.open().and_then(|run| rows.local(run));
+        rows.fight_line(Some(at), place).cloned()
+    }
+
     pub fn road_mark(
         &mut self,
         session: Option<Uuid>,
@@ -191,17 +259,7 @@ impl Sessions {
         book: &Book,
         before: Option<Uuid>,
     ) -> Option<checks::RoadMark> {
-        let session = session?;
-        let note = self.gv_note_of(session)?;
-        let text = std::fs::read_to_string(&note.path).ok()?;
-        let at = fight.targets.run_fight(fight.source?)?;
-        let files = Files {
-            targets: &fight.targets,
-            runs: &fight.runs,
-            read: [None; 2],
-        };
-        let rows = read(&text, session, book, before, files);
-        checks::marked(&rows.fight_line(Some(at))?.words).1
+        self.planned_line(session, fight, book, before)?.mark
     }
 
     /// Where a fight that starts now is played, from the files as they are now. `None` for a
@@ -213,7 +271,17 @@ impl Sessions {
         fight: &RoadFight,
     ) -> Option<Result<(checks::RoadMark, timeline::Within), &'static str>> {
         let read = book.read_if_changed() && book.unreadable().is_none();
-        let mark = self.road_mark(session, fight, book, None)?;
+        let selected = fight.runs.open().and_then(|run| run.plan.as_ref());
+        if selected.is_some_and(|place| !place.has_line() || Some(place.session) != session) {
+            return None;
+        }
+        let Some(line) = self.planned_line(session, fight, book, None) else {
+            selected?;
+            return Some(Err(
+                "Splat cannot find the chosen plan line. This fight follows the last event.",
+            ));
+        };
+        let mark = line.mark?;
         if !read {
             return Some(Err(
                 "Splat cannot read its travel check now, so this fight follows the last event.",
@@ -274,22 +342,30 @@ impl Sessions {
         chosen: &checks::Planned,
         files: Files<'_>,
     ) -> Result<(), String> {
-        let at = book.position(journey);
-        let note = at.and_then(|at| book.events()[at].session);
-        let note = note.filter(|note| self.gv_note_of(*note).is_some());
-        let note = note.ok_or("Plan line not added. This journey’s session note is gone.")?;
+        let gone = "Plan line not added. This journey’s session note is gone.";
+        let event = &book.events()[book.position(journey).ok_or(gone)?];
+        let note = event.session.ok_or(gone)?;
+        let path = self.gv_note_of(note).ok_or(gone)?.path.clone();
+        let file = self.relative_file(&path);
         let line = plan_line(book, journey, chosen);
         let name = &chosen.name;
         let mut said = String::new();
         let mut there = false;
-        let written = self.write_note(note, |body| {
-            let rows = read(body, note, book, None, files);
-            there = rows.plans(&chosen.name) == Some(true);
-            if there {
-                return Err(ActFault::LineChanged);
-            }
-            said = said_of_plan(body, format!("Added “{name}” to the plan."));
-            Ok(plan_first(body, &line, &rows)?)
+        let written = self.with_note(note, |draft| {
+            draft.change(note, false, |head, body| {
+                let links = super::carry::fights(head, note, &file);
+                let rows = read(links, body, note, book, None, files);
+                there = rows.plans(name).ok_or_else(|| {
+                    rows.fight_problem()
+                        .map(|why| ActFault::Why(why.to_owned()))
+                        .unwrap_or(ActFault::LineChanged)
+                })?;
+                if there {
+                    return Err(ActFault::LineChanged);
+                }
+                said = said_of_plan(body, format!("Added “{name}” to the plan."));
+                Ok((head.to_owned(), plan_first(body, &line, &rows)?))
+            })
         });
         if there {
             return Ok(());

@@ -8,6 +8,7 @@ pub mod matching;
 pub mod memo;
 pub mod recovery;
 pub mod stamp;
+pub mod watch;
 
 pub fn normalise_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains('\r') {

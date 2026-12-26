@@ -488,6 +488,16 @@ impl Splat {
         }
     }
 
+    pub(crate) fn begin_round_one(&mut self, session: Option<Uuid>) {
+        let fight = self.road_fight();
+        let place = self
+            .sessions
+            .first_free_at_start(&mut self.timeline, session, &fight);
+        if let Some(run) = self.encounters.run_mut() {
+            run.begin_on(place);
+        }
+    }
+
     /// A planned fight that a journey's check wrote enters the Timeline at that check.
     fn road_of_entering_fight(
         &mut self,
@@ -523,7 +533,8 @@ impl Splat {
     /// Where the party stands in the session being played, from the Timeline and the last
     /// fight's file.
     fn update_carry(&mut self) {
-        let session = self.sessions.current();
+        // Build the session index before looking up the places of the waiting rests.
+        let session = self.sessions.gv_list_playing();
         let active = self.campaigns.active_campaign();
         let directory = active
             .as_ref()
@@ -542,8 +553,7 @@ impl Splat {
             return;
         }
         self.carry_key = Some(key);
-        let waiting = self.timeline.waiting_rests();
-        let waits_in: Vec<_> = waiting.filter_map(|event| event.session).collect();
+        let waits_in: Vec<_> = self.timeline.waiting_sessions().collect();
         self.rest_waits = !waits_in.is_empty();
         let active_id = self.campaigns.active_id();
         let remembered = active_id.map(|campaign| self.party.remembered_order(campaign));
@@ -558,8 +568,7 @@ impl Splat {
             sessions.play.started = None;
         }
         let with_page = session.map(|id| sessions.ordered_by(&waits_in, id, book));
-        let mut over = waits_in;
-        over.retain(|id| !sessions.is_to_come(Some(*id), book));
+        let over = sessions.sessions_over(&waits_in, book);
         let plays = (over, with_page.unwrap_or_default());
         let saved = |run| {
             let saved = self.encounters.saved_party(run)?;
@@ -1423,10 +1432,23 @@ impl Splat {
 
     pub(crate) fn plan_act(&mut self, act: PlanAct) {
         use encounters::ListAction;
+        let from = match &act {
+            PlanAct::StartPlanned(_, place) => Some(place.session),
+            PlanAct::Resume(_, from) => *from,
+            _ => None,
+        };
+        if let Some(from) = from
+            && let Err(why) = self.sessions.check_planned_fight(from)
+        {
+            return self.sessions.fight_not_opened(why);
+        }
         let session = self.sessions.gv_selected();
         match act {
             PlanAct::StartFight(path) => self.act_on_fight(ListAction::Run(path)),
-            PlanAct::Resume(run) => self.act_on_fight(ListAction::Resume(run)),
+            PlanAct::StartPlanned(path, place) => {
+                self.act_on_fight(ListAction::StartPlanned(path, place))
+            }
+            PlanAct::Resume(run, _) => self.act_on_fight(ListAction::Resume(run)),
             PlanAct::ContinueFight(run) => self.act_on_fight(ListAction::ContinueFight(run)),
             PlanAct::WholeRun(path) => {
                 self.open_fight(|page, open| page.open_saved_run(&path, open))
@@ -1483,9 +1505,13 @@ impl Splat {
     /// starts and the error says why. The answer is the play that started.
     pub(crate) fn fight_on_screen(
         &mut self,
+        planned: Option<Uuid>,
         open: impl FnOnce(&mut encounters::Encounters, &persistence::Campaign),
     ) -> Result<Option<(Uuid, String)>, String> {
         let play = self.sessions.play_with_fight()?;
+        if let Some(session) = planned {
+            self.sessions.check_planned_fight(session)?;
+        }
         let opened = self.fight_opened(open).and_then(|()| self.fight_goes_on());
         opened.map_err(|why| why.unwrap_or_else(|| "The fight did not start.".to_owned()))?;
         // An encounter that waits for the DM opens its editor, not a fight.
@@ -1580,7 +1606,10 @@ impl Splat {
         self.sessions.running = running;
         self.processing.poll(ctx);
         self.processing.recording_now = self.sessions.recording();
-        self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);
+        self.sessions
+            .poll_with_runs(ctx, open.as_ref(), &mut self.timeline, || {
+                self.encounters.saved_runs()
+            });
         // The index of another campaign would make each note of this one a new note.
         let of_open = |index: &std::sync::Arc<lookup::ContentIndex>| {
             let read = index.campaign.as_ref().map(|campaign| campaign.id);

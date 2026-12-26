@@ -151,6 +151,252 @@ fn parallel_directory_reads_preserve_order_errors_and_external_edits() {
 }
 
 #[test]
+fn a_save_follows_the_campaigns_on_its_path() {
+    for compare in [false, true] {
+        check_campaign_saves(compare);
+    }
+}
+
+fn check_campaign_saves(compare: bool) {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = &dir.path().join("Home");
+    let campaign = |id| {
+        let fields = format!(
+            "splat_id: {id}\nsplat_kind: campaign\nsplat_name: Sample\nsplat_namespace: sample\n"
+        );
+        formats::fixture("Campaign.md", &fields, "").unwrap()
+    };
+    let owner = Uuid::from_u128(1);
+    let own = campaign(owner);
+    let visitor = Uuid::from_u128(2);
+    let other = campaign(visitor);
+    let manifest = root.join("Campaign.md");
+    let nested = root.join("Archive/Game.md");
+    let path = "Archive/Sessions/One.md";
+    fs::create_dir_all(root.join("Archive/Sessions")).unwrap();
+    fs::write(&manifest, &own).unwrap();
+    fs::write(root.join(path), "At the mill.").unwrap();
+    let read = || {
+        let folder = read_campaign(root, Some(owner)).unwrap();
+        if compare {
+            let slot = folder_slot(root, Some(owner));
+            slot.paths.lock().unwrap().as_mut().unwrap().compare_files();
+        }
+        folder
+    };
+    read();
+    let walks = work::folders_walked();
+    let check = || check_campaign_note(root, owner, path);
+    check().unwrap();
+    fs::write(&nested, &other).unwrap();
+    assert!(check().unwrap_err().contains(path));
+    check_campaign_note(root, owner, "Sessions/Two.md").unwrap();
+    fs::write(&nested, &own).unwrap();
+    check().expect("An in-place edit restored the same owner");
+    fs::write(&nested, &other).unwrap();
+    assert!(check().unwrap_err().contains(path));
+    fs::remove_file(&manifest).unwrap();
+    assert!(check().unwrap_err().contains(path));
+    fs::remove_file(&nested).unwrap();
+    check().unwrap();
+    assert_eq!(work::folders_walked(), walks, "Only the ancestors changed");
+
+    // A completed save replaces one directory entry. Its next check reads no note.
+    let reads = || work::entry_work_done()[work::EntryWork::FolderNote as usize];
+    let before = reads();
+    for words in ["The mill.", "The bridge."] {
+        check().unwrap();
+        fs::write(root.join("Archive/Sessions/.new"), words).unwrap();
+        fs::rename(root.join("Archive/Sessions/.new"), root.join(path)).unwrap();
+        campaign_note_written(root, owner, path);
+    }
+    check().unwrap();
+    assert_eq!((work::folders_walked(), reads()), (walks, before));
+
+    // A sync tool may change only the contents of an unrelated file.
+    let map = root.join("Archive/Sessions/Map.md");
+    fs::write(&map, "The quay.").unwrap();
+    read();
+    fs::write(&map, &other).unwrap();
+    check_campaign_note(root, owner, "Sessions/Two.md").unwrap();
+    assert!(
+        check().is_err_and(|reason| reason.contains(path)),
+        "the map became a different campaign in place"
+    );
+    fs::write(&map, "The quay.").unwrap();
+    check().expect("the ordinary note no longer claims the folder");
+
+    // Do not drop a sibling's update when remembering the save of One.md.
+    fs::write(root.join("Archive/Sessions/.new"), "The keep.").unwrap();
+    fs::rename(root.join("Archive/Sessions/.new"), root.join(path)).unwrap();
+    fs::write(&map, &other).unwrap();
+    campaign_note_written(root, owner, path);
+    assert!(check().is_err_and(|reason| reason.contains(path)));
+    fs::write(&map, "The quay.").unwrap();
+    check().unwrap();
+
+    // Discovery, the open campaign and the other campaign each see their own notes.
+    let extra = "Archive/Sessions/Item.md";
+    fs::write(root.join(extra), note("inn", "item", "splat_item: {}", "")).unwrap();
+    fs::write(&manifest, &own).unwrap();
+    fs::write(&nested, &other).unwrap();
+    let hidden = read();
+    assert!(hidden.note(extra).is_none());
+    assert!(hidden.text(extra).is_none());
+    assert!(!hidden.plain_notes().any(|(name, _)| name == path));
+    assert!(read_folder(root).unwrap().note(extra).is_some());
+    let visible = read_campaign(root, Some(visitor)).unwrap();
+    assert!(visible.note(extra).is_some());
+    assert!(visible.plain_notes().any(|(name, _)| name == path));
+    assert!(check().unwrap_err().contains(path));
+
+    // A batch checks the bytes even when all the stamps still match.
+    let local = Path::new("Sessions/Two.md");
+    let batch = || check_campaign_files(root, owner, [local, Path::new(path)].into_iter());
+    assert!(batch().unwrap_err().contains(path));
+    let before = reads();
+    assert!(batch().unwrap_err().contains(path));
+    assert!(reads() > before, "read the files again before a deletion");
+    fs::remove_file(&nested).unwrap();
+    batch().expect("a removed manifest no longer claims its old folder");
+    assert!(read().note(extra).is_some());
+
+    // A malformed or temporarily unreadable campaign still owns its notes.
+    for damaged in [
+        other
+            .replace("splat_name: Sample", "splat_name: \"Sample")
+            .into_bytes(),
+        other.replace("splat_namespace: sample", "").into_bytes(),
+        other.replace(&visitor.to_string(), "broken").into_bytes(),
+        vec![0xff],
+        Vec::new(),
+    ] {
+        fs::write(&nested, &other).unwrap();
+        assert!(check().is_err());
+        if let Ok(text) = std::str::from_utf8(&damaged) {
+            assert!(Entry::parse("Archive/Game.md", text).is_err(), "{text}");
+        }
+        fs::write(&nested, &damaged).unwrap();
+        assert!(
+            check().is_err(),
+            "a damaged manifest cannot release the folder"
+        );
+        assert!(batch().is_err(), "no deletion in the damaged campaign");
+        assert!(read().note(extra).is_none());
+        assert!(check().is_err());
+        check_campaign_note(root, owner, "Sessions/Two.md").unwrap();
+        fs::write(&nested, &own).unwrap();
+        check().expect("the repaired file belongs to the open campaign");
+    }
+
+    // Either a full read or a write can be first to see a damaged opening.
+    let mut released = Vec::new();
+    for first in ["\n---", "--- ", "x---", "--", " ---", "\u{feff}\n --- \r"] {
+        let damaged = other.replacen("---", first, 1);
+        assert!(Entry::parse("Archive/Game.md", &damaged).is_err());
+        for read_first in [false, true] {
+            fs::write(&nested, &other).unwrap();
+            assert!(read().note(extra).is_none());
+            fs::write(&nested, &damaged).unwrap();
+            let visible = read_first && read().note(extra).is_some();
+            let save = check().is_ok();
+            let delete = batch().is_ok();
+            if visible || save || delete || read().note(extra).is_some() {
+                released.push((first, read_first));
+            }
+            fs::write(&nested, "The quay.").unwrap();
+            check().expect("ordinary words release the folder");
+            assert!(read().note(extra).is_some());
+            batch().unwrap();
+        }
+    }
+    assert!(
+        released.is_empty(),
+        "a damaged manifest cannot release the folder: {released:?}"
+    );
+
+    // The ID survives white space around the opening, even on first load.
+    for first in ["\n---", "--- ", "\u{feff}\n --- \r"] {
+        let damaged = other.replacen("---", first, 1);
+        assert!(another_campaign(owner, "Archive/Game.md", &damaged));
+        assert!(!another_campaign(visitor, "Archive/Game.md", &damaged));
+        fs::write(&nested, damaged).unwrap();
+        assert!(read().note(extra).is_none());
+        assert!(batch().is_err());
+        fs::write(&nested, "---\ntitle: The quay\n---\nMy campaign.").unwrap();
+        assert!(read().note(extra).is_some());
+        check().unwrap();
+    }
+
+    // If only one identifying line remains, keep a known claim. With no
+    // history, a line of example text in an ordinary note claims nothing.
+    for line in ["splat_kind: campaign", "splat_id: broken"] {
+        let words = format!("An example\n{line}\n");
+        fs::write(&nested, &words).unwrap();
+        assert!(read().note(extra).is_some());
+        fs::write(&nested, &other).unwrap();
+        assert!(check().is_err());
+        fs::write(&nested, &words).unwrap();
+        assert!(batch().is_err());
+        assert!(read().note(extra).is_none());
+        fs::write(&nested, "A different note.").unwrap();
+        assert!(read().note(extra).is_some());
+        check().unwrap();
+    }
+
+    // The broken file can arrive before any read, with no usable ID.
+    fs::remove_file(&nested).unwrap();
+    read();
+    let broken = other.replace("splat_name: Sample", "splat_name: \"Sample");
+    assert!(another_campaign(owner, "Archive/Game.md", &broken));
+    assert!(!another_campaign(visitor, "Archive/Game.md", &broken));
+    fs::write(&nested, &broken).unwrap();
+    assert!(read().note(extra).is_none());
+    fs::remove_file(&nested).unwrap();
+    read();
+    fs::write(&nested, other.replace(&visitor.to_string(), "wrong")).unwrap();
+    assert!(read().note(extra).is_none());
+    let reason = check().unwrap_err();
+    assert!(reason.contains("Archive/Game.md"), "{reason}");
+    fs::remove_file(&nested).unwrap();
+    fs::write(
+        &manifest,
+        own.replace("splat_name: Sample", "splat_name: \"Sample"),
+    )
+    .unwrap();
+    assert!(read().note(extra).is_some());
+    check().expect("damage to the open manifest does not block every note");
+    fs::write(&manifest, own.replace(&owner.to_string(), "wrong")).unwrap();
+    assert!(read().note(extra).is_some());
+    batch().expect("a broken root ID does not claim a foreign campaign");
+
+    // A duplicate sorts before Campaign.md and cannot override either owner.
+    fs::write(&manifest, &own).unwrap();
+    fs::write(&nested, &other).unwrap();
+    fs::create_dir_all(root.join("Archive/Backup")).unwrap();
+    let copy = root.join("Archive/Backup/Game.md");
+    fs::write(&copy, &own).unwrap();
+    assert!(read().note(extra).is_none());
+    assert!(batch().is_err());
+    fs::write(&manifest, &other).unwrap();
+    assert!(check_campaign_note(root, owner, "Sessions/Two.md").is_err());
+    fs::remove_file(&copy).unwrap();
+    fs::write(&manifest, &own).unwrap();
+
+    // A fresh load remembers a manifest under a custom name, too.
+    fs::write(&nested, &own).unwrap();
+    read();
+    fs::write(&nested, &other).unwrap();
+    assert!(check().unwrap_err().contains(path));
+    fs::rename(root, dir.path().join("Offline")).unwrap();
+    assert!(
+        check().is_err(),
+        "A missing campaign folder cannot take a save"
+    );
+}
+
+#[test]
 fn rejects_duplicate_yaml_keys_at_any_depth_and_future_schema() {
     for extra in [
         "splat_item: {}\nsplat_name: Again",

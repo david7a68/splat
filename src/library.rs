@@ -302,16 +302,7 @@ impl Library {
             let Owner::Campaign(campaign) = owner else {
                 continue;
             };
-            let mut private = files
-                .iter()
-                .filter_map(|file| file.strip_prefix(&campaign.path).ok())
-                .peekable();
-            if private.peek().is_some() {
-                let folder = campaign.read_folder()?;
-                for path in private {
-                    folder.other_campaigns.check_destination(path)?;
-                }
-            }
+            campaign.check_files(files.iter().map(PathBuf::as_path))?;
         }
         Ok(())
     }

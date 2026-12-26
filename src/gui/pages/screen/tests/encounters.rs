@@ -3,10 +3,14 @@ use super::*;
 use crate::encounter_run::{Command, Run};
 use crate::encounters::Reveal;
 use crate::fixtures::{GROUP_GOBLINS, GROUP_RIVALS, RUN};
+use crate::gui::pages::sessions::tests::bad_fight_links;
 use crate::gui::pages::sessions::with_plan;
 
 const SHRINE: &str = "Shrine of Cinders";
 const TILE: &str = "fights-and-groups";
+const TALL: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "fights-and-groups", "col": 0, "row": 0, "cols": 4, "rows": 12, "tabs": [
+            { "id": "view", "kind": "encounters" }] } ] } ] }"#;
 const OUTCOME: &str = "The cult fled through the crypt with the bell and two captives";
 
 /// Tonight's session with a plan of two fights (each planned twice) and two groups, then each
@@ -81,6 +85,108 @@ fn link_of(key: &str) -> String {
 
 fn in_fight(shell: &mut Shell) -> usize {
     shell.read_run(|run| run.state().participants.len())
+}
+
+fn road_tasks(shell: &mut Shell) -> usize {
+    shell
+        .texts()
+        .into_iter()
+        .filter(|(text, _)| text == "Watch the road.")
+        .count()
+}
+
+fn check_plan_space(views: crate::gui::harness::Layout<(usize, gpui::Size<Pixels>)>) {
+    assert!(
+        views.compact.0 < views.desktop.0 && views.desktop.0 < views.full_4k.0,
+        "{views:?}"
+    );
+    assert!(
+        views.minimum.1.height < views.narrow.1.height
+            && views.desktop.1.height < views.tall.1.height
+    );
+    assert!(
+        views.compact.1.width < views.desktop.1.width
+            && views.desktop.1.width < views.full_4k.1.width
+    );
+}
+
+#[test]
+fn a_bad_fight_link_leaves_the_group_and_rest_in_the_plan() {
+    let views = crate::gui::harness::layouts("invalid-carry", Seed::Groups, |shell| {
+        crate::gui::pages::sessions::tests::new_session_on_page(shell, "Ash on the Road");
+        let more = "- [ ] Watch the road.\n".repeat(80);
+        let note = format!(
+            "## Plan for tonight\n\n- [[{SHRINE}]]\n- [[{GROUP_GOBLINS}]]\n- [ ] Short rest\n{more}"
+        );
+        load_note(shell, &note);
+        shell.click("Events");
+        let start = format!("Start fight: {SHRINE}");
+        shell.expect_unclipped(&start);
+        change_note_outside(shell, |_, text| bad_fight_links(text));
+        shell.expect_no_target(&start, "bad carry links");
+        shell.expect_contains("carried_fights");
+        shell.expect_unclipped(&format!("More actions for {GROUP_GOBLINS}"));
+        shell.expect_unclipped("More actions for Short rest");
+        shell.capture_layout("invalid-carry-plan");
+        let lines = road_tasks(shell);
+        shell.click("DM screen");
+        write_screen(shell, TALL);
+        shell.expect_tile_text(TILE, "carried_fights", "a problem with the plan");
+        shell.expect_unclipped("Open Session to check planned fights");
+        shell.expect_unclipped(&format!("Read group: {GROUP_GOBLINS}"));
+        shell.expect_no_target(&format!("Start fight for {SHRINE}"), "bad carry links");
+        shell.capture_layout("invalid-carry-screen");
+        let tile = tile_box(shell, TILE).size;
+        change_note_outside(shell, |_, text| {
+            text.replace("carried_fights: my notes\n", "")
+        });
+        shell.expect_unclipped(&format!("Start fight for {SHRINE}"));
+        assert_eq!(tile_box(shell, TILE).size, tile);
+        (lines, tile)
+    });
+    check_plan_space(views);
+}
+
+#[test]
+fn a_repeated_fight_in_the_plan_and_on_the_screen() {
+    let views = crate::gui::harness::layouts("repeated-fight", Seed::Groups, |shell| {
+        crate::gui::pages::sessions::tests::new_session_on_page(shell, "Ash on the Road");
+        let more = "- [ ] Watch the road.\n".repeat(80);
+        let note = format!(
+            "## Plan for tonight\n\n- [[{SHRINE}]] at dawn\n- [[{SHRINE}]] at dusk\n{more}"
+        );
+        load_note(shell, &note);
+        shell.click("Events");
+        shell.capture_layout("repeated-fight-plan");
+        let [first, second] =
+            [1, 2].map(|nth| shell.expect_unclipped(&format!("Start fight: {nth} · {SHRINE}")));
+        assert!(first.bottom() <= second.top());
+        let lines = road_tasks(shell);
+        shell.click("DM screen");
+        write_screen(shell, TALL);
+        shell.capture_layout("repeated-fight-screen");
+        let tile = tile_box(shell, TILE);
+        let [first, second] = [1, 2].map(|nth| format!("Start fight for {nth} · {SHRINE}"));
+        shell.expect_unclipped(&first);
+        shell.expect_unclipped(&second);
+        shell.click(&second);
+        assert_eq!(shell.page(), Page::Run);
+        shell.click("DM screen");
+        shell.expect_unclipped(&first);
+        shell.expect_unclipped(&format!("Back to setup for 2 · {SHRINE}"));
+        shell.click("Session");
+        let moved =
+            format!("## Plan for tonight\n\n- [[{SHRINE}]] at dusk\n- [[{SHRINE}]] at dawn\n");
+        load_note(shell, &moved);
+        shell.expect_unclipped(&format!("Back to setup: 1 · {SHRINE}"));
+        shell.expect_unclipped(&format!("Start fight: 2 · {SHRINE}"));
+        load_note(shell, &moved.replace("at dusk", "at noon"));
+        for nth in [1, 2] {
+            shell.expect_unclipped(&format!("Start fight: {nth} · {SHRINE}"));
+        }
+        (lines, tile.size)
+    });
+    check_plan_space(views);
 }
 
 #[test]
@@ -169,10 +275,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     assert!(footer_words(&mut shell).contains(&blocked), "and says why");
     // While the tile has the room, no second line is cut: not beside a blocked button with its
     // icon, and not a long outcome.
-    let tall = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
-        { "id": "fights-and-groups", "col": 0, "row": 0, "cols": 4, "rows": 12, "tabs": [
-            { "id": "view", "kind": "encounters" }] } ] } ] }"#;
-    write_screen(&mut shell, tall);
+    write_screen(&mut shell, TALL);
     shell.press("alt-1");
     let mut taken = Vec::new();
     for width in (1200..=1920).step_by(40) {
@@ -208,8 +311,13 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
                 _ => {}
             }
         });
-        shell.expect_unclipped(&format!("Back to {step} for {SHRINE}"));
-        shell.expect_unclipped(&format!("Start fight for {SHRINE}"));
+        let (back, pending) = if step == "setup" {
+            ("1 · ", "2 · ")
+        } else {
+            ("", "")
+        };
+        shell.expect_unclipped(&format!("Back to {step} for {back}{SHRINE}"));
+        shell.expect_unclipped(&format!("Start fight for {pending}{SHRINE}"));
         shell.expect_tile_text(TILE, "Low · 4 × Ember Cultist", step);
     }
 

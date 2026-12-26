@@ -133,12 +133,7 @@ impl super::State {
 
 /// Writes a session's threads of a note.
 fn change(root: &mut SplatRoot, index: &ContentIndex, (_, note, session): Key, edit: Edit) -> bool {
-    let sessions = &mut root.app.sessions;
-    let changed = sessions.change_thread(index, session, note, edit);
-    if changed {
-        root.app.world_page.reload.add(Changed::Everything);
-    }
-    changed
+    root.app.sessions.change_thread(index, session, note, edit)
 }
 
 fn add(root: &mut SplatRoot, index: &ContentIndex, key: Key) {

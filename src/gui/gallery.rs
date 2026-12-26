@@ -608,7 +608,7 @@ fn controls<V: Host>(
             "Wolf".into(),
         ))
         .child(kit::help(
-            "Shift+F10 opens the roll menu. If +3 changes in combat, focus returns to your search or the card.",
+            "Shift+F10 opens the roll menu. If +3 changes in combat, focus returns to Search, Find or the card.",
         ));
     let saved = kit::PaneStop::new("g-saved");
     let undo_save = kit::on_act(cx, |root| {
@@ -771,7 +771,7 @@ fn controls<V: Host>(
         .child(
             kit::Markdown::new(
                 "g-find-note",
-                "A ==silver key== opens the gate. A [brass key](splat-missing:Vault.canvas) opens the vault. See [[Map.pdf|the map]].",
+                "See **[[Guide.pdf|Fireball]]**, the ==silver key== and the [brass key](splat-missing:Vault.canvas).",
             )
             .find(&gallery.find),
         );

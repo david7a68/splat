@@ -222,11 +222,8 @@ impl Members {
 
     fn commit(&self, text: &str) -> Result<(), String> {
         // Check only the rule that will change, once the form has chosen its note.
-        self.campaign
-            .read_folder()?
-            .other_campaigns
-            .check_destination(&self.entry.path)?;
         let file = self.file();
+        self.campaign.check_files([file.as_path()])?;
         file_batch::write(&file, Some(self.baseline.as_bytes()), text.as_bytes())
             .map_err(|why| why.words(&file))
     }

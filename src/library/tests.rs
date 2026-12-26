@@ -982,6 +982,7 @@ fn stale_campaign_entry() -> (Bench, &'static str, PathBuf) {
     bench.frame();
     bench.open(path);
     let game = file.with_file_name("Campaign.md");
+    bench.campaign.read_folder().unwrap();
     fs::write(&game, note_text("Other", "campaign", Some("other"))).unwrap();
     (bench, path, game)
 }
@@ -990,6 +991,7 @@ fn stale_campaign_entry() -> (Bench, &'static str, PathBuf) {
 fn a_campaign_entry_stays_put_when_its_folder_changes_campaign() {
     let (mut bench, path, _) = stale_campaign_entry();
     let before = bench.files();
+    let walks = content::work::folders_walked();
     let refused = bench.library.delete(bench.at(path));
     assert_eq!(
         bench.files(),
@@ -997,6 +999,11 @@ fn a_campaign_entry_stays_put_when_its_folder_changes_campaign() {
         "Delete must not remove another campaign’s entry"
     );
     assert!(refused.is_err_and(|why| why.contains(path)));
+    assert_eq!(
+        content::work::folders_walked(),
+        walks,
+        "checking a deletion must not walk the campaign again"
+    );
 }
 
 #[test]

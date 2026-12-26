@@ -2908,6 +2908,7 @@ fn a_rest_gives_its_hp_when_its_session_is_played() {
 enum Step {
     /// Party and a new fight have this HP. 0 is full.
     Is(i64),
+    Sheet,
     Rest,
     /// The DM adds a rest on the Timeline page, and it does not count.
     Notes,
@@ -2920,15 +2921,20 @@ enum Step {
     OrderGoes,
     Untick,
     Delete,
-    UndoDelete,
+    Unassign,
+    AssignLater,
+    Shorten,
+    UndoRest,
     Words,
     Date(&'static str),
     Play,
+    UndoPlay,
     EndPlay,
     /// The button on the result of End play.
     Resume,
     /// The DM plays a newer session of today.
     Newer,
+    ReplayNewer,
     /// The older session has one more fight.
     OldFight(i64),
     Fight(i64),
@@ -2989,7 +2995,7 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
         ("sync in play", &[Rest, Play, Is(0), OrderGoes, Is(0)]),
         (
             "deleted before play",
-            &[Rest, Delete, Play, Is(12), UndoDelete, Is(0)],
+            &[Rest, Delete, Play, Is(12), UndoRest, Is(0)],
         ),
         ("a restart", &[Rest, Play, Restart, Play, Is(0)]),
         (
@@ -3057,11 +3063,90 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
                 Is(13),
             ],
         ),
+        (
+            "the next day the DM starts the newer session again",
+            // The test clock stays still. Give the older note yesterday’s date.
+            &[
+                Rest,
+                Newer,
+                Is(12),
+                EndPlay,
+                Date("2025-12-31"),
+                Is(12),
+                ReplayNewer,
+                Sheet,
+            ],
+        ),
+        (
+            "unticked before play",
+            &[Rest, Untick, Play, EndPlay, Is(12), UndoRest, Is(0)],
+        ),
+        (
+            "deleted until after play",
+            &[Rest, Delete, Play, EndPlay, Is(12), UndoRest, Is(0)],
+        ),
+        (
+            "unassigned before play",
+            &[Rest, Unassign, Play, EndPlay, Is(12), UndoRest, Is(0)],
+        ),
+        (
+            "assigned to a later session before play",
+            &[Rest, AssignLater, Play, EndPlay, Is(12), UndoRest, Is(0)],
+        ),
+        (
+            "a short rest during play",
+            &[Rest, Shorten, Play, EndPlay, Is(12), UndoRest, Is(0)],
+        ),
+        (
+            "the rest came before its session’s fight",
+            &[Rest, Delete, Play, Fight(7), EndPlay, UndoRest, Is(7)],
+        ),
+        (
+            "a later fight still comes after the rest when its tick returns",
+            &[
+                Rest,
+                Untick,
+                Play,
+                EndPlay,
+                OldFight(7),
+                Sets(13),
+                UndoRest,
+                Is(13),
+            ],
+        ),
+        (
+            "taking back the start keeps the deleted rest waiting",
+            &[Rest, Delete, Play, UndoPlay, UndoRest, Newer, Is(12)],
+        ),
+        (
+            "the rest returned and went again before the DM took the start back",
+            &[
+                Rest,
+                Delete,
+                Play,
+                UndoRest,
+                Is(0),
+                Delete,
+                UndoPlay,
+                UndoRest,
+                Newer,
+                Is(12),
+            ],
+        ),
+        (
+            "play of a newer session while the older rest is deleted",
+            &[Rest, Delete, Date(PAST), Newer, EndPlay, UndoRest, Sheet],
+        ),
+        (
+            "the DM only took back the delete of a rest written by hand",
+            &[Play, EndPlay, RestByHand, Delete, UndoRest, Is(12)],
+        ),
     ];
     let mut wrong = Vec::new();
     for (at, (case, steps)) in cases.iter().enumerate() {
         let name = format!("party-hp-each-rest-{at}");
         let (mut hero, old) = Hero::in_play(&name);
+        let sheet = hero.hp();
         hero.fights(old, 9);
         hero.dm_sets(12);
         let ends = |hero: &mut Hero| {
@@ -3077,10 +3162,15 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
             .shell
             .read_app(|app| app.timeline.path().unwrap().to_owned());
         let (mut rest, mut whole) = (String::new(), String::new());
+        let mut newer = None;
         for (nth, step) in steps.iter().enumerate() {
             match *step {
-                Is(hp) => {
-                    let hp = if hp == 0 { hero.max } else { hp };
+                Is(_) | Sheet => {
+                    let hp = match *step {
+                        Is(0) => hero.max,
+                        Is(hp) => hp,
+                        _ => sheet,
+                    };
                     let party = hero.hp();
                     let member = hero.member;
                     let fight = hero
@@ -3136,7 +3226,20 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
                 Delete => hero
                     .shell
                     .update_app(|app| assert!(app.timeline.remove(&rest, &[]))),
-                UndoDelete => hero.shell.update_app(|app| {
+                Unassign => hero
+                    .shell
+                    .update_app(|app| app.timeline.set_session(&rest, None, false)),
+                AssignLater => {
+                    let later = hero.makes_session();
+                    hero.date(later, LATER);
+                    hero.shell
+                        .update_app(|app| app.timeline.set_session(&rest, Some(later), true));
+                }
+                Shorten => hero.shell.update_app(|app| {
+                    app.timeline
+                        .set_kind(&rest, crate::timeline::Kind::ShortRest)
+                }),
+                UndoRest => hero.shell.update_app(|app| {
                     let act = app.timeline.acts.of(&rest).unwrap().id;
                     assert!(app.timeline.undo(act));
                 }),
@@ -3152,11 +3255,16 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
                 Play => hero.shell.update_app(|app| {
                     assert!(app.sessions.play_shown(tonight, &app.timeline).is_ok())
                 }),
+                UndoPlay => hero.shell.click_through(&["Session", "Undo start of play"]),
                 EndPlay => ends(&mut hero),
                 Resume => hero.shell.click_through(&["Session", "Resume play"]),
-                Newer => {
-                    let next = hero.makes_session();
-                    hero.date(next, TODAY);
+                Newer | ReplayNewer => {
+                    if matches!(step, Newer) {
+                        let next = hero.makes_session();
+                        hero.date(next, TODAY);
+                        newer = Some(next);
+                    }
+                    let next = newer.unwrap();
                     (hero.shell).update_app(|app| {
                         assert!(app.sessions.play_shown(next, &app.timeline).is_ok())
                     });
@@ -3194,6 +3302,55 @@ fn each_way_to_a_rest_gives_the_same_hp_on_party_and_in_a_fight() {
         [],
         "the case, the step, the HP, and Party with a fight"
     );
+}
+
+#[test]
+fn a_rest_taken_back_before_play_can_count_again_after_it() {
+    let (mut hero, old) = Hero::in_play("party-rest-undo-after-play");
+    hero.fights(old, 9);
+    hero.dm_sets(12);
+    assert!(hero.shell.update_app(|app| app.sessions.gv_end_play()));
+    hero.date(old, "2025-12-01");
+    let session = hero.makes_session();
+    hero.date(session, "2026-01-01");
+    hero.shell.click_through(&[
+        "Timeline",
+        "Add long rest to Timeline",
+        "Start at full HP",
+        "Party starts at full HP",
+    ]);
+    let rest = hero
+        .shell
+        .read_app(|app| app.timeline_page.selected.clone().unwrap());
+    hero.shell
+        .click_through(&["Session", "Play session", "End play", "Timeline"]);
+    assert_eq!(hero.hp(), 12);
+    hero.shell.click("Add Travel");
+    hero.shell.type_in("Title", "Ride to the mill");
+    hero.shell.press("enter");
+    hero.shell.click(&format!("id:timeline-row-{rest}"));
+    let undo = |shell: &mut Shell| {
+        let action = "Undo change to starting HP";
+        if !shell.has_target(action) {
+            shell.click("Recent actions");
+        }
+        shell.click(action);
+    };
+    undo(&mut hero.shell);
+    assert_eq!(hero.hp(), hero.max, "Undo counts the rest after play");
+    hero.shell.press("ctrl-shift-z");
+    assert_eq!(hero.hp(), 12, "Redo clears the tick");
+    undo(&mut hero.shell);
+    assert_eq!(hero.hp(), hero.max, "Undo restores it again");
+    hero.shell.press("ctrl-s");
+    let path = hero
+        .shell
+        .read_app(|app| app.timeline.path().unwrap().to_owned());
+    let file = std::fs::read_to_string(path).unwrap();
+    let saved = crate::timeline::parse(&file).unwrap();
+    let restored = saved.iter().find(|event| event.id == rest).unwrap();
+    assert!(restored.restores && restored.hp_order > 0);
+    assert!(saved.iter().any(|event| event.title == "Ride to the mill"));
 }
 
 /// A party with the member Nim Tansy, made by hand, and three sessions. The second one shows.

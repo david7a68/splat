@@ -2,6 +2,8 @@
 //! Drain the kernel queue at that point, so a write just before the check
 //! cannot still be on its way from another thread.
 use super::*;
+#[cfg(target_os = "linux")]
+use splat_content::watch::Watch;
 use std::path::Path;
 
 /// Each folder has its own coverage. A lost watch on one package costs a
@@ -9,7 +11,7 @@ use std::path::Path;
 #[derive(Default)]
 pub(super) struct Watches {
     #[cfg(target_os = "linux")]
-    folders: HashMap<PathBuf, linux::Folder>,
+    folders: HashMap<PathBuf, Watch>,
 }
 
 impl Watches {
@@ -23,9 +25,7 @@ impl Watches {
 
     fn arm(&mut self, root: &Path) {
         #[cfg(target_os = "linux")]
-        if let Some(folder) = linux::Folder::watch(root) {
-            self.folders.insert(root.to_owned(), folder);
-        }
+        self.folders.insert(root.to_owned(), Watch::start(root));
         #[cfg(not(target_os = "linux"))]
         let _ = root;
     }
@@ -35,135 +35,59 @@ impl Watches {
     pub(super) fn paths(&mut self, root: &Path) -> Option<HashSet<PathBuf>> {
         #[cfg(target_os = "linux")]
         if let Some(folder) = self.folders.get_mut(root) {
-            if let Some(paths) = folder.changes(root) {
-                return Some(paths);
-            }
-            self.folders.remove(root);
+            return folder.paths(root);
         }
         self.arm(root);
         None
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 mod linux {
     use super::*;
-    use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask};
-    use std::{fs, io, os::unix::fs::MetadataExt};
+    use std::fs;
 
-    pub(super) struct Folder {
-        events: Inotify,
-        directories: HashMap<WatchDescriptor, PathBuf>,
-        identity: (u64, u64),
-    }
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test replaces a directory to stand in for a mount"
+    )]
+    fn a_mount_below_the_root_needs_a_full_check_without_a_file_event() {
+        use crate::file_batch::outside;
+        use rustix::net::{SendFlags, send};
 
-    fn identity(path: &Path) -> Option<(u64, u64)> {
-        let meta = fs::metadata(path).ok()?;
-        Some((meta.dev(), meta.ino()))
-    }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let campaign = Campaign::local(Uuid::nil(), "Harbour", root);
+        fs::create_dir(root.join("Share")).unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let mut watches = Watches::start(&[], Some(&campaign));
+        let (source, events) = watches.folders.get_mut(root).unwrap().monitor_for_test();
+        // Leave the old directory and its watch intact. A real mount would
+        // send none of the events the rename and creation just queued.
+        fs::rename(root.join("Share"), root.join(".old")).unwrap();
+        let note = "Share/Ferry.md";
+        outside::create(root.join(note), "Mistriver.").unwrap();
+        assert!(events.read_events(&mut [0; 8192]).unwrap().count() > 0);
+        assert_eq!(watches.paths(root), Some(HashSet::new()));
+        send(&source, b"!", SendFlags::OOB).unwrap();
+        assert_eq!(
+            index.changed_on_disk(Some(&mut watches)),
+            Changed::note(campaign.id, note),
+            "a newly mounted folder can expose notes without an inotify event"
+        );
+        assert_eq!(watches.paths(root), Some(HashSet::new()));
 
-    impl Folder {
-        pub(super) fn watch(root: &Path) -> Option<Self> {
-            let mut folder = Self {
-                events: Inotify::init().ok()?,
-                directories: HashMap::new(),
-                identity: identity(root)?,
-            };
-            folder.add(root, &mut |_| {})?;
-            Some(folder)
-        }
+        // A mount elsewhere does not discard a local change.
+        let (source, _) = watches.folders.get_mut(root).unwrap().monitor_for_test();
+        let local = root.join("Pier.md");
+        outside::create(&local, "Low tide.").unwrap();
+        send(&source, b"!", SendFlags::OOB).unwrap();
+        assert_eq!(watches.paths(root), Some(HashSet::from([local])));
 
-        /// Watch each directory before listing it. A folder moved in or
-        /// created since the last check can already contain notes.
-        fn add(&mut self, root: &Path, found: &mut impl FnMut(PathBuf)) -> Option<()> {
-            // Network and FUSE mounts can accept a watch but miss remote writes.
-            // Check each directory in case a mount starts below the root.
-            let kind = rustix::fs::statfs(root).ok()?.f_type;
-            if !matches!(
-                kind,
-                libc::BTRFS_SUPER_MAGIC
-                    | libc::EXT4_SUPER_MAGIC
-                    | libc::F2FS_SUPER_MAGIC
-                    | libc::TMPFS_MAGIC
-                    | libc::XFS_SUPER_MAGIC
-            ) {
-                return None;
-            }
-            let changes = WatchMask::CREATE
-                | WatchMask::MODIFY
-                | WatchMask::ATTRIB
-                | WatchMask::CLOSE_WRITE
-                | WatchMask::MOVE
-                | WatchMask::DELETE
-                | WatchMask::DELETE_SELF
-                | WatchMask::MOVE_SELF;
-            let mask = changes | WatchMask::DONT_FOLLOW | WatchMask::ONLYDIR;
-            let id = self.events.watches().add(root, mask).ok()?;
-            if self.directories.insert(id, root.to_owned()).is_some() {
-                return None;
-            }
-            for entry in fs::read_dir(root).ok()? {
-                let entry = entry.ok()?;
-                let path = entry.path();
-                if world::hidden(&path) {
-                    continue;
-                }
-                let kind = entry.file_type().ok()?;
-                if kind.is_dir() {
-                    self.add(&path, found)?;
-                } else if !kind.is_symlink() {
-                    found(path);
-                }
-            }
-            Some(())
-        }
-
-        pub(super) fn changes(&mut self, root: &Path) -> Option<HashSet<PathBuf>> {
-            // Moving an ancestor does not notify its descendants.
-            if self.identity != identity(root)? {
-                return None;
-            }
-            let mut paths = HashSet::new();
-            let mut added = HashSet::new();
-            let mut buffer = [0; 8192];
-            loop {
-                let events = match self.events.read_events(&mut buffer) {
-                    Ok(events) => events,
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                    Err(_) => return None,
-                };
-                for event in events {
-                    let lost = EventMask::Q_OVERFLOW
-                        | EventMask::UNMOUNT
-                        | EventMask::IGNORED
-                        | EventMask::DELETE_SELF
-                        | EventMask::MOVE_SELF;
-                    if event.mask.intersects(lost) {
-                        return None;
-                    }
-                    let path = self.directories.get(&event.wd)?.join(event.name?);
-                    if world::hidden(&path) {
-                        continue;
-                    }
-                    if !event.mask.contains(EventMask::ISDIR) {
-                        paths.insert(path);
-                    } else if event
-                        .mask
-                        .intersects(EventMask::CREATE | EventMask::MOVED_TO)
-                    {
-                        added.insert(path);
-                    } else {
-                        // A watch no longer names the same readable directory.
-                        return None;
-                    }
-                }
-            }
-            for dir in added {
-                self.add(&dir, &mut |file| {
-                    paths.insert(file);
-                })?;
-            }
-            Some(paths)
-        }
+        // A lost mount monitor needs a fresh baseline and one complete check.
+        drop(watches.folders.get_mut(root).unwrap().monitor_for_test().0);
+        assert_eq!(watches.paths(root), None);
+        assert_eq!(watches.paths(root), Some(HashSet::new()));
     }
 }

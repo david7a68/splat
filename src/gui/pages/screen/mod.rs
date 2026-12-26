@@ -827,9 +827,10 @@ fn play_bar(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
 /// and the page that opens says so. A refusal changes nothing.
 fn start_fight(
     root: &mut SplatRoot,
+    planned: Option<Uuid>,
     open: impl FnOnce(&mut Encounters, &Campaign),
 ) -> Result<(), String> {
-    let Some((session, started)) = root.app.fight_on_screen(open)? else {
+    let Some((session, started)) = root.app.fight_on_screen(planned, open)? else {
         return Ok(());
     };
     planner::began(root, session);
@@ -844,8 +845,12 @@ fn start_fight(
     Ok(())
 }
 
-fn listed_fight(root: &mut SplatRoot, act: ListAction) -> Result<(), String> {
-    start_fight(root, |page, active| page.list_act(act, active))
+fn listed_fight(
+    root: &mut SplatRoot,
+    planned: Option<Uuid>,
+    act: ListAction,
+) -> Result<(), String> {
+    start_fight(root, planned, |page, active| page.list_act(act, active))
 }
 
 /// A fight that nobody planned, from a reader on any page.
@@ -853,7 +858,9 @@ pub(crate) fn fight_with(root: &mut SplatRoot, fight: &StartFight) {
     if root.app.page != crate::Page::Screen {
         return root.app.start_fight_with(fight);
     }
-    let started = start_fight(root, |page, active| page.start_fight_with(fight, active));
+    let started = start_fight(root, None, |page, active| {
+        page.start_fight_with(fight, active)
+    });
     taken(root, started);
 }
 
@@ -939,7 +946,7 @@ fn resume(
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     cx.listener(move |root, _, _, cx| {
-        let started = listed_fight(root, ListAction::Resume(target.clone()));
+        let started = listed_fight(root, None, ListAction::Resume(target.clone()));
         taken(root, started);
         cx.notify();
     })

@@ -1173,7 +1173,7 @@ impl RenderOnce for FindBar {
         drop(state);
 
         let find = handle.clone();
-        let field = TextField::new(self.child("field"), words)
+        let mut field = TextField::new(self.child("field"), words)
             .placeholder(self.placeholder.clone())
             .name("Find")
             .focus_selected(take)
@@ -1186,6 +1186,7 @@ impl RenderOnce for FindBar {
                     window.refresh();
                 }
             });
+        let query = field.find_query(window, cx);
         let count = handle
             .count_words()
             .map(|count| target(super::secondary_text(count).max_w_full(), "Find count"));
@@ -1265,7 +1266,7 @@ impl RenderOnce for FindBar {
             // The editor's bar grows upward, so its navigation stays at the bottom.
             .when(!self.editable, |bar| bar.items_start())
             .when(self.editable, |bar| bar.items_end())
-            .child(fields.child(field).children(with))
+            .child(fields.child(query).child(field).children(with))
             .child(controls)
             .into_any_element()
     }
@@ -1274,6 +1275,8 @@ impl RenderOnce for FindBar {
 #[derive(Clone)]
 pub(super) enum Target {
     Search(gpui::ElementId, Entity<InputState>),
+    /// The Find input can take the keyboard back. Its reader still handles Ctrl+F.
+    Query(Entity<InputState>),
     Text(FindHandle),
 }
 
@@ -1324,13 +1327,13 @@ pub(super) fn register(target: Target) -> impl IntoElement {
     })
 }
 
-/// Only the text input is a search. Its Clear button has its own handle.
+/// Only the query lends the keyboard. Clear and Replace have their own handles.
 pub(super) fn is_search(field: &FocusHandle, window: &Window, cx: &App) -> bool {
     let Some(layer) = super::layer::get(window, cx) else {
         return false;
     };
     layer.find.targets.iter().any(|(target, _)| match target {
-        Target::Search(_, input) => {
+        Target::Search(_, input) | Target::Query(input) => {
             let input = input.read(cx);
             input.is_editable() && input.focus_handle(cx) == *field
         }
@@ -1393,7 +1396,7 @@ pub fn fallback(
             window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
         }
         Some((Target::Text(handle), _)) => handle.open(window, cx),
-        None => return layer.is_some(),
+        None | Some((Target::Query(_), _)) => return layer.is_some(),
     }
     true
 }

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     design::{memo::Revision, resolved::Resolved},
-    encounter_run::{DeletedRun, FightSummary, RunTarget, SavedRunInfo},
+    encounter_run::{DeletedRun, FightSummary, PlanPlace, RunTarget, SavedRunInfo},
     encounters::{DraftFight, PlanFight},
     lookup::{ContentIndex, card::Destination},
     saved_runs::SavedRuns,
@@ -37,7 +37,9 @@ pub(super) use splat_session_records::encounters::{PlanNames as Targets, PlanTar
 #[derive(Clone, Debug)]
 pub enum PlanAct {
     StartFight(String),
-    Resume(RunTarget),
+    StartPlanned(String, PlanPlace),
+    /// Only a planned row needs the note that gave it its choice.
+    Resume(RunTarget, Option<Uuid>),
     ContinueFight(RunTarget),
     WholeRun(PathBuf),
     NewFight,
@@ -159,8 +161,36 @@ pub struct Row {
     pub item: Item,
     /// `None` for a rest: its line has no link.
     link: Option<PlanLink>,
-    /// The first line of its encounter.
-    first: bool,
+    /// Its number among the pending lines of this encounter. Zero for a single line.
+    ordinal: usize,
+    pub place: Option<PlanPlace>,
+    setup: Setup,
+}
+
+/// A run started outside the plan uses the first line with no setup of its own.
+enum Setup {
+    Waiting(Uuid),
+    FirstFree,
+    Other,
+}
+
+impl Row {
+    fn paused(&self) -> Option<Uuid> {
+        match self.setup {
+            Setup::Waiting(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn holds(&self, place: Option<&PlanPlace>) -> bool {
+        let Some(place) = place else {
+            return matches!(self.setup, Setup::FirstFree);
+        };
+        self.place
+            .as_ref()
+            .is_some_and(|here| here.session == place.session)
+            && self.link.as_ref().is_some_and(|link| link.matches(place))
+    }
 }
 
 pub enum What {
@@ -193,6 +223,9 @@ pub struct LogLine {
 #[derive(Default)]
 pub struct Rows {
     pub list: Vec<Row>,
+    /// None for a view with no session note. An unreadable map cannot act as an empty one.
+    pub(super) carried: Option<FightLinks>,
+    pub(super) started: HashSet<Uuid>,
     pub changes: Vec<LogLine>,
     /// The Timeline events that the note has: it links them, or What happened has a line for them.
     pub in_note: HashSet<String>,
@@ -208,6 +241,7 @@ pub struct Rows {
 /// The words of a note, for `Rows::read`.
 pub(super) struct Words<'a, 'b> {
     pub session: Option<Uuid>,
+    pub carried: FightLinks,
     pub path: Option<&'a Path>,
     pub headings: &'a Headings<'b>,
     pub linked: &'a [String],
@@ -308,51 +342,217 @@ thread_local! {
     static PLAY_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn plays(book: &Book, session: Option<Uuid>) -> impl Iterator<Item = (u64, usize, Uuid)> {
+fn plays(
+    book: &Book,
+    session: Option<Uuid>,
+) -> impl Iterator<Item = (&timeline::Event, usize, Uuid)> {
     book.of_session(session).filter_map(|(at, event)| {
         #[cfg(test)]
         PLAY_VISITS.set(PLAY_VISITS.get() + 1);
-        Some((event.played_order, at, event.played_run()?))
+        Some((event, at, event.played_run()?))
     })
 }
 
-/// How often each encounter was played in the session, by its id.
-fn played_in(
-    starts: impl Iterator<Item = Uuid>,
+/// A carried run is attached to the link as inserted in this note. The run
+/// keeps its own original choice. A later carry may put it on another line.
+pub(super) type Carried = BTreeMap<Uuid, PlanPlace>;
+pub(super) type FightLinks = Result<Carried, String>;
+
+fn local<'a>(run: &'a SavedRunInfo, carried: &'a Carried) -> Option<&'a PlanPlace> {
+    let original = run.plan.as_ref()?;
+    if !original.has_line() {
+        return Some(original);
+    }
+    run.id.and_then(|id| carried.get(&id)).or(Some(original))
+}
+
+impl PlanLink {
+    pub(super) fn place(&self, session: Uuid) -> PlanPlace {
+        PlanPlace {
+            session,
+            key: self.key.as_str().into(),
+            copies: self.copies,
+            single: self.single,
+        }
+    }
+
+    pub(super) fn matches(&self, place: &PlanPlace) -> bool {
+        self.holds(
+            (self.key == place.key.as_ref()).then_some(place.copies),
+            place.single,
+        )
+    }
+}
+
+type PlanKey = (Uuid, Option<Arc<str>>);
+
+/// Index waiting runs once for this plan. A new setup here comes before a carried one.
+#[derive(Default)]
+pub(super) struct Paused<'a> {
+    lines: HashMap<PlanKey, (&'a PlanPlace, Uuid, bool)>,
+}
+
+impl<'a> Paused<'a> {
+    pub(super) fn new(session: Option<Uuid>, carried: &'a Carried, runs: &'a SavedRuns) -> Self {
+        let here = session
+            .into_iter()
+            .flat_map(|id| runs.unfinished_from_plan(id));
+        let here = here.filter_map(|run| Some((run, run.planned_line()?, false)));
+        let earlier = carried.iter().filter_map(|(id, place)| {
+            let run = runs.unique(*id)?;
+            (run.planned_line().is_some()
+                && run.standing == crate::encounter_run::Standing::Unfinished)
+                .then_some((run, place, true))
+        });
+        let mut waiting = Self::default();
+        for (run, place, inherited) in here.chain(earlier) {
+            let Some(id) = run.id else { continue };
+            if Some(place.session) != session || runs.duplicate_on_disk(id) {
+                continue;
+            }
+            let value = (place, id, inherited);
+            waiting
+                .lines
+                .entry((run.source, Some(place.key.clone())))
+                .or_insert(value);
+            if place.single {
+                waiting.lines.entry((run.source, None)).or_insert(value);
+            }
+        }
+        waiting
+    }
+
+    pub(super) fn at(&self, source: Uuid, link: &PlanLink) -> Option<Uuid> {
+        let exact = self.lines.get(&(source, Some(link.key.as_str().into())));
+        let sole = self.lines.get(&(source, None)).filter(|_| link.single);
+        exact
+            .into_iter()
+            .chain(sole)
+            .filter(|(place, _, _)| link.matches(place))
+            .min_by_key(|(_, _, inherited)| *inherited)
+            .map(|(_, id, _)| *id)
+    }
+}
+
+/// Count by encounter before filtering out played fights. The last pending line of a
+/// repeated encounter still needs its own key. A lone ordinary line can survive edits.
+pub(super) fn fight_entries(
+    found: &Headings<'_>,
+    targets: &Targets,
+) -> Vec<crate::sessions::PlanEntry> {
+    let mut entries = plan_entries_in(found);
+    let mut single = HashMap::new();
+    for entry in &mut entries {
+        if !entry.is_fight_line(targets) {
+            continue;
+        }
+        for link in &mut entry.links {
+            if let Some(id) = targets.occurrence_id(&targets.resolve(&link.name)) {
+                single
+                    .entry(id)
+                    .and_modify(|one| *one = None)
+                    .or_insert(Some(link));
+            }
+        }
+    }
+    for link in single.into_values().flatten() {
+        link.single =
+            link.mark.is_none() && crate::sessions::block_id(link.words.trim_end()).is_none();
+    }
+    entries
+}
+
+type Choices = HashMap<Uuid, HashMap<Arc<str>, usize>>;
+
+/// A play from this plan takes its own line. Other plays can take only free lines.
+#[derive(Default)]
+pub(super) struct Played {
+    started: HashSet<Uuid>,
+    pub(super) counts: BTreeMap<Uuid, usize>,
+    chosen: Choices,
+    continued: Choices,
+    single: HashSet<Uuid>,
+}
+
+fn played_in<'a>(
+    starts: impl Iterator<Item = (&'a timeline::Event, usize, Uuid)>,
+    session: Option<Uuid>,
+    carried: &Carried,
     runs: &SavedRuns,
     carry: bool,
-) -> BTreeMap<Uuid, usize> {
-    let mut played = BTreeMap::new();
-    for run in starts {
+) -> Played {
+    let mut played = Played::default();
+    for (event, _, run) in starts {
         if carry && runs.unfinished_with_id(run).is_some() {
             continue;
         }
+        played.started.insert(run);
         let mut files = runs.with_id(run);
         if let Some(file) = files.next()
-            && files.all(|other| other.source == file.source)
+            && files.all(|other| other.source == file.source && other.plan == file.plan)
         {
-            *played.entry(file.source).or_default() += 1;
+            let Some(place) = local(file, carried) else {
+                *played.counts.entry(file.source).or_default() += 1;
+                continue;
+            };
+            if !place.has_line() {
+                continue;
+            }
+            let choices = if Some(place.session) == session {
+                if place.single {
+                    played.single.insert(file.source);
+                }
+                &mut played.chosen
+            } else if event.session != session {
+                &mut played.continued
+            } else {
+                // Playing round one elsewhere does not select a line in that plan.
+                continue;
+            };
+            choices
+                .entry(file.source)
+                .or_default()
+                .entry(place.key.clone())
+                .and_modify(|n| *n = (*n).min(place.copies))
+                .or_insert(place.copies);
         }
     }
     played
 }
 
-pub(super) fn finished_in(book: &Book, session: Uuid, runs: &SavedRuns) -> BTreeMap<Uuid, usize> {
-    played_in(
-        plays(book, Some(session)).map(|(_, _, run)| run),
-        runs,
-        true,
-    )
+pub(super) fn finished_in(
+    book: &Book,
+    session: Uuid,
+    carried: &Carried,
+    runs: &SavedRuns,
+) -> Played {
+    let session = Some(session);
+    played_in(plays(book, session), session, carried, runs, true)
 }
 
-/// Whether this plan line is still to come. Each play takes the first line of its encounter.
+/// Whether this plan line is still to come. Check the chosen lines first so a play without
+/// a choice never takes a line twice.
 pub(super) fn take_played(
-    played: &mut BTreeMap<Uuid, usize>,
-    targets: &Targets,
-    found: &Resolved<Target>,
+    played: &mut Played,
+    source: Option<Uuid>,
+    link: &PlanLink,
+    waiting: Option<Uuid>,
 ) -> bool {
-    let id = targets.occurrence_id(found);
-    let done = id.and_then(|id| played.get_mut(&id));
+    let Some(id) = source else {
+        return true;
+    };
+    let copies = |choices: &Choices| choices.get(&id)?.get(link.key.as_str()).copied();
+    // Start another fight on this row completes it even if an older setup remains.
+    if link.holds(copies(&played.chosen), played.single.contains(&id)) {
+        return false;
+    }
+    if waiting.is_some() {
+        return true;
+    }
+    if link.holds(copies(&played.continued), false) {
+        return false;
+    }
+    let done = played.counts.get_mut(&id);
     let done = done.filter(|done| **done > 0);
     done.map(|done| *done -= 1).is_none()
 }
@@ -385,18 +585,29 @@ impl Rows {
         let mut started: Vec<_> = plays(book, note.session)
             .filter(|(_, _, run)| Some(*run) != before)
             .collect();
-        let mut played = played_in(started.iter().map(|&(_, _, run)| run), runs, false);
+        let mut matching = note.carried.as_ref().ok().map(|links| {
+            let played = played_in(started.iter().copied(), note.session, links, runs, false);
+            (played, Paused::new(note.session, links, runs))
+        });
         // A group has one row, however often the plan links it.
         let mut groups = Vec::new();
-        let mut read = |name: &str, scene: bool| {
+        let mut read = |link: &PlanLink, scene: bool| {
+            let name = &link.name;
             let (found, fight) = (targets.resolve(name), targets.has_fight(name));
-            let to_come = match fight {
-                true => !scene && take_played(&mut played, targets, &found),
-                false => !groups.contains(&found),
+            let waiting = if fight {
+                let (played, paused) = matching.as_mut()?;
+                let source = targets.occurrence_id(&found);
+                let waiting = source.and_then(|id| paused.at(id, link));
+                if scene || !take_played(played, source, link, waiting) {
+                    return None;
+                }
+                waiting
+            } else {
+                if groups.contains(&found) {
+                    return None;
+                }
+                None
             };
-            if !to_come {
-                return None;
-            }
             let file = |target: &Target| targets.file(*target);
             let row = match &found {
                 Resolved::One(target @ Target::Fight(at)) => {
@@ -407,56 +618,90 @@ impl Rows {
                 }
                 Resolved::Many(all) => {
                     let paths = all.iter().map(|target| file(target).1.to_owned());
-                    (name.to_owned(), What::Many(paths.collect(), !fight))
+                    (name.to_string(), What::Many(paths.collect(), !fight))
                 }
                 Resolved::None => return None,
             };
             if !fight {
                 groups.push(found);
             }
-            Some(row)
+            Some((row.0, row.1, waiting))
         };
         let mut list = Vec::new();
-        let (mut seen, mut fights) = (HashMap::new(), HashSet::new());
-        for entry in plan_entries_in(note.headings) {
+        let (mut seen, mut fights) = (HashMap::new(), HashMap::new());
+        let mut free = HashSet::new();
+        for entry in fight_entries(note.headings, targets) {
             let item = Item::read(&lines, entry.at);
             let id = item.id(&mut seen);
             let mut rows = Vec::new();
             // A task that does not start with a fight is a scene: the note shows it.
             let scene = entry.line.is_some() && !entry.is_fight_line(targets);
             let rest = planned_rest(entry.line.as_ref());
-            rows.extend(rest.map(|rest| (rest.word().to_owned(), What::Rest(rest), None)));
+            rows.extend(rest.map(|rest| (rest.word().to_owned(), What::Rest(rest), None, None)));
             for link in entry.links {
-                let Some((name, mut what)) = read(&link.name, scene) else {
+                let Some((name, mut what, waiting)) = read(&link, scene) else {
                     continue;
                 };
                 if let What::Fight(_, day) = &mut what {
-                    let mark = checks::marked(&link.words).1;
-                    *day = mark.and_then(|mark| mark.day_words(book, note.session));
+                    *day = link
+                        .mark
+                        .as_ref()
+                        .and_then(|mark| mark.day_words(book, note.session));
                 }
-                rows.push((name, what, Some(link)));
+                rows.push((name, what, Some(link), waiting));
             }
             let moves = item_span(&lines, item.at).is_some();
-            list.extend(rows.into_iter().enumerate().map(|(nth, row)| Row {
-                first: matches!(row.1, What::Fight(at, _) if fights.insert(at)),
-                name: row.0,
-                what: row.1,
-                id: id.clone(),
-                number: nth,
-                moves,
-                item: item.clone(),
-                link: row.2,
-            }));
+            for (number, (name, what, link, waiting)) in rows.into_iter().enumerate() {
+                let ordinal = if let What::Fight(at, _) = what {
+                    let nth = fights.entry(at).or_insert(0usize);
+                    *nth += 1;
+                    *nth
+                } else {
+                    0
+                };
+                let place = link
+                    .as_ref()
+                    .zip(note.session)
+                    .map(|(link, id)| link.place(id));
+                let setup = match (&what, waiting) {
+                    (_, Some(id)) => Setup::Waiting(id),
+                    (What::Fight(at, _), None) if free.insert(*at) => Setup::FirstFree,
+                    _ => Setup::Other,
+                };
+                list.push(Row {
+                    ordinal,
+                    setup,
+                    place,
+                    name,
+                    what,
+                    id: id.clone(),
+                    number,
+                    moves,
+                    item: item.clone(),
+                    link,
+                });
+            }
         }
 
+        for row in &mut list {
+            if let What::Fight(at, _) = row.what
+                && fights[&at] == 1
+            {
+                row.ordinal = 0;
+            }
+        }
         let last = book.shape().last_play;
         let continues = started
             .iter()
             .find_map(|&(_, at, run)| (Some(run) == last).then_some(at));
-        started.sort_by_key(|(order, at, _)| std::cmp::Reverse((*order, *at)));
+        started.sort_by_key(|(event, at, _)| std::cmp::Reverse((event.played_order, *at)));
         let fights = started.into_iter().map(|(_, at, run)| (at, run));
         Self {
             list,
+            carried: Some(note.carried.clone()),
+            started: matching
+                .map(|(played, _)| played.started)
+                .unwrap_or_default(),
             changes,
             in_note: note.linked.iter().cloned().collect(),
             continues,
@@ -466,10 +711,20 @@ impl Rows {
         }
     }
 
-    /// Whether the fight or group that `name` links is still to come. `None` when `name` is not
-    /// one file.
+    pub fn fight_problem(&self) -> Option<&str> {
+        self.carried.as_ref()?.as_ref().err().map(String::as_str)
+    }
+
+    pub(super) fn local<'a>(&'a self, run: &'a SavedRunInfo) -> Option<&'a PlanPlace> {
+        local(run, self.carried.as_ref()?.as_ref().ok()?)
+    }
+
+    /// None when the name is ambiguous or the fight links cannot be read.
     pub fn plans(&self, name: &str) -> Option<bool> {
         let found = *self.targets.resolve(name).one()?;
+        if self.fight_problem().is_some() && matches!(found, Target::Fight(_)) {
+            return None;
+        }
         let is_it = |row: &Row| match row.what {
             What::Fight(at, _) => found == Target::Fight(at),
             What::Group(at) => found == Target::Group(at),
@@ -478,10 +733,27 @@ impl Rows {
         Some(self.list.iter().any(is_it))
     }
 
-    /// The first fight still to come, and the first line of encounter `fight`.
-    pub(super) fn fight_line(&self, fight: Option<usize>) -> Option<&PlanLink> {
+    /// Freeze the first free line before starting a fight outside the plan.
+    /// If every line is reserved, remember that the play took none of them.
+    pub(super) fn first_free(&self, at: usize, session: Uuid) -> Option<PlanPlace> {
+        if let Some(line) = self.fight_line(Some(at), None) {
+            return Some(line.place(session));
+        }
+        self.list
+            .iter()
+            .any(|row| matches!(row.what, What::Fight(i, _) if i == at))
+            .then(|| PlanPlace::outside(session))
+    }
+
+    /// Insertion looks for the first pending fight, even one with a setup.
+    /// A run needs its chosen line or, without a choice, the first free one.
+    pub(super) fn fight_line(
+        &self,
+        fight: Option<usize>,
+        place: Option<&PlanPlace>,
+    ) -> Option<&PlanLink> {
         let planned = |row: &&Row| match row.what {
-            What::Fight(at, _) => fight.is_none_or(|fight| fight == at),
+            What::Fight(at, _) => fight.is_none_or(|fight| fight == at && row.holds(place)),
             _ => false,
         };
         self.list.iter().find(planned)?.link.as_ref()
@@ -491,6 +763,7 @@ impl Rows {
 /// What the plan and the screen tile show for a line that plans a fight.
 pub struct PlannedFight<'a> {
     pub name: String,
+    pub place: Option<PlanPlace>,
     pub words: String,
     pub strong: Vec<Range<usize>>,
     pub members: std::borrow::Cow<'a, [crate::difficulty::Member]>,
@@ -500,7 +773,7 @@ pub struct PlannedFight<'a> {
 }
 
 /// The roster is the one that Start will use. Resume keeps its own state. The open run belongs to
-/// one line: the first of its encounter, or none when the run has its event. A paused run with an
+/// its chosen line or the first free line until the run has its event. A paused run with an
 /// event in this session belongs to that event, so the line starts a new fight.
 pub fn planned_fight<'a>(
     rows: &Rows,
@@ -510,12 +783,22 @@ pub fn planned_fight<'a>(
 ) -> PlannedFight<'a> {
     use std::borrow::Cow;
     let (fight, name) = (&plan.fights[at], row.name.clone());
+    let here = |run: Option<&SavedRunInfo>| row.holds(run.and_then(|run| rows.local(run)));
     let open = plan.open_fight.as_ref();
-    let open = open.filter(|open| row.first && open.planned == Some(at));
+    let open = open.filter(|open| open.planned == Some(at) && here(plan.saved_runs.open()));
     let elsewhere = plan.saved_runs.open().filter(|_| open.is_none());
-    let saved = fight.saved.as_ref();
+    let saved = row
+        .paused()
+        .and_then(|id| plan.saved_runs.unique(id))
+        .filter(|saved| saved.source == fight.id && here(Some(saved)))
+        .or_else(|| {
+            fight
+                .saved
+                .as_ref()
+                .filter(|saved| saved.plan.is_none() && here(Some(saved)))
+        });
     let saved = saved.filter(|saved| elsewhere.is_none_or(|run| run.path != saved.path));
-    let has_event = |run: &SavedRunInfo| rows.fights.iter().any(|(_, id)| run.id == Some(*id));
+    let has_event = |run: &SavedRunInfo| run.id.is_some_and(|id| rows.started.contains(&id));
     let saved = saved.filter(|saved| !has_event(saved));
     let draft = (plan.draft_fight)(fight.id);
     let mut words = if draft.is_some() {
@@ -552,8 +835,13 @@ pub fn planned_fight<'a>(
         Some(draft) => (draft.name, Cow::Owned(draft.summary.members)),
         None => (name, Cow::Borrowed(fight.summary.members.as_slice())),
     };
+    let name = match row.ordinal {
+        0 => name,
+        n => format!("{n} · {name}"),
+    };
     PlannedFight {
         name,
+        place: row.place.clone(),
         words,
         strong,
         members,
@@ -575,7 +863,7 @@ struct Watched {
     also: Vec<PathBuf>,
     check: u64,
     read: u64,
-    body: Result<String, PlayedFault>,
+    body: Result<(String, FightLinks), PlayedFault>,
     snapshot: Option<Snapshot>,
 }
 
@@ -600,7 +888,7 @@ impl Watched {
         path: &Path,
         also: &[PathBuf],
         root: Option<&Path>,
-    ) -> Result<String, PlayedFault> {
+    ) -> Result<(String, FightLinks), PlayedFault> {
         let name = |path: &Path| named(path, root);
         let fault = |words, next| Err(PlayedFault { words, next });
         const CHECK: &str = "Check the file, then open it in Session.";
@@ -629,7 +917,10 @@ impl Watched {
             );
             return fault(words, CHECK);
         }
-        Ok(crate::sessions::body_of(&text).to_owned())
+        Ok((
+            crate::sessions::body_of(&text).to_owned(),
+            super::carry::fights(&text, id, name(path)),
+        ))
     }
 }
 
@@ -808,7 +1099,10 @@ impl Sessions {
             return Ok(draft.body.as_str());
         }
         let read = self.reads.notes.get(&note).ok_or(None)?;
-        read.body.as_deref().map_err(Some)
+        read.body
+            .as_ref()
+            .map(|(text, _)| text.as_str())
+            .map_err(Some)
     }
 
     /// The words of a note that is not open, for a reader that keeps its place. A file that is
@@ -816,7 +1110,7 @@ impl Sessions {
     pub(super) fn read_snapshot(&mut self, note: Uuid) -> Option<Snapshot> {
         self.words_revision(note);
         let kept = self.reads.notes.get_mut(&note)?;
-        let body = kept.body.as_ref().ok()?;
+        let (body, _) = kept.body.as_ref().ok()?;
         let read = || splat_content_ui::note_draft::NoteBody::new(body).snapshot();
         Some(kept.snapshot.get_or_insert_with(read).clone())
     }
@@ -863,21 +1157,26 @@ impl Sessions {
             Err(None) => return Ok(Rc::default()),
         };
         let draft = self.draft.as_ref().filter(|_| self.selected == Some(note));
-        let (headings, linked, path);
+        let (headings, linked, path, carried);
         match draft {
             Some(draft) => {
                 headings = draft.body.headings();
                 linked = draft.body.mentions().to_vec();
                 path = Some(draft.path.as_path());
+                let file = self.relative_file(&draft.path);
+                carried = super::carry::fights(draft.header(), note, file);
             }
             None => {
                 headings = Arc::new(crate::sessions::headings(body));
                 linked = timeline::referenced_ids(body);
-                path = self.reads.notes.get(&note).map(|kept| kept.path.as_path());
+                let read = &self.reads.notes[&note];
+                path = Some(read.path.as_path());
+                carried = read.body.as_ref().map_err(Clone::clone)?.1.clone();
             }
         }
         let words = Words {
             session: Some(note),
+            carried,
             path,
             headings: &headings,
             linked: &linked,
@@ -898,6 +1197,31 @@ impl Sessions {
         let rows = Rc::new(rows);
         self.reads.rows.insert(note, (key, rows.clone()));
         Ok(rows)
+    }
+
+    /// A file can change between drawing a planned fight and pressing its button.
+    /// Use the same reader as the screen, even when this note is open.
+    pub fn check_planned_fight(&mut self, session: Uuid) -> Result<(), String> {
+        let root = self.campaign_root();
+        let note = self
+            .gv_note_of(session)
+            .ok_or("This session’s note is gone.")?;
+        let file = named(&note.path, root.as_deref());
+        let links = Watched::look(session, &note.path, &note.also, root.as_deref())
+            .map_err(|fault| fault.words)
+            .and_then(|(_, links)| links);
+        let shown = self
+            .reads
+            .rows
+            .get(&session)
+            .and_then(|(_, rows)| rows.carried.as_ref()?.as_ref().ok());
+        if links.as_ref().is_ok_and(|now| Some(now) == shown) {
+            return Ok(());
+        }
+        self.check_files();
+        Err(links
+            .err()
+            .unwrap_or_else(|| format!("The fight links in {file} changed. Check the plan again.")))
     }
 
     /// The plan of the open note.
