@@ -38,6 +38,56 @@ fn arena(root: &Path) -> Campaign {
     with_document(Campaign::local(Uuid::new_v4(), "Table", root))
 }
 
+#[test]
+fn world_words_and_facts_keep_the_encounter_catalogue() {
+    let (dir, campaign) = temp_campaign(arena);
+    let id = Uuid::new_v4();
+    let mut text = format!(
+        "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Rook\nsplat_type: npc\nsplat_status: alive\ntags: [coast]\n---\n\nKeeps watch.\n"
+    );
+    let mut before = None;
+    let mut save = |what: &str, text: String, keep| {
+        let basis = Basis::begin(&campaign, &[]);
+        let entry =
+            write_note_fixture(dir.path(), "NPCs/Rook.md", before.as_deref(), &text).unwrap();
+        assert!(entry.flags.is_empty(), "{what}: {:?}", entry.flags);
+        assert_eq!(basis.holds(&campaign, &[]), keep, "{what}");
+        before = Some(text);
+    };
+    save("new NPC", text.clone(), false);
+    for (what, from, to, keep) in [
+        ("words", "Keeps watch.", "Left town.", true),
+        ("status", "alive", "missing", true),
+        ("tags", "coast", "port", true),
+        (
+            "add a stat block",
+            "tags:",
+            "splat_stat_block: '[[Scout]]'\ntags:",
+            false,
+        ),
+        ("words with a stat block", "Left town.", "Returned.", true),
+        ("stat block", "Scout", "Guard", false),
+        ("aliases", "tags:", "aliases: [Crow]\ntags:", false),
+        ("name", "Rook", "Raven", false),
+        ("type", "npc", "location", false),
+        ("other note with a stat block", "port", "shore", true),
+        (
+            "remove the block",
+            "splat_stat_block: '[[Guard]]'\n",
+            "",
+            false,
+        ),
+        ("type with no stat block", "location", "npc", true),
+        ("date", "tags:", "splat_when: 3 days ago\ntags:", true),
+        ("NPC name without a stat block", "Raven", "Jackdaw", false),
+    ] {
+        let next = text.replace(from, to);
+        assert_ne!(next, text, "{what}");
+        text = next;
+        save(what, text.clone(), keep);
+    }
+}
+
 impl Desk {
     /// The link for the session's plan, and the new name of a group in it.
     fn plan_asks(&mut self) -> (Option<String>, Option<(String, String)>) {
@@ -3802,6 +3852,32 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         ["Zorvath Whelp", "Zorvath Shade"]
     );
     assert_eq!(found("zorvath", (Some(20.), Some(20.))), ["Zorvath King"]);
+
+    // The roster asks for repairs with each new index, even when no note has a copy.
+    let ctx = StateContext::new();
+    let repairs = |desk: &mut Desk| {
+        let index = crate::lookup::ContentIndex::load(&[], Some(&desk.active)).unwrap();
+        let copies = index.duplicate_world.len();
+        ctx.set(crate::requests::LINK_INDEX, Arc::new(index));
+        desk.page.search = "scout".into();
+        search::REPAIR_VISITS.set(0);
+        let rows = desk.page.duplicate_repairs(&ctx);
+        assert_eq!(
+            search::REPAIR_VISITS.get(),
+            copies,
+            "check only duplicate files"
+        );
+        rows
+    };
+    assert!(repairs(&mut desk).is_empty());
+    desk.write("Twin.md", &desk.text("Scout.md"));
+    let offered = repairs(&mut desk);
+    assert_eq!(offered.len(), 1);
+    let files = offered[0].files.iter().map(|(copy, ..)| copy.path());
+    assert_eq!(
+        files.collect::<BTreeSet<_>>(),
+        ["Scout.md", "Twin.md"].into()
+    );
 }
 
 /// The first search after a read, an outside edit or a save finds the new words, and only the

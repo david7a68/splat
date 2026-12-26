@@ -8,17 +8,20 @@ use std::sync::mpsc;
 const LISTED: Concern = listed;
 
 fn listed(change: &Change<'_>) -> bool {
+    if let (Side::Bytes(before), Side::Bytes(after)) = (change.before, change.after) {
+        return lists_changed(change.path, before, Some(after));
+    }
     [change.before, change.after]
         .into_iter()
         .any(|side| match side {
             Side::Unknown => true,
             Side::Absent => false,
             Side::Print(_) => content::is_note_file(change.path),
-            Side::Bytes(bytes) => lists_from(change.path, bytes),
+            Side::Bytes(bytes) => lists_changed(change.path, bytes, None),
         })
 }
 
-fn lists_from(path: &Path, bytes: &[u8]) -> bool {
+fn lists_changed(path: &Path, bytes: &[u8], other: Option<&[u8]>) -> bool {
     let name = path.file_name().and_then(|name| name.to_str());
     let (Some(name), true) = (name, content::is_note_file(path)) else {
         return false;
@@ -26,19 +29,43 @@ fn lists_from(path: &Path, bytes: &[u8]) -> bool {
     if name == "Campaign.md" {
         return true;
     }
-    let entry = std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|text| Entry::parse(name, text).ok());
-    entry.is_some_and(|entry| {
-        let kinds = [
-            "creature",
-            "encounter",
-            "encounter_group",
-            "rule",
-            "campaign",
-        ];
-        kinds.contains(&entry.kind.as_str()) || crate::world::fights(&entry)
-    })
+    let read = |bytes: &[u8]| Entry::parse(name, std::str::from_utf8(bytes).ok()?).ok();
+    let mut notes = [read(bytes), other.and_then(read)];
+    let relevant = |entry: &Entry| {
+        matches!(
+            entry.kind.as_str(),
+            "creature" | "encounter" | "encounter_group" | "rule" | "campaign"
+        ) || crate::world::fights(entry)
+    };
+    if !notes.iter().flatten().any(relevant) {
+        return false;
+    }
+    let [Some(before), Some(after)] = &mut notes else {
+        return true;
+    };
+    match (roster_fields(before), roster_fields(after)) {
+        (Some(a), Some(b)) => a != b,
+        _ => true,
+    }
+}
+
+/// A World note joins the roster through its stat block. Keep its name, aliases,
+/// identity and links. The note's own words and dates do not appear on the roster.
+fn roster_fields(entry: &mut Entry) -> Option<&Mapping> {
+    if entry.kind != "world" || !entry.flags.is_empty() || !entry.inventory.is_empty() {
+        return None;
+    }
+    let fields = &mut entry.fields;
+    fields.remove("tag");
+    fields.remove("tags");
+    let world = fields.get_mut("splat_world")?.as_mapping_mut()?;
+    for key in ["status", "when", "until"] {
+        world.remove(key);
+    }
+    if !world.contains_key("creature") {
+        world.remove("type");
+    }
+    Some(fields)
 }
 
 /// What a read started from. While it holds, the read is up to date.

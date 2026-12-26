@@ -6381,29 +6381,49 @@ fn world_continuity() {
         &carried,
         "the fourth session still has unsaved text",
     );
+    let path = crate::world::indexed_path(&shell.campaign().path, &fourth);
+    let mut previous = shell.read_app(|app| app.lookup.index().unwrap());
+    let mut followed = |shell: &mut Shell, expected: &str| {
+        shell.settle();
+        let next = shell.read_app(|app| app.lookup.index().unwrap());
+        let at = next.at_path(&path).unwrap();
+        let body = &next.items[at].entry.body;
+        assert_ne!(body, &previous.items[at].entry.body);
+        assert!(body.contains(expected), "{expected} in {body}");
+        assert_eq!(
+            next.changed_since(previous.generation()),
+            Some([].as_slice()),
+            "a thread changes only its session"
+        );
+        previous = next;
+    };
     shell.click(complete);
+    followed(&mut shell, "- [x]");
     let saved = read_note(&fourth);
     assert!(
         saved.contains("A gull stole the key.") && saved.contains(&format!("- [x] {task}")),
         "completion keeps the live draft: {saved}"
     );
     shell.click_starting("Undo tick thread");
+    followed(&mut shell, "- [ ]");
     assert_eq!(
         read_note(&fourth),
         saved.replace("- [x]", "- [ ]"),
         "Undo keeps unrelated typing"
     );
     shell.click(complete);
+    followed(&mut shell, "- [x]");
     shell.show_note(keeper);
     shell.click("Add thread…");
     shell.replace_in("Thread", "[[Ira]] will take [[Esen]] to the beacon.");
     shell.press("ctrl-s");
+    followed(&mut shell, "will take");
     let added = "Complete Ira will take Esen to the beacon.";
     shell.show_note(pilot);
     shell.expect_bounds(added, "a new thread appears on both entries");
     shell.show_note(keeper);
     shell.click_starting("Undo add thread");
-    shell.settle();
+    followed(&mut shell, "- [x]");
     shell.expect_no_target(added, "the addition was undone");
     assert_eq!(read_note(&fourth), saved);
     shell.show_note(pilot);
