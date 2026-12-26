@@ -839,17 +839,19 @@ impl Ed<'_, '_> {
             // The words of a link look as the reader draws them.
             let links = &state.host.links;
             for (range, target) in &state.shown_links {
-                let Some(to) =
-                    markdown_source::resolve(target.clone(), links.from.as_ref(), self.cx)
-                else {
-                    continue;
-                };
-                let missing = field::missing_link(&to, links, self.cx);
+                let to = markdown_source::resolve(target.clone(), links.from.as_ref(), self.cx);
+                let missing = to
+                    .as_ref()
+                    .is_some_and(|to| field::missing_link(to, links, self.cx));
                 let own = |look: &&mut TextDecoration| {
                     range.start <= look.range.start && look.range.end <= range.end
                 };
                 for look in style.decorations.iter_mut().filter(own) {
-                    markdown_source::link_words(&mut look.style, missing);
+                    if to.is_some() {
+                        markdown_source::link_words(&mut look.style, missing);
+                    } else {
+                        look.style.color = None;
+                    }
                 }
                 if missing {
                     state.missing.push(range.clone());

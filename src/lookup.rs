@@ -1080,13 +1080,13 @@ pub enum WikiLink {
 impl WikiLink {
     /// A real note or canvas takes precedence over an attachment with the same ending.
     pub fn attachment(target: &str, index: Option<&ContentIndex>, from: Option<&NoteFile>) -> bool {
-        use splat::content::links::LinkText;
-        LinkText::of(target).other_file()
+        use splat::content::links::{LinkFile, LinkText};
+        LinkText::of(target).file() == LinkFile::Attachment
             && index.is_none_or(|index| matches!(index.resolve_link(target, from), Go::Missing(_)))
     }
 
     pub fn target(raw: &str) -> String {
-        raw.trim_end_matches('\\').trim().replace(['<', '>'], "")
+        raw.replace(['<', '>'], "")
     }
 }
 
@@ -1617,8 +1617,8 @@ impl ContentIndex {
     /// Check the wiki link as written. Stripping .md first would turn a note
     /// such as Bestiary.html.md into a handout.
     pub fn link_is_missing(&self, target: &str, from: &NoteFile) -> bool {
-        use splat::content::links::LinkText;
-        !LinkText::of(target).other_file() && self.note_is_missing(target, from)
+        use splat::content::links::{LinkFile, LinkText};
+        LinkText::of(target).file() != LinkFile::Attachment && self.note_is_missing(target, from)
     }
 
     pub(crate) fn note_is_missing(&self, target: &str, from: &NoteFile) -> bool {
@@ -1732,7 +1732,6 @@ impl ContentIndex {
     }
 
     pub fn wiki_link(&self, target: &str, embed: bool, from: Option<&NoteFile>) -> WikiLink {
-        let target = target.trim_end_matches('\\').trim();
         if embed && world::is_image(target) {
             return match self.images.find(target) {
                 world::ImageFound::Found(path) => WikiLink::Link {

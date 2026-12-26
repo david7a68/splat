@@ -1052,6 +1052,7 @@ fn a_link_leads_to_the_one_note_that_it_names() {
         ("NPCs/rook.md", "Lower\n"),
         ("Room.md", "A room.\n\n## 3\n"),
         ("Canvases/Low water.canvas", "{}"),
+        ("Bestiary.html.md", "# Bestiary.html\n"),
         ("Room #3.md", "The third room.\n"),
         ("Harbour.md", &new_world("Harbour", docks, "")),
         (
@@ -1066,7 +1067,18 @@ fn a_link_leads_to_the_one_note_that_it_names() {
     ]);
     let index = load(&campaign);
     let from = NoteFile::new(Uuid::nil(), "Powers/Verori.md");
+    assert!(!WikiLink::attachment(
+        "Bestiary.html",
+        Some(&index),
+        Some(&from)
+    ));
+    assert!(WikiLink::attachment(
+        "Guide.html",
+        Some(&index),
+        Some(&from)
+    ));
     for (words, expected) in [
+        ("Bestiary.html", "Bestiary.html.md"),
         ("Verori#Culture", "Powers/Verori.md#Culture"),
         ("powers/verori", "Powers/Verori.md"),
         ("Twin", "2 notes"),

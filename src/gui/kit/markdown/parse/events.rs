@@ -195,12 +195,14 @@ impl<'a> Events<'a, '_> {
     }
 
     fn wiki(&mut self, range: Range<usize>, target: &str, embed: bool, pothole: bool) -> Wiki {
+        // The table parser leaves the escape before a label's separator on the target.
+        let target = target.trim_end_matches('\\').trim();
         let one_line = !self.note[range.clone()].contains('\n');
         // The notes of an event hold no heading, and no page shows the Timeline as one note.
         let event = |from: &NoteFile| {
             std::path::Path::new(from.path()).ends_with(splat_campaign::timeline::FILE)
         };
-        let nowhere = target.trim_start().starts_with('#') && self.inputs.from.is_none_or(event);
+        let nowhere = target.starts_with('#') && self.inputs.from.is_none_or(event);
         let index = self.inputs.index.filter(|_| one_line && !nowhere);
         if one_line
             && !(embed && crate::world::is_image(target))

@@ -590,6 +590,16 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
             "Place|Cost/<Bridge>|2 gp",
             vec![ball()],
         ),
+        (
+            "| Place | Cost |\n|---|---|\n| [[Guide.pdf\\|the guide]] | 2 gp |\n",
+            "Place|Cost/the guide|2 gp",
+            vec![],
+        ),
+        (
+            "[[Old tide.canvas|the tide]]",
+            "<the tide>",
+            vec![Missing("Old tide.canvas".into())],
+        ),
     ] {
         let blocks = indexed(note);
         assert_eq!(shown(&blocks), [expected], "{note}");

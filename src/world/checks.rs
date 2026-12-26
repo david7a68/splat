@@ -45,9 +45,13 @@ fn wiki_request(
     from: &crate::lookup::NoteFile,
     target: &str,
 ) -> Option<String> {
-    let name = splat::content::links::LinkText::of(target).name;
-    let name = super::repair_name(name, Some(from));
-    (!name.is_empty() && index.link_is_missing(target, from)).then_some(name)
+    use splat::content::links::{LinkFile, LinkText};
+    let link = LinkText::of(target);
+    if link.file() != LinkFile::Note {
+        return None;
+    }
+    let name = super::repair_name(link.name, Some(from));
+    (!name.is_empty() && index.note_is_missing(target, from)).then_some(name)
 }
 
 pub fn repair_at(
@@ -758,6 +762,9 @@ mod tests {
         let files = "[[Bestiary.html]] or [[Bestiary.html.md#Birds|our notes]]";
         assert_eq!(index.broken_link_count("[[Bestiary.html]]", &from), 0);
         assert_eq!(index.broken_link_count("[[Bestiary.html.md]]", &from), 1);
+        let canvas = "[[Old tide.canvas|the tide]]";
+        assert_eq!(index.broken_link_count(canvas, &from), 1, "missing canvas");
+        assert_eq!(repair_at(&index, &from, canvas, "Old tide.canvas"), None);
         assert_eq!(repair_at(&index, &from, files, "Bestiary.html"), Some(21));
         let link = "[our notes](Bestiary.html.md#Birds)";
         assert_eq!(repair_at(&index, &from, link, "Bestiary.html"), Some(0));
