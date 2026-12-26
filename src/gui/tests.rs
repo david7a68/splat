@@ -3157,6 +3157,11 @@ fn the_last_letters_say_what_ctrl_z_takes() {
     shell.show_page(Page::Library);
     let search = Rc::new(Cell::new(true));
     let open = search.clone();
+    let show_note = Rc::new(Cell::new(true));
+    let visible = show_note.clone();
+    let editor = shell.update(|_, window, cx| kit::NoteHandle::new("", window, cx));
+    let lines = shell.update(|_, window, cx| kit::EditorHandle::new(window, cx));
+    let (kept, multi) = (editor.clone(), lines.clone());
     let (shown, body) = (words.clone(), note.clone());
     shell.show_preview(Rc::new(move |root, _, cx| {
         let change = |at: usize| {
@@ -3170,10 +3175,11 @@ fn the_last_letters_say_what_ctrl_z_takes() {
             let field = TextField::new(FIELDS[at], now[at].clone());
             field.name(FIELDS[at]).on_change(change(at))
         };
-        let lines = TextEditor::new(FIELDS[1], now[1].clone());
+        let lines = TextEditor::new(FIELDS[1], now[1].clone()).handle(&multi);
         let links = super::links::note_links(root, cx, super::links::Host::Session(None));
         let (edits, steps, snapshot) = (body.clone(), body.clone(), body.borrow().snapshot());
         let editor = NoteEditor::new(FIELDS[2], snapshot, links)
+            .handle(&kept)
             .name(FIELDS[2])
             .rows(4)
             .on_edit(move |edit, base, _, _| {
@@ -3186,11 +3192,15 @@ fn the_last_letters_say_what_ctrl_z_takes() {
                 let mut draft = steps.borrow_mut();
                 draft.step(back).then(|| draft.snapshot())
             });
-        let column = kit::v_flex().gap(px(16.)).w(px(500.));
+        let column = kit::pane_step::form(Default::default(), |_, _| {
+            panic!("a composing Escape reached the form");
+        })
+        .gap(px(16.))
+        .w(px(500.));
         let column = column.child(line(0));
         let column = column.child(lines.name(FIELDS[1]).on_change(change(1)));
         column
-            .child(editor)
+            .children(visible.get().then_some(editor))
             .children(open.get().then(|| line(3).search()))
             .into_any_element()
     }));
@@ -3337,6 +3347,46 @@ fn the_last_letters_say_what_ctrl_z_takes() {
         }
         assert!(back.get(), "only visible edits need a question");
         assert_eq!(read(1), kept);
+    }
+
+    // The same note can come back after a different field got new words.
+    shell.press("f15");
+    let back = act(&mut shell);
+    shell.type_in(FIELDS[2], "return");
+    let before = read(2);
+    assert!(before.contains("return"));
+    show_note.set(false);
+    shell.update_and_notify(|_| {});
+    shell.expect_no_target(FIELDS[2], "Notes closed");
+    words.borrow_mut()[0] = "From disk".into();
+    shell.update_and_notify(|_| {});
+    show_note.set(true);
+    shell.update_and_notify(|_| {});
+    shell.expect_unclipped(FIELDS[2]);
+    shell.click(FIELDS[0]);
+    shell.press("ctrl-z");
+    assert!(!back.get(), "the note lost its place while hidden");
+    shell.press("ctrl-z");
+    assert!(back.get());
+    assert_eq!(read(2), before);
+
+    // No field has an Escape action here. The form still must not get that press.
+    for (at, name) in FIELDS.into_iter().take(3).enumerate() {
+        shell.click(name);
+        shell.update(|_, window, cx| match at {
+            1 => lines.compose("庭", window, cx),
+            2 => editor.compose("庭", window, cx),
+            _ => kit::field::compose_in_focused_field("庭", window, cx),
+        });
+        assert!(
+            shell.read_window(|window, _| kit::field::composing(window)),
+            "{name}"
+        );
+        shell.press("escape");
+        assert!(
+            !shell.read_window(|window, _| kit::field::composing(window)),
+            "{name}"
+        );
     }
 }
 

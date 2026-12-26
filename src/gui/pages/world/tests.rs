@@ -688,6 +688,9 @@ fn world_search_reads_place_and_type() {
     shell.press("ctrl-k");
     shell.type_text("type:");
     shell.expect_bounds("Type choices", "the values of the filter");
+    shell.update(|_, window, cx| crate::gui::kit::field::compose_in_focused_field("n", window, cx));
+    shell.press("escape");
+    shell.expect_bounds("Type choices", "the input method owns the first Escape");
     let serrin = note_id(shell, "Serrin");
     shell.click(&format!("id:world-note-{}", serrin.as_u128() as u64));
     assert_eq!(shell.selected_world_note(), Some(serrin));

@@ -32,16 +32,12 @@ struct Edits {
 /// The last edit of each field or note in this window.
 pub(super) type Typed = Vec<(ResultOrder, gpui::WeakFocusHandle)>;
 
-fn visible(field: &gpui::WeakFocusHandle, window: &Window) -> bool {
-    field.upgrade().is_some_and(|f| f.is_rendered(window))
-}
-
 /// A closed search no longer counts. Another field can still have newer edits than the act.
 pub(super) fn typed(window: &Window, cx: &App) -> Option<ResultOrder> {
     super::layer::get(window, cx)?
         .typed
         .iter()
-        .filter_map(|(at, field)| visible(field, window).then_some(*at))
+        .filter_map(|(at, field)| field.upgrade()?.is_rendered(window).then_some(*at))
         .max()
 }
 
@@ -54,7 +50,8 @@ pub(super) fn set_typed(
     cx: &mut App,
 ) {
     let edits = &mut super::layer::of(window, cx).typed;
-    edits.retain(|(_, other)| *other != *field && visible(other, window));
+    // A hidden note can come back with the same history.
+    edits.retain(|(_, other)| *other != *field && other.upgrade().is_some());
     if let Some(at) = at {
         edits.push((at, field.downgrade()));
     }
@@ -600,6 +597,15 @@ pub(super) fn empty(field: &Entity<InputState>, window: &mut Window, cx: &mut Ap
         }
         input.focus(window, cx);
     });
+}
+
+/// GPUI lets the input finish its action before it dispatches the same press to key listeners.
+/// The rendered context still says who owned that press. Stop it before a form or picker gets it.
+pub(crate) fn stop_composing_escape(event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App) {
+    let key = &event.keystroke;
+    if key.key == "escape" && !key.modifiers.modified() && composing(window) {
+        cx.stop_propagation();
+    }
 }
 
 /// Escape first ends composition, then clears a search, then leaves the picker or panel.

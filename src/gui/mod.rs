@@ -294,6 +294,9 @@ impl SplatRoot {
                 ctx.set(recovery::SUBMITTED, ());
             }
             let escape = key.key == "escape" && !key.modifiers.modified();
+            if escape && kit::field::composing(window) {
+                return;
+            }
             // A drag ends first, then a link's card. A find bar and a link picker take their own.
             let took = kit::link_card::page_key(key, window, cx)
                 || escape
@@ -1199,6 +1202,8 @@ fn begin_kit_frame(window: &mut Window, cx: &mut App) {
 
 fn window_surface() -> gpui::Div {
     div()
+        // GPUI calls the first listener even if an interceptor already took the press.
+        .capture_key_down(kit::field::stop_composing_escape)
         .capture_any_mouse_down(kit::pane_step::before_press)
         .capture_any_mouse_up(kit::pane_step::before_release)
         .child(kit::pane_step::end_frame())
@@ -1350,9 +1355,6 @@ impl SplatRoot {
                     cx.stop_propagation();
                 }
             })
-            // GPUI calls the first key listener of a path once even after an interceptor stopped
-            // the key. This empty one takes that call in place of a part's own.
-            .capture_key_down(|_, _, _| {})
             .capture_key_down(cx.listener(|root, event, window, cx| {
                 if root.app.page == Page::Sessions {
                     pages::sessions::navigate(root, event, window, cx);
