@@ -1549,13 +1549,16 @@ fn signed_in_remote_list_and_link() {
 }
 #[test]
 fn campaign_copy_registered() {
+    use std::fs;
     const NAME: &str = "Emberfall Again";
     let mut shell = settings("campaign-copy-registered", Seed::Campaign);
     let active = shell.campaign();
     let copy = active.path.with_file_name("emberfall-copy");
-    std::fs::create_dir_all(&copy).unwrap();
-    std::fs::copy(active.path.join("Campaign.md"), copy.join("Campaign.md")).unwrap();
-    let original_manifest = std::fs::read(copy.join("Campaign.md")).unwrap();
+    fs::create_dir_all(&copy).unwrap();
+    let manifest = copy.join("Campaign.md");
+    let original = active.path.join("Campaign.md");
+    fs::copy(&original, &manifest).unwrap();
+    let original_manifest = fs::read_to_string(&manifest).unwrap();
     shell.click("Add campaign");
     let path = copy.to_string_lossy().into_owned();
     shell.update_app(|app| app.campaigns.set_form_path(&path));
@@ -1570,10 +1573,50 @@ fn campaign_copy_registered() {
     );
     shell.update_app(|app| app.campaigns.set_form_path(&path));
     shell.click_through(&["id:campaign-add", "id:campaign-add"]);
+    // A copied setting can still lead back to the original, even through a relative path.
+    let alias = copy.join("Original");
+    std::os::unix::fs::symlink(&active.path, &alias).unwrap();
+    for (field, folder) in [
+        ("splat_session_folder", active.path.join("Sessions")),
+        ("splat_run_folder", active.path.join("Encounter Runs")),
+        ("splat_run_folder", "Original/Other fights".into()),
+    ] {
+        let setting = (field, Some(folder.to_str().unwrap().into()));
+        let text = crate::content_workspace::patch_fields(&original_manifest, &[setting]).unwrap();
+        fs::write(&manifest, &text).unwrap();
+        shell.click("Add as a new campaign");
+        assert_eq!(
+            shell.campaign().id,
+            active.id,
+            "{field} points to the original"
+        );
+        shell.expect_contains(field);
+        shell.expect_unclipped("Add as a new campaign");
+        if field == "splat_session_folder" {
+            shell.capture_step("campaign-copy__outside-storage");
+        }
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), text);
+        assert_eq!(fs::read_to_string(&original).unwrap(), original_manifest);
+    }
+    fs::remove_file(alias).unwrap();
+    // The DM points both folders inside the copy, one absolute, one relative.
+    let journal = copy.join("Journal");
+    fs::create_dir(&journal).unwrap();
+    let sessions = journal.to_str().unwrap();
+    let repaired = crate::content_workspace::patch_fields(
+        &original_manifest,
+        &[
+            ("splat_session_folder", Some(sessions.into())),
+            ("splat_run_folder", Some("Combat/Runs".into())),
+        ],
+    )
+    .unwrap();
+    fs::write(&manifest, &repaired).unwrap();
     shell.click("Add as a new campaign");
     assert!(shell.read_app(|app| app.campaigns.all().iter().any(|c| c.name == NAME)));
     shell.expect_no_target("Campaign name", "registering a copy closes Add");
     let registered = shell.campaign();
+    assert_eq!(crate::sessions::folder(&registered).unwrap(), journal);
     let more = format!("id:campaign-more-{}", active.id);
     shell.choose_menu(&more, "Rename…");
     shell.type_text("Emberfall revised");
@@ -1588,10 +1631,7 @@ fn campaign_copy_registered() {
     shell.click("Undo add campaign");
     assert_eq!(shell.campaign().id, active.id);
     assert_eq!(shell.campaign().name, "Emberfall revised");
-    assert_eq!(
-        std::fs::read(copy.join("Campaign.md")).unwrap(),
-        original_manifest
-    );
+    assert_eq!(fs::read(&manifest).unwrap(), repaired.as_bytes());
 }
 #[test]
 fn archive_cleanup_in_the_campaign_menu() {

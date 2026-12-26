@@ -41,7 +41,11 @@ come back to its window. It also takes the name of each campaign from its
 if a sync changes files while Splat is in front. Your unsaved work stays.
 Opening an existing campaign folder keeps its identity, settings and notes.
 If you copied a campaign folder, use **Add as a new campaign** to give it
-its own identity. The result offers **Undo add campaign**.
+its own identity. The new campaign cannot resume fights saved with the original
+campaign ID. If its session or run folder points outside the copy, update
+`splat_session_folder` or `splat_run_folder` in the copied `Campaign.md`.
+Choose folders inside the copy and use paths without symbolic links.
+The result offers **Undo add campaign**.
 
 ## D&D Beyond connection
 
