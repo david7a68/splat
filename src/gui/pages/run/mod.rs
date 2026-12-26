@@ -64,12 +64,12 @@ enum CopyOf {
 pub struct State {
     copied: Option<kit::Copied<(uuid::Uuid, u64, usize, CopyOf)>>,
     roster_scroll: gpui::ScrollHandle,
+    roster_place: Option<live::Place>,
     roster_focus: Option<gpui::FocusHandle>,
     card: std::cell::RefCell<crate::gui::pages::reader::entry::combat::Reading>,
     panel_scrolls: std::cell::RefCell<std::collections::HashMap<String, gpui::ScrollHandle>>,
     final_scroll: gpui::ScrollHandle,
     log: std::cell::RefCell<log::Shown>,
-    roster_room: f32,
     side_open: bool,
     beside_focus: Option<gpui::FocusHandle>,
     begin_focus: Option<gpui::FocusHandle>,

@@ -3352,7 +3352,9 @@ is armed the column says `HIT` and gives the chance to hit.
   (`IconButton::on_row_hover`): on the selected row, and on another row under the pointer. The actor of an armed
   action shows the action's icon there, and each of several targets shows `½`, filled when the target takes half.
 - When the roster does not fit it scrolls apart from the card. Build only the rows near the view. Each turn
-  scrolls the current and the next row into view.
+  scrolls the current and the next row into view. When a change of width gives the rows another height,
+  keep the top row and the visible selection in view where space permits. Closing Lookup restores the
+  same place unless the DM scrolled, chose a row or advanced the turn.
 
 **States** (`roster::States`). First come the HP word and what waits for the DM: a missing initiative, a conflict,
 a due save and a number. The two answers of an open save have their question: `Save? Failed · Saved`. Then death saves and concentration, the effects, and the plain conditions. When space is
