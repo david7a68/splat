@@ -61,8 +61,14 @@ pub struct Destinations {
     keys: Keys,
     /// The chosen packages that Splat could not read whole. An entry that is not found can be there.
     unread: BTreeSet<Uuid>,
-    /// Why a package choice is uncertain, and the IDs whose choices are still known.
-    uncertain: Option<(String, BTreeSet<Uuid>)>,
+    uncertain: ReturnHolds,
+}
+#[derive(Default)]
+struct ReturnHolds {
+    /// Why a package without a known choice may still be selected.
+    other: Option<String>,
+    /// An explicit answer overrides the fallback. None means the choice is clear.
+    packages: BTreeMap<Uuid, Option<String>>,
 }
 enum Return<'a> {
     Keep,
@@ -151,8 +157,12 @@ impl Destinations {
         self.unread.extend(packages);
         self
     }
-    pub fn hold_returns(mut self, why: String, known: BTreeSet<Uuid>) -> Self {
-        self.uncertain = Some((why, known));
+    pub fn hold_returns(
+        mut self,
+        other: Option<String>,
+        packages: BTreeMap<Uuid, Option<String>>,
+    ) -> Self {
+        self.uncertain = ReturnHolds { other, packages };
         self
     }
     fn owner(&self, campaign: &Path) -> Result<Uuid, String> {
@@ -185,9 +195,12 @@ impl Destinations {
         if self.holds(r) {
             return Return::Keep;
         }
-        if let Some((why, known)) = &self.uncertain
-            && !known.contains(&id)
-        {
+        let reason = self
+            .uncertain
+            .packages
+            .get(&id)
+            .unwrap_or(&self.uncertain.other);
+        if let Some(why) = reason {
             return Return::Hold(why);
         }
         if self.unread.contains(&id) {
@@ -2448,13 +2461,22 @@ mod tests {
         let together = rows(&none());
         assert_eq!(together.len(), 1);
         assert_eq!(together[0].from.len(), 2);
-        let hold = none().hold_returns("Campaign.md".into(), BTreeSet::new());
+        let hold = none().hold_returns(Some("Campaign.md".into()), BTreeMap::new());
         let held = rows(&hold);
         assert_eq!(held.len(), 2);
         for row in held {
             assert_eq!(row.change, Move::Unknown);
             assert_eq!(row.blocked.as_deref(), Some("Campaign.md"));
         }
+        let file = root.join(MANIFEST);
+        let original = fs::read(&file).unwrap();
+        fs::write(&file, separate.text(CAMPAIGN).unwrap()).unwrap();
+        let before = tree(root);
+        assert_eq!(review(root, &none(), &records), together);
+        let stale = apply(root, &hold, &records, &together);
+        assert_eq!(outcomes(&stale, &together), [Outcome::Stale]);
+        assert_eq!(tree(root), before);
+        fs::write(file, original).unwrap();
         assert_eq!(apply(root, &none(), &records, &back).done(), 1);
         let moved = read_manifest(root);
         assert_eq!(moved.routes.len(), 1);

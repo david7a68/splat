@@ -204,8 +204,9 @@ anything by themselves. `campaign_package::apply` carries out the ticked changes
   The review checks the campaign ID before using the choices in `Campaign.md`.
   If this campaign’s file is missing or a checked name has no single match, the review
   holds the moves that depend on that choice. Only a readable package file can rule out
-  an alias. The review names the missing file or the name to check. A task with an ID
-  still decides the choice for that package.
+  an alias. A damaged tick, ID or list of chosen entries can also put a return in
+  doubt. The review names the file and line to fix. A task with an ID takes priority
+  over a name, but a second ticked task with the same ID can put that choice in doubt.
   A different package that lists the ID stays a choice for the next review.
 - **Update a sheet.** Splat compares the approved routes for the sheet's saved D&D Beyond
   data with the references in its file. A sheet that still needs an approved definition can
