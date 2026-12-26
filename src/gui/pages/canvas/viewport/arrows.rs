@@ -878,37 +878,36 @@ pub(super) fn bar(
     // Two neighbouring cards can have exactly one bar height between them.
     let flush = options(px(0.));
     let options = options(gap);
+    // A label can fill the space just under a compact card. Look beyond it
+    // before accepting a position on top of the card or its focus ring.
+    let rows = || {
+        let count = (room.size.height / size.height).ceil() as usize;
+        let middle = centre.clamp(&room.origin, &last);
+        (1..=count)
+            .flat_map(|n| [-(n as f32), n as f32])
+            .map(move |n| {
+                let p = middle + point(px(0.), size.height * n);
+                Rect::new(p.clamp(&room.origin, &last), size)
+            })
+    };
+    let places = || options.into_iter().chain(rows());
     let best = spaced
-        .iter()
+        .into_iter()
         .filter(|r| {
             selected.is_none()
                 && !cards
                     .iter()
                     .any(|card| !card.is_group() && layout.rect(card).intersects(r))
         })
-        .chain(&options)
-        .chain(&flush)
+        .chain(options)
+        .chain(flush)
+        .chain(rows())
         .find(|r| !r.intersects(&at) && clear(r) && !covers_title(r))
-        .or_else(|| options.iter().find(|r| !covers_title(r) && clear(r)))
+        .or_else(|| places().find(|r| !covers_title(r) && clear(r)))
         // In a small view each side can cover a title. The name of a group goes before one of a card.
-        .or_else(|| {
-            let mut free = options.iter().filter(|r| !r.intersects(&at) && clear(r));
-            free.find(|r| !covers_group(r))
-        })
-        .or_else(|| options.iter().find(|r| !r.intersects(&at) && clear(r)))
-        .or_else(|| options.iter().find(|r| clear(r)))
-        .copied()
-        .or_else(|| {
-            // If the four nearest spots are busy, step out one row at a time.
-            let rows = (room.size.height / size.height).ceil() as usize;
-            (1..=rows)
-                .flat_map(|n| [-(n as f32), n as f32])
-                .map(|n| {
-                    let p = centre + point(px(0.), size.height * n);
-                    Rect::new(p.clamp(&room.origin, &last), size)
-                })
-                .find(clear)
-        })?;
+        .or_else(|| places().find(|r| !r.intersects(&at) && clear(r) && !covers_group(r)))
+        .or_else(|| places().find(|r| !r.intersects(&at) && clear(r)))
+        .or_else(|| places().find(clear))?;
     let origin = best.origin - view.origin;
     let bar = kit::menu::floating_bar()
         .absolute()

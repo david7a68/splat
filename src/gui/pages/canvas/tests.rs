@@ -661,7 +661,14 @@ fn obsidian_canvas_layout() {
             let count = whole_targets("Canvas item ", area);
             let original = read(shell, BOARD);
             let tide = "Canvas item The tide turns at midnight.";
+            shell.screen_reader();
+            shell.accessible("Group", "Canvas Low water");
+            shell.accessible("Group", "Canvas item North bank");
+            shell.accessible("Group", "Canvas item River.png");
+            shell.accessible("Group", "Canvas item https://example.org/river");
+            shell.accessible("Link", "https://example.org/river");
             shell.click(tide);
+            shell.expect_accessible_focus(tide);
             let grip = shell
                 .expect_unclipped("Resize The tide turns at midnight.")
                 .center();
@@ -992,6 +999,9 @@ fn obsidian_canvas_layout() {
             doc["edges"] = json!([]);
             write(shell, BOARD, &doc.to_string());
             shell.focus_window_again();
+            for name in ["Unnamed group", "Empty card", "Clues 1", "Clues 2"] {
+                shell.accessible("Group", &format!("Canvas item {name}"));
+            }
             for arrow in [false, true] {
                 if arrow {
                     shell.click("Card Setting");
@@ -1034,6 +1044,7 @@ fn obsidian_canvas_layout() {
                     shell.capture_step("world-canvas-obsidian__names");
                     shell.click("Clues 2");
                     assert_eq!(selected(shell).as_deref(), Some("right"));
+                    shell.expect_accessible_focus("Canvas item Clues 2");
                 }
             }
             doc["nodes"].as_array_mut().unwrap().truncate(1);
@@ -1231,37 +1242,67 @@ fn obsidian_canvas_layout() {
 
 #[test]
 fn note_actions_at_both_card_sizes() {
-    let mut shell = world("canvas-note-actions", 960., 640.);
-    let mut doc: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+    let views = crate::gui::harness::layouts("canvas-note-actions", Seed::Campaign, |shell| {
+        low_water(shell);
+        shell.click_through(&["World", "Canvases"]);
+        note_actions(shell);
+        let area = shell.expect_unclipped("Canvas area");
+        whole_targets("Canvas card ", area)
+    });
+    assert!(
+        views.compact < views.desktop && views.desktop < views.full_4k,
+        "more cards fit beside the plan: {views:?}"
+    );
+}
+
+fn note_actions(shell: &mut Shell) {
+    let mut doc: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
+    let clear = |shell: &mut Shell, name: &str| {
+        shell.settle();
+        let bar = shell
+            .expect_unclipped("Canvas actions")
+            .dilate(HAIRLINE_WIDTH);
+        let card = shell
+            .expect_unclipped(&format!("Canvas card {name}"))
+            .dilate(FOCUS_WIDTH);
+        assert!(
+            !bar.intersects(&card),
+            "keep the selected card clear of the bar: {card:?} {bar:?}"
+        );
+    };
     for session in [false, true] {
         if session {
-            new_session_on_page(&mut shell, "The last ferry");
+            new_session_on_page(shell, "The last ferry");
             shell.choose_menu("Left panel view", "Canvas");
         }
         for (width, height) in [(276, 280), (140, 60)] {
-            for (file, title) in [(MARA, "Card Mara Venn"), ("Gone.md", "Card Gone.md")] {
+            for (file, name) in [(MARA, "Mara Venn"), ("Gone.md", "Gone.md")] {
+                let title = &*format!("Card {name}");
                 let present = file == MARA;
                 let node = &mut doc["nodes"][0];
                 node["width"] = json!(width);
                 node["height"] = json!(height);
                 node["file"] = json!(file);
-                write(&mut shell, BOARD, &doc.to_string());
+                write(shell, BOARD, &doc.to_string());
                 shell.focus_window_again();
                 if width == 140 || !present {
                     let at = shell.expect_unclipped(title).center()
                         + point(px(0.), if width == 140 { px(30.) } else { px(50.) });
                     shell.click_at(at);
-                    assert_eq!(selected(&mut shell).as_deref(), Some("mara"));
+                    assert_eq!(selected(shell).as_deref(), Some("mara"));
                     shell.click_at_with(at, gpui::Modifiers::shift());
-                    assert!(selected(&mut shell).is_none());
+                    assert!(selected(shell).is_none());
                 }
                 shell.right_click(title);
                 if session && width == 140 {
-                    shell.capture(if present {
-                        "session-canvas__insert-menu__960x640"
+                    shell.capture_step(if present {
+                        "session-canvas__insert-menu"
                     } else {
-                        "session-canvas__reconnect-menu__960x640"
+                        "session-canvas__reconnect-menu"
                     });
+                }
+                if width == 140 {
+                    clear(shell, name);
                 }
                 let has = |name| Query::menu(name).starting().is_some();
                 assert!(
@@ -1280,8 +1321,44 @@ fn note_actions_at_both_card_sizes() {
                     "the card menu keeps every action: session {session}, width {width}, {file}"
                 );
                 shell.press("escape");
-                assert_eq!(selected(&mut shell).as_deref(), Some("mara"));
+                assert_eq!(selected(shell).as_deref(), Some("mara"));
                 assert_eq!(probe::focused().unwrap().0, shell.expect_unclipped(title));
+                if width == 140 {
+                    clear(shell, name);
+                    if present {
+                        shell.capture_step(if session {
+                            "session-canvas__selected"
+                        } else {
+                            "world-canvas__selected"
+                        });
+                    }
+                    shell.press("shift-f10 escape");
+                    shell.expect_focus(title);
+                    clear(shell, name);
+                    if session && !present {
+                        // Drag the outer grips to the limits of the viewport. The card's
+                        // inner bounds leave out its border and the parts of the grips outside it.
+                        let grips = |shell: &mut Shell| {
+                            let side = shell.expect_unclipped("Resize the width of Gone.md");
+                            let foot = shell.expect_unclipped("Resize the height of Gone.md");
+                            shell.expect_unclipped("Resize Gone.md");
+                            point(side.right(), foot.bottom())
+                        };
+                        let from = shell.expect_unclipped(title).center();
+                        let area = shell
+                            .expect_unclipped("Canvas area")
+                            .inset(SCROLL_BAR_WIDTH);
+                        let corner = area.bottom_right();
+                        let shift = corner - grips(shell);
+                        shell.drag(from, from + shift);
+                        shell.press("shift-f10 escape");
+                        shell.expect_focus(title);
+                        clear(shell, name);
+                        let moved = grips(shell);
+                        assert!((moved - corner).magnitude() <= 1., "{moved:?} {corner:?}");
+                        shell.capture_step("session-canvas__corner");
+                    }
+                }
             }
         }
     }
@@ -2014,6 +2091,8 @@ fn text_visits_finish_before_the_next_action() {
         shell.choose_menu("Left panel view", "Canvas");
         shell.type_in("New canvas", "Low water");
         shell.press("enter");
+        shell.screen_reader();
+        shell.expect_accessible_focus("Canvas Low water");
         shell.type_text("A ferry at dusk");
         shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
         shell.expect_no_target("id:rail-saved-drafts-trigger", "the card saves itself");
@@ -2025,6 +2104,15 @@ fn text_visits_finish_before_the_next_action() {
         shell.press("escape");
         shell.capture_step("session-canvas-text__saved");
         shell.click("Canvas item A ferry at dusk");
+        shell.expect_accessible_focus("Canvas item A ferry at dusk");
+        shell.press("shift-f10");
+        shell.accessible("MenuItem", "Draw arrow. Add a second card first.");
+        shell.expect_unclipped(Query::menu("Add linked note…"));
+        shell.capture_step("session-canvas-text__single-menu");
+        shell.press("escape a");
+        shell.expect_contains("Add a second card first.");
+        shell.expect_no_target("Choose target", "there is no second card");
+        shell.capture_step("session-canvas-text__single-key");
         shell.press("escape");
         shell.type_text("Another ferry");
         shell.update_and_notify(crate::gui::SplatRoot::checkpoint_for_close);
@@ -2590,7 +2678,21 @@ fn cards_and_arrows_by_key_and_menu() {
     file["nodes"].as_array_mut().unwrap().truncate(1);
     write(&mut shell, BOARD, &file.to_string());
     shell.focus_window_again();
+    shell.screen_reader();
     shell.click("Card Mara Venn");
+    let reason = "Add a second card first.";
+    assert_eq!(
+        shell.accessible("Button", "Draw arrow")["description"],
+        reason
+    );
+    shell.press("a");
+    shell.expect_contains(reason);
+    shell.expect_focus("Card Mara Venn");
+    shell.right_click("Card Mara Venn");
+    shell.accessible("MenuItem", &format!("Draw arrow. {reason}"));
+    shell.click(Query::menu("Draw arrow"));
+    shell.expect_unclipped(Query::menu("Add linked note…"));
+    shell.press("escape");
     shell.press("shift-f10 end up enter");
     shell.expect_unclipped("Find or create a note");
     shell.type_text("Fallow Reach");
@@ -2803,6 +2905,9 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     let (plain, marked) = (line(&mut shell, "The tide"), line(&mut shell, "Tell the"));
     assert_eq!(plain.size.height, marked.size.height);
     shell.capture("canvas-text-page__01-read__1200x800");
+    shell.screen_reader();
+    shell.accessible("Group", "Canvas item The bell");
+    shell.accessible("Link", "Mara Venn");
     // A drag on the words moves the card.
     let from = heading.center();
     shell.drag(from, from + point(px(40.), px(0.)));
@@ -2810,6 +2915,15 @@ fn a_text_card_reads_as_a_page_and_starts_an_arrow() {
     shell.press("ctrl-z");
     // An arrow by keyboard: its list opens at the card, and the words stay.
     shell.click_at(heading.center());
+    shell.expect_accessible_focus("Canvas item The bell");
+    shell.press("tab");
+    shell.expect_accessible_focus("Mara Venn");
+    shell.expect_unclipped(Query::link("Mara Venn"));
+    shell.press("a delete");
+    shell.expect_accessible_focus("Mara Venn");
+    assert_eq!(read(&mut shell, BOARD), file.to_string());
+    shell.press("shift-tab");
+    shell.expect_accessible_focus("Canvas item The bell");
     shell.press("a");
     assert_eq!(page(&mut shell), heading, "the words stay");
     let list = shell.expect_unclipped("Find by name, type or file");
@@ -3517,6 +3631,13 @@ fn the_board_stays_still_at_each_limit() {
                     let delta = (to - from).map(|side| (f32::from(side) / scale).round() as i32);
                     expected.insert("mara".into(), (200 + delta.x, 210 + delta.y));
                     let grip = shell.expect_bounds("Card Mara Venn", "the grip stays on screen");
+                    let bar = shell
+                        .expect_unclipped("Canvas actions")
+                        .dilate(HAIRLINE_WIDTH);
+                    assert!(
+                        !bar.intersects(&grip),
+                        "{place} {fit} {act}: {grip:?} {bar:?}"
+                    );
                     assert!(
                         (grip.center() - to).magnitude() <= 1.,
                         "{place} {fit} {act}: {grip:?} {to:?}"
