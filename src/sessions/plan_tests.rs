@@ -918,7 +918,11 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
         let another = RoadFight {
             source: fight.source,
             targets: fight.targets.clone(),
-            runs: SavedRuns::new(setups),
+            runs: SavedRuns::new(setups).with_open(Some(SavedRunInfo {
+                standing: Standing::Unfinished,
+                round: 0,
+                ..ended(&bridge, 89)
+            })),
         };
         let placed = road
             .page
@@ -940,6 +944,51 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
         for (slot, row) in rows.list.iter().enumerate() {
             assert_eq!(row.holds(None), free == Some(slot));
             assert!(row.holds(Some(lines.list[slot].place.as_ref().unwrap())));
+        }
+        // After closing the fight, deleting a setup cannot change which play
+        // the next session sees. If there was no free line, neither was played.
+        let chosen = road
+            .page
+            .it
+            .first_free_at_start(&mut road.book, session, &another)
+            .unwrap();
+        let mut closed = ended(&bridge, 89);
+        closed.plan = Some(chosen.clone());
+        let id = closed.id.unwrap();
+        assert_eq!(
+            closed.planned_line(),
+            free.and_then(|i| lines.list[i].place.as_ref())
+        );
+        let runs = SavedRuns::new(vec![closed]);
+        let mut event = timeline::Event::new("fight".into(), Kind::Encounter, session);
+        event.run = Some(id);
+        event.played_order = 1;
+        for carry in [false, true] {
+            let mut done = played_in(
+                std::iter::once((&event, 0, id)),
+                session,
+                &Carried::new(),
+                &runs,
+                carry,
+            );
+            for (i, row) in lines.list.iter().enumerate() {
+                let link = row.link.as_ref().unwrap();
+                assert_eq!(
+                    take_played(&mut done, Some(bridge.id), link, None),
+                    free != Some(i)
+                );
+            }
+        }
+        let pending = SavedRunInfo {
+            standing: Standing::Unfinished,
+            plan: Some(chosen),
+            ..ended(&bridge, 89)
+        };
+        let saved = SavedRuns::new(vec![pending.clone()]);
+        for runs in [&saved, &saved.with_open(Some(pending))] {
+            let mut owners = runs.unfinished_from_plan(session.unwrap());
+            assert_eq!(owners.next().and_then(|run| run.id), free.map(|_| id));
+            assert!(owners.next().is_none());
         }
         // Plan inserts before the first pending fight, including one with a setup.
         assert_eq!(

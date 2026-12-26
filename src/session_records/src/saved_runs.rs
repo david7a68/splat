@@ -78,7 +78,7 @@ impl SavedRuns {
         }
         if unfinished {
             self.unfinished.insert(key.clone());
-            if let Some(place) = &row.plan {
+            if let Some(place) = row.planned_line() {
                 self.by_plan
                     .entry(place.session)
                     .or_default()
@@ -95,7 +95,7 @@ impl SavedRuns {
         {
             let unfinished = row.standing == Standing::Unfinished;
             leave(&mut self.by_source, (row.source, unfinished), &key);
-            if let Some(place) = &row.plan {
+            if let Some(place) = row.planned_line() {
                 leave(&mut self.by_plan, place.session, &key);
             }
             if let Some(id) = row.id {
@@ -277,7 +277,7 @@ impl SavedRuns {
     /// Fights and setups still using this plan. The open run comes before the paused ones.
     pub fn unfinished_from_plan(&self, session: Uuid) -> impl Iterator<Item = &SavedRunInfo> + '_ {
         let open = self.open().filter(|run| {
-            let owner = run.plan.as_ref().map(|place| place.session);
+            let owner = run.planned_line().map(|place| place.session);
             run.standing == Standing::Unfinished && owner == Some(session)
         });
         open.into_iter()

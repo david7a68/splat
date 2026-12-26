@@ -191,14 +191,14 @@ impl Sessions {
         &mut self.travel
     }
 
-    /// The chosen line, or the next one for a run with no choice, as the note is now.
-    fn planned_line(
+    /// The plan and encounter as they stand at this read.
+    fn fight_plan(
         &mut self,
         session: Option<Uuid>,
         fight: &RoadFight,
         book: &Book,
         before: Option<Uuid>,
-    ) -> Option<crate::sessions::PlanLink> {
+    ) -> Option<(Rows, usize)> {
         let session = session?;
         let path = self.gv_note_of(session)?.path.clone();
         let disk = std::fs::read_to_string(&path).ok()?;
@@ -220,6 +220,34 @@ impl Sessions {
         let body = crate::sessions::body_of(&text);
         let links = super::carry::fights(&text, session, self.relative_file(&path));
         let rows = read(links, body, session, book, before, files);
+        Some((rows, at))
+    }
+
+    pub fn first_free_at_start(
+        &mut self,
+        book: &mut Book,
+        session: Option<Uuid>,
+        fight: &RoadFight,
+    ) -> Option<crate::encounter_run::PlanPlace> {
+        let session = session?;
+        if fight.runs.open()?.plan.is_some()
+            || !book.read_if_changed()
+            || book.unreadable().is_some()
+        {
+            return None;
+        }
+        let (rows, at) = self.fight_plan(Some(session), fight, book, None)?;
+        rows.first_free(at, session)
+    }
+
+    fn planned_line(
+        &mut self,
+        session: Option<Uuid>,
+        fight: &RoadFight,
+        book: &Book,
+        before: Option<Uuid>,
+    ) -> Option<crate::sessions::PlanLink> {
+        let (rows, at) = self.fight_plan(session, fight, book, before)?;
         let place = fight.runs.open().and_then(|run| rows.local(run));
         rows.fight_line(Some(at), place).cloned()
     }
@@ -244,7 +272,7 @@ impl Sessions {
     ) -> Option<Result<(checks::RoadMark, timeline::Within), &'static str>> {
         let read = book.read_if_changed() && book.unreadable().is_none();
         let selected = fight.runs.open().and_then(|run| run.plan.as_ref());
-        if selected.is_some_and(|place| Some(place.session) != session) {
+        if selected.is_some_and(|place| !place.has_line() || Some(place.session) != session) {
             return None;
         }
         let Some(line) = self.planned_line(session, fight, book, None) else {

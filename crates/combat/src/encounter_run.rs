@@ -947,7 +947,7 @@ pub struct Recovery {
     pub copy_number: u64,
 }
 
-/// The plan line chosen at Setup. The key contains no text from the session note.
+/// The plan line chosen at Setup or found at round one. The key contains no note text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanPlace {
@@ -958,6 +958,23 @@ pub struct PlanPlace {
     /// This encounter had just one line and it had no block ID or travel mark.
     #[serde(default)]
     pub single: bool,
+}
+
+impl PlanPlace {
+    /// All the lines for this encounter already had setups. No line can acquire
+    /// this play later. A real plan key always has a link number and at least one copy.
+    pub fn outside(session: Uuid) -> Self {
+        Self {
+            session,
+            key: "".into(),
+            copies: 0,
+            single: false,
+        }
+    }
+
+    pub fn has_line(&self) -> bool {
+        !self.key.is_empty()
+    }
 }
 
 #[derive(Serialize, Deserialize)]

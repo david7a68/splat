@@ -186,6 +186,11 @@ pub struct RunTarget {
 }
 
 impl SavedRunInfo {
+    /// Only a real link can hold a setup or be copied to another session.
+    pub fn planned_line(&self) -> Option<&PlanPlace> {
+        self.plan.as_ref().filter(|place| place.has_line())
+    }
+
     pub fn covers(&self, row: &Self) -> bool {
         row.path == self.path && row.id.is_some() && row.id == self.id
     }

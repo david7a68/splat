@@ -1412,6 +1412,79 @@ fn travel_checks_in_the_plan() {
     assert_eq!(event(&mut shell).checks.len(), 1);
 }
 
+fn ready_planned_fight(shell: &mut Shell) -> Uuid {
+    use crate::encounter_run::Command;
+    shell.update_and_notify(|root| {
+        let run = root.app.encounters.run_mut().unwrap();
+        for index in 0..run.state().participants.len() {
+            run.apply(Command::Initiative(index, Some(20 - index as i64)))
+                .unwrap();
+        }
+    });
+    shell.read_run(|run| run.id())
+}
+
+/// A fight started outside the plan still completes the same line if the DM reorders it.
+#[test]
+fn the_first_free_fight_stays_with_its_directions() {
+    let window = "fight-in-the-morning";
+    let mut shell = Shell::new(window, Seed::Campaign);
+    plan_open(&mut shell, TITLE);
+    expect_fights(&mut shell);
+    set_plan_text(&mut shell, &format!("{DAWN}{DUSK}"));
+    flush(&mut shell);
+    let session = shell.selected_session().unwrap();
+    shell.play_shown(session);
+    crate::gui::pages::run::tests_open::start(&mut shell, "Encounters/Shrine of Cinders.md");
+    let id = ready_planned_fight(&mut shell);
+    let choice = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let runs = app.encounters.saved_runs();
+            let run = runs.open().unwrap();
+            assert_eq!(run.id, Some(id));
+            run.plan.clone()
+        })
+    };
+    assert!(choice(&mut shell).is_none());
+    shell.click("Start round 1");
+    shell.settle();
+    let place = choice(&mut shell).expect("round one must keep the first free line");
+    assert_eq!(place.session, session);
+    shell.press("ctrl-z");
+    shell.settle();
+    shell.expect_unclipped("Start round 1");
+    assert!(choice(&mut shell).is_none());
+    shell.press("ctrl-shift-z");
+    shell.settle();
+    assert_eq!(choice(&mut shell).as_ref(), Some(&place));
+    shell.click_through(&[
+        "Fight menu",
+        "End fight…",
+        "id:run-end-confirm",
+        "Close fight",
+    ]);
+    let mut shell = shell.reopen(window);
+    expect_fights(&mut shell);
+    shell.click("Session");
+    if !shell.read_app(|app| app.sessions.agenda_open()) {
+        shell.click("Events");
+    }
+    let reversed = format!("{DUSK}{DAWN}");
+    shell.replace_in_note(&format!("{DAWN}{DUSK}"), &reversed);
+    flush(&mut shell);
+    shell.settle();
+    let row = |item: &str| {
+        let line = RowId::Item {
+            words: item.trim_end().to_owned(),
+            nth: 0,
+        };
+        format!("id:plan-menu-button-{}", line.key(0))
+    };
+    shell.expect_unclipped(&row(DUSK));
+    shell.expect_no_target(&row(DAWN), "the morning fight has been played");
+    shell.expect_in_note(&reversed, "the DM can still reorder the plan");
+}
+
 /// A link of the note opens its target: drawn, in source, by keys and in the Notes panel.
 #[test]
 fn links_of_the_session_note() {
