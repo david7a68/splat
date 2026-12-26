@@ -114,7 +114,7 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
                         kit::markdown("g-session-link", "[Markdown help](https://commonmark.org/)")
                             .in_row()
                             .fields();
-                    div().flex_1().child(help)
+                    div().min_w_0().child(help)
                 })),
             )
         });
