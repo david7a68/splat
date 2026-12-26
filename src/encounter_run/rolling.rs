@@ -296,6 +296,10 @@ impl Cast {
     pub(super) fn is_of(&self, id: u64) -> bool {
         self.dock.armed.as_ref().is_some_and(|armed| armed.id == id)
     }
+
+    pub(super) fn owns_any(&self, numbers: &[Number]) -> bool {
+        numbers.iter().any(|number| self.is_of(number.id))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1294,7 +1298,7 @@ impl Run {
                 self.on_condition(row, &shown, |row, at| Command::Counter(row, at, press));
                 return self.follow_with_keyboard();
             }
-            RowChoice::Unapplied(apply) => return self.settle_unapplied(Some(row), apply),
+            RowChoice::Unapplied(apply) => return self.request_unapplied(Some(row), apply),
             RowChoice::Rule(number, share) => return self.settle_numbers(vec![number], share),
             RowChoice::Damage(index) => match self.dock.asking.take() {
                 Some(asking) if asking.row == row => self.answer(asking, index),

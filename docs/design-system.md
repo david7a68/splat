@@ -3564,7 +3564,12 @@ for its saves is put aside then, with `Resume <action>`.
 DM applies or drops it. It belongs to the targets beside it. When the DM goes on (another row, the next turn,
 another action or roll, Undo, Escape, `Stop attack`, `Pause fight`, `End fight…`), it stays on its rows
 (`Run::leave_amount`). The row shows `Apply 8 damage`, and the footer says
-`Not applied: 8 damage for Ember Cultist.` with `Apply` and `Drop`. The row's menu has both.
+`Not applied: 8 damage for Ember Cultist.` with `Apply` and `Drop amount…`. With several waiting, the
+footer says `Drop all 4 amounts…`. The row menu shows `Drop 6 damage…` with the target's name.
+The accessible name says that the DM must confirm.
+Dropping has no Undo. A dialog lists every affected share, target, open save and amount without a
+target, including those behind a count in the footer. `Cancel` has the keyboard. Confirming drops
+only the reviewed shares. The number in Amount stays.
 
 - An attack or a save has one number, and the number names it. A digit, a defence, a new roll or a ruling changes
   how much it is and adds no second one. A number that the DM types while the action's own waits on its row is a

@@ -101,7 +101,15 @@ pub(super) fn notes(
                         press(fix),
                     );
                 } else {
-                    let button = kit::Button::secondary(id, words).density(Density::Read);
+                    let button = match fix {
+                        // Keep Apply, Put in Amount and Drop together over the narrow roster.
+                        Fix::Unapplied(false) => kit::Button::destructive(id, words).compact(),
+                        Fix::Unapplied(true) | Fix::Untargeted => {
+                            kit::Button::secondary(id, words).compact()
+                        }
+                        _ => kit::Button::secondary(id, words),
+                    };
+                    let button = button.density(Density::Read);
                     message = message.action(button.on_click(press(fix)));
                 }
             }
@@ -121,6 +129,26 @@ pub(super) fn dialog(
     }
     if run.ending() {
         return Some(end_dialog(run, window, cx));
+    }
+    if let Some((lines, ends)) = run.dropping() {
+        let drop = match lines.len() {
+            1 => "Drop amount".to_owned(),
+            count => format!("Drop {count} amounts"),
+        };
+        let dialog = kit::Dialog::new("run-drop-dialog", format!("{drop}?"))
+            .child(kit::secondary_text("You cannot undo this."))
+            .children(ends.map(kit::body_text))
+            .children(lines.into_iter().map(kit::body_text))
+            .on_escape(on_run_plain(cx, Run::dismiss_dialog))
+            .action(
+                kit::Button::secondary("run-keep-amounts", "Cancel")
+                    .on_click(on_run(cx, Run::dismiss_dialog)),
+            )
+            .action(
+                kit::Button::destructive("run-drop-amounts", drop)
+                    .on_click(on_run(cx, Run::confirm_drop)),
+            );
+        return Some(dialog.present(window, cx));
     }
     Some(crate::gui::pages::party::sync_editor::stop_dialog(
         run.stopping()?,

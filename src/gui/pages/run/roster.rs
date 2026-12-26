@@ -2,7 +2,7 @@
 use super::{in_row, in_run, measure, named, on_row, on_run_plain, on_value};
 use crate::design::{hp_state, hp_word};
 use crate::encounter_run::effect::{self, Move, Time};
-use crate::encounter_run::rolling::{RowChoice, SAVES};
+use crate::encounter_run::rolling::{RowChoice, SAVES, Share};
 use crate::encounter_run::view;
 use crate::encounter_run::{
     Command, Condition, FocusTarget, Panel, Participant, Phase, RowFocus, Run,
@@ -840,7 +840,7 @@ impl States {
                 ..part(format!("Apply {words}"), c.result.warning)
             };
             first.push(part.act(format!("Apply {words} to {who}"), |run, index| {
-                run.settle_unapplied(Some(index), true);
+                run.request_unapplied(Some(index), true);
             }));
         }
         if let Some(words) = run.unruled(index) {
@@ -1835,11 +1835,20 @@ fn row_menu(
     for (heading, items) in run.row_menu(index) {
         for (at, (words, choice)) in items.into_iter().enumerate() {
             use RowChoice as C;
-            let mut item =
-                kit::MenuItem::keyed(format!("{key}:{heading}:{at}:{words}"), words.clone());
-            if let C::Counter(..) | C::Save(_) | C::ConcSave(_) | C::Hit(_) = choice {
-                item = item.accessible_name(format!("{heading} · {words}"));
-            }
+            let id = format!("{key}:{heading}:{at}:{words}");
+            let mut item = match choice {
+                C::Unapplied(false) | C::Rule(_, Share::Zero) => {
+                    kit::MenuItem::keyed(id, format!("{words}…"))
+                        .accessible_name(format!("{words} after confirmation"))
+                        .destructive()
+                        .detail(format!("For {name}"))
+                }
+                C::Counter(..) | C::Save(_) | C::ConcSave(_) | C::Hit(_) => {
+                    let full = format!("{heading} · {words}");
+                    kit::MenuItem::keyed(id, words).accessible_name(full)
+                }
+                _ => kit::MenuItem::keyed(id, words),
+            };
             if at == 0 {
                 item = item.heading_before(heading.clone());
             }

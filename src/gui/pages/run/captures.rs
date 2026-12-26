@@ -1632,6 +1632,43 @@ fn fight_layouts() {
         let decide = format!("Decide 6 damage to {HERO}");
         shell.click(HERO);
         whole(shell, &["Put 9 damage in Amount", &decide]);
+        let before = shell.read_run(Run::unapplied_note);
+        let review = "Drop all 4 amounts…";
+        let actions = ["Apply", "Put 9 damage in Amount", review];
+        // The probe measures inside the frames. Count the space between their outer edges.
+        let [apply, put, drop] =
+            actions.map(|name| shell.expect_unclipped(name).dilate(theme::HAIRLINE_WIDTH));
+        assert_eq!([apply.top(), put.top()], [drop.top(); 2]);
+        assert_eq!(drop.left() - put.right(), theme::L);
+        shell.click(review);
+        shell.expect_focus("Cancel");
+        shell.expect_unclipped("Drop 4 amounts");
+        for line in [
+            "9 damage with no target".to_owned(),
+            format!("6 damage for {HERO} (save needed)"),
+            format!("7 damage for {WOLF}"),
+            format!("3 damage for {OTHER}"),
+        ] {
+            shell.expect_words(&line);
+        }
+        shell.capture_step("fight-phases__04b-review-amounts");
+        shell.press("enter");
+        assert_eq!(
+            shell.read_run(Run::unapplied_note),
+            before,
+            "Cancel is first"
+        );
+        shell.click(&decide);
+        shell.expect_unclipped(Query::menu("Drop 6 damage…"));
+        shell.expect_words(&format!("For {HERO}"));
+        shell.capture_step("fight-phases__04d-save-menu");
+        shell.click(Query::menu("Drop 6 damage…"));
+        shell.expect_focus("Cancel");
+        shell.expect_unclipped("Drop amount");
+        shell.expect_words(&format!("6 damage for {HERO} (save needed)"));
+        shell.capture_step("fight-phases__04c-review-save");
+        shell.press("escape");
+        assert_eq!(shell.read_run(Run::unapplied_note), before);
 
         // Conditions: a long effect keeps its own row and moves no row.
         let place = shell.expect_unclipped(OTHER);

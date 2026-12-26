@@ -1,6 +1,6 @@
 //! Amount: what the DM types, and what it does to the targets.
 use super::attack::Enter;
-use super::rolling::{Cast, RowChoice, SAVE_NEEDED, Share, ask_ruling};
+use super::rolling::{RowChoice, SAVE_NEEDED, Share, ask_ruling};
 use super::{Command, FocusTarget, NotesBeside, Panel, Run};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -394,6 +394,10 @@ impl Run {
         key.is_some_and(|key| self.row_of(key).is_none())
     }
 
+    fn share_still_waits(&self, wanted: &Number) -> bool {
+        !self.left_with_its_row(wanted) && self.waits().any(|number| number == wanted)
+    }
+
     fn unapplied_words(&self, row: Option<usize>, open: bool) -> Option<String> {
         let waits = self.waits_for(row.map(|row| &self.rows()[row].key));
         let waits = waits
@@ -413,17 +417,27 @@ impl Run {
         self.unapplied_words(Some(row), true)
     }
 
+    fn waiting_for(&self, words: String, key: Option<&str>, open: bool) -> String {
+        let Some(key) = key else {
+            return format!("{words} with no target");
+        };
+        let name = self
+            .name_even_if_gone(key)
+            .unwrap_or_else(|| "a participant who left".into());
+        let save = if open { " (save needed)" } else { "" };
+        format!("{words} for {name}{save}")
+    }
+
     pub fn unapplied_note(&self) -> Option<String> {
         let rows = (0..self.rows().len()).flat_map(|row| {
-            let name = self.rows()[row].shown_name();
-            let ready = self.unapplied(row);
-            let ready = ready.map(|words| format!("{words} for {name}"));
-            let open = self.unruled(row);
-            let open = open.map(|words| format!("{words} for {name} (save needed)"));
-            [ready, open].into_iter().flatten()
+            let key = self.rows()[row].key.as_str();
+            [false, true].into_iter().filter_map(move |open| {
+                let words = self.unapplied_words(Some(row), open)?;
+                Some(self.waiting_for(words, Some(key), open))
+            })
         });
         let free = self.unapplied_words(None, false);
-        let free = free.map(|words| format!("{words} with no target"));
+        let free = free.map(|words| self.waiting_for(words, None, false));
         let rows: Vec<_> = free.into_iter().chain(rows).collect();
         let words = splat_campaign::name_list(&rows);
         (!rows.is_empty()).then(|| format!("Not applied: {words}."))
@@ -468,12 +482,16 @@ impl Run {
         sections
     }
 
-    /// One step applies all that waits on the row, or on every row.
-    pub fn settle_unapplied(&mut self, row: Option<usize>, apply: bool) {
+    /// Apply the ready amounts on this row or ask before dropping them. A batch drop
+    /// also includes open saves and amounts without a target.
+    pub fn request_unapplied(&mut self, row: Option<usize>, apply: bool) {
         let rows = row.map_or(0..self.rows().len(), |row| row..row + 1);
         let rows = rows.map(|row| Some(&self.rows()[row].key));
         let free = (row.is_none() && !apply).then_some(None);
-        let waits = rows.chain(free).flat_map(|row| self.waits_for(row));
+        let waits = free
+            .into_iter()
+            .chain(rows)
+            .flat_map(|row| self.waits_for(row));
         let mut waits: Vec<_> = waits.cloned().collect();
         if row.is_some() {
             waits.retain(|number| number.open.is_none());
@@ -486,19 +504,61 @@ impl Run {
         self.settle_numbers(waits, if apply { Share::Full } else { Share::Zero });
     }
 
-    /// One step applies this share of each number. With none of it, the numbers go.
+    /// Applying is one step. Dropping cannot be undone, so keep the exact shares for review.
     pub(super) fn settle_numbers(&mut self, mut numbers: Vec<Number>, share: Share) {
-        numbers.retain(|number| self.numbers.contains(number));
+        numbers.retain(|number| self.share_still_waits(number));
+        if numbers.is_empty() {
+            return;
+        }
         if share == Share::Zero {
-            self.let_go(&numbers);
-        } else if !numbers.is_empty()
-            && let Err(reason) =
-                self.spend(Applied::Waiting(numbers.clone()), &numbers, None, share)
-        {
+            return self.open_dialog(super::Dialog::DropAmounts(numbers));
+        }
+        if let Err(reason) = self.spend(Applied::Waiting(numbers.clone()), &numbers, None, share) {
             self.error = Some(reason);
             return;
         }
         self.follow_with_keyboard();
+    }
+
+    /// List every share, including the ones that have no room in the footer.
+    pub fn dropping(&self) -> Option<(Vec<String>, Option<String>)> {
+        let super::Dialog::DropAmounts(numbers) = &self.dialog else {
+            return None;
+        };
+        let line = |number: &Number| {
+            let words = amount_words(&number.words);
+            self.waiting_for(words, number.row.as_deref(), number.open.is_some())
+        };
+        let ends = self.waiting.as_ref().filter(|cast| cast.owns_any(numbers));
+        let action = ends.and_then(|cast| cast.dock.armed.as_ref());
+        let warning =
+            action.map(|it| format!("This also ends {}.", crate::rolls::link_label(&it.link)));
+        Some((numbers.iter().map(line).collect(), warning))
+    }
+
+    pub fn confirm_drop(&mut self) {
+        let super::Dialog::DropAmounts(numbers) = &mut self.dialog else {
+            return;
+        };
+        let numbers = std::mem::take(numbers);
+        self.dismiss_dialog();
+        if self.state.phase != super::Phase::Running
+            || !numbers.iter().all(|number| self.share_still_waits(number))
+        {
+            self.error = Some("The amounts changed. Review them again.".into());
+            return;
+        }
+        self.let_go(&numbers);
+        self.follow_with_keyboard();
+    }
+
+    /// Complete the whole user decision in tests that set up another step.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn settle_unapplied(&mut self, row: Option<usize>, apply: bool) {
+        self.request_unapplied(row, apply);
+        if !apply {
+            self.confirm_drop();
+        }
     }
 
     /// The one way from a number to its rows, as one step that keeps the numbers for Undo. The
@@ -565,8 +625,7 @@ impl Run {
     /// The numbers are applied or dropped, and an action aside that one belongs to is over.
     fn let_go(&mut self, numbers: &[Number]) {
         self.numbers.retain(|number| !numbers.contains(number));
-        let own = |cast: &mut Cast| numbers.iter().any(|number| cast.is_of(number.id));
-        self.waiting.take_if(own);
+        self.waiting.take_if(|cast| cast.owns_any(numbers));
     }
 
     /// What a draft keeps for the row, or for no row. A spell that is cast does not start again.
