@@ -7,7 +7,7 @@ use super::{
     patch_fields,
 };
 use super::{Yaml, map};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -480,7 +480,7 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
 }
 
 fn read_packages(text: &str, flags: &mut Vec<Flag>) -> Vec<Value> {
-    let tasks = task_lines(text, Some(flags));
+    let tasks = task_lines(text, TaskRead::Validate(flags));
     // Also a task without a tick keeps its package: a name beside it does not choose it again.
     let own = tasks.iter().filter(|task| !task.id.is_empty());
     let own: Vec<Value> = own.map(|task| task.id.clone().into()).collect();
@@ -1554,6 +1554,11 @@ pub struct TaskParts<'a> {
     pub id: &'a str,
 }
 
+fn task_name(tail: &str) -> (&str, &str) {
+    let (name, id) = tail.rsplit_once(" ^").unwrap_or((tail, ""));
+    (name.trim(), id)
+}
+
 pub fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
     let enabled = match item.get(2..5) {
         Some("[x]" | "[X]") => true,
@@ -1564,8 +1569,7 @@ pub fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
         .get(5..)
         .filter(|s| s.starts_with(char::is_whitespace))
         .ok_or("Package name not found")?;
-    let (name, id) = tail.rsplit_once(" ^").unwrap_or((tail, ""));
-    let name = name.trim();
+    let (name, id) = task_name(tail);
     if name.is_empty() {
         return Err("Package name not found".into());
     }
@@ -1593,28 +1597,106 @@ struct PackageTask {
     tick: usize,
 }
 
-fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask> {
+/// A rejected task can still name its package. A clear box never chooses it.
+fn damaged_task(task: &str) -> Option<(&str, &str)> {
+    let task = task.trim_start();
+    if task.starts_with("[ ]") {
+        return None;
+    }
+    let (label, id) = task_name(task);
+    // A space can be inside the tick. Do not borrow the closing bracket of a link.
+    let mark = label.strip_prefix('[').unwrap_or(label);
+    let name = if let Some((tick, name)) = mark.split_once(']')
+        && !tick.contains('[')
+    {
+        name.trim()
+    } else if label.starts_with('[') && !mark.starts_with('[') {
+        mark.trim_start()
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, name)| name.trim())
+    } else {
+        label
+    };
+    Some((name, id.trim()))
+}
+
+#[derive(Default)]
+pub struct PackageFaults {
+    /// An accepted task with an ID decides the choice even when unticked. A damaged task
+    /// with the same ID puts that choice in doubt.
+    pub ids: BTreeMap<Uuid, Option<String>>,
+    /// A damaged name can be an alias. A missing name can mean any package.
+    pub names: Vec<(Option<String>, String)>,
+}
+
+/// Hints for a return never choose a package, change its warnings or make a task editable.
+pub fn package_faults(text: &str, path: &str, known: impl Fn(&str) -> bool) -> PackageFaults {
+    let mut result = PackageFaults::default();
+    let mut damaged = |flag: Flag, owner: Option<(&str, &str)>| {
+        let Some((name, id)) = owner else { return };
+        let why = format!(
+            "{path}, line {}. {}",
+            flag.line,
+            flag.words().unwrap_or(flag.message)
+        );
+        if let Ok(id) = Uuid::parse_str(id) {
+            result.ids.insert(id, Some(why));
+        } else {
+            // A leftover tick bracket can hide the real name. Only one whole link
+            // or a known literal name can account for brackets in a damaged label.
+            let clear = !name.contains(['[', ']']) || Inside::whole(name).is_some() || known(name);
+            let name = (clear && !name.is_empty()).then(|| name.to_owned());
+            result.names.push((name, why));
+        }
+    };
+    let tasks = task_lines(text, TaskRead::Review(&mut damaged, &known));
+    for id in tasks
+        .iter()
+        .filter_map(|task| Uuid::parse_str(&task.id).ok())
+    {
+        result.ids.entry(id).or_default();
+    }
+    result
+}
+
+/// Report each fault and the name and ID of the choice it can affect, if any.
+type TaskWarning<'a> = dyn FnMut(Flag, Option<(&str, &str)>) + 'a;
+
+enum TaskRead<'a> {
+    Edit,
+    Validate(&'a mut Vec<Flag>),
+    Review(&'a mut TaskWarning<'a>, &'a dyn Fn(&str) -> bool),
+}
+
+fn task_lines(text: &str, mut read: TaskRead<'_>) -> Vec<PackageTask> {
     let mut tasks: Vec<PackageTask> = Vec::new();
-    let strict = flags.is_some();
+    let strict = !matches!(read, TaskRead::Edit);
+    let review = match &read {
+        TaskRead::Review(_, known) => Some(*known),
+        _ => None,
+    };
     let mut seen = BTreeSet::new();
     let mut open = false;
     for cell in package_section_lines(text) {
-        let mut warn = |message| {
-            if let Some(flags) = flags.as_deref_mut() {
-                flags.push(Flag::new(cell.line, message));
-            }
+        let mut warn = |message, owner: Option<(&str, &str)>| match &mut read {
+            TaskRead::Edit => {}
+            TaskRead::Validate(flags) => flags.push(Flag::new(cell.line, message)),
+            TaskRead::Review(add, _) => add(Flag::new(cell.line, message), owner),
         };
         match package_line(&cell.value) {
             PackageLine::Only(only) => {
                 if !open {
-                    warn("Only: needs a package task first.".into());
+                    warn("Only: needs a package task first.".into(), None);
                     continue;
                 }
                 let task = tasks.last_mut().unwrap();
                 task.lines.push(cell.range);
                 if strict {
                     let entries = only_references(only.trim()).unwrap_or_else(|message| {
-                        warn(message);
+                        let owner = task
+                            .enabled
+                            .then_some((task.name.as_str(), task.id.as_str()));
+                        warn(message, owner);
                         Vec::new()
                     });
                     task.selection =
@@ -1622,7 +1704,18 @@ fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask>
                 }
             }
             PackageLine::Blank => {}
-            PackageLine::Prose => open = false,
+            PackageLine::Prose => {
+                open = false;
+                if review.is_some()
+                    && let Some(mark) = cell.value.trim_start().strip_prefix(['-', '*', '+'])
+                    && matches!(mark.trim_start().get(..3), Some("[x]" | "[X]"))
+                {
+                    warn(
+                        "Add a space before the package tick.".into(),
+                        damaged_task(mark),
+                    );
+                }
+            }
             PackageLine::Item(item) => {
                 let parsed = if strict {
                     listed_task(item, &mut seen)
@@ -1632,6 +1725,19 @@ fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask>
                 open = parsed.is_ok();
                 match parsed {
                     Ok(task) => {
+                        // Without a space before ^, the regular reader sees the whole name.
+                        if let Some(known) = review
+                            && task.enabled
+                            && task.id.is_empty()
+                            && let Some((name, id)) = task.name.rsplit_once('^')
+                            && !id.contains(['[', ']'])
+                            && !known(task.name)
+                        {
+                            warn(
+                                "Check the space before the package ID.".into(),
+                                Some((name.trim_end(), id.trim())),
+                            );
+                        }
                         let start = cell.range.start + cell.value.len() - item.len();
                         tasks.push(PackageTask {
                             name: task.name.into(),
@@ -1642,7 +1748,9 @@ fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask>
                             selection: map([("mode", "all".into())]),
                         });
                     }
-                    Err(message) => warn(message),
+                    Err(message) => {
+                        warn(message, super::written::bullet(item).and_then(damaged_task))
+                    }
                 }
             }
         }
@@ -1695,7 +1803,7 @@ fn tasks_of(
     (id, name): (Option<Uuid>, &str),
     entries: &formats::Readable,
 ) -> Vec<PackageTask> {
-    let mut tasks = task_lines(text, None);
+    let mut tasks = task_lines(text, TaskRead::Edit);
     tasks.retain(|task| match (task.id.as_str(), id) {
         ("", Some(id)) => entries.can_mean(&task.name, id),
         ("", None) => task.name == name,
@@ -1717,7 +1825,7 @@ fn task_of(
 ) -> Result<Option<PackageTask>, String> {
     let mut tasks = tasks_of(text, package, &names.known);
     let named = |task: &PackageTask| task.id.is_empty();
-    let mut unknown = task_lines(text, None);
+    let mut unknown = task_lines(text, TaskRead::Edit);
     unknown.retain(|task| tasks.is_empty() && !names.known.is_package(&task.name));
     for unusable in &names.unusable {
         let own = package.0 == Some(unusable.id);
