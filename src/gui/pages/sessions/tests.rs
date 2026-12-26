@@ -3327,6 +3327,7 @@ fn a_split_keeps_the_session_link_and_names_the_file_to_rename() {
     shell.expect_contains(
         "In Timeline.md, point each affected Session link to Second.md, which keeps the history.",
     );
+    shell.expect_contains("Use [[Second]] without the folder.");
     let away = file.with_file_name("Crossing.md");
     std::fs::rename(&file, &away).unwrap();
     shell.refresh_sessions();

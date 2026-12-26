@@ -1876,6 +1876,7 @@ mod tests {
             "same name",
             "kept name",
             "missing link",
+            "handwritten in a subfolder",
         ] {
             let (_dirs, [campaign, _]) = two_campaigns();
             let (mut sessions, mut book) = opened(&campaign);
@@ -1884,6 +1885,10 @@ mod tests {
                 let dir = note.path.with_file_name("Copies");
                 fs::create_dir(&dir).unwrap();
                 dir.join(note.path.file_name().unwrap())
+            } else if source == "handwritten in a subfolder" {
+                let dir = note.path.with_file_name("Chronicle");
+                fs::create_dir(&dir).unwrap();
+                dir.join("Winter Ford.md")
             } else {
                 note.path.with_file_name("Second.md")
             };
@@ -1897,6 +1902,37 @@ mod tests {
                 assert_eq!(book.error, None);
             };
             match source {
+                "handwritten in a subfolder" => {
+                    let event = "---\ntimeline_version: 3\n---\n- Travel ^a\n  - Session: ";
+                    let path = book.path().unwrap().to_owned();
+                    fs::write(&path, format!("{event}[[{}]]\n", note.link())).unwrap();
+                    assert!(book.read_if_changed());
+                    let recap = recorded_events(&book, note.id);
+                    assert_eq!(recap.len(), 1);
+                    sessions.separate_copy(&seen, &note.path, &mut book);
+                    assert_eq!(fs::read(&note.path).unwrap(), before);
+                    assert_eq!(fs::read(&copy).unwrap(), before);
+                    assert!(says(&sessions, "Chronicle/Winter Ford.md"));
+                    let link = "[[Winter Ford]]";
+                    let advice = says(&sessions, &format!("Use {link} without the folder."));
+                    let away = note.path.with_file_name("Crossing.md");
+                    fs::rename(&note.path, &away).unwrap();
+                    let text = format!("{event}{link}\n");
+                    fs::write(&path, &text).unwrap();
+                    sessions.refresh();
+                    sessions.separate_copy(&sessions.copies().unwrap(), &away, &mut book);
+                    let (mut restarted, read) = opened(&campaign);
+                    assert_eq!(restarted.gv_notes().len(), 2);
+                    assert_eq!(restarted.gv_note_of(note.id).unwrap().path, copy);
+                    assert_eq!(fs::read(&copy).unwrap(), before);
+                    assert_eq!(fs::read_to_string(path).unwrap(), text);
+                    assert_eq!(recorded_events(&read, note.id), recap);
+                    assert!(
+                        advice,
+                        "name the exact link that keeps the event in the recap"
+                    );
+                    continue;
+                }
                 "synced" => add(&mut opened(&campaign).1),
                 "alias" => {
                     add(&mut book);

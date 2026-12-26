@@ -415,7 +415,8 @@ for the other file. The first choice keeps the history with the file you have op
 If that choice would move a Timeline event or leave it without a session, Splat
 keeps both files as they are. Give the file you want to separate a new name.
 Obsidian may update links when you rename a file. In Timeline.md, check that
-each affected Session link names the file that keeps the history.
+each affected Session link names the file that keeps the history. Leave out
+the folder and the extension. For `Chronicle/Winter Ford.md`, use `[[Winter Ford]]`.
 When the list updates, select the new name.
 
 **Undo separating `filename`** puts the files back as they were. Splat keeps

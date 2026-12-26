@@ -392,9 +392,10 @@ impl Sessions {
         after.insert(id, crate::sessions::file_stem(copy));
         if !book.keeps_sessions(&folder, &after)? {
             let name = self.relative_file(copy);
+            let link = crate::sessions::file_stem(kept);
             let kept = self.relative_file(kept);
             return Err(format!(
-                "An event would leave its session. Rename {name}. Obsidian may update links. In Timeline.md, point each affected Session link to {kept}, which keeps the history. Then choose the renamed file."
+                "An event would leave its session. Rename {name}. Obsidian may update links. In Timeline.md, point each affected Session link to {kept}, which keeps the history. Use [[{link}]] without the folder. Then choose the renamed file."
             ));
         }
         checked
