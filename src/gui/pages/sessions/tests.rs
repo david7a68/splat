@@ -4559,6 +4559,113 @@ fn two_editors_share_one_draft() {
     let selected = shell.inspect(|cx| page.read(cx).selection);
     assert_eq!(&restored[selected], "Ash and elm");
     assert_eq!(shell.inspect(|cx| page.window(cx).start), heading.len() + 1);
+    // The first click hides the title. The second click still selects the same word.
+    shell.press("ctrl-shift-z ctrl-z");
+    assert_eq!(shell.inspect(|cx| page.caret(cx)), heading.len());
+    let ash = shell.inspect(|cx| {
+        let point = page.drawn_point(heading.len() + 2, cx).unwrap();
+        gpui::point(point.x, point.y + px(4.))
+    });
+    shell.click_at_count(ash, 1);
+    assert_eq!(shell.inspect(|cx| page.window(cx).start), heading.len() + 1);
+    shell.click_at_count(ash, 2);
+    let selected = shell.inspect(|cx| page.read(cx).selection);
+    assert_eq!(&restored[selected], "Ash", "both clicks belong to Ash");
+    // A change of words between presses must end the sequence.
+    set_note(&mut shell, &format!("{heading}\nOak and elm."));
+    shell.click_at_count(ash, 3);
+    assert!(shell.inspect(|cx| page.read(cx).selection.is_empty()));
+    // With the title above the window, keeping the paragraph in place scrolls the editor.
+    let long = long_note("\n## What happened\n");
+    set_note(&mut shell, &long);
+    shell.focus_note_at(0);
+    shell.insert_text(&heading);
+    let words = format!("{heading}{long}");
+    let body = shell.expect_bounds("Note text", "the long note");
+    let wheel = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-350.)));
+    shell.scroll(body.center(), wheel, gpui::Modifiers::default());
+    assert_eq!(shell.inspect(|cx| page.caret(cx)), heading.len());
+    let offset = shell.inspect(|cx| page.scroll(cx).offset().y);
+    assert!(offset < px(-100.));
+    let (word, lantern) = shell.inspect(|cx| {
+        words
+            .match_indices("Lantern")
+            .find_map(|(at, _)| {
+                let point = page.drawn_point(at + 3, cx)?;
+                (point.y > body.top() + px(100.) && point.y < body.bottom() - px(100.))
+                    .then_some((at, gpui::point(point.x, point.y + px(6.))))
+            })
+            .expect("a whole paragraph below the first visible line")
+    });
+    shell.click_at_count(lantern, 1);
+    assert_eq!(shell.inspect(|cx| page.window(cx).start), heading.len() + 1);
+    assert!(shell.inspect(|cx| page.scroll(cx).offset().y) > offset);
+    let caret = shell.inspect(|cx| page.caret_bounds(cx).unwrap());
+    assert!(
+        caret.top() <= lantern.y && lantern.y <= caret.bottom(),
+        "{caret:?} at {lantern:?}"
+    );
+    shell.click_at_count(lantern, 2);
+    let selected = shell.inspect(|cx| page.read(cx).selection);
+    assert_eq!(
+        &words[selected], "Lantern",
+        "the editor kept the word in place"
+    );
+    assert_eq!(shell.inspect(|cx| page.read(cx).selection.start), word);
+    shell.capture("session-two-editors__word-after-scroll__1920x1080");
+    // Scrolling the words away by hand breaks the sequence.
+    shell.scroll(lantern, wheel, gpui::Modifiers::default());
+    shell.click_at_count(lantern, 3);
+    assert!(shell.inspect(|cx| page.read(cx).selection.is_empty()));
+    assert!(shell.inspect(|cx| page.caret(cx)) > word + "Lantern".len());
+    // The left editor has no page above it. Layout itself can take up all or part of the
+    // movement when the title disappears at the end of the note.
+    shell.click("Left note text");
+    shell.press("ctrl-e");
+    assert!(!shell.inspect(|cx| left.is_source(cx)));
+    for gap in [px(10.), px(0.)] {
+        set_note(&mut shell, &long);
+        shell.press("ctrl-home");
+        shell.insert_text(&heading);
+        shell.expect_note(&words, "the left editor added the same heading");
+        let scroll = shell.inspect(|cx| left.scroll(cx));
+        let bottom = -scroll.max_offset().y;
+        assert!(bottom < px(-100.));
+        let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.), bottom));
+        shell.scroll(scroll.bounds().center(), down, gpui::Modifiers::default());
+        assert_eq!(scroll.offset().y, bottom);
+        if gap > px(0.) {
+            shell.update(|_, _, cx| {
+                scroll.set_offset(gpui::point(px(0.), bottom + gap));
+                cx.notify();
+            });
+        }
+        assert_eq!(scroll.offset().y, bottom + gap);
+        assert_eq!(shell.inspect(|cx| left.caret(cx)), heading.len());
+        let at = words.rfind("Lantern").unwrap();
+        let point = shell.inspect(|cx| left.drawn_point(at + 3, cx).unwrap());
+        let end = gpui::point(point.x, point.y + px(6.));
+        assert!(scroll.bounds().contains(&end));
+        shell.click_at_count(end, 1);
+        assert_eq!(shell.inspect(|cx| left.window(cx).start), heading.len() + 1);
+        assert!(scroll.offset().y > bottom + gap);
+        let caret = shell.inspect(|cx| left.caret_bounds(cx).unwrap());
+        assert!(
+            caret.top() <= end.y && end.y <= caret.bottom(),
+            "{caret:?} at {end:?}"
+        );
+        shell.click_at_count(end, 2);
+        let selected = shell.inspect(|cx| left.read(cx).selection);
+        assert_eq!(
+            selected,
+            at..at + "Lantern".len(),
+            "the last Lantern at {gap:?} from the end"
+        );
+        if gap == px(0.) {
+            shell.capture("session-two-editors__end-of-left-note__1920x1080");
+        }
+    }
+    shell.press("ctrl-e");
     // A key in one editor changes the marks or the numbers of several lines. The caret of the other
     // stays in its word: `E‸lm`, and the first `E‸cho` of two.
     let quote = "> Ash\n>\n> Elm\n>\n> Fir";

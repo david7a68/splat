@@ -291,7 +291,7 @@ impl NoteHandle {
                 (None, Some((at, _))) => model.set_selection(model.caret(at)),
                 (None, None) => model.open_line_in_space(first),
             });
-            ed.reveal = reveal.or(view.map(|(at, top)| Reveal::Keep(at, top)));
+            ed.reveal = reveal.or_else(|| view.map(|(at, top)| ed.keep_line(at, top)));
             ed.view_stays = true;
             ed.keyboard_to_note();
             if !rests {
