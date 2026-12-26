@@ -77,14 +77,16 @@ impl RoadMark {
         )
     }
 
-    /// The fight's place inside its journey, or why it follows the last event.
-    pub fn place(
+    fn checked_journey(
         &self,
-        events: &[Event],
+        book: &Book,
         session: Option<uuid::Uuid>,
-    ) -> Result<Within, &'static str> {
-        let of_mark = |event: &&Event| event.id == self.journey && event.kind == Kind::Travel;
-        let journey = events.iter().find(of_mark).ok_or(ROAD_CHANGED)?;
+    ) -> Result<usize, &'static str> {
+        let at = book.position(&self.journey).ok_or(ROAD_CHANGED)?;
+        let journey = &book.events()[at];
+        if journey.kind != Kind::Travel {
+            return Err(ROAD_CHANGED);
+        }
         if !journey.is_in(session) {
             return Err(
                 "Its journey is in an earlier session, so this fight follows the last event.",
@@ -94,21 +96,21 @@ impl RoadMark {
         if !covers(journey, self.at) || !journey.checks.iter().any(same) {
             return Err(ROAD_CHANGED);
         }
+        Ok(at)
+    }
+
+    /// The fight's place inside its journey, or why it follows the last event.
+    pub fn place(&self, book: &Book, session: Option<uuid::Uuid>) -> Result<Within, &'static str> {
+        self.checked_journey(book, session)?;
         Ok(Within {
             journey: self.journey.clone(),
             at: self.at,
         })
     }
 
-    pub fn day_words(
-        &self,
-        events: &[Event],
-        starts: &[Option<u64>],
-        session: Option<uuid::Uuid>,
-    ) -> Option<String> {
-        let within = self.place(events, session).ok()?;
-        let at = events.iter().position(|event| event.id == within.journey)?;
-        super::road_words(events, starts, at, within.at * HOUR)
+    pub fn day_words(&self, book: &Book, session: Option<uuid::Uuid>) -> Option<String> {
+        let at = self.checked_journey(book, session).ok()?;
+        super::road_words(book.events(), &book.shape().starts, at, self.at * HOUR)
     }
 }
 
@@ -467,11 +469,12 @@ mod tests {
         }
         let mut day = journey("t-day", None);
         day.kind = Kind::Day;
-        let events = [day, road];
-        let starts = super::super::clock(&events);
-        let before = mark.day_words(&events, &[None, None], session);
+        let mut book = Book::default();
+        book.events_mut().push(road.clone());
+        let before = mark.day_words(&book, session);
         assert_eq!(before.as_deref(), Some("After 24 hours · Travel"));
-        let words = mark.day_words(&events, &starts, session);
+        book.events_mut().insert(0, day);
+        let words = mark.day_words(&book, session);
         assert_eq!(words.as_deref(), Some("Day 2 · Travel"));
         let changes: [fn(&mut Event); 5] = [
             |road| road.checks[0].words = "16 · Another roll.".into(),
@@ -481,10 +484,11 @@ mod tests {
             |road| road.id = "t-other".into(),
         ];
         for change in changes {
-            let mut events = events.clone();
-            change(&mut events[1]);
-            assert!(mark.place(&events, session).is_err());
-            assert_eq!(mark.day_words(&events, &starts, session), None);
+            let mut changed = road.clone();
+            change(&mut changed);
+            book.events_mut()[1] = changed;
+            assert!(mark.place(&book, session).is_err());
+            assert_eq!(mark.day_words(&book, session), None);
         }
     }
 

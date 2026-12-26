@@ -240,6 +240,7 @@ pub struct Book {
     shape: Revised<u64>,
     made_shape: OnceLock<Arc<Shape>>,
     words_edited: Vec<usize>,
+    session_words: HashMap<Uuid, Revision>,
     names: Memo<Revision, Arc<EventNames>>,
 }
 
@@ -399,6 +400,8 @@ pub struct Shape {
     /// Day marks belong to a heading, or to the journey or rest that reached the day.
     reached: BTreeMap<u64, usize>,
     pub now: Option<Moment>,
+    /// Continue fight follows the latest play across sessions, including long rests.
+    pub last_play: Option<Uuid>,
     session_ends: HashMap<Uuid, (usize, Option<Moment>)>,
     at: HashMap<String, usize>,
     sessions: HashMap<Option<Uuid>, Vec<usize>>,
@@ -411,7 +414,10 @@ pub struct Shape {
 
 impl Shape {
     fn new(events: &[Event]) -> Self {
-        let mut shape = Self::default();
+        let mut shape = Self {
+            last_play: last_play(events),
+            ..Self::default()
+        };
         for (at, (event, (start, now))) in events.iter().zip(moments(events)).enumerate() {
             let minute = start.map(Moment::minute);
             shape.days.push(day_number(minute));
@@ -1231,6 +1237,22 @@ impl Book {
             .is_some()
     }
 
+    /// The order and clock of the book, and this session's latest word edit.
+    pub fn session_revision(&self, session: Uuid) -> Revision {
+        self.session_words
+            .get(&session)
+            .copied()
+            .unwrap_or_else(|| self.shape_revision())
+    }
+
+    /// Includes a fight continued in the session, in the order of the book.
+    pub fn of_session(&self, session: Option<Uuid>) -> impl Iterator<Item = (usize, &Event)> {
+        self.made_shape()
+            .of_session(session)
+            .iter()
+            .map(|&at| (at, &self.events[at]))
+    }
+
     /// The places of a run's events, and the events.
     pub fn of_run(&self, run: Uuid) -> impl DoubleEndedIterator<Item = (usize, &Event)> {
         let of_run = self.made_shape().runs.get(&run);
@@ -1407,6 +1429,7 @@ impl Book {
         self.shape.revise(Self::next);
         self.made_shape = OnceLock::new();
         self.words_edited.clear();
+        self.session_words.clear();
     }
 
     /// `events` changed: make the file's words follow.
@@ -1560,6 +1583,9 @@ impl Book {
         }
         self.any.revise(Self::next);
         self.words_edited.push(at);
+        for session in after.sessions().flatten() {
+            self.session_words.insert(session, self.any.revision());
+        }
         self.story.edit(at, after, &self.session_links);
         self.acts.changed(&before.id);
         self.noted_edit();
@@ -3969,7 +3995,7 @@ mod tests {
         book.save();
         let before = campaign.read();
         let mark = checks::RoadMark::new(&road, &check).unwrap();
-        let within = mark.place(&book.events, session).unwrap();
+        let within = mark.place(&book, session).unwrap();
         let running = fact(RunState::Running);
         book.record_change(
             Some(&fact(RunState::Setup)),
@@ -3995,7 +4021,7 @@ mod tests {
         book.save();
         campaign.replace("16 · [[Bridge Ambush]] waits.", "17 · Nothing happens.");
         assert!(book.read_if_changed());
-        assert_eq!(mark.place(&book.events, session), Err(checks::ROAD_CHANGED));
+        assert_eq!(mark.place(&book, session), Err(checks::ROAD_CHANGED));
         book.leave_journey(running.id);
         assert_eq!(book.shape().starts[3], Some(2 * DAY + HOUR));
         assert!(!campaign.read().contains("journey="));

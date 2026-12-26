@@ -54,14 +54,14 @@ fn planned_key(encounter: Uuid) -> String {
     format!("planned:{encounter}")
 }
 
-fn read(body: &str, session: Uuid, events: &[timeline::Event], files: Files<'_>) -> Rows {
+fn read(body: &str, session: Uuid, book: &Book, before: Option<Uuid>, files: Files<'_>) -> Rows {
     let words = Words {
         session: Some(session),
         path: None,
         headings: &crate::sessions::headings(body),
         linked: &[],
     };
-    Rows::read(&words, events, &timeline::clock(events), files, None)
+    Rows::read(&words, book, before, files, None)
 }
 
 /// The link of the planned fight, with a mark of the journey and the check it is for.
@@ -185,13 +185,14 @@ impl Sessions {
 
     /// The mark of the next plan line of this encounter, as the file is now.
     pub fn road_mark(
-        &self,
+        &mut self,
         session: Option<Uuid>,
         fight: &RoadFight,
-        events: &[timeline::Event],
+        book: &Book,
+        before: Option<Uuid>,
     ) -> Option<checks::RoadMark> {
         let session = session?;
-        let note = self.notes.iter().find(|note| note.id == session)?;
+        let note = self.gv_note_of(session)?;
         let text = std::fs::read_to_string(&note.path).ok()?;
         let at = fight.targets.run_fight(fight.source?)?;
         let files = Files {
@@ -199,33 +200,33 @@ impl Sessions {
             runs: &fight.runs,
             read: [None; 2],
         };
-        let rows = read(&text, session, events, files);
+        let rows = read(&text, session, book, before, files);
         checks::marked(&rows.fight_line(Some(at))?.words).1
     }
 
     /// Where a fight that starts now is played, from the files as they are now. `None` for a
     /// fight with no mark.
     pub fn road_at_begin(
-        &self,
+        &mut self,
         book: &mut Book,
         session: Option<Uuid>,
         fight: &RoadFight,
     ) -> Option<Result<(checks::RoadMark, timeline::Within), &'static str>> {
         let read = book.read_if_changed() && book.unreadable().is_none();
-        let mark = self.road_mark(session, fight, book.events())?;
+        let mark = self.road_mark(session, fight, book, None)?;
         if !read {
             return Some(Err(
                 "Splat cannot read its travel check now, so this fight follows the last event.",
             ));
         }
-        let placed = mark.place(book.events(), session);
+        let placed = mark.place(book, session);
         Some(placed.map(|within| (mark, within)))
     }
 
     /// After the save of a fight placed at `mark`: the reason when its check is not there any
     /// more, and then the fight follows the session's last event.
     pub fn confirm_road(
-        &self,
+        &mut self,
         book: &mut Book,
         session: Option<Uuid>,
         run: Uuid,
@@ -233,14 +234,9 @@ impl Sessions {
         mark: &checks::RoadMark,
     ) -> Option<&'static str> {
         book.save();
-        let events = book.events().iter();
-        let others: Vec<_> = events
-            .filter(|event| event.run != Some(run))
-            .cloned()
-            .collect();
-        let read = self.road_mark(session, fight, &others);
+        let read = self.road_mark(session, fight, book, Some(run));
         let why = match read {
-            Some(read) if read == *mark => mark.place(book.events(), session).err(),
+            Some(read) if read == *mark => mark.place(book, session).err(),
             _ => Some(checks::ROAD_CHANGED),
         };
         if why.is_some() {
@@ -287,7 +283,7 @@ impl Sessions {
         let mut said = String::new();
         let mut there = false;
         let written = self.write_note(note, |body| {
-            let rows = read(body, note, book.events(), files);
+            let rows = read(body, note, book, None, files);
             there = rows.plans(&chosen.name) == Some(true);
             if there {
                 return Err(ActFault::LineChanged);
