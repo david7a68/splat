@@ -1218,7 +1218,7 @@ impl Open {
         let group = self.group.is_some();
         let name = self.title().expect("an editor").1;
         let summary = if let Some(group) = &self.group {
-            let cost = Encounters::member_cost(page.snapshot.as_ref().expect("a ledger"), group);
+            let cost = page.member_cost(group);
             design::joined([creatures.clone(), cost])
         } else {
             page.draft_summary(id).unwrap_or_default()
@@ -1704,19 +1704,19 @@ impl Snapshot {
 
     fn group_rows(&self, rows: &mut Vec<ListRow>, page: &Encounters) {
         let any = self.groups.of(None);
-        let any = any.map(|group| (group, "For any encounter".to_owned()));
-        let own = self.templates.iter().flat_map(|template| {
-            let groups = self.groups.of(Some(template.id));
-            groups.map(move |group| {
-                let name =
-                    page.draft_label(template.id, &template.name, false, Some(&template.path));
-                (group, format!("For {name}"))
-            })
-        });
+        let own = self
+            .templates
+            .iter()
+            .flat_map(|template| self.groups.of(Some(template.id)));
         let lost = |group: &RunGroup| group.encounter.is_some() && group.encounter_name.is_none();
         let orphans = self.groups.shared().iter().filter(|group| lost(group));
-        let orphans = orphans.map(|group| (group, "Encounter deleted".to_owned()));
-        for (group, under) in any.chain(own).chain(orphans) {
+        for group in any.chain(own).chain(orphans) {
+            let (owner, sides) = page.group_rules(group.encounter.filter(|_| !lost(group)));
+            let under = match owner {
+                Some(name) => format!("For {name}"),
+                None if group.encounter.is_some() => "Encounter deleted".to_owned(),
+                None => "For any encounter".to_owned(),
+            };
             let path = &group.path;
             let note = Shown {
                 path: path.clone(),
@@ -1738,7 +1738,7 @@ impl Snapshot {
                 let packages = fault.kind == FaultKind::NotInPackages;
                 (fault.text.clone(), fault.kind.tone(), packages)
             });
-            let xp = group.xp_in(&self.encounter_sides(group.encounter));
+            let xp = group.xp_in(&sides);
             let problems = group.own_problems().into_iter().map(str::to_owned);
             let name = page.group_label(group);
             rows.push(ListRow {

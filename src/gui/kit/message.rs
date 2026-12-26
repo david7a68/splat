@@ -239,7 +239,7 @@ impl Message {
     ) -> Self {
         let label = discard.1.into();
         let mut help = undo_choice(&label);
-        if risk == DraftRisk::Write {
+        if !matches!(risk, DraftRisk::Undo) {
             help.push_str(" Replacing the file cannot be undone.");
         }
         let keep_choose = Rc::new(choose);
@@ -256,10 +256,11 @@ impl Message {
                 discard_choose(&DraftChoice::Discard, window, cx);
             }),
         );
-        if risk != DraftRisk::Write {
-            return message.action(write.on_click(replace));
+        match risk {
+            DraftRisk::Undo => message.action(write.on_click(replace)),
+            DraftRisk::Write => message.confirm_replace(write, None, replace),
+            DraftRisk::WriteTo(file) => message.confirm_replace(write, Some(file), replace),
         }
-        message.confirm_replace(write, None, replace)
     }
 
     /// A file replacement with no Undo. The owner checks the version behind this choice.
@@ -438,12 +439,13 @@ pub fn undo_choice(label: &str) -> String {
     format!("You can undo “{label}”.")
 }
 
-#[derive(Clone, Copy, PartialEq)]
 pub enum DraftRisk {
     /// A discard can be undone, and so can a reload where there is a file.
     Undo,
     /// Only a reload can be undone.
     Write,
+    /// A file moved. Repeat its new location at confirmation.
+    WriteTo(SharedString),
 }
 
 #[derive(IntoElement)]

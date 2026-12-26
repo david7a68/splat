@@ -339,7 +339,12 @@ fn taken<T>(root: &mut SplatRoot, result: Result<T, String>) -> Option<T> {
 /// does and leads to play, so no tile moves under the pointer.
 fn refuse(root: &mut SplatRoot, why: String) {
     match root.app.sessions.on_screen() {
-        OnScreen::Next(session) if why == tiles::section::PLAY_FIRST => {
+        OnScreen::Next(session)
+            if matches!(
+                why.as_str(),
+                tiles::section::PLAY_FIRST | tiles::section::PLAY_TASKS
+            ) =>
+        {
             end_refusal(root);
             let from = (root.app.page, root.app.screen.revision());
             let id = crate::design::ResultOrder::issue();

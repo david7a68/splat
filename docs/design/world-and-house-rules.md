@@ -339,8 +339,8 @@ one press, which undo together.
   When a later change needs the act, Undo refuses with its reason, and **Review delete…** offers to delete both.
 - **History.** A tracker's history shows in the house rule note's reader. There **Delete tracker change** takes an
   entry out of the ledger, with Undo and Redo. It takes the others of its press and the entries of each notice it raised,
-  so no entry is left naming a notice that is gone. A delete that takes the changes of other acts asks first. It
-  writes nothing when the entry changed or is gone on disk. Its Undo puts each entry back after the entry it
+  so no entry is left naming a notice that is gone. Before deleting two or more entries, show what each changed and its session.
+  Delete writes nothing when the entry changed or is gone on disk. Its Undo puts each entry back after the entry it
   followed, so acts made since keep their places. Neither reverses later spending that relied on the old value.
 - **Ctrl+Z in a fight** is the run's Undo and never takes back a tracker change. Beside Trackers the run's letter
   keys are off, as beside any Lookup view. A digit goes to Amount.

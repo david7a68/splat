@@ -967,6 +967,9 @@ pub struct SavedRun {
     pub keep_party_synced: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub spent_inspiration: BTreeSet<String>,
+    /// Campaign and character ids that were read-only at the last sync.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub read_only_sheets: BTreeSet<(String, String)>,
 }
 
 impl SavedRun {

@@ -416,9 +416,12 @@ window to clear the samples. You can leave Splat running.
 
 - **Controls** shows actions, fields, values, choices, pickers, menus, messages, Undo and a dialog.
   Try Tab, Space and Escape. The action label shows which sample you pressed.
+  In **Name**, type `Mi`. Tab hides **Mira**. Return to **Name** and press Enter or click **Mira**.
   In **Sample code**, type a long example. Press Tab then Space to show it.
   Use Left and Right to scroll. Home and End go to the ends. Tab again to hide it.
-  Try the Undo buttons for Ash and Rook. Each button identifies its own action.
+  Compare the completed action for Ash with the refused Undo for Rook. The second message labels the
+  earlier result. Try the Undo buttons. Each button identifies its own action.
+  Hover over the task below Ash or use Tab to see why it waits.
   Open **Change next fight**. Tab to the list and press Up twice. Down goes from the last fight to
   **Clear value**. A screen reader names both choices.
 - **List and editor** lets you search, choose a session with the arrows and Enter, edit its

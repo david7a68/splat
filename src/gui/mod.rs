@@ -294,12 +294,15 @@ impl SplatRoot {
                 ctx.set(recovery::SUBMITTED, ());
             }
             let escape = key.key == "escape" && !key.modifiers.modified();
+            if escape && kit::field::composing(window) {
+                return;
+            }
             // A drag ends first, then a link's card. A find bar and a link picker take their own.
             let took = kit::link_card::page_key(key, window, cx)
                 || escape
                     && (cx.stop_active_drag(window)
                         || kit::link_card::escape(window, cx)
-                        || !kit::field::clears_on_escape(window)
+                        || !kit::field::keeps_escape(window)
                             && !kit::find::bar_has_keyboard(window)
                             && !kit::note_editor::link_picker_has_keyboard(window)
                             && root
@@ -733,7 +736,7 @@ impl SplatRoot {
     /// A raised layer first, then the active edit (which the focused view's own listener ends,
     /// so this returns false), then the side panel.
     fn take_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if kit::field::clears_on_escape(window) {
+        if kit::field::keeps_escape(window) {
             return false;
         }
         if kit::menu::close_open_popup(window, cx) || kit::dialog::escape_open_dialog(window, cx) {
@@ -1199,6 +1202,8 @@ fn begin_kit_frame(window: &mut Window, cx: &mut App) {
 
 fn window_surface() -> gpui::Div {
     div()
+        // GPUI calls the first listener even if an interceptor already took the press.
+        .capture_key_down(kit::field::stop_composing_escape)
         .capture_any_mouse_down(kit::pane_step::before_press)
         .capture_any_mouse_up(kit::pane_step::before_release)
         .child(kit::pane_step::end_frame())
@@ -1288,6 +1293,13 @@ impl Render for SplatRoot {
             column.render(room, side, window, cx)
         });
         pages::run::end_draw(self);
+        // Session and the Notes panel already show the reason beside the action.
+        if let Some(why) = self.app.sessions.identity_refusal.take()
+            && self.app.page != Page::Sessions
+            && (self.lookup_beside() || !self.notes_beside())
+        {
+            self.undo.notice = Some(why);
+        }
         let results = kit::results::Overlay {
             width: self.page_width(window, cx),
             page: self.app.page,
@@ -1350,9 +1362,6 @@ impl SplatRoot {
                     cx.stop_propagation();
                 }
             })
-            // GPUI calls the first key listener of a path once even after an interceptor stopped
-            // the key. This empty one takes that call in place of a part's own.
-            .capture_key_down(|_, _, _| {})
             .capture_key_down(cx.listener(|root, event, window, cx| {
                 if root.app.page == Page::Sessions {
                     pages::sessions::navigate(root, event, window, cx);

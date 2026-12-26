@@ -409,7 +409,7 @@ pub(super) fn band(
         tabs.into_any_element()
     } else {
         tabs.in_menu(window, cx);
-        super::band::grid_name(shown, window, cx)
+        super::band::grid_name(root, shown, window, cx)
     };
     let row = || kit::h_flex().h(Density::Read.row()).gap(S);
     let names = div().min_w_0().child(names);

@@ -208,10 +208,17 @@ fn undo_pane<V: Host>(
     cx: &mut Context<V>,
 ) -> AnyElement {
     let id = name.to_lowercase();
-    let mut message = kit::Message::new(kit::Tone::Success, format!("Removed “{name}”."));
-    if name == "Ash" {
-        message = message.detail(kit::help("Its notes stay in the campaign folder."));
-    }
+    let result = format!("Removed “{name}”.");
+    let message = if name == "Ash" {
+        kit::Message::new(kit::Tone::Success, result)
+            .detail(kit::help("Its notes stay in the campaign folder."))
+    } else {
+        let why = "Save or discard the open note first.";
+        kit::Message::new(
+            kit::Tone::Warning,
+            crate::design::acts::refused_undo(why, &result),
+        )
+    };
     let undo = kit::undo_button(
         kit::Button::quiet(gpui::SharedString::from(format!("g-undo-{id}")), "Undo")
             .name(word)
@@ -360,7 +367,7 @@ fn controls<V: Host>(
     };
     // Name takes its own typing. A page that sends it a first letter from another control
     // would use focus_typed() for that frame so the field can undo the letter too.
-    let name = kit::TextField::new("g-name", gallery.name.clone())
+    let mut name = kit::TextField::new("g-name", gallery.name.clone())
         .name("Name")
         .text_type(theme::Type::Title)
         .placeholder(gallery.kind.unwrap_or("Choose a kind"))
@@ -370,6 +377,23 @@ fn controls<V: Host>(
         .on_change(kit::on_edit(cx, |root, words: &str| {
             words.clone_into(&mut root.gallery_mut().name)
         }));
+    let input = name.search_edit(window, cx);
+    let layer = kit::layer::suggestions(input.focused(window, cx), px(280.), window, cx);
+    let name = if let Some(layer) = layer.filter(|_| input.words == "Mi") {
+        let take = move |window: &mut Window, cx: &mut gpui::App| input.replace("Mira", window, cx);
+        let field = div().child(name.on_enter(take.clone()));
+        let row = kit::Row::new("g-name-mira", "Mira")
+            .selected(true)
+            .on_click(move |_, window, cx| take(window, cx))
+            .child(kit::body_text("Mira"));
+        layer
+            .attach(field, &"g-name-choices".into(), move |layer| {
+                layer.child(row)
+            })
+            .into_any_element()
+    } else {
+        name.into_any_element()
+    };
     let kind = kit::Dropdown::keyed(
         "g-kind",
         "Kind",
@@ -445,7 +469,7 @@ fn controls<V: Host>(
             None => picker.placeholder("Choose a rematch"),
         }
     }
-    .wide_rows(px(400.))
+    .stacked_rows(px(400.))
     .search_name("Find a rematch")
     .open_search(std::mem::take(&mut gallery.open_rematch))
     .initial_search(match &gallery.picked {
@@ -462,7 +486,7 @@ fn controls<V: Host>(
     });
     let fields = row()
         .items_start()
-        .child(field("Name", 280., name.into_any_element()))
+        .child(field("Name", 280., name))
         .child(field("Kind", 220., kind.into_any_element()))
         .child(field("Fight", 240., fights.into_any_element()))
         .child(field("Rematch", 240., rematch.into_any_element()));
@@ -494,6 +518,7 @@ fn controls<V: Host>(
         root.gallery_mut().filter = filter.clone()
     }));
     let choices = row()
+        .gap_y(theme::XS)
         .child(
             // A popup blocks pane steps. For actions that stay beside a selection,
             // use menu::floating_bar instead, as on a canvas.
@@ -537,8 +562,11 @@ fn controls<V: Host>(
         .child(filter)
         .child(kit::reading("Reading content…"))
         .child(
-            kit::Checkbox::new("g-remember", "Remember my sign-in", gallery.remember)
-                .on_click(toggle(|g| &mut g.remember)),
+            // A narrow choice wraps the label inside the same press target.
+            div().w(px(128.)).child(
+                kit::Checkbox::new("g-remember", "Remember my sign-in", gallery.remember)
+                    .on_click(toggle(|g| &mut g.remember)),
+            ),
         )
         .child(
             kit::Switch::new("g-sync", "Combat sync", gallery.sync)
@@ -605,6 +633,20 @@ fn controls<V: Host>(
             ),
         )
         .child(
+            kit::Message::new(kit::Tone::Warning, "The entry moved to Watch/Ash.md.")
+                .draft_choices(
+                    ("g-write-moved", "Save my draft to Ash.md"),
+                    ("g-read-moved", "Use disk version"),
+                    kit::message::DraftRisk::WriteTo("Watch/Ash.md".into()),
+                    kit::on_edit(cx, |root: &mut V, choice: &crate::design::DraftChoice| {
+                        root.gallery_mut().record(match choice {
+                            crate::design::DraftChoice::Keep => "Replace file",
+                            crate::design::DraftChoice::Discard => "Use disk version",
+                        });
+                    }),
+                ),
+        )
+        .child(
             kit::Message::new(kit::Tone::Warning, "Bridge.json changed on disk.")
                 .action(
                     kit::Button::secondary("g-copy-fight", "Save as a new file")
@@ -653,6 +695,12 @@ fn controls<V: Host>(
     let (bar, reason) = kit::SaveBar::new("g-draft", "Save encounter", &save)
         .on_discard(press(cx, "Discard"))
         .reason_line(Some(review));
+    let words = "- [ ] Check the ferry toll.";
+    let hint = "Play this session to change tasks.";
+    let answer = kit::on_act(cx, move |root| root.gallery_mut().record(hint));
+    let task = kit::TileProse::new("g-task".into(), words, Default::default())
+        .on_task_press(Some(hint), move |_, window, cx| answer(window, cx))
+        .section(0..words.len(), &Default::default(), |_, _, _| {});
     let controls = v_flex()
         .gap(S)
         .child(kit::field(
@@ -684,7 +732,8 @@ fn controls<V: Host>(
                     .flex_1()
                     .min_w_0()
                     .child(messages)
-                    .child(undo_pane("Ash", px(320.), "Undo remove Ash", cx)),
+                    .child(undo_pane("Ash", px(320.), "Undo remove Ash", cx))
+                    .child(task),
             )
             .child(controls.flex_1().min_w_0()),
     );

@@ -164,7 +164,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   In setup, choose **Close fight** in the **Fight** menu. After the fight ends, choose it beside the title.
 - Open a row to read the event's title, length, place and notes or the
   fight's final HP and log.
-- Select **Scene** to add a task line to the plan. Escape keeps unfinished words for later.
+- Select **Scene** to add a task line to the plan. Press Enter to see it in the note
+  and type the next scene. Escape keeps unfinished words for later.
   When a completed scene links a World entry, choose **Add to Log** at the end of its line
   to review a new Log line before you add it.
 
@@ -176,8 +177,17 @@ plan. Select **Edit** on the row when you want to add its creatures.
 **Last time** opens the previous session. It shows a plain text excerpt from
 `What happened`, the recording recap, the session’s Timeline events, or the first
 written line of the note, in that order. Until you play a fight or record, select **Carry over** to bring
-forward the recap link, unplayed plan lines and open threads. It brings all of them or, with a
-reason, none. The result has an Undo.
+forward the recap link, unfinished plan items and open threads. Nested directions come
+with their item. Played fights stay behind, even in an open scene. A fight you still
+have to play comes over even if you ticked it. A list item such as `Meet [[Hobb]] at the mill`
+comes over with its links. If you put directions under `[[Hobb]]`, the link comes with them.
+To bring a link to a person or place on its own, make it an open task.
+Splat skips empty items. It brings all the unfinished work or gives a reason and brings none.
+The previous session stays as it was. The result has an Undo.
+
+If Splat asks you to check the properties of a session note, `carried_from` holds the
+previous session’s ID. The list in `carried_parts` can contain `recap`, `plan` and
+`threads`. Keep other words in the body of the note.
 
 A word after the title says where a session stands: **Planned**, **In play** or
 **Played**. Quick notes, automatic World
@@ -375,7 +385,8 @@ in Lookup. Bold words inside a link follow that link.
 
 In the note, **Ctrl+Z** steps back through your edits. For example, type
 a line, then add a saved fight with **Fight**. The first press removes
-the link. The next undoes the typing. A tick on a scene is also an edit.
+the link and its named Undo. **Ctrl+Shift+Z** puts both back. A second
+**Ctrl+Z** instead undoes the typing. A tick on a scene is also an edit.
 Saving keeps this history.
 
 **Undo any typing mistakes first.** When another command rewrites the note,
@@ -402,6 +413,11 @@ If several files share the session ID, Splat lists them before deleting. To keep
 fight runs and recordings keep the original ID. A new note with
 the same name gets none of them.
 
+**Undo separate session** puts the files back as they were. Splat keeps
+the new session if removing it would leave work without a session. For example,
+if you recorded part of the game in that session, the recording needs it.
+The same check applies to **Undo use as sessions**.
+
 **Undo delete** restores the original files and links, even after you delete the
 last note. If another file now occupies the same path, Splat leaves it alone
 and tells you why it cannot restore the note. On a disk without a Trash,
@@ -413,7 +429,7 @@ not bring it forward: choose again in each prep which secrets stay. Its words
 are never the next session's **Last time**, and never go to the service that
 processes a recording. **Page Up** and **Page Down** scroll the note. Open
 **Templates** from the menu at the end of the header. Press Escape or select
-**Sessions** to return.
+**Sessions** to return. Press **Alt+Right** to go back to the same place in the template.
 
 Press **Ctrl+J** to write at the end of **What happened** in the current
 session. If the heading is missing, you start at the end of the note. On
@@ -498,10 +514,12 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   words of the note in the event.
   If you create a note or add a new image, **Undo add** removes the file and
   restores the text it replaced. This starts a new typing history.
-- Press **Escape** or choose **Close details** to return to the list. Search for a
-  date such as `Day 3` to see only that day. An event matches when it holds each word, in any
-  order: `ferry varra day 3`. `session 7` finds the events of that session. Open a match to see the line
-  in **Notes** or the saved encounter check. Lookup finds these checks too.
+- Press **Escape** or choose **Close details** to return to the list. Search for
+  `Day 3` to see events that start that day and journeys with a saved check that day.
+  Each journey appears once. Add words in any order, as in `ferry varra day 3`.
+  For a journey, `day 3 stirs` looks for “stirs” in the event details and the checks
+  on Day 3. Open a match to see the line in **Notes** or the saved check.
+  Lookup finds these checks too. Use `session 7` to find the events of that session.
   Choose **No session** to find events without a session. Use the arrow
   keys and Enter to open a result.
 - Use **Ctrl+N** to choose an event to add. To fill a gap, point at the line beside the events and

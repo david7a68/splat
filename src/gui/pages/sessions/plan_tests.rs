@@ -546,7 +546,7 @@ fn plan_add_reveals_its_row() {
     let page = shell.note_view();
     let rules = probe::find_all("Plan row rule");
     assert!(!rules.is_empty() && rules.iter().all(|rule| rule.right() == page.right()));
-    // The Scene field is whole under the full list.
+    // A full list leaves room for the Scene field.
     shell.click("Add a scene");
     for part in [SCENE_FIELD, "Link a note", "id:plan-scene-add"] {
         shell.expect_unclipped(part);
@@ -1226,7 +1226,7 @@ fn plan_scene_field() {
     };
     assert_eq!(words(shell).as_deref(), Some("The bridge"));
 
-    let field = "Plan a scene: words, a person or a place";
+    let field = SCENE_FIELD;
     shell.type_in(field, "");
     shell.press("ctrl-a backspace enter");
     shell.expect_words("Type the scene first.");
@@ -1251,6 +1251,8 @@ fn plan_scene_field() {
     assert!(note_words(shell).contains("- [ ] Meet the ferryman"));
     shell.expect_unclipped(field);
     shell.type_text("Hunt the");
+    shell.expect_focus(field);
+    shell.expect_unclipped("Open task: Meet the ferryman");
     shell.type_in("Link a note", "cinder wolf");
     shell.capture("session-plan-scenes__09-scene-link__960x640");
     shell.press("enter");
@@ -1271,6 +1273,46 @@ fn plan_scene_field() {
     shell.press("escape");
     shell.click("Undo create Bell ringer");
     assert!(!made.exists());
+}
+
+/// On one page or in two columns, keep writing with the last submission in sight.
+#[test]
+fn plan_scene_entry_layout() {
+    let field = SCENE_FIELD;
+    let views = crate::gui::harness::layout(
+        "session-scene-entry",
+        Seed::Campaign,
+        |shell| {
+            plan_open(shell, TITLE);
+            set_plan_text(shell, &"- [ ] Check the wards\n".repeat(90));
+            shell.type_in("Add a scene", "Visit the mill");
+            shell.press("enter");
+            shell.expect_focus(field);
+            shell.expect_unclipped("Open task: Visit the mill");
+            shell.type_text("Meet the ferryman");
+            shell.press("enter");
+            shell.expect_focus(field);
+            let before = shell.page_scroll();
+            shell.type_text("Hunt the");
+            assert_eq!(shell.page_scroll(), before, "typing keeps the note steady");
+        },
+        |shell| {
+            shell.expect_focus(field);
+            shell.expect_unclipped("Link a note");
+            let scene = shell.expect_unclipped("Open task: Meet the ferryman");
+            let undo = shell.expect_unclipped("Undo add scene “Meet the ferryman”");
+            assert!(!scene.intersects(&undo));
+            let results = shell.expect_unclipped("Window results");
+            assert!(!scene.intersects(&results));
+            let bounds = shell.expect_unclipped(field);
+            let note = shell.expect_unclipped("Note text");
+            (bounds.right() <= note.left(), note.size.height)
+        },
+    );
+    assert!(!views.minimum.0 && !views.compact.0);
+    assert!(views.desktop.0 && views.full_4k.0);
+    assert!(views.narrow.1 > views.minimum.1);
+    assert!(views.tall.1 > views.desktop.1);
 }
 
 /// An open Travel row rolls its checks as the Timeline does, and a result plans its fight.
@@ -1631,11 +1673,32 @@ fn plan_fight_picker_search() {
     shell.focus_note();
     shell.type_text("Birch ");
     let typed = note_words(shell);
+    let previous = shell.update_app(|app| app.sessions.acts.next(false).unwrap().id);
     shell.click(menu);
     shell.click_starting("Bridge Ambush · ");
     assert_ne!(note_words(shell), typed);
+    let undo = "Undo add Bridge Ambush";
+    shell.expect_unclipped(undo);
+    let picked = note_words(shell);
+    let added = shell.update_app(|app| app.sessions.acts.next(false).unwrap().id);
+    assert_ne!(added, previous);
     shell.focus_note();
     shell.undo_to_note(&typed, "the pick");
+    shell.settle();
+    shell.expect_no_target(undo, "the note took back the pick");
+    assert!(!shell.has_text(|text| text.contains("Added “Bridge Ambush”")));
+    shell.update_app(move |app| {
+        let acts = &mut app.sessions.acts;
+        assert_ne!(acts.next(true).map(|act| act.id), Some(added));
+        assert_eq!(acts.next(false).unwrap().id, previous);
+    });
+    shell.press("ctrl-shift-z");
+    shell.expect_note(&picked, "Redo puts the pick back");
+    shell.click("Recent actions");
+    shell.expect_unclipped(undo);
+    shell.press("escape");
+    shell.focus_note();
+    shell.undo_to_note(&typed, "the pick again");
     shell.undo_to_note(&start, "the typing");
 
     // Two files of one name are two rows. A pick that no link can name is refused in the menu.

@@ -272,6 +272,7 @@ pub struct Run {
     revision: Revised<u64>,
     syncs: BTreeMap<usize, crate::combat_sync::CombatSync>,
     spent_inspiration: BTreeSet<String>,
+    read_only_sheets: BTreeSet<(String, String)>,
     sync_shadows: BTreeMap<usize, SheetShadow>,
     /// The rows as Start wrote them. None in a fight that came back from its file.
     prepared: Option<Vec<Participant>>,
@@ -1195,6 +1196,7 @@ impl Run {
         run.initiative = saved.initiative;
         run.inspiration = saved.inspiration;
         run.spent_inspiration = saved.spent_inspiration;
+        run.read_only_sheets = saved.read_only_sheets;
         run.keep_party_synced = saved.keep_party_synced;
         run.page.scroll = true;
         run.carried.saved = true;
@@ -3254,6 +3256,25 @@ mod tests {
         offline_tick(&mut run);
         assert_eq!(run.unsent_names(), [""; 0]);
         assert!(run.closes_without_asking());
+
+        // A restart without a sign-in keeps the last read for this sheet.
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = stored(&mut run, dir.path());
+        let mut run = close_and_reopen(&mut run, campaign);
+        offline_tick(&mut run);
+        assert_eq!(run.row(0).hp(), Some(10));
+        assert!(
+            run.closes_without_asking(),
+            "a read-only sheet after restart"
+        );
+        assert!(run.live_info().unwrap().unsent.is_empty());
+        // A later read can give the DM permission to edit this very sheet.
+        first_sync(&mut run, 20, 10);
+        run.play(Command::Damage(0, 1));
+        let mut run = close_and_reopen(&mut run, campaign);
+        offline_tick(&mut run);
+        assert_eq!(run.unsent_names(), [run.row(0).shown_name()]);
+        assert!(!run.closes_without_asking());
 
         // A pause names each hurt player one time.
         let mut run = started();

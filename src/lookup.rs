@@ -681,13 +681,32 @@ fn world_link<'a, At: Copy>(
 /// The campaign's files that have a name in the index and no entry in the catalogue: its plain
 /// notes and the second copies.
 fn beside_catalogue(catalogue: &Catalogue, campaign: &Campaign) -> HashMap<String, Vec<Entry>> {
-    let sessions = crate::session_notes::folder(campaign)
-        .unwrap_or_else(|_| campaign.path.join(crate::session_notes::DEFAULT_FOLDER));
+    let mut named: HashMap<_, Vec<_>> = HashMap::new();
+    let sessions = crate::session_notes::folder(campaign).ok();
+    for entry in other_notes(catalogue, campaign, sessions, |_| true) {
+        for name in splat::content::links::names_of(&entry) {
+            named.entry(name).or_default().push(entry.clone());
+        }
+    }
+    named
+}
+
+pub(crate) fn other_notes<'a>(
+    catalogue: &'a Catalogue,
+    campaign: &'a Campaign,
+    sessions: Option<PathBuf>,
+    keep: impl Fn(Role) -> bool + 'a,
+) -> impl Iterator<Item = Entry> + 'a {
+    let sessions =
+        sessions.unwrap_or_else(|| campaign.path.join(crate::session_notes::DEFAULT_FOLDER));
     let plain = catalogue.campaign_files.iter();
     let plain = plain.flat_map(|folder| folder.plain_notes());
-    let plain = plain.filter_map(|(path, front)| {
+    let plain = plain.filter_map(move |(path, front)| {
         let (front, file) = (front.as_deref(), campaign.path.join(path));
         let (path, name, role) = world::plain_name(&campaign.path, &sessions, &file, front)?;
+        if !keep(role) {
+            return None;
+        }
         let mut entry = world::note_entry(&path, &name, String::new());
         let front = front.filter(|front| role == Role::World && front.contains("alias"));
         if let world::properties::Properties::Read(fields) =
@@ -698,13 +717,7 @@ fn beside_catalogue(catalogue: &Catalogue, campaign: &Campaign) -> HashMap<Strin
         Some(entry)
     });
     let copies = catalogue.duplicate_world().map(|copy| copy.entry.clone());
-    let mut named: HashMap<_, Vec<_>> = HashMap::new();
-    for entry in plain.chain(copies) {
-        for name in splat::content::links::names_of(&entry) {
-            named.entry(name).or_default().push(entry.clone());
-        }
-    }
-    named
+    plain.chain(copies)
 }
 
 /// Whether a link that says `name` can mean another file of the campaign than `own`: by its name, its

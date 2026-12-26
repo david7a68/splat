@@ -109,6 +109,7 @@ impl Run {
             setup_details: self.setup_details.clone(),
             keep_party_synced: self.keep_party_synced,
             spent_inspiration: self.spent_inspiration.clone(),
+            read_only_sheets: self.read_only_sheets.clone(),
         }
     }
 

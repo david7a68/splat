@@ -4,7 +4,7 @@ use super::{
     mark_of, notice_name, place_name, plain_reminder, reached, reminder, roll_range, short_name,
 };
 use crate::design::{parse_signed, signed, whole};
-use crate::trackers::ledger::{Action, Entry, NoticeAct, NoticeRef};
+use crate::trackers::ledger::{Action, Entry, NoticeAct, NoticeRef, ValueChange};
 use splat_campaign::and_list;
 use splat_content::dice::Dice;
 use std::collections::HashMap;
@@ -121,6 +121,14 @@ fn rolled(text: &str) -> String {
     format!("Rolled {total} on {dice}")
 }
 
+pub(super) fn roll_words(change: &ValueChange) -> Option<String> {
+    let roll = change.roll.as_ref()?;
+    Some(match &change.row {
+        Some(row) => format!("{}: {row}", rolled(roll)),
+        None => format!("{}.", rolled(roll)),
+    })
+}
+
 /// The names of marks. Marks that share a name also show their values.
 fn told_apart(marks: Vec<(String, i64)>) -> Vec<String> {
     let same = |name| marks.iter().filter(|(other, _)| other == name).count() > 1;
@@ -179,12 +187,7 @@ pub(super) fn result_words(
             let line = line.map_or(String::new(), |line| format!(" for {line}"));
             words.push(format!("{name}{line} changed to {}.", whole(*after)));
         }
-        if let Some(roll) = &change.roll {
-            words.push(match &change.row {
-                Some(row) => format!("{}: {row}", rolled(roll)),
-                None => format!("{}.", rolled(roll)),
-            });
-        }
+        words.extend(roll_words(change));
         let named = |at: &i64| (short_name(rules, key, line, *at), *at);
         words.extend(reached.into_iter().map(|at| format!("{}.", named(at).0)));
         raised.extend(worded.into_iter().map(named));
@@ -264,6 +267,8 @@ fn suffix(action: &ActionRef, changes: &[Change]) -> Option<String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuickAction {
     pub reference: ActionRef,
+    /// The control name includes its tracker when two quick actions sound alike.
+    pub button_name: String,
     pub asks: bool,
     pub tracker: String,
     pub effects: String,
@@ -278,7 +283,17 @@ pub(super) fn line_actions(rules: &Rules) -> HashMap<String, Vec<QuickAction>> {
         let actions = lines.flat_map(|line| actions_of(rules, &tracker.key, def, line));
         Some((tracker.key.clone(), actions.collect()))
     });
-    of.collect()
+    let mut lines: HashMap<_, Vec<QuickAction>> = of.collect();
+    let mut names = HashMap::new();
+    for action in lines.values().flatten() {
+        *names.entry(action.button_name.clone()).or_insert(0) += 1;
+    }
+    for action in lines.values_mut().flatten() {
+        if names[&action.button_name] > 1 {
+            action.button_name = format!("{} · {}", action.tracker, action.button_name);
+        }
+    }
+    lines
 }
 
 fn actions_of(rules: &Rules, key: &str, def: &Definition, line: Option<&str>) -> Vec<QuickAction> {
@@ -290,6 +305,7 @@ fn actions_of(rules: &Rules, key: &str, def: &Definition, line: Option<&str>) ->
             .map(|change| change_words(rules, key, line, change));
         let roll = table.map(|key| format!("Roll on {}", rules.table_name(key)));
         QuickAction {
+            button_name: reference.button_words(quick.asks()),
             effects: effects.chain(roll).collect::<Vec<_>>().join(", "),
             suffix: suffix(&reference, &changes),
             asks: quick.asks(),
@@ -303,6 +319,8 @@ fn actions_of(rules: &Rules, key: &str, def: &Definition, line: Option<&str>) ->
 #[derive(Clone)]
 pub struct DueRoll {
     pub label: String,
+    /// A repeated heading already identifies its die in the label.
+    pub field_die: Option<String>,
     pub key: RollKey,
     range: (i64, i64),
     pub notes: Vec<String>,
@@ -384,9 +402,12 @@ fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
             notes.push(format!("Next {next} · {count} of {} rolled", names.len()));
         }
         let mut same = mark.tables.iter().filter(|t| name(t.key()) == name(key));
+        let source = rules.tables.as_ref().and_then(|tables| tables.table(key));
+        let mut field_die = source.map(|source| source.dice.to_string());
         if same.nth(1).is_some() {
-            let source = rules.tables.as_ref().and_then(|tables| tables.table(key));
-            let dice = source.map_or(String::new(), |source| format!(", {}", source.dice));
+            let dice = field_die
+                .take()
+                .map_or(String::new(), |dice| format!(", {dice}"));
             label.push_str(&format!(" ({}{dice})", at + 1));
             if !names.is_empty() {
                 notes.push(format!("For {}", names.join(", ")));
@@ -395,6 +416,7 @@ fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
         let all_rolled = !names.is_empty() && next.is_none();
         rolls.push(DueRoll {
             label,
+            field_die,
             key: (notice.id.clone(), key.to_owned(), count, next.cloned()),
             range: roll_range(rules, key).unwrap_or((i64::MIN, i64::MAX)),
             notes,

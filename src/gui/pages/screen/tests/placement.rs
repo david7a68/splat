@@ -27,15 +27,29 @@ fn market(shell: &mut Shell) {
 #[test]
 fn the_map_adds_a_tab_a_tile_or_a_split() {
     let mut shell = playing_screen("map", crate::gui::WINDOW_MIN_SIZE, FILE);
+    shell.screen_reader();
     let file = shell.screen_file();
     market(&mut shell);
     shell.expect_unclipped("Pin here");
     shell.click("id:pin-grid");
     shell.press("down enter");
     shell.expect_unclipped("2 · Table");
+    shell.expect_accessible_focus("New tile at column 1, row 1");
     shell.press("escape");
     market(&mut shell);
     shell.press("home right");
+    shell.expect_accessible_focus("Split right of Party");
+    let split = shell.accessible("Button", "Split right of Party");
+    assert_eq!(split["selected"], true);
+    shell.press("pagedown");
+    let split = shell.accessible("Button", "Split right of Party");
+    assert_eq!(split["selected"], false);
+    shell.press("pageup");
+    shell.expect_accessible_focus("Split right of Party");
+    shell.press("tab");
+    shell.expect_accessible_focus("Cancel");
+    shell.press("shift-tab");
+    shell.expect_accessible_focus("Split right of Party");
     shell.capture("screen-map__01-split__960x640");
     shell.press("enter");
     assert_eq!(
@@ -48,6 +62,7 @@ fn the_map_adds_a_tab_a_tile_or_a_split() {
     file.expect_bytes(FILE.as_bytes(), "both tiles go back");
     market(&mut shell);
     shell.click("Add tab to Due +1");
+    shell.expect_accessible_focus("Add tab to Due +1");
     assert!(shell.has_text(|text| text.starts_with("New tab in Due")));
     shell.press("enter");
     let pinned = file.read().unwrap();
@@ -67,6 +82,7 @@ fn the_map_adds_a_tab_a_tile_or_a_split() {
     let outside = FILE.replace("Table", "Elsewhere");
     write_screen(&mut shell, &outside);
     shell.press("right enter");
+    shell.expect_accessible_focus("The grid changed. Refresh the map and choose again.");
     file.expect_bytes(outside.as_bytes(), "an old map places nothing");
     shell.click("Refresh map");
     shell.press("escape");
@@ -108,7 +124,10 @@ fn a_pin_checks_its_heading_when_it_is_placed() {
     let undo = undo_named(&mut shell, "Undo pin");
     shell.click(&undo);
     file.expect_bytes(&empty, "Undo takes the pin of the row");
+    shell.screen_reader();
     shell.click("Pin section…");
+    let place = "Add tab to Lookup";
+    shell.click(place);
     let before = file.read().unwrap();
     for changed in [
         format!("{words}\n## Vault\n\nAnother.\n"),
@@ -116,9 +135,14 @@ fn a_pin_checks_its_heading_when_it_is_placed() {
     ] {
         fs::write(&note, changed).unwrap();
         shell.press("enter");
+        shell.expect_accessible_focus(place);
         file.expect_bytes(&before, "a heading that is twice or gone");
     }
-    shell.expect_painted("This heading is gone. Choose another section.", "why");
+    let gone = "This heading is gone. Choose another section.";
+    shell.expect_painted(gone, "why");
+    let selected = shell.accessible("Button", place);
+    assert_eq!(selected["selected"], true);
+    assert_eq!(selected["description"], gone);
     fs::write(&note, words).unwrap();
     shell.click("Try again");
     shell.expect_painted("The vault is under the keep.", "the pin shows the section");
@@ -181,8 +205,10 @@ fn an_entry_that_is_pinned_is_selected() {
     let verori = shell.read_app(|app| app.lookup.current_id().unwrap());
     shell.show_page(Page::Library);
     shell.update_app(|app| app.lookup.open_id(verori));
+    shell.screen_reader();
     shell.scroll_into_view("Pin to DM screen");
     shell.click_through(&["Pin to DM screen", "Select existing tab in Due +1"]);
+    shell.expect_accessible_focus("Select existing tab in Due +1");
     shell.capture("screen-pin-existing__01-existing__1920x1080");
     shell.press("enter");
     let answer = "“Verori” is on the DM screen, with “Due” in Table.";

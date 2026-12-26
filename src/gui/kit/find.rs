@@ -40,15 +40,15 @@ super::key_table::actions!(pub ReplaceKey, REPLACE_KEYS {
 
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = find_bar, no_json)]
-struct Press(BarKey);
-
-#[derive(Clone, Debug, PartialEq, gpui::Action)]
-#[action(namespace = find_bar, no_json)]
-struct ReplaceOne;
+enum Press {
+    Bar(BarKey),
+    ReplaceOne,
+}
 
 pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
-    let press = |key| vec![(Box::new(Press(key)) as Box<dyn Action>, Some(BAR))];
-    let replace = |_| vec![(Box::new(ReplaceOne) as Box<dyn Action>, Some(REPLACE))];
+    let bind = |action, context| vec![(Box::new(action) as Box<dyn Action>, Some(context))];
+    let press = |key| bind(Press::Bar(key), BAR);
+    let replace = |_| bind(Press::ReplaceOne, REPLACE);
     let mut all = super::key_table::bindings(KEYS, press, cx);
     all.extend(super::key_table::bindings(REPLACE_KEYS, replace, cx));
     all
@@ -1234,14 +1234,19 @@ impl RenderOnce for FindBar {
             .key_context(BAR)
             .on_action(handle.on_find())
             .on_action(handle.on_replace())
-            .on_action(on::<ReplaceOne>(handle, |f, window, cx| {
-                f.replace(false, window, cx)
-            }))
-            .on_action(move |Press(key), window, cx| match key {
-                BarKey::Next | BarKey::Previous => pressed.go(*key == BarKey::Next, window),
-                BarKey::Edit => _ = pressed.edit_match(window, cx),
-                BarKey::Close => pressed.close(window, cx),
-                BarKey::ReplaceAll => pressed.replace(true, window, cx),
+            .on_action(move |action: &Press, window, cx| {
+                // The input can finish composing before GPUI delivers this same key to the bar.
+                if super::field::composing(window) {
+                    return;
+                }
+                match action {
+                    Press::Bar(BarKey::Next) => pressed.go(true, window),
+                    Press::Bar(BarKey::Previous) => pressed.go(false, window),
+                    Press::Bar(BarKey::Edit) => _ = pressed.edit_match(window, cx),
+                    Press::Bar(BarKey::Close) => pressed.close(window, cx),
+                    Press::Bar(BarKey::ReplaceAll) => pressed.replace(true, window, cx),
+                    Press::ReplaceOne => pressed.replace(false, window, cx),
+                }
             })
             .w_full()
             .when(self.editable, |bar| bar.max_w(LIST_MEASURE));

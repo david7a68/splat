@@ -140,12 +140,6 @@ fn changed_since(p: &Participant, last_read: Option<&Groups>) -> Vec<&'static st
     }
 }
 
-/// The sheet of this player did not get a change of the fight.
-fn unsent(p: &Participant) -> bool {
-    let last_read = (!p.combat_values.is_empty()).then_some(&p.combat_values);
-    remote_identity(p).is_some() && !changed_since(p, last_read).is_empty()
-}
-
 fn hold_local_changes(p: &Participant, sync: &mut CombatSync, matched: Groups) {
     let matched = Some(matched).filter(|matched| !matched.is_empty());
     let confirmed = || (!p.combat_values.is_empty()).then(|| p.combat_values.clone());
@@ -314,6 +308,12 @@ impl Run {
                 self.sync_shadows.remove(&index);
                 continue;
             }
+            let identity = (campaign, id);
+            changed |= if sync.read_only() {
+                self.read_only_sheets.insert(identity)
+            } else {
+                self.read_only_sheets.remove(&identity)
+            };
             let old = p.clone();
             apply_sheet_values(p, sync.values(), sync.max_hp());
             let shadow = SheetShadow::of(p);
@@ -522,7 +522,7 @@ impl Run {
     fn waits_in_file(&self, row: usize) -> bool {
         let sync = self.syncs.get(&row);
         let settled = sync.is_some_and(|sync| sync.ready() || sync.read_only());
-        self.keep_party_synced && !settled && self.state.has(row) && unsent(&self.rows()[row])
+        self.keep_party_synced && !settled && self.state.has(row) && self.unsent(&self.rows()[row])
     }
 
     /// The players whose sheet does not get a change before the next sync.
@@ -533,8 +533,17 @@ impl Run {
         rows.map(|(_, p)| p.shown_name()).collect()
     }
 
+    /// Before reconnection, only the last read can say if the sheet takes writes.
+    fn unsent(&self, p: &Participant) -> bool {
+        let Some(sheet) = remote_identity(p) else {
+            return false;
+        };
+        let last_read = (!p.combat_values.is_empty()).then_some(&p.combat_values);
+        !self.read_only_sheets.contains(&sheet) && !changed_since(p, last_read).is_empty()
+    }
+
     pub(super) fn unsent_players(&self) -> impl Iterator<Item = (usize, &Participant)> {
-        self.state.here().filter(|(_, p)| unsent(p))
+        self.state.here().filter(|(_, p)| self.unsent(p))
     }
 
     pub fn party_sync_plan(&self) -> PartySync {

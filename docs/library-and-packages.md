@@ -102,7 +102,8 @@ Splat leaves the note in place until you move it.
 - **Included automatically** lists requirements you have not chosen directly. Open
   a row’s menu to see which notes need it.
 - Select **Copy to…** to make an independent copy. Check the destination.
-  A package copy can include private campaign entries it needs. Open
+  A package copy can include private campaign entries. Check which note
+  needs each entry and where each file will go. Open
   **Review files and fields** and check each file before you share it.
   Choose **Copy** for one file. For several files the button shows the
   count, such as **Copy 2 entries**. Splat links the copies to each other.
@@ -135,7 +136,14 @@ Alt+Left to return to the review.
   **Overwrite with my draft** or **Use disk version**. **Discard**
   offers **Undo discard** until the next edit or disk change.
 - If a file was deleted, use **Save my draft again** or **Close entry and
-  lose draft**. If it moved, saving follows its new path.
+  lose draft**. If it moved, compare the two paths. Confirm the new location
+  before replacing the file.
+- When a creature’s modifier or save stays fixed, the form shows its value
+  below the scores. Change it in **Markdown**.
+- If a spell’s **Duration** says “Concentration” alone, before a comma or
+  before “up to” and a time, set **Concentration** to **Yes** or remove
+  “Concentration” and any comma after it from **Duration** before saving.
+  The reader, spell card and search follow the **Concentration** field.
 - If the first heading differs from the entry’s name, for example after a rename in
   Obsidian, select **Use** with the name to change the heading. While you edit a creature,
   Splat also compares its **Hit Points** and **Armor Class** lines with the stat block.

@@ -41,6 +41,12 @@ pub(super) struct Rewards {
 type XpKey = (Uuid, u64, design::memo::Revision, Option<u64>);
 
 impl Rewards {
+    pub(super) fn dropped(&self) -> impl Iterator<Item = (Uuid, &Path)> {
+        self.parked
+            .iter()
+            .filter_map(|(&id, draft)| draft.dropped.as_ref().map(|_| (id, draft.path.as_path())))
+    }
+
     pub(super) fn park(&mut self, id: Uuid, draft: Draft) {
         let record = draft.rewards_now().filter(|_| !draft.unsaved());
         if record.is_some_and(|record| !record.live.is_empty()) || draft.dropped.is_some() {

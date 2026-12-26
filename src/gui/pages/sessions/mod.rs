@@ -19,10 +19,10 @@ pub(crate) use session::navigate;
 mod templates;
 pub(crate) use crate::sessions::NoteView;
 pub(crate) use note::{edited as note_edited, init, stepped as note_stepped};
-pub(crate) use planner::follow_play as poll;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use crate::design::Acts;
 use crate::encounter_run::{Run, SavedRunInfo};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::settings::ProcessingSettings;
@@ -40,6 +40,8 @@ const TWO_COLUMNS_FROM: Pixels = px(640.0);
 #[derive(Default)]
 pub struct State {
     pub(crate) planner: planner::State,
+    /// The reason the selected note blocked other sessions on the last frame.
+    waiting: Option<&'static str>,
     comparison: comparison::State,
     pub(super) note: note::State,
     reading: [gpui::ScrollHandle; 5],
@@ -65,6 +67,22 @@ type SavedRunsKey = (crate::design::memo::Revision, Option<SavedRunInfo>);
 
 fn id(words: impl std::fmt::Display) -> gpui::ElementId {
     gpui::ElementId::Name(words.to_string().into())
+}
+
+pub(crate) fn poll(root: &mut SplatRoot) {
+    planner::follow_play(root);
+    let now = locked(root);
+    let previous = std::mem::replace(&mut root.pages.sessions.waiting, now);
+    if let Some(why) = previous.filter(|_| now.is_none()) {
+        // A different refusal can have taken its place on either page.
+        fn end_wait<W>(acts: &mut Acts<W>, why: &str) {
+            if acts.refusal() == Some(why) {
+                acts.take_refusal();
+            }
+        }
+        end_wait(&mut root.app.sessions.acts, why);
+        end_wait(&mut root.app.screen.acts, why);
+    }
 }
 
 /// Why no other session can open now.
@@ -598,7 +616,7 @@ fn notes_view(
             return (form.into_any_element(), Columns::single(width));
         }
         let left = session::left_column(width, width);
-        let last = comparison::render(root, cx);
+        let last = comparison::render(root, left.width(width, cx) - theme::S, cx);
         let last = div().size_full().pr(theme::S).child(last);
         let body = kit::flex_row()
             .size_full()

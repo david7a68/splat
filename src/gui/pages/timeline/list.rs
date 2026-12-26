@@ -7,7 +7,7 @@ use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, S, Type, TypeFace as _, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{matching_passage, row_words, short_session};
+use crate::timeline::page::{row_words, short_session};
 use crate::timeline::{Event, Kind, Moment, Shape, kind_icon, time_warning};
 use crate::trackers::ledger::NoticeRef;
 use gpui::{
@@ -703,9 +703,14 @@ fn session_label(root: &SplatRoot, event: &Event) -> Option<String> {
 }
 
 /// A search hit takes precedence over the opening line of an event.
-fn preview(root: &SplatRoot, event: &Event) -> Option<AnyElement> {
-    let search = root.app.timeline_page.filters.search.trim();
-    let hit = matching_passage(event, &search.to_lowercase()).map(|(_, line)| line);
+fn preview(root: &SplatRoot, at: usize) -> Option<AnyElement> {
+    let book = &root.app.timeline;
+    let event = &book.events()[at];
+    let hit = root
+        .app
+        .timeline_page
+        .passage(book, at)
+        .map(|(_, line)| line);
     let line = match hit.as_deref() {
         Some(hit) => hit,
         None if matches!(event.kind, Kind::Event | Kind::Encounter | Kind::Day) => {
@@ -865,7 +870,7 @@ fn row_element(
         .items_start()
         .child(first)
         .children(wrong)
-        .children(preview(root, event))
+        .children(preview(root, at))
         .children(marks.links(root, at, cx).into_iter().map(control));
     let key = ElementId::Name(format!("timeline-row-{id}").into());
     let element = kit::Row::new(key, name.join(" · "))

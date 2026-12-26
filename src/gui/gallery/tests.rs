@@ -11,6 +11,9 @@ fn gallery_layouts() {
     let views = harness::layouts("gallery-controls", Seed::Campaign, |shell| {
         shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
         shell.capture_layout("gallery-controls");
+        shell.expect_contains(
+            "Save or discard the open note first. Earlier result (Undo failed) · Removed “Rook”.",
+        );
         let header = shell.expect_unclipped("Page header");
         for part in [
             "Open dialog",
@@ -102,7 +105,14 @@ fn gallery_layouts() {
         shell.capture_layout("gallery-find");
         shell.press("enter");
         shell.expect_words("1 of 2");
+        // The first Escape ends composition in a read-only reader, too.
+        shell.update(|_, window, cx| {
+            crate::gui::kit::field::compose_in_focused_field("s", window, cx)
+        });
         shell.press("escape");
+        shell.expect_target("Close find", "the Find field had a composition");
+        shell.press("escape");
+        shell.expect_no_target("Close find", "the next press closes Find");
         (editor.size, rows, list.size.height)
     });
     assert!(views.minimum.0.width < views.compact.0.width);

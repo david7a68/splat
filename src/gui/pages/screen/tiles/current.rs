@@ -81,9 +81,12 @@ pub(super) fn view(room: &mut Room) -> View {
         return View::body(Body::Content(prose.still(section.body, false)));
     }
     let actions = actions(room, &section);
+    let read_only =
+        section::session_here(room.root, section::Access::Read).and_then(|(_, why)| why);
     let log = section.outline.inside(section.at, WHAT_HAPPENED);
     let log = log.filter(|log| !section.words[log.clone()].trim().is_empty());
     let log = log.filter(|_| section::log_in_sight(room.root));
+    let locked = read_only.filter(|_| section.outline.has_task(&section.body, log.as_ref()));
     let LiveSection {
         revision,
         scene,
@@ -109,7 +112,7 @@ pub(super) fn view(room: &mut Room) -> View {
         if let Some(log) = log {
             prose = prose.leave_out(log, IN_ITS_TILE);
         }
-        let prose = section::on_task(room, prose, move |root, act, cx| {
+        let prose = section::on_task(room, prose, read_only, move |root, act, cx| {
             section::tick_scene(root, session, revision, act, cx)
         });
         section::reader(room, Reading::Live(scene), prose, body)
@@ -120,6 +123,9 @@ pub(super) fn view(room: &mut Room) -> View {
     }
     let mut view = View::body(Body::Content(column.into_any_element()));
     view.actions = actions;
+    if let Some(why) = locked {
+        section::NoteState::TasksLocked(why).show(room, &mut view);
+    }
     view
 }
 

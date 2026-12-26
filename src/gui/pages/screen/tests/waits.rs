@@ -314,10 +314,43 @@ fn a_new_session_says_why_it_waits() {
     shell.press("escape ctrl-n");
     assert_eq!(shell.page(), Page::Screen);
     shell.expect_words(why);
+    let reload = |shell: &mut Shell| {
+        shell.update_app(|app| {
+            let revision = app.sessions.editor_draft(false).unwrap().revision();
+            app.sessions
+                .draft_act(false, revision, crate::sessions::page::DraftAct::Reload);
+        });
+        assert_eq!(shell.page(), Page::Screen);
+        assert!(!shell.read_app(|app| app.sessions.gv_locked()));
+    };
+    reload(&mut shell);
+    assert!(
+        !shell.shows_text(why),
+        "a settled note no longer blocks Ctrl+N"
+    );
+
+    // A refusal that replaced the first one has its own reason to stay.
+    shell.update_app(|app| app.sessions.gv_note_set("The bell rang again.\n"));
+    edit_on_disk_then_flush(&mut shell);
+    shell.press("ctrl-n");
+    shell.expect_words(why);
+    let other = "Choose a tile first.";
+    shell.update_app(|app| app.screen.acts.refuse(other));
+    reload(&mut shell);
+    shell.expect_words(other);
+    shell.update_app(|app| app.sessions.gv_note_set("The bell stopped.\n"));
+    edit_on_disk_then_flush(&mut shell);
     shell.click("Session");
     shell.press("ctrl-n");
     shell.expect_words(why);
+    shell.update_app(|app| {
+        assert_eq!(app.sessions.acts.take_refusal().as_deref(), Some(why));
+    });
+    assert!(!shell.shows_text(why), "the shortcut’s reason has gone");
     shell.click("Prepare the next session");
+    assert_eq!(shell.page(), Page::Sessions);
+    assert!(shell.read_app(|app| app.sessions.form.is_none()));
+    shell.expect_words(why);
     // With its only file gone, the Timeline has no session to offer.
     let file = session_file(&mut shell);
     fs::remove_file(file).unwrap();

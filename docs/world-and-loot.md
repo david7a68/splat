@@ -351,11 +351,14 @@ alone, even on Undo. You can still change counts and use the buttons.
 
 Use the quick actions to change a tracker. To set a value directly, select the
 value, type the number and press Enter or leave the field. Escape cancels.
+If a number is out of range, Splat keeps your entry and shows the current value.
 You can switch programs and come back to finish typing.
 An action that asks for an amount waits for Enter. A tracker with `per` has
 one line per name. A value that crosses a mark raises a **Due** notice.
 If you cannot see it, select **Show** at the top to clear the filter
 and go to the notice. Review the suggested rolls and changes.
+Select **Roll** to let Splat roll on a table. To use your own dice, check the die
+shown for that table, enter your result and press Enter or select **Use roll**.
 For a table with several names, Trackers shows
 who rolls next and how many rolls you made. Select **Done** to apply the checked
 changes or **Dismiss** from the menu to skip them. Undo restores your choices.
@@ -380,8 +383,10 @@ that action while Splat is open. Ctrl+Z takes back one press at a time.
 Ctrl+Shift+Z restores the same numbers and rolls. A separate Timeline event
 stays until you undo its own addition. If later changes depend on an action, select
 **Review delete…** to see them, then **Cancel** or **Delete together**. To remove
-an older action, open the tracker's history in its house-rule note. Press
-Escape to return to the tracker.
+an older action, open the tracker's history in its house-rule note. If one press
+made several changes, check the sessions and values before deleting them together.
+If the entry is gone, check the history for its current values. Press Escape
+to return to the tracker.
 
 ## Prepare and award loot
 

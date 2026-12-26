@@ -503,7 +503,11 @@ fn form(
     }
     if !now.linked || !values.conditions.is_empty() {
         let focus = focus == Some("effect");
-        more = more.child(conditions(root, key, &values.conditions, focus, cx));
+        let starting = values.starting_conditions(&now.base);
+        let level = starting
+            .iter()
+            .find_map(|name| splat_content::combat::exhaustion(name));
+        more = more.child(conditions(root, key, &values.conditions, level, focus, cx));
     }
     let note = values.note.clone().unwrap_or_default();
     let hint = "Why this creature differs";
@@ -714,6 +718,7 @@ fn conditions(
     root: &SplatRoot,
     key: &str,
     chosen: &[String],
+    level: Option<u8>,
     focus: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
@@ -731,7 +736,9 @@ fn conditions(
             .iter()
             .any(|condition| one_condition(condition, name));
         let id = name_id(format!("changes-condition:{name}:{key}"));
-        let button = kit::Button::quiet(id, name)
+        let label = splat_content::combat::condition_label(name, level.filter(|_| on));
+        let button = kit::Button::quiet(id, label)
+            .name(name)
             .icon(if on { icons::OK } else { icons::ADD })
             .density(Density::Read)
             .selected(on)
@@ -886,15 +893,33 @@ pub(super) fn hostility(
     table: Table,
     side: &str,
     cx: &mut Context<SplatRoot>,
-) -> Option<kit::Checkbox> {
-    let hostile = root.app.encounters.hostility(table, side)?;
+) -> Option<AnyElement> {
+    let page = &root.app.encounters;
+    let hostile = page.hostility(table, side)?;
     let words = human_label(side);
-    let words = format!("All members of {words} are hostile to the party");
-    let side = side.to_owned();
-    let tick = kit::Checkbox::new(name_id(format!("{id}:hostile")), words, hostile);
-    Some(tick.on_click(page_act(cx, move |page| {
-        page.set_hostility(table, &side, !hostile)
-    })))
+    let choice = |label: String| {
+        let side = side.to_owned();
+        kit::Checkbox::new(name_id(format!("{id}:hostile")), label, hostile)
+            .on_click(page_act(cx, move |page| {
+                page.set_hostility(table, &side, !hostile)
+            }))
+    };
+    let Some((owner, foe)) = page.owner_hostility(table, side) else {
+        return Some(
+            choice(format!("All members of {words} are hostile to the party")).into_any_element(),
+        );
+    };
+    let role = if foe { "hostile" } else { "neutral" };
+    let rule = format!("{owner} treats {words} as {role} to the party.");
+    let label = format!("Treat {words} as hostile by default");
+    let name = format!("{label}. {rule}");
+    Some(
+        kit::v_flex()
+            .gap(XS)
+            .child(kit::help(rule))
+            .child(choice(label).name(name))
+            .into_any_element(),
+    )
 }
 
 // Another creature for a row whose own is gone.

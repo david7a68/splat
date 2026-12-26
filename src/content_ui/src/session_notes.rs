@@ -43,7 +43,7 @@ pub fn folder_typed(campaign: &Campaign) -> Result<PathBuf, FolderFault> {
     folder_of(&CampaignDocument::load(campaign)?)
 }
 
-pub(crate) fn folder_of(document: &CampaignDocument) -> Result<PathBuf, FolderFault> {
+pub fn folder_of(document: &CampaignDocument) -> Result<PathBuf, FolderFault> {
     let entry = Entry::parse(&document.path, &document.text)?;
     let path = resolve(&document.campaign, &directory(&entry)?)?;
     if entry.fields.contains_key(FOLDER_FIELD) && !path.is_dir() {

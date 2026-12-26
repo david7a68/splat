@@ -19,7 +19,7 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
     Window, div, prelude::*, px,
 };
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 use uuid::Uuid;
 
 const SOURCE_MEASURE: Pixels = px(library::EDITOR_MAX_WIDTH);
@@ -314,10 +314,7 @@ fn file_line(
     if gone {
         return Some(row.child(kit::secondary_text(relative)).into_any_element());
     }
-    let from = moved.map(|_| {
-        let parent = Path::new(&note.path).parent().unwrap_or(Path::new(""));
-        kit::secondary_text(format!("moved from {}/", parent.display()))
-    });
+    let relative = library.moved_paths().map_or(relative, |(_, to)| to);
     let shown = kit::text::path_line(Type::Small, theme::colors().muted, relative);
     let shown = div()
         .id("library-path")
@@ -328,7 +325,6 @@ fn file_line(
     let edit = obsidian.then(|| kit::OpenFile::Edit(path.clone()).link("library-obsidian"));
     let row = row
         .child(shown)
-        .children(from)
         .children(edit)
         .child(kit::OpenFile::Show(path).link("library-show-file"));
     Some(row.into_any_element())
@@ -824,6 +820,13 @@ fn disk_body(library: &Library, file: &FileId, cx: &mut Context<SplatRoot>) -> A
     let (tone, risk) = match disk {
         DiskChange::Unreadable(_) => (kit::Tone::Error, kit::message::DraftRisk::Undo),
         DiskChange::Missing => (kit::Tone::Warning, kit::message::DraftRisk::Undo),
+        DiskChange::Moved { .. } => {
+            let target = library.moved_paths().map(|(_, to)| to);
+            let risk = target.map_or(kit::message::DraftRisk::Write, |to| {
+                kit::message::DraftRisk::WriteTo(to.into())
+            });
+            (kit::Tone::Warning, risk)
+        }
         _ => (kit::Tone::Warning, kit::message::DraftRisk::Write),
     };
     let mut message =

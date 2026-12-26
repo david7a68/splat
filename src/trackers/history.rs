@@ -1,5 +1,5 @@
 //! The history of each tracker and day mark, and the problems of the house rule notes.
-use super::view::result_words;
+use super::view::{result_words, roll_words};
 use super::{
     ChangeLookup, Definition, Rules, Start, State, Trackers, checked_op, depends_on, ids, label,
     ledger, place_name, removal, touched_later, with_dependents,
@@ -19,6 +19,12 @@ pub struct Row {
 
 struct Changes<'a>(HashMap<&'a str, &'a Entry>);
 
+impl<'a> Changes<'a> {
+    fn of(ledger: &'a Ledger) -> Self {
+        Self(ledger.changes.iter().map(|e| (e.id.as_str(), e)).collect())
+    }
+}
+
 impl ChangeLookup for Changes<'_> {
     fn change(&self, id: &str) -> Option<&Entry> {
         self.0.get(id).copied()
@@ -34,7 +40,7 @@ fn amount(delta: Delta) -> String {
 
 pub(super) fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<String, Vec<Row>> {
     let mut rows: HashMap<String, Vec<Row>> = HashMap::new();
-    let changes = Changes(ledger.changes.iter().map(|e| (e.id.as_str(), e)).collect());
+    let changes = Changes::of(ledger);
     for entry in &ledger.changes {
         let one = from_ref(entry);
         let (key, words) = match &entry.action {
@@ -159,8 +165,16 @@ pub struct Deletion {
     pub name: String,
     pub label: String,
     pub detail: String,
-    /// The changes of other acts that go too, with their sessions. The DM confirms them.
+    /// What the selected press did, including each value it left.
+    pub press: Vec<(Option<Uuid>, String)>,
+    /// The changes of other acts that go too, with their sessions.
     pub related: Vec<(Option<Uuid>, String)>,
+}
+
+impl Deletion {
+    pub fn together(&self) -> bool {
+        self.entries.len() > 1
+    }
 }
 
 impl super::Made {
@@ -221,12 +235,28 @@ impl Trackers {
         if !changes.is_empty() {
             name = format!("{name}: {changes}");
         }
-        let related = others.iter().map(|other| {
-            let one = from_ref(other);
-            let words = result_words(&self.rules, &self.ledger, &self.state, one);
-            (other.session, words)
-        });
-        let related = related.collect();
+        let lookup = Changes::of(&self.ledger);
+        let describe = |entry: &Entry| {
+            // Give the value and roll at this point in the history. A reminder
+            // raised then may no longer be due.
+            let words = if let Some(change) = entry.change() {
+                let name = place_name(&self.rules, &change.tracker, change.instance.as_deref());
+                let mut words = match self.state.effects.get(&entry.id) {
+                    Some(effect) => format!("{name} changed to {}.", whole(effect.value)),
+                    None => format!("{name} {} did not count.", amount(change.amount)),
+                };
+                if let Some(roll) = roll_words(change) {
+                    words.push(' ');
+                    words.push_str(&roll);
+                }
+                words
+            } else {
+                result_words(&self.rules, &lookup, &self.state, from_ref(entry))
+            };
+            (entry.session, words)
+        };
+        let press = press.iter().map(describe).collect();
+        let related = others.iter().map(describe).collect();
         let label = match entries.len() {
             1 => "Delete tracker change".to_owned(),
             all => format!("Delete {all} tracker changes"),
@@ -239,6 +269,7 @@ impl Trackers {
         Deletion {
             place,
             entries,
+            press,
             related,
             name,
             label,

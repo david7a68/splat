@@ -793,6 +793,13 @@ pub(super) const CROWDED: &str = r#"{ "version": 2, "grids": [ { "id": "table", 
 const NARROW: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
   { "id": "party", "col": 0, "row": 0, "cols": 2, "rows": 5, "tabs": [{ "id": "view", "kind": "party" }] } ] } ] }"#;
 
+/// Two headings beside the current section. At 960 the names fit with the status icon.
+const SECTIONS: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "live", "col": 0, "row": 0, "cols": 6, "rows": 6, "tabs": [{ "id": "view", "kind": "current-scene" }] },
+  { "id": "log", "col": 6, "row": 0, "cols": 6, "rows": 6, "tabs": [
+    { "id": "view", "kind": "section", "heading": "What happened" },
+    { "id": "threads", "kind": "section", "heading": "Open threads" } ] } ] } ] }"#;
+
 /// The six sizes of the starter grid, which has every place a table starts with. No tile moves
 /// when play starts.
 #[test]
@@ -814,6 +821,20 @@ fn starter_grid_layout() {
             shell.expect_unclipped(name);
         }
         shell.capture_layout("screen-planned");
+        let mark = section_strip(shell, "what-happened", "Rolls", "Play to edit");
+        assert!(tile_box(shell, "what-happened").contains(&mark.center()));
+        shell.hint_at(mark.center(), "Play this session to write here.");
+        shell.expect_tile_text(
+            "current-scene",
+            "The tide is turning.",
+            "prose without a task",
+        );
+        for lock in ["Play to edit", "Tasks locked", "Read-only"] {
+            assert!(
+                in_table("current-scene", lock).starting().is_none(),
+                "{lock}"
+            );
+        }
         assert!(shell.expect_hp_on_one_line("/62") > 0, "the temporary HP");
         let before = places(shell);
         // The Notes panel leaves the least room for the page.
@@ -866,6 +887,17 @@ fn starter_grid_layout() {
         ];
         let first = shell.read_app(|app| app.party.reader.members[0].name.clone());
         let insight = shell.has_target(&format!("{first} Ins"));
+
+        shell.expect_no_target("Play to edit", "the session is in play");
+        shell.press("ctrl-j");
+        shell.type_text("The bells rang.");
+        let edited = section_strip(shell, "what-happened", "Rolls", "Edited");
+        shell.capture_layout("screen-log-edit");
+        shell.press("ctrl-s");
+        let saved = section_strip(shell, "what-happened", "Rolls", "Saved");
+        assert_eq!(edited, saved);
+        assert_eq!(places(shell), before);
+        shell.press("ctrl-j");
 
         write_screen(shell, NARROW);
         shell.capture_layout("screen-party-source");
@@ -939,6 +971,46 @@ fn starter_grid_layout() {
         assert!(first[1].top() < kinds[0] && kinds.is_sorted(), "{kinds:?}");
         let page = shell.expect_bounds("screen-grid", "the grid").size.height;
         assert!(scene.size.height > page * 0.8, "{page:?} {scene:?}");
+
+        shell.press("escape");
+        let words = note_words(shell).replace("The tide is turning.", "- [ ] Ring the bell.");
+        load_note(
+            shell,
+            &format!("{words}\n\n## Open threads\n\nWhere is the ferry?\n"),
+        );
+        write_screen(shell, SECTIONS);
+        shell.click_through(&["End play", "DM screen"]);
+        shell.capture_layout("screen-section-locks");
+        shell.expect_unclipped(in_table("live", "Open task: Ring the bell."));
+        let lock = shell.expect_unclipped(in_table("live", "Tasks locked"));
+        if shell.size().width >= px(1920.) {
+            shell.expect_tile_text("live", "Tasks locked", "a wide title has the words");
+        }
+        for name in ["Sections", "Add tab"] {
+            shell.expect_unclipped(in_table("live", name));
+        }
+        section_strip(shell, "log", "Open threads", "Play to edit");
+        shell.hint_at(lock.center(), "Play this session to change tasks.");
+        let buttons = ["Previous section", "Next section", "Open note"];
+        if shell.size().width == px(960.) {
+            click_in(shell, "live", "Sections");
+            for button in buttons {
+                shell.expect_unclipped(Query::menu(button));
+            }
+            shell.press("escape");
+        } else {
+            for button in buttons {
+                shell.expect_unclipped(in_table("live", button));
+            }
+        }
+        shell.click("Play session");
+        shell.expect_no_target("Tasks locked", "the task can change");
+        shell.press("ctrl-j");
+        shell.type_text("Storm.");
+        let edited = section_strip(shell, "log", "Open threads", "Edited");
+        shell.capture_layout("screen-section-tabs");
+        assert_eq!(edited, section_strip(shell, "log", "Open threads", "Saved"));
+
         let (scene, lookup) = (scene.size.width, scene.size.height);
         (scene, lookup, whole, below, rests, type_sizes, insight)
     });

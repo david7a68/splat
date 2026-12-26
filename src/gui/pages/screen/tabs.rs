@@ -403,19 +403,24 @@ impl Names {
         }
     }
 
-    fn padded(&self, padding: Pixels) -> Vec<Pixels> {
-        let widths = self.widths.iter();
-        let widths = widths.map(|width| (*width + padding * 2.).max(MIN_TARGET));
-        widths.collect()
+    fn padded(&self, padding: Pixels) -> impl Iterator<Item = Pixels> {
+        self.widths
+            .iter()
+            .map(move |width| (*width + padding).max(MIN_TARGET))
     }
 
     /// The line that shows each name whole.
     fn whole(&self, padding: Pixels) -> Pixels {
-        self.padded(padding).into_iter().sum::<Pixels>() + self.marks
+        self.padded(padding).sum::<Pixels>() + self.marks
     }
 
     pub fn width(&self) -> Pixels {
-        self.whole(XS)
+        self.whole(XS * 2.)
+    }
+
+    pub fn title(&self, tile: &Tile, shown: &str) -> Option<String> {
+        let at = tile.tabs.iter().position(|tab| tab.id == shown)?;
+        Some(self.words[at].0.clone())
     }
 }
 
@@ -442,7 +447,7 @@ impl Line {
         let count = names.widths.len();
         let fits = |width: Pixels| {
             let share = (width - names.marks) / count.max(1) as f32;
-            names.whole(XS) <= width || count <= 4 && share >= MIN_TARGET + S * 2.
+            names.width() <= width || count <= 4 && share >= MIN_TARGET + S * 2.
         };
         let fits = fits(width + more);
         Self {
@@ -483,7 +488,9 @@ pub(super) fn strip(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let shown = super::selected(root, key, tile).map(|tab| tab.id.clone());
+    let selected = super::selected(root, key, tile);
+    let section = !arranging && selected.is_some_and(|tab| matches!(tab.kind, Kind::Section(_)));
+    let shown = selected.map(|tab| tab.id.clone());
     let shown = shown.unwrap_or_default();
     let count = tile.tabs.len();
     let state = &root.pages.screen.tile(key, cx).tabs;
@@ -494,9 +501,15 @@ pub(super) fn strip(
     let share = (width - names.marks) / count.max(1) as f32;
     let least = control * 2. + MIN_TARGET + S * 2. + XS + names.marks;
     let arrows = !fits && width >= least;
-    let close = fits && (share < NAME_MOST || names.whole(S) > width);
+    let close = fits && (share < NAME_MOST || names.whole(S * 2.) > width);
     let padding = if close { XS } else { S };
-    let widths = names.padded(padding);
+    // Keep one gap between names when that is enough to show every name in full.
+    let right = if section && close && names.width() > width && names.whole(XS) <= width {
+        px(0.)
+    } else {
+        padding
+    };
+    let widths: Vec<_> = names.padded(padding + right).collect();
     let state = &mut root.pages.screen.tile(key, cx).tabs;
     let most = match fits {
         true => most_width(widths.clone(), width - names.marks),
@@ -523,7 +536,7 @@ pub(super) fn strip(
         let chosen = tab.id == shown;
         let drawn = one_tab(root, key, tab, names, chosen, arranging, cx)
             .pl(if at == 0 { XS } else { padding })
-            .pr(padding)
+            .pr(right)
             .min_w(MIN_TARGET)
             .max_w((most + mark(tab)).min(view))
             .when(!fits || widths[at] <= most, |tab| tab.flex_none())

@@ -20,12 +20,16 @@ fn pins_of(shell: &mut Shell, names: &[&str]) -> Vec<serde_json::Value> {
 
 /// A grid with an entry tile of `pins`, and the Lookup tile beside it.
 fn entries_screen(pins: &[serde_json::Value], cols: u16, rows: u32) -> String {
+    entries_at(pins, cols, 0, rows)
+}
+
+fn entries_at(pins: &[serde_json::Value], cols: u16, row: u32, rows: u32) -> String {
     let tabs = pins
         .iter()
         .map(|pin| serde_json::json!({ "id": pin["entry"], "kind": "entry", "pin": pin }));
     let tabs = tabs.collect::<Vec<_>>();
     serde_json::json!({ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
-        { "id": "pins", "col": 0, "row": 0, "cols": cols, "rows": rows, "tabs": tabs },
+        { "id": "pins", "col": 0, "row": row, "cols": cols, "rows": rows, "tabs": tabs },
         { "id": "look", "col": 6, "row": 0, "cols": 6, "rows": 10,
           "tabs": [{ "id": "view", "kind": "lookup" }] } ] } ] })
     .to_string()
@@ -81,8 +85,15 @@ fn entry_tabs_show_replace_and_close_their_pins() {
     let original = file.read().unwrap();
     shell.type_in("Replace entry", "goblin");
     shell.press("enter enter");
+    shell.expect_focus("Search for a replacement entry");
     shell.expect_painted("Already pinned here", "the refusal");
     file.expect_bytes(&original, "a refused choice writes nothing");
+    shell.right_click("grid “Table”");
+    shell.expect_unclipped(Query::menu("Duplicate grid"));
+    assert!(first_found(&mut shell).is_none(), "no list over the menu");
+    shell.press("escape");
+    shell.click("Search for a replacement entry");
+    shell.expect_painted("Already pinned here", "the words and choice remain");
     shell.press("ctrl-a");
     shell.type_text("wolf");
     shell.press("enter");
@@ -105,6 +116,142 @@ fn entry_tabs_show_replace_and_close_their_pins() {
     shell.click_through(&["tab Setting", "Open in Lookup"]);
     shell.expect_entry("Setting", "Open in Lookup");
     shell.expect_lookup(Place::Tile, "in the Lookup tile");
+}
+
+/// A new pin can be in the last two rows of the grid. Searching there must not move the grid.
+#[test]
+fn entry_results_stay_in_reach_at_the_bottom_of_the_grid() {
+    let views = crate::gui::harness::layouts("screen-pin-search", Seed::World, |shell| {
+        playing(shell);
+        shell.expect_index();
+        let pins = pins_of(shell, &["Setting", "Gate Mechanics"]);
+        write_screen(shell, &entries_at(&pins, 4, 8, 2));
+        shell.screen_reader();
+        shell.press("alt-2 alt-n");
+        shell.type_text("goblin");
+        let field = shell.expect_unclipped("Search entries to pin");
+        shell.press("down down down down down down down");
+        let last = "Worg · Creature · CR 1/2";
+        let row = shell.expect_unclipped(last);
+        assert_eq!(shell.accessible("Button", last)["selected"], true);
+        assert!(row.bottom() <= field.top() || row.top() >= field.bottom());
+        shell.press("alt-1");
+        shell.expect_tile_focus("look", "the other tile has the keyboard");
+        assert!(first_found(shell).is_none(), "no list over the other tile");
+        tab_to(shell, "alt-2", "Search entries to pin");
+        assert_eq!(shell.accessible("Button", last)["selected"], true);
+        assert_eq!(shell.expect_unclipped(last), row);
+        assert_eq!(shell.expect_unclipped("Search entries to pin"), field);
+        shell.click_at(row.center());
+        shell.expect_tab_of("pins", "Worg", "the last visible result");
+        shell.expect_accessible_focus("Worg, tile 2");
+        shell.press("ctrl-tab");
+        shell.expect_accessible_focus("Setting, tile 2");
+        // A second search from another tab marks the last result as pinned.
+        shell.press("ctrl-tab alt-n");
+        shell.type_text("goblin");
+        shell.press("down down down down down down down");
+        shell.expect_unclipped("Worg · Creature · CR 1/2 · Pinned");
+        shell.capture_layout("screen-pin-search");
+        tab_within(shell, 3, "", "Cancel");
+        shell.expect_unclipped("Worg · Creature · CR 1/2 · Pinned");
+        shell.press("enter");
+        shell.expect_accessible_focus("Gate Mechanics, tile 2");
+        (field.size.width, tile_box(shell, "pins").size.height)
+    });
+    assert!(views.narrow.0 < views.desktop.0 && views.desktop.0 < views.full_4k.0);
+    assert!(views.minimum.1 < views.narrow.1 && views.desktop.1 < views.tall.1);
+
+    // At mid-height eight rows and the tip about more matches need more room than either side has.
+    let mut shell = world("screen-pin-replace", crate::gui::WINDOW_MIN_SIZE);
+    missing_pin(&mut shell);
+    let file = shell.screen_file();
+    let held = file.read().unwrap();
+    shell.type_in("Replace entry", "goblin");
+    let anchor = shell.expect_unclipped("Search for a replacement entry");
+    shell.press("enter");
+    shell.expect_painted("Already pinned here", "the first match is not available");
+    shell.press("down down down down down down down");
+    shell.expect_unclipped("Worg · Creature · CR 1/2");
+    shell.press("ctrl-a");
+    shell.type_text("g");
+    let first = first_found(&mut shell).expect("the first match");
+    shell.expect_painted("More entries match.", "the help stays outside the list");
+    let before = shell.expect_unclipped(&first);
+    let down = gpui::ScrollDelta::Lines(gpui::point(0., -10.));
+    shell.scroll(before.center(), down, Modifiers::default());
+    let after = shell.expect_bounds(&first, "a scrolled match");
+    assert!(after.top() < before.top(), "the wheel scrolled the list");
+    shell.capture_step("screen-pin-replace__01-scrolled");
+    shell.press("alt-1");
+    assert!(first_found(&mut shell).is_none(), "no list over Lookup");
+    shell.click("Search for a replacement entry");
+    assert_eq!(
+        shell.expect_unclipped(&first),
+        before,
+        "the choice is back in view"
+    );
+    shell.scroll(before.center(), down, Modifiers::default());
+    shell.press("down up");
+    assert_eq!(shell.expect_unclipped(&first), before);
+    assert_eq!(
+        shell.expect_unclipped("Search for a replacement entry"),
+        anchor
+    );
+    shell.click("Cancel");
+    shell.expect_tile_focus("pins", "back from a refused replacement");
+    file.expect_bytes(&held, "Cancel changed nothing");
+}
+
+fn missing_pin(shell: &mut Shell) {
+    shell.update_app(|app| app.screen_kept.row_height = Some(56));
+    let mut pins = pins_of(shell, &["Goblin Boss"]);
+    pins.insert(
+        0,
+        serde_json::json!({ "entry": "gone:thing/lost-lantern", "name": "Lost Lantern" }),
+    );
+    write_screen(shell, &entries_at(&pins, 3, 3, 3));
+}
+
+#[test]
+fn a_refused_replacement_stays_in_view_while_the_results_scroll() {
+    use std::os::unix::fs::PermissionsExt;
+    let views = crate::gui::harness::layouts("screen-pin-refused", Seed::World, |shell| {
+        playing(shell);
+        shell.expect_index();
+        missing_pin(shell);
+        shell.screen_reader();
+        shell.type_in("Replace entry", "g");
+        shell.press("down down down down down down down");
+        let first = first_found(shell).expect("the first result");
+        let last = shell.target_starting("Gaseous Form · Spell");
+        shell.press("up");
+        shell.expect_unclipped(&last);
+        let file = shell.screen_file();
+        let held = file.read().unwrap();
+        let folder = file.0.parent().unwrap();
+        let kept = fs::metadata(folder).unwrap().permissions();
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+        shell.click(&last);
+        fs::set_permissions(folder, kept).unwrap();
+        file.expect_bytes(&held, "the replacement could not be written");
+        let why = shell.target_starting("Could not save DM screen.json.");
+        let reason = shell.expect_unclipped(&why);
+        shell.expect_unclipped(&last);
+        assert_eq!(shell.accessible("Button", &last)["selected"], true);
+        let (_, list) = Query::from(last.as_str()).control();
+        shell.expect_painted("More entries match.", "the tip stays in view too");
+        shell.capture_layout("screen-pin-refused");
+        shell.press("up up up up up up up");
+        let top = shell.expect_unclipped(&first);
+        assert_eq!(shell.expect_unclipped(&why), reason, "the reason stays put");
+        shell.click("Cancel");
+        file.expect_bytes(&held, "Cancel kept the old pin");
+        (top.size.width, reason.size.height, list.size.height)
+    });
+    assert!(views.minimum.0 < views.desktop.0 && views.desktop.0 < views.full_4k.0);
+    assert!(views.minimum.1 > views.desktop.1);
+    assert!(views.minimum.2 < views.narrow.2);
 }
 
 #[test]
@@ -215,6 +362,33 @@ fn an_entry_search_pins_once_and_undo_gives_the_bytes_back() {
     show(&mut shell, &pins, 4, 6);
     let file = shell.screen_file();
     let held = file.read().unwrap();
+    shell.resize(960., 640.);
+    shell.press("ctrl-k");
+    shell.type_text("Verori");
+    shell.press("enter");
+    shell.expect_entry("Verori", "an entry in the other tile");
+    shell.scroll_into_view("Pin to DM screen");
+    shell.press("alt-1 alt-n");
+    shell.type_text("goblin");
+    first_found(&mut shell).expect("the pin search has results");
+    shell.click("Pin to DM screen");
+    shell.expect_unclipped("Pin here");
+    shell.capture_step("screen-entries-search__02-map");
+    assert!(
+        first_found(&mut shell).is_none(),
+        "no list over the pin map"
+    );
+    shell.click("Add tab to Lookup");
+    shell.press("escape");
+    file.expect_bytes(&held, "closing the map pinned nothing");
+    // Ctrl+F searches an entry when its reader has the keyboard.
+    shell.press("ctrl-k enter ctrl-f");
+    shell.expect_unclipped("Find");
+    shell.press("escape");
+    shell.click("Search entries to pin");
+    first_found(&mut shell).expect("the search resumes with its words");
+    shell.click("Cancel");
+    shell.resize(1920., 1080.);
     shell.press("alt-1 ctrl-tab alt-n");
     shell.type_text("goblin");
     shell.press("down up enter");
@@ -439,14 +613,20 @@ fn rolls_in_a_pin_follow_the_file() {
     shell.reload_index(Some(member));
     let hand = serde_json::json!({ "entry": member, "name": "Cinder Wolf" });
     show(&mut shell, &[pin, hand], 6, 12);
+    shell.screen_reader();
     let names = crate::gui::kit::probe::names().into_iter();
     let twins = names.filter(|name| name.starts_with("tab Cinder Wolf · "));
-    assert_eq!(twins.count(), 2, "each twin names its source");
+    let twins = twins
+        .map(|name| format!("{}, tile 1", &name["tab ".len()..]))
+        .collect::<Vec<_>>();
+    assert_eq!(twins.len(), 2, "each twin names its source");
+    assert_ne!(twins[0], twins[1]);
     shell.click("Bite");
     let original = shell
         .attack_preview("Bite")
         .expect("the package pin rolled");
     shell.press("alt-1 ctrl-tab");
+    shell.expect_accessible_focus(&twins[1]);
     assert_eq!(shell.attack_preview("Bite"), None, "the member did not");
     shell.click("Bite");
     let other = shell.attack_preview("Bite").expect("the member rolled");
@@ -456,6 +636,7 @@ fn rolls_in_a_pin_follow_the_file() {
     let shown = crate::gui::kit::probe::find_all(&other);
     assert_eq!(shown.len(), 1, "the answer has one place");
     shell.press("alt-1 ctrl-tab");
+    shell.expect_accessible_focus(&twins[0]);
     assert_eq!(shell.attack_preview("Bite"), None, "the other pin has none");
     // A pinned member has the numbers of the party, also while the DM arranges the grid.
     let iselle = pin_of(&mut shell, "Iselle Marrowind");

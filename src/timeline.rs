@@ -1063,6 +1063,73 @@ impl Book {
             (_, same) => Ok(same && self.unreadable().is_none()),
         }
     }
+
+    /// Would the events still belong to the same sessions after a change of identity?
+    /// Read both versions of a conflict. A handwritten link can find its first session.
+    pub fn keeps_sessions(
+        &self,
+        folder: &Path,
+        after: &BTreeMap<Uuid, String>,
+    ) -> Result<bool, String> {
+        let path = folder.join(FILE);
+        if self.path() != Some(&path) {
+            return Err(format!("Open {FILE} in the session folder first."));
+        }
+        let removed = |id: Uuid| self.session_links.contains_key(&id) && !after.contains_key(&id);
+        let lost = |events: &[Event]| {
+            events
+                .iter()
+                .flat_map(Event::sessions)
+                .flatten()
+                .any(removed)
+        };
+        if lost(&self.events)
+            || self
+                .run
+                .as_ref()
+                .and_then(|run| run.session)
+                .is_some_and(removed)
+        {
+            return Ok(false);
+        }
+        let unchanged = |words: &str, open: &[Event]| -> Result<bool, String> {
+            let read = |links| {
+                formats::read_file(words, Some(links))
+                    .map(|file| file.events)
+                    .map_err(|why| format!("Check {FILE} first. {why}"))
+            };
+            let before = read(&self.session_links)?;
+            let proposed = read(after)?;
+            // A rename can leave a handwritten link unresolved on disk while the same
+            // event in the open Book still has its session. Keep that owner too.
+            Ok(!lost(&before)
+                && before
+                    .iter()
+                    .zip(proposed)
+                    .enumerate()
+                    .all(|(at, (old, new))| {
+                        let active = open.get(at).filter(|event| event.id == old.id);
+                        let owner = old.session.or_else(|| active?.session);
+                        old.session == new.session || owner.is_none() || owner == new.session
+                    }))
+        };
+        if (self.unsaved() || self.gone()) && !unchanged(&self.text(), &self.events)? {
+            return Ok(false);
+        }
+        if let Some(draft) = &self.draft
+            && (lost(&draft.events) || !unchanged(&draft.text, &draft.events)?)
+        {
+            return Ok(false);
+        }
+        match fs::read_to_string(&path) {
+            Ok(words) => {
+                let open = !self.unsaved() && self.baseline.as_deref() == Some(words.as_bytes());
+                unchanged(&words, if open { &self.events } else { &[] })
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+            Err(error) => Err(FileFault::read(FILE, &error).message()),
+        }
+    }
 }
 
 impl Book {

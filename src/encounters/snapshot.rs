@@ -226,6 +226,7 @@ pub(super) struct Snapshot {
     pub claimed_paths: HashSet<String>,
     pub claims: OnceLock<HashMap<Uuid, Vec<String>>>,
     pub entry_names: HashSet<String>,
+    pub copy_names: splat_content_ui::copy_dialog::CopyNames,
     pub creatures: Vec<Arc<Creature>>,
     pub finder: OnceLock<crate::matching::shelf::Shelf>,
     pub roster_choices: OnceLock<Arc<content::creature_filter::Choices>>,
@@ -333,6 +334,12 @@ impl Snapshot {
                 .duplicate_world()
                 .map(|e| e.entry.path.clone())
                 .collect(),
+            copy_names: splat_content_ui::copy_dialog::CopyNames::new(
+                &catalogue,
+                campaign,
+                Some(&document),
+                &closure,
+            ),
             entry_names: entries
                 .map(|indexed| indexed.entry.name.trim().to_lowercase())
                 .collect(),
@@ -586,14 +593,6 @@ impl Snapshot {
             rows.iter()
                 .any(|row| row.id_in(&self.catalogue) == Some(id))
         })
-    }
-
-    pub(super) fn encounter_sides(&self, owner: Option<Uuid>) -> Sides {
-        owner
-            .and_then(|id| self.templates.first_with_id(id))
-            .and_then(|template| self.previews.get(&template.path))
-            .map(|preview| Sides::from_encounter(&preview.sides))
-            .unwrap_or_default()
     }
 
     pub fn run_creatures(&self) -> &Arc<RunCreatures> {

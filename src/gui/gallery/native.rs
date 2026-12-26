@@ -39,7 +39,7 @@ impl Browser {
         let escape = cx.intercept_keystrokes(|event, window, cx| {
             if event.keystroke.key == "escape"
                 && !event.keystroke.modifiers.modified()
-                && !kit::field::clears_on_escape(window)
+                && !kit::field::keeps_escape(window)
                 && (kit::menu::close_open_popup(window, cx)
                     || kit::dialog::escape_open_dialog(window, cx))
             {

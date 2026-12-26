@@ -2267,7 +2267,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
 fn a_group_is_edited_and_saved() {
     let mut shell = Shell::new("encounter-groups", Seed::Groups);
     ready(&mut shell);
-    shell.click_starting("Groups ");
+    groups_tab(&mut shell);
     shell.click("Select Lost Patrol");
     shell.expect_words("Check members");
     assert!(!shell.shows_text("Cannot join"));
@@ -2556,9 +2556,14 @@ pub(crate) fn open_encounter(shell: &mut Shell, name: &str) {
     assert!(shell.encounter_editor_open());
 }
 
+fn groups_tab(shell: &mut Shell) {
+    let tab = shell.target_starting(Query::from("Groups ").role(gpui::Role::Tab));
+    shell.click(&tab);
+}
+
 fn open_group(shell: &mut Shell, name: &str) {
     if !shell.read(|root| root.app.encounter_section == crate::EncounterSection::Groups) {
-        shell.click_starting("Groups ");
+        groups_tab(shell);
     }
     let edit = shell.target_starting(&format!("id:edit-group:Encounter Groups/{name}"));
     shell.click(&edit);
@@ -2787,6 +2792,27 @@ fn a_rows_changes_are_edited_in_its_form() {
     let side = shell.read_app(|app| app.encounters.row(&key).unwrap().side.clone());
     assert_eq!(side, "night watch");
     shell.click_starting("More changes");
+    // A stored override can have a level. The button toggles the whole condition.
+    shell.update_app(|app| {
+        app.encounters
+            .change(&key, |values| values.conditions.push("Exhaustion 4".into()));
+    });
+    let level = shell.read_app(|app| {
+        app.encounters
+            .changing(&key)
+            .unwrap()
+            .values
+            .unwrap()
+            .conditions
+    });
+    assert!(level.iter().any(|name| name == "Exhaustion 4"));
+    let tick = format!("id:changes-condition:Exhaustion:{key}");
+    shell.scroll_into_view(&tick);
+    shell.expect_unclipped("Exhaustion 4");
+    shell.capture("run-overrides__exhaustion__1200x800");
+    shell.click(&tick);
+    shell.expect_no_target("Exhaustion 4", "removing it ends the level");
+    shell.expect_unclipped("Exhaustion");
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Add"));
     assert_eq!(
@@ -3400,6 +3426,229 @@ fn starting_hp_and_temp_hp_each_override_party() {
         let player = fighter(run, &party[2].key);
         assert_eq!((player.hp(), player.temporary_hp), (Some(11), 5));
     });
+}
+
+fn open_shrine_reserve(shell: &mut Shell) -> (uuid::Uuid, String, String) {
+    ready(shell);
+    open_encounter(shell, "Shrine of Cinders");
+    shell.read_app(|app| {
+        let group = app
+            .encounters
+            .all_groups()
+            .find(|g| g.name == "Shrine Reserve")
+            .unwrap();
+        (group.id, group.key.to_string(), group.rows[0].key.clone())
+    })
+}
+
+fn side_editor_choices(shell: &mut Shell) -> usize {
+    let width = shell.size().width;
+    assert_eq!(
+        shell.has_target("Stat block for Aboleth"),
+        width >= px(1920.)
+    );
+    assert_eq!(shell.has_target("Roster column"), width >= px(3840.));
+    shell.whole_rows("add:")
+}
+
+fn expect_more_choices(rows: crate::gui::harness::Layout<usize>) {
+    assert!(
+        rows.minimum > 0
+            && rows.narrow > rows.minimum
+            && rows.desktop >= rows.narrow
+            && rows.desktop > rows.compact
+            && rows.tall > rows.desktop
+            && rows.full_4k >= rows.tall,
+        "the taller editors show more complete creature choices: {rows:?}"
+    );
+}
+
+/// The encounter sets the rule for a side even when the group would choose the opposite.
+#[test]
+fn group_side_rule_layout() {
+    const WATCH: &str = "Shrine of Cinders treats Watch as neutral to the party.";
+    const SCOUTS: &str = "Shrine of Cinders treats Scouts as hostile to the party.";
+    const FALLBACK: &str = "Treat Watch as hostile by default";
+    const MEMBER: &str = "Treat Scouts as hostile by default";
+    let measure = |shell: &mut Shell, name: &str| {
+        shell.capture_layout(name);
+        side_editor_choices(shell)
+    };
+    let views = crate::gui::harness::layouts("group-side-rule", Seed::OwnedGroups, |shell| {
+        let (id, key, member) = open_shrine_reserve(shell);
+        shell.update_and_notify(|root| {
+            let page = &mut root.app.encounters;
+            page.set_default_side(&key, "Watch");
+            page.set_hostility(Table::Group(id), "Watch", true);
+            page.set_side("actor_cultist_1", "Watch");
+            page.set_hostility(Table::Roster, "Watch", false);
+            page.set_side("actor_cultist_2", "Scouts");
+            page.set_hostility(Table::Roster, "Scouts", true);
+        });
+        shell.settle();
+        shell.scroll_into_view(&format!("id:roster-edit:{member}"));
+        let embedded = measure(shell, "encounter-group-side-rule");
+        shell.expect_words("XP 0");
+        shell.expect_words(WATCH);
+        shell.expect_unclipped(FALLBACK);
+        shell.expect_no_target(
+            "All members of Watch are hostile to the party",
+            "the encounter says otherwise",
+        );
+        shell.screen_reader();
+        let fallback = |shell: &mut Shell| {
+            shell.accessible("CheckBox", &format!("{FALLBACK}. {WATCH}"))["toggled"].clone()
+        };
+        assert_eq!(fallback(shell), "True");
+        shell.click(&format!("id:group-side:{id}:hostile"));
+        assert_eq!(
+            fallback(shell),
+            "False",
+            "the group and encounter now agree"
+        );
+        shell.expect_words(WATCH);
+        shell.expect_words("XP 0");
+        shell.press("space");
+        assert_eq!(fallback(shell), "True");
+        shell.expect_words("XP 0");
+        shell.click_through(&["Save encounter", "id:encounter-back"]);
+
+        open_group(shell, "Shrine Reserve");
+        shell.expect_words(WATCH);
+        shell.expect_words("XP 0");
+        assert_eq!(fallback(shell), "True", "the group's choice survived Save");
+        let member = shell.member_key(0);
+        shell.update_and_notify(|root| {
+            let page = &mut root.app.encounters;
+            page.set_side(&member, "Scouts");
+            page.set_hostility(Table::Group(id), "Scouts", false);
+        });
+        shell.settle();
+        shell.click(&format!("id:roster-edit:{member}"));
+        shell.scroll_into_view("Maximum HP: how it changes");
+        let alone = measure(shell, "group-member-side-rule");
+        shell.expect_words(SCOUTS);
+        shell.expect_unclipped(MEMBER);
+        assert_eq!(
+            shell.accessible("CheckBox", &format!("{MEMBER}. {SCOUTS}"))["toggled"],
+            "False"
+        );
+        shell.expect_words("XP 100");
+        shell.click("Done with changes");
+        let owner = format!("id:group-belongs:{id}");
+        shell.scroll_into_view(&owner);
+        for next in ["Bridge Ambush", "Any encounter"] {
+            shell.click_through(&[&owner, next]);
+            shell.expect_no_target(FALLBACK, "the new owner has no rule for Watch");
+            shell.expect_unclipped("All members of Watch are hostile to the party");
+            shell.expect_words("XP 0");
+        }
+        shell.expect_words("A run of any encounter offers this group.");
+        shell.click_through(&[&owner, "Shrine of Cinders"]);
+        shell.expect_words(WATCH);
+        shell.expect_words("XP 100");
+        (embedded, alone)
+    });
+    expect_more_choices(views.map(|v| v.0));
+    expect_more_choices(views.map(|v| v.1));
+}
+
+#[test]
+fn a_group_follows_its_encounters_waiting_draft() {
+    use crate::gui::theme::{MIN_TARGET, S, Type, TypeFace};
+
+    let views = crate::gui::harness::layouts("group-owner-draft", Seed::OwnedGroups, |shell| {
+        let (id, key, _) = open_shrine_reserve(shell);
+        let size = shell.size();
+        let tick = format!("id:group-side:{id}:hostile");
+        const GUARDS: &str = "Palace guards at the eastern gate of the old city";
+        for (tag, side) in [
+            ("bystanders", "Bystanders"),
+            ("long", "Palace guards at the eastern gate"),
+            ("guards", GUARDS),
+            ("night", "Night watch"),
+        ] {
+            shell.update_and_notify(|root| {
+                let page = &mut root.app.encounters;
+                page.set_default_side(&key, side);
+                page.set_hostility(Table::Group(id), side, true);
+                page.set_side("actor_cultist_1", side);
+                page.set_hostility(Table::Roster, side, false);
+            });
+            shell.settle();
+            shell.scroll_into_view(&tick);
+            let bounds = shell.expect_unclipped(&tick);
+            let name = format!("group-owner-draft__{tag}");
+            if size.width == px(960.) {
+                // The press target can fit even if the words cross the gutter into the scroll bar.
+                let shot = shell.capture_pixels(&format!("{name}__960x{}", f32::from(size.height)));
+                let scale = shot.width() as f32 / f32::from(size.width);
+                let pixel = |v| (f32::from(v) * scale) as u32;
+                let ink = |left, right, top| {
+                    (pixel(top)..pixel(bounds.bottom()))
+                        .any(|y| (pixel(left)..pixel(right)).any(|x| shot.get_pixel(x, y)[0] > 160))
+                };
+                let text = bounds.left() + MIN_TARGET;
+                assert!(
+                    ink(text, bounds.right(), bounds.top()),
+                    "no label for {side}"
+                );
+                if side == GUARDS {
+                    assert!(bounds.size.height > MIN_TARGET, "{side}: {bounds:?}");
+                    let second = bounds.top() + Type::Body.line_px();
+                    assert!(
+                        ink(text, bounds.right(), second),
+                        "{side} needs a second line"
+                    );
+                } else if matches!(side, "Bystanders" | "Night watch") {
+                    assert_eq!(bounds.size.height, MIN_TARGET, "{side} fits on one line");
+                }
+                assert!(
+                    !ink(bounds.right(), bounds.right() + S, bounds.top()),
+                    "{side} crosses the right edge"
+                );
+            } else {
+                shell.capture_step(&name);
+            }
+            shell.expect_unclipped(&format!("Treat {side} as hostile by default"));
+        }
+        shell.click("Save encounter");
+        shell.replace_in("Encounter name", "The last vigil");
+        shell.update_and_notify(|root| {
+            root.app
+                .encounters
+                .set_hostility(Table::Roster, "Night watch", true)
+        });
+        shell.settle();
+        shell.expect_words("XP 100");
+        shell.click("id:encounter-back");
+        groups_tab(shell);
+        shell.click("Select Shrine Reserve");
+        shell.settle();
+        shell.capture_step("group-owner-draft__groups");
+        let row = shell.expect_unclipped("Select Shrine Reserve");
+        let xp = shell.text_bounds(|words| words == "100");
+        assert!(
+            xp.is_some_and(|xp| row.contains(&xp.center())),
+            "the group row shows 100 XP"
+        );
+        let ledger = ledger(shell);
+        let group = ledger.note(id).unwrap();
+        assert_eq!(group.under, "For The last vigil (draft)");
+        assert!(group.detail.contains("XP 100"), "{}", group.detail);
+        shell.expect_words(&group.under);
+        shell.expect_words(&group.detail);
+        open_group(shell, "Shrine Reserve");
+        shell.capture_step("group-owner-draft__waiting");
+        let rule = "The last vigil (draft) treats Night watch as hostile to the party.";
+        shell.expect_words(rule);
+        shell.expect_words("XP 100");
+        shell.screen_reader();
+        let choice = format!("Treat Night watch as hostile by default. {rule}");
+        assert_eq!(shell.accessible("CheckBox", &choice)["toggled"], "True");
+        side_editor_choices(shell)
+    });
+    expect_more_choices(views);
 }
 
 /// Groups of an encounter: a copy, a new group, moves to another owner, each with its Undo.
@@ -4525,6 +4774,7 @@ fn walk_md(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
 fn a_creature_made_yours_is_edited_beside_the_roster() {
     // A handwritten roster can have two rows of one creature and no slot comments.
     let mut shell = Shell::new("encounter-copy-position", Seed::Campaign);
+    std::fs::write(shell.note("Ember Cultist.md"), "Earlier scouting notes.").unwrap();
     ready(&mut shell);
     let path = shell.note("Encounters/Shrine of Cinders.md");
     let original = std::fs::read_to_string(&path).unwrap();
@@ -4539,6 +4789,9 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     let key = &rows[rows.len() - 2].key;
     shell.click_through(&[&format!("id:roster-menu:{key}-button"), "Make it yours"]);
     shell.type_text("77");
+    shell.replace_in("Name", "Ember Cultist");
+    shell.expect_contains("a link by name asks which one to open.");
+    shell.replace_in("Name", "Ember Cultist copy");
     let rename = west.replace("Shrine of Cinders", "The shrine");
     splat_campaign::file_batch::outside::write(&path, rename.as_bytes()).unwrap();
     shell.update_and_notify(|root| root.app.encounters.reload());
@@ -4586,6 +4839,11 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     shell.capture("encounter-build__15-make-it-yours__1200x800");
     expect_save_key(&mut shell, "Save creature");
     shell.type_text("77");
+    shell.replace_in("Name", "Ember Cultist");
+    shell.expect_contains("links by name then open the copy");
+    shell.replace_in("Name", "Captain Varra");
+    shell.expect_contains("a link by name asks which one to open.");
+    shell.replace_in("Name", "Ember Cultist copy");
     // The copy waits with its encounter. One more from a reader does not join the row of the copy.
     let creature = shell.roster_lines().pop().unwrap().creature.unwrap();
     let id = shell.read_app(|app| app.encounters.open.id().unwrap());
@@ -6315,7 +6573,7 @@ fn list_formats_group() {
         let path = shell.note("Encounter Groups/Bridge guards.md");
         let before = fs::read_to_string(&path).unwrap();
         ready(shell);
-        shell.click_starting("Groups ");
+        groups_tab(shell);
         shell.scroll_into_view("id:edit-group:Encounter Groups/Bridge guards.md");
         shell.capture_step("list-formats__06-flagged-group");
         crate::gui::pages::sessions::tests::new_session_on_page(shell, "The crossing");

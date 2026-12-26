@@ -679,6 +679,39 @@ fn each_write_path_of_the_ledger_holds() {
     assert_eq!(undo_act(&mut mine.trackers, "Enter room"), None);
     assert_eq!(mine.file(), layout);
 
+    // An outside edit to a press can be corrected. An absent press has no retry.
+    let mut sync = race();
+    press(&mut sync.trackers, "race_clock", None, "Enter room");
+    let first = sync.trackers.acts.next(false).unwrap().id;
+    let before = sync.file();
+    press(&mut sync.trackers, "race_clock", None, "Enter room");
+    let second = sync.trackers.acts.next(false).unwrap().id;
+    let edited = sync.file().replace("Enter room", "Walk");
+    sync.write_file(&edited);
+    assert_eq!(
+        undo_act(&mut sync.trackers, "Enter room").as_deref(),
+        Some(LEDGER_CHANGED)
+    );
+    assert_eq!(sync.trackers.acts.refused().unwrap().id, second);
+    assert_eq!(sync.file(), edited);
+    sync.write_file(&before);
+    let why = undo_act(&mut sync.trackers, "Enter room").unwrap();
+    assert!(why.contains("An entry is missing."), "{why}");
+    assert_eq!(sync.file(), before);
+    assert!(sync.trackers.acts.refused().is_none());
+    assert_eq!(sync.trackers.acts.next(false).unwrap().id, first);
+    // A moved ledger may come back, so the remaining step can be retried.
+    fs::remove_file(sync.ledger_file()).unwrap();
+    assert_eq!(
+        acts::undo(&mut sync.trackers, |t| &mut t.acts, first).as_deref(),
+        Some(LEDGER_CHANGED)
+    );
+    assert_eq!(sync.trackers.acts.refused().unwrap().id, first);
+    assert!(!sync.ledger_file().exists());
+    sync.write_file(&before);
+    assert_eq!(acts::undo(&mut sync.trackers, |t| &mut t.acts, first), None);
+    assert_eq!(value(&sync.trackers, "race_clock", None), 0);
+
     let mut race = race();
     press(&mut race.trackers, "race_clock", None, "Enter room");
     assert_eq!(undo_act(&mut race.trackers, "Enter room"), None);

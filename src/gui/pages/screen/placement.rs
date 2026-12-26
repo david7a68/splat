@@ -732,6 +732,7 @@ fn map(
         map = map.child(rect(tile.place).child(frame.child(title)));
     }
     let reveal = picker.reveal.take();
+    let issue = picker.selection(root).err();
     for (at, zone) in picker.zones.iter().enumerate() {
         let tile = zone.tile(grid);
         let chosen = at == picker.at;
@@ -795,7 +796,16 @@ fn map(
                 format!("New tile at column {}, row {}", col + 1, row + 1)
             }
         };
+        let selected = chosen && issue.is_none();
         let target = target
+            .aria_selected(selected)
+            .when(selected, |target| {
+                target
+                    .aria_active_descendant()
+                    .when_some(picker.error.clone(), |target, why| {
+                        target.aria_description(why)
+                    })
+            })
             .when(reveal && chosen, |target| {
                 target.child(kit::reveal::reveal(kit::reveal::Align::Least))
             })
@@ -834,6 +844,8 @@ fn map(
     });
     let area = div()
         .id("pin-map-keys")
+        .role(gpui::Role::Group)
+        .aria_label(issue.unwrap_or("Pin destination"))
         .h((row * count).min(room) + theme::FOCUS_WIDTH * 2.)
         .child(kit::scroll_column("placement-map", map).tracked(&picker.scroll))
         .on_key_down(keys);

@@ -607,6 +607,21 @@ impl Library {
         })
     }
 
+    /// The shortest folder names that distinguish the two locations of a moved file.
+    pub fn moved_paths(&self) -> Option<(String, String)> {
+        let note = self.open_note()?;
+        let DiskChange::Moved { owner, path, .. } = self.disk.as_ref()? else {
+            return None;
+        };
+        let same = note.owner != *owner && note.owner.folder() == owner.folder();
+        let location = |owner: &Owner, path: &str| match owner.root() {
+            Some(root) if same => root.join(path).display().to_string(),
+            Some(_) => format!("{}/{path}", owner.folder()),
+            None => format!("{}/{path}", owner.source()),
+        };
+        Some((location(&note.owner, &note.path), location(owner, path)))
+    }
+
     pub fn disk_words(&self) -> Option<String> {
         let note = self.open_note()?;
         Some(match self.disk.as_ref()? {
@@ -618,8 +633,14 @@ impl Library {
                 fault.headline_naming("this file"),
                 fault.recovery_with_try_again()
             ),
-            DiskChange::Moved { path, .. } => {
-                format!("This entry moved on disk. Saving your draft replaces the text in {path}.")
+            DiskChange::Moved { owner, .. } => {
+                let (mut from, to) = self.moved_paths()?;
+                if owner.source() != note.owner.source() {
+                    from = format!("{} · {from}", note.owner.source());
+                }
+                format!(
+                    "This entry moved from {from}. Saving your draft replaces the text in {to}."
+                )
             }
             DiskChange::Changed(text) => {
                 let name = note.entry.as_ref().map_or("", |entry| entry.name.trim());
@@ -1245,6 +1266,9 @@ impl Library {
             let (icon, color) = tone.parts_in(colors.result);
             (icon, words, color)
         };
+        if let Some(DiskChange::Moved { owner, .. }) = &self.disk {
+            return tone(Tone::Warning, format!("{} · Moved on disk", owner.source()));
+        }
         let unreadable = matches!(self.disk, Some(DiskChange::Unreadable(_)));
         let about = note
             .entry

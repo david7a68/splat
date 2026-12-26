@@ -185,6 +185,8 @@ pub struct Sessions {
     left: HashMap<Option<Uuid>, HashMap<String, (files::Left, u64)>>,
 
     campaign: Option<Campaign>,
+    /// Read this file again to verify the session folder without walking the campaign.
+    manifest: Option<super::CampaignDocument>,
     folder: Option<PathBuf>,
     /// What the last read of the folder found.
     folder_error: Option<FolderFault>,
@@ -194,6 +196,9 @@ pub struct Sessions {
     folder_text: String,
     saved_folder_text: String,
     old_write: old_notes::OldWrite,
+    identity_undo: Option<files::IdentityUndo>,
+    /// A late Undo or Redo refusal for the window when the Session results are hidden.
+    pub identity_refusal: Option<String>,
     /// The last Save wrote the folder that the field shows.
     pub(super) folder_saved: bool,
     folder_files: Option<Result<usize, String>>,
@@ -331,6 +336,7 @@ impl Sessions {
         self.acts.open(self.page_shown());
         self.link_book(book);
         book.open(self.folder.as_deref());
+        self.answer_identity_undo(book);
         self.follow_fight(book);
         self.move_run_here(book);
         self.follow_run_that_stays(book);
@@ -445,18 +451,24 @@ impl Sessions {
         self.stays = None;
         self.old_write = Default::default();
         self.index_change = Default::default();
+        self.identity_undo = None;
+        self.identity_refusal = None;
         self.campaign = active.cloned();
         self.initial_panel = PanelState::Auto;
         self.folder_error = None;
         self.folder_refused = None;
         self.folder = None;
+        self.manifest = None;
         if let Some(campaign) = active {
             self.folder_text =
                 folder_setting(campaign).unwrap_or_else(|_| DEFAULT_FOLDER.to_owned());
             self.saved_folder_text.clone_from(&self.folder_text);
             self.folder_saved = false;
             match super::open_folder_typed(campaign) {
-                Ok(folder) => self.folder = Some(folder),
+                Ok((folder, manifest)) => {
+                    self.folder = Some(folder);
+                    self.manifest = Some(manifest);
+                }
                 Err(fault) => self.folder_error = Some(fault),
             }
         }
@@ -1798,10 +1810,191 @@ mod tests {
         assert!(sessions.acts.is_empty() && !path.exists());
     }
 
+    fn undo_identity(sessions: &mut Sessions, book: &mut Book, label: &str) -> Option<String> {
+        undo(sessions, label).or_else(|| finish_identity_undo(sessions, book, label))
+    }
+
+    fn finish_identity_undo(
+        sessions: &mut Sessions,
+        book: &mut Book,
+        label: &str,
+    ) -> Option<String> {
+        let walks = splat_content::content::work::folders_walked();
+        sessions.answer_identity_undo(book);
+        assert_eq!(splat_content::content::work::folders_walked(), walks);
+        sessions
+            .acts
+            .newest_first()
+            .find(|act| act.undo.as_deref() == Some(label))?
+            .refused
+            .clone()
+    }
+
+    #[test]
+    fn undo_of_a_split_keeps_the_new_sessions_work() {
+        for work in [
+            "event",
+            "synced",
+            "continued fight",
+            "processing",
+            "scene",
+            "parked draft",
+            "play",
+            "summary",
+            "tracker",
+            "changed files",
+            "folder",
+            "other",
+        ] {
+            let (_dirs, [campaign, _]) = two_campaigns();
+            let (mut sessions, mut book) = opened(&campaign);
+            let note = sessions.gv_selected_note().unwrap().clone();
+            let copy = note.path.with_file_name("Second.md");
+            fs::copy(&note.path, &copy).unwrap();
+            sessions.refresh();
+            let walks = splat_content::content::work::folders_walked();
+            sessions.separate_copy(note.id, &copy);
+            assert_eq!(splat_content::content::work::folders_walked(), walks);
+            let expected = fs::read(&copy).unwrap();
+            let new = sessions
+                .gv_notes()
+                .iter()
+                .find(|n| n.path == copy)
+                .unwrap()
+                .id;
+            sessions.open(new);
+            sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+            match work {
+                "event" => {
+                    book.add(Kind::Travel, Some(new));
+                }
+                "synced" => {
+                    let mut synced = opened(&campaign).1;
+                    synced.add(Kind::Travel, Some(new));
+                    synced.save();
+                    assert_eq!(synced.error, None);
+                }
+                "continued fight" => {
+                    let fight = book.add(Kind::Encounter, Some(note.id));
+                    assert!(book.edit_event(&fight, |event| {
+                        event.run = Some(Uuid::new_v4());
+                        event.record_play(Some(new), 1);
+                    }));
+                }
+                "processing" => {
+                    sessions.job = Some((
+                        Job::held(copy.with_extension("wav"), processing::Progress::Reading),
+                        new,
+                    ));
+                }
+                "scene" => {
+                    sessions.open_scene_field();
+                    sessions.type_scene(new, "The bridge".into());
+                    sessions.close_scene_field();
+                    sessions.open(note.id);
+                }
+                "parked draft" => {
+                    typed(sessions.draft.as_mut().unwrap(), "Mine.");
+                    let revision = sessions.draft.as_ref().unwrap().revision();
+                    sessions.draft_act(false, revision, DraftAct::Reload);
+                    sessions.open(note.id);
+                }
+                "play" => sessions.play_shown(new, &book).unwrap(),
+                "summary" => {
+                    let clips =
+                        crate::sessions::clip::recordings_folder(note.path.parent().unwrap(), new);
+                    fs::create_dir_all(&clips).unwrap();
+                    fs::write(
+                        processing::summary_path(&clips.join("Evening.wav")),
+                        "My summary.",
+                    )
+                    .unwrap();
+                }
+                "changed files" | "folder" => {}
+                "tracker" => {
+                    let ledger = splat_campaign::trackers::ledger::path(&campaign.path);
+                    fs::write(ledger, format!("---\ntrackers_version: 1\nchanges:\n- id: c-1a2b3c4d\n  tracker: seals\n  add: 1\n  session: {new}\n---\n")).unwrap();
+                }
+                _ => {
+                    book.add(Kind::Travel, Some(note.id));
+                    book.save();
+                    assert_eq!(book.error, None);
+                    sessions.open(note.id);
+                    sessions.open_scene_field();
+                    sessions.type_scene(note.id, "The bird".into());
+                    typed(sessions.draft.as_mut().unwrap(), "My words.");
+                }
+            }
+            let label = "Undo separate session";
+            assert_eq!(undo(&mut sessions, label), None);
+            // Sync can change the folder after the key and before the next poll.
+            match work {
+                "changed files" => {
+                    fs::copy(&copy, note.path.with_file_name("Third.md")).unwrap();
+                }
+                "folder" => {
+                    crate::sessions::save_folder(&campaign, "Journals").unwrap();
+                }
+                _ => {}
+            }
+            let refused = finish_identity_undo(&mut sessions, &mut book, label);
+            if work == "other" {
+                assert_eq!(refused, None);
+                assert_eq!(fs::read(&copy).unwrap(), fs::read(&note.path).unwrap());
+                assert_eq!(opened(&campaign).1.events()[0].session, Some(note.id));
+                assert_eq!(sessions.scene_field(), Some((note.id, "The bird")));
+                assert!(sessions.draft.as_ref().unwrap().body.ends_with("My words."));
+            } else {
+                let reason = match work {
+                    "event" | "synced" | "continued fight" => "Timeline",
+                    "parked draft" => "draft",
+                    "summary" => "recording",
+                    "changed files" => "files changed",
+                    _ => work,
+                };
+                assert!(
+                    refused.as_deref().is_some_and(|why| why.contains(reason)),
+                    "{work}: {refused:?}"
+                );
+                assert_eq!(fs::read(&copy).unwrap(), expected, "{work}");
+                assert!(sessions.gv_note_of(new).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn undo_of_a_conversion_keeps_the_new_sessions_work() {
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let (mut sessions, mut book) = opened(&campaign);
+        let folder = sessions.folder.clone().unwrap();
+        let old = folder.join("Session 2 - Mill.md");
+        fs::write(&old, "Wheels turn.\n").unwrap();
+        sessions.refresh();
+        sessions.use_old_notes();
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        let new = sessions
+            .gv_notes()
+            .iter()
+            .find(|n| n.path == old)
+            .unwrap()
+            .id;
+        let after = fs::read(&old).unwrap();
+        let clips = crate::sessions::clip::recordings_folder(&folder, new);
+        fs::create_dir_all(&clips).unwrap();
+        let wav = clips.join("Evening.wav");
+        fs::write(&wav, crate::recording::wav_bytes(&[100])).unwrap();
+        let label = "Undo use as sessions";
+        assert!(undo_identity(&mut sessions, &mut book, label).is_some());
+        assert_eq!(fs::read(&old).unwrap(), after);
+        fs::remove_file(wav).unwrap();
+        assert_eq!(undo_identity(&mut sessions, &mut book, label), None);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "Wheels turn.\n");
+    }
+
     #[test]
     fn a_copy_becomes_a_separate_session_until_undo() {
         let (_dirs, [campaign, _]) = two_campaigns();
-        let (mut sessions, _) = opened(&campaign);
+        let (mut sessions, mut book) = opened(&campaign);
         let note = sessions.gv_selected_note().unwrap().clone();
         let read = |path: &Path| fs::read_to_string(path).unwrap();
         let before = read(&note.path);
@@ -1829,22 +2022,34 @@ mod tests {
         sessions.select(Some(own));
         sessions.gv_edit_details();
         sessions.gv_form_set(FormField::Date, "2026-");
-        assert!(undo(&mut sessions, label).unwrap().contains("draft"));
+        assert!(
+            undo_identity(&mut sessions, &mut book, label)
+                .unwrap()
+                .contains("draft")
+        );
         sessions.leave_form();
-        assert!(undo(&mut sessions, label).unwrap().contains("draft"));
+        assert!(
+            undo_identity(&mut sessions, &mut book, label)
+                .unwrap()
+                .contains("draft")
+        );
         sessions.gv_edit_details();
         sessions.gv_form_cancel();
         typed(sessions.draft.as_mut().unwrap(), "Unsaved.");
-        assert!(undo(&mut sessions, label).unwrap().contains("draft"));
+        assert!(
+            undo_identity(&mut sessions, &mut book, label)
+                .unwrap()
+                .contains("draft")
+        );
         assert_eq!(read(&path), after);
         sessions.draft.as_mut().unwrap().reload().unwrap();
-        assert_eq!(undo(&mut sessions, label), None);
+        assert_eq!(undo_identity(&mut sessions, &mut book, label), None);
         assert_eq!(read(&path), before);
 
         let path = found(&mut sessions);
         sessions.separate_copy(note.id, &path);
         fs::write(&path, "Other words").unwrap();
-        assert!(undo(&mut sessions, label).is_some());
+        assert!(undo_identity(&mut sessions, &mut book, label).is_some());
         assert_eq!(read(&path), "Other words");
     }
 

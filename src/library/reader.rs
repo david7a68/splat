@@ -412,7 +412,7 @@ fn casting_rows(rows: Vec<(&str, String)>, card: bool) -> Vec<(String, String)> 
                 (if card { "Casting time" } else { label }, value)
             }
             "Duration" if card => {
-                let words = value.strip_prefix("Concentration, ").unwrap_or(&value);
+                let words = splat::content::spell::plain_duration(&value).unwrap_or(&value);
                 (label, words.to_owned())
             }
             "Duration" | "Range" | "Components" => (label, value),
@@ -480,6 +480,23 @@ mod tests {
                 serde_yaml_ng::from_str(&format!("{{feet: {feet}, origin: Touch}}")).unwrap();
             assert_eq!(spell_facts(&spell)[1].1, "Touch");
         }
+        let prose = "Concentration ends when the bell rings";
+        for (written, shown) in [
+            ("Concentration, up to 1 minute", "up to 1 minute"),
+            ("Concentration up to 10 minutes", "up to 10 minutes"),
+            ("cOnCeNtRaTiOn UP TO 2 hours", "UP TO 2 hours"),
+            (prose, prose),
+        ] {
+            spell["duration"] = written.into();
+            let card = SpellDisplay::from_casting(&spell, "".into());
+            assert_eq!(spell_facts(&spell)[3].1, shown);
+            assert!(
+                card.facts
+                    .contains(&("Duration".to_owned(), shown.to_owned()))
+            );
+            assert!(card.facts.iter().all(|(label, _)| label != "Concentration"));
+        }
+        spell["duration"] = "up to 1 minute".into();
         spell["concentration"] = true.into();
         spell["ritual"] = true.into();
         let facts = spell_facts(&spell);
@@ -492,6 +509,18 @@ mod tests {
                 .last()
                 .map(|(label, value)| (label.as_str(), value.as_str())),
             Some(("Classes", "Wizard, Sorcerer"))
+        );
+
+        spell["duration"] = "Concentration up to 10 minutes".into();
+        assert_eq!(spell_facts(&spell)[3].1, "Concentration up to 10 minutes");
+        let card = SpellDisplay::from_casting(&spell, "".into());
+        assert!(
+            card.facts
+                .contains(&("Duration".to_owned(), "up to 10 minutes".to_owned()))
+        );
+        assert!(
+            card.facts
+                .contains(&("Concentration".to_owned(), "Yes".to_owned()))
         );
     }
 

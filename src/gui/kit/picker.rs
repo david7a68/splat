@@ -345,8 +345,9 @@ impl<V> Alternate<V> {
 #[derive(Clone, Copy, PartialEq)]
 enum RowForm {
     Line,
-    /// One line with its sides, and as many rows as the window has room for.
+    /// Fill the free height. Put the facts beside the name or below it.
     Wide,
+    Stacked,
     TwoLines,
     Command,
 }
@@ -390,7 +391,7 @@ impl<V: 'static, S: PickerSource<V>> Choices<V, S> {
     fn row_height(&self) -> Pixels {
         match self.form {
             RowForm::Line | RowForm::Wide => self.density.control(),
-            RowForm::TwoLines => Density::Glance.row(),
+            RowForm::TwoLines | RowForm::Stacked => Density::Glance.row(),
             RowForm::Command => MIN_TARGET,
         }
     }
@@ -486,6 +487,13 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
     pub fn wide_rows(mut self, width: Pixels) -> Self {
         self.choices_width = Some(width);
         self.choices.form = RowForm::Wide;
+        self
+    }
+
+    /// As in `wide_rows`, with the facts and any detail on a second line in a narrow pane.
+    pub fn stacked_rows(mut self, width: Pixels) -> Self {
+        self.choices_width = Some(width);
+        self.choices.form = RowForm::Stacked;
         self
     }
 
@@ -947,7 +955,9 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             })
         };
         let sides = |row: usize| match (layout.slot(row)?, &state.found) {
-            (Slot::Row(at), Some(found)) if choices.form == RowForm::Wide => {
+            (Slot::Row(at), Some(found))
+                if matches!(choices.form, RowForm::Wide | RowForm::Stacked) =>
+            {
                 Some(choices.source.sides(view, &found.matches, at))
             }
             _ => None,
@@ -982,7 +992,8 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             fixed => format!("{fixed:?}").to_lowercase(),
         };
         let checked = self.choices.start.as_ref() == Some(&choice);
-        let two_lines = self.choices.form == RowForm::TwoLines;
+        let below = self.choices.form == RowForm::Stacked;
+        let two_lines = below || self.choices.form == RowForm::TwoLines;
         let title = super::text::one_line(Type::Body, c.text, words.clone());
         let suffix = row.detail.as_ref().and_then(|detail| {
             let Detail::Suffix(end, _) = detail else {
@@ -1052,17 +1063,20 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 let group = super::secondary_text(group).whitespace_nowrap();
                 group.flex_none().w(GROUP_WIDTH)
             }))
-            .child(div().w(ICON_SLOT - S).flex_none().children(mark))
-            .child(
-                layout
-                    .flex_1()
-                    .min_w_0()
-                    .children(detail.map(|(_, line)| line)),
-            )
-            .children(sides.facts.into_iter().map(|fact| {
-                let fact = super::secondary_text(fact).whitespace_nowrap();
-                fact.flex_none().pl(S)
-            }));
+            .child(div().w(ICON_SLOT - S).flex_none().children(mark));
+        let layout = layout.flex_1().min_w_0();
+        let detail = detail.map(|(_, line)| line);
+        let facts = sides.facts.into_iter().map(|fact| {
+            let fact = super::secondary_text(fact).whitespace_nowrap();
+            fact.flex_none().pl(S)
+        });
+        let item = if below {
+            let detail = div().min_w_0().flex_1().children(detail);
+            let line = flex_row().items_baseline().child(detail).children(facts);
+            item.child(layout.child(line))
+        } else {
+            item.child(layout.children(detail)).children(facts)
+        };
         if checked {
             target(item, format!("{name} (checked)")).into_any_element()
         } else {
@@ -1137,9 +1151,10 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         window: &mut Window,
         cx: &mut App,
     ) -> Div {
-        if !input.focused(window, cx) || super::menu::any_open(window, cx) {
+        let Some(layer) = super::layer::suggestions(input.focused(window, cx), width, window, cx)
+        else {
             return field;
-        }
+        };
         let kept = window.use_keyed_state(id.clone(), cx, |_, _| Suggestions {
             words: SharedString::default(),
             picker: None,
@@ -1172,27 +1187,14 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     cx.stop_propagation();
                 }
             });
-        super::layer::attach(
-            field,
-            &child(&id, "choices"),
-            true,
-            move |widest, tallest| {
-                let layer = super::raised()
-                    .id(child(&id, "layer"))
-                    .relative()
-                    .occlude()
-                    .w(width.min(widest))
-                    .max_h(tallest)
-                    .overflow_hidden()
-                    .p(XS)
-                    .capture_any_mouse_down(|_, window, _| window.prevent_default())
-                    .child(content)
-                    .child(super::menu::dismiss_outside(move |window, cx| {
-                        dismiss(&kept, window, cx)
-                    }));
-                layer.into_any_element()
-            },
-        )
+        layer.attach(field, &child(&id, "choices"), move |layer| {
+            layer
+                .id(child(&id, "layer"))
+                .child(content)
+                .child(super::menu::dismiss_outside(move |window, cx| {
+                    dismiss(&kept, window, cx)
+                }))
+        })
     }
 
     pub fn stacked(self) -> Self {
@@ -1288,7 +1290,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         });
         let (rows, keys, enter) = (self.clone(), self.clone(), self.state.clone());
         let page = match (self.choices.popup, self.choices.form) {
-            (true, RowForm::Wide) => usize::MAX,
+            (true, RowForm::Wide | RowForm::Stacked) => usize::MAX,
             (true, _) => PAGE,
             _ => (Density::Read.control() * PAGE as f32 / row_height) as usize,
         };

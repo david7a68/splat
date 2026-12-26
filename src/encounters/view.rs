@@ -77,24 +77,26 @@ impl Encounters {
         groups.chain(notes.unwrap_or_default()).collect()
     }
 
+    /// The encounter that sets this side's rule, even when the group agrees with it.
+    pub fn owner_hostility(&self, table: Table, side: &str) -> Option<(String, bool)> {
+        let Table::Group(id) = table else { return None };
+        let group = self.group(id)?;
+        let (owner, sides) = self.group_rules(group.owner());
+        Some((owner?, sides.known(side)? == Role::Foe))
+    }
+
     /// The XP of a group and how many of its members can join.
     pub fn members_heading(&self, group: Uuid) -> String {
-        let (Some(snapshot), Some(group)) = (&self.snapshot, self.group(group)) else {
+        self.group(group)
+            .map(|group| self.member_cost(group))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn member_cost(&self, group: &Doc<Team>) -> String {
+        let Some(snapshot) = &self.snapshot else {
             return String::new();
         };
-        if let Some(draft) = &self.open.draft
-            && group.belongs_to(draft.id)
-        {
-            return Self::cost_in(snapshot, group, &Sides::from_encounter(&draft.more.sides));
-        }
-        Self::member_cost(snapshot, group)
-    }
-
-    pub(super) fn member_cost(snapshot: &Snapshot, group: &Doc<Team>) -> String {
-        Self::cost_in(snapshot, group, &snapshot.encounter_sides(group.owner()))
-    }
-
-    fn cost_in(snapshot: &Snapshot, group: &Doc<Team>, sides: &Sides) -> String {
+        let (_, sides) = self.group_rules(group.owner());
         let (mut faults, mut join, mut xp) = (!group.unread().is_empty(), 0, GroupXp::default());
         for row in &group.rows {
             let values = Overrides::parse(&row.overrides);

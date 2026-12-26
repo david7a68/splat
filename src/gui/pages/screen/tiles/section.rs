@@ -292,19 +292,33 @@ fn writing(
 }
 
 pub(in super::super) const PLAY_FIRST: &str = "Play this session to write here.";
+pub(in super::super) const PLAY_TASKS: &str = "Play this session to change tasks.";
+const TASKS_WAIT: &str = "Choose what to keep in Session before changing tasks.";
 /// Why Ctrl+J opened the Notes panel beside a grid with a log.
 const LOG_WAITS: &str = "The What happened tile takes words only in play, so Notes opened.";
 const LOOKUP_ONLY: &str = "This section is read-only. Open the note in Lookup.";
 
-/// The session whose note the tiles read, and why they cannot write in it. Only play opens the
-/// note: to open it changes Prep's selection and ends its Undo.
-fn session_here(root: &mut SplatRoot) -> Option<(Uuid, Option<&'static str>)> {
+/// The Current section reads without opening the note. Opening it would change Prep's
+/// selection and end its Undo.
+pub(super) enum Access {
+    Read,
+    Edit,
+}
+
+pub(super) fn session_here(
+    root: &mut SplatRoot,
+    access: Access,
+) -> Option<(Uuid, Option<&'static str>)> {
     let arranging = root.pages.screen.arranging;
     let sessions = &mut root.app.sessions;
     Some(match sessions.on_screen() {
         OnScreen::Nothing => return None,
         OnScreen::Next(next) => (next, Some(PLAY_FIRST)),
         OnScreen::Playing(playing) if arranging => (playing, None),
+        OnScreen::Playing(playing) if matches!(access, Access::Read) => {
+            let waits = sessions.gv_selected() != Some(playing) && sessions.gv_locked();
+            (playing, waits.then_some(NOTE_WAITS))
+        }
         OnScreen::Playing(playing) => match sessions.gv_open_played() {
             // An input method keeps the note that its text began in.
             Some(open) => (open, None),
@@ -315,7 +329,7 @@ fn session_here(root: &mut SplatRoot) -> Option<(Uuid, Option<&'static str>)> {
 
 /// The note of the session on the screen.
 fn this_session(root: &mut SplatRoot) -> Result<Source, Stop> {
-    let (session, read_only) = session_here(root).ok_or(Stop::NoSession)?;
+    let (session, read_only) = session_here(root, Access::Edit).ok_or(Stop::NoSession)?;
     let words = root.app.sessions.gv_shown_snapshot(session);
     let words = words.ok_or_else(|| not_opened(root, session))?;
     Ok(Source {
@@ -586,8 +600,8 @@ pub(super) fn tick_scene(
     cx: &mut Context<SplatRoot>,
 ) -> Result<(), &'static str> {
     let seen = root.app.sessions.gv_shown_snapshot(session);
-    if let Some((_, Some(why))) = session_here(root) {
-        return Err(why);
+    if let Some((_, Some(why))) = session_here(root, Access::Edit) {
+        return Err(task_reason(why));
     }
     let sessions = &root.app.sessions;
     let open = sessions.gv_selected() == Some(session);
@@ -607,10 +621,19 @@ pub(super) fn tick_scene(
     Ok(())
 }
 
+fn task_reason(why: &'static str) -> &'static str {
+    match why {
+        PLAY_FIRST => PLAY_TASKS,
+        NOTE_WAITS => TASKS_WAIT,
+        _ => why,
+    }
+}
+
 /// A press on a task in a tile that reads: `act` changes the note, or says why it cannot.
 pub(super) fn on_task(
     room: &Room,
     prose: kit::TileProse,
+    read_only: Option<&'static str>,
     act: impl Fn(
         &mut SplatRoot,
         kit::markdown::TaskAct,
@@ -622,7 +645,73 @@ pub(super) fn on_task(
         let done = act(root, *task, cx).map_err(str::to_owned);
         super::super::taken(root, done);
     });
-    prose.on_task_press(move |task, window, cx| press(&task, window, cx))
+    let hint = read_only.map(task_reason);
+    prose.on_task_press(hint, move |task, window, cx| press(&task, window, cx))
+}
+
+/// Keep the title's controls in place between an edit and a save. In a narrow tile the icon
+/// carries the same name and hint as the full status.
+pub(super) enum NoteState {
+    ReadOnly(&'static str),
+    TasksLocked(&'static str),
+    Editing(Uuid),
+}
+
+impl NoteState {
+    pub(super) fn show(self, room: &Room, view: &mut View) {
+        use crate::design::SaveWord;
+        use kit::WithTooltip as _;
+        let width = |word: &str| kit::measure::width(room.window, Type::Small, word);
+        let lock = |word: &'static str, why| {
+            let ink = theme::colors().document.read_only;
+            (
+                kit::Status::new(icons::READ_ONLY, word, ink),
+                width(word),
+                Some(why),
+            )
+        };
+        let (mut status, length, reason) = match self {
+            Self::TasksLocked(why) => lock("Tasks locked", task_reason(why)),
+            Self::ReadOnly(why) => {
+                let word = if why == PLAY_FIRST {
+                    "Play to edit"
+                } else {
+                    "Read-only"
+                };
+                lock(word, why)
+            }
+            Self::Editing(id) => {
+                if !NoteDraft::Session(id).open(room.root) {
+                    return;
+                }
+                let Some(status) = room.root.app.sessions.gv_note_status() else {
+                    return;
+                };
+                let length = width(SaveWord::Edited.words()).max(width(SaveWord::Saved.words()));
+                (
+                    kit::Status::of(&status),
+                    length.max(width(status.word)),
+                    None,
+                )
+            }
+        };
+        let word = status.word.clone();
+        let icon = kit::status::ICON_WIDTH;
+        let mut space = icon + theme::XS + length;
+        if room.actions < space + tile::CONTROL * view.actions.len() as f32 {
+            space = icon;
+            status.word = Default::default();
+        }
+        let hint = reason.map_or_else(|| word.clone(), SharedString::from);
+        let mark = kit::status(&status)
+            .id(room.id("note-state"))
+            .w(space)
+            .flex_none()
+            .with_tooltip(hint)
+            .when_some(reason, |mark, why| mark.aria_description(why));
+        let mark = kit::named_target(mark, gpui::Role::Status, word);
+        view.actions.insert(0, mark.into_any_element());
+    }
 }
 
 pub(super) fn view(room: &mut Room, section: &Section) -> View {
@@ -654,6 +743,13 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
         Found::Repeated | Found::Missing { .. } => composes,
     });
     let populated = editing.is_some() || matches!(found, Found::Words(_));
+    let state = match (source.read_only, &found, &editing) {
+        (Some(why), Found::Words(_) | Found::Empty { .. }, _) => Some(NoteState::ReadOnly(why)),
+        (_, _, Some((NoteDraft::Session(id), _))) if active == draft => {
+            Some(NoteState::Editing(*id))
+        }
+        _ => None,
+    };
     if room.arranging && populated {
         let words = match found {
             Found::Words(range) => range,
@@ -684,7 +780,7 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
                 prose = prose.note(name, file);
             }
             if let Some(why) = source.read_only {
-                prose = on_task(room, prose, move |_, _, _| Err(why));
+                prose = on_task(room, prose, Some(why), move |_, _, _| Err(why));
             }
             let reading = Reading::Pin(source.note, heading);
             View::body(Body::Content(reader(room, reading, prose, range)))
@@ -731,6 +827,9 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
     if populated && source.conflict.is_none() {
         let place = (session, source.read_only.is_some());
         view.actions.insert(0, open_note(room, section, place));
+    }
+    if let Some(state) = state {
+        state.show(room, &mut view);
     }
     if let Some(stop) = source.conflict {
         let words = stop.words();
@@ -1175,7 +1274,12 @@ pub(crate) fn notes_key(
         root.pages.screen.grid(&key.tile.grid).reveal = Some(key.tile.tile.clone());
         return true;
     }
-    if !logs.is_empty() && matches!(session_here(root), Some((_, Some(PLAY_FIRST)))) {
+    if !logs.is_empty()
+        && matches!(
+            session_here(root, Access::Edit),
+            Some((_, Some(PLAY_FIRST)))
+        )
+    {
         root.app.screen.acts.refuse(LOG_WAITS);
     }
     false

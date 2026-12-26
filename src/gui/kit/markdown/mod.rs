@@ -142,6 +142,7 @@ pub struct Options {
     on_press_source: Option<OnPressSource>,
     on_missing_link: Option<super::field::RepairLink>,
     on_task_press: Option<OnTaskPress>,
+    task_hint: Option<&'static str>,
     on_table: Option<OnTable>,
     heading_folds: Option<HeadingFolds>,
     table_editor: Option<table::Editor>,

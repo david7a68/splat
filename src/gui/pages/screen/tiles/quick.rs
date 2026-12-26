@@ -193,15 +193,11 @@ pub(super) fn press(
 ) -> AnyElement {
     let window = &*room.window;
     let reserved = action.asks.then(|| measure::amount_slot(window, &words));
-    let (hint, name) = match digit {
-        Some((n, _)) => (format!("{words} ({n}) · {}", action.effects), None),
-        None => {
-            let name = action.reference.button_words(action.asks);
-            (format!("{words} · {}", action.effects), Some(name))
-        }
+    let hint = match digit {
+        Some((n, _)) => format!("{words} ({n}) · {}", action.effects),
+        None => format!("{words} · {}", action.effects),
     };
-    let button = plain(room, action, words);
-    let button = name.into_iter().fold(button, kit::Button::name);
+    let button = plain(room, action, words).name(action.button_name.clone());
     let button = digit.into_iter().fold(button, |button, (n, shown)| {
         button.key_when(n.to_string(), shown)
     });

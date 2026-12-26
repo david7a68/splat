@@ -1,6 +1,7 @@
 //! Acts on the session files, each with one Undo: the DM's choice for a draft whose file
 //! changed, a separate copy, deletion, the templates and the session folder.
 use super::*;
+use crate::design::{HasUndo, ResultOrder};
 use crate::sessions::{NoteUndo, WriteUndo};
 use splat_campaign::file_batch::{self, FileAct, Print, trash::Bin};
 use std::{borrow::Cow, cell::RefCell, collections::HashMap};
@@ -8,6 +9,12 @@ use std::{borrow::Cow, cell::RefCell, collections::HashMap};
 const FILES_CHANGED: &str =
     "Not deleted. The session files changed. Check the files and try again.";
 const CHANGED_SINCE: &str = "The note changed after this. Nothing was put back.";
+
+/// A session act owns its Undo. The next poll supplies the current Timeline, including edits.
+pub(super) type IdentityUndo = (
+    ResultOrder,
+    Box<dyn FnOnce(&mut Sessions, &mut Book) -> Result<(), String>>,
+);
 
 pub(super) enum Left {
     Dropped,
@@ -275,44 +282,184 @@ impl Sessions {
         }
     }
 
-    pub fn separate_copy(&mut self, session: Uuid, copy: &Path) {
-        let note = self.gv_note_of(session);
-        if !note.is_some_and(|note| note.also.iter().any(|path| path == copy)) {
+    /// A change of identity must leave a draft and its Undo with the same file.
+    fn draft_on(&self, path: &Path, owner: Option<Uuid>) -> bool {
+        self.draft_affected(|file, id| file == path || owner.is_some() && owner == id)
+    }
+
+    pub(super) fn draft_affected(&self, affected: impl Fn(&Path, Option<Uuid>) -> bool) -> bool {
+        let editing = |form: &Form| {
+            form.editing
+                .as_ref()
+                .is_some_and(|note| affected(&note.path, Some(note.id)))
+        };
+        self.draft.as_ref().is_some_and(|draft| {
+            affected(&draft.path, self.selected)
+                && (draft.unsaved() || draft.dropped.is_some() || self.draft_held())
+        }) || self.form.iter().chain(&self.other_forms).any(editing)
+            || self
+                .rewards
+                .dropped()
+                .any(|(id, path)| affected(path, Some(id)))
+    }
+
+    fn checked_folder(&self) -> Result<PathBuf, String> {
+        let campaign = self.campaign.as_ref().ok_or("No campaign is open.")?;
+        let folder = match &self.manifest {
+            Some(document) => crate::sessions::folder_of(&document.again()?)?,
+            None => crate::sessions::folder(campaign)?,
+        };
+        if self.folder.as_ref() != Some(&folder) || self.folder_missing() {
+            return Err("The session folder changed. Open the campaign again.".into());
+        }
+        Ok(folder)
+    }
+
+    pub(super) fn with_timeline(
+        &mut self,
+        order: ResultOrder,
+        undo: impl FnOnce(&mut Self, &mut Book) -> Result<(), String> + 'static,
+    ) -> Result<(), String> {
+        if self.identity_undo.is_some() || self.using_old_notes() {
+            return Err("Wait for the session files to finish saving.".into());
+        }
+        self.acts.wait(order);
+        self.identity_undo = Some((order, Box::new(undo)));
+        Ok(())
+    }
+
+    /// Finish a named or keyboard Undo that needs the Timeline. A large conversion answers
+    /// when its writer finishes.
+    pub fn answer_identity_undo(&mut self, book: &mut Book) {
+        let Some((order, undo)) = self.identity_undo.take() else {
+            return;
+        };
+        if self.acts.applied(order).is_none() {
             return;
         }
+        self.refresh();
+        self.link_book(book);
+        let answer = self.checked_folder().and_then(|_| undo(self, book));
+        if !self.using_old_notes() {
+            self.record_identity_answer(order, answer);
+        }
+    }
+
+    pub(super) fn record_identity_answer(
+        &mut self,
+        order: ResultOrder,
+        answer: Result<(), String>,
+    ) {
+        let why = answer.err();
+        if self.acts.answered(order, why.clone()) {
+            self.identity_refusal = why;
+        }
+    }
+
+    /// A split and a conversion can both create a session without changing its note again.
+    /// Check only those identities, and read the tracker ledger once for the whole Undo.
+    pub(super) fn may_remove_sessions(
+        &self,
+        book: &Book,
+        removing: &BTreeSet<Uuid>,
+        restore: Option<(Uuid, &Path)>,
+    ) -> Result<(), String> {
+        use splat_campaign::trackers::ledger;
+        let folder = self.folder.as_deref().ok_or("No session folder.")?;
+        let mut after = book.session_links.clone();
+        if let Some((owner, path)) = restore {
+            after.insert(owner, crate::sessions::file_stem(path));
+        }
+        let affected = |id| removing.contains(&id);
+        for id in removing {
+            if let Some(reason) = self.recording_lock(*id) {
+                return Err(reason.into());
+            }
+            after.remove(id);
+        }
+        if self.in_play().is_some_and(affected) || self.explicit_play().is_some_and(affected) {
+            return Err("End play to undo.".into());
+        }
+        if self.scene_drafts.texts().any(|(id, _)| affected(id)) {
+            return Err("Finish editing the scene to undo.".into());
+        }
+        if !book.keeps_sessions(folder, &after)? {
+            return Err(
+                "Keep this session for its Timeline history. To undo, first move its events to a session you keep."
+                    .into(),
+            );
+        }
+        let root = self.campaign_root().ok_or("No campaign is open.")?;
+        let bytes = ledger::read_bytes(&ledger::path(&root))?;
+        let ledger = ledger::parse_bytes(bytes.as_deref())?;
+        if ledger
+            .changes
+            .iter()
+            .any(|change| change.session.is_some_and(affected))
+        {
+            return Err(
+                "Keep this session for its tracker history, or undo the tracker change first."
+                    .into(),
+            );
+        }
+        for id in removing {
+            let (clips, error) = crate::sessions::clip::read_recordings(folder, *id);
+            if let Some(why) = error {
+                return Err(why);
+            }
+            if !clips.is_empty() {
+                return Err("Undo would leave a recording without its session. Keep the session, or move its recording files first.".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn separate_copy(&mut self, session: Uuid, copy: &Path) {
+        let Some(kept) = self
+            .gv_note_of(session)
+            .filter(|note| note.also.iter().any(|path| path == copy))
+            .map(|note| note.path.clone())
+        else {
+            return;
+        };
         let (id, write) = match crate::sessions::new_identity(copy, session) {
             Ok(done) => done,
             Err(why) => return self.acts.refuse(why),
         };
         self.refresh();
-        let path = copy.to_owned();
         let words = format!(
             "{} is now a separate session.",
             super::super::path_name(copy)
         );
-        self.acts.done(
+        let order = ResultOrder::step(HasUndo::Now);
+        let undo = move |sessions: &mut Sessions, book: &mut Book| {
+            let path = write.path();
+            if sessions
+                .gv_note_of(id)
+                .is_none_or(|note| note.path != path || !note.also.is_empty())
+                || sessions
+                    .gv_note_of(session)
+                    .is_none_or(|note| note.path != kept)
+            {
+                return Err("The session files changed. Check the files and try again.".into());
+            }
+            if sessions.draft_on(path, Some(id)) {
+                return Err("Finish editing this draft to undo.".to_owned());
+            }
+            sessions.may_remove_sessions(book, &BTreeSet::from([id]), None)?;
+            write.restore_session()?;
+            sessions.refresh();
+            if sessions.selected == Some(id) {
+                sessions.select(Some(session));
+            }
+            Ok(())
+        };
+        self.acts.done_at(
+            order,
             copy.display(),
             words,
             "Undo separate session",
-            move |sessions| {
-                let edited = |form: &Form| {
-                    let mut note = form.editing.iter();
-                    form.changed() && note.any(|note| note.id == id || note.path == path)
-                };
-                let draft = sessions.draft.as_ref().filter(|draft| draft.path == path);
-                if draft.is_some_and(|draft| draft.unsaved() || sessions.draft_held())
-                    || sessions
-                        .form
-                        .iter()
-                        .chain(&sessions.other_forms)
-                        .any(edited)
-                {
-                    return Err("Save or discard this draft to undo.".to_owned());
-                }
-                write.restore_session()?;
-                sessions.refresh();
-                Ok(())
-            },
+            move |sessions| sessions.with_timeline(order, undo.clone()),
         );
         self.acts.owned_by(EACH_PAGE);
     }
@@ -327,12 +474,16 @@ impl Sessions {
     pub fn delete_blocked(&self, book: &Book, id: Uuid) -> Option<&'static str> {
         if (book.open_id()).is_some_and(|run| book.run_is_in(run, Some(id))) {
             Some("Not deleted. A fight of this session is open. Close the fight first.")
-        } else if self.live.as_ref().is_some_and(|live| live.session == id) {
-            Some("Not deleted. This session is recording. Stop the recording first.")
+        } else {
+            self.recording_lock(id)
+        }
+    }
+
+    fn recording_lock(&self, id: Uuid) -> Option<&'static str> {
+        if self.live.as_ref().is_some_and(|live| live.session == id) {
+            Some("This session is recording. Stop the recording first.")
         } else if self.job.as_ref().is_some_and(|(_, session)| *session == id) {
-            Some(
-                "Not deleted. A recording of this session is processing. Wait for it, or cancel it.",
-            )
+            Some("A recording of this session is processing. Wait for it, or cancel it.")
         } else {
             None
         }

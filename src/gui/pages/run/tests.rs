@@ -331,6 +331,23 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     );
     shell.expect_words("1 of 2 targets");
     shell.capture("encounter-run__08-conditions-for-two-targets__1200x800");
+    // The grid gives a level only while everyone with Exhaustion agrees.
+    give(&mut shell, CASTER, "Exhaustion 4");
+    shell.expect_unclipped("label:Exhaustion 4");
+    for (words, label) in [
+        ("Exhaustion 4", "label:Exhaustion 4"),
+        ("Exhaustion 2", "label:Exhaustion"),
+    ] {
+        give(&mut shell, &name, words);
+        assert!(both(&mut shell)[0].contains(words));
+        shell.expect_unclipped(label);
+        on_run(&mut shell, |run| {
+            run.undo();
+        });
+    }
+    on_run(&mut shell, |run| {
+        run.undo();
+    });
     shell.press("f enter e");
     shell.type_text("Bless 10 rounds");
     shell.press("enter");
@@ -863,6 +880,11 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
     }
     shell.expect_words(NOBODY_PRESENT);
     let why = shell.text_bounds(|text| text == NOBODY_PRESENT).unwrap();
+    let number = shell.expect_unclipped("Round number");
+    assert!(
+        why.right() < number.left(),
+        "the reason overlaps the round number: {why:?} {number:?}"
+    );
     let next = shell.expect_bounds("Next turn", "it waits");
     assert!(
         why.right() < next.left(),
@@ -2419,8 +2441,11 @@ fn effects_and_counters_act_on_their_own_row() {
         shell.click("Raise exhaustion");
     }
     assert!(states(&mut shell, CASTER).contains("Exhaustion (6)"));
+    shell.expect_unclipped("label:Exhaustion 6");
+    shell.capture("encounter-run__exhaustion__1200x800");
     shell.click("Lower exhaustion");
     assert!(states(&mut shell, CASTER).contains("Exhaustion (5)"));
+    shell.expect_unclipped("label:Exhaustion 5");
     while turn(&mut shell).as_deref() != Some(CASTER) {
         shell.click("Next turn");
     }

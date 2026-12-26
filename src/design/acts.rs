@@ -59,6 +59,8 @@ enum State {
     /// The owner refused its Undo, and the reason went away then.
     Again(ResultOrder),
     Undone(ResultOrder),
+    /// The note took this change back. Only its local Redo can put it forward.
+    UndoneInDraft,
 }
 
 /// The window compares orders across stores, then calls the owner with the original id.
@@ -113,18 +115,18 @@ impl<T> Step<T> {
     }
 
     pub fn applied(&self) -> bool {
-        !matches!(self.state, State::Undone(_))
+        matches!(self.state, State::Applied | State::Again(_))
     }
 
     fn order(&self) -> ResultOrder {
         match self.state {
-            State::Applied => self.place,
+            State::Applied | State::UndoneInDraft => self.place,
             State::Again(when) | State::Undone(when) => when,
         }
     }
 
     pub fn live(&self) -> bool {
-        self.applied() || self.order() > ResultOrder::latest()
+        self.applied() || matches!(self.state, State::Undone(when) if when > ResultOrder::latest())
     }
 
     pub fn next<'a>(steps: impl Iterator<Item = &'a Self>, redo: bool) -> Option<&'a Self> {
@@ -607,6 +609,12 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
+    /// A step whose entry disappeared can no longer be undone. An Undo in progress
+    /// reports its reason as a refusal, with no button to try the same step again.
+    pub fn forget(&mut self, id: ResultOrder) {
+        self.here.retain(|act| act.id != id);
+    }
+
     /// The steps from before `when` cannot go back or forward any more.
     pub fn forget_before(&mut self, when: ResultOrder) {
         self.here.retain(|act| act.id > when);
@@ -631,6 +639,21 @@ impl<W: ?Sized> Acts<W> {
     /// False after an Undo of this act, until Redo. None when the history no longer has it.
     pub fn applied(&self, id: ResultOrder) -> Option<bool> {
         self.here.iter().find(|a| a.id == id).map(Step::applied)
+    }
+
+    /// A draft step already changed the words. Keep its named result in step without
+    /// running the action again or giving the same Redo to the window.
+    pub fn draft_stepped(&mut self, id: ResultOrder, back: bool) {
+        let Some(act) = self.here.iter_mut().find(|act| act.id == id) else {
+            return;
+        };
+        act.state = match (back, act.state) {
+            (true, State::Applied | State::Again(_)) => State::UndoneInDraft,
+            (false, State::UndoneInDraft) => State::Applied,
+            _ => return,
+        };
+        act.refused = None;
+        self.steps_follow(id);
     }
 
     pub fn of(&self, object: impl ToString) -> Option<&Act<W>> {
@@ -706,7 +729,8 @@ impl<W: ?Sized> Acts<W> {
     }
 
     pub fn next(&mut self, redo: bool) -> Option<Choice> {
-        self.here.retain(|a| a.waiting.is_some() || a.live());
+        self.here
+            .retain(|a| a.waiting.is_some() || a.live() || matches!(a.state, State::UndoneInDraft));
         let steps = self
             .here
             .iter()
@@ -716,6 +740,11 @@ impl<W: ?Sized> Acts<W> {
     }
 }
 
+/// The original result may no longer be true.
+pub fn refused_undo(why: &str, previous: &str) -> String {
+    format!("{why} Earlier result (Undo failed) · {previous}")
+}
+
 /// Both keys and named buttons move the same step.
 pub fn undo<W: ?Sized>(
     world: &mut W,
@@ -723,7 +752,7 @@ pub fn undo<W: ?Sized>(
     id: ResultOrder,
 ) -> Option<String> {
     let act = acts(world).here.iter_mut().find(|a| a.id == id);
-    let ready = act.filter(|a| a.waiting.is_none());
+    let ready = act.filter(|a| a.waiting.is_none() && !matches!(a.state, State::UndoneInDraft));
     let parts = ready.and_then(|a| Some((a.run.take()?, a.owner.clone(), !a.applied())));
     let Some((mut run, owner, redo)) = parts else {
         return Some("That change is no longer available.".into());

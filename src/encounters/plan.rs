@@ -436,14 +436,43 @@ impl Encounters {
 
     /// A group can belong to the open encounter or a file that is still present.
     pub fn encounter_label(&self, id: Uuid) -> Option<String> {
-        if self.open_encounter() == Some(id) {
-            return self.editor_label(&self.open);
+        Some(self.encounter_with_rules(id)?.0)
+    }
+
+    /// The owner's name and rules come from the same version of the encounter.
+    fn encounter_with_rules(&self, id: Uuid) -> Option<(String, Option<&Mapping>)> {
+        if let Some(editor) = self.editor(id) {
+            if self.open_encounter() != Some(id) {
+                self.snapshot.as_ref()?.templates.first_with_id(id)?;
+            }
+            let sides = &editor.draft.as_ref()?.more.sides;
+            return Some((self.editor_label(editor)?, Some(sides)));
         }
-        let row = self.snapshot.as_ref()?.templates.first_with_id(id)?;
-        if let Some(open) = self.waiting.get(&id) {
-            return self.editor_label(open);
+        let snapshot = self.snapshot.as_ref()?;
+        let row = snapshot.templates.first_with_id(id)?;
+        let label = self.draft_label(id, &row.name, false, Some(&row.path));
+        let sides = snapshot
+            .previews
+            .get(&row.path)
+            .map(|preview| &preview.sides);
+        Some((label, sides))
+    }
+
+    /// Outside the encounter editor, say when the rule and XP come from its draft.
+    pub(super) fn group_rules(&self, owner: Option<Uuid>) -> (Option<String>, Sides) {
+        let Some(id) = owner else {
+            return Default::default();
+        };
+        let Some((mut label, sides)) = self.encounter_with_rules(id) else {
+            return Default::default();
+        };
+        if self.waiting.contains_key(&id) {
+            label.push_str(" (draft)");
         }
-        Some(self.draft_label(id, &row.name, false, Some(&row.path)))
+        (
+            Some(label),
+            sides.map(Sides::from_encounter).unwrap_or_default(),
+        )
     }
 
     pub fn drafts_revision(&self) -> Revision {

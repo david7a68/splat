@@ -1851,6 +1851,21 @@ fn typed_words_reach_the_file() {
     assert_eq!(read(), saved);
     shell.press("ctrl-s");
     assert!(read().ends_with(" Ogre."));
+    // A retry can also settle the note while the reason from Ctrl+N is still visible.
+    shell.end_of_note();
+    shell.type_text(" Giant.");
+    shell.update_app(|app| app.sessions.gv_fail_note_writes(Some(28)));
+    shell.press("ctrl-s ctrl-n");
+    assert!(shell.read_app(|app| app.sessions.acts.refusal() == Some(why)));
+    shell.expect_words(why);
+    shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
+    shell.click("Try to save again");
+    assert!(read().ends_with(" Ogre. Giant."));
+    assert!(!shell.read_app(|app| app.sessions.gv_locked()));
+    assert!(
+        !shell.shows_text(why),
+        "the retry ended the wait for a new Session"
+    );
     // An outside edit goes through a selection: the next key erases nothing.
     let body = "## What happened\n\nThe scout reached the red tower at noon.\n";
     load_note(&mut shell, body);
@@ -2225,6 +2240,11 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     shell.press("escape");
     assert_eq!(shell.read_app(name), None, "Escape leaves the form");
     shell.click_through(&["Customize this template", "Template text"]);
+    let template_words = |app: &crate::Splat| {
+        let draft = app.sessions.editor_draft(true).unwrap();
+        draft.body.as_str().to_owned()
+    };
+    let before = shell.read_app(template_words);
     shell.press("ctrl-end alt-left alt-right");
     shell.type_text("Rain");
     assert!(shell.read_app(|app| {
@@ -2233,12 +2253,21 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     }));
     shell.choose_menu("Insert field", "Number");
     shell.type_text("!");
-    let words = shell.read_app(|app| {
-        let draft = app.sessions.editor_draft(true).unwrap();
-        draft.body.as_str().to_owned()
-    });
+    let words = shell.read_app(template_words);
     assert!(words.contains("Rain{{number}}!"), "{words}");
+    assert_eq!(words, before + "Rain{{number}}!", "Forward keeps the caret");
     shell.capture("templates-ways__field__1200x800");
+    // Return to the end of a template that has scrolled. The last paragraph stays in place.
+    shell.insert_text(&long_note("\n\n## What happened\n"));
+    shell.press("ctrl-end");
+    let end = |shell: &mut Shell| shell.text_bounds(|s| s.contains("Lantern line 40 of"));
+    let bottom = end(&mut shell).expect("the last paragraph");
+    let before = shell.read_app(template_words);
+    shell.press("alt-left alt-right");
+    assert_eq!(end(&mut shell), Some(bottom), "Forward keeps the scroll");
+    shell.capture("templates-ways__return__1200x800");
+    shell.type_text("Dusk");
+    assert_eq!(shell.read_app(template_words), before + "Dusk");
     // World fills all but the number, also for a type that the DM named.
     shell.world_entry("Orders/Ash Hand.md", "secret_order", "");
     shell.reload_index(None);
@@ -2881,10 +2910,64 @@ fn the_session_picker_fills_the_window_and_keeps_its_rows_in_place() {
         );
         shell.press("escape");
         let window = gpui::Bounds::new(Default::default(), shell.size());
-        all.iter()
+        let header_rows = all
+            .iter()
             .filter(|(row, _)| row.bottom() < window.bottom())
-            .count()
+            .count();
+        shell.press("escape");
+        shell.screen_reader();
+        shell.press("ctrl-shift-p");
+        let inspect = |shell: &mut Shell, name: &str| {
+            shell.capture_layout(name);
+            shell.expect_unclipped("Find a session to compare");
+            let list = shell.expect_unclipped("Comparison session choices");
+            let split = shell.expect_unclipped("Resize sessions column");
+            assert!(list.right() < split.left());
+            let drawn = shell.drawn_words();
+            let inside = |words: &str| {
+                drawn
+                    .iter()
+                    .find(|(text, at)| text == words && list.contains(&at.center()))
+                    .unwrap_or_else(|| panic!("missing {words} in comparison choices"))
+                    .1
+            };
+            let title = inside("Session 44: Night 44");
+            let date = inside("2024-10-30");
+            let state = inside("Planned");
+            assert!(state.right() < date.left());
+            let comparison = rows(shell);
+            assert!(even(&comparison));
+            let complete = comparison
+                .iter()
+                .filter(|(at, _)| at.bottom() <= list.bottom())
+                .count();
+            (complete, title.top() < date.top() - px(4.))
+        };
+        let (complete, stacked) = inspect(shell, "session-comparison-picker");
+        shell.expect_accessible_focus("Find a session to compare");
+        shell.press("tab down");
+        shell.expect_accessible_focus("Session 38: Night 38 · 2024-09-18");
+        shell.press("enter");
+        shell.expect_words("Session 38: Night 38");
+        assert_eq!(shell.selected_session(), Some(uuid::Uuid::from_u128(40)));
+        // A new draft has no session to omit, but it has the same narrow reader.
+        shell.press("ctrl-n ctrl-shift-p");
+        let (available, new_stacked) = inspect(shell, "session-new-comparison-picker");
+        assert!(available >= complete);
+        assert_eq!(new_stacked, stacked);
+        (header_rows, complete, stacked)
     });
+    let count = views.map(|m| m.1);
+    assert!(
+        count.minimum < count.narrow && count.narrow < count.desktop,
+        "{count:?}"
+    );
+    assert!(
+        count.desktop < count.tall && count.tall == count.full_4k,
+        "{count:?}"
+    );
+    assert!(views.minimum.2 && views.narrow.2 && !views.desktop.2);
+    let views = views.map(|m| m.0);
     assert!(views.minimum > 8 && views.minimum < views.compact);
     assert!(views.compact < views.desktop && views.desktop < views.tall);
     // With 1,500 sessions only the rows in view are drawn, wherever the open session stands.
@@ -3130,6 +3213,62 @@ fn the_list_finds_and_opens_sessions() {
     assert_eq!(shell.read(active), Some(2));
     shell.press("down");
     assert_eq!(shell.read(active), Some(3));
+}
+
+/// Both Undo paths must keep a new session while its recording is live or saved.
+#[test]
+fn undo_of_a_split_keeps_the_recording() {
+    let recording = |name| {
+        let mut shell = Shell::new(name, Seed::Campaign);
+        new_session_on_page(&mut shell, "Ford");
+        let file = session_file(&mut shell);
+        let copy = file.with_file_name("Second.md");
+        std::fs::copy(&file, &copy).unwrap();
+        shell.refresh_sessions();
+        shell.click("Make Second.md a separate session");
+        let new = shell.read_app(|app| {
+            app.sessions
+                .gv_notes()
+                .iter()
+                .find(|note| note.path == copy)
+                .unwrap()
+                .id
+        });
+        shell.open_session(Some(new));
+        shell.update_app(|app| app.processing.simulate_input("table.mic"));
+        shell.click_through(&["Record", "Start recording"]);
+        assert!(is_recording(&mut shell));
+        (shell, new)
+    };
+    let (mut screen, id) = recording("session-copy-hidden");
+    screen.click("DM screen");
+    screen.press("ctrl-z");
+    screen.expect_contains("Second.md is now a separate session.");
+    screen.expect_contains("Press again to undo.");
+    screen.press("ctrl-z");
+    screen.settle();
+    assert_eq!(screen.page(), Page::Screen);
+    assert_eq!(screen.selected_session(), Some(id));
+    assert!(is_recording(&mut screen));
+    screen.expect_words("This session is recording. Stop the recording first.");
+    screen.capture("session-copy-hidden__refused__1200x800");
+    drop(screen);
+
+    let (mut shell, new) = recording("session-copy-recording");
+    shell.press("ctrl-z");
+    shell.settle();
+    assert_eq!(shell.selected_session(), Some(new));
+    shell.expect_contains("This session is recording. Stop the recording first.");
+    shell.click("Stop recording");
+    shell.settle();
+    assert!(!is_recording(&mut shell));
+    shell.update_app(|app| assert!(app.sessions.gv_end_play()));
+    shell.settle();
+    shell.click_through(&["Recent actions", "Undo separate session"]);
+    shell.settle();
+    assert_eq!(shell.selected_session(), Some(new));
+    shell.expect_contains("Undo would leave a recording without its session.");
+    shell.capture("session-copy-recording__saved__1200x800");
 }
 
 /// Undo of a delete puts back the exact bytes. A file that a sync changed stays.
@@ -3526,6 +3665,23 @@ fn the_notes_of_a_vault_become_sessions() {
     // A file that changed after the act stops the whole Undo.
     let mill = folder.join(files[0].0);
     std::fs::write(&mill, format!("{}More.\n", after[0])).unwrap();
+    // A form on another page keeps the keyboard and shows the reason for refusing Undo.
+    shell.expect_index();
+    shell.show_page(Page::World);
+    shell.press("ctrl-n");
+    shell.expect_focus("Name");
+    shell.press("ctrl-z");
+    shell.expect_contains("2 notes are now sessions. Press again to undo.");
+    shell.press("ctrl-z");
+    shell.settle();
+    assert_eq!(shell.page(), Page::World);
+    shell.expect_focus("Name");
+    shell.expect_contains("Session 1 - The Mill.md changed on disk.");
+    shell.expect_contains("No note changed.");
+    assert_eq!(read(&folder)[1], after[1]);
+    shell.capture("vault-sessions__hidden-form__1200x800");
+    shell.press("escape");
+    shell.show_page(Page::Sessions);
     shell.click(UNDO);
     shell.expect_contains("Session 1 - The Mill.md changed on disk.");
     shell.expect_contains("No note changed.");
@@ -5166,6 +5322,78 @@ fn the_note_draws_embeds_and_follows_links() {
     assert!(!shell.lookup_open(), "there is no file at that path");
 }
 
+/// A key that finishes a composition must not act on the match under it.
+#[test]
+fn a_composition_keeps_the_match_in_both_find_fields() {
+    use crate::gui::kit::field;
+
+    let note = "East gate. West gate. North gate.";
+    for composing in [false, true] {
+        for name in ["Find", "Replace with"] {
+            for key in [
+                "escape",
+                "enter",
+                "shift-enter",
+                "ctrl-enter",
+                "ctrl-alt-enter",
+            ] {
+                let mut shell = Shell::new("session-find-keys", Seed::Campaign);
+                new_session_on_page(&mut shell, TITLE);
+                set_note(&mut shell, note);
+                shell.focus_note_at(0);
+                shell.press("ctrl-h");
+                let find = name == "Find";
+                shell.replace_in(
+                    "Replace with",
+                    if composing && !find { "ban" } else { "bank" },
+                );
+                shell.replace_in("Find", if composing && find { "gat" } else { "gate" });
+                if !find {
+                    shell.click(name);
+                    shell.press("end");
+                }
+                shell.expect_words("1 of 3");
+                if composing {
+                    let last = if find { "e" } else { "k" };
+                    shell.update(|_, window, cx| field::compose_in_focused_field(last, window, cx));
+                }
+                shell.expect_focus(name);
+                assert_eq!(
+                    shell.update(|_, window, _| field::composing(window)),
+                    composing
+                );
+                shell.press(key);
+                let case = format!("{key} in {name}");
+                if !composing {
+                    match key {
+                        "escape" | "ctrl-enter" => {
+                            shell.expect_no_target("Close find", &case);
+                            shell.insert_text("bank");
+                            shell.expect_note("East bank. West gate. North gate.", &case);
+                        }
+                        "enter" if find => shell.expect_words("2 of 3"),
+                        "shift-enter" => shell.expect_words("3 of 3"),
+                        "enter" => shell.expect_note("East bank. West gate. North gate.", &case),
+                        "ctrl-alt-enter" => {
+                            shell.expect_note("East bank. West bank. North bank.", &case)
+                        }
+                        _ => unreachable!(),
+                    }
+                    continue;
+                }
+                shell.expect_note(note, &case);
+                shell.expect_target("Close find", &case);
+                shell.expect_focus(name);
+                assert!(shell.shows_text("1 of 3"), "{case} moved to another match");
+                if key == "escape" {
+                    shell.press("escape");
+                    shell.expect_no_target("Close find", "the next Escape closes the bar");
+                }
+            }
+        }
+    }
+}
+
 /// The page's own rules for the editor: line endings, Source, and what ends the text history.
 #[test]
 fn a_reload_ends_the_text_history() {
@@ -5928,6 +6156,26 @@ fn many_notes_of_a_vault_become_sessions() {
     shell.click("Undo use as sessions");
     idle(&mut shell);
     assert_eq!(sessions(&mut shell), 0);
+    // The worker checks the files again for Redo. Its reply still belongs to this press.
+    shell.show_page(Page::Screen);
+    std::fs::write(file(2), "Outside words.\n").unwrap();
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("201 notes are now sessions. Press again to redo.");
+    shell.press("ctrl-shift-z");
+    idle(&mut shell);
+    shell.settle();
+    assert_eq!(shell.page(), Page::Screen);
+    shell.expect_contains("Session 2 - Night 2.md changed on disk.");
+    shell.expect_contains("No note changed.");
+    assert_eq!(sessions(&mut shell), 0);
+    assert_eq!(
+        std::fs::read_to_string(file(2)).unwrap(),
+        "Outside words.\n"
+    );
+    shell.capture("vault-many__hidden-redo__1200x800");
+    std::fs::write(file(2), words(2)).unwrap();
+    shell.refresh_sessions();
+    shell.show_page(Page::Sessions);
     // The DM goes to Lookup while Splat writes, and stays there.
     shell.update_unsettled(|root, _, _| root.app.sessions.use_old_notes());
     shell.press("ctrl-k");
@@ -6000,6 +6248,16 @@ fn undo_use(shell: &mut Shell, then: impl FnOnce(&mut Sessions)) -> Option<Strin
             .unwrap()
             .id;
         let why = crate::design::acts::undo(sessions, |sessions| &mut sessions.acts, id);
+        // Start the write before the next keystroke, as the app does after dispatch.
+        sessions.answer_identity_undo(&mut root.app.timeline);
+        let why = why.or_else(|| {
+            sessions
+                .acts
+                .newest_first()
+                .find(|act| act.id == id)?
+                .refused
+                .clone()
+        });
         then(sessions);
         cx.notify();
         why
