@@ -1063,17 +1063,19 @@ impl Sessions {
     pub fn folder_question(&mut self) -> Option<String> {
         let StorageCount { files, links } = self.folder_keeps()?;
         let mut kept = Vec::new();
-        let mut why = String::new();
         if files > 0 {
             kept.push(design::count(files, "file", "files"));
-            why += " If you save without moving, Splat only shows files from the new folder.";
         }
-        if links > 0 {
+        let warning = if links > 0 {
             kept.push(design::count(links, "symbolic link", "symbolic links"));
-            why += " Splat skips linked files and folders.";
-        }
+            " The session list skips linked files and folders. Move links by hand."
+        } else {
+            ""
+        };
         let kept = kept.join(" and ");
-        Some(format!("The current folder keeps {kept}.{why}"))
+        Some(format!(
+            "The current folder keeps {kept}. If you save without moving, Splat only shows files from the new folder.{warning}"
+        ))
     }
 
     pub fn folder_wait(&mut self, book: &Book) -> Option<Cow<'static, str>> {

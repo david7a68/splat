@@ -2500,9 +2500,10 @@ Campaign Package. They apply to new notes and copies; Splat moves no existing no
 to update path links after a move by hand. The help of each folder starts with what the folder holds.
 
 **Files that a change leaves behind.** Count files and symbolic links separately in the session folder.
-Count each linked Markdown file or folder once. Explain that Splat shows files from the new folder after
-`Save without moving`. The session list already skips linked files and folders. A link stops the move and
-leaves `Save without moving` available. For several links, give the number and the first path to check.
+Count each linked Markdown file or folder once. Even for a link alone, explain that `Save without moving`
+shows files from the new folder. The session list skips linked files and folders. Templates, recordings
+and the Timeline can still use links. Tell the DM to move links by hand. A link stops the move and leaves
+`Save without moving` available. For several links, give the number and the first path to check.
 An unreadable session file stops either change. Give paths from the session folder in both refusals.
 
 The run folder counts saved runs, unreadable files and other campaigns' runs separately. Both folders

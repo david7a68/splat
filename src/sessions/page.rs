@@ -2911,7 +2911,7 @@ mod tests {
         sessions.set_folder_text("Moved");
         assert_eq!(
             sessions.folder_question().unwrap(),
-            "The current folder keeps 2 files and 1 symbolic link. If you save without moving, Splat only shows files from the new folder. Splat skips linked files and folders."
+            "The current folder keeps 2 files and 1 symbolic link. If you save without moving, Splat only shows files from the new folder. The session list skips linked files and folders. Move links by hand."
         );
         sessions.folder_act(&book, FolderAct::Move);
         let why = sessions
@@ -3044,7 +3044,7 @@ mod tests {
         // A link alone must offer the choice. Only an explicit save leaves it behind.
         assert_eq!(
             sessions.folder_question().unwrap(),
-            "The current folder keeps 1 symbolic link. Splat skips linked files and folders."
+            "The current folder keeps 1 symbolic link. If you save without moving, Splat only shows files from the new folder. The session list skips linked files and folders. Move links by hand."
         );
         sessions.folder_act(&book, FolderAct::Save);
         assert_eq!(crate::sessions::folder(&a).unwrap(), empty);

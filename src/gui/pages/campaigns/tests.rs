@@ -131,8 +131,7 @@ fn a_linked_session_folder_needs_a_choice() {
     shell.replace_in("id:session_folder", "Nights");
     shell.press("ctrl-s");
     assert_eq!(crate::sessions::folder(&campaign).unwrap(), old);
-    let question =
-        "The current folder keeps 1 symbolic link. Splat skips linked files and folders.";
+    let question = "The current folder keeps 1 symbolic link. If you save without moving, Splat only shows files from the new folder. The session list skips linked files and folders. Move links by hand.";
     shell.scroll_into_view("Save without moving");
     shell.expect_words(question);
     for name in [
@@ -144,6 +143,23 @@ fn a_linked_session_folder_needs_a_choice() {
         shell.expect_unclipped(name);
     }
     shell.capture_step("session-folder-link__01-question");
+
+    // A template appears while the question is open. The longer question must fit too.
+    let templates = old.join("Templates");
+    std::fs::create_dir_all(&templates).unwrap();
+    let file = templates.join("Mine.md");
+    std::fs::write(&file, "Tonight").unwrap();
+    shell.click("Save without moving");
+    shell.expect_contains("choose again");
+    assert_eq!(crate::sessions::folder(&campaign).unwrap(), old);
+    shell.scroll_into_view("Save without moving");
+    shell.expect_unclipped("The current folder keeps 1 file and 1 symbolic link. If you save without moving, Splat only shows files from the new folder. The session list skips linked files and folders. Move links by hand.");
+    shell.expect_unclipped("Move files and save");
+    shell.expect_unclipped("Save without moving");
+    shell.capture_step("session-folder-link__mixed");
+    std::fs::remove_file(file).unwrap();
+    shell.refresh_sessions();
+    shell.expect_words(question);
     shell.click("Move files and save");
     shell.scroll_into_view("Run folder");
     shell.expect_contains("Archive is a link");
