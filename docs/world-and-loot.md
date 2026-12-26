@@ -49,7 +49,8 @@
 - In **Tasks and questions**, filter by question or source. Select **Answer…** in the
   list or in a note. Select **Save answer** or press Enter or Ctrl+S to add
   your answer and tick the task. Each question keeps its own draft until you
-  save or discard it.
+  save or discard it. **Undo** reopens the question with your answer ready
+  to edit. Press Ctrl+Shift+Z before editing to save the same answer again.
 - **Add to Log** keeps the session and day from when you started the line.
   Between sessions it uses the last session with a record of play: a fight, a
   recording or words under **What happened**. A session that you skipped gets
