@@ -60,6 +60,24 @@ pub(super) fn check_owner(relative: &str, text: &str, note: Uuid) -> Result<(), 
     Ok(())
 }
 
+/// A plain note keeps its properties through a change to its body.
+fn plain_body_change(before: &str, after: &str) -> bool {
+    use super::properties::Properties;
+
+    let [old, new] = [before, after].map(|text| {
+        let front = crate::session_notes::split_note(text).map_or("", |(front, _)| front);
+        splat_content::normalise_line_endings(front)
+    });
+    if old != new {
+        return false;
+    }
+    // Plain notes also accept an empty properties block. An unclosed
+    // block has no matching fences and must still fail validation.
+    let no_id = |text| splat::content::file_id(text) == splat::content::FileId::NoId;
+    (no_id(before) && no_id(after))
+        || (!old.is_empty() && Properties::read(Some(&old)) == Properties::None)
+}
+
 #[derive(Clone, Debug)]
 pub struct WorldFile {
     root: PathBuf,
@@ -914,7 +932,7 @@ impl Texts {
         let before = self.whole(campaign, relative, note)?;
         check_owner(relative, &before, note)?;
         let after = patch(&before)?;
-        let written = self.commit(campaign, relative, before, after)?;
+        let written = self.commit(campaign, relative, Some(note), before, after)?;
         if written.changed() {
             self.with(campaign.id, note, |text| text.draft.follow_disk());
         }
@@ -932,7 +950,7 @@ impl Texts {
         if before != baseline {
             return Err(crate::library::NOTE_CHANGED.into());
         }
-        self.commit(campaign, relative, before, draft.to_owned())
+        self.commit(campaign, relative, None, before, draft.to_owned())
     }
 
     fn replace(
@@ -954,12 +972,16 @@ impl Texts {
         &self,
         campaign: &Campaign,
         relative: &str,
+        owner: Option<Uuid>,
         before: String,
         after: String,
     ) -> Result<Written, String> {
         let mut undo = None;
         if after != before {
-            splat::content::Entry::parse(relative, &after)?;
+            // A repair or a conversion always needs a complete Splat entry.
+            if owner != Some(super::note_id(relative)) || !plain_body_change(&before, &after) {
+                splat::content::Entry::parse(relative, &after)?;
+            }
             undo = Some(Self::replace(campaign, relative, &before, &after)?);
             self.file_written(&campaign.path.join(relative));
             self.store.borrow_mut().writes += 1;
