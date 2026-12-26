@@ -80,8 +80,8 @@ fn raise_strength(sheet: &mut serde_json::Value) {
 }
 
 #[test]
-fn lookup_keeps_the_keyboard_before_and_after_a_fight() {
-    let searches = ["setup", "ended"].map(|stage| {
+fn lookup_keeps_the_keyboard_when_a_roll_changes() {
+    let searches = ["setup", "running", "ended"].map(|stage| {
         let mut shell = Shell::new("run-lookup-roll", Seed::Campaign);
         connected(&mut shell);
         if stage == "setup" {
@@ -89,8 +89,13 @@ fn lookup_keeps_the_keyboard_before_and_after_a_fight() {
             assert_eq!(phase(&mut shell), Phase::Setup);
         } else {
             open_saved(&mut shell, RUN);
-            shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
-            assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
+            if stage == "ended" {
+                shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
+                assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
+            } else {
+                assert_eq!(phase(&mut shell), Phase::Running);
+                shell.replace_in("Amount", "9");
+            }
         }
         shell.press("ctrl-k");
         shell.expect_index();
@@ -104,10 +109,65 @@ fn lookup_keeps_the_keyboard_before_and_after_a_fight() {
         shell.expect_unclipped("Strength +5");
         shell.expect_no_target("Roll with advantage", "the roll changed");
         shell.capture(&format!("run-lookup-roll__{stage}__1200x800"));
+        if stage == "running" {
+            shell.type_text("c");
+            assert_eq!(
+                (shell.lookup_query(), shell.read_run(|run| run.page.panel)),
+                (format!("{HERO}c"), Panel::Reference),
+                "the letter edits the search instead of opening Conditions"
+            );
+            assert_eq!(amount(&mut shell), "9");
+            shell.press("backspace");
+            assert_eq!(shell.lookup_query(), HERO);
+        }
         shell.press("backspace");
         shell.lookup_query()
     });
-    assert_eq!(searches, ["Brannoch Val"; 2], "Backspace edits the search");
+    assert_eq!(searches, ["Brannoch Val"; 3], "Backspace edits the search");
+}
+
+#[test]
+fn an_arrow_at_the_end_of_the_roster_leaves_the_keyboard_on_the_heading() {
+    let edges = [(HERO, "up", "down"), (CASTER, "down", "up")];
+    let hits = edges.map(|(name, out, back)| {
+        let mut shell = Shell::new("run-roll-edge", Seed::Campaign);
+        connected(&mut shell);
+        open_saved(&mut shell, RUN);
+        shell.click(name);
+        shell.press("ctrl-k");
+        shell.expect_index();
+        crate::gui::pages::lookup::tests::read(&mut shell, HERO);
+        shell.replace_in("Amount", "9");
+        shell.expect_focus("Amount");
+        change_roll(&mut shell, "Strength +4", raise_strength);
+        shell.expect_unclipped("Strength +5");
+        shell.expect_no_target("Roll with advantage", "the roll changed");
+        shell.expect_focus(&format!("Selected: {name}"));
+        let heading = shell.read_window(gpui::Window::focused);
+        let life = |shell: &mut Shell| {
+            let row = row(shell, name);
+            row.hp().unwrap() + row.temporary_hp
+        };
+        let before = life(&mut shell);
+        shell.press(out);
+        shell.capture(&format!("run-roll-edge__{out}__1200x800"));
+        shell.press("enter");
+        assert_eq!(selected(&mut shell), name);
+        let hit = (
+            before - life(&mut shell),
+            amount(&mut shell),
+            shell.read_window(gpui::Window::focused) == heading,
+        );
+        shell.press(back);
+        assert_ne!(selected(&mut shell), name, "the other arrow moves");
+        shell.expect_focus("Amount");
+        hit
+    });
+    assert_eq!(
+        hits,
+        [(0, "9".to_owned(), true), (0, "9".to_owned(), true)],
+        "an arrow that cannot move must not give Enter to Amount"
+    );
 }
 
 #[test]
