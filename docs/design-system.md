@@ -3623,7 +3623,9 @@ The note is a list of lines that the DM adds to.
 **One subject.** Amount, Conditions, Edit and Effect are always about the creature that the panel names. With
 several targets the title counts them (`4 targets`), and a condition or an effect goes to each of them as one
 step, as the damage does (`Run::subjects`). A condition that only some have says `2 of 4 targets`, and a press
-gives it to the others. A target that has it keeps it, with its time. Concentrate waits for one creature, also
+gives it to the others. A target that has it keeps it, with its time. The condition grids in a fight, an
+encounter or group, and Party show the level beside Exhaustion. With several targets, show a level only
+when all those with Exhaustion have the same level. Concentrate waits for one creature, also
 by Alt+C. Edit opens for one, and stays open under its name when a second target comes (`Edit Ember Cultist`).
 A key or a menu that opens one of them for another row selects that row (`Run::bring`). An action that waits
 for its saves is put aside then, with `Resume <action>`.
