@@ -258,8 +258,8 @@ fn sections_list(
         .into_iter()
         .enumerate()
         .map(|(at, (.., row))| match row {
-            AnyRow::Row(row) => row.bind(&keys, at, cx.weak_entity()).into_any_element(),
-            AnyRow::Heading(heading) => heading,
+            AnyRow::Row(row) => row.bind(&keys, at, cx.weak_entity()).into(),
+            AnyRow::Heading(heading) => kit::list::Item::heading(heading),
         });
     let rows = rows.collect();
     keys.column("library-sections-keys", "Sections", root, rows, window, cx)
@@ -618,7 +618,7 @@ pub(super) fn entries_column(
         let library = &root.app.library;
         if let Some(words) = library.found()?.heading(row) {
             let heading = kit::text::group_label(words, 0).items_end();
-            return Some(heading.h(height).px(S).pb(XS).into_any_element());
+            return Some(kit::list::Item::heading(heading.h(height).px(S).pb(XS)));
         }
         let facts: Vec<_> = columns.facts.iter().map(|(fact, _)| *fact).collect();
         let entry = library.entry_row(row, index.as_deref(), &facts)?;
@@ -644,14 +644,8 @@ pub(super) fn entries_column(
             .child(content)
             .children(columns.cells(&entry))
             .drags(entry.file.map(ghost));
-        Some(
-            div()
-                .id(id("entry"))
-                .w_full()
-                .with_tooltip(entry.hover)
-                .child(line)
-                .into_any_element(),
-        )
+        let place = div().id(id("entry")).w_full().with_tooltip(entry.hover);
+        Some(line.wrap(move |line| place.child(line)))
     });
     let rows = keys.fill("library-entries", "Entries", root, rows, cx);
     root.pages.library.entry_keys = Some(keys);

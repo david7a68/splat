@@ -417,8 +417,11 @@ window to clear the samples. You can leave Splat running.
 - **Controls** shows actions, fields, values, choices, pickers, menus, messages, Undo and a dialog.
   Try Tab, Space and Escape. The action label shows which sample you pressed.
   Try the Undo buttons for Ash and Rook. Each button identifies its own action.
+  Open **Change next fight**. Tab to the list and press Up twice. Down goes from the last fight to
+  **Clear value**. A screen reader names both choices.
 - **List and editor** lets you search, choose a session with the arrows and Enter, edit its
-  Markdown and move the splitter.
+  Markdown and move the splitter. Tab from the search to the sessions. Move down a row and press
+  Shift+F10. A screen reader names the session, then **Copy link**, then the same session after Escape.
 
 The gallery tests run with `devenv shell -- gui-test gui::gallery -- gui::tests::the_kit_parts_work`.
 

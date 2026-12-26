@@ -553,7 +553,7 @@ fn lists(
                 .height(height)
                 .selected(selected)
                 .child(line)
-                .into_any_element(),
+                .into(),
         );
     }
     if needed > 0 {
@@ -561,8 +561,7 @@ fn lists(
         let row = kit::two_line_row("content-needed", NEEDED, entries, open.is_none())
             .bind(&keys, rows.len(), cx.weak_entity())
             .height(height);
-        let row = kit::v_flex().child(kit::rule()).child(row);
-        items.push(row.into_any_element());
+        items.push(row.wrap(|row| kit::v_flex().child(kit::rule()).child(row)));
     }
     let packages = keys.column("content-packages", "Packages", root, items, window, cx);
     let left = kit::v_flex()

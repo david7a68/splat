@@ -40,11 +40,43 @@ fn gallery_layouts() {
         shell.press("ctrl-n");
         shell.click("id:g-go-back");
         shell.expect_unclipped("id:g-picker-rematch");
+        shell.screen_reader();
+        shell.click("Change next fight");
+        shell.expect_accessible_focus("Find in Next fight");
+        shell.press("tab up up");
+        shell.expect_accessible_focus("Fight 39");
+        let last = shell.expect_unclipped("Fight 39");
+        shell.press("down");
+        shell.expect_accessible_focus("Clear value");
+        let clear = shell.expect_unclipped("Clear value");
+        let list = shell.expect_unclipped("Next fight choices");
+        assert!(last.bottom() <= list.bottom() && list.bottom() <= clear.top());
+        shell.capture_layout("gallery-picker");
+        shell.press("escape");
         shell.click("List and editor");
         shell.capture_layout("gallery-editor");
         let editor = shell.expect_unclipped("Session notes");
         let rows = shell.whole_rows("g-session-");
+        shell.tab_to_active_row("Find a session");
+        shell.expect_accessible_focus("Session 1");
+        shell.press("down");
+        shell.expect_accessible_focus("Session 2");
+        shell.capture_layout("gallery-active-row");
+        for name in ["Session 1", "Session 2"] {
+            shell.accessible("Button", &format!("More actions for {name}"));
+        }
+        shell.press("shift-f10");
+        shell.expect_accessible_focus("Copy link");
+        shell.press("escape");
+        shell.expect_accessible_focus("Session 2");
+        shell.press("pagedown pageup");
+        shell.expect_accessible_focus("Session 2");
+        shell.press("end");
+        shell.expect_accessible_focus("Session 96");
+        shell.press("home");
+        shell.expect_accessible_focus("Session 1");
         shell.type_in("Find a session", "96");
+        shell.expect_accessible_focus("Find a session");
         shell.repeat_key("enter");
         shell.expect_words("Session 1");
         shell.press("enter");
@@ -71,10 +103,13 @@ fn gallery_layouts() {
         shell.press("enter");
         shell.expect_words("1 of 2");
         shell.press("escape");
-        (editor.size, rows)
+        (editor.size, rows, list.size.height)
     });
     assert!(views.minimum.0.width < views.compact.0.width);
     assert!(views.compact.0.width < views.desktop.0.width);
     assert!(views.minimum.1 < views.compact.1 && views.compact.1 < views.desktop.1);
     assert!(views.desktop.1 < views.tall.1);
+    // The picker stops growing at one page of choices.
+    assert!(views.minimum.2 <= views.compact.2 && views.compact.2 <= views.desktop.2);
+    assert_eq!(views.desktop.2, views.full_4k.2);
 }

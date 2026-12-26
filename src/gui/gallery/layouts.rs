@@ -98,6 +98,7 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
         let rows = kit::virtual_list::visible_rows(cx, move |root, at, _, cx| {
             let samples = &root.gallery().layouts;
             let &index = samples.matches.get(at)?;
+            // This title names both the focused option and its More actions button.
             let title = samples.notes[index].0.clone();
             Some(
                 kit::Row::new(

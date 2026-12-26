@@ -154,7 +154,7 @@ fn row(
     model: &ListModel,
     (keys, at): (&kit::Keys<SplatRoot>, usize),
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> kit::list::Item {
     let c = colors();
     let sessions = &root.app.sessions;
     let locked = super::locked(root);
@@ -214,13 +214,12 @@ fn row(
         Some(_) => item.listed(keys.listed()),
         None => item.bind(keys, at, cx.weak_entity()),
     };
-    div()
+    let place = div()
         .id(super::id(format!("session-cell-{id}")))
         .w_full()
         .with_tooltip(name)
-        .child(item)
-        .when(locked.is_some(), |row| row.opacity(0.5))
-        .into_any_element()
+        .when(locked.is_some(), |row| row.opacity(0.5));
+    item.wrap(move |item| place.child(item))
 }
 
 pub(super) fn render(

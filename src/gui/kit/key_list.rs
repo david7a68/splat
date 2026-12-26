@@ -1,4 +1,5 @@
 use super::key_table::{Chord, Held, KeyRow};
+use super::list::Item;
 use super::virtual_list::{uniform_column, visible_rows};
 use super::{ListCommand, Row};
 use crate::gui::theme::{FOCUS_WIDTH, RADIUS_CONTROL, SCROLL_BAR_WIDTH, colors};
@@ -319,7 +320,7 @@ impl KeyList {
         &mut self,
         (id, name): (ElementId, SharedString),
         row_height: Pixels,
-        (count, page): (usize, usize),
+        (count, page, removal): (usize, usize, Option<Div>),
         rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
         (handler, enter): (
             impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
@@ -327,17 +328,29 @@ impl KeyList {
         ),
         cx: &App,
     ) -> AnyElement {
-        let rows = uniform_column(id.clone(), &self.scroll, count, rows);
-        let body = |frame: gpui::Stateful<Div>| {
+        // A fixed removal below the scrolling rows is another choice of this list.
+        // Both must belong to the same focused list for an active descendant to be announced.
+        let scrolling = (count > 0).then(|| {
+            let rows = uniform_column(id.clone(), &self.scroll, count, rows);
             let height = Self::height_for_rows(row_height, count.min(page));
-            let frame = frame.rounded(RADIUS_CONTROL).h(height).min_h_0();
-            frame.child(rows)
+            let list = div().h(height).min_h_0().p(FOCUS_WIDTH).child(rows);
+            super::target(list, name.clone())
+        });
+        let body = |frame: gpui::Stateful<Div>| {
+            frame
+                .h_auto()
+                .min_h_0()
+                .border_0()
+                .relative()
+                .flex()
+                .flex_col()
+                .children(scrolling)
+                .children(removal)
         };
         let list = frame(&id, &name, gpui::Role::ListBox, handler, body, enter);
-        let list = super::target(list, name);
         let keys = ElementId::from((id, "keys"));
         let focus = Some(self.focus_handle(cx));
-        super::focus::stop(list, keys, focus, super::focus::Ring::Edge).into_any_element()
+        super::focus::stop(list, keys, focus, super::focus::Ring::Border).into_any_element()
     }
 
     pub fn focused(&self, window: &Window) -> bool {
@@ -670,7 +683,7 @@ impl KeptIndex {
 /// In each test: a row that moves takes its key along. A key that stays at the place, such as
 /// `row-3`, gives Enter another object when a sync puts a row above.
 #[cfg(test)]
-pub(super) mod keys_move {
+mod keys_move {
     use gpui::{ElementId, EntityId, SharedString};
     use std::{cell::RefCell, collections::HashMap};
 
@@ -678,50 +691,13 @@ pub(super) mod keys_move {
     type Names = HashMap<SharedString, Option<SharedString>>;
 
     thread_local! {
-        /// The first control of the row that is drawn now.
-        static NAMED: RefCell<Option<SharedString>> = RefCell::default();
-        static BOUND: RefCell<HashMap<(usize, usize), SharedString>> = RefCell::default();
         static DRAWN: RefCell<HashMap<(EntityId, ElementId), [Names; 2]>> = RefCell::default();
     }
 
-    /// The list that draws now, for a row that does not say its list.
-    const DRAWING: usize = 0;
-
-    pub fn bind(list: usize, at: usize, name: SharedString) {
-        BOUND.with_borrow_mut(|bound| bound.insert((list, at), name));
-    }
-
-    /// A control has a name now. `old`: its name before.
-    pub fn named(old: &str, name: &SharedString) {
-        NAMED.with_borrow_mut(|first| {
-            if !name.is_empty() && first.as_ref().is_none_or(|first| *first == old) {
-                *first = Some(name.clone());
-            }
-        });
-    }
-
-    /// Draws one row. Its first control names it.
-    pub fn row<R>(at: usize, draw: impl FnOnce() -> R) -> R {
-        NAMED.take();
-        let row = draw();
-        if let Some(name) = NAMED.take() {
-            bind(DRAWING, at, name);
-        }
-        row
-    }
-
-    /// The names of another list end.
-    pub fn start() {
-        BOUND.with_borrow_mut(|bound| bound.retain(|(list, _), _| *list != DRAWING));
-    }
-
-    pub fn drawn(view: EntityId, id: &ElementId, (list, at): (usize, usize), key: &SharedString) {
-        let name = |list| BOUND.with_borrow_mut(|bound| bound.remove(&(list, at)));
-        let (own, drawing) = (name(list), name(DRAWING));
-        let Some(name) = own.or(drawing) else { return };
+    pub fn drawn(view: EntityId, id: &ElementId, name: &SharedString, key: &SharedString) {
         DRAWN.with_borrow_mut(|drawn| {
             let [_, now] = drawn.entry((view, id.clone())).or_default();
-            let names = now.entry(name).or_insert_with(|| Some(key.clone()));
+            let names = now.entry(name.clone()).or_insert_with(|| Some(key.clone()));
             names.take_if(|other| other != key);
         });
     }
@@ -809,12 +785,6 @@ fn menu_id(list: &ElementId, id: &str) -> ElementId {
 }
 
 impl<V: 'static> Keys<V> {
-    /// The clones of one list have one number.
-    #[cfg(test)]
-    pub(super) fn number(&self) -> usize {
-        Rc::as_ptr(&self.owner).addr()
-    }
-
     pub fn listed(&self) -> super::list::Listed {
         let open = self.open_row.clone();
         super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some(), open)
@@ -1383,8 +1353,7 @@ impl<V: 'static> Keys<V> {
         list_id: &ElementId,
         view: &mut V,
         cx: &mut Context<V>,
-    ) -> impl Fn(usize, AnyElement, Option<usize>, &mut Window, &mut App) -> AnyElement + 'static
-    {
+    ) -> impl Fn(usize, Item, Option<usize>, &mut Window, &mut App) -> AnyElement + 'static {
         let keys = self.clone();
         let list_id = list_id.clone();
         let list = (self.owner)(view);
@@ -1404,12 +1373,13 @@ impl<V: 'static> Keys<V> {
         let index = (self.index)(view);
         move |at, row, stop, window, cx| {
             visit(1);
-            let selected = active == Some(at);
             let c = colors();
             let object = index.id(at);
             #[cfg(test)]
             if let Some(key) = &object {
-                keys_move::drawn(entity.entity_id(), &list_id, (keys.number(), at), key);
+                let name = row.name.as_ref().expect("an object needs a named row");
+                assert!(!name.is_empty(), "{list_id}: an unnamed object at {at}");
+                keys_move::drawn(entity.entity_id(), &list_id, name, key);
             }
             let stop = stop == Some(at);
             let ring = active.map_or(stop, |i| i == at)
@@ -1434,16 +1404,12 @@ impl<V: 'static> Keys<V> {
                 end = end.child(copied.rounded(RADIUS_CONTROL).bg(c.raised));
             }
             let shows = |id: &&SharedString| keys.menus.as_ref().is_some_and(|shows| shows(id));
-            if let Some(id) = object.as_ref().filter(shows) {
+            if let (Some(id), Some(subject)) = (object.as_ref().filter(shows), &row.name) {
                 let menu = gesture(id, Menu);
                 let mid = menu_id(&list_id, id);
                 let expanded = super::menu::is_open(&mid, window, cx);
                 let button = (mid.clone(), "actions");
-                let trigger = if selected {
-                    super::IconButton::more(button, "the selected row")
-                } else {
-                    super::IconButton::overflow(button, "More row actions")
-                };
+                let trigger = super::IconButton::more(button, subject);
                 let trigger = trigger.row_menu(&mid, window, cx);
                 let trigger = trigger.on_click(move |_, window, cx| {
                     menu(window, cx);
@@ -1470,18 +1436,15 @@ impl<V: 'static> Keys<V> {
                 let slot = slot.flex().items_center().h_full().rounded(RADIUS_CONTROL);
                 end = end.child(slot.bg(ground));
             }
+            let due = ring && super::focus::due(&focus, window, cx);
+            let row = (row.draw)(stop.then(|| (focus.clone(), due)));
             let mut frame = super::menu::shows_on_hover(div())
                 .id((list_id.clone(), format!("row-{at}")))
                 .relative()
-                .when(stop, |row| {
-                    let due = ring && super::focus::due(&focus, window, cx);
-                    super::focus::tab_stop_due(row, &focus, super::focus::Ring::None, due)
-                })
                 .w_full()
                 .child(row)
                 .child(super::row_control(end));
             if ring {
-                let due = super::focus::due(&focus, window, cx);
                 frame = frame.child(super::results::keep_clear_of_keyboard(due));
                 // The frame shows where the keys go. While they go to the search field, the row
                 // that Enter opens has a fill and a bar.
@@ -1551,7 +1514,7 @@ impl<V: 'static> Keys<V> {
             .into_any_element()
     }
 
-    pub fn fill<R: IntoElement + 'static>(
+    pub fn fill<R: Into<Item> + 'static>(
         &self,
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
@@ -1570,12 +1533,10 @@ impl<V: 'static> Keys<V> {
         let stop = self.tab_row(view, active);
         let rows = move |range: Range<usize>, window: &mut Window, cx: &mut App| {
             let stop = stop(range.clone());
-            #[cfg(test)]
-            keys_move::start();
             let drawn = rows(range.clone(), window, cx);
             range
                 .zip(drawn)
-                .map(|(at, row)| decorate(at, row.into_any_element(), stop, window, cx))
+                .map(|(at, row)| decorate(at, row.into(), stop, window, cx))
                 .collect::<Vec<_>>()
         };
         let scroll = (self.owner)(view).scroll.clone();
@@ -1622,7 +1583,7 @@ impl<V: 'static> Keys<V> {
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
         view: &mut V,
-        rows: Vec<AnyElement>,
+        rows: Vec<Item>,
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> AnyElement {
@@ -1644,7 +1605,7 @@ impl<V: 'static> Keys<V> {
         &self,
         id: &ElementId,
         view: &mut V,
-        (range, rows): (Range<usize>, Vec<AnyElement>),
+        (range, rows): (Range<usize>, Vec<Item>),
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> Vec<AnyElement> {
@@ -1663,7 +1624,7 @@ impl<V: 'static> Keys<V> {
         (id, name): (&'static str, &'static str),
         view: &mut V,
         (room, width): (Pixels, Pixels),
-        card: impl Fn(&mut V, usize, &Window, &mut Context<V>) -> AnyElement,
+        card: impl Fn(&mut V, usize, &Window, &mut Context<V>) -> Item,
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> AnyElement {
@@ -1725,7 +1686,7 @@ impl<V: 'static> Keys<V> {
         name: impl Into<SharedString>,
         view: &mut V,
         state: &gpui::ListState,
-        row: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
+        row: impl Fn(usize, &mut Window, &mut App) -> Item + 'static,
         cx: &mut Context<V>,
     ) -> AnyElement {
         let id = id.into();
@@ -1745,11 +1706,6 @@ impl<V: 'static> Keys<V> {
         let decorate = self.decorate(&id, view, cx);
         let rows =
             super::virtual_list::measured_column(id.clone(), state, move |at, window, cx| {
-                #[cfg(test)]
-                let row = |at, window: &mut Window, cx: &mut App| {
-                    keys_move::start();
-                    keys_move::row(at, || row(at, window, cx))
-                };
                 let mut cell = |at| decorate(at, row(at, window, cx), stop, window, cx);
                 let Some(line) = columns.as_ref().and_then(|lines| lines.get(at)) else {
                     return cell(at);

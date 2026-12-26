@@ -6,7 +6,7 @@ use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::screen::placement;
 use crate::gui::theme::{Density, READER_MEASURE, TypeExt, TypeFace as _};
 use crate::state_context::Slot;
-use gpui::px;
+use gpui::{StatefulInteractiveElement as _, px};
 use splat_content::content::creature_filter::{Facet, Filter, Filtered};
 use splat_content_ui::roster::RunGroup;
 use splat_encounters_ui::encounters::{EditorFocus, Found, HP_NOT_SET, ResultRow, ResultSort};
@@ -455,7 +455,7 @@ fn result(
     (active, tall, adds): (bool, bool, u64),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> kit::list::Item {
     let c = colors();
     let listens = root.pages.encounters.finder.listens;
     let id = row.id;
@@ -565,6 +565,7 @@ fn result(
     };
     let lines = if tall { 3.0 } else { 2.0 };
     let line = kit::h_flex().gap(S).child(facts).child(action.flex_none());
+    let name = row.name.clone();
     let row = kit::v_flex()
         .id(name_id(format!("result:{id}")))
         .relative()
@@ -574,12 +575,12 @@ fn result(
         .child(line)
         .child(detail)
         .child(more);
-    if active {
+    let row = if active {
         kit::target(kit::selected_look(row), "Marked creature")
     } else {
         row
-    }
-    .into_any_element()
+    };
+    kit::list::Item::custom(name, row.aria_selected(active))
 }
 
 fn projection(page: &Encounters, roster: Roster, row: &ResultRow, adds: u64) -> Option<String> {
@@ -920,13 +921,13 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
             .min_w_0()
             .child(kit::body_text(name.clone()).truncate())
             .child(kit::secondary_text(detail.clone()).truncate());
-        Some(
-            kit::h_flex()
-                .gap(S)
-                .py(XS)
-                .child(words)
-                .child(action.flex_none()),
-        )
+        let line = kit::h_flex()
+            .id("party-choice")
+            .gap(S)
+            .py(XS)
+            .child(words)
+            .child(action.flex_none());
+        Some(kit::list::Item::custom(name.clone(), line))
     });
     let list = keys.fill(
         "participant-results",
@@ -978,7 +979,7 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
     let draw = move |at: usize, _: &mut Window, app: &mut gpui::App| {
         let group = Arc::clone(&found[at]);
         let row = |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| saved(root, at, &group, cx);
-        entity.update(app, row).into_any_element()
+        entity.update(app, row)
     };
     let list = keys.measured(
         "participant-results",
@@ -991,7 +992,12 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
     panel.child(div().flex_1().min_h_0().child(list))
 }
 
-fn saved(root: &SplatRoot, at: usize, group: &Arc<RunGroup>, cx: &mut Context<SplatRoot>) -> Div {
+fn saved(
+    root: &SplatRoot,
+    at: usize,
+    group: &Arc<RunGroup>,
+    cx: &mut Context<SplatRoot>,
+) -> kit::list::Item {
     let name = &group.name;
     let after = root.app.encounters.group_after(group);
     let (adding, copying) = (Arc::clone(group), Arc::clone(group));
@@ -1014,12 +1020,14 @@ fn saved(root: &SplatRoot, at: usize, group: &Arc<RunGroup>, cx: &mut Context<Sp
         .child(kit::body_text(name.clone()))
         .child(kit::h_flex().gap(XS).child(add).child(later));
     let warnings = group.warnings.iter();
-    kit::v_flex()
+    let row = kit::v_flex()
+        .id("group-choice")
         .py(XS)
         .child(title)
         .child(kit::secondary_text(group.problem.clone().unwrap_or(after)))
         .child(kit::secondary_text(group.member_summary()))
-        .children(warnings.map(|warning| kit::secondary_text(warning.text.clone())))
+        .children(warnings.map(|warning| kit::secondary_text(warning.text.clone())));
+    kit::list::Item::custom(name.clone(), row)
 }
 
 /// `pane` takes a creature that the DM drags from Lookup or Library.

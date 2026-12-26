@@ -3,6 +3,7 @@
 use super::*;
 use crate::gui::theme::{Density, L, XXL};
 use crate::roll_table::Table;
+use gpui::StatefulInteractiveElement as _;
 use kit::{RowIds as _, WithTooltip as _};
 use splat_content::content::creature_filter::{Facet, Filter};
 use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR};
@@ -924,17 +925,18 @@ fn all_items(
         let listens = state.listens || state.items.focused(window);
         let item = &source.sources.items[*rows.get(at)?];
         let suggestion = Suggestion::item(&target, item);
-        Some(
-            suggestion
-                .row(
-                    &target,
-                    Some(&source),
-                    (selected == Some(at), listens),
-                    blocked,
-                    cx,
-                )
-                .h(item_height()),
-        )
+        let row = suggestion
+            .row(
+                &target,
+                Some(&source),
+                (selected == Some(at), listens),
+                blocked,
+                cx,
+            )
+            .id("loot-choice")
+            .h(item_height())
+            .aria_selected(selected == Some(at));
+        Some(kit::list::Item::custom(suggestion.title, row))
     });
     let items = keys.fill(list.id("results"), "Loot items", root, draw, cx);
     (head, None, frame.child(items))

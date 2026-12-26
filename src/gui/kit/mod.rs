@@ -33,10 +33,7 @@ macro_rules! properties {
     };
     (@set [] [press] name(words)) => {
         pub fn name(mut self, words: impl Into<gpui::SharedString>) -> Self {
-            let name = words.into();
-            #[cfg(test)]
-            $crate::gui::kit::key_list::keys_move::named(&self.press.name, &name);
-            self.press.name = name;
+            self.press.name = words.into();
             self
         }
     };

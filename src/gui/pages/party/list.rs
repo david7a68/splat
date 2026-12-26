@@ -561,14 +561,15 @@ impl<'a> Member<'a> {
         at: (&kit::Keys<SplatRoot>, usize),
         window: &Window,
         cx: &mut Context<SplatRoot>,
-    ) -> AnyElement {
+    ) -> kit::list::Item {
         let room = (width * 0.5).clamp(CARD_MIN, px(320.));
         let who = self.room(width - room - S);
         let button = self
             .button(height, at, cx)
             .child(self.who(who, window).flex_1());
         let button = button.child(self.numbers(room).w(room).flex_none());
-        self.hinted(div()).child(button).into_any_element()
+        let place = self.hinted(div());
+        button.wrap(move |button| place.child(button))
     }
 
     /// The words' part of a row or a card.
@@ -591,7 +592,7 @@ impl<'a> Member<'a> {
         at: (&kit::Keys<SplatRoot>, usize),
         window: &Window,
         cx: &mut Context<SplatRoot>,
-    ) -> AnyElement {
+    ) -> kit::list::Item {
         let room = self.room(width);
         let column = kit::v_flex().w_full().child(self.who(room, window));
         let column = column.child(self.numbers(room));
@@ -605,10 +606,8 @@ impl<'a> Member<'a> {
             .bottom(XS)
             .w(HAIRLINE_WIDTH)
             .bg(colors().hairline);
-        self.hinted(div().relative())
-            .child(button)
-            .child(edge)
-            .into_any_element()
+        let place = self.hinted(div().relative());
+        button.wrap(move |button| place.child(button).child(edge))
     }
 }
 

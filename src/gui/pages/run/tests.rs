@@ -2251,6 +2251,13 @@ fn a_creature_is_found_or_made_up_and_joins() {
 fn effects_and_counters_act_on_their_own_row() {
     let mut shell = Shell::new("run-effects", Seed::Campaign);
     open_saved(&mut shell, RUN);
+    shell.screen_reader();
+    for selected in [WOLF, OTHER] {
+        shell.click(selected);
+        for name in [WOLF, OTHER] {
+            shell.accessible("Button", &format!("More actions for {name}"));
+        }
+    }
     give(&mut shell, CASTER, "Legendary actions 3 uses");
     give(&mut shell, WOLF, "Fire Breath recharge 5-6");
     let spend = format!("Spend one use of Legendary actions of {CASTER}");

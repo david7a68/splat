@@ -495,17 +495,16 @@ pub(super) fn render(
         move |at, window, cx| match entity.upgrade() {
             Some(root) => {
                 let width = row_width.get();
-                let made = draw(
+                draw(
                     root.read(cx),
                     &rows,
                     at,
                     (&entity, &row_keys),
                     width,
                     window,
-                );
-                made.into_any_element()
+                )
             }
-            None => div().into_any_element(),
+            None => kit::list::Item::heading(div()),
         },
         cx,
     );
@@ -850,13 +849,13 @@ fn draw(
     (entity, keys): (&WeakEntity<SplatRoot>, &kit::Keys<SplatRoot>),
     row_width: gpui::Pixels,
     window: &Window,
-) -> AnyElement {
+) -> kit::list::Item {
     let page = &root.app.world_page;
     match &rows.all[at] {
-        Flat::Nothing(message) => kit::text(theme::Type::Body, theme::colors().muted, *message)
-            .py(theme::XS)
-            .into_any_element(),
-        Flat::NoMatches => div().into_any_element(),
+        Flat::Nothing(message) => kit::list::Item::heading(
+            kit::text(theme::Type::Body, theme::colors().muted, *message).py(theme::XS),
+        ),
+        Flat::NoMatches => kit::list::Item::heading(div()),
         Flat::Heading {
             key,
             count,
@@ -879,7 +878,7 @@ fn draw(
                     },
                 )
             });
-            tree_heading(words, *count, *first, fold)
+            kit::list::Item::heading(tree_heading(words, *count, *first, fold))
         }
         Flat::Note { id, depth, .. } => {
             let index = root.app.lookup.index();
@@ -887,7 +886,7 @@ fn draw(
                 let at = index.position(*id)?;
                 Some((index, at))
             }) else {
-                return div().h(theme::Density::Read.row()).into_any_element();
+                return kit::list::Item::heading(div().h(theme::Density::Read.row()));
             };
             let words = page.list_row(&index, at_note);
             let tree = if page.in_place_tree(&index, at_note) {
@@ -921,13 +920,12 @@ fn draw(
             let path = index.items[at_note].entry.path.clone();
             let place = div()
                 .id(("world-note-place", id.as_u128() as u64))
-                .with_tooltip(path)
-                .child(row);
+                .with_tooltip(path);
             if !SuggestedPlace::eligible(&index, at_note) {
-                return place.into_any_element();
+                return row.wrap(move |row| place.child(row));
             }
             let (id, accepts, drops) = (*id, entity.clone(), entity.clone());
-            kit::drag::target(
+            let place = kit::drag::target(
                 place,
                 move |file: &kit::drag::Entry, cx| {
                     let root = accepts.upgrade();
@@ -945,8 +943,8 @@ fn draw(
                         cx.notify();
                     });
                 },
-            )
-            .into_any_element()
+            );
+            row.wrap(move |row| place.child(row))
         }
         Flat::File { path, cause, hover } => {
             let (open, c) = (page.repair_open(path), theme::colors());
@@ -973,11 +971,10 @@ fn draw(
                         .child(kit::list::title(path.clone(), open, &[]))
                         .child(cause_line),
                 );
-            div()
+            let place = div()
                 .id(id("place"))
-                .when_some(hover.clone(), |place, words| place.with_tooltip(words))
-                .child(row)
-                .into_any_element()
+                .when_some(hover.clone(), |place, words| place.with_tooltip(words));
+            row.wrap(move |row| place.child(row))
         }
     }
 }

@@ -360,12 +360,9 @@ pub(super) struct Press {
 
 impl Press {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, role: gpui::Role) -> Self {
-        let name = name.into();
-        #[cfg(test)]
-        super::key_list::keys_move::named("", &name);
         Self {
             id: id.into(),
-            name,
+            name: name.into(),
             role,
             keyboard: None,
             ring: Ring::Border,

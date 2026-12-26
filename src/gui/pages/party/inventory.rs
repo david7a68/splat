@@ -486,7 +486,7 @@ fn catalog_row(
     at: usize,
     wide: bool,
     cx: &Context<SplatRoot>,
-) -> Option<AnyElement> {
+) -> Option<kit::Row> {
     let inv = &root.app.party.reader.inventory;
     let d = inv.definition(at)?;
     let loose_only = d.loose_only() && inv.catalog_bag().is_some();
@@ -524,7 +524,7 @@ fn catalog_row(
                 .child(kit::secondary_text(holding)),
         )
         .child(kit::text(Type::Small, c.muted, "Add…").flex_none());
-    Some(row.into_any_element())
+    Some(row)
 }
 
 fn stock_row(
@@ -534,17 +534,17 @@ fn stock_row(
     digit: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> kit::list::Item {
     let active = keys.active(root) == Some(at);
     let inv = &root.app.party.reader.inventory;
     let Some(item) = inv.stack(at).cloned() else {
-        return kit::h_flex()
+        let heading = kit::h_flex()
             .h(MIN_TARGET)
             .px(S + TreeRow::Fold(None).inset(0))
             .gap(S)
             .child(kit::text(Type::Name, colors().text, "Loose items"))
-            .child(div().flex_1().child(kit::rule()))
-            .into_any_element();
+            .child(div().flex_1().child(kit::rule()));
+        return kit::list::Item::heading(heading);
     };
     let id = item.id;
     let hovered = root.pages.party.inventory.hovered;
@@ -556,7 +556,7 @@ fn stock_row(
             .selected(active)
     };
     let line = if let Some(stacks) = item.contents {
-        bag_line(&item, stacks, &root.app.party.reader, revealed, row, cx).into_any_element()
+        bag_line(&item, stacks, &root.app.party.reader, revealed, row, cx)
     } else {
         let amount = inv.amount(&item);
         let steps = root.app.party.reader.counts_blocked().is_none() && revealed;
@@ -574,9 +574,8 @@ fn stock_row(
             .when(short, |line| {
                 line.child(div().w(gpui::relative(0.5)).flex_none())
             })
-            .into_any_element()
     };
-    kit::v_flex()
+    let place = kit::v_flex()
         .id(named("area", id))
         .on_hover(kit::on_edit(cx, move |root, over: &bool| {
             let hovered = &mut root.pages.party.inventory.hovered;
@@ -584,9 +583,8 @@ fn stock_row(
                 *hovered = over.then_some(id);
             }
         }))
-        .when(item.contents.is_some() && at > 0, |group| group.pt(XS))
-        .child(line)
-        .into_any_element()
+        .when(item.contents.is_some() && at > 0, |group| group.pt(XS));
+    line.wrap(move |line| place.child(line))
 }
 
 fn bag_line(

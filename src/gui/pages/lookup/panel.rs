@@ -785,7 +785,7 @@ impl Recent {
                     .bind(&keys, at, cx.weak_entity())
                     .height(Density::Read.row())
                     .child(line)
-                    .into_any_element()
+                    .into()
             });
         let rows = rows.collect();
         let heading = if showing == Showing::Nothing {

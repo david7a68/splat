@@ -152,10 +152,22 @@ fn returning_to_packages_shows_the_open_package() {
     let name = format!("id:content-package-{first}");
     shell.click(&name);
     let inside = shell.expect_unclipped(&name).center();
+    shell.screen_reader();
+    let [one, two] = shell.read_app(|app| {
+        let rows = app.campaign_content.package_rows();
+        [0, 1].map(|at| format!("{} · {}", rows[at].name, rows[at].detail()))
+    });
+    for row in [&one, &two] {
+        shell.accessible("Button", &format!("More actions for {row}"));
+    }
+    shell.expect_accessible_focus(&one);
+    shell.press("down");
+    shell.expect_accessible_focus(&two);
     shell.press("end");
     let down = gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-800.)));
     shell.scroll(inside, down, Default::default());
     shell.press("tab shift-tab");
+    shell.expect_accessible_focus(&one);
     let ring = shell.expect_unclipped("Keyboard row");
     assert!(ring.contains(&shell.expect_unclipped(&name).center()));
 }

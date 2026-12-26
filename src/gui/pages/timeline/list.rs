@@ -757,7 +757,7 @@ fn row_element(
     (keys, row): (&kit::Keys<SplatRoot>, usize),
     marks: &Marks,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> kit::list::Item {
     let c = colors();
     let (book, page) = (&root.app.timeline, &root.app.timeline_page);
     let event = &book.events()[at];
@@ -885,7 +885,7 @@ fn row_element(
         .w(HAIRLINE_WIDTH)
         .bg(c.rule);
     let press = root.pages.timeline.gaps.press.clone();
-    let element = div()
+    let place = div()
         .id(hover)
         .on_mouse_down(gpui::MouseButton::Left, move |event, _, _| {
             press.set(event.position)
@@ -893,18 +893,17 @@ fn row_element(
         .relative()
         .pl(MIN_TARGET + XS)
         .child(spine)
-        .child(element)
         .when(event.time_not_read(), |row| {
             row.with_tooltip(crate::timeline::TIME_REPAIR)
         });
     let order = book.shape();
-    kit::drag::in_place(
-        element,
+    let place = kit::drag::in_place(
+        place,
         Drag(id.to_owned()),
         cx.listener(move |root, _, _, cx| {
             root.pages.timeline.gaps.drag = Some(DragState::Pressed(order.clone()));
             cx.notify();
         }),
-    )
-    .into_any_element()
+    );
+    element.wrap(move |element| place.child(element))
 }

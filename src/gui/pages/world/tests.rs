@@ -359,10 +359,15 @@ fn world_list_and_new_npc() {
     shell.type_in("Search the world", "Setting");
     let other = shell.target_starting("Setting guide · ");
     let row = shell.target_starting("Setting · ");
+    let button = format!("More actions for {row}");
     let row = shell.expect_unclipped(&row);
     let menu = || {
-        let menus = probe::find_all("More actions for the selected row");
-        menus.into_iter().find(|menu| row.contains(&menu.center()))
+        let active = probe::find_all("Keyboard row");
+        let menus = probe::find_all(&button);
+        menus.into_iter().find(|menu| {
+            let at = menu.center();
+            row.contains(&at) && active.iter().any(|ring| ring.contains(&at))
+        })
     };
     let words = |shell: &mut Shell| {
         let words = shell.texts().into_iter();
@@ -525,7 +530,11 @@ fn world_location_folds_keep_the_list_in_place() {
     shell.expect_unclipped(&format!("id:world-note-{}", child.as_u128() as u64));
 
     shell.click_starting("Keeper 17 ·");
+    shell.screen_reader();
     shell.press("left left");
+    let town = shell.target_starting("Town 17 ·");
+    shell.accessible("TreeItem", &town);
+    shell.expect_accessible_focus(&town);
     shell.expect_unclipped("Expand Town 17");
     assert!(!row_shown(&mut shell, "Keeper 17"));
     assert_eq!(shell.selected_world_note(), Some(child));
@@ -537,6 +546,11 @@ fn world_location_folds_keep_the_list_in_place() {
     );
     shell.press("right right");
     let keeper = shell.target_starting("Keeper 17 ·");
+    shell.accessible("TreeItem", &keeper);
+    shell.expect_accessible_focus(&keeper);
+    for row in [&town, &keeper] {
+        shell.accessible("Button", &format!("More actions for {row}"));
+    }
     assert_eq!(
         shell.expect_unclipped("Keyboard row").center().y,
         shell.expect_unclipped(&keeper).center().y,
@@ -3676,7 +3690,13 @@ fn world_at_960() {
         second != first && (second == rook || second == keep),
         "Down skipped the heading to the other note"
     );
-    shell.click("More actions for the selected row");
+    let name = if second == rook {
+        "Rook Ambry"
+    } else {
+        "Ashfall Keep"
+    };
+    let subject = shell.target_starting(&format!("{name} · "));
+    shell.click(&format!("More actions for {subject}"));
     shell.expect_unclipped("Open in Lookup");
     shell.press("escape");
     let above = shell.world_entry("Locations/Aaron’s Rest.md", "location", "");
