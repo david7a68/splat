@@ -608,7 +608,7 @@ fn controls<V: Host>(
             "Wolf".into(),
         ))
         .child(kit::help(
-            "Shift+F10 opens the roll menu. If +3 changes in combat, focus returns to your search or the card.",
+            "Shift+F10 opens the roll menu. If +3 changes in combat, focus returns to Search, Find or the card.",
         ));
     let saved = kit::PaneStop::new("g-saved");
     let undo_save = kit::on_act(cx, |root| {
