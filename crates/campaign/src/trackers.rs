@@ -317,6 +317,8 @@ pub struct Rules {
     pub member_names: HashMap<(Uuid, String), String>,
     pub trackers: Vec<Tracker>,
     pub day_marks: Vec<Dated>,
+    /// An invalid tracker with marks or an invalid day mark can hide a notice.
+    pub blocked_marks: bool,
     pub problems: Vec<(Option<Uuid>, String)>,
     pub unreadable: Option<String>,
     pub tables: Option<Arc<Sources>>,
@@ -333,6 +335,7 @@ impl Rules {
             && self.member_names == other.member_names
             && self.trackers == other.trackers
             && self.day_marks == other.day_marks
+            && self.blocked_marks == other.blocked_marks
             && self.problems == other.problems
             && self.unreadable == other.unreadable
     }
@@ -407,6 +410,7 @@ pub fn read_rules(
         ..Rules::default()
     };
     let mut owners: HashMap<String, Vec<String>> = HashMap::new();
+    let mut with_marks = HashSet::new();
     // Reserve the keys from the last readable copy. Never use a stale definition.
     for entry in unreadable {
         for (key, _) in members(entry, TRACKERS).chain(members(entry, DAY_MARKS)) {
@@ -432,6 +436,12 @@ pub fn read_rules(
         let mut empty = true;
         for (key, value) in members(&entry, TRACKERS).chain(members(&entry, DAY_MARKS)) {
             empty = false;
+            // The tracker can fail to parse before its marks are read.
+            if let Some(marks) = value.get("marks")
+                && marks.as_sequence().is_none_or(|marks| !marks.is_empty())
+            {
+                with_marks.insert((entry.id, key.to_owned()));
+            }
             if let Some(name) = value.get("name").and_then(Value::as_str) {
                 let member = (entry.id, key.to_owned());
                 rules.member_names.insert(member, name.to_owned());
@@ -442,7 +452,25 @@ pub fn read_rules(
         if empty {
             rules.empty_notes.push((entry.id, name.clone()));
         }
-        rules.trackers.extend(read_members(&entry, TRACKERS));
+        for mut tracker in read_members::<Definition>(&entry, TRACKERS) {
+            if let Ok(def) = &mut tracker.def {
+                // A change and a value identify one notice. Keep the first mark in file order.
+                let mut counts = HashMap::new();
+                def.marks.retain(|mark| {
+                    let count = counts.entry(mark.at).or_insert(0);
+                    *count += 1;
+                    if *count == 2 {
+                        let words = format!(
+                            "{} has more than one mark at {} in {}. Splat uses the first. Give each mark a different value.",
+                            def.name, mark.at, entry.path
+                        );
+                        rules.problems.push((Some(entry.id), words));
+                    }
+                    *count == 1
+                });
+            }
+            rules.trackers.push(tracker);
+        }
         rules.day_marks.extend(read_members(&entry, DAY_MARKS));
     }
     let trackers = checked(&rules.trackers, &owners, |def| {
@@ -451,9 +479,14 @@ pub fn read_rules(
     let day_marks = checked(&rules.day_marks, &owners, |def| {
         validate_day_mark(def, &rules)
     });
+    let blocked_marks = day_marks.iter().any(|m| m.def.is_err())
+        || trackers
+            .iter()
+            .any(|t| t.def.is_err() && with_marks.contains(&(t.note, t.key.clone())));
     Rules {
         trackers,
         day_marks,
+        blocked_marks,
         ..rules
     }
 }
@@ -545,23 +578,36 @@ fn check_change(
     }
 }
 
-fn check_says(rules: &Rules, own: Option<&Definition>, says: Says<'_>) -> Result<(), String> {
+fn check_says(
+    rules: &Rules,
+    own: Option<(&Definition, i64)>,
+    says: Says<'_>,
+) -> Result<(), String> {
+    if let Some(key) = repeated(says.tables.iter().map(MarkTable::key)) {
+        let mark = match own {
+            Some((_, at)) => format!("The mark at {at}"),
+            None => "This day mark".to_owned(),
+        };
+        return Err(format!(
+            "{mark} repeats table “{key}”. Keep one entry and put all names in one list."
+        ));
+    }
     for table in says.tables {
         check_table(rules, table.key())?;
     }
     for change in says.changes {
-        check_change(rules, own, change, false)?;
+        check_change(rules, own.map(|(def, _)| def), change, false)?;
     }
     Ok(())
 }
 
-fn repeated<'a>(names: impl IntoIterator<Item = &'a String>) -> Option<&'a String> {
+fn repeated<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     let mut seen = HashSet::new();
     names.into_iter().find(|name| !seen.insert(*name))
 }
 
 pub fn validate_definition(def: &Definition, rules: &Rules) -> Result<(), String> {
-    if let Some(line) = repeated(&def.per) {
+    if let Some(line) = repeated(def.per.iter().map(String::as_str)) {
         return Err(format!(
             "Two lines are named “{line}”. Give each line its own name."
         ));
@@ -571,7 +617,7 @@ pub fn validate_definition(def: &Definition, rules: &Rules) -> Result<(), String
     {
         return Err(format!("start names “{word}”, which is not in per."));
     }
-    if let Some(label) = repeated(def.quick.iter().map(|quick| &quick.label)) {
+    if let Some(label) = repeated(def.quick.iter().map(|quick| quick.label.as_str())) {
         return Err(format!(
             "Two actions are named “{label}”. Give each action its own name."
         ));
@@ -590,7 +636,7 @@ pub fn validate_definition(def: &Definition, rules: &Rules) -> Result<(), String
         }
     }
     let mut marks = def.marks.iter();
-    marks.try_for_each(|mark| check_says(rules, Some(def), mark.says()))
+    marks.try_for_each(|mark| check_says(rules, Some((def, mark.at)), mark.says()))
 }
 
 pub fn validate_day_mark(mark: &DayMark, rules: &Rules) -> Result<(), String> {

@@ -571,6 +571,51 @@ fn a_definition_must_fit_its_trackers() {
     assert!(month.days_until(91).eq([32, 62]) && month.next_day(32) == Some(62));
     assert!(mark("{every: 30, say: x}").days_until(31).eq([31]));
 
+    // A table key has one turn order per mark, whether written alone or with names.
+    let mut tables = race();
+    tables.edit_note(|note| {
+        with_day_marks(note).replace(
+            ">     at: 3\n",
+            ">     at: 3\n>     tables: [gifts, {table: gifts, for: [Ann]}]\n",
+        )
+    });
+    assert!(
+        tables.trackers.due_incomplete(),
+        "a day notice can be missing"
+    );
+    tables.edit_note(|note| {
+        note.replacen(
+            ">         - Keyring",
+            ">       - table: rival_track\n>         for:\n>         - Keyring",
+            1,
+        )
+    });
+    let t = &mut tables.trackers;
+    assert!(
+        t.rules.def("race_clock").is_none(),
+        "two groups share a table key"
+    );
+    assert!(
+        t.rules.day_mark("wagon").is_none(),
+        "the same key in two forms"
+    );
+    assert!(t.due_incomplete(), "a bad table can hide a notice");
+    assert_eq!(t.problems.len(), 2, "one warning for each rule");
+    for (mark, key) in [("20", "rival_track"), ("Supply wagon", "gifts")] {
+        assert!(
+            t.problems.iter().any(|(note, why)| {
+                *note == Some(t.rules.trackers[0].note)
+                    && why.contains(mark)
+                    && why.contains(key)
+                    && why.contains("one list")
+            }),
+            "{:?}",
+            t.problems
+        );
+    }
+    press(t, "favor", None, "Crowd loves it");
+    assert_eq!(value(t, "favor", None), 1, "the other tracker still works");
+
     // An amount out of range is refused, and an entry with no line leaves the count open.
     let mut race = race();
     let t = &mut race.trackers;
@@ -744,6 +789,36 @@ fn each_write_path_of_the_ledger_holds() {
     assert_eq!(race.file(), before);
     fs::write(&manifest, words).unwrap();
     race.read_again();
+    // A legacy editor saved the body in Windows-1252. The properties are valid.
+    let legacy = b"---\ntrackers_version: 1\nchanges: []\n---\nRen\xe9e\n";
+    fs::write(race.ledger_file(), legacy).unwrap();
+    press(&mut race.trackers, "favor", None, "Crowd loves it");
+    assert_eq!(
+        fs::read(race.ledger_file()).unwrap(),
+        legacy,
+        "keep every byte"
+    );
+    for why in [said(&race.trackers), race.trackers.fault().unwrap()] {
+        assert!(
+            why.contains("Trackers.md") && why.contains("save it as UTF-8"),
+            "{why}"
+        );
+    }
+    assert!(race.trackers.quick_actions.is_empty());
+    let day = race.add_event(Kind::Day, "");
+    let timeline = fs::read_to_string(folder.join("Timeline.md")).unwrap();
+    assert!(timeline.contains(&day), "other notes still save");
+    let repaired = "---\ntrackers_version: 1\nchanges: []\n---\nRenée\n";
+    race.write_file(repaired);
+    race.trackers.read_disk();
+    assert!(race.trackers.fault().is_none());
+    assert_eq!(race.file(), repaired, "repair does not retry the action");
+    press(&mut race.trackers, "favor", None, "Crowd loves it");
+    assert_eq!(value(&race.trackers, "favor", None), 1);
+    assert!(race.file().ends_with("Renée\n"));
+    assert_eq!(undo_act(&mut race.trackers, "Crowd loves it"), None);
+    assert_eq!(race.file(), repaired);
+
     let broken = "---\nchanges: [\n---\n";
     race.write_file(broken);
     press(&mut race.trackers, "favor", None, "Crowd loves it");
@@ -971,17 +1046,52 @@ fn a_broken_rule_keeps_the_unrelated_notices() {
     let named = |(_, words): &(Option<Uuid>, String)| words.starts_with("Other.md cannot be read");
     assert!(t.problems.iter().any(named), "{:?}", t.problems);
 
-    // Two marks at one value: the first one gives the words, as in the notice.
+    // Two marks at one value: only the first gives the words and the change.
     let plain = "    - {at: 20, say: Elapsed race time reached 20.}";
     race.edit_note(|note| {
         note.replacen(
-            ">     - at: 40\n",
-            &format!("> {plain}\n>     - at: 40\n"),
+            ">       tables:\n",
+            ">       changes: [{tracker: souls, add: 1}]\n>       tables:\n",
+            1,
+        )
+        .replacen(
+            ">     - at: 60\n",
+            &format!("> {plain}\n>     - at: 60\n"),
             1,
         )
     });
     let row = &race.trackers.due_rows[0].words;
     assert!(row.contains("A Brown Bear enters the Pit"), "{row}");
+    let t = &mut race.trackers;
+    assert_eq!(t.due(), 1, "the first mark raises just one Bell");
+    assert!(
+        t.problems.iter().any(|(note, why)| {
+            *note == Some(first)
+                && why.contains("Tournament.md")
+                && why.contains("Elapsed race time")
+                && why.contains("20")
+                && why.contains("first")
+        }),
+        "{:?}",
+        t.problems
+    );
+    let bell = t.due_rows[0].clone();
+    let ticks = [bell.checks[0].1.clone()];
+    let mut done =
+        |t: &mut Trackers| t.press_done(&bell.notice, &ticks, clock_now(&mut race.timeline));
+    done(t);
+    assert_eq!((t.due(), value(t, "souls", None)), (0, 1));
+    let saved = t.ledger.clone();
+    done(t);
+    assert_eq!(
+        t.ledger, saved,
+        "a stale Done cannot apply the change again"
+    );
+    press(t, "members", Some("Old Guard"), "Lose member");
+    assert_eq!(undo_act(t, "Bell done"), None);
+    assert_eq!(value(t, "members", Some("Old Guard")), 2);
+    assert_eq!((t.due(), value(t, "souls", None)), (1, 0));
+    assert_eq!(t.due_rows[0].notice, bell.notice);
 
     // The file has a hyphen, and the screen a minus sign.
     let below = plain.replace("20", "-2");

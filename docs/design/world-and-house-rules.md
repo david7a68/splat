@@ -252,6 +252,11 @@ A **mark** raises a notice when a value rises past it. Marks never act.
 | `tables` | Tables to roll, with a **Roll** button on the notice. A table can name its rolls, `{table: rival_track, for: [Old Guard, Keyring, Convicts]}`: each press rolls for the next name, and the result starts with it |
 | `changes` | Proposed changes, shown on the notice |
 
+Give each mark on a tracker a different `at` value. If a value repeats, Splat uses the first mark
+and reports the value and note. Each table key can appear once on a value or day mark. Repeating
+a key stops that tracker or day mark until the DM removes the duplicate. Put all names for a
+table in one `for` list. Two tables with different keys can share a heading.
+
 The **Due list** holds open notices, oldest first. Each row names its instance: "Old Guard: First seal". Each row has its words, then
 one line of actions that ends with **Done**. Proposed `changes` show with a box each, ticked; **Done** applies
 the ticked ones and finishes the notice, as one entry. **Dismiss**, in the row's menu, clears the row and

@@ -869,9 +869,20 @@ fn quick_actions_amounts_and_values() {
     shell.press("ctrl-z ctrl-z");
     assert_eq!(value(&mut shell, "favor", None), 0);
 
-    // An action that asks: a typo keeps the field, Escape closes it, Enter applies it.
     let ledger = ledger_file(&mut shell);
     let before = fs::read(&ledger).unwrap();
+    // Even when the properties are valid, check the words in the body.
+    let legacy = b"---\ntrackers_version: 1\n---\nRen\xe9e\n";
+    fs::write(&ledger, legacy).unwrap();
+    shell.update_and_notify(|root| root.app.trackers.read_disk());
+    shell.expect_contains("save it as UTF-8");
+    shell.expect_unclipped("Try again");
+    shell.expect_unclipped("Show file");
+    shell.capture_step("trackers__unreadable-body");
+    assert_eq!(fs::read(&ledger).unwrap(), legacy);
+    fs::write(&ledger, &before).unwrap();
+    shell.click("Try again");
+    // An action that asks: a typo keeps the field, Escape closes it, Enter applies it.
     shell.click("Fight minute…");
     shell.type_text("1O");
     shell.press("enter");
@@ -1656,6 +1667,25 @@ fn tracker_panel_layout() {
             shell.capture_step("tracker-panel__none-yet");
             shell.expect_unclipped("Open note");
             shell.expect_words("Tournament has no trackers or day marks.");
+            let repeated = change(
+                "> trackers:\n>   seals: {name: Seals, per: [Party], marks: [{at: 2, say: Ask.}, {at: 2, say: Wait.}]}\n>   race: {name: Race, marks: [{at: 5, say: Bell., tables: [gifts, gifts]}]}\n",
+            );
+            shell.outside_change_of("Tournament.md", repeated.as_bytes(), |root| {
+                root.app.trackers.rules.def("seals").is_some()
+            });
+            shell.expect_contains("Splat uses the first");
+            shell.expect_contains("one list");
+            shell.expect_no_target("Set value: Race", "the repeated table needs repair");
+            shell.expect_unclipped("Set value: Seals · Party");
+            let note = splat::character::stable_id("Tournament.md");
+            for at in 0..2 {
+                shell.expect_unclipped(&format!("id:trackers-note-{note}-problem-{at}"));
+            }
+            shell.capture_step("tracker-panel__repeated-rules");
+            shell.choose_menu("More actions for Seals", "Edit tracker…");
+            shell.expect_unclipped("Save tracker");
+            shell.expect_no_target("Remind me at", "the form cannot replace both marks");
+            shell.press("escape");
             let rules = change(
                 "> day_marks:\n>   market: {name: Market, every: 30, from: 2, say: Market.}\n>   oath: {name: Oath, at: 1, say: Oath.}\n> trackers:\n>   food: {name: Rations, start: 9, quick: [{label: Eat, add: -1}, {label: Buy, add: 1}], marks: [{at: 10, say: Full.}]}\n>   bad: {name: Gold, start: wrong}\n>   seals: {name: Seals, per: [Party, Keyring]}\n",
             );
@@ -1673,6 +1703,7 @@ fn tracker_panel_layout() {
             let panel = shell.read(|root| root.pages.trackers.hold.scroll.bounds().size);
             let wrong = "In Tournament, set start to a whole number";
             assert!(shell.has_text(|words| words.starts_with("Gold: ") && words.contains(wrong)));
+            shell.expect_no_target("Check rules", "Gold has no marks");
             shell.expect_unclipped("Set value: Rations");
             shell.expect_unclipped("History of Rations");
             // The number stands beside its buttons, as in a tracker with several lines.
@@ -1736,6 +1767,7 @@ fn tracker_panel_layout() {
             shell.capture_step("tracker-panel__series");
             shell.click("Dismiss 2 days of Market");
             assert_eq!(shell.due_count(), 0);
+            assert!(!shell.has_text(|words| words.contains("Some notices may be missing")));
             shell.update_and_notify(|root| {
                 root.app.timeline.event_mut(&road).unwrap().duration = "999999 days".into();
                 root.app.timeline.touch();

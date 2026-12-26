@@ -410,8 +410,17 @@ pub fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
     if_there(std::fs::read(path)).map_err(on_read(path))
 }
 
+/// Check the whole file before copying its body into a new ledger.
+fn decode(bytes: Option<&[u8]>) -> Result<(&str, Ledger), String> {
+    let text = std::str::from_utf8(bytes.unwrap_or_default()).map_err(|_| {
+        let error = std::io::ErrorKind::InvalidData.into();
+        splat_content::file_fault::FileFault::read(FILE, &error).recovery()
+    })?;
+    Ok((text, Ledger::parse(text)?))
+}
+
 pub fn parse_bytes(bytes: Option<&[u8]>) -> Result<Ledger, String> {
-    Ledger::parse(&String::from_utf8_lossy(bytes.unwrap_or_default()))
+    decode(bytes).map(|(_, ledger)| ledger)
 }
 
 /// The bytes of the file before a write and after it.
@@ -428,19 +437,18 @@ pub fn commit(
     let not_read = |error| format!("{FILE} cannot be read: {error}");
     let not_saved = |error| format!("{FILE} was not saved: {error}");
     let before = read_bytes(path).map_err(not_read)?;
-    let ledger = parse_bytes(before.as_deref()).map_err(not_read)?;
+    let (old, ledger) = decode(before.as_deref()).map_err(not_read)?;
     let op = build(&ledger)?;
     if before.is_none() && matches!(op, Op::Restore(_)) {
         return Err(LEDGER_CHANGED.into());
     }
     let next = ledger.apply(&op)?;
-    let old = String::from_utf8_lossy(before.as_deref().unwrap_or_default());
     let then = undone.filter(|(_, after)| before.as_ref() == Some(after));
     let then = then.and_then(|(then, _)| then.as_ref());
     let same = |then: &&Vec<u8>| parse_bytes(Some(then)).is_ok_and(|then| then == next);
     let bytes = match then.filter(same) {
         Some(then) => then.clone(),
-        None => next.render(&old).map_err(not_saved)?.into_bytes(),
+        None => next.render(old).map_err(not_saved)?.into_bytes(),
     };
     write(path, before.as_deref(), &bytes).map_err(|why| not_saved(why.words(path)))?;
     Ok(((before, bytes), next, op))

@@ -2155,6 +2155,9 @@ With notes but none in play, also offer `Campaign → Rules and runs`.
 Name unsaved switches in Trackers and point to `Save run settings`. Keep the saved rules in play until Save.
 When `Campaign.md` or `Trackers.md` cannot be read, name the file, show no tracker and offer `Try again` and
 `Show file` for the second.
+When the ledger contains invalid UTF-8, ask the DM to save it as UTF-8. Leave the whole file unchanged.
+If a tracker repeats a mark value, name the note, tracker and value. Use the first mark only.
+If a value or day mark repeats a table key, stop that tracker or day mark and explain how to combine the names.
 
 **Due notices.** A notice is due when its value reaches its mark. Keep the count with the notices.
 Name the first notice whose first line is out of view, including one hidden by a search.
@@ -2172,7 +2175,8 @@ is in the menu of a notice with proposed changes, and says that it applies none.
 
 Days of one mark share a row: `Done: Day 32` ends the oldest, and the menu has `Dismiss 2 days of Market`.
 While the Timeline cannot be read, no day mark shows, and an error says so. When a notice may be missing,
-the rail, the Due tile and Trackers say so. A jump from the rail, `Show notice` or a Due row uses the active
+including when a tracker with marks or a day mark is invalid, the rail, the Due tile and Trackers say so.
+A jump from the rail, `Show notice` or a Due row uses the active
 Lookup tile, else the panel, which takes the place of Notes. It gives the keyboard to the first control of
 the notice that can act.
 
