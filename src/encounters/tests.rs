@@ -3226,6 +3226,18 @@ fn an_older_read_never_lands_after_a_newer_state() {
     let (path, id) = desk.paused();
     let mut held = Polled::new(desk);
     let active = held.desk.active.clone();
+    // A file saved in the background has a fingerprint, but no bytes left for the list.
+    let add = |name: &str, bytes: &[u8]| {
+        let file = splat_campaign::file_batch::Creation::prepare(&active.path.join(name), bytes);
+        file.unwrap().publish().unwrap();
+    };
+    add("Map.png", b"\x89PNG\r\n\x1a\n");
+    held.poll();
+    assert!(!held.desk.page.busy(), "an image needs no encounter read");
+    add("New.md", b"# A new note");
+    held.poll();
+    assert!(held.desk.page.busy(), "a note can affect the list");
+    held.settle();
     // A save.
     held.desk.open(ARENA);
     held.desk.draft().name = "Pit".into();

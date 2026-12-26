@@ -196,6 +196,8 @@ pub struct Sessions {
     folder_text: String,
     saved_folder_text: String,
     old_write: old_notes::OldWrite,
+    #[cfg(any(test, feature = "test-support"))]
+    hold_old_write: Option<std::sync::mpsc::Receiver<()>>,
     identity_undo: Option<files::IdentityUndo>,
     /// A late Undo or Redo refusal for the window when the Session results are hidden.
     pub identity_refusal: Option<String>,
@@ -1196,6 +1198,7 @@ mod tests {
         let fought = |sessions: &Sessions, book: &Book| {
             [by_hand, newest].map(|id| sessions.stage(id, book) == Some(Played))
         };
+        sessions.link_book(&mut book);
         book.set_session(&fight, Some(newest), false);
         assert_eq!(fought(&sessions, &book), [false, true]);
         let act = book.acts.newest_first().next().unwrap().id;
@@ -2176,8 +2179,95 @@ mod tests {
         assert!(undo_identity(&mut sessions, &mut book, label).is_some());
         assert_eq!(fs::read(&old).unwrap(), after);
         fs::remove_file(wav).unwrap();
+
+        // The first session of this fight was already missing. The one where it
+        // continued still exists. Only that link needs its session back.
+        let missing = Uuid::from_u128(37);
+        let mut fight = timeline::Event::new("t-ford".into(), Kind::Encounter, Some(missing));
+        fight.run = Some(Uuid::from_u128(42));
+        fight.record_play(Some(new), 1);
+        let timeline = book.path().unwrap().to_owned();
+        let exact = timeline::formats::render(&[fight], &book.session_links) + "  My  own line.\n";
+        fs::write(&timeline, &exact).unwrap();
+        assert!(book.read_if_changed());
+        assert!(book.events()[0].is_in(Some(new)));
+        assert!(book.remove("t-ford", &[]));
+        let delete = book.acts.of("t-ford").unwrap().id;
+        book.save();
         assert_eq!(undo_identity(&mut sessions, &mut book, label), None);
         assert_eq!(fs::read_to_string(&old).unwrap(), "Wheels turn.\n");
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        assert!(
+            !book.undo(delete),
+            "restored a fight that continued in a removed session"
+        );
+        assert!(book.events().is_empty());
+        let redo = sessions.acts.next(true).unwrap().id;
+        assert_eq!(
+            design::acts::undo(&mut sessions, |s| &mut s.acts, redo),
+            None
+        );
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        assert_eq!(fs::read(&old).unwrap(), after);
+        assert!(book.undo(delete));
+        book.save();
+        assert_eq!(fs::read_to_string(&timeline).unwrap(), exact);
+        assert_eq!(book.events()[0].session, Some(missing));
+    }
+
+    #[test]
+    fn redo_add_keeps_the_notes_when_the_session_cannot_come_back() {
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let (mut sessions, mut book) = opened(&campaign);
+        let old = sessions.folder.clone().unwrap().join("Session 2 - Mill.md");
+        fs::write(&old, "Wheels turn.\n").unwrap();
+        sessions.refresh();
+        sessions.use_old_notes();
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        let mill = sessions
+            .gv_notes()
+            .iter()
+            .find(|n| n.path == old)
+            .unwrap()
+            .id;
+        let event = book.add(Kind::Event, Some(mill));
+        let add = book
+            .record_added(&event, Some("Mill"), crate::saved_runs::SavedRuns::none())
+            .unwrap();
+        book.edit_event(&event, |e| e.notes = "From  the mill.\nTwo bells.".into());
+        book.save();
+        assert!(book.undo(add));
+        assert!(book.events().is_empty());
+        assert_eq!(
+            undo_identity(&mut sessions, &mut book, "Undo use as sessions"),
+            None
+        );
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        let redo = sessions.acts.next(true).expect("Redo conversion").id;
+        fs::write(&old, "An outside change.\n").unwrap();
+        let _ = design::acts::undo(&mut sessions, |s| &mut s.acts, redo);
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        assert_eq!(sessions.acts.applied(redo), None);
+        assert!(!book.session_links.contains_key(&mill));
+        assert_eq!(book.acts.next(true).expect("Redo add").id, add);
+        assert!(
+            book.undo(add),
+            "Redo lost the words after the session changed"
+        );
+        book.save();
+        assert_eq!(book.events()[0].session, None);
+        assert_eq!(book.events()[0].notes, "From  the mill.\nTwo bells.");
+        let result = book.acts.of(&event).unwrap();
+        assert_eq!(result.id, add);
+        assert!(result.words.contains("missing"), "{}", result.words);
+        assert!(!result.words.contains("Mill"));
+        let (_, reopened) = opened(&campaign);
+        assert_eq!(reopened.events(), book.events());
+        assert_eq!(fs::read_to_string(&old).unwrap(), "An outside change.\n");
+        assert!(book.undo(add));
+        assert!(book.events().is_empty());
+        assert!(book.undo(add));
+        assert_eq!(book.events(), reopened.events());
     }
 
     #[test]
@@ -2893,10 +2983,29 @@ mod tests {
         let (_dirs, [a, b]) = two_campaigns();
         let ctx = StateContext::new();
         let (mut sessions, mut book) = opened(&a);
+        let moved = a.path.join("Moved");
+        let old = sessions.folder.clone().unwrap();
+        let note = sessions.notes[0].clone();
+        fs::create_dir(old.join("Archive")).unwrap();
+        let link = old.join("Archive/One.md");
+        std::os::unix::fs::symlink(&note.path, &link).unwrap();
+        sessions.refresh();
+        assert_eq!(
+            sessions.notes.as_slice(),
+            std::slice::from_ref(&note),
+            "reading skips links"
+        );
         sessions.set_folder_text("Moved");
         sessions.folder_act(&book, FolderAct::Move);
+        let why = sessions
+            .folder_problem()
+            .expect("A linked note must stop the move");
+        assert!(why.contains("Archive/One.md is a link"), "{why}");
+        assert_eq!(crate::sessions::folder(&a).unwrap(), old);
+        assert!(link.is_symlink() && note.path.exists() && !moved.exists());
+        fs::remove_file(link).unwrap();
+        sessions.folder_act(&book, FolderAct::Move);
         assert!(says(&sessions, "Moved 2 files to Moved."));
-        let moved = a.path.join("Moved");
         let aside = a.path.join("Kept aside");
         fs::rename(&moved, &aside).unwrap();
         sessions.refresh();
@@ -2998,6 +3107,27 @@ mod tests {
         assert_eq!(sessions.folder_problem(), None);
         assert!(sessions.notes.is_empty() && sessions.draft.is_none());
         assert!(sessions.links().is_empty());
+
+        // A link alone must offer the choice. Only an explicit save leaves it behind.
+        let empty = a.path.join("Empty");
+        let link = empty.join("One.md");
+        std::os::unix::fs::symlink(&one.path, &link).unwrap();
+        sessions.refresh();
+        sessions.set_folder_text("Elsewhere");
+        let question = sessions.folder_question();
+        sessions.folder_act(&book, FolderAct::Save);
+        assert_eq!(crate::sessions::folder(&a).unwrap(), empty);
+        let elsewhere = a.path.join("Elsewhere");
+        assert!(!elsewhere.exists());
+        sessions.folder_act(&book, FolderAct::WithoutMoving);
+        assert_eq!(
+            crate::sessions::folder(&a).unwrap(),
+            elsewhere,
+            "Save without moving must leave a linked note in place"
+        );
+        assert!(question.unwrap().contains("keeps 1 file."));
+        assert!(sessions.folder_problem().is_none());
+        assert!(link.is_symlink() && one.path.exists() && !elsewhere.join("One.md").exists());
     }
 
     #[test]

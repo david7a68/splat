@@ -528,12 +528,12 @@ impl<W: ?Sized> Acts<W> {
     }
 
     /// Redo may bring back a result replaced by a later step on the same object.
-    /// Set its buttons by ticket, even when a newer step still waits for Redo.
-    pub fn show_result(&mut self, id: ResultOrder) -> Option<&mut ResultLine<W>> {
+    /// Set its words and buttons by ticket, even when a newer step still waits for Redo.
+    pub fn show_result(&mut self, id: ResultOrder) -> Option<&mut Act<W>> {
         let act = self.here.iter_mut().find(|a| a.id == id)?;
         act.replaced = false;
         act.dismissed = false;
-        Some(&mut act.change)
+        Some(act)
     }
 
     /// The object changed by other means: its result ends.

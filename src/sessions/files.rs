@@ -1085,8 +1085,7 @@ impl Sessions {
         let folder = self.folder.as_deref();
         self.folder_files.get_or_insert_with(|| {
             let files = folder.map(crate::sessions::storage_files).transpose()?;
-            let dms = |file: &&PathBuf| !file.ends_with(crate::sessions::NOTE_PATHS);
-            Ok(files.map_or(0, |files| files.iter().filter(dms).count()))
+            Ok(files.map_or(0, |files| files.count()))
         })
     }
 

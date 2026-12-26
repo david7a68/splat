@@ -199,7 +199,7 @@ pub fn image_words(found: &ImageFound, target: &str, name: impl Fn(&str) -> Stri
     }
 }
 
-fn hidden(path: &Path) -> bool {
+pub(crate) fn hidden(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| name.to_string_lossy().starts_with('.'))
 }
@@ -385,15 +385,20 @@ pub(crate) fn scan_after(
     scan
 }
 
+pub(crate) fn tracked(path: &Path) -> bool {
+    splat::content::is_note_file(path)
+        || path.extension().is_some_and(|e| {
+            e == "json" || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
+        })
+}
+
 pub fn stamps(root: &Path, into: &mut HashMap<PathBuf, Stamp>) {
     let mut files = Vec::new();
     walk(root, &mut files);
     for path in files {
-        let counted = splat::content::is_note_file(&path)
-            || path.extension().is_some_and(|e| {
-                e == "json" || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
-            });
-        if counted && let Some(stamp) = Stamp::at(&path) {
+        if tracked(&path)
+            && let Some(stamp) = Stamp::at(&path)
+        {
             into.insert(path, stamp);
         }
     }

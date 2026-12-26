@@ -61,6 +61,11 @@ struct Held {
 }
 
 impl NoteState {
+    pub(super) fn keep_line(&self, at: usize, top: Pixels) -> Reveal {
+        let from = self.scroll.offset().y + self.page.as_ref().map_or(px(0.), Page::room);
+        Reveal::Keep { at, top, from }
+    }
+
     /// Before a frame: the DM scrolls no farther than the page goes.
     pub(super) fn page_scrolled(&mut self, window: &Window, cx: &App) {
         let (keys, scroll) = (self.owns_keys(window, cx), self.scroll.offset().y);
@@ -137,20 +142,17 @@ impl NoteState {
         let drawn = page.map_or(offset.y, |page| page.drawn);
         let asked = page.is_some_and(|page| page.asked);
         // One act shows one thing: the part above, before the note.
-        let reveal = reveal.filter(|_| !asked);
-        if self.refit {
-            self.reveal = reveal;
-        }
+        let mut reveal = reveal.filter(|_| !asked);
         let scrolls_to = (room - self.scroll.max_offset().y).min(px(0.));
         let (mut lowest, mut highest) = (scrolls_to, px(0.));
-        if let Some(Reveal::Keep(..) | Reveal::Passage(_)) = reveal {
+        if let Some(Reveal::Keep { .. } | Reveal::Passage(_)) = reveal {
             lowest = (lowest + self.below.free).min(px(0.));
         }
         let mut place = offset.y + room;
         match (reveal, page) {
             // In this frame the page is at a place that the DM asked for.
             _ if asked || place != drawn => {}
-            (Some(Reveal::Keep(at, top)), _) => {
+            (Some(Reveal::Keep { at, top, .. }), _) => {
                 place += (self.top_of(at, cx)).map_or(px(0.), |now| column.top() + top - now);
             }
             (Some(Reveal::Passage(at)), page) => {
@@ -202,6 +204,17 @@ impl NoteState {
         let moves = far(scroll, offset.y) || far(place.max(px(0.)), room);
         if moves {
             self.scroll.set_offset(point(offset.x, scroll));
+        }
+        // Count both the scroll that layout clamped and the part we moved ourselves.
+        if let Some(Reveal::Keep { from, .. }) = &mut reveal {
+            let now = if moves { place } else { offset.y + room };
+            if let Some((point, _)) = &mut self.last_click {
+                point.y -= now - *from;
+            }
+            *from = now;
+        }
+        if self.refit {
+            self.reveal = reveal;
         }
         let (line, typed) = self.line_in_use(typing, place - drawn, cx);
         let (of, left) = (target(&self.model), self.scroll.offset().y);

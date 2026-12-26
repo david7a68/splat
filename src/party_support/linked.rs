@@ -3,7 +3,9 @@
 use super::{Health, Own, Party};
 use crate::auth::Session;
 use crate::combat_sync::editor::{Field, SheetValue, Step};
-use crate::combat_sync::{CombatSync, KEPT_BY_THE_RUN, SheetEdits, SyncState, UNREAD, unfinished};
+use crate::combat_sync::{
+    CombatSync, KEPT_BY_THE_RUN, READ_ONLY, SheetEdits, SyncState, UNREAD, unfinished,
+};
 use crate::design::{HasUndo, ResultOrder};
 use crate::state_context::StateContext;
 use serde_json::Value;
@@ -290,6 +292,7 @@ impl Party {
         let sheet = sheet.or_insert_with(|| Linked::new(name));
         let free = !sheet.sync.pending_changes();
         if free {
+            self.resting = None;
             sheet.sync.restore_edits(edits);
         }
         free
@@ -314,6 +317,7 @@ impl Party {
             return None;
         }
         self.acts.changed(owner.object());
+        self.resting = None;
         Some(&mut self.linked.get_mut(&owner)?.sync)
     }
 
@@ -675,6 +679,7 @@ impl Party {
 
     fn set_combat_sync(&mut self, enabled: bool) {
         let Some(local) = self.campaign else { return };
+        self.resting = None;
         if enabled {
             self.sync_off.remove(&local);
         } else {
@@ -706,6 +711,7 @@ impl Party {
         let mut confirmed = Vec::new();
         self.linked.retain(|&owner, sheet| {
             let sync = &mut sheet.sync;
+            let before = (sync.enabled, sync.busy());
             let chosen = Some(owner) == selected;
             if !self.connected && sync.enabled {
                 self.sync_stopped = true;
@@ -720,7 +726,13 @@ impl Party {
                     confirmed.push((sync.tick(ctx, session.clone(), &campaign, &id), id));
                 }
             }
-            chosen || sheet.edited || sync.retain_for_party()
+            let keep = chosen || sheet.edited || sync.retain_for_party();
+            // Starting or finishing a read can block or allow a rest without changing a value.
+            // A reply followed by another request keeps the sheet busy throughout.
+            if !keep || before != (sync.enabled, sync.busy()) {
+                self.resting = None;
+            }
+            keep
         });
         let mut rested = false;
         for (confirmed, id) in confirmed {
@@ -737,7 +749,9 @@ impl Party {
 
     pub fn sync_holds(&self, id: &str) -> Option<&'static str> {
         let sync = self.combat_for(id)?;
-        if !sync.enabled {
+        if sync.read_only() {
+            Some(READ_ONLY)
+        } else if !sync.enabled {
             sync.pending_changes().then_some(RESUME_SYNC)
         } else if sync.ready() {
             sync.action_blocker()
@@ -745,6 +759,32 @@ impl Party {
             sync.has_work()
                 .then_some("Wait for the current sheet read.")
         }
+    }
+
+    /// The D&D Beyond campaign to send this rest to, or why this sheet cannot take it.
+    pub fn rest_destination(&self, id: &str) -> Result<&str, &'static str> {
+        let sheet = self.sheet(id).ok_or("Splat has not read it yet.")?;
+        if sheet.source.raw["canEdit"] == false {
+            return Err(READ_ONLY);
+        }
+        match self.sync_holds(id) {
+            Some(why) => Err(why),
+            None => Ok(&sheet.source.campaign_id),
+        }
+    }
+
+    /// For display, one ready sheet answers for the party. Sending checks each sheet again.
+    pub fn can_rest(&mut self) -> bool {
+        let key = (self.reader.revision.revision(), self.reader.sheets.len());
+        let ready = |member: &crate::party_sync::Member| self.rest_destination(&member.id).is_ok();
+        if let Some((seen, at)) = self.resting
+            && seen == key
+        {
+            return at.is_some_and(|at| ready(&self.reader.members[at]));
+        }
+        let at = self.reader.members.iter().position(ready);
+        self.resting = Some((key, at));
+        at.is_some()
     }
 
     pub fn conflicted_sheet(&self) -> Option<SheetOwner> {
@@ -889,6 +929,7 @@ impl Party {
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_send_error(&mut self, error: &str) {
         let owner = self.selected_owner().expect("a selected character");
+        self.resting = None;
         let linked = self.linked.get_mut(&owner).expect("its sheet");
         linked.sync.simulate_failure(error);
     }

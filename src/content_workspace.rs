@@ -332,6 +332,40 @@ impl NewIdentities {
     }
 }
 
+/// A new campaign must not write sessions or fights through a path back to the original.
+fn check_copy_storage(root: &Path, manifest: &Entry) -> Result<(), String> {
+    use crate::session_notes::{DEFAULT_FOLDER, FOLDER_FIELD};
+    use splat_campaign::campaign::StorageFolder::{Runs, Sessions};
+    let campaign = Campaign::local(manifest.id, &manifest.name, root);
+    for (kind, field, default) in [
+        (Sessions, FOLDER_FIELD, DEFAULT_FOLDER),
+        (Runs, "splat_run_folder", "Encounter Runs"),
+    ] {
+        let invalid = || {
+            format!(
+                "In the copied {}, set {field} to a folder inside the copy. Use a path without symbolic links.",
+                manifest.path
+            )
+        };
+        let name = manifest
+            .fields
+            .get(field)
+            .map_or(Some(default), Value::as_str);
+        let path = campaign
+            .storage_folder(name.ok_or_else(invalid)?, kind)
+            .map_err(|_| invalid())?;
+        let relative = path
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or_else(invalid)?;
+        if !relative.is_empty() {
+            note_path(root, relative).map_err(|_| invalid())?;
+        }
+    }
+    Ok(())
+}
+
 /// A copied folder registered beside its original: every note has a new identity.
 pub struct PackageCopy {
     pub module: Module,
@@ -375,6 +409,9 @@ impl PackageCopy {
             };
             return Err(format!("The copied folder must have one {manifest} file."));
         };
+        if kind == "campaign" {
+            check_copy_storage(&root, manifest)?;
+        }
         let ids: BTreeMap<_, _> = entries
             .iter()
             .map(|e| (e.id, crate::hermetic::new_uuid()))
@@ -713,8 +750,14 @@ pub fn destinations(
     campaign: Uuid,
     modules: &[Module],
 ) -> Result<campaign_package::Destinations, String> {
-    let Some(entry) = campaign_manifest(root, Some(campaign))? else {
-        return Ok(Default::default());
+    // Discovery can find a single campaign with another ID. Keep the open campaign's ID.
+    let found = campaign_manifest(root, Some(campaign))?;
+    let Some(entry) = found.filter(|entry| entry.id == campaign) else {
+        let to = campaign_package::Destinations::new(campaign, Vec::new());
+        return Ok(to.hold_returns(
+            "Campaign.md is missing. Restore it to check the package choices.".into(),
+            BTreeSet::new(),
+        ));
     };
     let document = CampaignDocument::load(&campaign_metadata(&entry, root)?)?;
     let whole = |choice: &PackageSelection| {
@@ -723,11 +766,10 @@ pub fn destinations(
     let catalogue = (!document.selections.iter().all(whole))
         .then(|| Catalogue::load(modules, None).ok())
         .flatten();
-    let selections = catalogue
-        .as_ref()
-        .map(|all| all.choices(&document.selections));
-    let selections = selections.unwrap_or(document.selections);
-    let enabled: Option<Vec<Reference>> = catalogue.map(|catalogue| {
+    let empty = content::formats::Readable::default();
+    let names = catalogue.as_deref().map_or(&empty, Catalogue::packages);
+    let (selections, missing) = resolve_packages(&document.selections, names);
+    let enabled: Option<Vec<Reference>> = catalogue.as_ref().map(|catalogue| {
         let closure = catalogue.closure(&selections, document.campaign.id);
         closure
             .direct
@@ -760,7 +802,40 @@ pub fn destinations(
             })
         })
         .collect();
-    Ok(campaign_package::Destinations::new(document.campaign.id, packages).and_away(away))
+    let to = campaign_package::Destinations::new(campaign, packages).and_away(away);
+    let named: Vec<_> = document
+        .selections
+        .iter()
+        .filter_map(|choice| choice.package.words().2)
+        .collect();
+    if named.is_empty() {
+        return Ok(to);
+    }
+    // A task with an ID takes precedence even if unticked. Only a real manifest
+    // can rule out an alias, even if another package has that name too.
+    let explicit = document
+        .selections
+        .iter()
+        .flat_map(|choice| choice.not.iter().copied());
+    let other = modules.iter().filter(|module| {
+        catalogue
+            .as_ref()
+            .is_some_and(|all| all.files.contains_key(&module.id))
+            && missing.iter().all(|name| !names.can_mean(name, module.id))
+    });
+    let known = explicit.chain(other.map(|module| module.id)).collect();
+    let why = if missing.is_empty() {
+        let names = named.join("”, “");
+        format!(
+            "Splat cannot read this definition’s package. Restore it to check “{names}” in Campaign.md."
+        )
+    } else {
+        let missing = missing.join("”, “");
+        format!(
+            "Splat cannot match “{missing}” in Campaign.md to one package. Check the name or add the package."
+        )
+    };
+    Ok(to.hold_returns(why, known))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -998,16 +1073,29 @@ fn flag_packages(entry: &mut Entry, names: &content::formats::Readable, source: 
     }
 }
 
-/// Give each task without an ID its package. A task that names no package is no choice, and one
-/// beside a task with the ID of the same package is none.
+/// Give each task without an ID its package. Skip a name if it has no unique match or
+/// would override a task with an ID.
 fn with_packages(
     selections: &[PackageSelection],
     packages: &content::formats::Readable,
 ) -> Vec<PackageSelection> {
-    let named = selections.iter().filter_map(|selection| {
-        let mut selection = selection.clone();
-        if selection.package.id.is_none() && selection.package.key.is_none() {
-            let id = packages.package(selection.package.link.as_deref()?)?;
+    resolve_packages(selections, packages).0
+}
+
+/// The import review also needs to know which names Splat could not match.
+fn resolve_packages<'a>(
+    selections: &'a [PackageSelection],
+    packages: &content::formats::Readable,
+) -> (Vec<PackageSelection>, Vec<&'a str>) {
+    let mut missing = Vec::new();
+    let named = selections.iter().filter_map(|task| {
+        let mut selection = task.clone();
+        if task.package.id.is_none() && task.package.key.is_none() {
+            let name = task.package.link.as_deref()?;
+            let Some(id) = packages.package(name) else {
+                missing.push(name);
+                return None;
+            };
             if std::mem::take(&mut selection.not).contains(&id) {
                 return None;
             }
@@ -1015,7 +1103,7 @@ fn with_packages(
         }
         Some(selection)
     });
-    named.collect()
+    (named.collect(), missing)
 }
 
 impl CampaignDocument {
@@ -4407,7 +4495,7 @@ mod tests {
         fs::write(
             folder.join("Package.md"),
             fixture(&format!(
-                "splat_id: {package}\nsplat_kind: package\nsplat_name: P\nsplat_namespace: p\n"
+                "splat_id: {package}\nsplat_kind: package\nsplat_name: P\nsplat_namespace: p\naliases: [Guide]\n"
             )),
         )
         .unwrap();
@@ -4435,9 +4523,108 @@ mod tests {
             name: "P".into(),
             path: folder,
         }];
-        let destinations = destinations(&campaign_root, campaign, &modules).unwrap();
-        assert!(destinations.lists("item:needed"));
-        assert!(!destinations.lists("item:other"));
+        let routes = |modules: &[Module]| destinations(&campaign_root, campaign, modules).unwrap();
+        let enabled = routes(&modules);
+        assert!(enabled.lists("item:needed"));
+        assert!(!enabled.lists("item:other"));
+
+        // The sheet uses a definition in P. Only a known change of choice can bring it back.
+        use campaign_package::{Move, apply, check};
+        let mut sheet = crate::test_support::sheets::sample_sheet();
+        sheet.inventory[0].definition["definitionKey"] = "needed".into();
+        sheet
+            .save_campaign_copy_to(&campaign_root, &enabled)
+            .unwrap();
+        let sheets = [sheet];
+        let manifest = campaign_root.join("Campaign.md");
+        let words = fs::read_to_string(&manifest).unwrap();
+        let head = words.split_once("## Packages").unwrap().0;
+        let choose = |tasks: &str| {
+            fs::write(&manifest, format!("{head}## Packages\n\n{tasks}\n")).unwrap();
+        };
+        let review = |to: &campaign_package::Destinations| {
+            let rows = check(&campaign_root, to, &sheets).unwrap();
+            rows.into_iter().find(|row| row.key == "item:needed")
+        };
+        choose("- [ ] P");
+        let back = review(&routes(&[])).unwrap();
+        assert_eq!(back.change, Move::ToCampaign);
+        assert_eq!(back.blocked, None);
+        // An unrelated missing name or a task that cannot override an ID does not stop the move.
+        choose("- [x] Other");
+        assert_eq!(review(&routes(&modules)).as_ref(), Some(&back));
+        choose(&format!("- [x] P\n- [ ] P ^{package}"));
+        assert_eq!(review(&routes(&[])).as_ref(), Some(&back));
+
+        let file = campaign_root.join("Campaign Package/Package.md");
+        let before = fs::read(&file).unwrap();
+        let held = |modules: &[Module], why: &str| {
+            let to = routes(modules);
+            let row = review(&to).unwrap();
+            assert_eq!(
+                row.change,
+                Move::Unknown,
+                "{why} cannot prove a change of choice"
+            );
+            assert!(
+                row.blocked
+                    .as_deref()
+                    .is_some_and(|text| text.contains(why)),
+                "{row:?}"
+            );
+            let applied = apply(&campaign_root, &to, &sheets, std::slice::from_ref(&back));
+            assert_eq!(applied.done(), 0);
+            assert_eq!(applied.lines()[0].outcome, campaign_package::Outcome::Stale);
+            assert_eq!(fs::read(&file).unwrap(), before);
+        };
+        choose("- [x] P");
+        held(&[], "“P”");
+        let second = Module {
+            id: Uuid::new_v4(),
+            name: "P".into(),
+            path: root.path().join("away"),
+        };
+        held(&[modules[0].clone(), second], "“P”");
+
+        fs::remove_file(&manifest).unwrap();
+        held(&modules, "Campaign.md");
+        let old = campaign_root.join("Old");
+        fs::create_dir(&old).unwrap();
+        fs::write(
+            old.join("Campaign.md"),
+            note_text("Old", "campaign", Some("old")),
+        )
+        .unwrap();
+        held(&modules, "Campaign.md");
+        choose("- [x] P");
+        assert!(review(&routes(&modules)).is_none());
+
+        // Settings knows P, but only its own file can say whether Guide is an alias.
+        choose("- [x] Guide");
+        assert!(routes(&modules).lists("item:needed"));
+        assert!(review(&routes(&modules)).is_none());
+        let folder = &modules[0].path;
+        let away = root.path().join("away");
+        fs::rename(folder, &away).unwrap();
+        held(&modules, "“Guide”");
+        // Another registered match does not rule out the absent package.
+        let guide =
+            crate::library::create_module(&root.path().join("guide"), "Guide", "guide").unwrap();
+        held(&[modules[0].clone(), guide], "“Guide”");
+        choose("- [x] P");
+        held(&modules, "“P”");
+        choose(&format!("- [x] Guide\n- [x] P ^{package}"));
+        assert!(review(&routes(&modules)).is_none());
+        choose(&format!("- [x] Guide\n- [ ] P ^{package}"));
+        assert_eq!(review(&routes(&modules)).as_ref(), Some(&back));
+        fs::rename(&away, folder).unwrap();
+        choose("- [x] Guide");
+        let path = folder.join("Package.md");
+        let readable = fs::read(&path).unwrap();
+        fs::write(&path, "---\nsplat_id: [\n---\n").unwrap();
+        held(&modules, "“Guide”");
+        fs::write(&path, readable).unwrap();
+        assert!(review(&routes(&modules)).is_none());
     }
 
     #[test]

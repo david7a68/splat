@@ -3,6 +3,7 @@
 #[path = "party_support/live_rolls.rs"]
 pub mod live_rolls;
 use crate::auth::{Login, Session};
+use crate::design::memo::{Memo, Revision};
 use crate::dndbeyond::client;
 use crate::hermetic;
 use crate::sheet_writer::{self, Turn};
@@ -12,7 +13,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use splat::character::{CampaignCopyError, EntitySnapshot, campaign_package::Destinations, now};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, HashMap},
     io::Read,
     path::{Path, PathBuf},
     sync::{
@@ -28,6 +30,12 @@ const INTERVAL: Duration = Duration::from_secs(15);
 const SAFETY_READ: Duration = Duration::from_secs(60);
 const PORTRAIT_HOSTS: &[&str] = &["www.dndbeyond.com", "media.dndbeyond.com"];
 const LIMITED: &str = "D&D Beyond is limiting requests. Updates will retry after a delay.";
+
+// Sheet reads do not count the roster entries passed over to find one linked member.
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static MEMBERS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[derive(Clone, Deserialize)]
 pub struct Member {
@@ -347,6 +355,7 @@ pub struct Reader {
     #[cfg(any(test, feature = "test-support"))]
     held_roster: Weak<()>,
     pub members: Vec<Member>,
+    by_id: RefCell<Memo<Revision, HashMap<String, usize>>>,
     pub sheets: BTreeMap<String, Arc<EntitySnapshot>>,
     pub errors: BTreeMap<String, String>,
     pub error: Option<String>,
@@ -855,9 +864,22 @@ impl Reader {
         conflicts.filter_map(|(id, conflict)| conflict.replacing.then_some(id))
     }
 
+    /// The roster includes members whose sheets have yet to arrive.
+    pub fn member(&self, id: &str) -> Option<&Member> {
+        let mut by_id = self.by_id.borrow_mut();
+        let positions = by_id.get_or(self.revision.revision(), || {
+            #[cfg(any(test, feature = "test-support"))]
+            MEMBERS_ASKED.set(MEMBERS_ASKED.get() + self.members.len());
+            let rows = self.members.iter().enumerate();
+            rows.map(|(at, member)| (member.id.clone(), at)).collect()
+        });
+        #[cfg(any(test, feature = "test-support"))]
+        MEMBERS_ASKED.set(MEMBERS_ASKED.get() + 1);
+        self.members.get(*positions.get(id)?)
+    }
+
     pub fn member_name<'a>(&'a self, id: &'a str) -> &'a str {
-        let member = self.members.iter().find(|m| m.id == id);
-        member.map_or(id, |member| member.name.as_str())
+        self.member(id).map_or(id, |member| member.name.as_str())
     }
 
     pub(crate) fn fresh(&self) -> Option<&str> {

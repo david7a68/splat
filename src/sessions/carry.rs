@@ -130,7 +130,7 @@ impl Source {
             format!("Splat cannot read {}.", file.display())
         })?;
         checked_markers(&text, &note.path, folder, note.id)?;
-        let played = super::plan::played_in(book.events(), Some(note.id), plan.saved_runs, true);
+        let played = super::plan::finished_in(book, note.id, plan.saved_runs);
         let found = headings(body_of(&text));
         let (lines, unread) = to_come(&found, &plan.targets, played, plan.group_blocked);
         let mut threads = units(&found, found.section(threads_heading(&found)), "threads");

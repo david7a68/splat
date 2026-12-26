@@ -8,9 +8,9 @@ use super::keys::Key;
 use super::link_source::{
     Made, NamePlace, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
 };
-use super::state::{Ed, NoteState, edit, event};
+use super::state::{Ed, NoteState, edit, event, target};
 use crate::gui::kit::picker::{Answer, Hosted, Pick};
-use crate::gui::links::{anchors, with_section};
+use crate::gui::links::{self, anchors, with_section};
 use crate::lookup::IndexRead;
 use crate::sessions::StoryTask;
 use crate::world::attach::SHOWN_FORMATS;
@@ -134,6 +134,7 @@ impl Picker {
 #[derive(Default)]
 pub(super) struct Links {
     pub source: Option<NoteLinks>,
+    importing: Option<gpui::Task<()>>,
     pub open: Option<Open>,
     just_written: Option<Stamped<(NoteByte, bool)>>,
     pub added: Vec<super::results::Added>,
@@ -1010,32 +1011,74 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn attach_at(&mut self, place: InsertPlace, images: Vec<NewImage>) {
-        self.picker.refused = self.attach_all(place, images).err();
+        self.picker.refused = self.start_images(place, images).err();
         self.cx.notify();
     }
 
-    /// Saves the images and embeds them in one edit. `Err`: what was left out, and why.
-    fn attach_all(&mut self, place: InsertPlace, images: Vec<NewImage>) -> Result<(), String> {
+    fn start_images(&mut self, place: InsertPlace, images: Vec<NewImage>) -> Result<(), String> {
         let links = self.picker.source.clone();
         let links = links.ok_or("The campaign is still loading. Try again in a moment.")?;
         let file = self.host.file.clone();
         let file = file.ok_or("Images go into a note’s file, and this text has none.")?;
-        let model = &self.model;
-        model
+        self.model
             .link_context_for(&place.range)
             .ok_or("No image can go here: it is code, a comment or the front matter.")?;
+        let campaign = links.campaign(self.cx)?;
+        let preparing = links::prepare_images(&campaign, &file, images, self.cx);
+        let kept = (self.cache, target(&self.model));
+        let typing = self.owns_keys(self.window, self.cx);
+        self.picker.importing = Some(self.cx.spawn_in(self.window, async move |this, cx| {
+            let images = preparing.await;
+            let _ = this.update_in(cx, |state, window, cx| {
+                let Some(here) = state.picker.source.as_ref() else {
+                    return;
+                };
+                if !state.focus.is_rendered(window)
+                    || state.host.file.as_ref() != Some(&file)
+                    || here.host() != links.host()
+                    || !here
+                        .campaign(cx)
+                        .is_ok_and(|now| now.id == campaign.id && now.path == campaign.path)
+                {
+                    return;
+                }
+                state.event(window, cx, |ed| {
+                    let busy = ed.selecting()
+                        || ed.model.dragging()
+                        || ed.cx.has_active_drag()
+                        || ed.composing()
+                        || typing && !ed.owns_keys(ed.window, ed.cx);
+                    if !busy {
+                        ed.commit();
+                    }
+                    ed.picker.refused = if busy || (ed.cache, target(&ed.model)) != kept {
+                        Some("The note or the selection changed. Add the images again.".into())
+                    } else {
+                        ed.attach_all(&links, &campaign, place, images).err()
+                    };
+                    ed.cx.notify();
+                });
+            });
+        }));
+        Ok(())
+    }
+
+    /// Publish the copies and embed them in one edit. `Err`: what was left out, and why.
+    fn attach_all(
+        &mut self,
+        links: &NoteLinks,
+        campaign: &crate::persistence::Campaign,
+        place: InsertPlace,
+        images: Vec<links::Prepared>,
+    ) -> Result<(), String> {
+        let model = &self.model;
         let joiner = model.joiner(place.range.start);
         let mut replaced = model.source()[place.range.clone()].to_owned();
         let total = images.len();
         let (mut saved, mut refused) = (Vec::new(), String::new());
         let mut written = place.before.to_owned();
-        for image in images {
-            let name = match &image {
-                NewImage::File(path) => path.file_name(),
-                NewImage::Pasted { .. } => None,
-            };
-            let name = name.map(|name| name.to_string_lossy().into_owned());
-            match links.attach(&file, image, self.cx) {
+        for (name, image) in images {
+            match image.and_then(links::Image::publish) {
                 Ok(done) => {
                     // The first embed also owns the words before it.
                     let start = if saved.is_empty() { 0 } else { written.len() };
@@ -1066,14 +1109,17 @@ impl Ed<'_, '_> {
             let at = place.range.start;
             let base = self.write_exact(place.range, &written, LinkEdit::Insert);
             let Some(base) = base else {
-                let mut why =
-                    "The note changed as the images went in, so no embed was added.".into();
-                for made in saved.into_iter().filter_map(|(made, _)| made) {
-                    if let Err(kept) = (made.unmake)(self.cx) {
-                        why = format!("{why} {}", kept.reason());
+                const WHY: &str = "The note changed as the images went in, so no embed was added.";
+                let copies = saved
+                    .into_iter()
+                    .filter_map(|(made, _)| made.map(|(file, _)| file))
+                    .collect();
+                links::discard_images(copies, self.cx, |state, errors| {
+                    if state.picker.refused.as_deref() == Some(WHY) {
+                        state.picker.refused = Some(format!("{WHY} {errors}"));
                     }
-                }
-                return Err(why);
+                });
+                return Err(WHY.into());
             };
             for (made, span) in saved {
                 let embed = Written {
@@ -1083,7 +1129,8 @@ impl Ed<'_, '_> {
                     replaced: std::mem::take(&mut replaced),
                     taken_back: false,
                 };
-                if let Some(file) = made {
+                if let Some((made, folder)) = made {
+                    let file = links.added_image(campaign, made, folder, self.cx);
                     self.picker.add(file, None, embed);
                 }
             }

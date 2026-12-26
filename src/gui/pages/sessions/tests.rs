@@ -4559,6 +4559,113 @@ fn two_editors_share_one_draft() {
     let selected = shell.inspect(|cx| page.read(cx).selection);
     assert_eq!(&restored[selected], "Ash and elm");
     assert_eq!(shell.inspect(|cx| page.window(cx).start), heading.len() + 1);
+    // The first click hides the title. The second click still selects the same word.
+    shell.press("ctrl-shift-z ctrl-z");
+    assert_eq!(shell.inspect(|cx| page.caret(cx)), heading.len());
+    let ash = shell.inspect(|cx| {
+        let point = page.drawn_point(heading.len() + 2, cx).unwrap();
+        gpui::point(point.x, point.y + px(4.))
+    });
+    shell.click_at_count(ash, 1);
+    assert_eq!(shell.inspect(|cx| page.window(cx).start), heading.len() + 1);
+    shell.click_at_count(ash, 2);
+    let selected = shell.inspect(|cx| page.read(cx).selection);
+    assert_eq!(&restored[selected], "Ash", "both clicks belong to Ash");
+    // A change of words between presses must end the sequence.
+    set_note(&mut shell, &format!("{heading}\nOak and elm."));
+    shell.click_at_count(ash, 3);
+    assert!(shell.inspect(|cx| page.read(cx).selection.is_empty()));
+    // With the title above the window, keeping the paragraph in place scrolls the editor.
+    let long = long_note("\n## What happened\n");
+    set_note(&mut shell, &long);
+    shell.focus_note_at(0);
+    shell.insert_text(&heading);
+    let words = format!("{heading}{long}");
+    let body = shell.expect_bounds("Note text", "the long note");
+    let wheel = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-350.)));
+    shell.scroll(body.center(), wheel, gpui::Modifiers::default());
+    assert_eq!(shell.inspect(|cx| page.caret(cx)), heading.len());
+    let offset = shell.inspect(|cx| page.scroll(cx).offset().y);
+    assert!(offset < px(-100.));
+    let (word, lantern) = shell.inspect(|cx| {
+        words
+            .match_indices("Lantern")
+            .find_map(|(at, _)| {
+                let point = page.drawn_point(at + 3, cx)?;
+                (point.y > body.top() + px(100.) && point.y < body.bottom() - px(100.))
+                    .then_some((at, gpui::point(point.x, point.y + px(6.))))
+            })
+            .expect("a whole paragraph below the first visible line")
+    });
+    shell.click_at_count(lantern, 1);
+    assert_eq!(shell.inspect(|cx| page.window(cx).start), heading.len() + 1);
+    assert!(shell.inspect(|cx| page.scroll(cx).offset().y) > offset);
+    let caret = shell.inspect(|cx| page.caret_bounds(cx).unwrap());
+    assert!(
+        caret.top() <= lantern.y && lantern.y <= caret.bottom(),
+        "{caret:?} at {lantern:?}"
+    );
+    shell.click_at_count(lantern, 2);
+    let selected = shell.inspect(|cx| page.read(cx).selection);
+    assert_eq!(
+        &words[selected], "Lantern",
+        "the editor kept the word in place"
+    );
+    assert_eq!(shell.inspect(|cx| page.read(cx).selection.start), word);
+    shell.capture("session-two-editors__word-after-scroll__1920x1080");
+    // Scrolling the words away by hand breaks the sequence.
+    shell.scroll(lantern, wheel, gpui::Modifiers::default());
+    shell.click_at_count(lantern, 3);
+    assert!(shell.inspect(|cx| page.read(cx).selection.is_empty()));
+    assert!(shell.inspect(|cx| page.caret(cx)) > word + "Lantern".len());
+    // The left editor has no page above it. Layout itself can take up all or part of the
+    // movement when the title disappears at the end of the note.
+    shell.click("Left note text");
+    shell.press("ctrl-e");
+    assert!(!shell.inspect(|cx| left.is_source(cx)));
+    for gap in [px(10.), px(0.)] {
+        set_note(&mut shell, &long);
+        shell.press("ctrl-home");
+        shell.insert_text(&heading);
+        shell.expect_note(&words, "the left editor added the same heading");
+        let scroll = shell.inspect(|cx| left.scroll(cx));
+        let bottom = -scroll.max_offset().y;
+        assert!(bottom < px(-100.));
+        let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.), bottom));
+        shell.scroll(scroll.bounds().center(), down, gpui::Modifiers::default());
+        assert_eq!(scroll.offset().y, bottom);
+        if gap > px(0.) {
+            shell.update(|_, _, cx| {
+                scroll.set_offset(gpui::point(px(0.), bottom + gap));
+                cx.notify();
+            });
+        }
+        assert_eq!(scroll.offset().y, bottom + gap);
+        assert_eq!(shell.inspect(|cx| left.caret(cx)), heading.len());
+        let at = words.rfind("Lantern").unwrap();
+        let point = shell.inspect(|cx| left.drawn_point(at + 3, cx).unwrap());
+        let end = gpui::point(point.x, point.y + px(6.));
+        assert!(scroll.bounds().contains(&end));
+        shell.click_at_count(end, 1);
+        assert_eq!(shell.inspect(|cx| left.window(cx).start), heading.len() + 1);
+        assert!(scroll.offset().y > bottom + gap);
+        let caret = shell.inspect(|cx| left.caret_bounds(cx).unwrap());
+        assert!(
+            caret.top() <= end.y && end.y <= caret.bottom(),
+            "{caret:?} at {end:?}"
+        );
+        shell.click_at_count(end, 2);
+        let selected = shell.inspect(|cx| left.read(cx).selection);
+        assert_eq!(
+            selected,
+            at..at + "Lantern".len(),
+            "the last Lantern at {gap:?} from the end"
+        );
+        if gap == px(0.) {
+            shell.capture("session-two-editors__end-of-left-note__1920x1080");
+        }
+    }
+    shell.press("ctrl-e");
     // A key in one editor changes the marks or the numbers of several lines. The caret of the other
     // stays in its word: `E‸lm`, and the first `E‸cho` of two.
     let quote = "> Ash\n>\n> Elm\n>\n> Fir";
@@ -5295,12 +5402,23 @@ fn a_pasted_image_has_its_own_undo() {
         b"RIFF\x04\0\0\0WEBPfirst".as_slice(),
         b"RIFF\x04\0\0\0WEBPsecond",
     ];
-    for bytes in bytes {
+    for (bytes, name) in bytes.into_iter().zip([&first, &second]) {
         let image = gpui::Image::from_bytes(gpui::ImageFormat::Webp, bytes.to_vec());
         shell.update(move |_, _, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
         });
-        shell.press("ctrl-v");
+        shell.in_window(|window, cx| {
+            let key = gpui::Keystroke::parse_with_os("ctrl-v", cx.platform_info().os).unwrap();
+            window.dispatch_keystroke(key.clone(), cx);
+            window.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: key }),
+                cx,
+            );
+            assert!(
+                !folder.join(name).exists(),
+                "paste must return before the save"
+            );
+        });
     }
     let both = format!("Map:\n![[{inside}/{first}]]![[{inside}/{second}]]");
     assert_eq!(note_words(&mut shell), both);
@@ -6292,6 +6410,175 @@ fn the_page_uses_the_window() {
     assert!(views.desktop.2 < views.tall.2 && views.tall.2 < views.full_4k.2);
 }
 
+fn vault_written(shell: &mut Shell) {
+    shell.wait_until("the files are written", |root| {
+        !root.app.sessions.using_old_notes()
+    });
+}
+
+/// A conversion large enough for Undo to write on another thread.
+pub(crate) fn converted_vault(name: &str) -> Shell {
+    let mut shell = Shell::new(name, Seed::Campaign);
+    let folder = shell.campaign().path.join("Sessions");
+    std::fs::create_dir_all(&folder).unwrap();
+    for n in 1..=101 {
+        let file = folder.join(format!("Session {n} - The ford.md"));
+        std::fs::write(file, format!("Night {n}.\n")).unwrap();
+    }
+    shell.refresh_sessions();
+    shell.show_page(Page::Sessions);
+    shell.click("Use them as sessions");
+    vault_written(&mut shell);
+    assert_eq!(shell.read_app(|app| app.sessions.gv_notes().len()), 101);
+    shell
+}
+
+impl Shell {
+    pub(crate) fn hold_session_undo(&mut self) -> impl FnOnce(&mut Self) + use<> {
+        let release = self.update_app(|app| app.sessions.hold_old_write());
+        self.click("Undo use as sessions");
+        assert!(self.read_app(|app| app.sessions.using_old_notes()));
+        move |shell| {
+            release();
+            vault_written(shell);
+            shell.settle();
+        }
+    }
+}
+
+/// A session outside the conversion. It becomes the newest, but the ford stays open.
+pub(crate) fn add_mill(shell: &mut Shell) -> (uuid::Uuid, std::path::PathBuf, String) {
+    let keep = uuid::Uuid::from_u128(102);
+    let note =
+        format!("---\nsession_id: {keep}\nsession_number: 102\nsession_title: Mill\n---\nWater.\n");
+    let mill = shell.campaign().path.join("Sessions/Mill.md");
+    std::fs::write(&mill, &note).unwrap();
+    shell.refresh_sessions();
+    (keep, mill, note)
+}
+
+pub(crate) const WAIT_FOR_UNDO: &str = "Wait for Undo to finish with this session.";
+
+#[test]
+fn a_recording_choice_waits_until_a_refused_undo_finishes() {
+    let mut shell = converted_vault("vault-choice");
+    let ford = shell.selected_session().unwrap();
+    shell.screen_reader();
+    shell.click("Record");
+    expect_consent(&mut shell);
+    let release = shell.update_app(|app| app.sessions.hold_old_write());
+    assert_eq!(undo_use(&mut shell, |_| {}), None);
+    assert!(shell.read_app(|app| app.sessions.using_old_notes()));
+    shell.expect_unclipped("Start recording");
+    let start = shell.accessible("Button", "Start recording");
+    assert_eq!(start["description"], WAIT_FOR_UNDO);
+    shell.click("Start recording");
+    assert!(!is_recording(&mut shell));
+    shell.capture("vault-choice__wait__1200x800");
+    shell.click("Not now");
+    let other = shell
+        .campaign()
+        .path
+        .join("Sessions/Session 2 - The ford.md");
+    std::fs::write(&other, "Outside words.\n").unwrap();
+    release();
+    vault_written(&mut shell);
+    shell.settle();
+    shell.expect_contains("Session 2 - The ford.md changed on disk.");
+    shell.click("Play session");
+    assert_eq!(shell.explicit_play(), Some(ford));
+    assert_eq!(std::fs::read_to_string(other).unwrap(), "Outside words.\n");
+}
+
+#[test]
+fn undo_of_a_switch_cannot_return_play_to_a_session_being_removed() {
+    let mut shell = converted_vault("vault-play");
+    let ford = shell.selected_session().unwrap();
+    let (mill, _, _) = add_mill(&mut shell);
+    shell.play_shown(ford);
+    shell.play_shown(mill);
+    let release = shell.update_app(|app| app.sessions.hold_old_write());
+    assert_eq!(undo_use(&mut shell, |_| {}), None);
+    assert!(shell.read_app(|app| app.sessions.using_old_notes()));
+    shell.click("Undo start of play");
+    shell.expect_contains(WAIT_FOR_UNDO);
+    assert_eq!(shell.explicit_play(), Some(mill));
+    release();
+    vault_written(&mut shell);
+    assert_eq!(shell.explicit_play(), Some(mill));
+}
+
+#[test]
+fn a_recording_stays_with_its_session_during_conversion_undo() {
+    let mut shell = converted_vault("vault-recording");
+    let folder = shell.campaign().path.join("Sessions");
+    let (keep, mill, note) = add_mill(&mut shell);
+    let shown = shell.read_app(|app| {
+        assert_eq!(
+            app.processing.ready_recorder(),
+            Ok(crate::recording::Tool::Simulated)
+        );
+        app.sessions.record_request(&app.processing).unwrap()
+    });
+    let ford = shown.session;
+    assert_ne!(ford, keep);
+    let file = session_file(&mut shell);
+    let converted = std::fs::read(&file).unwrap();
+    let finish = shell.hold_session_undo();
+    // Both buttons were drawn before Undo started. Neither may start play now.
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        app.sessions
+            .answer_record_request(&app.processing, &shown, ford);
+    });
+    assert!(
+        !is_recording(&mut shell),
+        "a late confirmation started recording"
+    );
+    assert!(crate::sessions::list_recordings(&folder, ford).is_empty());
+    shell.expect_contains(WAIT_FOR_UNDO);
+    shell.open_session(Some(keep));
+    let play = shell.update_app(|app| app.sessions.play_shown(ford, &app.timeline));
+    assert_eq!(play, Err(WAIT_FOR_UNDO.to_owned()));
+    assert_eq!(shell.read_app(|app| app.sessions.in_play()), None);
+    assert_eq!(shell.selected_session(), Some(keep));
+
+    // A different note can go in play and record. Stop works even back on the first note.
+    shell.screen_reader();
+    shell.click_through(&["Record", "Start recording"]);
+    assert_eq!(shell.explicit_play(), Some(keep));
+    shell.open_session(Some(ford));
+    let stop = "Stop recording of Session 102: Mill";
+    shell.expect_unclipped(stop);
+    assert_eq!(shell.accessible("Button", stop)["description"], stop);
+    shell.capture("vault-recording__stop__1200x800");
+    shell.press("ctrl-shift-r");
+    assert!(!is_recording(&mut shell));
+    finish(&mut shell);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "Night 101.\n");
+    assert_eq!(shell.explicit_play(), Some(keep));
+    let saved = crate::sessions::list_recordings(&folder, keep);
+    assert_eq!(saved.len(), 1);
+    let audio = std::fs::read(&saved[0].path).unwrap();
+    assert!(
+        crate::recording::Layout::read(&saved[0].path)
+            .unwrap()
+            .data_length
+            > 0
+    );
+
+    shell.press("ctrl-shift-z");
+    vault_written(&mut shell);
+    assert_eq!(std::fs::read(&file).unwrap(), converted);
+    shell.open_session(Some(ford));
+    shell.click_through(&["Record", "Switch and record", "Stop recording"]);
+    assert_eq!(shell.explicit_play(), Some(ford));
+    assert_eq!(crate::sessions::list_recordings(&folder, ford).len(), 1);
+    assert_eq!(std::fs::read_to_string(&mill).unwrap(), note);
+    assert!(std::fs::read(&saved[0].path).unwrap() == audio);
+    shell.capture("vault-recording__retry__1200x800");
+}
+
 /// The files of a large folder are written on another thread, and so is their Undo.
 #[test]
 fn many_notes_of_a_vault_become_sessions() {
@@ -6326,22 +6613,48 @@ fn many_notes_of_a_vault_become_sessions() {
     shell.expect_words("201 notes in Sessions are not sessions yet");
     shell.expect_words("7 · twice");
     shell.capture("vault-many__02-list__1200x800");
-    let idle = |shell: &mut Shell| {
-        shell.wait_until("the files are written", |root| {
-            !root.app.sessions.using_old_notes()
-        });
-    };
     let sessions = |shell: &mut Shell| shell.read_app(|app| app.sessions.gv_notes().len());
     shell.update(|root, window, cx| {
         root.app.sessions.use_old_notes();
         assert!(!root.should_close(window, cx), "the window waits");
         root.app.close_state = crate::CloseState::Open;
     });
-    idle(&mut shell);
+    vault_written(&mut shell);
     assert_eq!(sessions(&mut shell), 201);
     assert!(note_has_keyboard(&mut shell, false));
-    shell.click("Undo use as sessions");
-    idle(&mut shell);
+    shell.screen_reader();
+    let finish = shell.hold_session_undo();
+    for name in ["Record this session", "Play session"] {
+        shell.expect_unclipped(name);
+        assert_eq!(
+            shell.accessible("Button", name)["description"],
+            WAIT_FOR_UNDO
+        );
+        shell.click(name);
+    }
+    shell.expect_no_target("Start recording", "the recording must wait for Undo");
+    assert_eq!(shell.page(), Page::Sessions);
+    shell.expect_no_target("Recording settings", "no setting can resolve the wait");
+    shell.press("ctrl-shift-r");
+    shell.expect_contains(&format!("Nothing is recording. {WAIT_FOR_UNDO}"));
+    shell.capture("vault-many__record-waits__1200x800");
+    shell.choose_menu("Left panel view", "Recordings");
+    shell.expect_words(WAIT_FOR_UNDO);
+    shell.expect_no_target("Open Settings", "the recorder is ready");
+    shell.capture("vault-many__recordings-wait__1200x800");
+    shell.show_page(Page::Screen);
+    shell.expect_words(WAIT_FOR_UNDO);
+    shell.expect_unclipped("id:session-play");
+    shell.click("id:session-play");
+    assert_eq!(shell.read_app(|app| app.sessions.in_play()), None);
+    shell.capture("vault-many__play-waits__1200x800");
+    shell.click("id:play-resume");
+    shell.expect_contains(&format!("The fight did not start. {WAIT_FOR_UNDO}"));
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    assert_eq!(shell.read_app(|app| app.sessions.in_play()), None);
+    shell.capture("vault-many__fight-waits__1200x800");
+    shell.show_page(Page::Sessions);
+    finish(&mut shell);
     assert_eq!(sessions(&mut shell), 0);
     // The worker checks the files again for Redo. Its reply still belongs to this press.
     shell.show_page(Page::Screen);
@@ -6349,7 +6662,7 @@ fn many_notes_of_a_vault_become_sessions() {
     shell.press("ctrl-shift-z");
     shell.expect_contains("201 notes are now sessions. Press again to redo.");
     shell.press("ctrl-shift-z");
-    idle(&mut shell);
+    vault_written(&mut shell);
     shell.settle();
     assert_eq!(shell.page(), Page::Screen);
     shell.expect_contains("Session 2 - Night 2.md changed on disk.");
@@ -6366,23 +6679,23 @@ fn many_notes_of_a_vault_become_sessions() {
     // The DM goes to Lookup while Splat writes, and stays there.
     shell.update_unsettled(|root, _, _| root.app.sessions.use_old_notes());
     shell.press("ctrl-k");
-    idle(&mut shell);
+    vault_written(&mut shell);
     shell.settle();
     shell.type_text("wheel");
     assert_eq!(shell.lookup_query(), "wheel");
     shell.click_through(&["Close Lookup", "Undo use as sessions"]);
-    idle(&mut shell);
+    vault_written(&mut shell);
     assert_eq!(sessions(&mut shell), 0);
     assert!((1..=200).all(|n| std::fs::read_to_string(file(n)).unwrap() == words(n)));
     shell.press("ctrl-shift-z");
-    idle(&mut shell);
+    vault_written(&mut shell);
     assert_eq!(sessions(&mut shell), 201);
     // The DM types while the Undo writes.
     let types = |sessions: &mut Sessions| {
         sessions.gv_note_set("The DM types on.");
     };
     assert_eq!(undo_use(&mut shell, types), None);
-    idle(&mut shell);
+    vault_written(&mut shell);
     assert_eq!(sessions(&mut shell), 0);
     assert_eq!(note_words(&mut shell), "The DM types on.");
 

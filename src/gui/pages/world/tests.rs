@@ -5972,6 +5972,77 @@ fn world_answers_stay_with_their_questions() {
     );
 }
 
+#[test]
+fn identical_questions_can_be_corrected_from_recent_actions() {
+    let mut shell = world_over("world-identical-answers", Seed::Campaign, small_size());
+    let open = "## The docks\n- [ ] Who sent Ira?\n- [ ] Who sent Ira?\n";
+    let id = shell.flat_note("Docks.md", "splat_type: location", open);
+    let path = shell.campaign().path.join("Docks.md");
+    let before = read_note(&path);
+    let one = before.replacen("[ ] Who sent Ira?", "[x] Who sent Ira? The captain", 1);
+    let both = one.replace("[ ] Who sent Ira?", "[x] Who sent Ira? The ferryman");
+    shell.reload_index(Some(id));
+    shell.click_starting("Tasks and questions ·");
+    shell.type_in("Filter tasks and questions", "Who sent Ira");
+    let first = |name| {
+        let mut pair = probe::find_all(name);
+        assert_eq!(pair.len(), 2, "two controls named {name}");
+        pair.sort_by_key(|at| at.top());
+        pair[0].center()
+    };
+    shell.click_at(first("Answer Who sent Ira?"));
+    shell.insert_text("The captain");
+    shell.press("enter");
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(&path, &one, "the first question takes the first answer");
+    shell.click("Answer Who sent Ira?");
+    shell.insert_text("The ferryman");
+    shell.press("enter");
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(&path, &both, "both answers are saved");
+    shell.click("Recent actions");
+    let undo = |answer: &str| {
+        probe::unique_name(|name| name.starts_with("Undo answer") && name.contains(answer))
+            .unwrap_or_else(|| panic!("one Undo for {answer}"))
+    };
+    let earlier = undo("The captain");
+    let later = undo("The ferryman");
+    shell.expect_unclipped(&earlier);
+    shell.expect_unclipped(&later);
+    shell.capture("world-identical-answers__01-history__960x640");
+    shell.click(&earlier);
+    shell.expect_contains("Undo the later answer “The ferryman” first");
+    expect_disk(&path, &both, "the earlier answer must wait");
+    shell.capture("world-identical-answers__02-order__960x640");
+    shell.click("Recent actions");
+    shell.click(&later);
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(&path, &one, "Undo the later answer");
+    shell.press("ctrl-z");
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(&path, &before, "the earlier answer can now be undone");
+    shell.click_at(first("Your answer to Who sent Ira?"));
+    shell.press("ctrl-a");
+    shell.insert_text("The harbour master");
+    shell.press("enter");
+    shell.reload_index(None);
+    shell.settle();
+    shell.expect_no_target(
+        "Move answer to Who sent Ira?",
+        "the second draft stays in place",
+    );
+    shell.click("Save answer to Who sent Ira?");
+    expect_disk(
+        &path,
+        &both.replace("The captain", "The harbour master"),
+        "both answers keep their place",
+    );
+}
+
 /// The message and its choices stay in view as the comparison opens.
 pub(crate) fn compare_stopped_save(shell: &mut Shell) -> Bounds<Pixels> {
     shell.click("Compare changes");
@@ -7305,7 +7376,17 @@ fn a_relationship_and_a_portrait_are_chosen() {
         let title = shell.unique_text(|words, at| words == "Varra" && at.left() > px(400.));
         let title = title.expect("the title").1.center();
         // No move of the pointer comes between the last key and the drop.
-        shell.drop_files(title, &[picture.to_str().unwrap()]);
+        let before = read_note(&file);
+        shell.hold_files(title, &[picture.to_str().unwrap()]);
+        shell.in_window(|window, cx| {
+            let drop = gpui::FileDropEvent::Submit { position: title };
+            window.dispatch_event(gpui::PlatformInput::FileDrop(drop), cx);
+            assert_eq!(
+                read_note(&file),
+                before,
+                "the drop must return before setting the portrait"
+            );
+        });
     };
     drop_on_title(&mut shell, &copy);
     assert_eq!(read_note(&file), with, "a drop on the title takes it too");

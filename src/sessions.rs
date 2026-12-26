@@ -190,63 +190,80 @@ pub fn note_path(folder: &Path, number: u32, title: &str) -> PathBuf {
     free_path(folder, &stem, "md")
 }
 
-fn scan_fault(path: &Path, error: &std::io::Error) -> String {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    crate::world::file_fault::FileFault::read(&*name, error).message()
+/// Count a link once without reading its contents. Only a move needs to refuse it.
+#[derive(Default)]
+struct StorageFiles {
+    paths: Vec<PathBuf>,
+    links: Vec<PathBuf>,
 }
 
-pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
-    fn files(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-        if !root.exists() {
-            return Ok(());
-        }
-        for item in fs::read_dir(root).map_err(|error| scan_fault(root, &error))? {
-            let item = item.map_err(|error| scan_fault(root, &error))?;
-            let path = item.path();
-            let kind = item
-                .file_type()
-                .map_err(|error| scan_fault(&path, &error))?;
-            if kind.is_symlink() {
-                return Err(format!(
-                    "{} is a link to another file or folder. Move it by hand first.",
-                    path.display()
-                ));
+impl StorageFiles {
+    fn count(&self) -> usize {
+        let visible = self.paths.iter().filter(|path| !path.ends_with(NOTE_PATHS));
+        visible.count() + self.links.len()
+    }
+}
+
+fn storage_files(folder: &Path) -> Result<StorageFiles, String> {
+    fn files(folder: &Path, root: &Path, all: bool, out: &mut StorageFiles) -> Result<(), String> {
+        use splat_campaign::timeline::FILE as TIMELINE;
+        use splat_content::file_fault::on_read;
+        let relative = root.strip_prefix(folder).unwrap_or(root);
+        let shown = if root == folder { root } else { relative };
+        for item in fs::read_dir(root).map_err(on_read(shown))? {
+            let item = item.map_err(on_read(shown))?;
+            let name = item.file_name();
+            let own = all
+                || root == folder
+                    && matches!(
+                        name.to_str(),
+                        Some(TEMPLATES | RECORDINGS | TIMELINE | NOTE_PATHS)
+                    );
+            if !own && !note_entry(&name) {
+                continue;
             }
-            if path.is_dir() {
-                files(&path, out)?;
-            } else {
-                out.push(path);
+            let path = item.path();
+            let relative = path.strip_prefix(folder).unwrap_or(&path);
+            let kind = item.file_type().map_err(on_read(relative))?;
+            let note = splat::content::is_note_file(&path);
+            if kind.is_symlink() {
+                // Check only the target type. A folder or an unavailable target may hold notes.
+                if own || note || !path.is_file() {
+                    out.links.push(relative.to_owned());
+                }
+            } else if kind.is_dir() {
+                files(folder, &path, own, out)?;
+            } else if own {
+                out.paths.push(path);
+            } else if kind.is_file() && note {
+                let text = fs::read_to_string(&path).map_err(on_read(relative))?;
+                let ours = |line: &str| {
+                    line.starts_with("session_id:") || line.starts_with("timeline_version:")
+                };
+                if parse_note(&path, &text).is_some() || text.lines().any(ours) {
+                    out.paths.push(path);
+                }
             }
         }
         Ok(())
     }
-    let own = ["Timeline.md", NOTE_PATHS].map(|name| folder.join(name));
-    let mut out = Vec::from(own.clone());
-    out.retain(|path| path.exists());
-    let mut paths = Vec::new();
-    each_note_path(folder, &mut |found| paths.push(found));
-    for path in paths {
-        let path = path.map_err(|(folder, error)| scan_fault(&folder, &error))?;
-        if own.contains(&path) {
-            continue;
-        }
-        let text = fs::read_to_string(&path).map_err(|error| scan_fault(&path, &error))?;
-        let ours =
-            |line: &str| line.starts_with("session_id:") || line.starts_with("timeline_version:");
-        if parse_note(&path, &text).is_some() || text.lines().any(ours) {
-            out.push(path);
-        }
-    }
-    files(&folder.join(TEMPLATES), &mut out)?;
-    files(&folder.join(RECORDINGS), &mut out)?;
+    let mut out = StorageFiles::default();
+    files(folder, folder, false, &mut out)?;
     Ok(out)
 }
 
 pub(crate) fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let old = folder(campaign)?;
     let new = resolve(campaign, name)?;
+    let files = storage_files(&old).map_err(|why| format!("Not moved. {why}"))?;
+    if let Some(link) = files.links.first() {
+        let name = link.display();
+        return Err(format!(
+            "Not moved. {name} is a link to another file or folder. Move it by hand first."
+        ));
+    }
     let mut pairs = Vec::new();
-    for source in storage_files(&old).map_err(|why| format!("Not moved. {why}"))? {
+    for source in files.paths {
         let target = new.join(source.strip_prefix(&old).unwrap_or(&source));
         if target.exists() {
             let target = target.display();
@@ -3100,6 +3117,25 @@ mod tests {
                     .all(|(path, bytes)| fs::read(place.join(path)).ok().as_ref() == Some(bytes))
         };
         fs::write(old.join("Other.md"), "Not a session note.").unwrap();
+        let picture = old.join("Map.png");
+        fs::write(&picture, [0xff]).unwrap();
+        let alias = old.join("Map copy.png");
+        std::os::unix::fs::symlink(&picture, &alias).unwrap();
+
+        // A linked archive is one link. No file below it is part of the scan.
+        let archive = dir.path().join("Older sessions");
+        fs::create_dir(&archive).unwrap();
+        let unreadable = archive.join("Bad.md");
+        fs::write(&unreadable, [0xff]).unwrap();
+        let link = old.join("Archive/Older");
+        std::os::unix::fs::symlink(&archive, &link).unwrap();
+        let why =
+            move_storage(&campaign, "Nights").expect_err("A linked archive must stop the move");
+        assert!(why.contains("Archive/Older is a link"), "{why}");
+        assert!(all_in(&old) && !dir.path().join("Nights").exists());
+        assert!(link.is_symlink() && unreadable.exists());
+        fs::remove_file(link).unwrap();
+
         let new = dir.path().join("Evenings");
         fs::create_dir_all(new.join("Templates")).unwrap();
         let taken = new.join("Templates/Own.md");
@@ -3111,6 +3147,7 @@ mod tests {
         assert_eq!(move_storage(&campaign, "Evenings").unwrap(), new);
         assert!(all_in(&new) && !files.iter().any(|(path, _)| old.join(path).exists()));
         assert!(old.join("Other.md").exists());
+        assert!(alias.is_symlink() && picture.exists());
 
         // A move that stops half-way puts back what it moved.
         let recordings = new.join("Recordings/session");
@@ -3126,6 +3163,15 @@ mod tests {
         let refused = move_storage(&campaign, "Nights").unwrap_err();
         assert!(refused.starts_with("Not moved. Splat cannot read Bad.md as text."));
         assert_eq!(fs::read(new.join("Bad.md")).unwrap(), [0xff, 0xfe, b'\n']);
+        assert!(all_in(&new) && !dir.path().join("Nights").exists());
+
+        fs::rename(new.join("Bad.md"), new.join("Archive/Bad.md")).unwrap();
+        fs::write(new.join("Bad.md"), "Other words.").unwrap();
+        let refused = move_storage(&campaign, "Nights").unwrap_err();
+        assert!(
+            refused.starts_with("Not moved. Splat cannot read Archive/Bad.md as text."),
+            "{refused}"
+        );
         assert!(all_in(&new) && !dir.path().join("Nights").exists());
     }
 

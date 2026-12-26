@@ -1,4 +1,7 @@
-use super::LiteralIndex;
+use super::{LiteralIndex, postings::took};
+use imbl::{OrdMap, Vector};
+use roaring::{MultiOps, RoaringBitmap};
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -12,17 +15,42 @@ fn tested(count: usize) {
     let _ = count;
 }
 
+/// Each byte of a picker label has a column for its offset. Intersect
+/// consecutive columns to find even a long phrase without visiting names.
 #[derive(Clone, Default)]
 pub struct NameList {
-    words: LiteralIndex,
+    words: Vector<Arc<str>>,
+    all: Arc<RoaringBitmap>,
+    columns: OrdMap<(u8, usize), Arc<RoaringBitmap>>,
 }
 
 impl NameList {
     pub fn new<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
-        let names: Vec<_> = names.into_iter().collect();
-        tested(names.len());
-        let words = LiteralIndex::new(names.len(), |at, add| add(&names[at].to_lowercase()));
-        Self { words }
+        let words: Vector<Arc<str>> = names
+            .into_iter()
+            .map(|name| name.to_lowercase().into())
+            .collect();
+        tested(words.len());
+        let mut columns = FxHashMap::<_, RoaringBitmap>::default();
+        for (place, name) in words.iter().enumerate() {
+            for (offset, byte) in name.bytes().enumerate() {
+                columns
+                    .entry((byte, offset))
+                    .or_default()
+                    .insert(place as u32);
+            }
+        }
+        let columns = columns
+            .into_iter()
+            .map(|(key, set)| (key, Arc::new(set)))
+            .collect();
+        let mut all = RoaringBitmap::new();
+        all.insert_range(0..words.len() as u32);
+        Self {
+            words,
+            columns,
+            all: Arc::new(all),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -34,7 +62,42 @@ impl NameList {
     }
 
     pub fn rename(&mut self, place: usize, name: &str) {
-        self.words.replace(place, |add| add(&name.to_lowercase()));
+        let lower = name.to_lowercase();
+        let old = self.words[place].as_bytes();
+        let new = lower.as_bytes();
+        for offset in 0..old.len().max(new.len()) {
+            let (old, new) = (old.get(offset), new.get(offset));
+            if old == new {
+                continue;
+            }
+            if let Some(&byte) = old {
+                let key = (byte, offset);
+                let set = Arc::make_mut(&mut self.columns[&key]);
+                set.remove(place as u32);
+                if set.is_empty() {
+                    self.columns.remove(&key);
+                }
+            }
+            if let Some(&byte) = new {
+                let set = self.columns.entry((byte, offset)).or_default();
+                Arc::make_mut(set).insert(place as u32);
+            }
+        }
+        self.words[place] = lower.into();
+    }
+
+    pub(super) fn starting_at(&self, offset: usize, words: &str) -> RoaringBitmap {
+        words
+            .bytes()
+            .enumerate()
+            .map(|(n, byte)| {
+                self.columns
+                    .get(&(byte, offset + n))
+                    .map(Arc::as_ref)
+                    .ok_or(())
+            })
+            .intersection()
+            .unwrap_or_default()
     }
 
     pub fn holding(&self, words: &str) -> Shown {
@@ -43,52 +106,59 @@ impl NameList {
 
     /// The places whose words hold each of these parts, in any order.
     pub fn holding_each<'a>(&self, parts: impl IntoIterator<Item = &'a str>) -> Shown {
-        let kept = self.words.containing(parts);
-        Shown {
-            every: self.len(),
-            kept: kept.map(Into::into),
-        }
-    }
-
-    pub fn starts(&self, place: usize, words: &str) -> bool {
-        self.words.text(place).starts_with(words)
+        let places = |part: &str| {
+            let first = part.as_bytes()[0];
+            self.columns
+                .range((first, 0)..=(first, usize::MAX))
+                .map(|(&(_, offset), _)| self.starting_at(offset, part))
+                .union()
+        };
+        let kept = parts
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .map(places)
+            .reduce(|a, b| a & b);
+        Shown(kept.map_or_else(|| self.all.clone(), Arc::new))
     }
 
     pub fn name_fit(&self, place: usize, words: &str) -> Option<(u8, usize)> {
-        super::name_fit(self.words.text(place), words)
+        tested(1);
+        super::name_fit(&self.words[place], words)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Shown {
-    every: usize,
-    kept: Option<Arc<[u32]>>,
-}
+pub struct Shown(Arc<RoaringBitmap>);
 
 impl Shown {
     pub fn len(&self) -> usize {
-        self.kept.as_ref().map_or(self.every, |kept| kept.len())
+        self.0.len() as usize
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.0.is_empty()
+    }
+
+    pub(super) fn remove(&mut self, place: usize) {
+        took(1);
+        Arc::make_mut(&mut self.0).remove(place as u32);
     }
 
     pub fn at(&self, row: usize) -> Option<usize> {
-        match &self.kept {
-            None => (row < self.every).then_some(row),
-            Some(kept) => kept.get(row).map(|&at| at as usize),
-        }
+        took(1);
+        self.0.select(row.try_into().ok()?).map(|at| at as usize)
+    }
+
+    pub fn places(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.iter().inspect(|_| took(1)).map(|at| at as usize)
     }
 
     pub fn row_of(&self, place: usize) -> Option<usize> {
-        match &self.kept {
-            None => (place < self.every).then_some(place),
-            Some(kept) => {
-                let place = u32::try_from(place).ok()?;
-                kept.binary_search(&place).ok()
-            }
-        }
+        took(1);
+        let place = u32::try_from(place).ok()?;
+        self.0
+            .contains(place)
+            .then(|| self.0.rank(place) as usize - 1)
     }
 }
 
@@ -104,7 +174,8 @@ fn indexed(count: usize) {
 }
 
 pub struct KeyedNames<K> {
-    index: NameList,
+    // Also indexes whole notes. Use four-byte keys independent of text length.
+    index: LiteralIndex,
     keys: Vec<K>,
     entries: std::collections::HashMap<K, usize>,
 }
@@ -119,6 +190,7 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
     pub fn new<'a>(items: impl IntoIterator<Item = (K, &'a str)>) -> Self {
         let (keys, names): (Vec<_>, Vec<_>) = items.into_iter().unzip();
         indexed(keys.len());
+        tested(names.len());
         let entries = keys
             .iter()
             .cloned()
@@ -126,7 +198,7 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
             .map(|(i, k)| (k, i))
             .collect();
         Self {
-            index: NameList::new(names),
+            index: LiteralIndex::new(names.len(), |at, add| add(&names[at].to_lowercase())),
             keys,
             entries,
         }
@@ -135,7 +207,7 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
     pub fn put(&mut self, key: K, name: &str) {
         let lower = name.to_lowercase();
         let at = if let Some(&at) = self.entries.get(&key) {
-            if self.index.words.text(at) == lower {
+            if self.index.text(at) == lower {
                 return;
             }
             at
@@ -145,7 +217,7 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
             self.keys.push(key);
             at
         };
-        self.index.words.replace(at, |add| add(&lower));
+        self.index.replace(at, |add| add(&lower));
         indexed(1);
     }
 
@@ -157,11 +229,11 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
         let len = self.keys.len();
         if at < len {
             self.entries.insert(self.keys[at].clone(), at);
-            let moved = self.index.words.text(len).to_owned();
-            self.index.words.replace(at, |add| add(&moved));
+            let moved = self.index.text(len).to_owned();
+            self.index.replace(at, |add| add(&moved));
             indexed(1);
         }
-        self.index.words.remove_last(len);
+        self.index.remove_last(len);
     }
 
     pub fn sync<'a>(&mut self, items: impl IntoIterator<Item = (K, &'a str)>) {
@@ -189,12 +261,12 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
     {
         let at = self.entries.get(key);
         tested(1);
-        at.is_some_and(|&at| self.index.words.text(at).contains(part))
+        at.is_some_and(|&at| self.index.text(at).contains(part))
     }
 
     /// How many names can hold this part, without a look at them.
     pub fn at_most(&self, part: &str) -> u64 {
-        self.index.words.at_most(part)
+        self.index.at_most(part)
     }
 
     pub fn holding(&self, words: &str) -> impl Iterator<Item = &K> {
@@ -205,9 +277,9 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
         &self,
         parts: impl IntoIterator<Item = &'a str>,
     ) -> impl Iterator<Item = &K> {
-        let found = self.index.holding_each(parts);
-        (0..found.len())
-            .filter_map(move |row| found.at(row))
-            .map(|at| &self.keys[at])
+        let found = self.index.containing(parts);
+        let all = 0..if found.is_none() { self.keys.len() } else { 0 };
+        let kept = found.into_iter().flatten().map(|at| at as usize);
+        all.chain(kept).map(|at| &self.keys[at])
     }
 }

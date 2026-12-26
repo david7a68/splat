@@ -50,8 +50,13 @@ pub(super) struct Goal {
 
 #[derive(Clone, Copy)]
 pub(super) enum Reveal {
-    /// The byte's line stays this far below the column's top.
-    Keep(usize, Pixels),
+    /// Keep the byte's line at this height in the column. Layout itself can change the
+    /// scroll offset before we place the line, so remember the place before layout.
+    Keep {
+        at: usize,
+        top: Pixels,
+        from: Pixels,
+    },
     /// The byte's line comes to the column's top, and a line of the first screen moves nothing.
     Passage(usize),
     Nearest,
@@ -470,13 +475,19 @@ impl NoteState {
             changes.fold(range, |range, (change, _)| change.covering(range))
         };
         match self.reveal {
-            Some(Reveal::Keep(at, top)) => return Some(Reveal::Keep(kept(at..at).start, top)),
+            Some(Reveal::Keep { at, top, from }) => {
+                return Some(Reveal::Keep {
+                    at: kept(at..at).start,
+                    top,
+                    from,
+                });
+            }
             Some(Reveal::Passage(at)) => return Some(Reveal::Passage(kept(at..at).start)),
             Some(Reveal::Nearest | Reveal::Written | Reveal::Start) => return self.reveal,
             None => {}
         }
         let line = self.line_in_view(kept, cx);
-        line.map(|(at, top)| Reveal::Keep(at, top))
+        line.map(|(at, top)| self.keep_line(at, top))
     }
 
     /// The first line in view that `kept` leaves whole: where it is then, and how far it is below
@@ -839,17 +850,19 @@ impl Ed<'_, '_> {
             // The words of a link look as the reader draws them.
             let links = &state.host.links;
             for (range, target) in &state.shown_links {
-                let Some(to) =
-                    markdown_source::resolve(target.clone(), links.from.as_ref(), self.cx)
-                else {
-                    continue;
-                };
-                let missing = field::missing_link(&to, links, self.cx);
+                let to = markdown_source::resolve(target.clone(), links.from.as_ref(), self.cx);
+                let missing = to
+                    .as_ref()
+                    .is_some_and(|to| field::missing_link(to, links, self.cx));
                 let own = |look: &&mut TextDecoration| {
                     range.start <= look.range.start && look.range.end <= range.end
                 };
                 for look in style.decorations.iter_mut().filter(own) {
-                    markdown_source::link_words(&mut look.style, missing);
+                    if to.is_some() {
+                        markdown_source::link_words(&mut look.style, missing);
+                    } else {
+                        look.style.color = None;
+                    }
                 }
                 if missing {
                     state.missing.push(range.clone());
@@ -959,6 +972,11 @@ impl Ed<'_, '_> {
         // Only a selection that a change states moves the view.
         let stated = path.iter().any(|(_, stated)| stated.is_some());
         let view = (!stated).then(|| self.hold_view(&path, self.cx));
+        // Hiding the title moves the paragraph between clicks without changing its words.
+        let click = self
+            .last_click
+            .filter(|_| !source && old < header && self.cache == Some(now.revision))
+            .and_then(|(point, byte)| Some((point, *self.model.read(&byte)?)));
         self.program(|model| {
             if let Some(selection) = model.selection().filter(|_| !known) {
                 model.set_selection(model.caret(selection.head.get()));
@@ -970,9 +988,11 @@ impl Ed<'_, '_> {
         }
         self.cache = Some(now.revision);
         self.picker.follow(now);
+        self.last_click = click
+            .filter(|(_, byte)| self.model.window().holds(byte.get()))
+            .map(|(point, byte)| (point, self.model.stamp(byte)));
         if !known {
             self.pointer = Pointer::Idle;
-            self.last_click = None;
         }
         self.cx.notify();
     }
@@ -1114,7 +1134,8 @@ impl Ed<'_, '_> {
         if let Some(caret) = self.visible_caret(self.cx) {
             let top = caret.top() - self.scroll.bounds().top();
             let at = self.read().caret();
-            self.reveal.get_or_insert(Reveal::Keep(at, top));
+            let view = self.keep_line(at, top);
+            self.reveal.get_or_insert(view);
         }
         self.program(NoteModel::toggle_source);
         self.source_changed();

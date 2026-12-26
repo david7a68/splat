@@ -61,6 +61,13 @@ pub struct Destinations {
     keys: Keys,
     /// The chosen packages that Splat could not read whole. An entry that is not found can be there.
     unread: BTreeSet<Uuid>,
+    /// Why a package choice is uncertain, and the IDs whose choices are still known.
+    uncertain: Option<(String, BTreeSet<Uuid>)>,
+}
+enum Return<'a> {
+    Keep,
+    Hold(&'a str),
+    Move,
 }
 impl SharedEntry {
     fn label(&self) -> String {
@@ -144,6 +151,10 @@ impl Destinations {
         self.unread.extend(packages);
         self
     }
+    pub fn hold_returns(mut self, why: String, known: BTreeSet<Uuid>) -> Self {
+        self.uncertain = Some((why, known));
+        self
+    }
     fn owner(&self, campaign: &Path) -> Result<Uuid, String> {
         if let Some(id) = self.campaign {
             return Ok(id);
@@ -166,10 +177,23 @@ impl Destinations {
             .iter()
             .any(|e| e.selected && Some(e.owner.id) == r.package() && e.entry.id == r.id)
     }
-    /// The campaign does not choose the package of this route now, or the package has no such entry.
-    fn left(&self, r: &Route) -> bool {
-        let read = r.package().is_some_and(|id| !self.unread.contains(&id));
-        read && !self.holds(r)
+    /// Bring a definition back only when we know its package or entry is no longer chosen.
+    fn returning(&self, r: &Route) -> Return<'_> {
+        let Some(id) = r.package() else {
+            return Return::Keep;
+        };
+        if self.holds(r) {
+            return Return::Keep;
+        }
+        if let Some((why, known)) = &self.uncertain
+            && !known.contains(&id)
+        {
+            return Return::Hold(why);
+        }
+        if self.unread.contains(&id) {
+            return Return::Keep;
+        }
+        Return::Move
     }
     fn target(&self, package: Uuid, id: Uuid) -> Result<&SharedEntry, String> {
         let entries: Vec<_> = self
@@ -973,7 +997,7 @@ fn return_groups<'a>(
 ) -> BTreeMap<&'a String, Vec<String>> {
     let mut returning = BTreeMap::new();
     for (key, route) in &manifest.routes {
-        if route.kind == "rule" && destinations.left(route) {
+        if route.kind == "rule" && matches!(destinations.returning(route), Return::Move) {
             returning.insert(key, route);
         }
     }
@@ -1325,6 +1349,7 @@ fn check_with(
         }
         let mut p = Proposal::new(key, &r.name, &r.kind, Move::Unknown, notes.problem(r.id));
         p.from.push((key.clone(), r.clone()));
+        let back = destinations.returning(r);
         if notes.unused(r.id) && !pending.contains(&r.id) {
             p.change = Move::Forget;
             if r.path().is_some() {
@@ -1332,7 +1357,9 @@ fn check_with(
                 p.note = local(r).map(file);
             }
         } else if r.path().is_some() && local(r).is_none() && p.blocked.is_some() {
-        } else if destinations.left(r) {
+        } else if let Return::Hold(why) = back {
+            p.blocked.get_or_insert_with(|| why.to_owned());
+        } else if matches!(back, Return::Move) {
             p.change = Move::ToCampaign;
             let id = campaign_entry_id(owner, key);
             let path = note_path_for(&r.kind, &r.name, id);
@@ -2409,6 +2436,25 @@ mod tests {
         let back = review(root, &none(), &records);
         assert_eq!(back.len(), 1);
         assert_eq!(back[0].change, Move::ToCampaign);
+        // Two routes can point at the same rule. A hold must cover both routes.
+        let mut separate = read_manifest(root);
+        let one = separate.routes.pop_first().unwrap().1;
+        for key in [ACTION, FEATURE] {
+            let mut route = one.clone();
+            route.sources = vec![key.into()];
+            separate.routes.insert(key.into(), route);
+        }
+        let rows = |to: &Destinations| check_with(root, to, &records, &separate).unwrap();
+        let together = rows(&none());
+        assert_eq!(together.len(), 1);
+        assert_eq!(together[0].from.len(), 2);
+        let hold = none().hold_returns("Campaign.md".into(), BTreeSet::new());
+        let held = rows(&hold);
+        assert_eq!(held.len(), 2);
+        for row in held {
+            assert_eq!(row.change, Move::Unknown);
+            assert_eq!(row.blocked.as_deref(), Some("Campaign.md"));
+        }
         assert_eq!(apply(root, &none(), &records, &back).done(), 1);
         let moved = read_manifest(root);
         assert_eq!(moved.routes.len(), 1);

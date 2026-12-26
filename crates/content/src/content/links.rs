@@ -58,6 +58,14 @@ pub fn shown(words: &str) -> Option<&str> {
     rest.ends_with(')').then(|| label.trim())
 }
 
+/// A missing canvas can be repaired, but only a note can be created from a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkFile {
+    Note,
+    Canvas,
+    Attachment,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinkText<'a> {
     pub name: &'a str,
@@ -98,19 +106,27 @@ impl<'a> LinkText<'a> {
 
     /// A wiki link can name an attachment or a canvas. A full stop alone is part of
     /// a note's name, as in `St.Elia`.
-    pub fn other_file(self) -> bool {
+    pub fn file(self) -> LinkFile {
         const OTHER: &[&str] = &[
-            "canvas", "base", "pdf", "htm", "html", "json", "avif", "bmp", "gif", "heic", "heif",
-            "svg", "tif", "tiff", "aac", "flac", "m4a", "mp3", "ogg", "opus", "wav", "webm", "3gp",
-            "mkv", "mov", "mp4", "ogv", "txt", "csv", "tsv", "rtf", "doc", "docx", "odt", "xls",
-            "xlsx", "ods", "ppt", "pptx", "odp", "epub", "zip", "7z", "rar", "tar", "gz",
+            "base", "pdf", "htm", "html", "json", "avif", "bmp", "gif", "heic", "heif", "svg",
+            "tif", "tiff", "aac", "flac", "m4a", "mp3", "ogg", "opus", "wav", "webm", "3gp", "mkv",
+            "mov", "mp4", "ogv", "txt", "csv", "tsv", "rtf", "doc", "docx", "odt", "xls", "xlsx",
+            "ods", "ppt", "pptx", "odp", "epub", "zip", "7z", "rar", "tar", "gz",
         ];
-        self.name.rsplit_once('.').is_some_and(|(_, extension)| {
-            super::art::FORMATS
-                .iter()
-                .chain(OTHER)
-                .any(|format| extension.eq_ignore_ascii_case(format))
-        })
+        let Some((_, extension)) = self.name.rsplit_once('.') else {
+            return LinkFile::Note;
+        };
+        if extension.eq_ignore_ascii_case("canvas") {
+            LinkFile::Canvas
+        } else if super::art::FORMATS
+            .iter()
+            .chain(OTHER)
+            .any(|format| extension.eq_ignore_ascii_case(format))
+        {
+            LinkFile::Attachment
+        } else {
+            LinkFile::Note
+        }
     }
 
     pub fn event(&self) -> Option<&'a str> {

@@ -13,6 +13,8 @@ use std::{
 pub enum Side<'a> {
     Absent,
     Bytes(&'a [u8]),
+    /// A single file written in the background. Only its fingerprint is still in memory.
+    Print(Print),
     Unknown,
 }
 
@@ -114,6 +116,7 @@ pub(crate) fn changed(change: &Change<'_>) {
         }
         held.last = match change.after {
             Side::Bytes(after) => Some(Print::of(after)),
+            Side::Print(print) => Some(print),
             Side::Absent | Side::Unknown => None,
         };
     }

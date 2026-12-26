@@ -3041,7 +3041,17 @@ fn pictures_and_entries_go_where_they_are_dropped() {
     };
     assert_ne!(near(&before), near(&now), "the caret of the drop is drawn");
     assert_eq!(bench.selection(), 0..4);
-    bench.release_files(at);
+    let notes = bench.campaign().path.join("Notes");
+    let copy = notes.join("Ford.png");
+    bench.in_window(|window, cx| {
+        let drop = gpui::FileDropEvent::Submit { position: at };
+        window.dispatch_event(gpui::PlatformInput::FileDrop(drop), cx);
+        assert!(
+            !copy.exists(),
+            "the drop must return before saving the image"
+        );
+    });
+    assert_eq!(std::fs::read(&copy).unwrap(), png);
     let words = "Seen by the ![[Notes/Ford.png]]ford.\n\n> [!note] Map\n> Here";
     bench.expect_words(words);
     // Two files are one step, each on its own line, inside the callout.
@@ -3072,6 +3082,12 @@ fn pictures_and_entries_go_where_they_are_dropped() {
     let address = url::Url::from_file_path(&mill).unwrap().to_string();
     bench.set("Map: «here»");
     bench.clip(ClipboardItem::new_string(address.clone()));
+    // A move before the save finishes must not replace either the old or the new selection.
+    bench.type_then_press_unsettled("", "ctrl-v left");
+    bench.expect("Map: ‸here");
+    assert!(!notes.join("Mill 1.png").exists(), "no stray copy");
+    assert_eq!(std::fs::read(notes.join("Mill.png")).unwrap(), png);
+    bench.select(5..9, false);
     bench.press("ctrl-v");
     let pasted = bench.words();
     assert!(
@@ -3700,11 +3716,26 @@ fn menus_of_a_link_and_of_selected_words() {
     bench.expect_unclipped("Choose existing");
     bench.press("escape");
     // The paragraph with the caret draws its links and marks as the others do: no word moves.
-    bench.load("See [[Nowhere]] and [[Verori]] at the ==old== mill.\n\nAsh");
+    bench.load(
+        "See [[Nowhere]] and [[Verori]] at the ==old== mill. Read [[Guide.pdf|the guide]].\n\nAsh",
+    );
     let places = ["Nowhere", "Verori", "old", "mill"].map(|word| bench.of(word));
     let looks = [("Ash", "09-links-drawn"), ("mill", "10-links-open")].map(|(word, name)| {
         bench.click_word(word);
         bench.capture(&format!("note-menus__{name}__960x1080"));
+        let guide = bench.of("the guide");
+        let [from, to] = [guide, guide + "the guide".len()].map(|at| bench.at(at));
+        let area = Bounds::from_corners(from - point(px(0.), px(8.)), to + point(px(0.), px(8.)));
+        let picture = bench.screenshot();
+        let c = crate::gui::theme::colors();
+        assert!(
+            bench.paints(&picture, area, c.text),
+            "{name}: plain handout label"
+        );
+        assert!(
+            !bench.paints(&picture, area, c.accent),
+            "{name}: handout in link colour"
+        );
         let dots = ["Nowhere", "Verori"].map(|word| bench.dotted(word));
         assert_eq!(
             dots,

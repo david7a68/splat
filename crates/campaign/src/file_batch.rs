@@ -274,18 +274,46 @@ pub fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
     create_dated(path, bytes, None)
 }
 
+/// A whole new file waiting for its owner to accept it. Dropping it cancels the write.
+pub struct Creation {
+    path: PathBuf,
+    temp: TempPath,
+    print: Print,
+}
+
+impl Creation {
+    pub fn prepare(path: &Path, bytes: &[u8]) -> io::Result<Self> {
+        Ok(Self {
+            path: path.to_owned(),
+            temp: staged(path, bytes)?.into_temp_path(),
+            print: Print::of(bytes),
+        })
+    }
+
+    /// Keep what Undo needs, without reading a large file again.
+    pub fn publish(self) -> Result<(PathBuf, Print), FileFault> {
+        publish(&self.path, self.temp, Side::Print(self.print))
+            .map_err(|error| FileFault::write(&self.path, &error))?;
+        Ok((self.path, self.print))
+    }
+}
+
 #[allow(
     clippy::disallowed_methods,
     reason = "the one creation of a new campaign file: a no-clobber rename"
 )]
+fn publish(path: &Path, temp: TempPath, after: Side<'_>) -> io::Result<()> {
+    temp.persist_noclobber(path).map_err(|e| e.error)?;
+    counted(path, Side::Absent, after);
+    Ok(())
+}
+
 pub fn create_dated(path: &Path, bytes: &[u8], modified: Option<SystemTime>) -> io::Result<()> {
     let temp = staged(path, bytes)?;
     if let Some(at) = modified {
         temp.as_file().set_modified(at)?;
     }
-    temp.persist_noclobber(path).map_err(|e| e.error)?;
-    counted(path, Side::Absent, Side::Bytes(bytes));
-    Ok(())
+    publish(path, temp.into_temp_path(), Side::Bytes(bytes))
 }
 
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {

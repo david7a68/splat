@@ -142,16 +142,19 @@ fn same_identity(a: &Item, b: &Item) -> bool {
         && a.origin == b.origin
 }
 
-pub(super) fn walk_stamps(
-    modules: &[Module],
-    campaign: Option<&Campaign>,
-) -> HashMap<PathBuf, world::Stamp> {
-    let mut stamps = HashMap::new();
-    for root in campaign
+pub(super) fn roots<'a>(
+    modules: &'a [Module],
+    campaign: Option<&'a Campaign>,
+) -> impl Iterator<Item = &'a PathBuf> {
+    campaign
         .map(|c| &c.path)
         .into_iter()
         .chain(modules.iter().map(|m| &m.path))
-    {
+}
+
+fn walk_stamps(modules: &[Module], campaign: Option<&Campaign>) -> HashMap<PathBuf, world::Stamp> {
+    let mut stamps = HashMap::new();
+    for root in roots(modules, campaign) {
         world::stamps(root, &mut stamps);
     }
     stamps
@@ -434,7 +437,8 @@ impl ContentIndex {
     }
 
     pub fn checked(self: &Arc<Self>) -> Result<Arc<Self>, String> {
-        match self.changed_on_disk() {
+        // A check before a write or Undo is independent of the window's watcher.
+        match self.changed_on_disk(None) {
             Changed::Nothing => Ok(Arc::clone(self)),
             Changed::Notes(files) => self.follow_files(&files).map(Arc::new),
             Changed::Everything => {
@@ -485,18 +489,39 @@ impl ContentIndex {
             && self.template_hints != crate::note_template::hints(files)
     }
 
-    fn moved_files(&self) -> Vec<PathBuf> {
-        let now = walk_stamps(&self.modules, self.campaign.as_ref());
-        let seen = self.files_seen.iter();
-        let gone = seen.filter(|(path, stamp)| now.get(*path) != Some(stamp));
-        let new = now
-            .keys()
-            .filter(|path| !self.files_seen.contains_key(*path));
-        gone.map(|(path, _)| path).chain(new).cloned().collect()
+    fn moved_files(&self, mut watches: Option<&mut watch::Watches>) -> Vec<PathBuf> {
+        let mut moved = Vec::new();
+        for root in roots(&self.modules, self.campaign.as_ref()) {
+            if let Some(paths) = watches.as_mut().and_then(|watch| watch.paths(root)) {
+                for path in paths.into_iter().filter(|path| world::tracked(path)) {
+                    let now = if path.is_symlink() {
+                        None
+                    } else {
+                        world::Stamp::at(&path)
+                    };
+                    if self.files_seen.get(&path) != now.as_ref() {
+                        moved.push(path);
+                    }
+                }
+                continue;
+            }
+            let mut now = HashMap::new();
+            world::stamps(root, &mut now);
+            // A folder without a watch need not visit another folder's entries.
+            let seen = self.files_seen.range(root.clone()..);
+            for (path, stamp) in seen.take_while(|(path, _)| path.starts_with(root)) {
+                if now.remove(path).as_ref() != Some(stamp) {
+                    moved.push(path.clone());
+                }
+            }
+            moved.extend(now.into_keys());
+        }
+        moved
     }
-    pub(super) fn changed_on_disk(&self) -> Changed {
+
+    pub(super) fn changed_on_disk(&self, watches: Option<&mut watch::Watches>) -> Changed {
         let mut changed = Changed::Nothing;
-        for file in self.moved_files() {
+        for file in self.moved_files(watches) {
             let own = self.campaign.iter();
             let modules = self.modules.iter();
             let mut roots = own
@@ -697,7 +722,7 @@ impl ContentIndex {
         &self,
         owner: OwnerKey,
         path: &str,
-        seen: &mut imbl::HashMap<PathBuf, world::Stamp>,
+        seen: &mut imbl::OrdMap<PathBuf, world::Stamp>,
     ) -> Option<(Option<usize>, Option<Item>)> {
         let own = matches!(owner, OwnerKey::Campaign(_));
         let root = match owner {
