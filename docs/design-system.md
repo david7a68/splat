@@ -4163,14 +4163,21 @@ session's Timeline events with their results, else the first written line. **Car
 
 - the recap, as the embed `![[<note>#What happened]]`. While **What happened** is empty, it is the processed
   recap under a line that says it was written automatically; the embed replaces it later.
-- the plan lines without a tick, each with its nested lines.
+- unfinished plan items, with their nested directions. An open scene leaves its completed tasks and
+  played fights behind. A pending fight or group can outlive its parent. Its directions follow it.
+  A tick on a fight link does not record play. The carried link starts unticked.
+  Keep a list item with words outside its links, including directions under a link.
+  Keep the link with any open task or pending fight or group under it. Skip empty items
+  and references that stand alone after completed work is removed.
 - the open threads.
 
 Where there is room, the parts are named beside the button. When a line of the last plan can name a fight, the
 button waits until Splat has read the campaign's fights, and says why it waits. It is offered for the current
 session and for the newest until a fight is played, a run is open or a recording is live. All parts go in, or
 none: a code block that is not closed in the last note stops the act, with the reason. The note's `carried_from`
-and `carried_parts` properties record it. The result has an Undo.
+and `carried_parts` properties record it. Check both notes' IDs and carry properties before
+offering the action and again before writing. If a value is wrong, name the file and leave both notes
+unchanged. The result has an Undo.
 
 **Delete session.** The act is in the session's menu and in its row's menu. One file goes to the Trash at once,
 and the result says what stays (its fights and recordings) with an Undo. Splat asks first when several files
@@ -4271,9 +4278,10 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
 - Ctrl+Z and Ctrl+Shift+Z step through the draft's edits over all blocks. A pause of 1.5 seconds, a space after
   80 bytes, or a paste starts a new step. In a session, an edit in the note and a line added
   through `Draft::insert` both make steps. These include a scene tick and a fight added from the
-  picker. Saving keeps the steps. A separate action that rewrites the note ends both Undo and
-  Redo for typing. Examples include moving or removing a plan item, adding rewards, updating
-  event links and **Carry over**. A named Undo or Redo that rewrites the note also ends the
+  picker. Undo in the note also takes away the insertion's result and named Undo. Local Redo
+  restores the entry in **Recent actions**. Saving keeps the steps. A separate action that rewrites
+  the note ends both Undo and Redo for typing. Examples include moving or removing a plan item,
+  adding rewards, updating event links and **Carry over**. A named Undo or Redo that rewrites the note also ends the
   typing history, even for an insertion. Loading another version of the file ends it too.
   Opening another session normally ends the typing history. Splat can keep the draft for a
   live rewards Undo while the session ID is unique, the draft is saved and the file still holds
@@ -4453,7 +4461,8 @@ and the DM stays in the plan. Its first Undo takes out the row, and the next one
 turn, and refuses with the name of the file when another one has the encounter's ID by then.
 In **Group** a new name has **Create group**. A group needs a creature, so it opens in
 Encounters with that name and the keyboard in the search, and its first save adds it to the plan.
-**Scene** opens a field below the rows; Enter writes `- [ ] <words>` in the plan section and brings the line into view in the note.
+**Scene** opens a field under the Add strip. Enter writes `- [ ] <words>` in the plan section.
+The note shows that line while the keyboard stays in the field for the next scene.
 Unfinished words stay with their session. **Rest** asks when the rest is: **Later** adds a task to the plan, which is also a row of **Events** until it is ticked,
 **Already taken** adds an event to the Timeline, and **Now** rests the party in play. The heading of **Now** says
 where that rest goes (`party_rest_goes`). **More to add** offers **Start Day N**, Travel or a Major event on the
