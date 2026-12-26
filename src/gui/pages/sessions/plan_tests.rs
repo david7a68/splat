@@ -1407,6 +1407,11 @@ fn travel_checks_in_the_plan() {
     shell.capture("travel-checks__01-travel-checks-rolled__1200x800");
     shell.click("Plan “Shrine of Cinders”");
     shell.expect_in_note("[[Shrine of Cinders]] <!--", "the line names its check");
+    let start = "Start fight: Shrine of Cinders";
+    shell.expect_focus(start);
+    let button = shell.expect_unclipped(start);
+    let undo = shell.expect_unclipped("Undo add Shrine of Cinders");
+    assert!(button.bottom() <= undo.top() || undo.bottom() <= button.top());
     shell.capture("travel-checks-plan__04-plan-answer-in-session-plan__1200x800");
     shell.click("Clear the check for Day 2");
     assert_eq!(event(&mut shell).checks.len(), 1);

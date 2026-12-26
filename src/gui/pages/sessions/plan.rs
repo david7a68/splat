@@ -933,7 +933,7 @@ impl Draw<'_> {
         let button = if bare {
             let start = kit::MenuItem::new("Start fight").icon(icons::RUN);
             items.insert(0, start.blocked(why).on_click(go(cx, to)));
-            action(format!("plan-fight-edit-{}", line.key), "Edit")
+            action(format!("plan-action-{}", line.key), "Edit")
                 .name(format!("Edit encounter {}", line.name))
                 .on_click(go(cx, PlanAct::EditEncounter(fight.id)))
         } else {
@@ -982,7 +982,7 @@ impl Draw<'_> {
         let act = if joins {
             let item = kit::MenuItem::new("Edit group").icon(icons::EDIT);
             items.push(item.blocked(blocked).on_click(edit));
-            action(format!("plan-group-join-{key}"), "Add to fight…")
+            action(format!("plan-action-{key}"), "Add to fight…")
                 .icon(icons::ADD)
                 .name(format!("Add {name} to fight"))
                 .blocked(join_blocked)
@@ -992,7 +992,7 @@ impl Draw<'_> {
                 true => "Edit",
                 false => "Edit group",
             };
-            action(format!("plan-group-edit-{key}"), word)
+            action(format!("plan-action-{key}"), word)
                 .name(format!("Edit group {name}"))
                 .blocked(blocked)
                 .on_click(edit)
@@ -1046,6 +1046,10 @@ fn plan_rows(
             Some(Reveal::File(file)) => row_of(file),
             reveal => reveal,
         };
+        let command = match &reveal {
+            Some(Reveal::Check(name, mark)) => rows.check_key(name, mark),
+            _ => None,
+        };
         let count = events.len() + rows.list.len();
         if matches!(reveal, Some(Reveal::AfterRemoval(_))) && count == 0 {
             kit::pane_step::request(id("plan-add-fight-button"), window, cx);
@@ -1072,6 +1076,7 @@ fn plan_rows(
                 Some(Reveal::Row(key) | Reveal::Focus(key)) => *key == line.key,
                 Some(Reveal::Added) => slot + 1 == count,
                 Some(Reveal::File(_)) => false,
+                Some(Reveal::Check(..)) => command.as_ref() == Some(&line.key),
                 Some(Reveal::AfterRemoval(at)) => {
                     kit::pane_step::neighbor(*at, count) == Some(slot)
                 }
@@ -1079,7 +1084,9 @@ fn plan_rows(
             };
             if asked && !matches!(reveal, Some(Reveal::Row(_))) {
                 // An ambiguous file has a static title and only a menu.
-                let part = if line.title.is_some() {
+                let part = if command.is_some() {
+                    "action"
+                } else if line.title.is_some() {
                     "menu-button"
                 } else {
                     "row"

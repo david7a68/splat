@@ -4699,9 +4699,11 @@ Size **Roll all** to its words. Explain that earlier rolls stay only once there 
 The form and the **Events** row show one line for each check. Before the first day, use
 `At departure` or `After 8 hours`. Once the clock starts, use `Day 3` or `Day 3, 08:00`. The DM rolls it,
 types a roll, or rolls all empty lines. A result that links an encounter or a group offers **Plan “<name>”**,
-which adds it to the plan of the journey's session. Splat rolls and offers; it never plans or starts a fight
-itself. After a change of the length, a result with no line stays under `Outside this journey now` until the DM
-clears it. A journey of more than 31 checks must be split.
+which adds it to the plan of the journey's session. Each check can have one pending line for that fight.
+A group has one row. Add a fight before the first one still to come, ahead of its whole scene when nested.
+In **Events**, keep the journey open and give the new row's main action the keyboard.
+Splat only plans or starts a fight when the DM asks. After a change of the length, a result with no line
+stays under `Outside this journey now` until the DM clears it. Split a journey with more than 31 checks.
 
 **Order and delete.** **Move up** and **Move down** (Alt+Up, Alt+Down) or **Place after** change the
 order. While filters hide the next event, the act waits and says so. Text that the DM indented below an event in

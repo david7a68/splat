@@ -226,6 +226,8 @@ pub struct Rows {
     /// None for a view with no session note. An unreadable map cannot act as an empty one.
     pub(super) carried: Option<FightLinks>,
     pub(super) started: HashSet<Uuid>,
+    /// The first pending row for a file, and the row for each travel check.
+    pub(super) planned: HashMap<(Target, Option<checks::RoadMark>), usize>,
     pub changes: Vec<LogLine>,
     /// The Timeline events that the note has: it links them, or What happened has a line for them.
     pub in_note: HashSet<String>,
@@ -683,11 +685,21 @@ impl Rows {
             }
         }
 
-        for row in &mut list {
-            if let What::Fight(at, _) = row.what
-                && fights[&at] == 1
-            {
-                row.ordinal = 0;
+        let mut planned = HashMap::new();
+        for (slot, row) in list.iter_mut().enumerate() {
+            let target = match row.what {
+                What::Fight(at, _) => {
+                    if fights[&at] == 1 {
+                        row.ordinal = 0;
+                    }
+                    Target::Fight(at)
+                }
+                What::Group(at) => Target::Group(at),
+                _ => continue,
+            };
+            planned.entry((target, None)).or_insert(slot);
+            if let Some(mark) = row.link.as_ref().and_then(|link| link.mark.as_ref()) {
+                planned.entry((target, Some(mark.clone()))).or_insert(slot);
             }
         }
         let last = book.shape().last_play;
@@ -702,6 +714,7 @@ impl Rows {
             started: matching
                 .map(|(played, _)| played.started)
                 .unwrap_or_default(),
+            planned,
             changes,
             in_note: note.linked.iter().cloned().collect(),
             continues,
@@ -719,18 +732,25 @@ impl Rows {
         local(run, self.carried.as_ref()?.as_ref().ok()?)
     }
 
-    /// None when the name is ambiguous or the fight links cannot be read.
-    pub fn plans(&self, name: &str) -> Option<bool> {
+    /// One line per check for a fight. A group has one row in the whole plan.
+    fn planned_row(&self, found: Target, mark: Option<&checks::RoadMark>) -> Option<&Row> {
+        let mark = mark.filter(|_| matches!(found, Target::Fight(_)));
+        let slot = *self.planned.get(&(found, mark.cloned()))?;
+        self.list.get(slot)
+    }
+
+    pub fn plans(&self, name: &str, mark: Option<&checks::RoadMark>) -> Option<bool> {
         let found = *self.targets.resolve(name).one()?;
         if self.fight_problem().is_some() && matches!(found, Target::Fight(_)) {
             return None;
         }
-        let is_it = |row: &Row| match row.what {
-            What::Fight(at, _) => found == Target::Fight(at),
-            What::Group(at) => found == Target::Group(at),
-            _ => false,
-        };
-        Some(self.list.iter().any(is_it))
+        Some(self.planned_row(found, mark).is_some())
+    }
+
+    pub fn check_key(&self, name: &str, mark: &checks::RoadMark) -> Option<String> {
+        let found = *self.targets.resolve(name).one()?;
+        let row = self.planned_row(found, Some(mark))?;
+        Some(row.id.key(row.number))
     }
 
     /// Freeze the first free line before starting a fight outside the plan.
@@ -1036,6 +1056,8 @@ pub enum Reveal {
     Focus(String),
     /// `Focus` for the first row of this encounter or group.
     File(Uuid),
+    /// The main action of the line that a travel check added.
+    Check(String, checks::RoadMark),
     Added,
     AfterRemoval(usize),
 }

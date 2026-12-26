@@ -1466,6 +1466,20 @@ fn a_journeys_checks() {
     };
     assert!(planned());
 
+    // The same encounter on Day 1 has its own Plan button and Undo.
+    shell.replace_in("Enter a roll for Day 1", "16");
+    shell.press("enter");
+    shell.click("Plan “Bridge Ambush”");
+    let count = || {
+        fs::read_to_string(&note)
+            .unwrap()
+            .matches("[[Bridge Ambush]]")
+            .count()
+    };
+    assert_eq!(count(), 2);
+    shell.click("Undo add Bridge Ambush");
+    assert_eq!(count(), 1);
+    shell.click("Clear the check for Day 1");
     shell.replace_in("How long", "1 day");
     shell.expect_words("Outside this journey now");
     shell.update_and_notify(|root| {
