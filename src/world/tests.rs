@@ -3612,5 +3612,12 @@ fn a_name_from_the_file_replaces_a_heading_with_other_capitals() {
             after.contains("\n# Vane\n\nKeeps the gate.\n") && !after.contains(&old),
             "the title in the note gets the new name too: {after}"
         );
+        desk.load();
+        desk.undo().unwrap();
+        assert_eq!(desk.read(VANE), text);
+        desk.load();
+        desk.type_text(VANE, "Watches the gate.\n");
+        desk.reader.texts().save_pending();
+        assert_eq!(desk.read(VANE), text.replace("Keeps", "Watches"));
     }
 }

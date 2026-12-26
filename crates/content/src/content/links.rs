@@ -101,7 +101,9 @@ impl<'a> LinkText<'a> {
     pub fn other_file(name: &str) -> bool {
         const OTHER: &[&str] = &[
             "canvas", "base", "pdf", "avif", "bmp", "gif", "svg", "tif", "tiff", "flac", "m4a",
-            "mp3", "ogg", "opus", "wav", "webm", "3gp", "mkv", "mov", "mp4", "ogv",
+            "mp3", "ogg", "opus", "wav", "webm", "3gp", "mkv", "mov", "mp4", "ogv", "txt", "csv",
+            "tsv", "rtf", "doc", "docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub",
+            "zip", "7z", "rar", "tar", "gz",
         ];
         name.rsplit_once('.').is_some_and(|(_, extension)| {
             super::art::FORMATS
