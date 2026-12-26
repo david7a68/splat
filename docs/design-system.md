@@ -4163,8 +4163,9 @@ session's Timeline events with their results, else the first written line. **Car
 - unfinished plan items, with their nested directions. An open scene leaves its completed tasks and
   played fights behind. A pending fight or group can outlive its parent. Its directions follow it.
   A tick on a fight link does not record play. The carried link starts unticked.
-  Keep a list item with words outside its links. Skip empty items and lists of references alone,
-  except for open tasks and links to known fights or groups.
+  Keep a list item with words outside its links, including directions under a link.
+  Keep the link with any open task or pending fight or group under it. Skip empty items
+  and references that stand alone after completed work is removed.
 - the open threads.
 
 Where there is room, the parts are named beside the button. When a line of the last plan can name a fight, the

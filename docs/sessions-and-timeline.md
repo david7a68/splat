@@ -180,7 +180,8 @@ written line of the note, in that order. Until you play a fight or record, selec
 forward the recap link, unfinished plan items and open threads. Nested directions come
 with their item. Played fights stay behind, even in an open scene. A fight you still
 have to play comes over even if you ticked it. A list item such as `Meet [[Hobb]] at the mill`
-comes over with its links. For a link to a person or place on its own, make it an open task.
+comes over with its links. If you put directions under `[[Hobb]]`, the link comes with them.
+To bring a link to a person or place on its own, make it an open task.
 Splat skips empty items. It brings all the unfinished work or gives a reason and brings none.
 The previous session stays as it was. The result has an Undo.
 

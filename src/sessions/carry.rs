@@ -211,15 +211,10 @@ fn to_come(
             }
         } else if unread.is_none() && task.is_some_and(|(done, _)| done) {
             Part::Done
-        } else if unread.is_some()
-            || task.is_some()
-            || item_words(line).is_some_and(|words| {
-                !matches!(words.trim(), "[ ]" | "[x]" | "[X]") && has_prose(words)
-            })
-        {
+        } else if unread.is_some() || task.is_some() {
             Part::Open(line.to_owned())
         } else {
-            Part::Detail
+            Part::ordinary(line)
         };
         items.line(line, part);
     }
@@ -229,7 +224,26 @@ fn to_come(
 enum Part {
     Open(String),
     Done,
+    Reference,
+    Direction,
     Detail,
+}
+
+impl Part {
+    fn ordinary(line: &str) -> Self {
+        let trimmed = line.trim_start();
+        let item = item_words(trimmed);
+        let words = item.unwrap_or(trimmed).trim();
+        if words.is_empty() || matches!(words, "[ ]" | "[x]" | "[X]") {
+            return Self::Detail;
+        }
+        match (line == trimmed && item.is_some(), has_prose(words)) {
+            (true, true) => Self::Open(line.to_owned()),
+            (true, false) => Self::Reference,
+            (false, true) => Self::Direction,
+            (false, false) => Self::Detail,
+        }
+    }
 }
 
 /// An ordinary direction follows its enclosing plan item. A task or a fight can
@@ -243,6 +257,8 @@ struct Parent {
 #[derive(Default)]
 struct Items {
     lines: Vec<String>,
+    // A reference at the start of an item waits for a direction that survives play.
+    reference: Option<String>,
     parents: Vec<Parent>,
     gap: String,
 }
@@ -256,6 +272,9 @@ impl Items {
             return;
         }
         let indent = line.len() - words.len();
+        if indent == 0 {
+            self.reference = None;
+        }
         while self.parents.pop_if(|item| item.indent >= indent).is_some() {}
         let parent = self.parents.last();
         let cut = parent.map_or(indent, |p| {
@@ -267,10 +286,11 @@ impl Items {
         });
         let kept = match &part {
             Part::Open(words) => Some(words.as_str()),
+            Part::Reference => Some(line),
             Part::Done => None,
-            Part::Detail => parent.filter(|p| p.kept).map(|_| line),
+            Part::Direction | Part::Detail => parent.filter(|p| p.kept).map(|_| line),
         };
-        if !matches!(part, Part::Detail) {
+        if !matches!(part, Part::Direction | Part::Detail) {
             self.parents.push(Parent {
                 indent,
                 cut,
@@ -278,8 +298,15 @@ impl Items {
             });
         }
         if let Some(line) = kept {
-            if cut < indent
-                && let Some(last) = self.lines.last_mut()
+            if matches!(part, Part::Open(_) | Part::Direction)
+                && let Some(reference) = self.reference.take()
+            {
+                self.lines.push(reference);
+            }
+            if matches!(part, Part::Reference) {
+                self.reference = Some(line.to_owned());
+            } else if cut < indent
+                && let Some(last) = self.reference.as_mut().or_else(|| self.lines.last_mut())
             {
                 last.push_str(&self.gap);
                 last.push('\n');
@@ -395,8 +422,7 @@ impl Offer {
     }
 }
 
-fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
-    let note = markers(text).ok_or(ActFault::LineChanged)?;
+fn apply_carry(text: &str, source: &Source, note: Carried) -> Result<(String, String), ActFault> {
     let offer = note.offer(text, source).ok_or(ActFault::LineChanged)?;
     let (prefix, body) = split_note(text).unwrap_or(("", text));
     let mut body = body.to_owned();
@@ -522,12 +548,15 @@ impl Sessions {
             }
             Some(Ok(now)) => now,
         };
-        let Some(draft) = self.draft.as_mut() else {
+        let (Some(draft), Some(folder)) = (self.draft.as_mut(), self.folder.as_deref()) else {
             return;
         };
+        let path = draft.path.clone();
         let mut said = String::new();
         let result = draft.apply_with_properties(session, |text| {
-            let (text, words) = carry(text, &source)?;
+            // The draft may have followed an outside change since the offer.
+            let note = checked_markers(text, &path, folder, session).map_err(ActFault::Why)?;
+            let (text, words) = apply_carry(text, &source, note)?;
             said = words;
             Ok(text)
         });
@@ -538,7 +567,17 @@ impl Sessions {
             }
             Err(fault) => {
                 let why = fault.words();
-                self.acts.refuse(format!("Nothing was carried over. {why}"));
+                let file = path.strip_prefix(folder).unwrap_or(&path).display();
+                let message = match fault {
+                    ActFault::Changed
+                    | ActFault::Missing
+                    | ActFault::OtherNote
+                    | ActFault::Unreadable => {
+                        format!("Nothing was carried over. Check {file}. {why}")
+                    }
+                    _ => format!("Nothing was carried over. {why}"),
+                };
+                self.acts.refuse(message);
             }
         }
     }
@@ -707,6 +746,10 @@ mod tests {
     use super::super::tests::{note_in as note, says, typed, undo};
     use super::*;
     use crate::{sessions::Draft, timeline::Kind};
+
+    fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
+        apply_carry(text, source, markers(text).ok_or(ActFault::LineChanged)?)
+    }
 
     const LAST: &str = "## Recap of last time\n\nThe party left at dawn.\n\n\
         ## Plan for tonight\n\n- [[Bridge Ambush]]\n- [[Ford Ambush]]\n- [x] [[Shrine of Cinders]]\n\
@@ -1219,8 +1262,7 @@ mod tests {
             assert!(page.open_plan(&book, plan, None).list.is_empty());
         });
 
-        // A mistaken carry property can contain the DM's own words. A stale press
-        // must leave those words in place as well as the rest of tonight's note.
+        // A mistaken property can be present at the offer or arrive just before the press.
         for field in [
             "carried_parts: [my notes]",
             "carried_parts: my notes",
@@ -1235,6 +1277,20 @@ mod tests {
             let file = tonight.path.file_name().unwrap().to_str().unwrap();
             assert!(listed.unwrap().unwrap_err().contains(file));
             assert!(says(&page, "Nothing was carried over.") && says(&page, file));
+
+            fs::write(&tonight.path, &before).unwrap();
+            let mut page = open_page();
+            assert_eq!(offer(&mut page, &book), Some(Ok("2 plan lines".into())));
+            fs::write(&tonight.path, &bad).unwrap();
+            carry_over(&mut page, &book);
+            assert_eq!(read(), bad, "{field}");
+            assert_eq!(fs::read_to_string(&last.path).unwrap(), from);
+            let notice = &page.acts.newest_first().next().unwrap().words;
+            assert!(notice.starts_with("Nothing was carried over."), "{notice}");
+            assert!(
+                notice.contains(file) && notice.contains("carried_parts"),
+                "{notice}"
+            );
         }
 
         // A sync tool can replace the file after the offer appears. The words
@@ -1301,6 +1357,29 @@ mod tests {
         // A list of references is not an instruction. An open task is explicit.
         let links = "- [[Hobb]]\n1. [[Hobb]] [[Wren]]\n- [ ] [[Wren]]";
         assert_eq!(pending(links, 0), "- [ ] [[Wren]]");
+        // A link inserted from the canvas can be the parent of the instruction.
+        for item in [
+            "- [[Hobb]]\n  - he wants the ledger",
+            "1) [[NPCs/Hobb|The miller]] [[Wren]]\n\n   * bring the key",
+            "+ [[Wren]]\n  Meet before noon",
+            "* [[Hobb]]\n  - [[Wren]]\n    - Ask about the road",
+            "- [[Hobb]]\n  - [ ] Talk to Wren",
+            "- [[Hobb]]\n  - [[Ford Ambush]]\n    - at the mill",
+        ] {
+            assert_eq!(pending(item, 0), item);
+            let between = format!("- Buy rope\n{item}\n- Buy oil");
+            assert_eq!(pending(&between, 0), between);
+        }
+        for skipped in [
+            "- [[Hobb]]\n  - [[Wren]]",
+            "- [[Hobb]]\n  - [x] Talk to Wren\n    - by noon",
+            "- [[Hobb]]\n  - [[Ford Ambush]]\n    - at the mill",
+        ] {
+            assert_eq!(pending(skipped, 1), "");
+            assert_eq!(pending(&format!("{skipped}\n- Buy oil"), 1), "- Buy oil");
+        }
+        let mixed = "- [[Hobb]]\n  - [[Ford Ambush]]\n    - at the mill\n  - bring the ledger";
+        assert_eq!(pending(mixed, 1), "- [[Hobb]]\n  - bring the ledger");
         assert_eq!(pending("- \n- [ ] \n+ [x] ", 0), "");
 
         let dir = tempfile::tempdir().unwrap();
