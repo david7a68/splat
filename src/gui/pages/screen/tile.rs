@@ -231,6 +231,9 @@ pub(super) fn render(
     // The names come first: the tab's menu has the settings too.
     let names = tab_names.as_ref();
     let names = names.map_or(title_width, tabs::Names::width);
+    // A Section's status can give up its words before a tab gives up its name.
+    let section = matches!(kind, Some(Kind::Section(_) | Kind::CurrentScene));
+    let title_width = if section { names } else { title_width };
     let settings = active.as_ref().filter(|(_, kind)| {
         let fits = !has_strip || line >= names + CONTROL * 4.;
         !arranging && !temporary && matches!(kind, Kind::Section(_)) && fits
@@ -386,11 +389,14 @@ pub(super) fn render(
         let digit = kit::text(Type::Small, c.muted, number.to_string());
         kit::target(div().pr(XS).child(digit), format!("Tile number {number}"))
     });
+    // The scroll bar starts below the title. Use the full line in a narrow Section strip.
+    let close =
+        compact && has_strip && !arranging && !searching && matches!(kind, Some(Kind::Section(_)));
     let actions = (!view.actions.is_empty()).then(|| {
         kit::flex_row()
             .flex_none()
             .items_center()
-            .gap(XS)
+            .gap(if close { px(0.) } else { XS })
             .children(view.actions)
     });
     // On a line of their own the words start where the title starts.
@@ -413,7 +419,11 @@ pub(super) fn render(
         .gap(if tight { px(0.0) } else { S })
         .h(TITLE_LINE)
         .flex_none()
-        .pr(theme::SCROLL_BAR_WIDTH)
+        .pr(if close {
+            px(0.)
+        } else {
+            theme::SCROLL_BAR_WIDTH
+        })
         .children(digit)
         .child(div().flex_1().min_w_0().child(heading))
         .children(beside)

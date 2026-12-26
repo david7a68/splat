@@ -674,6 +674,12 @@ fn controls<V: Host>(
     let (bar, reason) = kit::SaveBar::new("g-draft", "Save encounter", &save)
         .on_discard(press(cx, "Discard"))
         .reason_line(Some(review));
+    let words = "- [ ] Check the ferry toll.";
+    let hint = "Play this session to change tasks.";
+    let answer = kit::on_act(cx, move |root| root.gallery_mut().record(hint));
+    let task = kit::TileProse::new("g-task".into(), words, Default::default())
+        .on_task_press(Some(hint), move |_, window, cx| answer(window, cx))
+        .section(0..words.len(), &Default::default(), |_, _, _| {});
     let controls = v_flex()
         .gap(S)
         .child(kit::field(
@@ -705,7 +711,8 @@ fn controls<V: Host>(
                     .flex_1()
                     .min_w_0()
                     .child(messages)
-                    .child(undo_pane("Ash", px(320.), "Undo remove Ash", cx)),
+                    .child(undo_pane("Ash", px(320.), "Undo remove Ash", cx))
+                    .child(task),
             )
             .child(controls.flex_1().min_w_0()),
     );

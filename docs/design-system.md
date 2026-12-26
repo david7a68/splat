@@ -344,7 +344,7 @@ Read the part's doc comment and its callers. See
 | Put controls in one line of facts | [`fact::dotted_line`](../src/gui/kit/fact.rs) wraps the facts and draws `·` only between two facts of one line. `fact::dotted_facts` also gives each fact its room and shrinks with its row | Supply the facts. In `dotted_line` each one ends with `XS` of room |
 | Show HP | [`hp::readout`](../src/gui/kit/hp.rs) draws lost HP with more weight, and the current, the maximum and the temporary HP on one baseline. `hp::beside` puts another word on it. `hp::current_type` is the type to measure with | Current and maximum HP |
 | Edit a short preview | [`markdown::card`](../src/gui/kit/markdown/card.rs) fits complete lines and maps a press to the Markdown byte | Supply room after the title, properties and actions and open the editor there |
-| Show prose in a DM screen tile | [`TileProse`](../src/gui/kit/markdown/tile.rs) sets the measure, the headings and the tables of a tile | Supply the note and its actions |
+| Show prose in a DM screen tile | [`TileProse`](../src/gui/kit/markdown/tile.rs) sets the measure, headings and tables. A task shows its hint on focus and hover | Supply the note, its actions and the reason when a task must wait |
 | Inspect a map or picture | [`markdown::image_preview(id, path, name, PictureForm)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size. Use `markdown::framed_image` to fit the picture to a document’s frame. Both open the same viewer as a Markdown figure. Use `picture` for a noninteractive background | A stable id, local file, label and thumbnail size or frame |
 | Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface with no box and no focus ring, because the text cursor shows the keyboard. Use `TextEditor::inset` for the same text edge as a card with padding `S`. Use the note editor for link completion, repair, changes and removal. Give `NoteHandle` a hint for a specific task. For a link from a card, give the handle the default place in the draft | Document, source mode and actions |
 | Scroll a part of the page and a note as one | [`NoteEditor::above`](../src/gui/kit/note_editor/mod.rs) puts the part over the text and keeps the line that the DM types or reads in place | Supply the part. A row of it that the DM adds asks to be in view with `kit::reveal` |
@@ -538,7 +538,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, `NoteHandle::part(..)`, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.show_passage(range, window, cx)`, `.show_match(range, window, cx)`, `.follow(&Snapshot, window, cx)`, `.focus(window, cx)` | A note editor's state that the page keeps, one per note and place, in bytes of the note's Markdown. A new handle is at rest: nothing is open and the whole note is drawn. The page writes words only to its draft. `insert_link` uses the selection or caret, or the page’s choice of a block at rest. Show the new link and put the caret at its end |
 | Sections menu (`note_outline`) | `note_outline::button(id, trigger, word_count)`, `note_outline::choices(&headings, jump)` | Build choices when the menu opens, from the note’s current headings in order. Repeated headings show their occurrence and count |
 | Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.in_row()`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.ends_flush()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit. It reveals the passage and marks it briefly with the same underline as a search result. See [Reader parts](#reader-parts) |
-| Tile prose | `TileProse::new(id, words, size)`, `::show(markdown, size)`, `::editor(id, snapshot, links, size)`, `::preview(words, width, height)`, `::heading(title, first, size)` | A note, an entry or an editor in a DM screen tile. The design lint (`tile-prose`) keeps the tiles to it |
+| Tile prose | `TileProse::new(id, words, size)`, `.on_task_press(hint, act)`, `::show(markdown, size)`, `::editor(id, snapshot, links, size)`, `::preview(words, width, height)`, `::heading(title, first, size)` | A note, an entry or an editor in a DM screen tile. A task's optional hint is also its accessible description. The design lint (`tile-prose`) keeps the tiles to it |
 | Card preview | `markdown::card(words, width, height, hits, window)` | A clickable excerpt with the reader’s source positions. Give its `width` to the editor that opens there as `measure`, so the lines break at the same words. It keeps only complete lines, with an ellipsis when more follows |
 | Picture | `markdown::image_preview(id, path, name, PictureForm)`, `markdown::framed_image(id, path, name)`, `markdown::picture(path, fit)` | A whole thumbnail, a round portrait or a banner (`PictureForm`), a picture fitted to its frame or a background without a control |
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().file_first().compare(f)` | Aligns the two texts with `design::aligned`. Marks changed lines and hatches missing ones. Shows the count, Previous and Next, and a copy button on each side of the selected change. It follows the draft as the DM types. See [Keeping a draft](#keeping-a-draft) |
@@ -4928,8 +4928,11 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   tile. Choose Arrange to add one.`, and a step does not move the section.
 - **Show in play** and **Resume session** on the Session page set the section too. A section that the note lost, or
   whose name is repeated now, shows no words: the tile says so and offers **Choose section**.
-- It is read-only. A press on a task changes the draft of the session in play. The result has
-  Undo. Undo and Redo check that the task line still has the same words. An empty section says
+- It is read-only. A press on a task changes the draft of the session in play. When the section shows a
+  task that must wait, the title shows a lock and `Tasks locked`. The lock and the task say why on hover.
+  The task also says why on focus. Before play they say `Play this session to change tasks.`
+  Links and dice still work. A change to a task has Undo. Undo and Redo check that its line still has the same words.
+  An empty section says
   `Nothing under “Tower” yet.`
 - With no session, show `No session yet` and `Open Session`. Say when the note is missing.
 
@@ -4937,8 +4940,12 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 - It shows and edits the words under one heading: a heading of **this session's** note, so the tile follows to
   the next session, or a heading of **a note** by its path.
-- Before play the tile reads this session's note, and opens no draft. In play it also only reads while the words of
-  another note wait for the DM. Enter says why it does not write.
+- Before play the tile reads this session's note and opens no draft. Its title shows a lock and `Play to edit`.
+  A note that the tile cannot edit shows the lock and `Read-only`. This also applies in play while another
+  note waits for the DM. A task explains why on focus and hover. Enter on the tile also gives the reason.
+- While the DM writes in a session's note, show that note's save state in the tile title. Keep the same
+  space for `Edited` and `Saved`. When the words of a status would crowd the title, keep the icon, its
+  accessible name and its hint.
 - **Change section…** and **Add tab → Section** open the headings in document order with the current one marked.
   A repeated name shows `Repeated` and cannot be chosen. **Choose another note…** opens the form: search by name
   or type a path, then choose or type a heading. A path that finds no note needs **Save without a matching
@@ -5012,8 +5019,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### Tile tabs
 
 - One tab gives the tile its title. Several share the title line. A name shortens only when the line has no room
-  for all of them, and a long one before a short one. The count of new rolls has its place beside **Rolls** at all
-  times.
+  for all of them, and a long one before a short one. Keep the names whole before adding the words of a status.
+  A Section can use one `XS` gap between names when that makes them fit. The count of new rolls has its place
+  beside **Rolls** at all times.
   The active tab has the accent underline and the strip's one Tab stop; Left and Right switch from there, and
   Ctrl+Tab and Ctrl+Shift+Tab anywhere in the tile. The tile announces its active tab and tile number when it
   gets the keyboard. `N more` lists every tab when some are hidden.

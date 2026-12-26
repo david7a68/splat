@@ -110,9 +110,11 @@ impl TileProse {
     }
 
     pub(crate) fn on_task_press(
-        self,
+        mut self,
+        hint: Option<&'static str>,
         act: impl Fn(super::TaskAct, &mut Window, &mut App) + 'static,
     ) -> Self {
+        self.0.task_hint = hint;
         Self(self.0.on_task_press(act))
     }
 

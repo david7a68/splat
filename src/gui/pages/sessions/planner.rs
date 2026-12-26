@@ -16,7 +16,7 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div, px,
 };
 use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
-use std::{ops::Range, rc::Rc, sync::Arc};
+use std::{cell::OnceCell, ops::Range, rc::Rc, sync::Arc};
 use uuid::Uuid;
 
 /// A section of a session's note: its name and its number among equal names.
@@ -127,6 +127,7 @@ pub(crate) struct Outline {
     headings: SharedHeadings,
     order: HeadingOrder,
     beside: Vec<Beside>,
+    tasks: OnceCell<Vec<usize>>,
     rows: Vec<Line>,
     index: Rc<kit::RowIndex>,
 }
@@ -183,6 +184,7 @@ impl Outline {
             note: note.clone(),
             order: HeadingOrder::new(&headings),
             beside: beside(headings.as_slice()),
+            tasks: OnceCell::new(),
             index,
             headings,
             rows,
@@ -229,6 +231,25 @@ impl Outline {
         };
         let (section, part) = (self.body(at), self.body(one));
         (one != at && section.start <= part.start && part.end <= section.end).then_some(part)
+    }
+
+    /// Only a locked Current section needs these offsets. The log can be in its own tile.
+    pub(crate) fn has_task(&self, body: &Range<usize>, log: Option<&Range<usize>>) -> bool {
+        let tasks = self.tasks.get_or_init(|| {
+            let words = &self.note.words;
+            let comments = splat_content::content::comments::Commented::of(words);
+            splat_content_ui::note_editor::parse(words)
+                .filter_map(|(event, range)| {
+                    matches!(event, pulldown_cmark::Event::TaskListMarker(_)).then_some(range.start)
+                })
+                .filter(|&at| !comments.holds(at))
+                .collect()
+        });
+        let count = |part: &Range<usize>| {
+            tasks.partition_point(|&at| at < part.end)
+                - tasks.partition_point(|&at| at < part.start)
+        };
+        count(body) > log.map_or(0, count)
     }
 
     pub(crate) fn label(&self, at: usize) -> String {

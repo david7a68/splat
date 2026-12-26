@@ -503,6 +503,10 @@ impl Draw {
         let name = SharedString::from(task_name(done, &paragraph.words.text));
         let control = div()
             .id(self.part(format!("task-{byte}-{}", self.version)))
+            .when_some(self.doc.task_hint, |task, hint| {
+                let keyboard = link_card::keyboard_on(&focus, window);
+                kit::button::with_hint(task, hint.into(), keyboard)
+            })
             .absolute()
             .right_0()
             .top((paragraph.words.line - MIN_TARGET) / 2.0)
