@@ -47,11 +47,21 @@ pub(super) fn conditions(
         let (has, lacks): (Vec<_>, Vec<_>) = toggles.partition(|(has, _)| has.is_some());
         let (have, selected) = (has.len(), lacks.is_empty());
         let condition = has.first().and_then(|(condition, _)| *condition);
+        // One level stands for all targets that have this condition only when they agree.
+        let level = condition
+            .and_then(|c| view::exhaustion(c.name()))
+            .filter(|level| {
+                has.iter()
+                    .all(|(held, _)| held.and_then(|c| view::exhaustion(c.name())) == Some(*level))
+            });
         let condition = condition.filter(|_| rows.len() == 1);
         let command = if selected { has } else { lacks };
         let command = view::on_each(command.into_iter().map(|(_, command)| command).collect());
         let counted = condition.filter(|condition| condition.count().is_some());
-        let shown = counted.map_or_else(|| (*name).to_owned(), |condition| condition.words());
+        let shown = counted.map_or_else(
+            || splat_content::combat::condition_label(name, level),
+            |condition| condition.words(),
+        );
         let clock = counted.and_then(|condition| condition.clock_words(name_of));
         let clock = clock.or_else(|| (have > 0 && !selected).then(|| some(have)));
         let id = named(format!("run-condition-{name}"));

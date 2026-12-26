@@ -1976,6 +1976,7 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.click_through(&["Exhaustion", "Poisoned"]);
     shell.replace_in("Exhaustion level", "2");
     shell.press("ctrl-s");
+    shell.expect_unclipped("Exhaustion 2");
     let card = shell.target_starting("Bex Hand · ");
     let has = |card: &str| ["Poisoned", "Exhaustion (2)"].map(|name| card.contains(name));
     assert_eq!(has(&card), [true; 2], "{card}");
@@ -2407,6 +2408,13 @@ fn one_open_layer_is_one_act() {
         shell.replace_in(name, to);
         shell.press("tab");
     };
+    // The imported sheet and the combat value read below start at the same level.
+    shell.update_app(|app| {
+        let id = app.party.selected_sheet().unwrap();
+        let mut record = app.party.sheet(id).unwrap().clone();
+        record.initial.conditions = vec![serde_json::json!({"name": "Exhaustion", "level": 2})];
+        app.party.take_read(record);
+    });
     read(&mut shell, [4, 5]);
     shell.click("Change HP");
     set(&mut shell, "Current HP", "40");
@@ -2440,12 +2448,15 @@ fn one_open_layer_is_one_act() {
     shell.press("escape");
     assert_eq!(values(&mut shell, "slots", "level1"), 1);
     shell.expect_words("1 spent, limit unknown");
-    // The tick and the level of Exhaustion are one value.
-    shell.click_through(&[
-        "Change conditions",
-        "Increase Exhaustion level",
-        "Exhaustion",
-    ]);
+    // The tick, the level and the summary of the sheet are one value.
+    shell.expect_words("Sheet: Exhaustion 2");
+    shell.click("Change conditions");
+    shell.expect_unclipped("Exhaustion 2");
+    shell.click("Increase Exhaustion level");
+    shell.expect_unclipped("Exhaustion 3");
+    shell.expect_words("Sheet: Exhaustion 3");
+    shell.capture("party-one-act__exhaustion__1200x800");
+    shell.click("Exhaustion");
     shell.press("escape");
     assert_eq!(
         values(&mut shell, "conditions", "4"),

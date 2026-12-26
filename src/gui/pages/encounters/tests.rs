@@ -2787,6 +2787,27 @@ fn a_rows_changes_are_edited_in_its_form() {
     let side = shell.read_app(|app| app.encounters.row(&key).unwrap().side.clone());
     assert_eq!(side, "night watch");
     shell.click_starting("More changes");
+    // A stored override can have a level. The button toggles the whole condition.
+    shell.update_app(|app| {
+        app.encounters
+            .change(&key, |values| values.conditions.push("Exhaustion 4".into()));
+    });
+    let level = shell.read_app(|app| {
+        app.encounters
+            .changing(&key)
+            .unwrap()
+            .values
+            .unwrap()
+            .conditions
+    });
+    assert!(level.iter().any(|name| name == "Exhaustion 4"));
+    let tick = format!("id:changes-condition:Exhaustion:{key}");
+    shell.scroll_into_view(&tick);
+    shell.expect_unclipped("Exhaustion 4");
+    shell.capture("run-overrides__exhaustion__1200x800");
+    shell.click(&tick);
+    shell.expect_no_target("Exhaustion 4", "removing it ends the level");
+    shell.expect_unclipped("Exhaustion");
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Add"));
     assert_eq!(

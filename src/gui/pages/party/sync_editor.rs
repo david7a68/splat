@@ -57,7 +57,12 @@ impl Host {
         kit::clicked(cx, move |root| self.with(root, &act))
     }
 
-    fn check(self, part: impl std::fmt::Display, label: &'static str, on: bool) -> Checkbox {
+    fn check(
+        self,
+        part: impl std::fmt::Display,
+        label: impl Into<gpui::SharedString>,
+        on: bool,
+    ) -> Checkbox {
         Checkbox::new(self.id(part), label, on)
     }
 
@@ -65,7 +70,7 @@ impl Host {
     fn tick(
         self,
         field: Field,
-        label: &'static str,
+        label: impl Into<gpui::SharedString>,
         on: bool,
         cx: &Context<SplatRoot>,
     ) -> Checkbox {
@@ -551,13 +556,14 @@ pub(super) fn conditions(
     cx: &mut Context<SplatRoot>,
 ) -> Option<Div> {
     let blocked = sync.edit_blocker("conditions");
+    let exhaustion = editor.exhaustion.as_ref();
     let boxes = editor.conditions.as_ref()?.iter().map(|(id, name, on)| {
-        let tick = host.tick(Field::Condition(*id, name), name, *on, cx);
-        tick.blocked(blocked)
+        let label = splat_content::combat::condition_label(name, exhaustion.map(|step| step.value));
+        let tick = host.tick(Field::Condition(*id, name), label, *on, cx);
+        tick.name(*name).blocked(blocked)
     });
     let boxes = condition_boxes(boxes.collect(), window);
     let columns = (LABEL, Pixels::ZERO);
-    let exhaustion = editor.exhaustion.as_ref();
     let exhaustion = exhaustion.map(|step| step_row(host, sync, step, columns, window, cx));
     Some(kit::v_flex().gap(XS).child(boxes).children(exhaustion))
 }

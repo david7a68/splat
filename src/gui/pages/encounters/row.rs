@@ -503,7 +503,11 @@ fn form(
     }
     if !now.linked || !values.conditions.is_empty() {
         let focus = focus == Some("effect");
-        more = more.child(conditions(root, key, &values.conditions, focus, cx));
+        let starting = values.starting_conditions(&now.base);
+        let level = starting
+            .iter()
+            .find_map(|name| splat_content::combat::exhaustion(name));
+        more = more.child(conditions(root, key, &values.conditions, level, focus, cx));
     }
     let note = values.note.clone().unwrap_or_default();
     let hint = "Why this creature differs";
@@ -714,6 +718,7 @@ fn conditions(
     root: &SplatRoot,
     key: &str,
     chosen: &[String],
+    level: Option<u8>,
     focus: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
@@ -731,7 +736,9 @@ fn conditions(
             .iter()
             .any(|condition| one_condition(condition, name));
         let id = name_id(format!("changes-condition:{name}:{key}"));
-        let button = kit::Button::quiet(id, name)
+        let label = splat_content::combat::condition_label(name, level.filter(|_| on));
+        let button = kit::Button::quiet(id, label)
+            .name(name)
             .icon(if on { icons::OK } else { icons::ADD })
             .density(Density::Read)
             .selected(on)
