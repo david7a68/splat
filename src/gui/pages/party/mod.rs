@@ -27,7 +27,7 @@ use gpui::{
 };
 use splat_combat::encounter_run::FightRow;
 use splat_party::party::{Member as PartyMember, sheet_conditions};
-use splat_party::party_bar::{Glance, HpFrom, Measured, common_source};
+use splat_party::party_bar::{Glance, HpFrom, Measured, Source, Sources};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -266,24 +266,28 @@ pub(crate) fn begin_draw(root: &mut SplatRoot) {
     root.app.party.follow_fight(&root.pages.party.fight);
 }
 
-type Stamp = (Revision, Revision, Revision, Revision);
+pub(crate) type Stamp = (Revision, Revision, Revision, Revision);
 
-fn stamp(root: &SplatRoot) -> Stamp {
+pub(crate) fn stamp(root: &SplatRoot) -> Stamp {
     let (sheets, tonight, by_hand) = root.app.party.glance_revisions();
     (sheets, tonight, by_hand, root.pages.party.fight.revision())
 }
 
 /// The members, and where most of their HP comes from.
-type Read = (Arc<Vec<Glance>>, HpFrom);
+type Read = (Arc<Vec<Glance>>, Arc<Sources>);
 
 fn read(root: &SplatRoot) -> Read {
     let state = &root.pages.party;
     let make = || {
         let members = root.app.party.glances(&state.fight);
-        let from = common_source(&members);
-        (members.into(), from)
+        let sources = Sources::of(&members);
+        (members.into(), sources.into())
     };
     state.glances.borrow_mut().get_or(stamp(root), make).clone()
+}
+
+pub(crate) fn source(root: &SplatRoot) -> Source {
+    root.app.party.glance_source(&read(root).1)
 }
 
 fn glances(root: &SplatRoot) -> Arc<Vec<Glance>> {
@@ -300,7 +304,7 @@ pub(crate) const SCALES: [RunScale; 5] = [
 ];
 
 /// The widths of the members' words in each of [`SCALES`].
-type Widths = [Vec<Measured>; SCALES.len()];
+pub(crate) type Widths = [Vec<Measured>; SCALES.len()];
 
 pub(crate) fn widths_at(widths: &Widths, scale: RunScale) -> &[Measured] {
     let at = SCALES.iter().position(|size| *size == scale);
@@ -457,16 +461,19 @@ pub(crate) fn render(
     let showing_sheet = !reviewing
         && (!narrow(room)
             || (root.app.party_sheet_open && root.pages.party.inventory.shown.is_none()));
-    let (members, common) = read(root);
+    let (members, sources) = read(root);
     let party = &root.app.party;
     // Below the ribbon's width the open sheet has no card to name its own source.
     let alone = party.selected_sheet();
     let alone = alone.filter(|_| narrow(room) && showing_sheet);
-    let from = alone.map_or(common, |id| {
-        party.sheet(id).map_or(HpFrom::Sheet, |record| {
-            party.sheet_hp(&root.pages.party.fight, record).from
-        })
-    });
+    let from = alone.map_or_else(
+        || sources.common.clone(),
+        |id| {
+            party.sheet(id).map_or(HpFrom::Sheet, |record| {
+                party.sheet_hp(&root.pages.party.fight, record).from
+            })
+        },
+    );
     let from = from.words();
     let run = root.app.encounters.run();
     let apart = run.is_some_and(|run| !run.ended() && run.party_sync_off());

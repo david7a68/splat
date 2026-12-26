@@ -89,7 +89,7 @@ pub(super) fn render(
     let c = colors();
     let (glances, widths) = super::measured(root, window);
     let measured = super::widths_at(&widths, PARTY_SMALL);
-    let source = root.app.party.glance_source(&glances);
+    let source = super::source(root);
     let bar_width = window.viewport_size().width - root.rail_width(window, cx) - M * 2.0;
     let room = bar_width - Density::Read.control() - S;
     let more_width = |hidden: usize| small(window, &format!("{hidden} more"));

@@ -159,6 +159,7 @@ fn play_shows_the_party_and_the_fight() {
 /// names, and take the place of that player's last scores where the row is short.
 #[test]
 fn one_players_state_changes_one_row() {
+    use super::super::tiles::party::MEASURED;
     for (size, cols, conditions) in [
         ((960., 640.), 2, "Bless +2"),
         ((960., 640.), 4, "Bless · Prone +1"),
@@ -179,6 +180,9 @@ fn one_players_state_changes_one_row() {
             texts.collect::<Vec<_>>()
         };
         let before = others(&mut shell);
+        MEASURED.set(0);
+        shell.update_and_notify(|_| {});
+        assert_eq!(MEASURED.get(), 0, "a quiet frame laid out the whole party");
         for name in ["Iselle", "Kestrel", "Oren", "Sable"] {
             let shown = before.iter().any(|(words, _)| words == name);
             assert!(shown, "{name} is in another row: {before:?}");
@@ -194,6 +198,10 @@ fn one_players_state_changes_one_row() {
             }
         });
         shell.expect_tile_text("party", conditions, "their names");
+        assert!(MEASURED.get() >= 5, "a changed fight needs a fresh layout");
+        MEASURED.set(0);
+        shell.update_and_notify(|_| {});
+        assert_eq!(MEASURED.get(), 0, "the new layout stays with its tile");
         shell.expect_tile_text("party", "Brannoch", "the whole first name");
         assert_eq!(others(&mut shell), before, "{name}");
         let size = format!("{}x{}", size.0, size.1);

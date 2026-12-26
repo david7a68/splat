@@ -249,11 +249,14 @@ pub(super) fn render(
 
     let actions = (line - title_width - CONTROL * 2. - settings_room - S).max(px(0.));
     let above = TITLE_LINE + theme::UNDERLINE_WIDTH;
-    let second_line = !arranging && !searching && kind == Some(&Kind::Party) && {
-        let left = height - above - kit::IconButton::SIZE;
-        let size = (width, left);
-        left >= body_least(false) && tiles::party::source_below(root, size, actions, window)
-    };
+    let second_line = !arranging
+        && !searching
+        && active.as_ref().is_some_and(|(tab, kind)| {
+            let left = height - above - kit::IconButton::SIZE;
+            *kind == Kind::Party
+                && left >= body_least(false)
+                && tiles::party::source_below(root, tab, (width, left), actions, window, cx)
+        });
     // With no room for a second line, the party's rest takes the place of `Add tab`, which is in
     // Arrange too.
     let rest_only = !arranging
