@@ -9,12 +9,40 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
+
+/// Only the DM's paste can go into an editable field or its Undo history.
+#[derive(Default)]
+struct Cookie {
+    paste: Zeroizing<String>,
+    previous: Option<PreviousCookie>,
+}
+
+struct PreviousCookie {
+    value: Zeroizing<String>,
+    saved: bool,
+}
+
+impl Cookie {
+    /// Clearing a replacement or undoing the paste makes the previous sign-in available again.
+    fn retry(&self) -> Option<&PreviousCookie> {
+        self.previous.as_ref().filter(|_| self.paste.is_empty())
+    }
+
+    fn for_connect(&self) -> &str {
+        self.retry().map_or(&self.paste, |old| &old.value)
+    }
+
+    fn is_saved(&self) -> bool {
+        self.previous
+            .as_ref()
+            .is_some_and(|old| old.saved && self.for_connect() == old.value.as_str())
+    }
+}
 
 #[derive(Default)]
 pub struct Settings {
-    cookie: String,
-    cookie_is_saved: bool,
+    cookie: Cookie,
     pub(crate) remember: bool,
     form: bool,
     focus_cookie: bool,
@@ -58,12 +86,6 @@ pub enum Account {
 
 fn refresh_backoff(failures: u32) -> Duration {
     Duration::from_secs((5_u64 << failures.saturating_sub(1).min(4)).min(60))
-}
-
-impl Drop for Settings {
-    fn drop(&mut self) {
-        self.cookie.zeroize();
-    }
 }
 
 impl Settings {
@@ -148,7 +170,7 @@ impl Settings {
         match self.account() {
             Account::SignedOut | Account::Failed | Account::Connecting => true,
             Account::Restoring | Account::Disconnecting | Account::RemovalFailed => false,
-            _ => self.form || !self.cookie.is_empty(),
+            _ => self.form || !self.cookie.for_connect().is_empty(),
         }
     }
 
@@ -161,18 +183,21 @@ impl Settings {
         std::mem::take(&mut self.focus_cookie)
     }
 
+    #[cfg(test)]
     pub fn cookie(&self) -> &str {
-        &self.cookie
+        self.cookie.for_connect()
+    }
+
+    pub fn pasted_cookie(&self) -> Option<&str> {
+        self.cookie.retry().is_none().then_some(&self.cookie.paste)
     }
 
     pub fn set_cookie(&mut self, words: &str) {
-        self.cookie_is_saved &= words == self.cookie;
-        self.cookie.zeroize();
-        self.cookie = words.to_owned();
+        self.cookie.paste = Zeroizing::new(words.to_owned());
     }
 
     pub fn connect_reason(&self) -> Option<&'static str> {
-        let blank = self.cookie.trim().is_empty();
+        let blank = self.cookie.for_connect().trim().is_empty();
         blank.then_some("Paste your sign-in cookie first.")
     }
 
@@ -182,12 +207,12 @@ impl Settings {
 
     /// What Connect does to a saved sign-in: Some(true) replaces it, Some(false) removes it.
     pub fn saved_change(&self) -> Option<bool> {
-        (self.saved && !(self.cookie_is_saved && self.remember)).then_some(self.remember)
+        (self.saved && !(self.cookie.is_saved() && self.remember)).then_some(self.remember)
     }
 
     pub fn connect(&mut self, ctx: &StateContext) {
         if self.connect_ready() {
-            let cookie = Zeroizing::new(self.cookie.trim().to_owned());
+            let cookie = Zeroizing::new(self.cookie.for_connect().trim().to_owned());
             let remember = self.remember;
             self.send(Action::Connect { cookie, remember }, ctx);
         }
@@ -199,7 +224,7 @@ impl Settings {
             self.pending = None;
         }
         self.failed = None;
-        self.set_cookie("");
+        self.cookie = Cookie::default();
         self.form = false;
         self.focus_cookie = false;
     }
@@ -249,14 +274,16 @@ impl Settings {
         }
     }
 
-    /// The token ended. Its cookie waits in the form, so Connect needs no new one.
+    /// Connect can try this cookie again without putting it in the paste field.
     fn expired(&mut self) {
         let saved = self.remembered();
         if let Some(session) = self.session.take()
-            && self.cookie.is_empty()
+            && self.cookie.for_connect().is_empty()
         {
-            self.cookie = session.cookie().to_string();
-            self.cookie_is_saved = saved;
+            self.cookie.previous = Some(PreviousCookie {
+                value: session.cookie(),
+                saved,
+            });
             self.remember = saved;
         }
         self.renewal = None;
@@ -312,7 +339,7 @@ impl Settings {
                 self.session = outcome.session.map(|new| Login::new(epoch, new));
                 let cookie = self.session.as_ref().map(|login| login.cookie());
                 if cookie.is_some() {
-                    self.set_cookie("");
+                    self.cookie = Cookie::default();
                     self.form = false;
                 }
                 match (request, cookie) {
@@ -354,6 +381,12 @@ impl Settings {
         if self.session.is_some() || self.pending.is_some() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
+    }
+
+    #[cfg(test)]
+    pub fn simulate_expiry(&mut self) {
+        self.simulate(Account::Connected);
+        self.expired();
     }
 
     #[cfg(test)]
@@ -405,8 +438,10 @@ mod tests {
         fn start() -> Self {
             let ctx = StateContext::new();
             let (worker, commands, results) = Worker::test_channels();
-            let mut settings = Settings::default();
-            settings.worker = Some(worker);
+            let mut settings = Settings {
+                worker: Some(worker),
+                ..Settings::default()
+            };
             settings.poll(&ctx);
             Self {
                 settings,
@@ -553,6 +588,37 @@ mod tests {
     }
     #[test]
     fn an_expired_session_ends_with_words_and_the_cookie_ready_to_retry() {
+        let mut direct = SignIn::restored(Duration::ZERO, Duration::ZERO);
+        assert!(direct.settings.pasted_cookie().is_none());
+        direct.settings.connect(&direct.ctx);
+        let (id, action) = direct.next();
+        assert!(
+            matches!(action, Action::Connect { cookie, remember: true } if cookie.as_str() == "test-cookie")
+        );
+        direct.settings.cancel_sign_in();
+        direct.accept_login(id);
+        assert!(direct.settings.cookie().is_empty() && !direct.settings.connect_ready());
+        assert_eq!(direct.settings.account(), Account::NotConnected);
+        assert!(direct.commands.try_recv().is_err());
+
+        let mut edited = SignIn::restored(Duration::ZERO, Duration::ZERO);
+        edited.settings.set_cookie("replacement");
+        assert_eq!(edited.settings.saved_change(), Some(true));
+        edited.settings.set_cookie("");
+        assert!(edited.settings.connect_ready() && edited.settings.saved_change().is_none());
+        assert!(edited.settings.pasted_cookie().is_none());
+        edited.settings.connect(&edited.ctx);
+        let (id, action) = edited.next();
+        assert!(
+            matches!(action, Action::Connect { cookie, remember: true } if cookie.as_str() == "test-cookie")
+        );
+        edited.accept_login(id);
+        assert!(edited.settings.cookie().is_empty());
+        let (id, action) = edited.next();
+        assert!(matches!(action, Action::Store { remember: true, .. }));
+        edited.succeed(id, None, None);
+        assert!(edited.settings.remembered());
+
         for (cookie, replacement) in [("test-cookie", None), ("replacement", Some(true))] {
             let mut sign_in = SignIn::restored(Duration::ZERO, Duration::ZERO);
             assert!(sign_in.settings.campaign_session().1.is_none());

@@ -50,11 +50,16 @@ its own identity. The result offers **Undo add campaign**.
 2. Sign in to D&D Beyond in your browser.
 3. In the browser's developer tools, open **Application** or **Storage**. Under
    cookies for `dndbeyond.com`, copy the value of `CobaltSession`.
-4. Paste the value into **Sign-in cookie**. To reconnect at startup, select
+4. Paste the value into **Sign-in cookie**. To check it, press Tab and then Space on **Show**.
+   Use Left and Right to scroll. Home and End go to the first and last characters.
+   The cookie hides when you leave the button. To reconnect at startup, select
    **Remember my D&D Beyond sign-in on this computer**. Select **Connect**.
 
-When a sign-in expires, **Connect** keeps your Remember choice. Splat asks
-before a new sign-in replaces or removes a saved one.
+When a sign-in expires, **Connect** can try again with the previous cookie.
+The field stays empty so you can paste a new one. Clear the field or undo the paste to
+retry the previous sign-in. **Cancel** clears both cookies from the form.
+**Connect** keeps your Remember choice. Splat asks before a new sign-in replaces or
+removes a saved one.
 
 Keep the cookie and tokens out of Git. If the keyring is unavailable, you can
 connect for the current app session. Splat tells you if it could not save the cookie.

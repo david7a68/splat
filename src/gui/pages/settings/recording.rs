@@ -621,7 +621,7 @@ fn key_row(
     let field = TextField::new(input, key.typing)
         .placeholder(placeholder)
         .name(label)
-        .masked()
+        .masked(label)
         .focus(focus)
         .on_enter(kit::on_window_act(cx, move |root, _, cx| {
             if root.app.processing.pasted_key(slot) {
