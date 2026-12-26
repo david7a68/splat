@@ -1037,10 +1037,38 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
         .update(&mut drafts, [(&one.1.0, old_key)]);
     restart(&mut race, &mut drafts);
     assert!(!race.trackers.ticked(&one.1) && race.trackers.ticked(&two.1));
+    let asks = |t: &Trackers| t.due_rows[0].words.contains("Choose the changes again.");
+    let chosen = |t: &Trackers| {
+        let checks = t.due_rows[0].checks.iter();
+        checks.map(|(_, tick)| t.ticked(tick)).collect::<Vec<_>>()
+    };
     // The unticked change leaves the note: the other keeps its own tick.
     race.edit_note(|text| text.replace(ONE, ""));
     assert_eq!(checks(&race.trackers), std::slice::from_ref(&two));
     assert!(race.trackers.ticked(&two.1));
+    let only_two = |t: &mut Trackers, drafts: &mut splat_content::recovery::Drafts| {
+        assert_eq!(chosen(t), [true]);
+        assert!(!asks(t));
+        assert_eq!(t.first_unticked(), None);
+        t.recover(drafts);
+        assert!(drafts.is_empty(), "a removed change left a draft");
+    };
+    only_two(&mut race.trackers, &mut drafts);
+    // A save between Cut and Paste must not turn the refused change back on.
+    race.edit_note(|text| text.replace(TWO, &format!("{TWO}{ONE}")));
+    assert_eq!(checks(&race.trackers), [two.clone(), one.clone()]);
+    assert_eq!(
+        chosen(&race.trackers),
+        [true, false],
+        "pasting re-ticked +1"
+    );
+    assert!(!asks(&race.trackers));
+    assert_eq!(race.trackers.first_unticked(), Some(one.1.0.clone()));
+    race.trackers.recover(&mut drafts);
+    assert!(!drafts.is_empty());
+    restart(&mut race, &mut drafts);
+    assert_eq!(chosen(&race.trackers), [true, false]);
+    race.edit_note(|text| text.replace(ONE, ""));
     let wagon = race.trackers.due_rows[0].notice.clone();
     race.trackers.end(
         &wagon,
@@ -1053,7 +1081,6 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     // The notice opens again: with its choices, or after a restart with a question for them.
     race.trackers.set_ticked(&two.1, false);
     assert_eq!(undo_act(&mut race.trackers, "Supply wagon"), None);
-    let asks = |t: &Trackers| t.due_rows[0].words.contains("Choose the changes again.");
     assert!(!race.trackers.ticked(&two.1) && !asks(&race.trackers));
     let now = clock_now(&mut race.timeline);
     race.trackers
@@ -1068,10 +1095,6 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     race.read_again();
     assert!(race.trackers.ticked(&two.1) && !asks(&race.trackers));
 
-    let chosen = |t: &Trackers| {
-        let checks = t.due_rows[0].checks.iter();
-        checks.map(|(_, tick)| t.ticked(tick)).collect::<Vec<_>>()
-    };
     // Adding a different change keeps the first +1 off, live and on reopening.
     race.edit_note(|text| text.replace(TWO, &ONE.repeat(2)));
     let [first, second] = checks(&race.trackers).try_into().unwrap();
@@ -1085,6 +1108,14 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     };
     added(&race.trackers);
     restart(&mut race, &mut drafts);
+    added(&race.trackers);
+    // Even with both copies missing, clearing the last visible refusal
+    // must leave their separate choices available for Paste.
+    race.edit_note(|text| text.replace(ONE, ""));
+    race.trackers.set_ticked(&two.1, false);
+    race.trackers.set_ticked(&two.1, true);
+    only_two(&mut race.trackers, &mut drafts);
+    race.edit_note(|text| text.replace(TWO, &format!("{ONE}{ONE}{TWO}")));
     added(&race.trackers);
     race.trackers.set_ticked(&two.1, false);
     race.trackers.recover(&mut drafts);
@@ -1181,6 +1212,28 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     race.edit_note(|text| text.replace(ONE, ""));
     assert_eq!(chosen(&race.trackers), [false]);
     assert!(!asks(&race.trackers));
+
+    // An unanswered choice goes quiet while absent, then asks again.
+    race.trackers.set_ticked(&two.1, true);
+    only_two(&mut race.trackers, &mut drafts);
+    race.edit_note(|text| text.replace(TWO, &format!("{ONE}{TWO}")));
+    assert_eq!(chosen(&race.trackers), [false, true]);
+    assert!(asks(&race.trackers));
+    race.trackers.set_ticked(&one.1, true);
+    race.trackers.set_ticked(&one.1, false);
+    // A refusal cannot pick a copy when a different number returns.
+    race.edit_note(|text| text.replace(ONE, ""));
+    only_two(&mut race.trackers, &mut drafts);
+    race.edit_note(|text| text.replace(TWO, &format!("{ONE}{ONE}{TWO}")));
+    assert_eq!(chosen(&race.trackers), [false, false, true]);
+    assert!(asks(&race.trackers));
+    let t = &mut race.trackers;
+    let ticks: Vec<_> = checks(t).into_iter().map(|(_, tick)| tick).collect();
+    t.press_done(&wagon, &ticks, clock_now(&mut race.timeline));
+    assert_eq!(value(t, "seals", Some("Party")), 2);
+    assert_eq!(undo_act(t, "Supply wagon"), None);
+    assert_eq!(chosen(t), [false, false, true]);
+    assert!(asks(t));
 }
 
 fn put_in_play(campaign: &Campaign, ids: &[Uuid]) {

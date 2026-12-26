@@ -2243,7 +2243,9 @@ For identical copies, keep the choices in order while the number of copies stays
 If that number changes and the DM had unticked any copy, leave all copies of that change
 unticked and say `Choose the changes again.` Keep the other choices. Show the question in
 Trackers and on the Due tile, even after a restart, until the DM chooses for that change
-or ends the notice. A change removed entirely leaves no choice in the draft.
+or ends the notice. While all copies are absent, omit their question and their draft.
+If they return in the same session, restore their choices or pending question. If a
+different number returns after a refusal, ask again.
 `Dismiss` is in the menu of a notice with proposed changes, and says that it applies none.
 
 Days of one mark share a row: `Done: Day 32` ends the oldest, and the menu has `Dismiss 2 days of Market`.

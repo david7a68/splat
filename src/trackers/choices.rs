@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 /// A proposal with no entry starts ticked. After a change in the number of
 /// copies no occurrence can inherit a refusal. All copies wait for a choice.
 #[derive(Serialize, Deserialize)]
-pub(super) enum Choice {
+enum Choice {
     Unticked {
         copies: usize,
         positions: HashSet<usize>,
@@ -41,7 +41,15 @@ impl Choice {
 }
 
 type ByProposal = HashMap<Proposal, Choice>;
-pub(super) type Choices = HashMap<NoticeRef, ByProposal>;
+pub(super) type Choices = HashMap<NoticeRef, NoticeChoices>;
+
+/// A save between Cut and Paste hides the choice until the proposal returns.
+/// Only offered changes can ask a question or belong to the local draft.
+#[derive(Default)]
+pub(super) struct NoticeChoices {
+    offered: ByProposal,
+    removed: ByProposal,
+}
 
 /// An earlier draft had one entry per unticked box, without a count.
 #[derive(Deserialize)]
@@ -51,10 +59,12 @@ enum Saved {
     Earlier(NoticeRef, (String, Option<String>, String, usize)),
 }
 
-fn asks(choices: &ByProposal) -> bool {
-    choices
-        .values()
-        .any(|choice| matches!(choice, Choice::ChooseAgain))
+impl NoticeChoices {
+    fn asks(&self) -> bool {
+        self.offered
+            .values()
+            .any(|choice| matches!(choice, Choice::ChooseAgain))
+    }
 }
 
 impl Trackers {
@@ -68,52 +78,46 @@ impl Trackers {
                 continue;
             }
             let choices = self.choices.entry(id.clone()).or_default();
-            let mut current = HashMap::new();
+            choices.removed.extend(choices.offered.drain());
             for (_, (_, key)) in &row.checks {
-                current.insert(&key.proposal, key.copies);
-            }
-            choices.retain(|proposal, choice| {
-                let Some(count) = current.get(proposal) else {
-                    return false;
+                let Some((proposal, mut choice)) = choices.removed.remove_entry(&key.proposal)
+                else {
+                    continue;
                 };
-                if let Choice::Unticked { copies, .. } = choice
-                    && copies != count
+                if let Choice::Unticked { copies, .. } = &choice
+                    && *copies != key.copies
                 {
-                    *choice = Choice::ChooseAgain;
+                    choice = Choice::ChooseAgain;
                 }
-                true
-            });
-            if lost && choices.is_empty() {
-                choices.extend(
-                    current
-                        .into_keys()
-                        .map(|proposal| (proposal.clone(), Choice::ChooseAgain)),
+                choices.offered.insert(proposal, choice);
+            }
+            if lost && choices.offered.is_empty() {
+                choices.offered.extend(
+                    row.checks
+                        .iter()
+                        .map(|(_, (_, key))| (key.proposal.clone(), Choice::ChooseAgain)),
                 );
             }
-            let pending = asks(choices);
-            if choices.is_empty() {
-                self.choices.remove(id);
-            }
-            row.ask_again(pending);
+            row.ask_again(choices.asks());
         }
     }
 
     pub fn ticked(&self, (id, key): &Tick) -> bool {
         self.choices
             .get(id)
-            .and_then(|choices| choices.get(&key.proposal))
+            .and_then(|choices| choices.offered.get(&key.proposal))
             .is_none_or(|choice| choice.ticked(key.occurrence))
     }
 
     pub fn set_ticked(&mut self, (id, key): &Tick, on: bool) {
         let choices = self.choices.entry(id.clone()).or_default();
-        let old = choices.remove(&key.proposal);
+        let old = choices.offered.remove(&key.proposal);
         let pending = matches!(old, Some(Choice::ChooseAgain));
         if let Some(choice) = Choice::set(old, key, on) {
-            choices.insert(key.proposal.clone(), choice);
+            choices.offered.insert(key.proposal.clone(), choice);
         }
-        let answered = pending && !asks(choices);
-        if choices.is_empty() {
+        let answered = pending && !choices.asks();
+        if choices.offered.is_empty() && choices.removed.is_empty() {
             self.choices.remove(id);
         }
         if answered && let Some(row) = self.due_rows.iter_mut().find(|row| row.notice.id == *id) {
@@ -127,7 +131,11 @@ impl Trackers {
         self.due_rows
             .iter()
             .map(|row| &row.notice.id)
-            .find(|id| self.choices.contains_key(*id))
+            .find(|id| {
+                self.choices
+                    .get(*id)
+                    .is_some_and(|choices| !choices.offered.is_empty())
+            })
             .cloned()
     }
 
@@ -157,6 +165,7 @@ impl Trackers {
                 self.choices
                     .entry(notice)
                     .or_default()
+                    .offered
                     .entry(proposal)
                     .and_modify(|old| *old = Choice::ChooseAgain)
                     .or_insert(choice);
@@ -171,6 +180,7 @@ impl Trackers {
         let open: Vec<_> = open
             .flat_map(|(id, choices)| {
                 choices
+                    .offered
                     .iter()
                     .map(move |(proposal, choice)| (id, proposal, choice))
             })
