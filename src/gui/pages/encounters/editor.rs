@@ -360,18 +360,25 @@ fn head(
     let head = match layout {
         Layout::Beside(_) => {
             let toolbar = toolbar.child(name.w(READER_MEASURE)).child(actions);
-            kit::v_flex().pb(S).child(toolbar).child(reason)
+            // Split the padding so a result clears the name as well as the rule below.
+            let gap = XS / 2.;
+            kit::v_flex()
+                .gap(gap)
+                .pb(S - gap)
+                .child(toolbar)
+                .child(reason)
         }
         Layout::Stacked(Writing { width, .. }) | Layout::Tabs(Writing { width, .. }) => {
-            let width = if matches!(layout, Layout::Tabs(_)) {
-                width / 2.
+            // The name stays the same width as a reason or a result comes and goes.
+            let (width, reason) = if matches!(layout, Layout::Tabs(_)) {
+                (width / 2., reason.min_w_0())
             } else {
-                width
+                (width, reason.min_w(READER_MEASURE + L))
             };
             let title = kit::h_flex()
                 .gap(S)
-                .child(name.w(width).flex_none())
-                .child(reason.flex_1().min_w_0());
+                .child(name.w(width))
+                .child(reason.flex_1());
             kit::v_flex()
                 .gap(XS)
                 .pb(XS)

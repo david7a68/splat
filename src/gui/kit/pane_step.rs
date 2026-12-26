@@ -736,7 +736,7 @@ pub(super) fn between<E: InteractiveElement>(control: E) -> E {
     stop("", control)
 }
 
-fn keyboard_pane_of(window: &Window) -> Option<SharedString> {
+pub(super) fn keyboard_pane_of(window: &Window) -> Option<SharedString> {
     window
         .context_stack()
         .iter()

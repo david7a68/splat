@@ -19,6 +19,7 @@ pub struct ScrollColumn {
     content: AnyElement,
     tail: Option<gpui::Div>,
     foot: Pixels,
+    reveal_foot: Pixels,
     fit: bool,
     on_page: bool,
     ruled: bool,
@@ -32,6 +33,7 @@ pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> Scr
         content: content.into_any_element(),
         tail: None,
         foot: px(0.),
+        reveal_foot: px(0.),
         fit: false,
         on_page: false,
         ruled: false,
@@ -56,6 +58,12 @@ impl ScrollColumn {
         foot(Pixels),
     }
 
+    /// Leave this much room below a control on the frame when the keyboard reveals it.
+    pub(super) fn reveal_foot(mut self, room: Pixels) -> Self {
+        self.reveal_foot = room;
+        self
+    }
+
     pub fn tracked(self, handle: &ScrollHandle) -> Self {
         self.handle(handle.clone())
     }
@@ -76,10 +84,17 @@ impl RenderOnce for ScrollColumn {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let handle = self.handle;
         let handle = handle.unwrap_or_else(|| offset(&self.id, window, cx));
-        let (before, after) = takes_asks(&handle, gpui::Axis::Vertical);
+        let (before, after) =
+            takes_asks_with_margin(&handle, gpui::Axis::Vertical, px(0.), self.reveal_foot);
         let room = match self.fit && !self.on_page {
             true => px(0.),
-            false => super::results::room(&self.id, super::results::scrolled(&handle), window, cx),
+            false => super::results::room(
+                &self.id,
+                super::results::scrolled(&handle),
+                self.reveal_foot,
+                window,
+                cx,
+            ),
         };
         let content = div()
             .flex_none()
@@ -352,8 +367,9 @@ pub(crate) fn plane(
     content: impl IntoElement,
 ) -> impl IntoElement {
     use super::WithTooltip as _;
-    let (before_x, after_x) = takes_asks_with_margin(handle, gpui::Axis::Horizontal, margin);
-    let (before_y, after_y) = takes_asks_with_margin(handle, gpui::Axis::Vertical, margin);
+    let (before_x, after_x) =
+        takes_asks_with_margin(handle, gpui::Axis::Horizontal, margin, px(0.));
+    let (before_y, after_y) = takes_asks_with_margin(handle, gpui::Axis::Vertical, margin, px(0.));
     let bottom = if horizontal {
         SCROLL_BAR_WIDTH
     } else {
@@ -498,13 +514,14 @@ pub(crate) fn takes_asks(
     handle: &ScrollHandle,
     axis: gpui::Axis,
 ) -> (impl IntoElement, impl IntoElement) {
-    takes_asks_with_margin(handle, axis, px(0.0))
+    takes_asks_with_margin(handle, axis, px(0.0), px(0.))
 }
 
 fn takes_asks_with_margin(
     handle: &ScrollHandle,
     axis: gpui::Axis,
     margin: Pixels,
+    foot: Pixels,
 ) -> (impl IntoElement, impl IntoElement) {
     let aside = std::rc::Rc::new(std::cell::Cell::new(None));
     let (column, outer) = (handle.clone(), aside.clone());
@@ -529,7 +546,7 @@ fn takes_asks_with_margin(
         let (offset, most) = (handle.offset(), handle.max_offset().along(axis));
         let shown = target.dilate(margin);
         let mut view = handle.bounds();
-        let clear = view.size.height - super::results::over(view, window, cx);
+        let clear = view.size.height - super::results::over(view, window, cx).max(foot);
         view.size.height = clear.max(px(0.));
         let next = offset.apply_along(axis, |old| {
             super::reveal::along(shown, view, old, most, align, axis)
