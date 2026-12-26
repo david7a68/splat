@@ -986,11 +986,22 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
             assert_eq!(app.rest_blocker(&Who::Party), None);
             let finish = app.party.editor_mut(owner).unwrap().hold_read();
             assert!(app.rest_blocker(&Who::Party).is_some());
-            let why = app.rest_blocker(&Who::One(id)).unwrap();
+            let why = app.rest_blocker(&Who::One(id.clone())).unwrap();
             assert!(why.contains("Wait for the current sheet read."), "{why}");
             finish(app.party.editor_mut(owner).unwrap());
             assert_eq!(app.rest_blocker(&Who::Party), None);
             assert_eq!(app.party.numbers(), before);
+
+            // With another writable sheet later in the list, the party can still rest.
+            assert_ne!(id, last);
+            let mut other = app.party.sheet(&last).unwrap().clone();
+            other.source.raw["canEdit"] = true.into();
+            app.party.take_read(other);
+            assert_eq!(app.rest_blocker(&Who::Party), None);
+            let finish = app.party.editor_mut(owner).unwrap().hold_read();
+            assert!(app.rest_blocker(&Who::One(id)).is_some());
+            assert_eq!(app.rest_blocker(&Who::Party), None);
+            finish(app.party.editor_mut(owner).unwrap());
         });
         // A member in Lookup asks for one sheet, not for the sheet of each member.
         shell.show_page(Page::Encounters);

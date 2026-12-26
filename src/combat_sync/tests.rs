@@ -226,6 +226,24 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
             assert_eq!(party.sync_holds(id), None);
         }
         assert!(!party.unconfirmed());
+        // A routine read can block the first member without changing the roster or any values.
+        let remote = party.combat().unwrap().remote.clone().unwrap();
+        ctx.set(NETWORK.with((REMOTE_CAMPAIGN, a)), Fake::new(remote));
+        party.check_current();
+        assert_eq!(party.reader.members[0].id, a);
+        assert!(party.rest_destination(a).is_ok() && party.can_rest());
+        let before = party.numbers();
+        tick(&mut party);
+        assert!(party.combat_for(a).unwrap().busy());
+        assert!(party.rest_destination(a).is_err() && party.rest_destination(b).is_ok());
+        assert_eq!(party.numbers(), before);
+        assert!(
+            party.can_rest(),
+            "the second member can still rest during the read"
+        );
+        assert!(release(a).writes.is_empty());
+        tick(&mut party);
+        assert!(party.rest_destination(a).is_ok());
         // A confirmed long rest, even after changing selection, replaces only
         // its own character's carried HP. An uncertain reply changes neither.
         let (mira, ash) = (
