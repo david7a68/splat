@@ -57,6 +57,7 @@ pub(crate) struct Gallery {
     pub remember: bool,
     pub sync: bool,
     filter: Filter,
+    find: kit::FindHandle,
     pub tab: usize,
     pub kind: Option<&'static str>,
     pub dialog: bool,
@@ -652,6 +653,24 @@ fn controls<V: Host>(
             )
             .child(controls.flex_1().min_w_0()),
     );
+    let find = gallery.find.clone();
+    let example = v_flex()
+        .child(kit::button::line([kit::Button::quiet(
+            "g-find-key",
+            "Find “key”",
+        )
+        .on_click(move |_, window, cx| {
+            find.excerpt("key", 1, window, cx);
+        })]))
+        .child(kit::FindBar::new("g-find-bar", &gallery.find))
+        .child(
+            kit::Markdown::new(
+                "g-find-note",
+                "A silver key opens the gate. A **brass key** opens the vault.",
+            )
+            .find(&gallery.find),
+        );
+    page = page.child(example);
     if gallery.dialog {
         let close = |word: &'static str| {
             kit::clicked(cx, move |root| {

@@ -624,8 +624,6 @@ impl Element for PlacedRows {
         if let Some(input) = &doc.find_input {
             input.ground(window, cx);
         }
-        let found = self.found(window.content_mask().bounds, cx);
-        find::tint(found.into_iter(), window);
         if let Some((presses, bytes)) = presses.zip(doc.passage.as_ref()) {
             let clip = window.content_mask().bounds;
             let input = doc.find_input.as_ref();
@@ -639,9 +637,11 @@ impl Element for PlacedRows {
                 input.passage(bytes, clip, cx, |part| marks.push(part));
             }
             for bounds in marks {
-                window.paint_quad(fill(bounds, c.found_current));
+                find::mark(bounds, false, window);
             }
         }
+        let found = self.found(window.content_mask().bounds, cx);
+        find::tint(found.into_iter(), window);
         if let Some(presses) = presses {
             for range in &self.selection {
                 for bounds in presses.tint(&doc.source, range, window) {
