@@ -3,6 +3,7 @@
 use crate::world::properties::Properties;
 use jiff::{civil, fmt::strtime::BrokenDownTime};
 use serde_yaml_ng::{Mapping, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const SESSION_TITLE: &str = "# Session {{number}}: {{title}}";
@@ -36,10 +37,37 @@ pub fn stored(sessions: &Path) -> Vec<Stored> {
         .collect()
 }
 
-pub fn named(sessions: &Path, name: &str) -> Option<Stored> {
-    stored(sessions)
-        .into_iter()
-        .find(|template| template.name.eq_ignore_ascii_case(name.trim()))
+impl Stored {
+    pub fn file_name(&self) -> String {
+        self.path
+            .file_name()
+            .expect("a template file")
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+/// The preview and the write must agree even when the directory order changes.
+pub fn by_type(sessions: &Path) -> BTreeMap<String, Result<Stored, String>> {
+    let mut files = stored(sessions);
+    files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    let mut types = BTreeMap::new();
+    for next in files {
+        let name = next.name.to_ascii_lowercase();
+        types
+            .entry(name)
+            .and_modify(|found: &mut Result<Stored, String>| {
+                if let Ok(first) = found {
+                    *found = Err(format!(
+                        "{} and {} match the same type. Rename one template.",
+                        first.file_name(),
+                        next.file_name()
+                    ));
+                }
+            })
+            .or_insert(Ok(next));
+    }
+    types
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

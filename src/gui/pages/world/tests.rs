@@ -310,8 +310,26 @@ fn world_list_and_new_npc() {
     assert!(off <= px(1.), "{words:?} in {button:?}");
     shell.press("escape");
     assert_eq!(create(&mut shell).0.size, before.size);
-    shell.click("Create NPC");
     let file = shell.campaign().path.join("NPCs/Watchkeeper.md");
+    let template = shell.campaign().path.join("Sessions/Templates/NPC.md");
+    outside::create(&template, [0xff]).unwrap();
+    shell.click("Create NPC");
+    assert!(!file.exists());
+    shell.expect_contains("NPC.md as text.");
+    shell.reload_index(None);
+    shell.expect_contains("NPC.md as text.");
+    assert_eq!(
+        shell
+            .visible_words()
+            .filter(|line| line.contains("NPC.md as text."))
+            .count(),
+        1
+    );
+    std::fs::remove_file(&template).unwrap();
+    shell.reload_index(None);
+    assert!(!shell.has_text(|line| line.contains("NPC.md as text.")));
+    assert!(shell.read_app(|app| new_name(app) == "Watchkeeper"));
+    shell.click("Create NPC");
     assert!(file.exists(), "Create NPC writes {file:?}");
     shell.reload_index(None);
     let undo = "Undo create Watchkeeper";

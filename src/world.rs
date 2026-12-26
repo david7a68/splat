@@ -988,12 +988,21 @@ pub fn uses_template(index: &ContentIndex, kind: &WorldType) -> bool {
     campaign_template(index, kind).is_some()
 }
 
-fn campaign_template<'a>(index: &'a ContentIndex, kind: &WorldType) -> Option<&'a str> {
+fn campaign_template<'a>(
+    index: &'a ContentIndex,
+    kind: &WorldType,
+) -> Option<&'a Result<String, String>> {
     if kind.is_none() {
         return None;
     }
-    let templates = &index.world_lists.templates;
-    templates.get(&template_name(kind)).map(String::as_str)
+    let hints = &index.world_lists.template_hints;
+    hints.get(&template_name(kind))
+}
+
+/// When a preview already explains a refused save, it owns the message until
+/// the template changes. Leave all other refusals alone.
+pub fn template_explains(index: &ContentIndex, kind: &WorldType, why: &str) -> bool {
+    matches!(campaign_template(index, kind), Some(Err(problem)) if problem == why)
 }
 
 /// The name of the template for this type, in lower case.
@@ -1009,7 +1018,7 @@ pub fn is_own_template(index: &ContentIndex, name: &str) -> bool {
 
 /// The campaign's own template for the type.
 pub fn template_hint(index: &ContentIndex, kind: &WorldType) -> Option<String> {
-    campaign_template(index, kind).map(|name| format!("Template · {name}"))
+    campaign_template(index, kind)?.as_ref().ok().cloned()
 }
 
 fn entry_fields(
@@ -1054,10 +1063,10 @@ fn typed_text(
     kind: &WorldType,
     has_details: bool,
 ) -> Result<String, String> {
-    use crate::note_template::{fill_world, named, note_from};
+    use crate::note_template::{by_type, fill_world, note_from};
     let folder =
         sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
-    let template = named(&folder, &type_label(kind));
+    let template = by_type(&folder).remove(&template_name(kind)).transpose()?;
     let Some(template) = template else {
         return Ok(format!(
             "{}\n{}{}",
@@ -1465,9 +1474,16 @@ pub fn npc_destination(index: &ContentIndex, name: &str) -> Result<String, Strin
 /// The file of a new note, or why there can be none.
 pub fn destination(index: &ContentIndex, name: &str, kind: &WorldType) -> Result<String, String> {
     let relative = new_entry_path(Some(index), name, kind);
-    let problem = kind.problem();
-    let problem = problem.or_else(|| entry_path_problem(index, &relative));
-    problem.map_or(Ok(relative), Err)
+    if let Some(why) = kind
+        .problem()
+        .or_else(|| entry_path_problem(index, &relative))
+    {
+        return Err(why);
+    }
+    if let Some(Err(why)) = campaign_template(index, kind) {
+        return Err(why.clone());
+    }
+    Ok(relative)
 }
 
 pub fn planned_entry(

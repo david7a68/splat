@@ -422,6 +422,7 @@ impl Lookup {
             self.error = None;
         }
         self.index = Some(Arc::new(index));
+        self.follow_template();
         self.check_target();
         self.restart_search();
         if self.load.next == Changed::Nothing {
@@ -1672,7 +1673,20 @@ impl Lookup {
                 self.here.waiting_for = Some(WaitingFor::Id(id));
                 self.reader.focus_text = Some(id);
             }
-            Err(error) => self.here.create_error = Some(error),
+            Err(error) => {
+                self.here.create_error = Some(error);
+                self.follow_template();
+            }
+        }
+    }
+
+    fn follow_template(&mut self) {
+        if let Some(why) = &self.here.create_error
+            && self.generated_on_screen()
+            && let Some(index) = self.index.as_ref()
+            && world::template_explains(index, &WorldType::NPC, why)
+        {
+            self.here.create_error = None;
         }
     }
 
