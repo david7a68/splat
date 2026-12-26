@@ -13,6 +13,7 @@ fn listed(change: &Change<'_>) -> bool {
         .any(|side| match side {
             Side::Unknown => true,
             Side::Absent => false,
+            Side::Print(_) => content::is_note_file(change.path),
             Side::Bytes(bytes) => lists_from(change.path, bytes),
         })
 }

@@ -111,16 +111,15 @@ impl MadeKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum NewImage {
     Pasted { bytes: Vec<u8> },
     File(PathBuf),
 }
 
-#[derive(Clone)]
 pub struct Attached {
     pub embed: String,
-    pub made: Option<MadeFile>,
+    pub made: Option<(crate::world::attach::MadeImage, String)>,
 }
 
 pub type KeepMade = Rc<dyn Fn(&str, &str, &mut App)>;

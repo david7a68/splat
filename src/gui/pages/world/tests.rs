@@ -7236,7 +7236,17 @@ fn a_relationship_and_a_portrait_are_chosen() {
         let title = shell.unique_text(|words, at| words == "Varra" && at.left() > px(400.));
         let title = title.expect("the title").1.center();
         // No move of the pointer comes between the last key and the drop.
-        shell.drop_files(title, &[picture.to_str().unwrap()]);
+        let before = read_note(&file);
+        shell.hold_files(title, &[picture.to_str().unwrap()]);
+        shell.in_window(|window, cx| {
+            let drop = gpui::FileDropEvent::Submit { position: title };
+            window.dispatch_event(gpui::PlatformInput::FileDrop(drop), cx);
+            assert_eq!(
+                read_note(&file),
+                before,
+                "the drop must return before setting the portrait"
+            );
+        });
     };
     drop_on_title(&mut shell, &copy);
     assert_eq!(read_note(&file), with, "a drop on the title takes it too");
