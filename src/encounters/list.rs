@@ -1540,7 +1540,7 @@ impl Snapshot {
                     && !rows.is_empty()
                     && !rows.iter().any(grows_party);
                 let xp = match hard.xp {
-                    _ if !known => group.xp_label(),
+                    _ if !known => group.xp_in(&Sides::from_encounter(&plan.sides)).label(),
                     0 => String::new(),
                     xp => crate::difficulty::xp_words(xp),
                 };
@@ -1738,14 +1738,14 @@ impl Snapshot {
                 let packages = fault.kind == FaultKind::NotInPackages;
                 (fault.text.clone(), fault.kind.tone(), packages)
             });
-            let known = group.xp_unknown.is_empty();
+            let xp = group.xp_in(&self.encounter_sides(group.encounter));
             let problems = group.own_problems().into_iter().map(str::to_owned);
             let name = page.group_label(group);
             rows.push(ListRow {
                 id: format!("group:{path}"),
                 plain_name: (name != group.name).then(|| group.name.clone()),
                 name,
-                detail: format!("{lost}{}", group.heading()),
+                detail: format!("{lost}{}", group.heading(xp)),
                 creatures: group.member_summary(),
                 sessions: String::new(),
                 under,
@@ -1757,7 +1757,7 @@ impl Snapshot {
                 ],
                 kind: RowKind::Group {
                     note,
-                    xp: known.then(|| grouped_number(group.xp)),
+                    xp: xp.total().map(grouped_number),
                     members: group.count_label(),
                     warning,
                     faults: faults.collect(),

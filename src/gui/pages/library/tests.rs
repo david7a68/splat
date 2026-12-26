@@ -3544,6 +3544,9 @@ fn creature_filter() {
     assert_eq!(shell.accessible("Button", "Habitat (1)")["expanded"], false);
     assert!(!shell.has_target("Filter Habitat: Underdark"));
     open_fact(&mut shell, "Type");
+    let help = shell.expect_text("Counts include all entries in the selected sources.".into());
+    let first = shell.expect_unclipped("Filter Type: Aberration");
+    assert!(help.bottom() <= first.top(), "scope before choices");
     shell.click("Filter Type: Aberration");
     shell.capture("creature-filter__00-menu-open__1200x800");
     shell.click("Filter creatures");

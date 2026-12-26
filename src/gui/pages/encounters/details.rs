@@ -620,7 +620,11 @@ fn preparation(
             .child(notes);
     }
     if !preview.loot.is_empty() {
-        body = body.child(kit::group_heading("Loot", preview.loot.len(), false));
+        body = body.child(kit::group_heading(
+            "Encounter loot",
+            preview.loot.len(),
+            false,
+        ));
         for line in &preview.loot {
             body = body.child(kit::h_flex().child(reward(line, cx)));
         }

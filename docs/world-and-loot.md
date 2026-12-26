@@ -382,7 +382,7 @@ Escape to return to the tracker.
 
 ## Prepare and award loot
 
-1. In the encounter editor, go to [**Loot**](encounters-and-runs.md#prepare-loot)
+1. In the encounter editor, go to [**Encounter loot**](encounters-and-runs.md#prepare-loot)
    below the roster. Type a reward such as `30 gp`, select **All items…**
    to search for an item, or select **Roll on a table…**. For a creature’s
    own loot, select **Edit** on its roster or group row and expand **More changes**.

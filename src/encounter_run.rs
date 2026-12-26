@@ -5927,6 +5927,20 @@ mod tests {
         read(&mut run, &[&mixed], &scale);
         assert_eq!(rated(&run, &mixed), (Word::Low, 800, 1250, 200));
         assert_eq!(rated(&run, &allies), (Word::Low, 600, 1250, 0));
+        let preview = |run: &Run, group: &RunGroup, adds: u64| {
+            let (line, hint) = run.fight_after(group);
+            let amount = format!("Adds {} XP", grouped_number(adds));
+            assert!(line.contains(&amount), "{line}");
+            assert!(hint.contains(&amount), "{hint}");
+        };
+        preview(&run, &mixed, 200);
+        preview(&run, &allies, 0);
+        let foes = vec![one(&cr1, plain()), one(&creature(), plain())];
+        let partial = group_of("Patrol", "enemies", foes);
+        let (line, hint) = run.fight_after(&partial);
+        for words in [line, hint] {
+            assert!(words.contains("Adds at least 200 XP"), "{words}");
+        }
         run.fixture_row(0).present = false;
         assert_eq!(rated(&run, &mixed).2, 1000);
         run.fixture_row(0).present = true;
@@ -5950,8 +5964,10 @@ mod tests {
         Arc::make_mut(&mut watch).sides.set("rivals", false);
         read(&mut reopened, &[&watch], &scale);
         assert_eq!(xp(&reopened, &watch), (1000, 200));
+        preview(&reopened, &watch, 200);
         run.undo();
         assert_eq!(xp(&run, &watch), (2400, 1800));
+        preview(&run, &watch, 1800);
 
         // What is not known is named, and gives no word.
         let missing = |run: &Run| {

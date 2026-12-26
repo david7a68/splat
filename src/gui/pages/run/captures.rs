@@ -1367,6 +1367,9 @@ fn fight_layouts() {
         shell.press("enter");
         shell.capture_step("fight-phases__02-add");
         whole(shell, &["Initiative total for Goblin Wave"]);
+        let preview = shell.target_starting("Enemies · 3 members · Adds 150 XP · Fight after:");
+        shell.expect_unclipped(&preview);
+        shell.expect_contains("Adds 150 XP · Fight after:");
         shell.click_through(&["Close Add to fight", HERO, "Edit"]);
         shell.capture_step("fight-phases__03-correct");
         shell.click("Close Edit");

@@ -4,7 +4,7 @@ use super::{
     Command, Field, FocusTarget, Grouping, GroupingWords, PlannedGroups, Run, RunGroup,
     grouped_number,
 };
-use crate::design::{self, memo::Revision, reader::human_label};
+use crate::design::{self, memo::Revision};
 use crate::difficulty::{Unknown, creature_xp};
 use splat::content::overrides::Base;
 use splat::content::sides::Role;
@@ -282,27 +282,23 @@ impl Run {
 
     pub fn fight_after(&self, group: &RunGroup) -> (String, String) {
         let rating = self.weigh_with(group);
-        let facts = group.facts(true);
-        let known = rating.as_ref().and_then(|(fight, _)| fight.rating.as_ref());
-        let missing = rating
-            .as_ref()
-            .and_then(|(fight, _)| fight.missing.as_ref());
-        let side = human_label(&group.side);
-        let after = known
-            .map(|rating| rating.form())
-            .or_else(|| missing.map(|missing| missing.words().unwrap_or(missing.short().into())));
-        let line = match &after {
-            Some(after) => format!("{side} · {} · Fight after: {after}", group.count_label()),
-            None => facts.clone(),
+        let adds = |xp| format!("Adds {} XP", grouped_number(xp));
+        let mut line = match &rating {
+            Some((fight, xp)) if fight.unknown == 0 => adds(*xp),
+            _ => {
+                let xp = group.xp_in(&self.state.sides);
+                match xp.total() {
+                    Some(total) => adds(total),
+                    None if xp.minimum() == 0 => "Added XP not known".to_owned(),
+                    None => format!("Adds at least {} XP", grouped_number(xp.minimum())),
+                }
+            }
         };
-        let name = &group.name;
-        let mut hover = format!("{name}. {facts}.");
-        if let (Some(after), Some((_, adds))) = (after, rating.as_ref()) {
-            hover.push_str(&format!(
-                " Adds {} XP. Fight after: {after}.",
-                grouped_number(*adds)
-            ));
+        let known = rating.as_ref().and_then(|(fight, _)| fight.rating.as_ref());
+        if let Some(after) = rating.as_ref().and_then(|(fight, _)| fight.form()) {
+            line.push_str(&format!(" · Fight after: {after}"));
         }
+        let mut hover = format!("{}. {} · {line}.", group.name, group.facts());
         let rule = self.initiative.grouping.arrival_rule();
         for words in [group.notes.trim(), rule] {
             if !words.is_empty() {
@@ -340,13 +336,12 @@ impl Run {
             return None;
         }
         let mut adds = 0;
-        for member in &group.members {
-            let side = member.overrides.side.as_deref().unwrap_or(&group.side);
-            let base = Base::of(&member.entry, side);
+        for (member, role) in group.members_in(sides) {
+            let base = Base::of(&member.entry, &group.side);
             let resolved = member.overrides.resolve(&base);
             let name = resolved.map_or(base.name, |resolved| resolved.name);
             let count = member.count as usize;
-            match sides.joining(side, &group.sides) {
+            match role {
                 Role::Party => {
                     let level = scale.level(&member.entry);
                     party.extend(

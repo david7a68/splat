@@ -742,6 +742,7 @@ fn list_tools(mut shell: Shell) {
     shell.click("Filter notes");
     let filter = || Query::child("world-filter", "fact:WorldStatus", "Status");
     shell.click(filter());
+    shell.expect_words("Counts include all world notes.");
     shell.click("Filter Status: Missing");
     shell.press("escape escape");
     assert!(

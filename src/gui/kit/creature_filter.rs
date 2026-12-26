@@ -217,7 +217,14 @@ impl RenderOnce for FilterBar {
                 if !choices.contains_key(&facet) {
                     return short(super::secondary_text("No values to filter."));
                 }
-                let rows = values(host.clone(), facet, choices.clone(), window, cx);
+                let rows = values(
+                    host.clone(),
+                    facet,
+                    choices.clone(),
+                    self.counts_help.as_ref(),
+                    window,
+                    cx,
+                );
                 scroll(&id, div().w(MENU_WIDTH).max_w_full().child(rows), window)
             });
             MenuButton::fitting(id, button, body.unwrap_or_else(|| short(div())))
@@ -286,11 +293,9 @@ fn menu(
         let row_id = child(&host.id, format!("fact:{facet:?}"));
         let section = super::QuietSection::new(row_id, facet_word(&host.filter, facet))
             .open(facet == Facet::Challenge && facts != Facet::ALL);
-        let help = counts_help.filter(|_| facet != Facet::Challenge).cloned();
+        let help = counts_help.cloned();
         rows = rows.child(section.children_when_open(move |window, cx| {
-            let help = help.map(|help| super::secondary_text(help).into_any_element());
-            let values = values(of, facet, choices, window, cx);
-            [values].into_iter().chain(help).collect()
+            vec![values(of, facet, choices, help.as_ref(), window, cx)]
         }));
     }
     // The menu scrolls its facts when the open ones are tall, with its bar in its own lane.
@@ -316,12 +321,15 @@ fn values(
     host: Host,
     facet: Facet,
     choices: Arc<Choices>,
+    counts_help: Option<&SharedString>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     if facet == Facet::Challenge {
         return challenge(&host, &choices[&facet]).into_any_element();
     }
+    let scope = counts_help.map(|words| super::secondary_text(words.clone()).px(S).py(XS));
+    let rows = v_flex().children(scope);
     let count = choices[&facet].len();
     let label = facet.label();
     let list_id = child(&host.id, format!("values:{facet:?}"));
@@ -335,17 +343,18 @@ fn values(
             .on_click(host.press(move |filter| filter.toggle(facet, &value)))
     };
     if count <= 40 {
-        return v_flex().children((0..count).map(make)).into_any_element();
+        return rows.children((0..count).map(make)).into_any_element();
     }
     let new = |_: &mut Window, _: &mut gpui::Context<_>| gpui::UniformListScrollHandle::default();
     let handle = window.use_keyed_state(list_id.clone(), cx, new);
     let height = Density::Read.control();
     let row = move |i| div().h(height).child(make(i));
-    let rows = move |range: std::ops::Range<usize>, _: &mut Window, _: &mut App| {
+    let visible = move |range: std::ops::Range<usize>, _: &mut Window, _: &mut App| {
         range.map(&row).collect::<Vec<_>>()
     };
-    let list = super::uniform_column(list_id, handle.read(cx), count, rows);
-    div().h(height * 10.).child(list).into_any_element()
+    let list = super::uniform_column(list_id, handle.read(cx), count, visible);
+    rows.child(div().h(height * 10.).child(list))
+        .into_any_element()
 }
 
 /// One press chooses a rating, and a press on another makes the range between them.

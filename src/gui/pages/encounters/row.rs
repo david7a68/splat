@@ -536,7 +536,11 @@ fn form(
     }
     let expanded = matches!(shown.read(cx), Fold::Open);
     if expanded {
-        let loot = loot::list(root, key, &line.name, false, window, cx);
+        let owner = match line.count {
+            1 => line.name.clone(),
+            count => format!("{} (each of {count})", line.name),
+        };
+        let loot = loot::list(root, key, &owner, false, window, cx);
         more = more.child(div().max_w(FORM_WIDTH + px(160.0)).pt(S).child(loot));
     }
     let title = kit::text(Type::Strong, colors().text, heading.clone())
