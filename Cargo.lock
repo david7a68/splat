@@ -6999,6 +6999,7 @@ dependencies = [
 name = "splat-trackers"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "splat-campaign",
  "splat-content",
  "splat-design",

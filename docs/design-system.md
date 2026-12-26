@@ -2242,8 +2242,16 @@ Bring the new result into view for a roll or a typed die.
 Two tables with one heading add their place and dice (`Roll Encounters (2, 1d8)`). A
 table with names rolls for the next one and says how many are done; after the last, the button
 and the field go, and the keyboard goes to what comes next in the notice. An Undo or Redo of a notice out of view shows the
-notice. Proposed changes start ticked, and `Done` applies the ticked ones. `Dismiss`
-is in the menu of a notice with proposed changes, and says that it applies none.
+notice. Proposed changes start ticked, and `Done` applies the ticked ones.
+When a rule changes, each proposal keeps its tick and keyboard focus even if it moves.
+For identical copies, keep the choices in order while the number of copies stays the same.
+If that number changes and the DM had unticked any copy, leave all copies of that change
+unticked and say `Choose the changes again.` Keep the other choices. Show the question in
+Trackers and on the Due tile, even after a restart, until the DM chooses for that change
+or ends the notice. While all copies are absent, omit their question and their draft.
+If they return in the same session, restore their choices or pending question. If a
+different number returns after a refusal, ask again.
+`Dismiss` is in the menu of a notice with proposed changes, and says that it applies none.
 
 Days of one mark share a row: `Done: Day 32` ends the oldest, and the menu has `Dismiss 2 days of Market`.
 While the Timeline cannot be read, no day mark shows, and an error says so. When a notice may be missing,

@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
 splat-campaign = { path = "../../crates/campaign" }
 splat-content = { path = "../../crates/content" }
 splat-design = { path = "../design" }
