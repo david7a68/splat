@@ -2874,7 +2874,7 @@ fn the_timeline_at_each_window_size() {
         shell.capture_step("timeline-length__read");
         shell.scroll_into_view(NOTES);
         let height = shell.expect_bounds(NOTES, "the notes").size.height;
-        (
+        let view = (
             height,
             shell.whole_rows("timeline-row-t-"),
             width,
@@ -2882,7 +2882,30 @@ fn the_timeline_at_each_window_size() {
             reading,
             search,
             whole,
-        )
+        );
+        // The last row fits exactly until a press on the row above adds the warning.
+        shell.press("enter");
+        shell.replace_in("How long", "soon");
+        shell.update_and_notify(|root| {
+            let (_, list) = root.pages.timeline.column.as_ref().unwrap();
+            let last = list.bounds_for_item(events.len()).unwrap();
+            list.scroll_by(last.bottom() - list.viewport_bounds().bottom());
+        });
+        shell.settle();
+        let before = shell.expect_unclipped(&row(&rest));
+        let other = events.last().unwrap();
+        shell.click(&row(other));
+        shell.settle();
+        assert_eq!(selected(shell).as_ref(), Some(other));
+        shell.expect_unclipped(&row(other));
+        let after = shell.expect_unclipped(&row(&rest));
+        assert!(
+            after.size.height > before.size.height,
+            "the warning has its own line"
+        );
+        shell.expect_text(Query::under(format!("timeline-row-{rest}"), &warning));
+        shell.capture_layout("timeline-warning-after-click");
+        view
     });
     assert_eq!(views.full_4k.6, 2, "each fact has room");
     assert!(views.minimum.6 < 2, "the last fact gives way to the title");
