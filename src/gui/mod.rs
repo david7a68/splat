@@ -438,7 +438,10 @@ impl SplatRoot {
             ctx,
             rolled,
             run.and_then(|run| run.card_roll()),
-            run.map(|run| run.roll_owner()),
+            run.map(|run| kit::roll_link::Fight {
+                owner: run.roll_owner(),
+                running: pages::run::is_running(run),
+            }),
             window,
             cx,
         );

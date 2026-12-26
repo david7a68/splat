@@ -22,16 +22,24 @@ const ANSWER: Slot<Arc<rolls::NumberPreview>> = Slot::new("roll-answer");
 
 type Offer = (Rc<rolls::Ask>, Option<RollOwner>);
 
+/// Keep the roll owner in every phase. Only a running fight has Amount.
+#[derive(Clone, Copy)]
+pub(crate) struct Fight {
+    pub owner: RollOwner,
+    pub running: bool,
+}
+
 #[derive(Default)]
 pub(super) struct RollMenu {
-    fight: Option<RollOwner>,
+    fight: Option<Fight>,
     opened: Option<Offer>,
     heading: Option<gpui::FocusHandle>,
 }
 
 impl RollMenu {
     fn offer(&self, ask: &Rc<rolls::Ask>) -> Offer {
-        (ask.clone(), self.fight.filter(|_| ask.roller.is_some()))
+        let owner = self.fight.map(|fight| fight.owner);
+        (ask.clone(), owner.filter(|_| ask.roller.is_some()))
     }
 }
 
@@ -44,7 +52,7 @@ pub(crate) fn show(
     ctx: &StateContext,
     rolled: Option<Arc<rolls::NumberPreview>>,
     live: Option<&rolls::Rolled>,
-    fight: Option<RollOwner>,
+    fight: Option<Fight>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -343,6 +351,7 @@ pub(crate) fn modes<E: InteractiveElement + ParentElement>(
         let opener = rolls.heading.clone();
         let heading = rolls
             .fight
+            .filter(|fight| fight.running)
             .map(|_| opener.unwrap_or_else(|| cx.focus_handle()));
         let rolls = &mut super::layer::of(window, cx).rolls;
         rolls.opened = Some(rolls.offer(&opening));

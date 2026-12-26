@@ -54,11 +54,9 @@ fn library_entry(shell: &mut Shell, name: &str) {
 
 /// A fresh sheet goes through the same reader as combat sync, including its content hash.
 fn change_roll(shell: &mut Shell, roll: &str, change: impl FnOnce(&mut serde_json::Value)) {
-    shell.replace_in("Amount", "9");
-    shell.expect_focus("Amount");
     shell.right_click(roll);
     shell.expect_unclipped("Roll with advantage");
-    let mut source = shell.read_run(|run| run.sheet.as_ref().unwrap().source.clone());
+    let mut source = shell.read_app(|app| app.party.sheet("9100001").unwrap().source.clone());
     change(&mut source.computed);
     let sheet = splat::character::EntitySnapshot::from_beyond(
         source.raw,
@@ -70,6 +68,46 @@ fn change_roll(shell: &mut Shell, roll: &str, change: impl FnOnce(&mut serde_jso
     )
     .unwrap();
     shell.update_app(|app| app.party.take_read(sheet));
+    shell.settle();
+}
+
+fn raise_strength(sheet: &mut serde_json::Value) {
+    let strength = &mut sheet["abilities"][0];
+    assert_eq!(strength["name"], "str");
+    strength["score"] = 20.into();
+    strength["modifier"] = 5.into();
+    strength["save"] = 8.into();
+}
+
+#[test]
+fn lookup_keeps_the_keyboard_before_and_after_a_fight() {
+    let searches = ["setup", "ended"].map(|stage| {
+        let mut shell = Shell::new("run-lookup-roll", Seed::Campaign);
+        connected(&mut shell);
+        if stage == "setup" {
+            start(&mut shell, SHRINE);
+            assert_eq!(phase(&mut shell), Phase::Setup);
+        } else {
+            open_saved(&mut shell, RUN);
+            shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
+            assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
+        }
+        shell.press("ctrl-k");
+        shell.expect_index();
+        shell.type_text(HERO);
+        shell.press("enter");
+        shell.expect_entry(HERO, "the linked player in Lookup");
+        shell.click(crate::lookup::SEARCH_NAME);
+        shell.press("end");
+        shell.expect_focus(crate::lookup::SEARCH_NAME);
+        change_roll(&mut shell, "Strength +4", raise_strength);
+        shell.expect_unclipped("Strength +5");
+        shell.expect_no_target("Roll with advantage", "the roll changed");
+        shell.capture(&format!("run-lookup-roll__{stage}__1200x800"));
+        shell.press("backspace");
+        shell.lookup_query()
+    });
+    assert_eq!(searches, ["Brannoch Val"; 2], "Backspace edits the search");
 }
 
 #[test]
@@ -392,8 +430,14 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     // cases Enter was for the menu that just closed, even with damage ready.
     shell.press("escape");
     shell.click_through(&[HERO, "id:run-sheet-pages-Actions"]);
+    let ready = |shell: &mut Shell| {
+        shell.replace_in("Amount", "9");
+        shell.expect_focus("Amount");
+    };
+    let heading = format!("Selected: {HERO}");
     let enter = |shell: &mut Shell| {
         shell.expect_no_target("Roll with advantage", "the roll changed");
+        shell.expect_focus(&heading);
         assert_eq!(selected(shell), HERO);
         assert_eq!(amount(shell), "9");
         let before = hp(shell, HERO);
@@ -402,6 +446,7 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     };
     let [changed, removed] = [Some(6), None].map(|bonus| {
         let bow = shell.target_starting("Heavy Crossbow");
+        ready(&mut shell);
         change_roll(&mut shell, &bow, |sheet| {
             let attacks = sheet["attacks"].as_array_mut().unwrap();
             assert_eq!(attacks.last().unwrap()["name"], "Heavy Crossbow");
@@ -427,13 +472,8 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     shell.press("ctrl-k");
     shell.expect_index();
     crate::gui::pages::lookup::tests::read(&mut shell, HERO);
-    change_roll(&mut shell, "Strength +4", |sheet| {
-        let strength = &mut sheet["abilities"][0];
-        assert_eq!(strength["name"], "str");
-        strength["score"] = 20.into();
-        strength["modifier"] = 5.into();
-        strength["save"] = 8.into();
-    });
+    ready(&mut shell);
+    change_roll(&mut shell, "Strength +4", raise_strength);
     shell.expect_unclipped("Strength +5");
     let lookup = enter(&mut shell);
     let safe = (0, "9".to_owned(), None);
@@ -442,7 +482,6 @@ fn an_attack_goes_from_its_tile_to_the_log() {
         [safe.clone(), safe.clone(), safe],
         "Enter for a changed or removed roll must not deal damage"
     );
-    let heading = format!("Selected: {HERO}");
     shell.expect_focus(&heading);
     shell.capture("run-rolls-sync__lookup-number__1200x800");
     // The DM can inspect the new roll and return to the same heading.
