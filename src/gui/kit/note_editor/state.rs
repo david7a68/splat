@@ -50,8 +50,13 @@ pub(super) struct Goal {
 
 #[derive(Clone, Copy)]
 pub(super) enum Reveal {
-    /// The byte's line stays this far below the column's top.
-    Keep(usize, Pixels),
+    /// Keep the byte's line at this height in the column. Layout itself can change the
+    /// scroll offset before we place the line, so remember the place before layout.
+    Keep {
+        at: usize,
+        top: Pixels,
+        from: Pixels,
+    },
     /// The byte's line comes to the column's top, and a line of the first screen moves nothing.
     Passage(usize),
     Nearest,
@@ -470,13 +475,19 @@ impl NoteState {
             changes.fold(range, |range, (change, _)| change.covering(range))
         };
         match self.reveal {
-            Some(Reveal::Keep(at, top)) => return Some(Reveal::Keep(kept(at..at).start, top)),
+            Some(Reveal::Keep { at, top, from }) => {
+                return Some(Reveal::Keep {
+                    at: kept(at..at).start,
+                    top,
+                    from,
+                });
+            }
             Some(Reveal::Passage(at)) => return Some(Reveal::Passage(kept(at..at).start)),
             Some(Reveal::Nearest | Reveal::Written | Reveal::Start) => return self.reveal,
             None => {}
         }
         let line = self.line_in_view(kept, cx);
-        line.map(|(at, top)| Reveal::Keep(at, top))
+        line.map(|(at, top)| self.keep_line(at, top))
     }
 
     /// The first line in view that `kept` leaves whole: where it is then, and how far it is below
@@ -1114,7 +1125,8 @@ impl Ed<'_, '_> {
         if let Some(caret) = self.visible_caret(self.cx) {
             let top = caret.top() - self.scroll.bounds().top();
             let at = self.read().caret();
-            self.reveal.get_or_insert(Reveal::Keep(at, top));
+            let view = self.keep_line(at, top);
+            self.reveal.get_or_insert(view);
         }
         self.program(NoteModel::toggle_source);
         self.source_changed();

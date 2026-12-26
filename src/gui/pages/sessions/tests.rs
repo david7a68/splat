@@ -4618,6 +4618,47 @@ fn two_editors_share_one_draft() {
     shell.click_at_count(lantern, 3);
     assert!(shell.inspect(|cx| page.read(cx).selection.is_empty()));
     assert!(shell.inspect(|cx| page.caret(cx)) > word + "Lantern".len());
+    // The left editor has no page above it. Layout itself can take up all or part of the
+    // movement when the title disappears at the end of the note.
+    shell.click("Left note text");
+    shell.press("ctrl-e");
+    assert!(!shell.inspect(|cx| left.is_source(cx)));
+    for gap in [px(0.), px(10.)] {
+        set_note(&mut shell, &long);
+        shell.press("ctrl-home");
+        shell.insert_text(&heading);
+        shell.expect_note(&words, "the left editor added the same heading");
+        let scroll = shell.inspect(|cx| left.scroll(cx));
+        let bottom = -scroll.max_offset().y;
+        assert!(bottom < px(-100.));
+        let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.), bottom + gap));
+        shell.scroll(scroll.bounds().center(), down, gpui::Modifiers::default());
+        assert_eq!(scroll.offset().y, bottom + gap);
+        assert_eq!(shell.inspect(|cx| left.caret(cx)), heading.len());
+        let at = words.rfind("Lantern").unwrap();
+        let point = shell.inspect(|cx| left.drawn_point(at + 3, cx).unwrap());
+        let end = gpui::point(point.x, point.y + px(6.));
+        assert!(scroll.bounds().contains(&end));
+        shell.click_at_count(end, 1);
+        assert_eq!(shell.inspect(|cx| left.window(cx).start), heading.len() + 1);
+        assert!(scroll.offset().y > bottom + gap);
+        let caret = shell.inspect(|cx| left.caret_bounds(cx).unwrap());
+        assert!(
+            caret.top() <= end.y && end.y <= caret.bottom(),
+            "{caret:?} at {end:?}"
+        );
+        shell.click_at_count(end, 2);
+        let selected = shell.inspect(|cx| left.read(cx).selection);
+        assert_eq!(
+            selected,
+            at..at + "Lantern".len(),
+            "the last Lantern at {gap:?} from the end"
+        );
+        if gap == px(0.) {
+            shell.capture("session-two-editors__end-of-left-note__1920x1080");
+        }
+    }
+    shell.press("ctrl-e");
     // A key in one editor changes the marks or the numbers of several lines. The caret of the other
     // stays in its word: `E‸lm`, and the first `E‸cho` of two.
     let quote = "> Ash\n>\n> Elm\n>\n> Fir";
