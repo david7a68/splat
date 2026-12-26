@@ -2887,8 +2887,9 @@ opens it in its note. The name of each note heads its questions, with its summar
 in one column at the right, for a task whose words end with `?` and for an item that stands under such a
 heading. Another task has only its checkbox. The checkbox
 `Resolve: <question>` ticks the task in its file. **Answer…** opens a field under the question. **Save answer** adds
-the decision and ticks the task. Each act has an Undo. Every write needs the line to be as it was read. If it is
-not, say `This question changed in <note>. Nothing was written.`
+the decision and ticks the task. Each act has an Undo. Undoing an answer restores the question and its exact
+draft, including spaces. Redo saves the same answer only if the question and the restored draft still match.
+Every write needs the line to be as it was read. If it is not, say `This question changed in <note>. Nothing was written.`
 
 A note shows its own questions in a closed section, **Answer questions (N)**, above its text. It shows the first
 eight, with **All questions** for the rest. The list and the note share one draft per question. When a question
