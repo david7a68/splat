@@ -98,14 +98,14 @@ impl<'a> LinkText<'a> {
 
     /// A wiki link can name an attachment or a canvas. A full stop alone is part of
     /// a note's name, as in `St.Elia`.
-    pub fn other_file(name: &str) -> bool {
+    pub fn other_file(self) -> bool {
         const OTHER: &[&str] = &[
             "canvas", "base", "pdf", "htm", "html", "json", "avif", "bmp", "gif", "heic", "heif",
             "svg", "tif", "tiff", "aac", "flac", "m4a", "mp3", "ogg", "opus", "wav", "webm", "3gp",
             "mkv", "mov", "mp4", "ogv", "txt", "csv", "tsv", "rtf", "doc", "docx", "odt", "xls",
             "xlsx", "ods", "ppt", "pptx", "odp", "epub", "zip", "7z", "rar", "tar", "gz",
         ];
-        name.rsplit_once('.').is_some_and(|(_, extension)| {
+        self.name.rsplit_once('.').is_some_and(|(_, extension)| {
             super::art::FORMATS
                 .iter()
                 .chain(OTHER)

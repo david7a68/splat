@@ -536,6 +536,16 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
         ("`**Fireball**`", "**Fireball**", vec![]),
         ("**`Fireball`**", "Fireball", vec![]),
         ("Cast [[Fireball]].", "Cast <Fireball>.", vec![ball()]),
+        (
+            "See [[Guide.pdf|the guide]] and [[Bestiary.html]].",
+            "See the guide and Bestiary.html.",
+            vec![],
+        ),
+        (
+            "[[Bestiary.html.md|the notes]]",
+            "<the notes>",
+            vec![Missing("Bestiary.html.md".into())],
+        ),
         ("See [[#Later]].", "See [[#Later]].", vec![]),
         (
             "Cast [[Fireball|the\nblast]].",
@@ -599,6 +609,9 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
     );
     // A written link works while the campaign loads.
     for source in [Source::Note, Source::Visual] {
+        let handout = read("See [[Guide.pdf|the guide]].", of(source)).blocks;
+        assert_eq!(shown(&handout), ["See the guide."]);
+        assert!(links(&handout).is_empty());
         let note = "Visit [[Verori|the rookery]] by [the ford](./Ferry%20Landing.md).";
         let waiting = read(note, of(source)).blocks;
         assert_eq!(shown(&waiting), ["Visit <the rookery> by <the ford>."]);

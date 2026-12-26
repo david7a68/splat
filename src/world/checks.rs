@@ -35,7 +35,7 @@ fn markdown_request(
             Some(super::repair_name(&written.path, Some(from)))
         }
         RelativeLink::Name(name, section) => index
-            .link_is_missing(&format!("{name}{section}"), from)
+            .note_is_missing(&format!("{name}{section}"), from)
             .then_some(name),
     }
 }
@@ -47,8 +47,7 @@ fn wiki_request(
 ) -> Option<String> {
     let name = splat::content::links::LinkText::of(target).name;
     let name = super::repair_name(name, Some(from));
-    let other_file = splat::content::links::LinkText::other_file(&name);
-    (!name.is_empty() && !other_file && index.link_is_missing(target, from)).then_some(name)
+    (!name.is_empty() && index.link_is_missing(target, from)).then_some(name)
 }
 
 pub fn repair_at(
@@ -756,6 +755,12 @@ mod tests {
         assert!(checks.questions.iter().all(|task| task.page != page));
         let from = crate::lookup::NoteFile::of(&index.items[page].entry);
         assert_eq!(repair_at(&index, &from, &session, name), session.find("[["));
+        let files = "[[Bestiary.html]] or [[Bestiary.html.md#Birds|our notes]]";
+        assert_eq!(index.broken_link_count("[[Bestiary.html]]", &from), 0);
+        assert_eq!(index.broken_link_count("[[Bestiary.html.md]]", &from), 1);
+        assert_eq!(repair_at(&index, &from, files, "Bestiary.html"), Some(21));
+        let link = "[our notes](Bestiary.html.md#Birds)";
+        assert_eq!(repair_at(&index, &from, link, "Bestiary.html"), Some(0));
         let markdown = session.replace(
             "[[../Places/Old Ford#^ford|the keeper]]",
             "[the keeper](../Places/Old%20Ford.md#^ford)",
