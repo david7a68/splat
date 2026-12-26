@@ -1845,6 +1845,122 @@ fn a_late_answer_opens_only_what_the_dm_still_asks_for() {
     assert!(lookup.results_shown(), "the open note is gone");
 }
 
+fn settled_index(
+    lookup: &mut Lookup,
+    ctx: &StateContext,
+    campaigns: &Campaigns,
+) -> Arc<ContentIndex> {
+    lookup.poll(ctx, campaigns);
+    while lookup.wait_for_load() {
+        lookup.poll(ctx, campaigns);
+    }
+    assert!(!lookup.updating_index());
+    lookup.index().unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn one_sync_change_checks_only_the_changed_file() {
+    let visited = [16, 512].map(|count| {
+        let (dir, campaign) = campaign_with(&[]);
+        for at in 0..count {
+            put(dir.path(), &format!("Places/Place {at}.md"), "Still water.");
+        }
+        let settings = tempfile::tempdir().unwrap();
+        let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
+        campaigns.open_for_test(&campaign);
+        let ctx = StateContext::new();
+        let mut lookup = Lookup::default();
+        let index = settled_index(&mut lookup, &ctx, &campaigns);
+        assert_eq!(index.files_seen.len(), count + 1, "notes and Campaign.md");
+        let note = "Places/Place 1.md";
+        let temp = "Places/sync.tmp";
+        put(dir.path(), temp, "A silvery kingfisher.");
+        std::fs::rename(dir.path().join(temp), dir.path().join(note)).unwrap();
+        *crate::stamp::VISITED.lock().unwrap() = Some((dir.path().to_owned(), BTreeSet::new()));
+        lookup.check_files();
+        let index = settled_index(&mut lookup, &ctx, &campaigns);
+        let (_, files) = crate::stamp::VISITED.lock().unwrap().take().unwrap();
+        assert_eq!(paths(&index, index.search("kingfisher")), [note]);
+        assert!(files.contains(std::path::Path::new(note)));
+        files.len()
+    });
+    assert_eq!(
+        visited,
+        [1, 1],
+        "files checked after one sync change in 16 and 512 notes"
+    );
+}
+
+#[test]
+fn sync_follows_new_folders_moves_partial_writes_and_deletes() {
+    use std::io::Write;
+    let (dir, campaign) = campaign_with(&[("Pier.md", "Waiting.")]);
+    let settings = tempfile::tempdir().unwrap();
+    let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
+    campaigns.open_for_test(&campaign);
+    let (shelf, modules) = package();
+    campaigns.register_module(modules[0].clone()).unwrap();
+    let beast = creature("Bog Beast", "splat_key: fen_book:creatures/bog-beast\n");
+    put(shelf.path(), "Beast.md", &beast);
+    // The package is missing when the window opens.
+    let spare = tempfile::tempdir().unwrap();
+    let away = spare.path().join("Away");
+    std::fs::rename(shelf.path(), &away).unwrap();
+    let ctx = StateContext::new();
+    let mut lookup = Lookup::default();
+    settled_index(&mut lookup, &ctx, &campaigns);
+    let mut check = || {
+        lookup.check_files();
+        settled_index(&mut lookup, &ctx, &campaigns)
+    };
+    let mut partial = std::fs::File::create(dir.path().join("New.md")).unwrap();
+    partial.write_all(b"On Mistmere.").unwrap();
+    let index = check();
+    assert_eq!(paths(&index, index.search("mistmere")), ["New.md"]);
+    partial.write_all(b" Captain Xyrwen.").unwrap();
+    drop(partial);
+    std::fs::rename(&away, shelf.path()).unwrap();
+    let index = check();
+    assert_eq!(paths(&index, index.search("xyrwen")), ["New.md"]);
+    assert!(index.items.iter().any(|item| item.entry.path == "Beast.md"));
+    put(shelf.path(), "Beast.md", &format!("{beast}\nA zylvark.\n"));
+    let index = check();
+    assert_eq!(paths(&index, index.search("zylvark")), ["Beast.md"]);
+    put(dir.path(), "Bay/Coves/Island.md", "Vysendra.");
+    let index = check();
+    assert_eq!(
+        paths(&index, index.search("vysendra")),
+        ["Bay/Coves/Island.md"]
+    );
+    std::fs::rename(dir.path().join("New.md"), dir.path().join("Bay/After.md")).unwrap();
+    let index = check();
+    assert_eq!(paths(&index, index.search("xyrwen")), ["Bay/After.md"]);
+    std::fs::rename(dir.path().join("Bay"), dir.path().join("Gulf")).unwrap();
+    let index = check();
+    assert_eq!(
+        paths(&index, index.search("vysendra")),
+        ["Gulf/Coves/Island.md"]
+    );
+    std::fs::remove_file(dir.path().join("Gulf/After.md")).unwrap();
+    assert!(check().search("xyrwen").is_empty());
+    put(dir.path(), "Gulf/Coves/Island.md", "Crusoe.");
+    let index = check();
+    assert_eq!(
+        paths(&index, index.search("crusoe")),
+        ["Gulf/Coves/Island.md"]
+    );
+    // A sync can replace the whole registered folder, including its watch.
+    std::fs::rename(dir.path(), spare.path().join("Before")).unwrap();
+    put(dir.path(), "Pier.md", "Glowing Emberfell.");
+    let index = check();
+    assert_eq!(paths(&index, index.search("emberfell")), ["Pier.md"]);
+    assert!(index.search("crusoe").is_empty());
+    put(dir.path(), "Pier.md", "East Shadowmere.");
+    let index = check();
+    assert_eq!(paths(&index, index.search("shadowmere")), ["Pier.md"]);
+}
+
 #[test]
 fn a_write_during_a_read_lands_in_the_next_index() {
     let ids: [Uuid; 5] = std::array::from_fn(|_| Uuid::new_v4());
@@ -1863,13 +1979,7 @@ fn a_write_during_a_read_lands_in_the_next_index() {
     let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
     campaigns.open_for_test(&campaign);
     let ctx = StateContext::new();
-    let settle = |lookup: &mut Lookup| {
-        lookup.poll(&ctx, &campaigns);
-        while lookup.wait_for_load() {
-            lookup.poll(&ctx, &campaigns);
-        }
-        assert!(!lookup.updating_index());
-    };
+    let settle = |lookup: &mut Lookup| settled_index(lookup, &ctx, &campaigns);
     let new = || Lookup {
         campaign: Some(campaign.clone()),
         ..Lookup::default()
@@ -1902,7 +2012,10 @@ fn a_write_during_a_read_lands_in_the_next_index() {
     let hold = |lookup: &mut Lookup| {
         lookup.poll(&ctx, &campaigns);
         let (send, held) = mpsc::channel();
-        let answer = lookup.load.answer.replace(held).expect("a read runs");
+        let Disk::Loading(answer) = &mut lookup.load.disk else {
+            panic!("a read runs")
+        };
+        let answer = std::mem::replace(answer, held);
         let result = answer.recv().unwrap();
         move || send.send(result).unwrap()
     };
@@ -1943,6 +2056,29 @@ fn a_write_during_a_read_lands_in_the_next_index() {
         finds(&lookup, "xanthic").len(),
         4,
         "a save during a full load landed"
+    );
+    // A second check can arrive before the first one's answer is applied.
+    write(1, "Northern Yarrowmere.");
+    lookup.check_files();
+    lookup.poll(&ctx, &campaigns);
+    assert!(lookup.wait_for_load());
+    write(2, "Southern Yarrowmere.");
+    lookup.check_files();
+    settle(&mut lookup);
+    assert_eq!(finds(&lookup, "yarrowmere"), [path(1), path(2)]);
+
+    // A sync and its check can arrive before the first load returns.
+    let mut opening = new();
+    let land = hold(&mut opening);
+    write(4, "Freezing xanthic.");
+    opening.check_files();
+    opening.poll(&ctx, &campaigns);
+    land();
+    settle(&mut opening);
+    assert_eq!(
+        finds(&opening, "xanthic"),
+        [path(0), path(3), path(4)],
+        "the sync during the first load landed"
     );
 }
 

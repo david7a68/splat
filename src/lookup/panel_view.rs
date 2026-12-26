@@ -210,12 +210,25 @@ enum Search {
 /// How the index follows the files.
 #[derive(Default)]
 struct Load {
-    answer: Option<mpsc::Receiver<Result<ContentIndex, String>>>,
+    disk: Disk,
     next: Changed,
-    scope: Option<(Option<Uuid>, Vec<Uuid>)>,
-    checking: Option<mpsc::Receiver<Changed>>,
+    modules: Option<Vec<Module>>,
     checked: bool,
     background: Option<StateContext>,
+}
+
+/// The watcher moves with the one read which can consume its events. A
+/// second request waits for the first one's stamps to reach the window.
+enum Disk {
+    Ready(watch::Watches),
+    Checking(mpsc::Receiver<(watch::Watches, Changed)>),
+    Loading(mpsc::Receiver<Result<(watch::Watches, ContentIndex), String>>),
+}
+
+impl Default for Disk {
+    fn default() -> Self {
+        Self::Ready(watch::Watches::default())
+    }
 }
 
 /// The search and what is open. Another campaign starts it again.
@@ -282,24 +295,23 @@ impl Lookup {
     }
 
     fn read_in_flight(&self) -> bool {
-        self.load.answer.is_some() || self.load.checking.is_some() || self.search_pending()
+        !matches!(self.load.disk, Disk::Ready(_)) || self.search_pending()
     }
 
     pub fn wait_for_load(&mut self) -> bool {
         if let Search::Pending(answer) = &mut self.here.search {
             crate::state_context::wait_for_answer(answer);
         }
-        if let Some(checking) = &mut self.load.checking {
-            crate::state_context::wait_for_answer(checking);
-        }
-        if let Some(pending) = &mut self.load.answer {
-            crate::state_context::wait_for_answer(pending);
+        match &mut self.load.disk {
+            Disk::Ready(_) => {}
+            Disk::Checking(answer) => crate::state_context::wait_for_answer(answer),
+            Disk::Loading(answer) => crate::state_context::wait_for_answer(answer),
         }
         self.read_in_flight()
     }
 
     pub fn stop_reading(&mut self) {
-        self.load.answer = Some(mpsc::channel().1);
+        self.load.disk = Disk::Loading(mpsc::channel().1);
         self.index = None;
     }
 }
@@ -314,12 +326,15 @@ impl Lookup {
     }
 
     pub fn updating_index(&self) -> bool {
-        self.load.answer.is_some() || self.load.next != Changed::Nothing
+        matches!(self.load.disk, Disk::Loading(_)) || self.load.next != Changed::Nothing
     }
 
     /// Even before the scan finds a changed file, a search result can be out of date.
     pub fn index_read(&self) -> IndexRead<'_> {
-        if !self.load.checked || self.load.checking.is_some() || self.updating_index() {
+        if !self.load.checked
+            || matches!(self.load.disk, Disk::Checking(_))
+            || self.updating_index()
+        {
             IndexRead::Reading
         } else if let Some(why) = &self.error {
             IndexRead::Failed(why)
@@ -343,52 +358,21 @@ impl Lookup {
 
     pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.load.background = Some(ctx.clone());
-        if !std::mem::replace(&mut self.load.checked, true) {
-            let index = self.index.clone();
-            self.load.checking = index.map(|index| ctx.background(move || index.changed_on_disk()));
-        }
-        let changed = self.load.checking.as_ref().map(mpsc::Receiver::try_recv);
-        if let Some(Ok(changed)) = changed {
-            self.load.checking = None;
-            self.files_changed |= changed != Changed::Nothing;
-            self.load.next.add(changed);
-        }
         let active = campaigns.active_campaign();
         let id = active.as_ref().map(|campaign| campaign.id);
+        let moved =
+            self.campaign.as_ref().map(Campaign::place) != active.as_ref().map(Campaign::place);
         if self.campaign.as_ref().map(|campaign| campaign.id) != id {
             self.leave_campaign(id);
         }
         self.campaign = active;
-        let scope = Some((id, campaigns.modules().iter().map(|m| m.id).collect()));
-        if self.load.scope != scope {
-            self.load.scope = scope;
+        if moved || self.load.modules.as_deref() != Some(campaigns.modules()) {
+            self.load.modules = Some(campaigns.modules().to_vec());
+            self.load.checked = true;
             self.load.next = Changed::Nothing;
-            self.start_load(ctx, campaigns);
-        }
-        let answer = self.load.answer.as_ref().map(mpsc::Receiver::try_recv);
-        if let Some(Ok(_) | Err(TryRecvError::Disconnected)) = answer {
-            self.load.answer = None;
-        }
-        match answer {
-            Some(Ok(Ok(index))) => self.take_index(index),
-            Some(Ok(Err(error))) => self.error = Some(error),
-            Some(Err(TryRecvError::Disconnected)) => self.error = Some("Reading stopped.".into()),
-            Some(Err(TryRecvError::Empty)) | None => {}
-        }
-        match std::mem::take(&mut self.load.next) {
-            Changed::Nothing => {}
-            Changed::Notes(files) if self.load.answer.is_some() => {
-                self.load.next = Changed::Notes(files);
-            }
-            Changed::Notes(files) => match self.index.clone() {
-                Some(index)
-                    if index.modules == campaigns.modules() && index.campaign == self.campaign =>
-                {
-                    self.load.answer = Some(ctx.background(move || index.follow_files(&files)));
-                }
-                _ => self.start_load(ctx, campaigns),
-            },
-            Changed::Everything => self.start_load(ctx, campaigns),
+            self.load.disk = self.start_load(ctx, campaigns);
+        } else {
+            self.poll_disk(ctx, campaigns);
         }
         if let Search::Pending(answer) = &self.here.search
             && let Ok(found) = answer.try_recv()
@@ -397,14 +381,74 @@ impl Lookup {
         }
     }
 
-    fn start_load(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+    fn poll_disk(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+        let mut watches = match &mut self.load.disk {
+            Disk::Ready(_) if self.load.checked && self.load.next == Changed::Nothing => return,
+            Disk::Ready(watches) => std::mem::take(watches),
+            Disk::Checking(answer) => match answer.try_recv() {
+                Ok((watches, changed)) => {
+                    self.files_changed |= changed != Changed::Nothing;
+                    self.load.next.add(changed);
+                    watches
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    self.load.next = Changed::Everything;
+                    watch::Watches::default()
+                }
+            },
+            Disk::Loading(_) if self.load.next == Changed::Everything => watch::Watches::default(),
+            Disk::Loading(answer) => match answer.try_recv() {
+                Ok(Ok((watches, index))) => {
+                    self.take_index(index);
+                    watches
+                }
+                Err(TryRecvError::Empty) => return,
+                Ok(Err(why)) => {
+                    self.error = Some(why);
+                    watch::Watches::default()
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.error = Some("Reading stopped.".into());
+                    watch::Watches::default()
+                }
+            },
+        };
+        let next = std::mem::take(&mut self.load.next);
+        self.load.disk =
+            match (next, self.index.clone()) {
+                (Changed::Nothing, Some(index)) if !self.load.checked => {
+                    self.load.checked = true;
+                    Disk::Checking(ctx.background(move || {
+                        let changed = index.changed_on_disk(Some(&mut watches));
+                        (watches, changed)
+                    }))
+                }
+                (Changed::Nothing, _) => {
+                    self.load.checked = true;
+                    Disk::Ready(watches)
+                }
+                (Changed::Notes(files), Some(index))
+                    if index.modules == campaigns.modules() && index.campaign == self.campaign =>
+                {
+                    Disk::Loading(ctx.background(move || {
+                        index.follow_files(&files).map(|index| (watches, index))
+                    }))
+                }
+                _ => self.start_load(ctx, campaigns),
+            };
+    }
+
+    fn start_load(&self, ctx: &StateContext, campaigns: &Campaigns) -> Disk {
         let (modules, campaign) = (campaigns.modules().to_vec(), self.campaign.clone());
         let id = |campaign: &Option<Campaign>| campaign.as_ref().map(|c| c.id);
         let before = self.index.clone();
         let before = before.filter(|index| id(&index.campaign) == id(&campaign));
-        self.load.answer = Some(ctx.background(move || {
-            ContentIndex::load_after(&modules, campaign.as_ref(), before.as_deref())
-        }));
+        Disk::Loading(ctx.background(move || {
+            let watches = watch::Watches::start(&modules, campaign.as_ref());
+            let index = ContentIndex::load_after(&modules, campaign.as_ref(), before.as_deref())?;
+            Ok((watches, index))
+        }))
     }
 
     fn take_index(&mut self, index: ContentIndex) {
@@ -457,7 +501,7 @@ impl Lookup {
     fn leave_campaign(&mut self, next: Option<Uuid>) {
         self.kept = self.recent_to_keep();
         self.acts.campaign(next);
-        if self.load.scope.is_some() {
+        if self.load.modules.is_some() {
             self.index = None;
             self.error = None;
             self.here = Here::default();
