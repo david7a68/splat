@@ -1006,6 +1006,8 @@ fn a_deletion_takes_the_notices_it_raised_and_its_undo_only_its_own() {
 
 #[test]
 fn an_unticked_change_stays_with_its_notice_through_a_restart() {
+    const ONE: &str = ">     - {tracker: seals, for: Party, add: 1}\n";
+    const TWO: &str = ">     - {tracker: seals, for: Party, add: 2}\n";
     let mut race = race();
     race.edit_note(with_day_marks);
     race.add_event(Kind::Day, "");
@@ -1015,14 +1017,17 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     race.trackers.set_ticked(&one.1, false);
     let mut drafts = splat_content::recovery::Drafts::new(Some(race.campaign.id));
     race.trackers.recover(&mut drafts);
-    race.trackers = Trackers::with_ids(crate::hermetic::new_uuid);
-    race.poll();
-    drafts.restart();
-    race.trackers.recover(&mut drafts);
+    let restart = |race: &mut Race, drafts: &mut splat_content::recovery::Drafts| {
+        race.trackers = Trackers::with_ids(crate::hermetic::new_uuid);
+        race.poll();
+        drafts.restart();
+        race.trackers.recover(drafts);
+    };
+    restart(&mut race, &mut drafts);
     assert!(!race.trackers.ticked(&one.1) && race.trackers.ticked(&two.1));
     assert_eq!(race.file(), "", "recovery did not act on the notice");
     // The unticked change leaves the note: the other keeps its own tick.
-    race.edit_note(|text| text.replace(">     - {tracker: seals, for: Party, add: 1}\n", ""));
+    race.edit_note(|text| text.replace(ONE, ""));
     assert_eq!(checks(&race.trackers), std::slice::from_ref(&two));
     assert!(race.trackers.ticked(&two.1));
     let wagon = race.trackers.due_rows[0].notice.clone();
@@ -1051,6 +1056,57 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     t.set_ticked(&two.1, true);
     race.read_again();
     assert!(race.trackers.ticked(&two.1) && !asks(&race.trackers));
+
+    // The wagon now proposes +1 twice and +2 once. Untick the first +1 and the +2.
+    race.edit_note(|text| text.replace(TWO, &format!("{ONE}{ONE}{TWO}")));
+    let [first, _, other] = checks(&race.trackers).try_into().unwrap();
+    race.trackers.set_ticked(&first.1, false);
+    race.trackers.set_ticked(&other.1, false);
+    let chosen = |t: &Trackers| {
+        let checks = t.due_rows[0].checks.iter();
+        checks.map(|(_, tick)| t.ticked(tick)).collect::<Vec<_>>()
+    };
+    race.trackers.recover(&mut drafts);
+    restart(&mut race, &mut drafts);
+    assert_eq!(chosen(&race.trackers), [false, true, false]);
+    race.edit_note(|text| text.replacen(ONE, "", 1));
+    let remaining = |t: &mut Trackers| {
+        assert_eq!(
+            chosen(t),
+            [true, false],
+            "the remaining +1 inherited the deleted change’s untick"
+        );
+        t.set_ticked(&two.1, true);
+        assert_eq!(
+            t.first_unticked(),
+            None,
+            "a deleted choice kept a draft link"
+        );
+        t.set_ticked(&two.1, false);
+    };
+    remaining(&mut race.trackers);
+    // The same edit while Splat is closed, with the original choices on disk.
+    restart(&mut race, &mut drafts);
+    let t = &mut race.trackers;
+    remaining(t);
+    let ticks: Vec<_> = checks(t).into_iter().map(|(_, tick)| tick).collect();
+    t.press_done(&wagon, &ticks, clock_now(&mut race.timeline));
+    assert_eq!(value(t, "seals", Some("Party")), 1);
+    press(t, "favor", None, "Crowd loves it");
+    assert_eq!(undo_act(t, "Supply wagon"), None);
+    assert_eq!(value(t, "seals", Some("Party")), 0);
+    assert_eq!(value(t, "favor", None), 1);
+    assert_eq!(chosen(t), [true, false]);
+    race.edit_note(|text| text.replace(ONE, &ONE.repeat(2)));
+    assert_eq!(
+        chosen(&race.trackers),
+        [true, true, false],
+        "no stale untick"
+    );
+    let [_, second, _] = checks(&race.trackers).try_into().unwrap();
+    race.trackers.set_ticked(&second.1, false);
+    race.edit_note(|text| text.replace(&format!("{ONE}{TWO}"), &format!("{TWO}{ONE}")));
+    assert_eq!(chosen(&race.trackers), [true, false, true]);
 }
 
 fn put_in_play(campaign: &Campaign, ids: &[Uuid]) {

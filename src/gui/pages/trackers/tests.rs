@@ -1518,6 +1518,20 @@ fn a_notice_from_its_mark_to_done() {
     shell.open_draft("Changes left unchecked · Trackers");
     shell.expect_unclipped(&*change);
     shell.expect_focus(&*change);
+
+    // A new choice before the one with the keyboard must not take the next Space.
+    let first = ">     - {tracker: favor, add: 1}";
+    let more = marked.replace(
+        first,
+        &format!(">     - {{tracker: favor, add: 2}}\n{first}"),
+    );
+    shell.synced_change_of("Tournament.md", more.as_bytes(), |root| {
+        root.app.trackers.due_rows[0].checks.len() == 2
+    });
+    shell.expect_focus(&*change);
+    shell.capture("trackers__synced-choices__960x640");
+    shell.press("space");
+    assert_eq!(shell.read_app(|app| app.trackers.first_unticked()), None);
 }
 
 fn expect_delete_together(shell: &mut Shell) {

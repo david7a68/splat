@@ -204,8 +204,8 @@ pub(super) fn result_words(
     words.join(" ")
 }
 
-/// A proposed change's own identity: its tracker, its line, what it does, and which of the equal
-/// changes it is.
+/// The tracker, line, action and occurrence of one proposed change. Only equal changes
+/// need the order of the proposals to tell them apart.
 pub type ChangeKey = (String, Option<String>, String, usize);
 pub type Tick = (NoticeRef, ChangeKey);
 /// The next roll of a notice on a table: the notice, the table, the rolls made before it, and the
@@ -214,7 +214,8 @@ pub type RollKey = (NoticeRef, String, usize, Option<String>);
 
 fn ticks(notice: &Notice, mark: Says<'_>) -> Vec<Tick> {
     let mut seen = HashMap::new();
-    mark.changes
+    let changes: Vec<_> = mark
+        .changes
         .iter()
         .map(|change| {
             let tracker = change.tracker.clone().unwrap_or_else(|| notice.key.clone());
@@ -223,6 +224,20 @@ fn ticks(notice: &Notice, mark: Says<'_>) -> Vec<Tick> {
             let count = seen.entry(same.clone()).or_insert(0);
             let nth = *count;
             *count += 1;
+            (same, nth)
+        })
+        .collect();
+    // An occurrence only identifies a copy while this list stays the same, even after
+    // a restart. Keep the draft keys of all unambiguous changes as they were.
+    let order = std::cell::LazyCell::new(|| {
+        splat_content::content::generated::checksum(&format!("{:?}", mark.changes))
+    });
+    changes
+        .into_iter()
+        .map(|(mut same, nth)| {
+            if seen[&same] > 1 {
+                same.2.push_str(&order);
+            }
             (notice.id.clone(), (same.0, same.1, same.2, nth))
         })
         .collect()

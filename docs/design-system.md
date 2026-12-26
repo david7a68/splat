@@ -2237,7 +2237,10 @@ Bring the new result into view for a roll or a typed die.
 Two tables with one heading add their place and dice (`Roll Encounters (2, 1d8)`). A
 table with names rolls for the next one and says how many are done; after the last, the button
 and the field go, and the keyboard goes to what comes next in the notice. An Undo or Redo of a notice out of view shows the
-notice. Proposed changes start ticked, and `Done` applies the ticked ones. `Dismiss`
+notice. Proposed changes start ticked, and `Done` applies the ticked ones.
+When a rule changes, each distinct change keeps its tick and keyboard focus even if it moves.
+If the notice repeats a change, keep the separate ticks for its copies only while the list
+of proposed changes stays the same. `Dismiss`
 is in the menu of a notice with proposed changes, and says that it applies none.
 
 Days of one mark share a row: `Done: Day 32` ends the oldest, and the menu has `Dismiss 2 days of Market`.

@@ -403,6 +403,7 @@ impl Trackers {
             let rolls = self.due_rows.iter().flat_map(|row| &row.rolls);
             let open: HashSet<&RollKey> = rolls.map(|roll| &roll.key).collect();
             self.rolls.retain(|key, _| open.contains(key));
+            self.keep_choices();
             self.ask_again();
         }
     }
@@ -415,6 +416,19 @@ impl Trackers {
     ) -> impl Iterator<Item = &'a QuickAction> {
         let actions = self.line_actions.get(key).into_iter().flatten();
         actions.filter(move |action| action.reference.line.as_deref() == line)
+    }
+
+    /// Drop an old choice when its notice proposes other changes. A notice hidden
+    /// by a read error or closed by Done can still come back with its choices.
+    fn keep_choices(&mut self) {
+        if self.unticked.is_empty() {
+            return;
+        }
+        let open: HashSet<_> = self.due_rows.iter().map(|row| &row.notice.id).collect();
+        let checks = self.due_rows.iter().flat_map(|row| &row.checks);
+        let current: HashSet<_> = checks.map(|(_, tick)| tick).collect();
+        self.unticked
+            .retain(|tick| !open.contains(&tick.0) || current.contains(tick));
     }
 
     /// A notice that opens again with no choices kept has no change ticked.
@@ -936,7 +950,10 @@ impl Trackers {
         }
         let (draft, saved) =
             drafts.claim::<HashSet<Tick>>(&self.draft_editor, Kind::TRACKER_CHOICES);
-        self.unticked.extend(saved.into_iter().flatten());
+        if let Some(saved) = saved {
+            self.unticked.extend(saved);
+            self.keep_choices();
+        }
         let open = |(notice, _): &&Tick| !self.ended.contains(notice);
         let open: HashSet<&Tick> = self.unticked.iter().filter(open).collect();
         draft.changes(drafts, !open.is_empty(), || open);
