@@ -376,6 +376,8 @@ enum What {
     Path,
     /// Its name or its file's name, in lower case.
     Name,
+    /// An alternative link destination. This does not make two entries namesakes.
+    Alias,
     /// An id or key that it cannot do without.
     Needs,
     /// An id or key in its World fields.
@@ -451,6 +453,11 @@ fn keys_of(note: &Note) -> HashSet<(What, String)> {
         return keys;
     };
     keys.extend(own_names(entry).map(|name| (What::Is, name)));
+    keys.extend(
+        content::formats::aliases(entry)
+            .into_iter()
+            .map(|name| (What::Alias, content::links::fold(name))),
+    );
     let parent = entry.fields.conversion_heading().parent;
     keys.extend(parent.map(|parent| (What::Under, parent.to_owned())));
     match needs(entry) {
@@ -928,6 +935,7 @@ impl Loaded {
             let mut others = self
                 .at(What::Name, name)
                 .iter()
+                .chain(self.at(What::Alias, name))
                 .filter(|&&other| other != at);
             others.any(|&at| self.notes[at].entry.is_some() && self.in_scope(at, Scope::Uses))
         };

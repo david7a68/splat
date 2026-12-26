@@ -3593,16 +3593,24 @@ fn dates_and_types_read_in_words() {
 #[test]
 fn a_name_from_the_file_replaces_a_heading_with_other_capitals() {
     const VANE: &str = "NPCs/Vane.md";
-    let text = typed(1, "Rook", "splat_type: npc", "Keeps the gate.\n");
-    let text = text.replacen("# Rook", "# rook", 1);
-    let mut desk = Desk::new(&[(VANE, text.as_str())]);
-    desk.show(VANE);
-    desk.reader.rename_note("Vane");
-    assert_eq!(desk.reader.acts.refusal(), None);
-    let after = desk.read(VANE);
-    assert!(after.contains("splat_name: Vane\n"), "{after}");
-    assert!(
-        after.contains("\n# Vane\n") && !after.contains("# rook"),
-        "the title in the note gets the new name too: {after}"
-    );
+    for (name, heading) in [("Élan", "élan"), ("Rook", "rook")] {
+        let text = typed(1, name, "splat_type: npc", "Keeps the gate.\n");
+        let old = format!("# {heading}");
+        let text = text.replacen(&format!("# {name}"), &old, 1);
+        let mut desk = Desk::new(&[(VANE, text.as_str())]);
+        desk.show(VANE);
+        let body = &desk.item(VANE).entry.body;
+        assert_eq!(edit::editor_body(body, name), "Keeps the gate.\n");
+        let sections = crate::library::presentation::reading_sections(body, name);
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].body.trim(), "Keeps the gate.");
+        desk.reader.rename_note("Vane");
+        assert_eq!(desk.reader.acts.refusal(), None);
+        let after = desk.read(VANE);
+        assert!(after.contains("splat_name: Vane\n"), "{after}");
+        assert!(
+            after.contains("\n# Vane\n\nKeeps the gate.\n") && !after.contains(&old),
+            "the title in the note gets the new name too: {after}"
+        );
+    }
 }

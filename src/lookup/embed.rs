@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn an_embed_line_names_a_note_or_its_heading() {
-        for name in ["Ferry", "St. Elia", "Ferry.md"] {
+        for name in ["Ferry", "St. Elia", "St.Elia", "Ferry.md"] {
             assert_eq!(target(&format!("![[{name}]]")), Some((name, None)));
         }
         assert_eq!(
@@ -142,6 +142,9 @@ mod tests {
         );
         for not in [
             "![[map.png]]",
+            "![[Map.PNG]]",
+            "![[March.m4a]]",
+            "![[Handout.PDF]]",
             "![[Coast.canvas]]",
             "![[Ferry#^iron]]",
             "See ![[Ferry]]",

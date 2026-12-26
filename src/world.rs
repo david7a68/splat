@@ -1346,10 +1346,10 @@ fn plain_body(name: &str, details: &str) -> String {
 
 fn is_unwritten(entry: &Entry) -> bool {
     let body = entry.body.trim();
-    let (title, sections) = body.split_once('\n').unwrap_or((body, ""));
     body.is_empty()
-        || (title.strip_prefix("# ") == Some(entry.name.as_str())
-            && (sections.is_empty() || world_type(entry).has_starter_sections(sections)))
+        || splat::content::links::after_title(body, &entry.name).is_some_and(|sections| {
+            sections.is_empty() || world_type(entry).has_starter_sections(sections)
+        })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
