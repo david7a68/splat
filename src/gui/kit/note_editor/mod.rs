@@ -314,6 +314,12 @@ impl NoteEditor {
         let editor = state.read(cx);
         let (input, line) = (editor.input.clone(), frame.line);
         let side = gpui_component::Size::XSmall.input_px();
+        let ends = editor
+            .open_seat()
+            .zip(editor.model.selection())
+            .map_or(field::SelectionEnds::BOTH, |(seat, selection)| {
+                field::SelectionEnds::in_part(&selection.range(), &seat.range())
+            });
         let textarea = Textarea::new(&input)
             .appearance(false)
             .aria_label(self.name.clone().unwrap_or_default())
@@ -362,7 +368,7 @@ impl NoteEditor {
             .child(super::on_paint(move |_, window, cx| {
                 marks.update(cx, |state, cx| state.paint_spelling(window, cx));
             }))
-            .child(field::caret_mark(input.clone()))
+            .child(field::caret_mark(input.clone(), ends))
             .capture_any_mouse_down(move |down, window, cx| {
                 if presses.read(cx).off_open_row(down.position.y) {
                     return window.prevent_default();
@@ -414,7 +420,6 @@ impl NoteEditor {
         let editor = state.read(cx);
         let (model, words) = (&editor.model, editor.words.clone());
         let drawn = model.stamp(());
-        let selection = model.drawn_selection();
         let Range { start, end } = editor.window();
         let view = if model.is_source() {
             View::Literal
@@ -484,7 +489,7 @@ impl NoteEditor {
                 edit(&ticks, window, cx, |ed| ed.toggle_task(act.at));
             })
             .on_table_rc(links.on_table.clone())
-            .selections(selection)
+            .selection(model)
             .sized(self.size)
             .prose_width(self.prose_measure)
             .wide_tables();

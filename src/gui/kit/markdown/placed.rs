@@ -6,11 +6,11 @@ use super::rows::{self, Row};
 use super::source::Placement;
 use super::{Draw, Marks, ProseSize};
 use crate::gui::kit::{find, refresh_next_frame, reveal, v_flex};
-use crate::gui::theme::{S, Type, colors};
+use crate::gui::theme::{S, Type};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Display, Element, ElementId, FlexDirection,
     GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Style,
-    Styled, Window, fill, point, px, relative, size,
+    Styled, Window, point, px, relative, size,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -275,7 +275,6 @@ pub(super) struct PlacedRows {
     pub hidden: Hidden,
     pub hole: Option<HoleRow>,
     pub key: MeasureKey,
-    pub selection: Vec<Range<usize>>,
     pub marks: Option<Marks>,
     /// The document is a part of a line of labels, which has the matches.
     pub line: Option<find::InLine>,
@@ -618,7 +617,7 @@ impl Element for PlacedRows {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (doc, c) = (&self.draw.doc, colors());
+        let doc = &self.draw.doc;
         let presses = self.draw.presses.as_ref();
         self.draw.grounds.paint(window);
         if let Some(input) = &doc.find_input {
@@ -643,10 +642,9 @@ impl Element for PlacedRows {
         let found = self.found(window.content_mask().bounds, cx);
         find::tint(found.into_iter(), window);
         if let Some(presses) = presses {
-            for range in &self.selection {
-                for bounds in presses.tint(&doc.source, range, window) {
-                    window.paint_quad(fill(bounds, c.selection));
-                }
+            for (range, ends) in &doc.selection {
+                let parts = presses.tint(&doc.source, range, window);
+                super::select::tint(parts.into_iter(), *ends, window);
             }
         }
         for element in elements {

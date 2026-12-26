@@ -701,7 +701,7 @@ fn controls<V: Host>(
         .child(
             kit::Markdown::new(
                 "g-find-note",
-                "A silver key opens the gate. A **brass key** opens the vault.",
+                "A ==silver key== opens the gate. A [brass key](splat-missing:Vault) opens the vault.",
             )
             .find(&gallery.find),
         );

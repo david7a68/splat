@@ -783,7 +783,7 @@ impl RenderOnce for TextField {
             .children(clear)
             .children(set.trailing)
             .child(caret_in_view(input.clone()))
-            .child(caret_mark(input.clone()));
+            .child(caret_mark(input.clone(), SelectionEnds::BOTH));
         if set.search {
             frame = frame.child(super::find::register(super::find::Target::Search(
                 self.id.clone(),
@@ -1074,7 +1074,7 @@ impl RenderOnce for TextEditor {
             .w_full()
             .child(area)
             .child(caret_in_view(input.clone()))
-            .child(caret_mark(input.clone()))
+            .child(caret_mark(input.clone(), SelectionEnds::BOTH))
             .child(super::on_prepaint(super::menu::passes))
             .when(fill, |frame| frame.h_full().min_h_0())
             .when(inset, |frame| {
@@ -1316,23 +1316,84 @@ impl AreaLines {
 
 pub const CARET_WIDTH: gpui::Pixels = gpui::px(2.0);
 
-pub(super) fn caret_mark<M: InputModeKind>(input: Entity<InputBaseState<M>>) -> impl IntoElement {
+/// A selection can run across several parts of a note. Only mark the two outer ends.
+#[derive(Clone, Copy)]
+pub(super) struct SelectionEnds {
+    pub start: bool,
+    pub end: bool,
+}
+
+impl SelectionEnds {
+    pub const BOTH: Self = Self {
+        start: true,
+        end: true,
+    };
+
+    pub fn in_part<T: Ord>(selected: &Range<T>, part: &Range<T>) -> Self {
+        Self {
+            start: part.start <= selected.start,
+            end: selected.end <= part.end,
+        }
+    }
+}
+
+/// The fixed end of a selection has a thinner line than the caret.
+pub(super) fn selection_edge(
+    mut bounds: gpui::Bounds<gpui::Pixels>,
+    right: bool,
+    window: &mut Window,
+) {
+    if right {
+        bounds.origin.x = bounds.right() - HAIRLINE_WIDTH;
+    }
+    bounds.size.width = HAIRLINE_WIDTH;
+    window.paint_quad(gpui::fill(bounds, colors().accent_fill));
+}
+
+pub(super) fn caret_mark<M: InputModeKind>(
+    input: Entity<InputBaseState<M>>,
+    ends: SelectionEnds,
+) -> impl IntoElement {
     super::on_paint(move |_, window, cx| {
         let field = input.read(cx);
         let writing = field.focus_handle(cx).is_focused(window)
             && window.is_window_active()
             && !field.presentation().is_disabled();
-        let Some(at) = field.prepaint_caret_geometry().filter(|_| writing) else {
+        let caret = field.prepaint_caret_geometry().filter(|_| writing);
+        let selected = field.selected_range();
+        if !selected.is_empty() && !field.is_composing() && field.has_selection_focus(window, cx) {
+            // A menu keeps the selection but hides the caret.
+            let bounds = field.input_bounds();
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                for (show, byte, right) in [
+                    (ends.start, selected.start, false),
+                    (ends.end, selected.end, true),
+                ] {
+                    if !show || caret.is_some() && right != field.is_selection_reversed() {
+                        continue;
+                    }
+                    // The layout of a masked field holds one bullet per character.
+                    let byte = if field.presentation().is_masked() {
+                        use gpui_base::input::RopeExt as _;
+                        field.text().offset_to_char_index(byte) * '•'.len_utf8()
+                    } else {
+                        byte
+                    };
+                    if let Some(end) = field.range_to_bounds(&(byte..byte)) {
+                        selection_edge(end, right, window);
+                    }
+                }
+            });
+        }
+        let Some(at) = caret else {
             return;
         };
         paint_caret(at.cursor_bounds(), at.input_bounds(), window);
-        // A selection shows by its colour.
         #[cfg(test)]
-        if field.selected_range().is_empty() {
+        if selected.is_empty() {
             let view = window.content_mask().bounds;
             super::probe::note_caret((at.cursor_bounds(), at.input_bounds(), view));
         }
-        let selected = field.selected_range();
         super::results::caret_at(at.cursor_bounds(), selected, window, cx);
     })
 }

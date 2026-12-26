@@ -1346,7 +1346,22 @@ fn the_pointer_places_selects_and_drags() {
     let (a, b) = (bench.at(from), bench.at(high));
     bench.drag(a, b);
     assert_eq!(rows.map(|at| bench.at(at)), drawn, "after a drag");
-    bench.capture("note-editor__20-selection__1200x800");
+    let picture = bench.capture_pixels("note-editor__20-selection__1200x800");
+    let edge = crate::gui::theme::colors().accent_fill;
+    let around = |at: Point<Pixels>| {
+        let inset = point(px(3.), px(4.));
+        Bounds::from_corners(at - inset, at + inset)
+    };
+    assert!(
+        bench.paints(&picture, around(a), edge),
+        "the start is marked"
+    );
+    let quote = bench.of("The river");
+    let join = bench.at(quote);
+    assert!(
+        !bench.paints(&picture, around(join), edge),
+        "a change of paragraph adds no mark"
+    );
     // Its menu keeps it, and acts on all of it.
     let hay = bench.of("hay");
     bench.right("Oats");
@@ -2149,6 +2164,35 @@ fn find_and_replace_in_the_note() {
         }
         bench.press("escape ctrl-e");
     }
+    // A selection in the Find field, then in a Markdown address under the current match.
+    bench
+        .set("‸See [the ford](https://example.com/ford) and [the gate](https://example.com/gate).");
+    bench.press("ctrl-e ctrl-f");
+    bench.replace_in("Find", "example.com");
+    bench.press("ctrl-a");
+    let c = crate::gui::theme::colors();
+    let picture = bench.capture_pixels("note-editor__04-find-field-selected__1200x800");
+    let field = bench.expect_unclipped("Find");
+    assert!(bench.paints(&picture, field, c.well.blend(c.selection)));
+    assert!(
+        bench.paints(&picture, field, c.accent_fill),
+        "the field marks the end opposite the caret"
+    );
+    let (start, end) = (bench.of("https"), bench.of(") and"));
+    bench.select(start..end, false);
+    let picture = bench.capture_pixels("note-editor__04-find-address-selected__1200x800");
+    let mark = bench.current_match().expect("the first address");
+    assert!(bench.paints(&picture, mark, c.found.blend(c.selection)));
+    assert!(
+        bench.paints(&picture, mark, c.faint),
+        "the address keeps its ink"
+    );
+    assert!(bench.has_ink(
+        &picture,
+        point(mark.center().x, mark.top()),
+        c.result.warning.blend(c.selection),
+    ));
+    bench.press("escape ctrl-e");
     // The match that Find has is the one that Replace takes. No match is no change.
     let [same, second, all] = [
         "The ferry waits. The **ferry** sinks.\n\n- One ferry",
@@ -3691,7 +3735,17 @@ fn menus_of_a_link_and_of_selected_words() {
     ] {
         bench.expect_unclipped(action);
     }
-    bench.capture("note-menus__02-selection__960x1080");
+    let picture = bench.capture_pixels("note-menus__02-selection__960x1080");
+    let selected = bench.selection();
+    for byte in [selected.start, selected.end] {
+        let at = bench.at(byte);
+        let inset = point(px(4.), px(4.));
+        let edge = Bounds::from_corners(at - inset, at + inset);
+        assert!(
+            bench.paints(&picture, edge, crate::gui::theme::colors().accent_fill),
+            "the menu keeps both ends of the selection"
+        );
+    }
     bench.click("Bold");
     bench.expect("At **«dusk»**");
     bench.press("shift-f10");

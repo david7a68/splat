@@ -8,9 +8,6 @@ use std::{borrow::Cow, sync::LazyLock};
 pub struct Colors {
     palette: crate::design::Colors<Hsla>,
     pub backdrop: Hsla,
-    pub selection: Hsla,
-    /// The ground of `==words==` in a note.
-    pub highlight: Hsla,
 }
 
 impl std::ops::Deref for Colors {
@@ -27,12 +24,12 @@ pub fn color(token: crate::design::Color) -> Hsla {
 
 pub fn colors() -> &'static Colors {
     static DARK: LazyLock<Colors> = LazyLock::new(|| {
-        let palette = crate::design::colors().map(color);
+        let mut palette = crate::design::colors().map(color);
+        // The edges of a Find match must show through the selection.
+        palette.selection = palette.selection.alpha(0.45);
         Colors {
             palette,
             backdrop: gpui::black().alpha(120.0 / 255.0),
-            selection: palette.accent.alpha(0.28),
-            highlight: palette.result.warning.alpha(0.16),
         }
     });
     &DARK
@@ -277,6 +274,39 @@ pub fn install(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_words_and_match_edges_stay_readable() {
+        let c = colors();
+        let token = |color: Hsla| {
+            let color = gpui::Rgba::from(color);
+            let [r, g, b] = [color.r, color.g, color.b].map(|v| (v * 255.).round() as u8);
+            tokens::Color(u32::from_be_bytes([0, r, g, b]))
+        };
+        let contrast = |ink, ground| tokens::contrast(token(ink), token(ground));
+        for base in [
+            c.page,
+            c.rail,
+            c.well,
+            c.raised,
+            c.hover,
+            c.raised_hover,
+            c.selected,
+            c.found,
+        ] {
+            for ground in [base, base.blend(c.highlight)] {
+                for surface in [ground, ground.blend(c.selection)] {
+                    assert!(contrast(c.accent_fill, surface) >= 3.);
+                    for ink in [c.faint, c.muted, c.accent, c.text] {
+                        let ratio = contrast(ink, surface);
+                        assert!(ratio >= 4.5, "{ink:?} on {surface:?}: {ratio:.2}");
+                    }
+                }
+            }
+        }
+        let edge = c.result.warning.blend(c.selection);
+        assert!(contrast(edge, c.found.blend(c.selection)) >= 3.);
+    }
 
     /// Symbols come from Source Serif 4, then from the icon font, whatever set the font.
     #[test]

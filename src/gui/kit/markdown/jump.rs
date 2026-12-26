@@ -216,7 +216,7 @@ impl Excerpt {
                 state,
                 ..
             }) if reader.note() == Some(*document) && !matches!(state, State::Missed) => {
-                reader.lands(&self.0).selections([bytes.clone()])
+                reader.lands(&self.0).passage(Some(bytes.clone()))
             }
             _ => reader,
         }
