@@ -1,12 +1,98 @@
 //! The fight: the header, the roster with its messages, and the panel beside it. Lookup or Notes
 //! in the panel's place has the head of the panel above it, with Amount where it was.
 use super::{Side, arrivals, dock, footer, header, panel, roster};
-use crate::encounter_run::{FocusTarget, Panel};
+use crate::encounter_run::{FocusTarget, Panel, Run};
 use crate::gui::{SplatRoot, kit, theme};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
     div, px,
 };
+
+#[derive(Clone, Copy)]
+struct View {
+    row: f32,
+    room: f32,
+    y: Pixels,
+}
+
+impl View {
+    fn shows(self, at: usize) -> bool {
+        let top = px(at as f32 * self.row) + self.y;
+        top >= px(0.) && top + px(self.row) <= px(self.room)
+    }
+}
+
+/// The view the DM chose can be past the end of the shorter rows beside Lookup.
+/// Keep it apart from the view that fits until the DM scrolls or acts on a row.
+pub(super) struct Place {
+    fight: uuid::Uuid,
+    rows: usize,
+    selected: usize,
+    chosen: View,
+    drawn: View,
+}
+
+impl super::State {
+    fn place_roster(&mut self, run: &Run, order: &[usize], row: f32, room: f32, reveal: bool) {
+        let (fight, rows, selected) = (run.id(), order.len(), run.page.selected);
+        let handle = &self.roster_scroll;
+        let mut y = handle.offset().y;
+        let keep = if !reveal
+            && let Some(last) = &mut self.roster_place
+            && last.fight == fight
+        {
+            if last.rows != rows
+                || last.selected != selected
+                || last.drawn.y.max(-handle.max_offset().y) != y
+            {
+                last.rows = rows;
+                last.selected = selected;
+                last.drawn.y = y;
+                last.chosen = last.drawn;
+            }
+            if last.drawn.row == row && last.drawn.room == room {
+                return;
+            }
+            // Keep the same part of the top row when the row height changes.
+            y = last.chosen.y * (row / last.chosen.row);
+            Some(last.chosen)
+        } else {
+            None
+        };
+        let most = px((row * rows as f32 - room).max(0.));
+        y = y.max(-most);
+        let place = |row| order.iter().position(|&index| index == row);
+        if let Some(at) = place(run.key_row())
+            && keep.is_none_or(|view| view.shows(at))
+        {
+            let next = run.next_up().and_then(place) == Some(at + 1)
+                && keep.is_none_or(|view| view.shows(at + 1));
+            let bounds = |top, height| {
+                gpui::Bounds::new(
+                    gpui::point(px(0.), top),
+                    gpui::size(handle.bounds().size.width, px(height)),
+                )
+            };
+            let target = bounds(px(at as f32 * row) + y, if next { row * 2. } else { row });
+            y = kit::reveal::offset_for(
+                target,
+                bounds(px(0.), room),
+                y,
+                most,
+                kit::reveal::Align::Least,
+            );
+        }
+        handle.set_offset(gpui::point(px(0.), y));
+        let drawn = View { row, room, y };
+        self.roster_place = Some(Place {
+            fight,
+            rows,
+            selected,
+            chosen: keep.unwrap_or(drawn),
+            drawn,
+        });
+    }
+}
 
 pub(super) fn render(
     root: &mut SplatRoot,
@@ -38,28 +124,11 @@ pub(super) fn render(
     let guess = f32::from(window.viewport_size().height) - 172.0;
     let line = f32::from(width - theme::SCROLL_BAR_WIDTH);
     let plan = roster::Plan::new(run, &order, line, guess, window);
-    let total = plan.height * order.len() as f32;
     let drawn = f32::from(handle.bounds().size.height);
     let shown = if drawn > 1.0 { drawn } else { guess };
-    let resized = std::mem::replace(&mut root.pages.run.roster_room, shown) != shown;
-    if reveal || resized {
-        let place = |row| order.iter().position(|index| *index == row);
-        if let Some(at) = place(run.key_row()) {
-            let top = at as f32 * plan.height;
-            let next = run.next_up().and_then(place) == Some(at + 1);
-            let height = plan.height * if next { 2.0 } else { 1.0 };
-            let now = handle.offset();
-            let bounds = |top: gpui::Pixels, height: f32| {
-                let size = gpui::size(width, px(height));
-                gpui::Bounds::new(gpui::point(px(0.0), top), size)
-            };
-            let row = bounds(px(top) + now.y, height);
-            let most = px((total - shown).max(0.0));
-            let align = kit::reveal::Align::Least;
-            let y = kit::reveal::offset_for(row, bounds(px(0.0), shown), now.y, most, align);
-            handle.set_offset(gpui::point(px(0.0), y));
-        }
-    }
+    root.pages
+        .run
+        .place_roster(run, &order, plan.height, shown, reveal);
     let rows = plan.rows(root, run, &order, &handle, shown, true, window, cx);
     let mut messages = footer::notes("run-messages", run.notes(), cx);
     messages.extend(header::alerts(run, width, window, cx));

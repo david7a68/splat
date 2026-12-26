@@ -797,16 +797,22 @@ fn a_long_roster_builds_only_the_rows_in_view() {
     let words = shell.drawn_words().into_iter();
     let mut words = words.filter(|(_, at)| line.contains(&at.center()));
     assert!(words.any(|(words, _)| words.ends_with(" spent") && !words.contains("Fire")));
-    on_run(&mut shell, |run| {
+    let copies = |run: &mut Run, numbers: std::ops::Range<usize>| {
         let model = run.rows()[run.state().order[0]].clone();
-        for at in 0..280 {
+        for at in numbers {
             let mut copy = model.clone();
             (copy.key, copy.name) = (format!("copy-{at}"), format!("Copy {at}"));
             let index = run.rows().len();
             run.fixture_state().order.push(index);
             run.fixture_state().participants.push(copy);
         }
-    });
+    };
+    on_run(&mut shell, |run| copies(run, 0..20));
+    assert_eq!(shell.read_run(|run| run.state().listed().len()), 40);
+    shell.resize(1920., 1080.);
+    lookup_in_a_long_roster(&mut shell, &names);
+    shell.resize(960., 640.);
+    on_run(&mut shell, |run| copies(run, 20..280));
     assert!(!shell.has_target("Copy 279"));
     select(&mut shell, "Copy 279");
     assert!(shell.has_target("Copy 279") && !shell.has_target("Copy 50"));
@@ -868,6 +874,67 @@ fn a_long_roster_builds_only_the_rows_in_view() {
             .is_some_and(|(link, view)| link.top() >= view.top() && link.bottom() <= view.bottom())
     });
     assert!(reached, "Tab reaches the link");
+}
+
+fn lookup_in_a_long_roster(shell: &mut Shell, names: &[String]) {
+    let roster = shell.read(|root| root.pages.run.roster_scroll.clone());
+    let actor = turn(shell);
+    select(shell, "Copy 19");
+    shell.type_in("Amount", "7");
+    let row = shell.expect_unclipped("Copy 19");
+    let before = roster.offset();
+    assert!(before.y < px(0.));
+    shell.press("ctrl-k");
+    assert!(shell.lookup_open() && roster.offset().y > before.y);
+    shell.expect_unclipped("Copy 19");
+    shell.press("escape");
+    assert!(!shell.lookup_open());
+    assert_eq!(roster.offset(), before, "restore the bottom of the roster");
+    assert_eq!(shell.expect_unclipped("Copy 19"), row);
+    assert_eq!(selected(shell), "Copy 19");
+    assert_eq!(turn(shell), actor);
+    shell.press("4");
+    assert_eq!(amount(shell), "74");
+
+    // A wheel move in Lookup leaves the selection below the view. Keep the new place.
+    shell.press("ctrl-a backspace ctrl-k");
+    let up = ScrollDelta::Lines(point(0., 4.));
+    shell.scroll(roster.bounds().center(), up, Modifiers::default());
+    let first = |shell: &mut Shell| {
+        names
+            .iter()
+            .position(|name| {
+                shell
+                    .bounds(name)
+                    .is_some_and(|row| row.top() >= roster.bounds().top())
+            })
+            .unwrap()
+    };
+    let at = first(shell);
+    assert!(at > 0, "the wheel left rows above the view");
+    assert!(
+        !shell.has_target("Copy 19"),
+        "the selection is below the view"
+    );
+    shell.press("escape");
+    assert_eq!(first(shell), at);
+    let middle = roster.offset();
+    assert!(before.y < middle.y && middle.y < px(0.));
+    shell.press("ctrl-k");
+    assert_eq!(first(shell), at);
+    shell.press("escape");
+    assert_eq!(roster.offset(), middle, "restore the middle of the roster");
+    assert_eq!(selected(shell), "Copy 19");
+
+    // A click near the bottom of the shorter rows must still be in view on return.
+    shell.press("ctrl-k");
+    let other = shell.expect_unclipped("Copy 14");
+    shell.click_at(other.center());
+    assert!(shell.lookup_open());
+    shell.press("ctrl-k escape");
+    assert!(!shell.lookup_open());
+    assert_eq!(selected(shell), "Copy 14");
+    shell.expect_unclipped("Copy 14");
 }
 
 /// The header cuts a long name and keeps the conflict, the reminder and Undo apart.
