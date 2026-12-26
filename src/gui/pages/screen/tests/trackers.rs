@@ -437,6 +437,19 @@ fn the_due_tile_is_the_trackers_due_list() {
     bell_proposes_favor(&mut shell);
     shell.expect_tile_text("due", super::super::tiles::NOTHING_DUE, "empty");
     shell.click(CISTERN);
+    // A rule edit hides this Bell. Both warnings end when the DM repairs the table.
+    let original = fs::read_to_string(note(&mut shell)).unwrap();
+    let repeated = original.replacen(">       - wander_early", ">       - rival_track", 1);
+    changed(&mut shell, &repeated);
+    shell.expect_tile_text("due", "Some notices may be missing", "the blocked Bell");
+    shell.expect_unclipped("Check rules");
+    shell.expect_unclipped(in_table("due", "Open Trackers"));
+    assert_eq!(shell.due_count(), 0);
+    shell.capture_step("screen-due__repeated-table");
+    changed(&mut shell, &original);
+    shell.expect_no_target("Check rules", "the rule works again");
+    shell.expect_absent("Some notices may be missing", "the Bell is back");
+    assert_eq!(shell.due_count(), 1);
     // Rolls wait: Done would end the notice without them.
     let waits = "4 rolls to make · Then Crowd Favor +1";
     shell.expect_tile_text("due", waits, "the rolls");

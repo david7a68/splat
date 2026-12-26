@@ -211,7 +211,9 @@ impl Form {
                 fields.set(amount, number);
             }
         }
-        if def.marks.len() <= 1
+        // Count marks in the note. Two at one value give one notice but still need both texts.
+        let marks = piece.value.get("marks").and_then(Value::as_sequence);
+        if marks.is_none_or(|marks| marks.len() <= 1)
             && def
                 .marks
                 .iter()

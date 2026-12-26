@@ -358,6 +358,10 @@ who rolls next and how many rolls you made. Select **Done** to apply the checked
 changes or **Dismiss** from the menu to skip them. Undo restores your choices.
 See an [example house-rule note](design/world-examples/heralds-tournament.md).
 
+If a tracker has two marks at the same value, Splat uses the first. Select **Open note** to
+give each mark a different value. Use each table key once per mark. For several rolls on
+the same table, put the names together, as in `{table: rival_track, for: [Old Guard, Keyring]}`.
+
 Day marks use the Timeline clock. In `day_marks`, `at: 721` means the start of
 Day 721. `every: 30, from: 2` means Day 32, Day 62 and so on. If several days
 are due, **Done** names the oldest day and handles that day only.
