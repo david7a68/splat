@@ -135,7 +135,8 @@ impl Sides {
         }
     }
 
-    fn known(&self, name: &str) -> Option<Role> {
+    /// A built-in side or an explicit choice, before applying any group or default rule.
+    pub fn known(&self, name: &str) -> Option<Role> {
         Role::builtin(name).or_else(|| self.0.get(name.trim()).copied())
     }
 

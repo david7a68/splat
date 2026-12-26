@@ -122,7 +122,7 @@ impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
                     _ => None,
                 })
         };
-        let mut words = div().ty(Type::Body).text_color(c.text);
+        let mut words = div().min_w_0().ty(Type::Body).text_color(c.text);
         if let Some((count, width)) = self.count {
             let label: SharedString = format!("{value} ({count})").into();
             let needed = super::measure::width(window, Type::Body, &label) + S + XS;
@@ -133,7 +133,7 @@ impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
             let suffix = target(suffix, format!("Count for {value}"));
             let shown = div().min_w_0().truncate();
             let value = shown.child(super::markdown::select::label(value.clone()));
-            words = words.flex().min_w_0().child(value).child(suffix);
+            words = words.flex().child(value).child(suffix);
         } else {
             words = words.child(value.clone());
         }

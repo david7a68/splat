@@ -929,7 +929,7 @@ impl Encounters {
         });
     }
 
-    /// Whether a side of the DM's own fights the party.
+    /// The choice this table can edit. An encounter's rule takes priority over a group's.
     pub fn hostility(&self, table: Table, side: &str) -> Option<bool> {
         if !sides::custom(side) {
             return None;
