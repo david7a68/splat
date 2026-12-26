@@ -331,9 +331,28 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     );
     shell.expect_words("1 of 2 targets");
     shell.capture("encounter-run__08-conditions-for-two-targets__1200x800");
-    // The grid gives a level only while everyone with Exhaustion agrees.
+    // Adding the missing condition gives level 1 and leaves the first level alone.
     give(&mut shell, CASTER, "Exhaustion 4");
-    shell.expect_unclipped("label:Exhaustion 4");
+    let partial = both(&mut shell);
+    shell.expect_unclipped("label:Exhaustion");
+    shell.expect_no_target("label:Exhaustion 4", "the button does not give level 4");
+    shell.expect_words("1 of 2 targets at level 4");
+    shell.capture("encounter-run__08b-partial-exhaustion__1200x800");
+    shell.click("Exhaustion");
+    let added = both(&mut shell);
+    assert_eq!(added[1], partial[1]);
+    let other = row(&mut shell, &name);
+    let levels: Vec<_> = other
+        .conditions
+        .iter()
+        .filter_map(|c| crate::encounter_run::view::exhaustion(c.name()))
+        .collect();
+    assert_eq!(levels, [1]);
+    on_run(&mut shell, |run| {
+        run.undo();
+    });
+    assert_eq!(both(&mut shell), partial);
+    shell.expect_words("1 of 2 targets at level 4");
     for (words, label) in [
         ("Exhaustion 4", "label:Exhaustion 4"),
         ("Exhaustion 2", "label:Exhaustion"),

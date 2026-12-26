@@ -47,7 +47,8 @@ pub(super) fn conditions(
         let (has, lacks): (Vec<_>, Vec<_>) = toggles.partition(|(has, _)| has.is_some());
         let (have, selected) = (has.len(), lacks.is_empty());
         let condition = has.first().and_then(|(condition, _)| *condition);
-        // One level stands for all targets that have this condition only when they agree.
+        // A partial selection adds the condition at its starting level. The
+        // level a target already has belongs with the count in that case.
         let level = condition
             .and_then(|c| view::exhaustion(c.name()))
             .filter(|level| {
@@ -59,11 +60,16 @@ pub(super) fn conditions(
         let command = view::on_each(command.into_iter().map(|(_, command)| command).collect());
         let counted = condition.filter(|condition| condition.count().is_some());
         let shown = counted.map_or_else(
-            || splat_content::combat::condition_label(name, level),
+            || splat_content::combat::condition_label(name, level.filter(|_| selected)),
             |condition| condition.words(),
         );
         let clock = counted.and_then(|condition| condition.clock_words(name_of));
-        let clock = clock.or_else(|| (have > 0 && !selected).then(|| some(have)));
+        let clock = clock.or_else(|| {
+            (have > 0 && !selected).then(|| match level {
+                Some(level) => format!("{} at level {level}", some(have)),
+                None => some(have),
+            })
+        });
         let id = named(format!("run-condition-{name}"));
         let toggle = kit::Button::quiet(id, shown)
             .icon(if selected { icons::OK } else { icons::ADD })
