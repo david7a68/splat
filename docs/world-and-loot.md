@@ -290,6 +290,9 @@ Creating a World event leaves the play Timeline unchanged.
 - Choose **Add field → Stat block** to give an NPC combat stats. An NPC
   with a stat block can join the open fight through **Add to fight**. Splat
   uses the NPC's name and leaves the encounter template in place.
+  If the NPC needs a stat block, **Add to fight…** opens its search. Type
+  the creature’s name and press Enter. Escape clears what you typed.
+  When the search is empty, Escape closes it. Press Escape again to close the form.
 
 To use your own generator tables, mark tables in World notes with the keys
 `npc-name`, `npc-look`, `npc-manner` or `npc-want`. The first table in path

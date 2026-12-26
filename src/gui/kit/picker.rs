@@ -402,6 +402,7 @@ pub struct Picker<V: 'static, S: PickerSource<V>> {
     choices: Choices<V, S>,
     search_name: SharedString,
     initial_search: SharedString,
+    open_search: bool,
     choices_width: Option<Pixels>,
     value: Option<(AnyElement, super::Button)>,
 }
@@ -417,6 +418,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         Self {
             search_name: format!("Find in {name}").into(),
             initial_search: SharedString::default(),
+            open_search: false,
             frame: ChoiceFrame::new(id.clone(), name.clone()),
             choices: Choices::new(id, name, source, cx.entity()),
             choices_width: None,
@@ -469,6 +471,8 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
     properties! {
         search_name(impl Into<SharedString>),
         initial_search(impl Into<SharedString>),
+        /// Give the search the keyboard as its form opens. Escape returns to this choice.
+        open_search(bool),
     }
 
     /// Choices of two lines.
@@ -722,9 +726,15 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
 }
 
 impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut choices = self.choices;
         let id = choices.id.clone();
+        if self.open_search && self.frame.blocked.is_none() && self.value.is_none() {
+            let opener = super::focus::own_handle(&id, window, cx);
+            super::focus::jump(&opener, window, cx);
+            self.frame.track = Some(opener);
+            open(id.clone(), window, cx);
+        }
         let open = is_open(&id, window, cx);
         let held = self.frame.blocked.clone().filter(|_| open);
         if self.frame.words.is_some() && choices.clear.is_some() {

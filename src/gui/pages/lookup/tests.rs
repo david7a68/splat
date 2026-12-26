@@ -1177,11 +1177,53 @@ fn npc_in_lookup() {
     assert_eq!(Query::menu("Add to fight").starting(), None);
     shell.press("escape");
     let person = row(&mut shell, "Tam Rook");
+    shell.screen_reader();
+    shell.resize(960., 640.);
     shell.right_click(&person);
     shell.click(Query::menu("Add to fight…"));
     assert!(!shell.read_app(|app| app.lookup.results_shown()));
     shell.expect_words("Add Tam Rook to the fight");
-    shell.capture("npc-in-lookup__06-form-from-the-row-menu__1200x800");
+    let [small, _, desktop, _, _, default] = [
+        (960., 640.),
+        (960., 1080.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+        (1200., 800.),
+    ]
+    .map(|(width, height)| {
+        shell.resize(width, height);
+        shell.expect_focus("Find a stat block");
+        let search = shell.expect_unclipped("Find a stat block");
+        let choice = shell.expect_unclipped("Stat block");
+        if height == 640. {
+            assert!(search.bottom() < choice.top());
+        } else {
+            assert!(search.top() > choice.bottom());
+        }
+        shell.capture_step("npc-in-lookup__06-form-from-the-row-menu");
+        search.size.width
+    });
+    assert!(small < default && default < desktop);
+    shell.type_text("Guard");
+    assert_eq!(shell.lookup_query(), "Rook");
+    shell.expect_entry(
+        "Tam Rook",
+        "typing in the stat block picker keeps the person",
+    );
+    shell.press("escape");
+    shell.expect_focus("Find a stat block");
+    assert_eq!(shell.lookup_query(), "Rook");
+    shell.press("escape");
+    shell.expect_focus("Stat block");
+    shell.press("escape");
+    assert!(shell.lookup_open());
+    shell.expect_entry("Tam Rook", "Escape returns to the reader");
+    expect_document(&mut shell, "Tam Rook");
+    shell.expect_no_target("Stat block", "Escape closed the form");
+    shell.click("Add Tam Rook to the fight");
+    shell.expect_focus("Find a stat block");
+    shell.press("escape");
     shell.click("Cancel");
     // Two files of one creature have other HP. No fight takes one of them by chance.
     let (wolf, first) = conflict_wolf(&mut shell);
@@ -1306,7 +1348,8 @@ fn an_npc_joins_after_a_refused_save() {
     shell.show_page(Page::World);
     shell.update_app(|app| app.world_page.press_note(npc));
     shell.click("Add Mill Warden to the fight");
-    shell.type_in("Stat block", "Guard");
+    shell.expect_focus("Find a stat block");
+    shell.type_text("Guard");
     shell.press("enter");
     shell.type_in("Initiative", "x");
     shell.press("enter");
@@ -1342,7 +1385,8 @@ fn an_npc_joins_after_a_refused_save() {
     shell.press("ctrl-k");
     shell.type_text("Bridge Warden");
     shell.click("Add Bridge Warden to the fight");
-    shell.type_in("Stat block", "Guard");
+    shell.expect_focus("Find a stat block");
+    shell.type_text("Guard");
     shell.press("enter");
     shell.type_in("Initiative", "19");
     let original = std::fs::read(&run).unwrap();
