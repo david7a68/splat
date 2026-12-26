@@ -317,7 +317,7 @@ Read the part's doc comment and its callers. See
 | Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs) | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. Use `reason_line` for a reason in a fixed header. The window can show a short result in that space when it is empty. See [The save row](#the-save-row) |
 | Set a yes or no choice | [`Checkbox` and `Switch`](../src/gui/kit/checkbox.rs) wrap the words inside the press target | Supply the label, state and action. Use a switch when the change takes effect at once |
-| Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. Use `Message::confirm_replace` for the same question when the other choice saves a copy. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
+| Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. For a moved file, `DraftRisk::WriteTo` names the new path again. Use `Message::confirm_replace` for the same question when the other choice saves a copy. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
 | Ask before an action without Undo | [`Message::confirm_action`](../src/gui/kit/message.rs) opens a menu that puts the keyboard on Cancel | Supply the button and the menu item that explains the effect and performs the action |
 | Choose where to start or continue | [`pane_step::home`, `home_action` and `request`](../src/gui/kit/pane_step.rs) give a new control priority over a return, then use the page’s first choice | Give the page’s focus handle, its action to focus an editor, or the unique ID of a new control for this draw |
 | Return from a form or panel | [`pane_step`](../src/gui/kit/pane_step.rs) keeps the controls that had the keyboard in this window. When a control goes away, the control that opened its form gets the keyboard back, or the text where the DM was writing. The close prompt, the find bar and three parts of the DM screen (the place picker, the search for a new tile and Ctrl+J in the log) store the control that had the keyboard and give it back themselves. The image viewer and an opened spell give it back to their own picture or spell | Do nothing when the form goes away. Call `pane_step::leave(page, window, cx)` for an Escape that leaves a control that stays, such as a field. A part that must give the keyboard back itself stores `pane_step::holder(window, cx)`, never `window.focused(cx)`. Give `pane_step::form` the action for Escape after the inner control has finished. Give `pane_step::held_form` to the page's `Header::held` for a draft left behind. Use `held_row` in a list or a panel |
@@ -505,7 +505,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Quiet section (`section`) | `QuietSection::new(id, title)`, a `Section` | A caret and muted `Small` words, closed at first, that open what most readers skip (Technical details), at a page's end |
 | Fold heading (`fold`) | `FoldHeading::new(id, name, open).small().blocked(..).on_toggle(\|&bool, window, cx\|).child(..)` | The heading of a part that a page folds itself. Every fold heading has one height. Left closes it and Right opens it |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(button).lead(button).wide(px).review_height(px).initial_focus(&handle).on_save(f).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. The kit leaves `L` before a destructive action, last. `lead` is a quiet action at the start of the line that can come and go: the others keep their places. The title and actions stay visible while long content scrolls. Keep platform dialogs native. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
-| Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)` with `.confirm_action(button, item)` for an action without Undo, or `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` and `.confirm_replace(button, file, replace)` for a changed file | `whole` gives the fitted words their full name and hover. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. A destructive menu button stays after the safe choices. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
+| Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)` with `.confirm_action(button, item)` for an action without Undo, or `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` and `.confirm_replace(button, file, replace)` for a changed file | Use `DraftRisk::WriteTo(path)` to repeat a moved file’s destination beside `Replace file`. `whole` gives the fitted words their full name and hover. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. A destructive menu button stays after the safe choices. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `searching()`, `reading(words)`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; `reading` stands for the content of a page or a tile until its read ends; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp, whole)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line. A line can end at a dot, and none starts with one. In a compact summary, keep the first word of each value with its label, each quantity with its unit, and a measure such as `30-ft` in one piece |
@@ -2045,9 +2045,10 @@ the accessible action and the drag preview. An NPC joins only once.
 alone: `Save or discard the changes to this entry first.` An Undo that takes away or changes a file, and `Copy
 <name> to <package>`, name the entry of the draft instead. The other entries have all their actions. While the
 file of the open draft changed, the page stays there, and its other actions wait and say why. A file that
-changed while its draft waited asks when the DM opens the entry. When the file moved, say `This entry moved on
-disk. Saving your draft replaces the text in <path>.` and offer `Save my draft to <path>`. The file line has
-the new path, then `moved from <folder>/`. When the file is gone, say `This entry’s file was deleted on disk.
+changed while its draft waited asks when the DM opens the entry. For a move, the file line shows the new
+owner and path with `Moved on disk`. Leave out the old campaign choice. The comparison names both paths,
+including enough of each folder to tell them apart. Offer `Save my draft to <path>` and repeat the destination
+in the confirmation menu. When the file is gone, say `This entry’s file was deleted on disk.
 Your draft is safe until you choose.` and offer `Save my draft again` and red `Close entry and lose draft`.
 The result of the second names the entries that need the deleted note and offers `Undo close <name>`.
 
@@ -2056,12 +2057,17 @@ tables, and below them the other text of the note in one editor. A change writes
 keeps each other word, so the form and the Markdown are two views of one draft with one Save. The form has the
 rows that Splat knows, also the empty ones; a value in an empty row adds the row to the note. A new ability
 score takes its modifier and its saving throw along, when the old score gives them (with or without the
-proficiency bonus). Else they stay, and the form says so. Splat changes only what it read and understood: a
+proficiency bonus). Else they stay. Below the scores, name each fixed modifier or save and its value for as
+long as the draft contains it. Splat changes only what it read and understood: a
 name with marks that only YAML reads is not for the form, and its field says to use the Markdown. Words that a
 table cannot hold (an open `[[`) stay in their field and in the kept draft. Save waits and names the field,
 and outside the form the words stand in a message with `Discard these words`. A size, a type, a school or a
 rarity has suggestions and accepts other words. A spell has `Ritual` and `Concentration` with `Yes` and `No`,
-because these rows win over the words of its casting time and its duration. A value that Splat cannot use says
+because these rows win over the words of its casting time and its duration. Give Duration a full line
+so its time fits after the concentration rule. If Duration says `Concentration` alone or starts with
+`Concentration,` or `Concentration up to …` and the flag says `No`, readers, spell cards and filters follow
+the flag. The form and Markdown keep the words and ask the DM to correct one field before saving. Other
+sentences such as `Concentration ends when the bell rings` stay as written. A value that Splat cannot use says
 why under its field. The form leaves out the printed stat block and the data that only Splat reads. The editor
 that the DM chose last opens the next entry with a form. A repair at a line that the form does not have opens
 the Markdown for that entry only. The words stand beside the values from a pane of 984 px, and below them in a
@@ -2286,9 +2292,12 @@ review opens. Offer `Cancel` first, then `Delete together`. The result names wha
 write. The folder starts as the kind's own, as for a new entry, and holds each entry that the copy takes
 along. It checks what the entry needs. A copy to a package takes the campaign's own entries along that it
 links to (`Also copies <entry>, because <source> links to it.`) and points the links at the copies. `Review
-files and fields` shows each file. The button says `Copy`, or `Copy <N> entries`. When another entry has the
-name, say what a name link will do. When a file has the name in that folder, say so: the next word is the
-second try. `Try again` is for a check or a write that failed. A destination that changed since the review is
+files and fields` shows each file. Name the entries that directly need each copy. Where names repeat, include
+the original package or campaign and path. List the other required entries separately. The button says
+`Copy`, or `Copy <N> entries`. For a campaign, check names, files and aliases at the destination. A copy
+takes the place of its own original in name links. Say when other matches still require a choice, both here
+and in `Make it yours`. A link by ID keeps its target. If the folder already has that file, say so. The next
+word is the second try. `Try again` is for a check or a write that failed. A destination that changed since the review is
 refused.
 
 `Cancel` and `Copy` stand at the right end and stay in place while the DM types, while the review waits and

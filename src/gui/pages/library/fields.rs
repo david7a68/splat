@@ -15,8 +15,7 @@ const REFUSED: &str = "A table cannot hold these words. Change them to save.";
 const FIXED: &str = "The form cannot change this value. Change it in the Markdown.";
 const SCORES: &str =
     "The modifier and the saving throw follow a new score. Change one of them in the Markdown.";
-const KEPT: &str = "The modifier or the saving throw does not come from the old score, so it stays. \
-    Change it in the Markdown.";
+
 /// The room that a value needs beside another one.
 const FIELD: Pixels = px(168.);
 /// The least width of the words beside the values.
@@ -79,7 +78,10 @@ fn values(library: &Library, focus: Option<&'static str>, cx: &mut Context<Splat
         let line = kit::flex_row().w_full().flex_wrap().gap_x(L);
         line.children(fields.iter().map(|field| {
             let block = value(field).flex_1().min_w(FIELD);
-            block.when(field.label == form::NAME, Styled::min_w_full)
+            block.when(
+                matches!(field.label, form::NAME | "Duration"),
+                Styled::min_w_full,
+            )
         }))
     };
     let score = |field: &form::Field| form::is_ability(field.label);
@@ -90,8 +92,19 @@ fn values(library: &Library, focus: Option<&'static str>, cx: &mut Context<Splat
     let scores = rest.iter().take_while(|field| score(field)).count();
     let (scores, last) = rest.split_at(scores);
     let (first, last) = (lines(first), lines(last));
-    let kept = scores.iter().any(|field| library.score_keeps(field.label));
-    let help = if kept { KEPT } else { SCORES };
+    let mut kept = Vec::new();
+    for field in scores {
+        for (kind, value) in ["modifier", "save"].into_iter().zip(&field.kept) {
+            if let Some(value) = value {
+                kept.push(format!("{} {kind} stays {value}.", field.label));
+            }
+        }
+    }
+    let help = if kept.is_empty() {
+        SCORES.to_owned()
+    } else {
+        format!("{} Use Markdown to change a fixed value.", kept.join(" "))
+    };
     let scores = scores
         .iter()
         .map(|field| value(field).pb(XS).flex_1().min_w_0());

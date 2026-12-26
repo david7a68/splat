@@ -155,7 +155,10 @@ impl Bench {
         name.clone_into(&mut dialog.name);
         dialog.destination = Some((true, self.campaign.id));
         let places = destinations(&self.campaigns);
-        while dialog.prepare(&places).is_some() {
+        while dialog
+            .prepare(&places, &self.campaigns, &self.ctx)
+            .is_some()
+        {
             std::thread::yield_now();
         }
         let copied = dialog.create(&self.campaigns).expect("the copy");

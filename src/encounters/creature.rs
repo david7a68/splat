@@ -306,10 +306,14 @@ impl Encounters {
         let (form, snapshot) = (self.open.creature.as_ref()?, self.snapshot.as_ref()?);
         let fold = |name: &str| name.trim().to_lowercase();
         let own = (!form.is_new() && form.copy.is_none()).then(|| fold(&form.saved.name));
-        let same = form.copy_of().map(fold) == Some(fold(&form.fields.name));
-        splat_content_ui::copy_dialog::name_taken_warning(&form.fields.name, same, |name| {
-            own.as_deref() != Some(name) && snapshot.entry_names.contains(name)
-        })
+        if own == Some(fold(&form.fields.name)) {
+            return None;
+        }
+        snapshot.copy_names.warning(
+            &form.fields.name,
+            form.copy.as_ref().map(|copy| copy.from),
+            &form.path,
+        )
     }
 
     pub fn creature_disk(&self) -> Option<DiskView> {

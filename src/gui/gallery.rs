@@ -633,6 +633,20 @@ fn controls<V: Host>(
             ),
         )
         .child(
+            kit::Message::new(kit::Tone::Warning, "The entry moved to Watch/Ash.md.")
+                .draft_choices(
+                    ("g-write-moved", "Save my draft to Ash.md"),
+                    ("g-read-moved", "Use disk version"),
+                    kit::message::DraftRisk::WriteTo("Watch/Ash.md".into()),
+                    kit::on_edit(cx, |root: &mut V, choice: &crate::design::DraftChoice| {
+                        root.gallery_mut().record(match choice {
+                            crate::design::DraftChoice::Keep => "Replace file",
+                            crate::design::DraftChoice::Discard => "Use disk version",
+                        });
+                    }),
+                ),
+        )
+        .child(
             kit::Message::new(kit::Tone::Warning, "Bridge.json changed on disk.")
                 .action(
                     kit::Button::secondary("g-copy-fight", "Save as a new file")

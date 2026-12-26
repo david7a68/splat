@@ -33,8 +33,32 @@ impl<'a> Spell<'a> {
     }
 }
 
+/// The standard concentration prefix in a duration. Leave free text alone.
+pub fn plain_duration(duration: &str) -> Option<&str> {
+    let (prefix, rest) = duration.split_once(',').unwrap_or((duration, ""));
+    if prefix.trim().eq_ignore_ascii_case("Concentration") {
+        return Some(rest.trim_start());
+    }
+
+    // Protection from Evil and Good omits the comma before “up to”.
+    let (prefix, rest) = duration.trim_start().split_once(char::is_whitespace)?;
+    let mut words = rest.split_whitespace();
+    (prefix.eq_ignore_ascii_case("Concentration")
+        && words.next()?.eq_ignore_ascii_case("up")
+        && words.next()?.eq_ignore_ascii_case("to")
+        && words.next().is_some())
+    .then(|| rest.trim_start())
+}
+
 pub fn casting_rows(casting: &Value) -> Vec<(&'static str, String)> {
     let mut rows = stat_blocks::spell_rows(casting);
+    // The explicit flag wins. Only the reader changes, never the written table.
+    if casting["concentration"].as_bool() == Some(false)
+        && let Some((_, value)) = rows.iter_mut().find(|(label, _)| *label == "Duration")
+        && let Some(plain) = plain_duration(value)
+    {
+        *value = plain.to_owned();
+    }
     if let Some(range) = casting.get("range")
         && range["feet"].as_u64().unwrap_or_default() == 0
         && let Some(origin) = range["origin"].as_str().filter(|s| !s.is_empty())

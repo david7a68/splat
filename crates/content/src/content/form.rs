@@ -21,6 +21,8 @@ pub struct Field {
     pub fixed: bool,
     /// Its row has a cell for each column. Only the Markdown can repair another one.
     pub whole: bool,
+    /// A modifier or save the score cannot determine. Keep its exact text.
+    pub kept: [Option<String>; 2],
 }
 
 pub const NAME: &str = "Name";
@@ -165,6 +167,7 @@ pub fn fields(text: &str) -> Vec<Field> {
         line: None,
         fixed: other.is_none_or(|other| with_name(text, &other).is_none()),
         whole: true,
+        kept: [None, None],
     };
     let kind = tables.kind.as_str();
     let abilities = ABILITIES.iter().map(|(short, ..)| *short);
@@ -192,6 +195,15 @@ pub fn fields(text: &str) -> Vec<Field> {
             line: row.and_then(|row| row.first()).map(|cell| cell.line),
             fixed: row.is_some_and(|row| row.len() < 2),
             whole: row.is_none_or(|row| row.len() == columns),
+            kept: row
+                .filter(|_| is_ability(label))
+                .map_or([None, None], |row| {
+                    let bonuses = above(&tables, row);
+                    [0, 1].map(|at| {
+                        let cell = row.get(at + 2)?;
+                        bonuses[at].is_none().then(|| cell.value.clone())
+                    })
+                }),
         }
     };
     [name].into_iter().chain(labels.map(field)).collect()
@@ -235,16 +247,6 @@ fn above(tables: &Tables, row: &[Cell]) -> [Option<i64>; 2] {
         above(2).filter(|above| *above == 0),
         above(3).filter(|above| *above == 0 || trained(*above)),
     ]
-}
-
-/// The modifier or the save of this ability stays when the score changes: the old score does not
-/// give it.
-pub fn keeps(text: &str, label: &str) -> bool {
-    let Some(tables) = Tables::read(text).filter(|_| is_ability(label)) else {
-        return false;
-    };
-    let row = tables.row(label);
-    row.is_some_and(|row| above(&tables, row).contains(&None))
 }
 
 /// The text with another value in one field. None when a table cannot hold the words, or when Splat
@@ -382,6 +384,16 @@ mod tests {
         std::fs::read_to_string(format!("{root}{path}")).unwrap()
     }
 
+    fn keeps(text: &str, label: &str) -> bool {
+        fields(text)
+            .iter()
+            .find(|field| field.label == label)
+            .expect("an ability in the form")
+            .kept
+            .iter()
+            .any(Option::is_some)
+    }
+
     fn value(text: &str, label: &str) -> String {
         let fields = fields(text);
         let field = fields.iter().find(|field| field.label == label);
@@ -475,10 +487,37 @@ mod tests {
         let long = with(&text, "Duration", "Concentration, up to 1 minute").unwrap();
         assert_eq!(value(&long, "Concentration"), "No");
         assert_eq!(read(&long), [Some(false); 2]);
+        let conflict = |text: &str| {
+            Entry::parse("Ball.md", text)
+                .unwrap()
+                .flags
+                .iter()
+                .any(|flag| flag.message.contains("Duration says Concentration"))
+        };
+        assert!(conflict(&long));
+        let manual = "Concentration ends when the bell rings";
+        let other = with(&long, "Duration", manual).unwrap();
+        assert!(!conflict(&other));
+        assert_eq!(value(&other, "Duration"), manual);
         let long = with(&long, "Concentration", "Yes").unwrap();
+        assert!(!conflict(&long));
         assert_eq!(read(&long), [Some(false), Some(true)]);
         let ritual = with(&long, "Ritual", "Yes").unwrap();
         assert_eq!(read(&ritual), [Some(true); 2]);
+
+        let protection = builtin("spells/protection_from_evil_and_good.md");
+        assert_eq!(read(&protection), [Some(false), Some(true)]);
+        assert!(!conflict(&protection));
+        let changed = with(&protection, "Concentration", "No").unwrap();
+        assert_eq!(
+            value(&changed, "Duration"),
+            "Concentration up to 10 minutes"
+        );
+        assert_eq!(read(&changed), [Some(false); 2]);
+        assert!(conflict(&changed));
+        assert!(!conflict(
+            &with(&changed, "Duration", "up to 10 minutes").unwrap()
+        ));
     }
 
     #[test]
