@@ -52,6 +52,26 @@ fn library_entry(shell: &mut Shell, name: &str) {
     shell.click_starting(&format!("{name} · "));
 }
 
+/// A fresh sheet goes through the same reader as combat sync, including its content hash.
+fn change_roll(shell: &mut Shell, roll: &str, change: impl FnOnce(&mut serde_json::Value)) {
+    shell.replace_in("Amount", "9");
+    shell.expect_focus("Amount");
+    shell.right_click(roll);
+    shell.expect_unclipped("Roll with advantage");
+    let mut source = shell.read_run(|run| run.sheet.as_ref().unwrap().source.clone());
+    change(&mut source.computed);
+    let sheet = splat::character::EntitySnapshot::from_beyond(
+        source.raw,
+        source.computed,
+        &source.campaign_id,
+        &source.character_id,
+        source.raw_fetched_at + 1,
+        source.fetched_at + 1,
+    )
+    .unwrap();
+    shell.update_app(|app| app.party.take_read(sheet));
+}
+
 #[test]
 fn an_attack_goes_from_its_tile_to_the_log() {
     let mut shell = Shell::new("run-rolls", Seed::Campaign);
@@ -367,6 +387,84 @@ fn an_attack_goes_from_its_tile_to_the_log() {
         "Enter in the menu must not deal damage"
     );
     assert_eq!(armed(&mut shell), Some(Mode::Normal));
+
+    // The player's attack changes, then leaves the sheet altogether. In both
+    // cases Enter was for the menu that just closed, even with damage ready.
+    shell.press("escape");
+    shell.click_through(&[HERO, "id:run-sheet-pages-Actions"]);
+    let enter = |shell: &mut Shell| {
+        shell.expect_no_target("Roll with advantage", "the roll changed");
+        assert_eq!(selected(shell), HERO);
+        assert_eq!(amount(shell), "9");
+        let before = hp(shell, HERO);
+        shell.press("enter");
+        (before - hp(shell, HERO), amount(shell), armed(shell))
+    };
+    let [changed, removed] = [Some(6), None].map(|bonus| {
+        let bow = shell.target_starting("Heavy Crossbow");
+        change_roll(&mut shell, &bow, |sheet| {
+            let attacks = sheet["attacks"].as_array_mut().unwrap();
+            assert_eq!(attacks.last().unwrap()["name"], "Heavy Crossbow");
+            if let Some(bonus) = bonus {
+                attacks.last_mut().unwrap()["toHit"] = bonus.into();
+            } else {
+                attacks.pop();
+            }
+        });
+        let shown = shell.read_run(|run| {
+            let chips = run.chips(run.panel_row());
+            chips.into_iter().find_map(|chip| match chip.link {
+                RollLink::D20 { label, bonus, .. } if label == "Heavy Crossbow" => Some(bonus),
+                _ => None,
+            })
+        });
+        assert_eq!(shown, bonus, "the fight took the new sheet");
+        enter(&mut shell)
+    });
+    shell.capture("run-rolls-sync__attack-removed__1200x800");
+
+    // A number in Lookup rolls outside the fight, but Amount can still have the keyboard.
+    shell.press("ctrl-k");
+    shell.expect_index();
+    crate::gui::pages::lookup::tests::read(&mut shell, HERO);
+    change_roll(&mut shell, "Strength +4", |sheet| {
+        let strength = &mut sheet["abilities"][0];
+        assert_eq!(strength["name"], "str");
+        strength["score"] = 20.into();
+        strength["modifier"] = 5.into();
+        strength["save"] = 8.into();
+    });
+    shell.expect_unclipped("Strength +5");
+    let lookup = enter(&mut shell);
+    let safe = (0, "9".to_owned(), None);
+    assert_eq!(
+        [changed, removed, lookup],
+        [safe.clone(), safe.clone(), safe],
+        "Enter for a changed or removed roll must not deal damage"
+    );
+    let heading = format!("Selected: {HERO}");
+    shell.expect_focus(&heading);
+    shell.capture("run-rolls-sync__lookup-number__1200x800");
+    // The DM can inspect the new roll and return to the same heading.
+    shell.right_click("Strength +5");
+    shell.expect_unclipped("Roll with advantage");
+    shell.press("escape");
+    shell.expect_focus(&heading);
+    shell.press("enter space");
+    assert_eq!(selected(&mut shell), HERO);
+    assert_eq!(amount(&mut shell), "9");
+    shell.press("escape");
+    assert!(!shell.lookup_open());
+    // Closing the menu deliberately gives the keyboard back to Amount.
+    shell.press("a");
+    shell.expect_focus("Amount");
+    let sword = shell.target_starting("Longsword");
+    shell.right_click(&sword);
+    shell.press("escape");
+    shell.expect_focus("Amount");
+    let before = hp(&mut shell, HERO);
+    shell.press("enter");
+    assert!(hp(&mut shell, HERO) < before);
 }
 
 #[test]
