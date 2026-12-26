@@ -617,10 +617,19 @@ pub(super) fn delete_event(
     window: &mut gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    // As with an outside deletion, Keys follows the old id to its neighbour
-    // when the new rows arrive. A search may need another frame.
-    if let Some(row) = row_of(root, id) {
-        keys(root).track_active(root, row);
+    // Name the surviving row while its id is available. It keeps the
+    // keyboard when the menu closes, even if the new search takes a frame.
+    if let Some(row) = row_of(root, id)
+        && let Some(rows) = view(root)
+    {
+        let next = (row + 1 < rows.len())
+            .then_some(row + 1)
+            .or_else(|| row.checked_sub(1));
+        if let Some(next) = next {
+            keys(root).track_active(root, next);
+        } else {
+            root.pages.timeline.list.reset();
+        }
     }
     let app = &mut root.app;
     if !app.timeline.remove(id, app.sessions.mentioning(id)) {
