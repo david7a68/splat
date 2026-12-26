@@ -556,6 +556,17 @@ impl ContentIndex {
                 && path == crate::session_notes::TEMPLATES
             {
                 next.template_hints = self.read_templates();
+                // A read fault inside the campaign also belongs to the catalogue.
+                // Let its reader update both file lists, including any other faults.
+                let inside = self
+                    .timeline_folder
+                    .as_ref()
+                    .is_none_or(|p| p.starts_with(&campaign.path));
+                let old = self.template_hints.iter().filter(|(_, hint)| hint.is_err());
+                let new = next.template_hints.iter().filter(|(_, hint)| hint.is_err());
+                if inside && !old.eq(new) {
+                    return None;
+                }
                 continue;
             }
             if let Some(campaign) = &self.campaign

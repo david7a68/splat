@@ -414,6 +414,53 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         let fresh = ContentIndex::load(&modules, Some(&campaign)).unwrap();
         assert_eq!(facts(&next, &words), facts(&fresh, &words));
     }
+    // A template repair while Splat keeps focus also clears that file from Lookup's faults.
+    let template = "Sessions/Templates/NPC.md";
+    let other = "Places/Quay.md";
+    for path in [template, other] {
+        splat_campaign::file_batch::outside::create(dir.path().join(path), [0xff]).unwrap();
+    }
+    let broken = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    let faults = |index: &ContentIndex| {
+        [template, other].map(|path| {
+            (
+                index.broken_world.iter().any(|(p, _)| p == path),
+                index.errors.iter().any(|message| message.contains(path)),
+            )
+        })
+    };
+    assert_eq!(faults(&broken), [(true, true); 2], "both unreadable files");
+    std::fs::write(dir.path().join(template), "## Their secret\n").unwrap();
+    let templates = [crate::session_notes::TEMPLATES.into()].into();
+    let repaired = broken.followed(&templates).unwrap();
+    assert_eq!(
+        faults(&repaired),
+        [(false, false), (true, true)],
+        "only Quay is unreadable"
+    );
+    assert!(repaired.template_hints["npc"].is_ok());
+    std::fs::write(dir.path().join(template), [0xff]).unwrap();
+    let again = repaired.followed(&templates).unwrap();
+    assert_eq!(faults(&again), [(true, true); 2]);
+    assert_eq!(again.errors, broken.errors);
+    // The same repair outside the campaign never needs another catalogue read.
+    let away = tempfile::tempdir().unwrap();
+    let file = away.path().join("Templates/NPC.md");
+    splat_campaign::file_batch::outside::create(&file, [0xff]).unwrap();
+    let field = crate::session_notes::FOLDER_FIELD;
+    let text = splat::content::formats::patch_model(
+        &saved,
+        &[(field, Some(away.path().to_str().unwrap().into()))],
+    )
+    .unwrap();
+    put(dir.path(), "Campaign.md", &text);
+    let external = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    assert!(external.template_hints["npc"].is_err());
+    std::fs::write(file, "## The quay\n").unwrap();
+    let followed = external.followed(&templates).unwrap();
+    assert!(followed.template_hints["npc"].is_ok());
+    assert_eq!(followed.last_full_read, external.last_full_read);
+    assert_eq!(followed.errors, external.errors);
 }
 
 #[test]
