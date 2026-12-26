@@ -488,6 +488,16 @@ impl Splat {
         }
     }
 
+    pub(crate) fn begin_round_one(&mut self, session: Option<Uuid>) {
+        let fight = self.road_fight();
+        let place = self
+            .sessions
+            .first_free_at_start(&mut self.timeline, session, &fight);
+        if let Some(run) = self.encounters.run_mut() {
+            run.begin_on(place);
+        }
+    }
+
     /// A planned fight that a journey's check wrote enters the Timeline at that check.
     fn road_of_entering_fight(
         &mut self,

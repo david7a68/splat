@@ -358,6 +358,9 @@ pub(super) type FightLinks = Result<Carried, String>;
 
 fn local<'a>(run: &'a SavedRunInfo, carried: &'a Carried) -> Option<&'a PlanPlace> {
     let original = run.plan.as_ref()?;
+    if !original.has_line() {
+        return Some(original);
+    }
     run.id.and_then(|id| carried.get(&id)).or(Some(original))
 }
 
@@ -392,10 +395,11 @@ impl<'a> Paused<'a> {
         let here = session
             .into_iter()
             .flat_map(|id| runs.unfinished_from_plan(id));
-        let here = here.filter_map(|run| Some((run, run.plan.as_ref()?, false)));
+        let here = here.filter_map(|run| Some((run, run.planned_line()?, false)));
         let earlier = carried.iter().filter_map(|(id, place)| {
             let run = runs.unique(*id)?;
-            (run.plan.is_some() && run.standing == crate::encounter_run::Standing::Unfinished)
+            (run.planned_line().is_some()
+                && run.standing == crate::encounter_run::Standing::Unfinished)
                 .then_some((run, place, true))
         });
         let mut waiting = Self::default();
@@ -489,6 +493,9 @@ fn played_in<'a>(
                 *played.counts.entry(file.source).or_default() += 1;
                 continue;
             };
+            if !place.has_line() {
+                continue;
+            }
             let choices = if Some(place.session) == session {
                 if place.single {
                     played.single.insert(file.source);
@@ -722,6 +729,18 @@ impl Rows {
             _ => false,
         };
         Some(self.list.iter().any(is_it))
+    }
+
+    /// Freeze the first free line before starting a fight outside the plan.
+    /// If every line is reserved, remember that the play took none of them.
+    pub(super) fn first_free(&self, at: usize, session: Uuid) -> Option<PlanPlace> {
+        if let Some(line) = self.fight_line(Some(at), None) {
+            return Some(line.place(session));
+        }
+        self.list
+            .iter()
+            .any(|row| matches!(row.what, What::Fight(i, _) if i == at))
+            .then(|| PlanPlace::outside(session))
     }
 
     /// Insertion looks for the first pending fight, even one with a setup.

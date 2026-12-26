@@ -50,6 +50,24 @@ type RunStep = crate::design::acts::Step<Step>;
 pub use sync::PartySync;
 use sync::{apply_sheet_values, recognized_condition, remote_identity};
 
+#[derive(Default)]
+enum RunPlan {
+    #[default]
+    None,
+    Chosen(PlanPlace),
+    AtBegin(PlanPlace),
+}
+
+impl RunPlan {
+    fn at(&self, phase: &Phase) -> Option<PlanPlace> {
+        match self {
+            Self::None => None,
+            Self::AtBegin(_) if *phase == Phase::Setup => None,
+            Self::Chosen(place) | Self::AtBegin(place) => Some(place.clone()),
+        }
+    }
+}
+
 const UNDO_LIMIT: usize = 100;
 /// The page of an arrival's result that has the fight's own Undo beside it.
 pub const ON_RUN: &str = "run";
@@ -285,7 +303,7 @@ pub struct Run {
     pub name: String,
     pub id: Uuid,
     pub source: Uuid,
-    pub plan: Option<PlanPlace>,
+    plan: RunPlan,
     pub roster_source: Option<(PathBuf, String)>,
     roster_stamp: Option<(Option<std::time::SystemTime>, u64)>,
     pub roster_faults: Vec<crate::encounters::RosterFault>,
@@ -394,6 +412,19 @@ pub enum Draft {
 }
 
 impl Run {
+    pub(crate) fn set_plan(&mut self, place: Option<PlanPlace>) {
+        self.plan = place.map_or(RunPlan::None, RunPlan::Chosen);
+    }
+
+    /// A choice at Setup outlives Undo of round one. A line assigned by
+    /// round one belongs to that step and returns with Redo.
+    pub fn begin_on(&mut self, free: Option<PlanPlace>) {
+        self.page.show(Panel::Reference);
+        if self.try_command(Command::Begin) && !matches!(self.plan, RunPlan::Chosen(_)) {
+            self.plan = free.map_or(RunPlan::None, RunPlan::AtBegin);
+        }
+    }
+
     pub fn state(&self) -> &State {
         &self.state
     }
@@ -1202,7 +1233,7 @@ impl Run {
         storage.logged = run.state.log.len();
         run.storage = Some(storage);
         run.unsaved = false;
-        run.plan = saved.plan;
+        run.set_plan(saved.plan);
         run.recovery = saved.recovery;
         run.initiative = saved.initiative;
         run.inspiration = saved.inspiration;
@@ -1285,7 +1316,7 @@ impl Run {
         SavedRunInfo {
             id: Some(self.id),
             source: self.source,
-            plan: self.plan.clone(),
+            plan: self.plan.at(&state.phase),
             encounter: self.name.clone(),
             creatures: creatures.join(", "),
             label,
@@ -2679,7 +2710,7 @@ mod tests {
         }
         let external = fs::read(&path).unwrap();
         let mut broken: serde_json::Value = serde_json::from_slice(&external).unwrap();
-        assert!(broken.get("plan").is_none() && reopened.plan.is_none());
+        assert!(broken.get("plan").is_none() && matches!(reopened.plan, RunPlan::None));
         broken["state"]["order"][1] = broken["state"]["order"][0].clone();
         let broken = serde_json::to_vec(&broken).unwrap();
         fs::write(&path, &broken).unwrap();
