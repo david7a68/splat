@@ -1397,12 +1397,21 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.click("Save encounter");
     assert_eq!(save(&mut shell), first);
     shell.capture("encounter-row-acts__09-new__960x640");
+    let bar = shell.expect_unclipped("Window results");
+    let sync = shell.expect_unclipped("Combat sync");
+    let undo = "Undo create Toll Bridge";
+    shell.expect_unclipped(undo);
     shell.click("Back to encounters");
     open_encounter(&mut shell, "Bridge Ambush");
     shell.replace_in("Encounter name", "Bridge Ambush at dawn");
     shell.expect_unclipped("Save encounter");
     shell.expect_no_target("Plan in Session 8", "its fight is in progress");
     shell.capture("encounter-row-acts__10-fight__960x640");
+    assert!(!bar.intersects(&sync), "{bar:?} over Combat sync {sync:?}");
+    shell.expect_no_target("Window results", "the save belongs to Toll Bridge");
+    shell.expect_unclipped("Add loot to the encounter");
+    shell.click("Recent actions");
+    shell.expect_unclipped(undo);
 }
 
 fn ledger_menu_fits(shell: &mut Shell) {
@@ -4316,6 +4325,15 @@ fn browse_loot_sources() {
             shell.scroll_into_view("Loot items");
             shell.expect_words(&format!("Items for {owner}"));
             shell.capture_layout("creature-item-browser");
+            if shell.size().width <= px(1200.) {
+                // The second item's Add button must not stand beside a covered name.
+                let add = shell.target_starting("Add Adamantine Armor to ");
+                shell.expect_unclipped(&add);
+                let (list, mask) = Query::from("Loot items").control();
+                let items = list.intersect(&mask);
+                let bar = shell.expect_unclipped("Window results");
+                assert!(!bar.intersects(&items), "{bar:?} over loot items {items:?}");
+            }
             assert!(
                 shell.whole_rows("loot-suggest-item:") > 0,
                 "items in a creature row"
@@ -4339,6 +4357,14 @@ fn browse_loot_sources() {
             shell.scroll_into_view("Choose gems");
             shell.expect_unclipped("Find a roll table");
             shell.expect_words(&format!("Roll on a table for {owner}"));
+            let gems = shell.expect_unclipped("Choose gems");
+            if shell.size().width <= px(1200.) {
+                let bar = shell.expect_unclipped("Window results");
+                assert!(
+                    !bar.intersects(&gems),
+                    "{bar:?} over the roll table {gems:?}"
+                );
+            }
             shell.capture_layout("creature-table-browser");
             rows
         },
@@ -5401,6 +5427,22 @@ fn creature_finder_layout() {
         let pinned = shell.expect_unclipped("Pinned difficulty");
         let search = shell.expect_unclipped(SEARCH);
         shell.capture_layout("creature-finder");
+        let bar = shell.expect_unclipped("Window results");
+        for name in [
+            "Encounter name",
+            "Save encounter",
+            SEARCH,
+            "Add Goblin Minion",
+            "Add loot to the encounter",
+            "Read-aloud and notes",
+            "Keep in Ready when played",
+        ] {
+            let (control, mask) = Query::from(name).control();
+            let visible = control.intersect(&mask);
+            assert!(!bar.intersects(&visible), "{bar:?} over {name} {visible:?}");
+        }
+        let save = shell.expect_unclipped("Save encounter");
+        assert!(bar.top() > save.bottom() && bar.bottom() < pinned.top());
         shell.expect_contains("1 in roster");
         let preview = shell.expect_text("After add · XP 450 · Low".into());
         let mark = shell.expect_unclipped("Marked creature");
@@ -5453,6 +5495,15 @@ fn creature_finder_layout() {
         assert_eq!((minion.name.as_str(), minion.count), ("Goblin Minion", 4));
         shell.press("ctrl-a ctrl-c");
         shell.expect_clipboard("goblin", "Enter keeps the search active");
+        if shell.size() == size(px(960.), px(640.)) {
+            // A repeat adds the count to the result.
+            let repeated = shell.expect_unclipped("Window results");
+            let loot = shell.expect_unclipped("Add loot to the encounter");
+            assert!(
+                !repeated.intersects(&loot),
+                "{repeated:?} over loot {loot:?}"
+            );
+        }
         {
             shell.click("Filter by CR");
             shell.expect_unclipped("Filter CR 1");

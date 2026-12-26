@@ -49,6 +49,8 @@ pub struct State {
     other_side: Option<String>,
     focus_other_side: Cell<bool>,
     editor: Option<Uuid>,
+    /// The result of Save in this editor, if Save issued one.
+    saved: Option<crate::design::ResultOrder>,
     roster_scroll: gpui::ScrollHandle,
     finder: finder::State,
     pub(crate) list: list::State,
@@ -98,7 +100,15 @@ fn save(root: &mut SplatRoot, target: SaveTarget) {
         SaveTarget::Creature if !page.creature_dirty() => {}
         SaveTarget::Creature => page.save_creature(),
         _ if !page.encounter_dirty() => {}
-        SaveTarget::Encounter | SaveTarget::Group => _ = page.save(),
+        SaveTarget::Encounter | SaveTarget::Group => {
+            let newest = |page: &Encounters| page.acts.newest_first().next().map(|act| act.id);
+            let before = newest(page);
+            if page.save()
+                && let Some(save) = newest(page).filter(|id| Some(*id) != before)
+            {
+                root.pages.encounters.saved = Some(save);
+            }
+        }
     }
 }
 
@@ -108,11 +118,15 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     }
 }
 
-pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>) {
+pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     add_to::poll(root);
     let (page, state) = (&root.app.encounters, &mut root.pages.encounters);
     let open = page.open.id();
     if state.editor != open {
+        // Its Undo stays in Recent actions. Other results can belong to the editor that opens.
+        if let Some(save) = state.saved {
+            kit::results::end(save, window, cx);
+        }
         let list = std::mem::take(&mut state.list);
         let add_to = std::mem::take(&mut state.add_to);
         let room = Rc::clone(&state.room);

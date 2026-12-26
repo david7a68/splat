@@ -1,9 +1,11 @@
-//! Completed actions share the foot of the window. A page still owns its refusals and questions.
+//! The window shows one result for completed actions. A page still owns its refusals and questions.
 use super::{Button, Message, NavItem, layer, motion};
 use crate::Page;
 use crate::design::ResultOrder;
 use crate::gui::SplatRoot;
-use crate::gui::theme::{Density, M, MIN_TARGET, NOTE_MEASURE, S, SCROLL_BAR_WIDTH, XS};
+use crate::gui::theme::{
+    Density, HAIRLINE_WIDTH, M, MIN_TARGET, NOTE_MEASURE, S, SCROLL_BAR_WIDTH, XS,
+};
 use gpui::{
     AnyElement, App, AvailableSpace::MaxContent, Bounds, Context, Div, ElementId, FocusHandle,
     IntoElement, Pixels, Point, RenderOnce, ScrollHandle, Size, Stateful, Task, Window, div, point,
@@ -30,6 +32,8 @@ pub(super) struct Results {
     /// The newest one that a pane has shown.
     told: ResultOrder,
     beside: Option<Pixels>,
+    /// Blank space in an editor header, measured before the bar.
+    spare: Option<Bounds<Pixels>>,
     newest: ResultOrder,
     shown: Option<Shown>,
     available: Option<ResultOrder>,
@@ -74,6 +78,7 @@ struct Place {
     page: Page,
     foot: Pixels,
     bar: Bounds<Pixels>,
+    in_header: bool,
     came: Option<Came>,
     /// The newest result then.
     newest: ResultOrder,
@@ -93,6 +98,7 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
     layers.results.lines.get_mut().clear();
     layers.results.local.take();
     layers.results.beside = None;
+    layers.results.spare = None;
     layers.results.clear.clear();
     layers.results.messages.clear();
 }
@@ -105,7 +111,15 @@ pub(crate) fn beside_editor(width: Pixels, window: &Window, cx: &mut App) {
     }
 }
 
-/// Done closes the result of the layout change, leaving its step with the screen.
+/// A blank reason line in a fixed header. A short result can use the line and its padding.
+pub(super) fn spare_line() -> impl IntoElement {
+    super::on_prepaint(|line, window, cx| {
+        let visible = line.intersect(&window.content_mask().bounds);
+        layer::of(window, cx).results.spare = Some(visible);
+    })
+}
+
+/// A change of editor can put away a result. The owner still has its Undo.
 pub(crate) fn end(order: ResultOrder, window: &mut Window, cx: &mut App) {
     let results = &mut layer::of(window, cx).results;
     if results.available == Some(order) {
@@ -124,6 +138,14 @@ pub(crate) fn input(input: Input, window: &Window, cx: &mut App) {
     if let Input::Press(at) = input {
         let on_bar = results.place.as_ref().is_some_and(|p| p.bar.contains(&at));
         results.over_page = on_bar.then_some(at);
+        // Undo keeps the next result under the pointer. Once the DM presses the editor
+        // again, a short result can return to the header and clear the next control.
+        if !on_bar
+            && results.spare.is_some()
+            && let Some(place) = results.place.as_mut().filter(|p| !p.in_header)
+        {
+            place.came = None;
+        }
     }
 }
 
@@ -141,7 +163,7 @@ pub(super) fn pressed_over_page(window: &Window, cx: &App) -> bool {
 /// How much of the end of `column` the bar stands over, once the frame is laid out.
 pub(super) fn over(column: Bounds<Pixels>, window: &Window, cx: &App) -> Pixels {
     let place = layer::get(window, cx).and_then(|layers| layers.results.place.as_ref());
-    let place = place.filter(|place| place.bar.intersects(&column));
+    let place = place.filter(|place| !place.in_header && place.bar.intersects(&column));
     place.map_or(px(0.), |place| column.bottom() - place.bar.top())
 }
 
@@ -172,7 +194,7 @@ where
     L: FnOnce(Pixels) -> AnyElement + 'static,
 {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let room = room(&self.id, (self.scrolled)(), window, cx);
+        let room = room(&self.id, (self.scrolled)(), px(0.), window, cx);
         self.bar.follow(&self.id, room, window, cx);
         (self.list)(room)
     }
@@ -184,6 +206,7 @@ where
 pub(super) fn room(
     id: &ElementId,
     (column, from, most): Scrolled,
+    foot: Pixels,
     window: &mut Window,
     cx: &mut App,
 ) -> Pixels {
@@ -201,7 +224,7 @@ pub(super) fn room(
     };
     let room = into.max(if bar > px(0.) { bar + S } else { px(0.) });
     let most = column.size.height - Density::Read.row();
-    kept.set(room.min(most).max(px(0.)));
+    kept.set(room.max(foot).min(most).max(px(0.)));
     kept.get()
 }
 
@@ -475,8 +498,8 @@ impl RenderOnce for Overlay {
         // The page is laid out before this, so the bar has its place in its first frame.
         let settle = move |area, window: &mut Window, cx: &mut App| {
             let mut bar = bar?;
-            let place = settle(&mut bar, page, most, area, window, cx)?;
-            bar.prepaint_at(place + point(px(0.), S * away), window, cx);
+            let place = settle(&mut bar, page, most, area, away, window, cx)?;
+            bar.prepaint_at(place, window, cx);
             Some(bar)
         };
         super::covering_canvas(gpui::canvas(settle, |_, bar, window, cx| {
@@ -492,6 +515,7 @@ fn settle(
     page: Page,
     most: Pixels,
     area: Bounds<Pixels>,
+    away: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Point<Pixels>> {
@@ -539,12 +563,25 @@ fn settle(
     } else if came.pressed {
         clear.push(Bounds::centered_at(came.at, size(px(0.), px(0.))).dilate(MIN_TARGET));
     }
+    let foot = last.as_ref().filter(|p| !p.in_header);
+    let bottom = foot.map(|p| p.bar.bottom());
+    let spare = results.spare.filter(|space| {
+        // A Ctrl+Z notice can go away on the press of Undo. Keep that bar at the foot.
+        !open
+            && !foot.is_some_and(|p| p.came.is_some())
+            && natural.width.ceil() <= space.size.width.min(most)
+            && natural.height <= space.size.height + (XS + HAIRLINE_WIDTH) * 2.
+    });
     let last = last.map(|last| last.bar);
     // The bar does not get smaller under the pointer.
     let wide = last.map_or(natural.width, |last| last.size.width.max(natural.width));
     let wide = if open { most } else { wide.ceil().min(most) };
+    let wide = spare.map_or(wide, |space| wide.min(space.size.width));
     let bar = bar.layout_as_root(size(wide.into(), MaxContent), window, cx);
-    let place = place(bar, area, &clear, last.map(|last| last.bottom()));
+    let place = match spare {
+        Some(line) => Bounds::new(point(line.left(), line.center().y - bar.height / 2.), bar),
+        None => place(bar, area, &clear, bottom),
+    };
     if last != Some(place) {
         // What the bar covers was laid out before it.
         super::refresh_next_frame(window);
@@ -554,10 +591,13 @@ fn settle(
         page,
         foot: area.bottom(),
         bar: place,
+        in_header: spare.is_some(),
         came: Some(came),
         newest: results.newest,
     });
-    Some(place.origin)
+    // A header only has room for the fade. A bar at the foot also rises into place.
+    let rise = if spare.is_some() { px(0.) } else { S * away };
+    Some(place.origin + point(px(0.), rise))
 }
 
 /// What Ctrl+Z said, over the results.

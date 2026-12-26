@@ -40,6 +40,9 @@ and difficulty before you choose where to add a creature.
    Expand **Party** to see individual party members.
 5. Select **Save encounter**. This writes a Markdown template in the
    [encounter folder](#combat-folders), which defaults to `Encounters/`.
+   The first save of a new encounter gives you **Undo create**. If you open another
+   encounter, you can still find that action in **Recent actions**. You cannot use it
+   to undo a later save.
 
 **Read-aloud and notes** and **Group notes** use the [note editor](sessions-and-timeline.md#edit-notes-and-templates).
 Use **Ctrl+B** for bold, **Ctrl+I** for italics and `[[` to link a note.

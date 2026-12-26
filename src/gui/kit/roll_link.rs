@@ -28,7 +28,18 @@ pub(crate) fn show(
     ctx: &StateContext,
     rolled: Option<Arc<rolls::NumberPreview>>,
     live: Option<&rolls::Rolled>,
+    window: &mut Window,
+    cx: &mut App,
 ) {
+    // A long answer can wrap. Reveal against the actual height once, then leave the wheel alone.
+    if window.last_input_was_keyboard()
+        && let Some(answer) = &rolled
+        && !ctx
+            .get(ANSWER)
+            .is_some_and(|last| Arc::ptr_eq(&last, answer))
+    {
+        focus::show_again(window, cx);
+    }
     let live = live.filter(|_| rolled.is_none());
     if let Some(key) = ctx.take(PRESSED) {
         ctx.put(SHOWN, live.map(|roll| (key, roll.line().into())));
@@ -56,6 +67,21 @@ pub(super) fn place<E: InteractiveElement>(pane: E, id: &ElementId) -> E {
     };
     pane.capture_any_mouse_down(move |_, _, cx| here(cx))
         .capture_key_down(move |_, _, cx| here(cx))
+}
+
+const ROLL: &str = "RollLink";
+
+/// When Tab reaches a roll near the foot, leave room for its first answer. The pane still draws
+/// to the bottom, and pressing the roll does not move it.
+pub(super) fn first_answer_room(pane: &super::PaneStop, window: &Window) -> gpui::Pixels {
+    if window.last_input_was_keyboard()
+        && super::field::in_context(ROLL, window)
+        && super::pane_step::keyboard_pane_of(window).as_ref() == Some(pane.name())
+    {
+        super::IconButton::SIZE + XS * 2. + HAIRLINE_WIDTH
+    } else {
+        gpui::Pixels::ZERO
+    }
 }
 
 /// The last roll in this pane: whose and what, its totals and its dice.
@@ -216,6 +242,7 @@ pub(crate) fn bind(
     keyboard: Option<gpui::FocusHandle>,
     inspired: bool,
 ) -> gpui::Stateful<gpui::Div> {
+    let element = element.when(ask.roller.is_none(), |el| el.key_context(ROLL));
     let element = element.on_click(press(ask.clone(), keyboard.clone()));
     modes(element.relative(), owner, ask, keyboard, inspired)
 }

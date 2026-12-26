@@ -2233,6 +2233,9 @@ fn ctrl_s_saves_only_the_page_shown() {
     let encounter = "Bridge Ambush · Encounters";
     shell.expect_no_target(encounter, "it can wait for its campaign");
     shell.capture("gpui-switcher-locked__01-reason__1200x800");
+    let bar = shell.expect_unclipped("Window results");
+    let notes = shell.expect_unclipped("Read-aloud and notes");
+    assert!(!bar.intersects(&notes), "{bar:?} over the notes {notes:?}");
     shell.click("Close campaign");
     assert!(shell.campaign().id == was && shell.shows_text(reason));
     shell.press("escape");

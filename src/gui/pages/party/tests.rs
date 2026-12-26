@@ -3938,6 +3938,13 @@ fn sheet_numbers_roll() {
     expect_answer(&mut shell, "Brannoch Vale: Survival", bonus);
     shell.capture("party-rolls__03-skill__960x640");
     assert_eq!(probe::focused().map(|(at, _)| at), Some(bounds));
+    shell.expect_focus(&skill);
+    let first = shell.read_app(|app| app.number_preview().unwrap().clone());
+    shell.press("enter");
+    assert!(shell.read_app(|app| !std::sync::Arc::ptr_eq(&first, app.number_preview().unwrap())));
+    expect_answer(&mut shell, "Brannoch Vale: Survival", bonus);
+    shell.expect_focus(&skill);
+    assert_eq!(shell.expect_unclipped(&skill), bounds);
 }
 
 /// The party bar on the Session page during the fixture's fight. The fight's HP and conditions

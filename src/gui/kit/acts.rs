@@ -176,13 +176,17 @@ impl SaveBar {
         /// The reason under the buttons has its line from the start, so that it moves no field.
         steady(bool),
     }
-    /// Give the reason the width of the whole header, with room for a way to the fault.
+    /// A fixed header gives its reason a line. A short result can use the empty line.
     pub fn reason_line(mut self, action: Option<Button>) -> (Self, gpui::Div) {
         let reason = self
             .reason
             .take()
             .map(|words| super::secondary_text(words).truncate());
+        let empty = reason.is_none() && action.is_none();
         let line = super::h_flex()
+            .when(empty, |line| {
+                line.relative().child(super::results::spare_line())
+            })
             .min_h(Density::Read.control())
             .gap(S)
             .children(reason)

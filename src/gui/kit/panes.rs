@@ -141,6 +141,9 @@ impl RenderOnce for Pane {
             lines.insert(0, section.into_any_element());
         }
         let compact = !self.fixed && !lines.is_empty();
+        let scope = super::PaneStop::new(self.id.clone());
+        let rolls = self.rolls_of.as_ref().unwrap_or(&self.id);
+        let rolled = super::roll_link::answer(rolls, window, cx);
         let mut lane = Pixels::ZERO;
         let body = if self.fixed {
             body.size_full().into_any_element()
@@ -149,6 +152,9 @@ impl RenderOnce for Pane {
             let mut column = super::scroll_column(body_id, body)
                 .ruled(self.ruled)
                 .foot(self.foot);
+            if rolled.is_none() {
+                column = column.reveal_foot(super::roll_link::first_answer_room(&scope, window));
+            }
             if let Some(handle) = &self.scroll {
                 column = column.tracked(handle).reading();
             }
@@ -167,10 +173,7 @@ impl RenderOnce for Pane {
             }
             find
         });
-        let pane = super::PaneStop::new(self.id.clone()).surface(div());
-        let rolls = self.rolls_of.as_ref().unwrap_or(&self.id);
-        let pane = super::roll_link::place(pane, rolls);
-        let rolled = super::roll_link::answer(rolls, window, cx);
+        let pane = super::roll_link::place(scope.surface(div()), rolls);
         let compared = self.compared.map(|texts| results::compared(texts, window));
         let footer = results::footer(self.id, lines, compared);
         pane.p(self.padding)
