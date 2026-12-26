@@ -280,6 +280,13 @@ pub struct Tick {
     pub note_name: String,
 }
 
+#[derive(Clone, Copy)]
+enum TaskEdit<'a> {
+    Decide,
+    Undo(&'a Task),
+    Redo(&'a Task),
+}
+
 impl Tick {
     pub fn reopening(&self) -> bool {
         reopening(&self.task.words)
@@ -291,6 +298,21 @@ impl Tick {
 
     fn object(&self) -> String {
         format!("{}/{}/{:?}", self.campaign, self.note, self.task)
+    }
+
+    fn put(&self, text: &str, title: &str, edit: TaskEdit<'_>) -> Option<(String, Task)> {
+        let (from, to) = match edit {
+            TaskEdit::Decide => {
+                let words = checks::answered(&self.task.words, self.answer.trim())?;
+                return put_task(text, title, &self.task, &words);
+            }
+            TaskEdit::Undo(saved) => (saved, &self.task),
+            TaskEdit::Redo(saved) => (&self.task, saved),
+        };
+        // An answer belongs to one question. An identical line added since the
+        // save can change which question the restored draft would belong to.
+        put_task(text, title, from, &to.words)
+            .filter(|(_, now)| self.answer.is_empty() || now == to)
     }
 }
 
@@ -572,7 +594,7 @@ impl WorldPage {
                 && index.position(tick.note).is_some_and(|at| {
                     let entry = &index.items[at].entry;
                     read_note(&campaign.path, &entry.path).is_ok_and(|text| {
-                        put_task(&text, &entry.name, now, &tick.task.words).is_none()
+                        tick.put(&text, &entry.name, TaskEdit::Undo(now)).is_none()
                     })
                 })
         });
@@ -1341,9 +1363,7 @@ impl WorldPage {
         let Some(draft) = self.answers.iter().find(|draft| draft.id == id) else {
             return false;
         };
-        let mut tick = draft.tick.clone();
-        tick.answer = tick.answer.trim().to_owned();
-        if tick.answer.is_empty() || !self.decide(tick) {
+        if draft.tick.answer.trim().is_empty() || !self.decide(draft.tick.clone()) {
             return false;
         }
         self.answers.retain(|draft| draft.id != id);
@@ -1352,9 +1372,8 @@ impl WorldPage {
 
     /// Ticks, answers or opens a question again in its note.
     pub fn decide(&mut self, tick: Tick) -> bool {
-        let to = checks::answered(&tick.task.words, &tick.answer);
-        let now = match self.write_task(&tick, &tick.task, to.as_deref()) {
-            Ok(now) => now,
+        let saved = match self.write_task(&tick, TaskEdit::Decide) {
+            Ok(saved) => saved,
             Err(why) => {
                 self.acts.refuse(why);
                 return false;
@@ -1366,23 +1385,40 @@ impl WorldPage {
             (false, false) => ("Answered", "answer"),
         };
         let what = format!("“{}” in {}", tick.question, tick.note_name);
-        let (undone, left) = (tick.clone(), now.clone());
-        self.acts.done(
-            tick.object(),
-            format!("{done} {what}."),
-            format!("Undo {verb} {what}"),
-            move |page| {
-                let back = Some(&*undone.task.words);
-                page.write_task(&undone, &left, back).map(drop)
-            },
-        );
-        self.ticks.retain(|(other, _)| !other.asks_the_same(&tick));
-        self.ticks.push((tick, now));
+        let words = format!("{done} {what}.");
+        let label = format!("Undo {verb} {what}");
+        if tick.answer.is_empty() {
+            self.acts.done(tick.object(), words, label, move |page| {
+                page.write_task(&tick, TaskEdit::Undo(&saved)).map(drop)
+            });
+        } else {
+            let mut restored = None;
+            self.acts.swap(tick.object(), words, label, move |page| {
+                restored = match (restored, page.matching(&tick)) {
+                    (None, None) => {
+                        page.write_task(&tick, TaskEdit::Undo(&saved))?;
+                        Some(page.keep_answer(tick.clone()))
+                    }
+                    (Some(id), Some(draft)) if draft.id == id && draft.tick == tick => {
+                        page.write_task(&tick, TaskEdit::Redo(&saved))?;
+                        page.answers.retain(|draft| draft.id != id);
+                        None
+                    }
+                    _ => {
+                        return Err(format!(
+                            "The draft for “{}” changed. Nothing was written. Check {TASKS_TITLE}.",
+                            tick.question
+                        ));
+                    }
+                };
+                Ok(())
+            });
+        }
         true
     }
 
     /// Gives a task of the question’s note other words. The answer is its name after that.
-    fn write_task(&mut self, tick: &Tick, task: &Task, to: Option<&str>) -> Result<Task, String> {
+    fn write_task(&mut self, tick: &Tick, edit: TaskEdit<'_>) -> Result<Task, String> {
         let (Some(campaign), Some(index)) = (&self.reader.campaign, &self.reader.index) else {
             return Err("The campaign’s notes are still loading.".into());
         };
@@ -1403,8 +1439,7 @@ impl WorldPage {
         self.reader
             .texts()
             .write(campaign, &entry.path, entry.id, |before| {
-                let put = to.and_then(|to| put_task(before, &entry.name, task, to));
-                let (after, name) = put.ok_or_else(|| {
+                let (after, name) = tick.put(before, &entry.name, edit).ok_or_else(|| {
                     let name = &entry.name;
                     format!("This question changed in {name}. Nothing was written.")
                 })?;
@@ -1412,7 +1447,12 @@ impl WorldPage {
                 Ok(after)
             })?;
         self.reload.add(index.changed_note(tick.note));
-        now.ok_or_else(|| "Nothing was written.".into())
+        let now = now.ok_or("Nothing was written.")?;
+        self.ticks.retain(|(other, _)| !other.asks_the_same(tick));
+        if !matches!(edit, TaskEdit::Undo(_)) {
+            self.ticks.push((tick.clone(), now.clone()));
+        }
+        Ok(now)
     }
 
     /// The lists under the notes, the questions and the suggestions, while there are any: each
@@ -2003,5 +2043,38 @@ mod tests {
         let act = act.unwrap().id;
         design::acts::undo(&mut page, |page| &mut page.acts, act);
         assert!(text().ends_with("- [ ] Who?\n- [ ] Why?\n"));
+        let restored = page.matching(&to).expect("Undo restores the answer draft");
+        assert_eq!(restored.tick.answer, "Ash");
+        assert_eq!(page.answers[0].tick.answer, "Rook");
+        assert_eq!(page.acts.next(true).unwrap().id, act);
+
+        // A change on disk blocks Redo before it can take the DM's answer.
+        let outside = text().replace("- [ ] Why?", "- [ ] Where?");
+        std::fs::write(&path, &outside).unwrap();
+        let step = |page: &mut WorldPage, id| design::acts::undo(page, |page| &mut page.acts, id);
+        assert!(step(&mut page, act).unwrap().contains("changed in Gate"));
+        assert_eq!(text(), outside);
+        let draft = page.matching(&to).unwrap();
+        assert_eq!(draft.tick.answer, "Ash");
+        let id = draft.id;
+        std::fs::write(&path, outside.replace("- [ ] Where?", "- [ ] Why?")).unwrap();
+        assert!(page.save_answer(id));
+        let act = page.acts.next(false).unwrap().id;
+        let saved = text();
+        // An identical question appeared while this one was answered. Do not guess
+        // which of the two questions the draft would belong to after Undo.
+        let extra = format!("{saved}- [ ] Why?\n");
+        std::fs::write(&path, &extra).unwrap();
+        assert!(step(&mut page, act).unwrap().contains("changed in Gate"));
+        assert_eq!(text(), extra);
+        assert!(page.matching(&to).is_none());
+        std::fs::write(&path, saved).unwrap();
+        assert_eq!(step(&mut page, act), None);
+        let open = text();
+        let id = page.matching(&to).unwrap().id;
+        page.edit_answer(id, "Instead");
+        assert!(step(&mut page, act).is_some(), "Redo needs the same draft");
+        assert_eq!(text(), open);
+        assert_eq!(page.matching(&to).unwrap().tick.answer, "Instead");
     }
 }

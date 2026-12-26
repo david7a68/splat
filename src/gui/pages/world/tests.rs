@@ -5673,8 +5673,9 @@ fn world_answers_stay_with_their_questions() {
     shell.expect_world_note(ira, "a blank answer lets the reader follow");
     assert!(!shell.read_app(|app| app.world_page.has_answers()));
     shell.click_starting("Tasks and questions ·");
+    let original = "  The ferryman  ";
     for (question, words) in [
-        ("Who sent Ira?", "  The ferryman"),
+        ("Who sent Ira?", original),
         ("Has Esen arrived?", "At dusk"),
     ] {
         shell.click(&format!("Answer {question}"));
@@ -5769,6 +5770,29 @@ fn world_answers_stay_with_their_questions() {
     );
     shell.click_starting("Undo answer");
     expect_disk(&path, &changed("- [ ] Who sent Ira?"), "Undo answer");
+    shell.reload_index(None);
+    shell.settle();
+    let field = "Your answer to Who sent Ira?";
+    shell.expect_unclipped(field);
+    shell.expect_unclipped("Save answer to Who sent Ira?");
+    shell.capture("world-answers__03-undo__960x640");
+    shell.click(field);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some(original));
+    shell.press("ctrl-shift-z");
+    shell.settle();
+    expect_disk(&path, &answered, "Redo saves the same answer");
+    shell.expect_no_target(field, "Redo closes the restored draft");
+    shell.press("ctrl-z");
+    shell.settle();
+    expect_disk(&path, &changed("- [ ] Who sent Ira?"), "Undo after Redo");
+    shell.replace_in(field, "The captain");
+    shell.press("ctrl-s");
+    expect_disk(
+        &path,
+        &changed("- [x] Who sent Ira? The captain"),
+        "the DM can correct and save the restored draft",
+    );
 }
 
 /// The message and its choices stay in view as the comparison opens.
@@ -6611,6 +6635,23 @@ fn unfinished_answers_return_from_the_rail() {
     shell.click("Save answer to Why?");
     let answered = outside.replace("- [ ] Why?", "- [x] Why? By the ford");
     expect_disk(&path, &answered, "the answer goes where the DM moved it");
+    shell.replace_in("Your answer to When?", "This morning");
+    shell.click_starting("Undo answer");
+    shell.settle();
+    expect_disk(&path, &outside, "Undo restores the question the DM chose");
+    shell.update(|root, _, _| root.checkpoint());
+    let mut shell = shell.restart(name, harness::Exit::Crash);
+    shell.expect_index();
+    shell.open_draft("Unfinished answers · World");
+    shell.settle();
+    for (question, words) in [("When?", "This morning"), ("Why?", "By the ford")] {
+        let field = format!("Your answer to {question}");
+        shell.expect_unclipped(&field);
+        shell.click(&field);
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(words));
+    }
+    expect_disk(&path, &outside, "recovery submits neither answer");
 }
 
 /// The DM looks at what a long note links to, comes back to its place, and starts again there.
