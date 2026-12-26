@@ -243,7 +243,7 @@ fn results(id: &'static str, root: &mut SplatRoot, cx: &mut Context<SplatRoot>) 
     let files = page
         .acts
         .newest_first()
-        .filter(|act| !add_to::shows(root, act.id));
+        .filter(|act| !add_to::reader_owns(root, act.id));
     let mut lines = kit::acts(id, files, cx, world, |page| &mut page.acts);
     if page.editor_open() || page.open.group.is_some() {
         let rows = page.row_results();

@@ -27,6 +27,8 @@ struct Line {
 pub(super) struct Results {
     // Built anew by the visible pages and editors. The stores own every action and its checks.
     lines: RefCell<HashMap<ResultOrder, Line>>,
+    /// Undo buttons in view in this window, including those in Recent actions.
+    undo_buttons: Vec<ResultOrder>,
     /// The newest refusal or question that a pane shows in this frame.
     local: Cell<ResultOrder>,
     /// The newest one that a pane has shown.
@@ -96,6 +98,7 @@ pub(crate) fn begin(window: &Window, cx: &mut Context<SplatRoot>) {
     let layers = layer::of(window, cx);
     layers.root = Some(owner);
     layers.results.lines.get_mut().clear();
+    layers.results.undo_buttons.clear();
     layers.results.local.take();
     layers.results.beside = None;
     layers.results.spare = None;
@@ -340,6 +343,19 @@ pub(crate) fn history(window: &Window, cx: &App) -> Option<Div> {
         });
         keeps_keyboard(div()).child(item)
     })
+}
+
+/// An owner can report a result long after its message has gone.
+pub(super) fn undo_target(order: ResultOrder) -> impl IntoElement {
+    super::on_paint(move |bounds, window, cx| {
+        if bounds.intersects(&window.content_mask().bounds) {
+            layer::of(window, cx).results.undo_buttons.push(order);
+        }
+    })
+}
+
+pub(super) fn shows_undo(cx: &Context<SplatRoot>, order: ResultOrder) -> bool {
+    layer::for_root(cx).results.undo_buttons.contains(&order)
 }
 
 pub(crate) fn report(

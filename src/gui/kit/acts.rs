@@ -83,6 +83,7 @@ fn lines<'a, W: ?Sized + 'static>(
             let mut message = Message::new(act.attention.unwrap_or(tone), words);
             if let Some(label) = &act.undo {
                 let button = Button::quiet(named("undo"), "Undo")
+                    .mark(super::results::undo_target(order))
                     .name(label.clone())
                     .hint(label.clone())
                     .density(Density::Read);
