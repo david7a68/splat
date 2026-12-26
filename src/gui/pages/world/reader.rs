@@ -638,7 +638,7 @@ pub(crate) fn render_reader(
     }
     let history = (!plain)
         .then(|| super::super::trackers::history::render(root, host, &item.entry, window, cx));
-    let related = inline.then(|| connections::related(root, host, item, index, cx));
+    let related = inline.then(|| connections::related(root, host, item, index, window, cx));
     let shared = Arc::clone(index);
     column = if plain {
         let text = plain_text(root, host, (shared, at), text, cx);

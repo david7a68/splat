@@ -1571,6 +1571,25 @@ fn a_place_that_is_only_text_is_no_fault() {
     desk.put("Old/Keep.md", &place(3, "Keep", ""));
     let two = says(&mut desk, "Keep");
     assert_eq!(two, (ValueShown::Missing("Keep".into()), fault.clone()));
+    // For links the reader offers a choice, and the list tells the DM why.
+    for (field, label) in [
+        ("home", "Home base"),
+        ("in", "Place"),
+        ("part_of", "Group"),
+        ("allies", "Allies"),
+        ("relationships", "Relationship"),
+    ] {
+        let link = if field == "relationships" {
+            "Guards [[Keep]]"
+        } else {
+            "[[Keep]]"
+        };
+        let note = hob.replace("splat_in: '[[Keep]]'", &format!("splat_{field}: '{link}'"));
+        desk.put(HOB, &note);
+        desk.load();
+        let fault = broken_links(desk.item(HOB), &desk.index);
+        assert_eq!(fault, Some(format!("2 matches · {label}")), "{field}");
+    }
 }
 
 /// The question is `Files::delete` with the words as they are now, and so is the answer.

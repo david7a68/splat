@@ -23,7 +23,7 @@ use splat_content_ui::requests::{Ask, LINK_INDEX};
 pub use splat_content_ui::session_notes::FolderFault;
 use splat_session_records::encounters::PlannedGroups;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     rc::Rc,
@@ -252,6 +252,8 @@ pub struct Sessions {
 
     /// The first note of each day.
     days: HashMap<String, Uuid>,
+    /// Unlike the session list, threads and recaps show no date beside the label.
+    same_label: HashSet<Uuid>,
     pub running: Option<Uuid>,
     pub play: play::Play,
     /// The start of play that the DM can take back.
@@ -504,6 +506,7 @@ impl Sessions {
                 });
             }
             self.days.clear();
+            self.same_label.clear();
             self.templates.clear();
             self.timeline_links = None;
             self.folder_read = super::folder_read::SessionFolder::default();
@@ -538,8 +541,13 @@ impl Sessions {
         self.timeline_links = None;
         let notes = self.folder_read.notes().to_vec();
         self.days.clear();
+        self.same_label.clear();
+        let mut first = HashMap::with_capacity(notes.len());
         for note in &notes {
             self.days.entry(note.date.clone()).or_insert(note.id);
+            if let Some(other) = first.insert(note.label(), note.id) {
+                self.same_label.extend([other, note.id]);
+            }
         }
         let named =
             |(a, b): (&Note, &Note)| a.id == b.id && a.path == b.path && a.label() == b.label();
@@ -658,6 +666,25 @@ impl Sessions {
     pub fn gv_note_of(&mut self, id: Uuid) -> Option<&Note> {
         let at = *self.note_places().get(&id)?;
         self.notes.get(at)
+    }
+
+    pub fn shares_label(&self, id: Uuid) -> bool {
+        self.same_label.contains(&id)
+    }
+
+    fn distinct_label(&self, note: &Note) -> String {
+        let label = note.label();
+        if self.shares_label(note.id) {
+            format!("{label} ({})", self.relative_file(&note.path))
+        } else {
+            label
+        }
+    }
+
+    pub fn gv_labeled_note(&mut self, id: Uuid) -> Option<(&Note, String)> {
+        let at = *self.note_places().get(&id)?;
+        let note = &self.notes[at];
+        Some((note, self.distinct_label(note)))
     }
 
     /// The name of a session. Splat keeps it for the one in play, or that waits, when its file is
@@ -2268,6 +2295,57 @@ mod tests {
         assert!(book.events().is_empty());
         assert!(book.undo(add));
         assert_eq!(book.events(), reopened.events());
+    }
+
+    #[test]
+    fn a_thread_label_follows_the_files_with_the_same_name() {
+        let (_dirs, [a, b]) = two_campaigns();
+        let (mut sessions, mut book) = opened(&a);
+        let note = sessions.gv_selected_note().unwrap().clone();
+        let index = crate::lookup::ContentIndex::load(&[], Some(&a)).unwrap();
+        sessions.play_shown(note.id, &book).unwrap();
+        let label = |page: &mut Sessions| page.open_threads(&index).unwrap().label.clone();
+        let plain = note.label();
+        let named = format!("{plain} ({})", sessions.relative_file(&note.path));
+        let other = note.path.with_file_name("Other.md");
+        let id = Uuid::new_v4();
+        assert_eq!(label(&mut sessions), plain);
+        // Keep the note in play open and the World index fixed. Only the other file changes.
+        for (number, title, expected) in [
+            (1, "One", &named),
+            (1, "Another", &plain),
+            (1, "One", &named),
+            (10, "One", &plain),
+            (1, "One", &named),
+        ] {
+            let words = format!(
+                "---\nsession_id: {id}\nsession_number: {number}\nsession_title: {title}\n---\n"
+            );
+            fs::write(&other, words).unwrap();
+            sessions.refresh();
+            assert_eq!(&label(&mut sessions), expected);
+        }
+        let moved = note.path.with_file_name("Moved.md");
+        fs::rename(&note.path, &moved).unwrap();
+        sessions.refresh();
+        assert_eq!(label(&mut sessions), format!("{plain} (Moved.md)"));
+        fs::rename(&moved, &note.path).unwrap();
+        let twin = fs::read(&other).unwrap();
+        fs::remove_file(&other).unwrap();
+        sessions.refresh();
+        assert_eq!(label(&mut sessions), plain);
+
+        // A separate campaign can start as a copy of this session with the same ID.
+        let other_folder = super::super::open_folder(&b).unwrap();
+        let other_file = crate::sessions::list_notes(&other_folder)[0].path.clone();
+        fs::copy(&note.path, other_file).unwrap();
+        fs::write(&other, twin).unwrap();
+        sessions.refresh();
+        assert_eq!(label(&mut sessions), named);
+        sessions.poll(&StateContext::new(), Some(&b), &mut book);
+        sessions.play_shown(note.id, &book).unwrap();
+        let index = crate::lookup::ContentIndex::load(&[], Some(&b)).unwrap();
+        assert_eq!(sessions.open_threads(&index).unwrap().label, plain);
     }
 
     #[test]

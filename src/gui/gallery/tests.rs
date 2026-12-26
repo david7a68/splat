@@ -43,6 +43,12 @@ fn gallery_layouts() {
         shell.press("ctrl-n");
         shell.click("id:g-go-back");
         shell.expect_unclipped("id:g-picker-rematch");
+        shell.type_in("id:g-picker", "Over the ford");
+        shell.settle();
+        shell.expect_words("No existing note matches.");
+        shell.expect_unclipped("Create “Over the ford” · Encounters/Over the ford.md");
+        shell.capture_layout("gallery-picker-file");
+        shell.press("escape escape");
         shell.screen_reader();
         shell.click("Change next fight");
         shell.expect_accessible_focus("Find in Next fight");

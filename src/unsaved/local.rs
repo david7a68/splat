@@ -140,14 +140,17 @@ impl SplatRoot {
         }
         for draft in pages.world.thread_drafts(campaign) {
             let (_, entry, session) = draft;
-            let item = index
+            let note = index
                 .as_ref()
-                .and_then(|index| Some(&index.items[index.position(entry)?]));
-            let title = match item {
-                Some(item) => format!("Thread · {}", item.entry.name),
-                None => format!("Thread · Missing World note {entry}"),
-            };
-            let missing = item.is_none();
+                .and_then(|index| Some(index.shown_name(index.position(entry)?)));
+            let missing = note.is_none();
+            let note = note.unwrap_or_else(|| format!("Missing World note {entry}"));
+            let owner = app
+                .sessions
+                .gv_labeled_note(session)
+                .map(|(_, label)| label)
+                .unwrap_or_else(|| format!("Missing session {session}"));
+            let title = format!("Thread · {note} · {owner}");
             let id = format!("{missing}-{entry}-{session}");
             let label = review_label(missing, &title);
             rows.push(local(key::WORLD_THREADS, id, label, "World", move |root| {

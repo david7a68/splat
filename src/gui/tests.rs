@@ -2080,7 +2080,8 @@ fn the_picker_works(shell: &mut Shell) {
     shell.press("escape escape");
     shell.expect_no_target(search, "Escape clears the search, then closes the picker");
     shell.type_in("id:g-picker", "zzz");
-    assert!(shell.shows_text("No choices match. Try fewer words."));
+    shell.expect_words("No existing note matches.");
+    assert!(!shell.shows_text("No choices match. Try fewer words."));
     shell.press("enter");
     assert_eq!(picked(shell), Some(Pick::Create("zzz".to_owned())));
     shell.click("id:g-picker");
@@ -2088,6 +2089,10 @@ fn the_picker_works(shell: &mut Shell) {
     assert_eq!(picked(shell), Some(Pick::Clear));
     // The removal of a value is the last row, in view under the list that scrolls.
     shell.click("Change next fight");
+    shell.insert_text("zzz");
+    shell.expect_words("No choices match. Try fewer words.");
+    assert!(!shell.shows_text("No existing note matches."));
+    shell.press("escape");
     let list = shell.expect_bounds("Next fight choices", "the list");
     let removal = shell.expect_unclipped("Clear value");
     assert!(removal.top() >= list.bottom() && removal.left() >= list.left());

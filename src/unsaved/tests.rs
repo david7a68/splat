@@ -595,7 +595,11 @@ fn each_row_opens_its_own_work() {
                 "Your answer to When?",
                 "At dawn",
             ),
-            ("Thread · Ira · World", "Thread", "Ira owes a chart."),
+            (
+                "Thread · Ira · Session 2: Beta · World",
+                "Thread",
+                "Ira owes a chart.",
+            ),
             ("Taryn · Party", "Name", "Taryn"),
             ("Ira · Lookup", "Relationships", "Waits for"),
             ("Maren · Lookup", "NPC name", "Maren"),

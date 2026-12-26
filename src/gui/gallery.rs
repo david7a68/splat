@@ -140,6 +140,7 @@ impl<V: Host> kit::PickerSource<V> for Fights {
     }
 
     fn create_detail(&self, _: &V, words: &str) -> Option<kit::picker::Detail> {
+        // Type an unknown name to see the file destination and the message above Create.
         Some(kit::picker::Detail::Path(
             format!("Encounters/{words}.md").into(),
         ))
@@ -412,6 +413,7 @@ fn controls<V: Host>(
             gallery.fight,
         )
         .search_name("Find a fight")
+        .choices_width(theme::FORM_WIDTH)
         .clear("No fight")
         .create("Create")
         .create_alternate("Create a rematch", |root, words, _, _| {
