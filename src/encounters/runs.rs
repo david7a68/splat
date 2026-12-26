@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::encounter_run::{
-    CarryHp, Participant as Fighter, Phase, PlannedGroups, Run, RunFolderFault, RunTarget,
-    SETUP_HEADING, SavedRunInfo,
+    CarryHp, Participant as Fighter, Phase, PlanPlace, PlannedGroups, Run, RunFolderFault,
+    RunTarget, SETUP_HEADING, SavedRunInfo,
 };
 use snapshot::Again;
 use splat::content::list_formats;
@@ -558,7 +558,11 @@ impl Encounters {
 
     /// Save the open encounter when it has changes, then start its fight or go back to it.
     pub fn start(&mut self, another: bool, active: &Campaign) {
-        if let Err(why) = self.begin(None, another, active) {
+        self.start_from(another, active, None);
+    }
+
+    fn start_from(&mut self, another: bool, active: &Campaign, place: Option<PlanPlace>) {
+        if let Err(why) = self.begin(None, another, active, place) {
             if self.creature_dirty() {
                 self.pane = NarrowPane::Add;
                 self.open.saved = Some(Err(why));
@@ -569,13 +573,22 @@ impl Encounters {
     }
 
     pub fn run_path(&mut self, path: &str, active: &Campaign) -> Result<(), String> {
+        self.run_from(path, active, None)
+    }
+
+    pub(super) fn run_from(
+        &mut self,
+        path: &str,
+        active: &Campaign,
+        place: Option<PlanPlace>,
+    ) -> Result<(), String> {
         let draft = Encounter::open(&active.path, path)?;
         if self.has_draft(draft.id) {
             self.visit(draft.id, open::Destination::Page, None)?;
-            self.start(true, active);
+            self.start_from(true, active, place);
             return Ok(());
         }
-        self.begin(Some(draft.into()), true, active)
+        self.begin(Some(draft.into()), true, active, place)
     }
 
     fn begin(
@@ -583,6 +596,7 @@ impl Encounters {
         mut file: Option<Open>,
         another: bool,
         active: &Campaign,
+        place: Option<PlanPlace>,
     ) -> Result<(), String> {
         self.read_now()?;
         let editor = file.as_ref().unwrap_or(&self.open);
@@ -613,7 +627,7 @@ impl Encounters {
             Fight::New(roster) => {
                 let editor = file.as_ref().unwrap_or(&self.open);
                 let draft = editor.draft.as_ref().expect("an encounter");
-                let run = self.start_run(active, draft, roster)?;
+                let run = self.start_run(active, draft, roster, place)?;
                 if let Err(error) = self.close_ended_run(active) {
                     let fault = run.remove_untouched_setup(false);
                     return Err(fault.map_or_else(|| error.clone(), |f| format!("{error} {f}")));
@@ -637,6 +651,7 @@ impl Encounters {
         campaign: &Campaign,
         draft: &Encounter,
         roster: Participants,
+        place: Option<PlanPlace>,
     ) -> Result<Run, String> {
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         let text = disk::read(&campaign.path, &draft.path)?;
@@ -668,6 +683,7 @@ impl Encounters {
             ),
         )?;
         let options = &snapshot.options;
+        run.set_plan(place);
         run.set_sides(Sides::from_encounter(&draft.more.sides));
         run.inspiration = options.rules.inspiration();
         run.configure_storage(campaign.id, &folder, options.rules.initiative.clone())?;
@@ -734,7 +750,7 @@ impl Encounters {
             self.run_path(&path, active)?;
         } else {
             draft.name = name;
-            self.begin(Some(draft.into()), true, active)?;
+            self.begin(Some(draft.into()), true, active, None)?;
         }
         if fight.creature.is_none()
             && let Some(run) = self.run.as_mut()

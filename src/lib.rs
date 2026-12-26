@@ -1432,10 +1432,23 @@ impl Splat {
 
     pub(crate) fn plan_act(&mut self, act: PlanAct) {
         use encounters::ListAction;
+        let from = match &act {
+            PlanAct::StartPlanned(_, place) => Some(place.session),
+            PlanAct::Resume(_, from) => *from,
+            _ => None,
+        };
+        if let Some(from) = from
+            && let Err(why) = self.sessions.check_planned_fight(from)
+        {
+            return self.sessions.fight_not_opened(why);
+        }
         let session = self.sessions.gv_selected();
         match act {
             PlanAct::StartFight(path) => self.act_on_fight(ListAction::Run(path)),
-            PlanAct::Resume(run) => self.act_on_fight(ListAction::Resume(run)),
+            PlanAct::StartPlanned(path, place) => {
+                self.act_on_fight(ListAction::StartPlanned(path, place))
+            }
+            PlanAct::Resume(run, _) => self.act_on_fight(ListAction::Resume(run)),
             PlanAct::ContinueFight(run) => self.act_on_fight(ListAction::ContinueFight(run)),
             PlanAct::WholeRun(path) => {
                 self.open_fight(|page, open| page.open_saved_run(&path, open))
@@ -1492,9 +1505,13 @@ impl Splat {
     /// starts and the error says why. The answer is the play that started.
     pub(crate) fn fight_on_screen(
         &mut self,
+        planned: Option<Uuid>,
         open: impl FnOnce(&mut encounters::Encounters, &persistence::Campaign),
     ) -> Result<Option<(Uuid, String)>, String> {
         let play = self.sessions.play_with_fight()?;
+        if let Some(session) = planned {
+            self.sessions.check_planned_fight(session)?;
+        }
         let opened = self.fight_opened(open).and_then(|()| self.fight_goes_on());
         opened.map_err(|why| why.unwrap_or_else(|| "The fight did not start.".to_owned()))?;
         // An encounter that waits for the DM opens its editor, not a fight.

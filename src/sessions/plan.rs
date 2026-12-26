@@ -37,7 +37,9 @@ pub(super) use splat_session_records::encounters::{PlanNames as Targets, PlanTar
 #[derive(Clone, Debug)]
 pub enum PlanAct {
     StartFight(String),
-    Resume(RunTarget),
+    StartPlanned(String, PlanPlace),
+    /// Only a planned row needs the note that gave it its choice.
+    Resume(RunTarget, Option<Uuid>),
     ContinueFight(RunTarget),
     WholeRun(PathBuf),
     NewFight,
@@ -761,6 +763,7 @@ impl Rows {
 /// What the plan and the screen tile show for a line that plans a fight.
 pub struct PlannedFight<'a> {
     pub name: String,
+    pub place: Option<PlanPlace>,
     pub words: String,
     pub strong: Vec<Range<usize>>,
     pub members: std::borrow::Cow<'a, [crate::difficulty::Member]>,
@@ -832,8 +835,13 @@ pub fn planned_fight<'a>(
         Some(draft) => (draft.name, Cow::Owned(draft.summary.members)),
         None => (name, Cow::Borrowed(fight.summary.members.as_slice())),
     };
+    let name = match row.ordinal {
+        0 => name,
+        n => format!("{n} · {name}"),
+    };
     PlannedFight {
         name,
+        place: row.place.clone(),
         words,
         strong,
         members,
@@ -1189,6 +1197,31 @@ impl Sessions {
         let rows = Rc::new(rows);
         self.reads.rows.insert(note, (key, rows.clone()));
         Ok(rows)
+    }
+
+    /// A file can change between drawing a planned fight and pressing its button.
+    /// Use the same reader as the screen, even when this note is open.
+    pub fn check_planned_fight(&mut self, session: Uuid) -> Result<(), String> {
+        let root = self.campaign_root();
+        let note = self
+            .gv_note_of(session)
+            .ok_or("This session’s note is gone.")?;
+        let file = named(&note.path, root.as_deref());
+        let links = Watched::look(session, &note.path, &note.also, root.as_deref())
+            .map_err(|fault| fault.words)
+            .and_then(|(_, links)| links);
+        let shown = self
+            .reads
+            .rows
+            .get(&session)
+            .and_then(|(_, rows)| rows.carried.as_ref()?.as_ref().ok());
+        if links.as_ref().is_ok_and(|now| Some(now) == shown) {
+            return Ok(());
+        }
+        self.check_files();
+        Err(links
+            .err()
+            .unwrap_or_else(|| format!("The fight links in {file} changed. Check the plan again.")))
     }
 
     /// The plan of the open note.

@@ -1,7 +1,7 @@
 //! What the session's note cannot do in its own lines: the Add strip, the session's events, then
 //! the fights and groups of its plan, in the order of the note.
 use super::{id, with_plan};
-use crate::encounter_run::{SavedRunInfo, Standing};
+use crate::encounter_run::{PlanPlace, SavedRunInfo, Standing};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::timeline::{self, checks, detail, notes};
 use crate::gui::theme::{self, Density, L, S, Type, TypeFace as _, XS, colors};
@@ -665,16 +665,23 @@ impl Draw<'_> {
         cx: &Context<SplatRoot>,
     ) -> kit::Button {
         let words = match (&to, &self.plan.open_fight) {
-            (PlanAct::Resume(_), _) => crate::encounters::RESUME_FIGHT,
+            (PlanAct::Resume(..), _) => crate::encounters::RESUME_FIGHT,
             (PlanAct::BackToRun, Some(open)) => open.back,
             _ => "Start fight",
         };
         let first = std::mem::take(&mut self.primary);
-        kit::Button::primary_when(first, id(format!("plan-start-{key}")), words)
+        kit::Button::primary_when(first, id(format!("plan-action-{key}")), words)
             .icon(icons::RUN)
             .name(format!("{words}: {name}"))
             .density(Density::Read)
             .on_click(go(cx, to))
+    }
+
+    fn start(path: &str, place: Option<PlanPlace>) -> PlanAct {
+        match place {
+            Some(place) => PlanAct::StartPlanned(path.to_owned(), place),
+            None => PlanAct::StartFight(path.to_owned()),
+        }
     }
 
     /// `Start another fight` and `Delete the saved fight`.
@@ -682,13 +689,14 @@ impl Draw<'_> {
         &self,
         saved: &SavedRunInfo,
         path: Option<&str>,
+        place: Option<PlanPlace>,
         cx: &Context<SplatRoot>,
     ) -> Vec<kit::MenuItem> {
         let another = path.map(|path| {
             kit::MenuItem::new(crate::encounters::START_ANOTHER_FIGHT)
                 .icon(icons::RUN)
                 .blocked((self.plan.fight_blocked)(saved.source, None))
-                .on_click(go(cx, PlanAct::StartFight(path.to_owned())))
+                .on_click(go(cx, Self::start(path, place)))
         });
         let delete = saved.id.map(|_| {
             let run = saved.target();
@@ -751,11 +759,11 @@ impl Draw<'_> {
         } else if let Some(saved) = saved {
             let fight = event.run.and_then(|run| self.plan.fight_of_run.get(&run));
             let path = fight.map(|&at| self.plan.fights[at].path.as_str());
-            items.extend(self.saved_items(saved, path, cx));
+            items.extend(self.saved_items(saved, path, None, cx));
             let target = saved.target();
             let why = (self.plan.fight_blocked)(saved.source, Some(&target));
             let resume = self
-                .fight_button(&key, &label, PlanAct::Resume(target), cx)
+                .fight_button(&key, &label, PlanAct::Resume(target, None), cx)
                 .blocked(why);
             actions.push(resume.into_any_element());
         } else if let Some((file, run)) = ended.and_then(|file| Some((file, file.id?))) {
@@ -909,8 +917,9 @@ impl Draw<'_> {
             kit::text::with_strong(words, strong).into_any_element()
         };
         let path = fight.path.as_str();
-        let mut items =
-            saved.map_or_else(Vec::new, |saved| self.saved_items(saved, Some(path), cx));
+        let mut items = saved.map_or_else(Vec::new, |saved| {
+            self.saved_items(saved, Some(path), shown.place.clone(), cx)
+        });
         let edit = kit::MenuItem::new("Edit encounter").icon(icons::EDIT);
         items.push(edit.on_click(go(cx, PlanAct::EditEncounter(fight.id))));
         items.push(remove);
@@ -918,8 +927,8 @@ impl Draw<'_> {
         let why = (plan.fight_blocked)(fight.id, target.as_ref());
         let to = match target {
             _ if running => PlanAct::BackToRun,
-            Some(target) => PlanAct::Resume(target),
-            None => PlanAct::StartFight(path.to_owned()),
+            Some(target) => PlanAct::Resume(target, shown.place.map(|place| place.session)),
+            None => Self::start(path, shown.place),
         };
         let button = if bare {
             let start = kit::MenuItem::new("Start fight").icon(icons::RUN);

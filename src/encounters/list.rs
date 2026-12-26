@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::encounter_run::{
-    DeletedRun, FightSummary, RunTarget, SavedRunInfo, Standing, UnreadRunFile, WordsClock,
-    grouped_number, saved_time,
+    DeletedRun, FightSummary, PlanPlace, RunTarget, SavedRunInfo, Standing, UnreadRunFile,
+    WordsClock, grouped_number, saved_time,
 };
 use crate::file_batch::{FileAct, Print, Refusal};
 use crate::timeline::{Book, SessionLink};
@@ -43,6 +43,7 @@ pub enum ListAction {
     Edit(String),
     KeepReady(Uuid),
     Run(String),
+    StartPlanned(String, PlanPlace),
     OpenGroup(String),
     Remove(Shown),
     Duplicate(Shown),
@@ -942,6 +943,7 @@ impl Encounters {
             ListAction::OpenGroup(path) => self.edit_file(&path, true, active),
             ListAction::Edit(path) => self.edit_file(&path, false, active),
             ListAction::Run(path) => self.run_path(&path, active),
+            ListAction::StartPlanned(path, place) => self.run_from(&path, active, Some(place)),
             ListAction::Resume(target) => self.go_on(&target, active, Self::open_saved_run),
             ListAction::ContinueFight(target) => {
                 self.go_on(&target, active, Self::continue_saved_run)
