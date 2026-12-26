@@ -613,6 +613,30 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
         };
         assert_eq!(kinds(&blocks), kinds(&with(note, None)), "{note}");
     }
+    // A label stays plain even when it names a spell or a printed rule.
+    let labelled =
+        "Cast **[[Guide.pdf|Fireball]]** or **Fireball**. See [[Map.pdf|Prone]] or Prone.";
+    let converted =
+        crate::world::with_named_links(labelled, &Default::default(), &Default::default(), true);
+    let markdown = "Cast [**Fireball**](Guide.pdf) or **Fireball**. See [Prone](Map.pdf) or Prone.";
+    for text in [markdown, labelled, &converted] {
+        let blocks = read(
+            text,
+            Inputs {
+                index: Some(&index),
+                rules: Some(Rules::Printed),
+                ..Inputs::default()
+            },
+        )
+        .blocks;
+        assert_eq!(
+            shown(&blocks),
+            ["Cast Fireball or <Fireball>. See Prone or <Prone>."],
+            "{text}"
+        );
+        assert!(matches!(&links(&blocks)[..], [Lookup(name), Note(_)] if name == "Fireball"));
+    }
+
     // Pinned and embedded notes use the Markdown links written by the index.
     let rendered = [
         "[[Guide.pdf|the guide]]",
@@ -728,6 +752,15 @@ fn dice_roll_in_rules_and_not_in_notes() {
     assert_ne!(dice.color, c.accent, "blue is for a link");
     let note = reader(words);
     assert!(links(&note).is_empty(), "a note keeps its words");
+
+    for label in ["[2d6](Rolls.pdf)", "[[Rolls.pdf|2d6]]"] {
+        let named = read(&format!("See {label}, then roll 2d6."), rules);
+        assert_eq!(
+            shown(&named.blocks),
+            ["See 2d6, then roll <2d6>."],
+            "{label}"
+        );
+    }
 }
 
 #[test]

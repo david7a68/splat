@@ -479,13 +479,18 @@ struct OpenTable {
     head: usize,
 }
 
+fn touches(parts: &[Range<usize>], range: &Range<usize>) -> bool {
+    let next = parts.partition_point(|part| part.end <= range.start);
+    parts.get(next).is_some_and(|part| part.start < range.end)
+}
+
 #[derive(Default)]
 struct Reader<'a> {
     note: &'a str,
     inputs: Inputs<'a>,
     lines: Lines,
     comments: Vec<Range<usize>>,
-    destinations: Vec<Range<usize>>,
+    written_links: events::WrittenLinks,
     folds: HashMap<usize, FoldMark>,
     out: Blocks,
     next: Pending,
@@ -514,7 +519,7 @@ struct Reader<'a> {
 
 pub(super) fn prepare(note: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let comments = splat_content_ui::note_editor::comments::comments(note);
-    let (events, destinations) = events::events(note, inputs, &comments);
+    let (events, written_links) = events::events(note, inputs, &comments);
     let folds = match inputs.fold_headings {
         true => events::heading_folds(&events, note, &comments),
         false => HashMap::new(),
@@ -524,7 +529,7 @@ pub(super) fn prepare(note: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         inputs: *inputs,
         lines: Lines::new(note),
         comments,
-        destinations,
+        written_links,
         folds,
         ..Reader::default()
     };
@@ -612,10 +617,7 @@ impl Reader<'_> {
 
     fn add(&mut self, text: &str, look: Look, line: Pixels, source: Range<usize>) {
         let exact = self.note.get(source.clone()) == Some(text);
-        let urls = &self.destinations;
-        let next = urls.partition_point(|url| url.end <= source.start);
-        let next = urls.get(next);
-        let skip = next.is_some_and(|url| url.start < source.end);
+        let skip = touches(&self.written_links.destinations, &source);
         let words = self.sink().0;
         if skip {
             Rc::make_mut(&mut words.source).skip(text.len());
@@ -957,7 +959,7 @@ impl Reader<'_> {
                 self.strong += 1;
                 if self.strong == 1 {
                     let own = self.inputs.mode != Mode::Card
-                        && self.link.is_none()
+                        && self.can_link(&range)
                         && !self.in_figure
                         && self.next.to.heading.is_none()
                         && self.table.is_none();
@@ -1153,13 +1155,17 @@ impl Reader<'_> {
         }
     }
 
+    fn can_link(&self, range: &Range<usize>) -> bool {
+        self.link.is_none() && !touches(&self.written_links.labels, range)
+    }
+
     fn rules_in(&self, text: &str, range: &Range<usize>) -> Vec<(Range<usize>, LinkTarget)> {
         let head = self.table.as_ref().is_some_and(|t| t.rows.len() == 1);
         let own_line = self.next.to.heading.is_some() || self.next.to.code_block;
         let Some(rules) = self.inputs.rules else {
             return Vec::new();
         };
-        if self.link.is_some() || head || own_line || self.note.get(range.clone()) != Some(text) {
+        if head || own_line || self.note.get(range.clone()) != Some(text) || !self.can_link(range) {
             return Vec::new();
         }
         let dice = (rules != Rules::Names).then(|| dice_text::loose(text, self.inputs.entry));
