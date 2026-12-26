@@ -54,9 +54,17 @@ fn planned_key(encounter: Uuid) -> String {
     format!("planned:{encounter}")
 }
 
-fn read(body: &str, session: Uuid, book: &Book, before: Option<Uuid>, files: Files<'_>) -> Rows {
+fn read(
+    head: &str,
+    body: &str,
+    session: Uuid,
+    book: &Book,
+    before: Option<Uuid>,
+    files: Files<'_>,
+) -> Rows {
     let words = Words {
         session: Some(session),
+        carried: super::carry::fights(head),
         path: None,
         headings: &crate::sessions::headings(body),
         linked: &[],
@@ -200,7 +208,8 @@ impl Sessions {
             runs: &fight.runs,
             read: [None; 2],
         };
-        let rows = read(&text, session, book, before, files);
+        let body = crate::sessions::body_of(&text);
+        let rows = read(&text, body, session, book, before, files);
         checks::marked(&rows.fight_line(Some(at))?.words).1
     }
 
@@ -282,14 +291,16 @@ impl Sessions {
         let name = &chosen.name;
         let mut said = String::new();
         let mut there = false;
-        let written = self.write_note(note, |body| {
-            let rows = read(body, note, book, None, files);
-            there = rows.plans(&chosen.name) == Some(true);
-            if there {
-                return Err(ActFault::LineChanged);
-            }
-            said = said_of_plan(body, format!("Added “{name}” to the plan."));
-            Ok(plan_first(body, &line, &rows)?)
+        let written = self.with_note(note, |draft| {
+            draft.change(note, false, |head, body| {
+                let rows = read(head, body, note, book, None, files);
+                there = rows.plans(&chosen.name) == Some(true);
+                if there {
+                    return Err(ActFault::LineChanged);
+                }
+                said = said_of_plan(body, format!("Added “{name}” to the plan."));
+                Ok((head.to_owned(), plan_first(body, &line, &rows)?))
+            })
         });
         if there {
             return Ok(());

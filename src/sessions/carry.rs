@@ -1,4 +1,5 @@
 //! Carry-over: what the last session left, added to this session's note in one act with its Undo.
+use super::plan::{self, Paused, Targets};
 use super::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
 use super::{Plan, Sessions, plan_order::item_words, recap::has_prose, written_prose};
 use crate::note_editor::comments::Commented;
@@ -6,7 +7,7 @@ use crate::{
     content_workspace::patch_fields,
     design,
     sessions::{
-        ActFault, Headings, Kind, Note, add_below, bare, body_of, headings, inserted_in,
+        ActFault, Headings, Kind, Note, PlanLink, add_below, bare, body_of, headings, inserted_in,
         list_recordings, properties_yaml, section, section_text, split_note, task_parts, ticked,
     },
     timeline::Book,
@@ -15,7 +16,7 @@ use crate::{
 use crate::{encounter_run::RunGroup, encounters::PlanFight};
 use serde::Deserialize;
 use serde_yaml_ng::Value;
-use std::{collections::BTreeMap, collections::HashMap, fs, path::Path, sync::Arc};
+use std::{collections::HashMap, fs, path::Path, sync::Arc};
 use uuid::Uuid;
 
 const DRAFT_LINE: &str = "> This draft was written automatically. Check it against your memory.";
@@ -38,6 +39,8 @@ struct Carried {
     carried_from: Option<Uuid>,
     #[serde(default)]
     carried_parts: Vec<String>,
+    #[serde(default)]
+    carried_fights: plan::Carried,
 }
 
 /// Replacing an unknown part with our own list could erase the DM's words.
@@ -58,7 +61,7 @@ fn checked_markers(
     let file = path.strip_prefix(folder).unwrap_or(path).display();
     let Some(note) = markers(text) else {
         return Err(format!(
-            "Check the session ID, carried_from and carried_parts in {file}."
+            "Check the session ID, carried_from, carried_parts and carried_fights in {file}."
         ));
     };
     if note.session_id != expected {
@@ -67,6 +70,21 @@ fn checked_markers(
         ));
     }
     Ok(note)
+}
+
+pub(super) fn fights(text: &str) -> plan::Carried {
+    markers(text).map(Carried::fights).unwrap_or_default()
+}
+
+impl Carried {
+    fn fights(mut self) -> plan::Carried {
+        if self.carried_from.is_none() || !self.carried_parts.iter().any(|part| part == "plan") {
+            return plan::Carried::new();
+        }
+        self.carried_fights
+            .retain(|_, place| place.session == self.session_id);
+        self.carried_fights
+    }
 }
 
 fn units(found: &Headings<'_>, section: Option<Section>, part: &str) -> Vec<String> {
@@ -104,6 +122,58 @@ fn holds_open_code(words: &str) -> bool {
     blocks.any(|block| block.kind == Kind::Code { closed: false })
 }
 
+/// One item can contain several plan lines. Keep each paused run with the
+/// line and surviving link that will actually be inserted for it.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Unit {
+    words: String,
+    runs: Vec<Waiting>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Waiting {
+    line: usize,
+    nth: usize,
+    run: Uuid,
+    source: Uuid,
+    single_key: Option<String>,
+}
+
+impl Unit {
+    /// Bullets and ticks can change the byte offsets. Each waiting fight must
+    /// point back to the same first line, and every line must have the same words.
+    fn existing(
+        &self,
+        lines: &[&str],
+        free: &HashMap<Uuid, (usize, PlanLink)>,
+        session: Uuid,
+    ) -> Option<plan::Carried> {
+        let mut places = plan::Carried::new();
+        let mut start = None;
+        let (mut offset, mut line) = (0, 0);
+        for row in &self.runs {
+            let (at, link) = free.get(&row.source)?;
+            if &link.key != row.single_key.as_ref()? {
+                return None;
+            }
+            line += self.words[offset..row.line].matches('\n').count();
+            offset = row.line;
+            let first = at.checked_sub(line)?;
+            if first != *start.get_or_insert(first) {
+                return None;
+            }
+            places.insert(row.run, link.place(session));
+        }
+        let mut here = lines.iter().skip(start?);
+        for words in self.words.lines() {
+            if bare(words) != bare(here.next()?) {
+                return None;
+            }
+        }
+        Some(places)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Source {
     pub(super) id: Uuid,
@@ -111,7 +181,7 @@ pub(super) struct Source {
     link: String,
     written: bool,
     pub(super) processed: Option<String>,
-    plan: Vec<String>,
+    plan: Vec<Unit>,
     /// Why Splat cannot tell which fights of `plan` were played.
     unread: Option<String>,
     threads: Vec<String>,
@@ -129,10 +199,11 @@ impl Source {
             let file = note.path.strip_prefix(folder).unwrap_or(&note.path);
             format!("Splat cannot read {}.", file.display())
         })?;
-        checked_markers(&text, &note.path, folder, note.id)?;
-        let played = super::plan::finished_in(book, note.id, plan.saved_runs);
+        let carried = checked_markers(&text, &note.path, folder, note.id)?.fights();
+        let played = plan::finished_in(book, note.id, &carried, plan.saved_runs);
+        let paused = Paused::new(Some(note.id), &carried, plan.saved_runs);
         let found = headings(body_of(&text));
-        let (lines, unread) = to_come(&found, &plan.targets, played, plan.group_blocked);
+        let (lines, unread) = to_come(&found, &plan.targets, played, &paused, plan.group_blocked);
         let mut threads = units(&found, found.section(threads_heading(&found)), "threads");
         threads.retain(|unit| !task_parts(unit).is_some_and(|(done, _)| done));
         Ok(Self {
@@ -160,14 +231,13 @@ pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
 /// `unread` says why they are not, and comes back when there is such a line.
 fn to_come(
     found: &Headings<'_>,
-    targets: &super::plan::Targets,
-    mut played: BTreeMap<Uuid, usize>,
+    targets: &Targets,
+    mut played: plan::Played,
+    paused: &Paused<'_>,
     unread: Option<&str>,
-) -> (Vec<String>, Option<String>) {
+) -> (Vec<Unit>, Option<String>) {
     let mut waits = None;
-    let mut entries = crate::sessions::plan_entries_in(found)
-        .into_iter()
-        .peekable();
+    let mut entries = plan::fight_entries(found, targets).into_iter().peekable();
     let mut items = Items::default();
     for (at, line) in found.body().lines().enumerate() {
         let Some(entry) = entries.next_if(|entry| entry.at == at) else {
@@ -181,13 +251,25 @@ fn to_come(
             // Consume every occurrence in order, including children of carried scenes.
             let mut pending = false;
             let mut finished = Vec::new();
-            for link in &entry.links {
+            let mut waiting = Vec::new();
+            for (nth, link) in entry.links.iter().enumerate() {
                 let found = targets.resolve(&link.name);
                 if found == crate::design::resolved::Resolved::None {
                     continue;
                 }
-                if super::plan::take_played(&mut played, targets, &found) {
+                if plan::take_played(&mut played, targets, &found, link) {
                     pending = true;
+                    if let Some(source) = targets.occurrence_id(&found)
+                        && let Some(run) = paused.at(source, link)
+                    {
+                        waiting.push(Waiting {
+                            line: 0,
+                            nth: nth - finished.len(),
+                            run,
+                            source,
+                            single_key: link.single.then(|| link.key.clone()),
+                        });
+                    }
                 } else {
                     let span = link.link.start - link.line.start..link.link.end - link.line.start;
                     let label = crate::sessions::plain_links(&line[span.clone()]);
@@ -205,14 +287,14 @@ fn to_come(
                 } else if task.is_some_and(|(done, _)| done) {
                     words = ticked(&words, false);
                 }
-                Part::Open(words)
+                Part::Open(words, waiting)
             } else {
                 Part::Done
             }
         } else if unread.is_none() && task.is_some_and(|(done, _)| done) {
             Part::Done
         } else if unread.is_some() || task.is_some() {
-            Part::Open(line.to_owned())
+            Part::Open(line.to_owned(), Vec::new())
         } else {
             Part::ordinary(line)
         };
@@ -222,7 +304,7 @@ fn to_come(
 }
 
 enum Part {
-    Open(String),
+    Open(String, Vec<Waiting>),
     Done,
     Reference,
     Direction,
@@ -238,7 +320,7 @@ impl Part {
             return Self::Detail;
         }
         match (line == trimmed && item.is_some(), has_prose(words)) {
-            (true, true) => Self::Open(line.to_owned()),
+            (true, true) => Self::Open(line.to_owned(), Vec::new()),
             (true, false) => Self::Reference,
             (false, true) => Self::Direction,
             (false, false) => Self::Detail,
@@ -256,9 +338,9 @@ struct Parent {
 
 #[derive(Default)]
 struct Items {
-    lines: Vec<String>,
+    lines: Vec<Unit>,
     // A reference at the start of an item waits for a direction that survives play.
-    reference: Option<String>,
+    reference: Option<Unit>,
     parents: Vec<Parent>,
     gap: String,
 }
@@ -285,7 +367,7 @@ impl Items {
             }
         });
         let kept = match &part {
-            Part::Open(words) => Some(words.as_str()),
+            Part::Open(words, _) => Some(words.as_str()),
             Part::Reference => Some(line),
             Part::Done => None,
             Part::Direction | Part::Detail => parent.filter(|p| p.kept).map(|_| line),
@@ -298,21 +380,30 @@ impl Items {
             });
         }
         if let Some(line) = kept {
-            if matches!(part, Part::Open(_) | Part::Direction)
+            if matches!(part, Part::Open(..) | Part::Direction)
                 && let Some(reference) = self.reference.take()
             {
                 self.lines.push(reference);
             }
-            if matches!(part, Part::Reference) {
-                self.reference = Some(line.to_owned());
+            let unit = if matches!(part, Part::Reference) {
+                self.reference.insert(Unit::default())
             } else if cut < indent
                 && let Some(last) = self.reference.as_mut().or_else(|| self.lines.last_mut())
             {
-                last.push_str(&self.gap);
-                last.push('\n');
-                last.push_str(&line[cut..]);
+                last.words.push_str(&self.gap);
+                last.words.push('\n');
+                last
             } else {
-                self.lines.push(line[cut..].to_owned());
+                self.lines.push(Unit::default());
+                self.lines.last_mut().unwrap()
+            };
+            let start = unit.words.len();
+            unit.words.push_str(&line[cut..]);
+            if let Part::Open(_, mut waiting) = part {
+                for row in &mut waiting {
+                    row.line = start;
+                }
+                unit.runs.extend(waiting);
             }
         }
         self.gap.clear();
@@ -332,7 +423,7 @@ enum Recap {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Offer {
     recap: Recap,
-    plan: Vec<String>,
+    plan: Vec<Unit>,
     threads: Vec<String>,
 }
 
@@ -358,34 +449,45 @@ impl Carried {
             _ => Recap::Later,
         };
         let found = headings(body);
-        let fresh = |part, section, lines: &[String]| -> Vec<String> {
-            if done(part) {
-                return Vec::new();
-            }
-            let held = units(&found, section, part);
+        let fresh = |part: &str, section| {
             let mut has = HashMap::new();
-            for unit in &held {
-                *has.entry(bare(unit)).or_insert(0_usize) += 1;
+            for unit in units(&found, section, part) {
+                *has.entry(bare(&unit).to_owned()).or_insert(0_usize) += 1;
             }
-            let new = lines.iter().filter(|line| {
+            let (done, plan) = (done(part), part == "plan");
+            move |line: &str, paused: bool| {
+                if done {
+                    return false;
+                }
+                // A setup can still need a link even when its words are here.
+                if paused {
+                    return true;
+                }
                 let Some(n) = has.get_mut(bare(line)).filter(|n| **n > 0) else {
                     return true;
                 };
-                if part == "plan" {
+                if plan {
                     *n -= 1;
                 }
                 false
-            });
-            new.cloned().collect()
+            }
         };
+        let mut plan = fresh("plan", plan_section(&found));
+        let mut threads = fresh("threads", found.section(threads_heading(&found)));
         let offer = Offer {
             recap,
-            plan: fresh("plan", plan_section(&found), &source.plan),
-            threads: fresh(
-                "threads",
-                found.section(threads_heading(&found)),
-                &source.threads,
-            ),
+            plan: source
+                .plan
+                .iter()
+                .filter(|u| plan(&u.words, !u.runs.is_empty()))
+                .cloned()
+                .collect(),
+            threads: source
+                .threads
+                .iter()
+                .filter(|u| threads(u, false))
+                .cloned()
+                .collect(),
         };
         (!offer.listed().is_empty()).then_some(offer)
     }
@@ -394,6 +496,81 @@ impl Carried {
 impl Offer {
     fn of(text: &str, source: &Source) -> Option<Self> {
         markers(text)?.offer(text, source)
+    }
+
+    /// Match a fight that the DM already put in both plans. The whole item,
+    /// its parent and the link must agree. Never replace a local setup.
+    fn reuse(&mut self, body: &str, note: &Carried, files: plan::Files<'_>) -> plan::Carried {
+        let mut runs = plan::Carried::new();
+        if !self.plan.iter().any(|u| !u.runs.is_empty()) {
+            return runs;
+        }
+        let session = note.session_id;
+        let paused = Paused::new(Some(session), &note.carried_fights, files.runs);
+        let mut free = HashMap::new();
+        for entry in plan::fight_entries(&headings(body), files.targets) {
+            if !entry.is_fight_line(files.targets) {
+                continue;
+            }
+            for link in entry.links.into_iter().filter(|link| link.single) {
+                let target = files.targets.resolve(&link.name);
+                if let Some(id) = files.targets.occurrence_id(&target)
+                    && paused.at(id, &link).is_none()
+                {
+                    free.insert(id, (entry.at, link));
+                }
+            }
+        }
+        let lines: Vec<_> = body.lines().collect();
+        self.plan.retain(|unit| {
+            let Some(places) = unit.existing(&lines, &free, session) else {
+                return true;
+            };
+            runs.extend(places);
+            false
+        });
+        runs
+    }
+
+    /// Match only links inside the new block, after de-indenting surviving
+    /// children and removing played links. A line elsewhere can be identical.
+    fn inserted(
+        &self,
+        body: &str,
+        mut at: usize,
+        session: Uuid,
+        targets: &Targets,
+    ) -> Result<plan::Carried, ActFault> {
+        let mut pending = HashMap::new();
+        for item in &self.plan {
+            for row in &item.runs {
+                pending.insert((at + row.line, row.nth), row);
+            }
+            at += item.words.len() + 1;
+        }
+        let mut runs = plan::Carried::new();
+        if pending.is_empty() {
+            return Ok(runs);
+        }
+        for entry in plan::fight_entries(&headings(body), targets) {
+            if !entry.is_fight_line(targets) {
+                continue;
+            }
+            for (nth, link) in entry.links.iter().enumerate() {
+                let Some(row) = pending.remove(&(link.line.start, nth)) else {
+                    continue;
+                };
+                if targets.occurrence_id(&targets.resolve(&link.name)) != Some(row.source)
+                    || runs.insert(row.run, link.place(session)).is_some()
+                {
+                    return Err(ActFault::LineChanged);
+                }
+            }
+        }
+        pending
+            .is_empty()
+            .then_some(runs)
+            .ok_or(ActFault::LineChanged)
     }
 
     fn listed(&self) -> String {
@@ -422,8 +599,13 @@ impl Offer {
     }
 }
 
-fn apply_carry(text: &str, source: &Source, note: Carried) -> Result<(String, String), ActFault> {
-    let offer = note.offer(text, source).ok_or(ActFault::LineChanged)?;
+fn apply_carry(
+    text: &str,
+    source: &Source,
+    note: Carried,
+    files: plan::Files<'_>,
+) -> Result<(String, String), ActFault> {
+    let mut offer = note.offer(text, source).ok_or(ActFault::LineChanged)?;
     let (prefix, body) = split_note(text).unwrap_or(("", text));
     let mut body = body.to_owned();
     let recap = match offer.recap {
@@ -440,11 +622,21 @@ fn apply_carry(text: &str, source: &Source, note: Carried) -> Result<(String, St
     if !offer.plan.is_empty() {
         said = said_of_plan(&body, said);
     }
+    let mut runs = offer.reuse(&body, &note, files);
     let threads = threads_heading(&headings(&body));
     let mut parts = note.carried_parts;
     for (part, heading, block) in [
         (PARTS[0], RECAP, recap),
-        (PARTS[1], PLAN, offer.plan.join("\n")),
+        (
+            PARTS[1],
+            PLAN,
+            offer
+                .plan
+                .iter()
+                .map(|u| u.words.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
         (PARTS[2], threads, offer.threads.join("\n")),
     ] {
         if holds_open_code(&block) {
@@ -459,9 +651,15 @@ fn apply_carry(text: &str, source: &Source, note: Carried) -> Result<(String, St
                 _ => found.section(heading),
             };
             let at = add_below(&mut body, place, heading, &block);
-            inserted_in(&body, place, at)?;
+            inserted_in(&body, place, at.clone())?;
+            if heading == PLAN {
+                runs.extend(offer.inserted(&body, at.start, note.session_id, files.targets)?);
+            }
         }
-        if !block.is_empty() || part == PARTS[0] && offer.recap == Recap::Kept {
+        if !block.is_empty()
+            || part == PARTS[0] && offer.recap == Recap::Kept
+            || part == PARTS[1] && !runs.is_empty()
+        {
             parts.push(part.to_owned());
         }
     }
@@ -470,10 +668,19 @@ fn apply_carry(text: &str, source: &Source, note: Carried) -> Result<(String, St
         .filter(|part| parts.iter().any(|carried| carried == part));
     let parts = parts.map(|part| Value::String(part.to_owned())).collect();
     let whole = format!("{prefix}{body}");
-    let fields = [
+    let mut fields = vec![
         ("carried_from", Some(Value::String(source.id.to_string()))),
         ("carried_parts", Some(Value::Sequence(parts))),
     ];
+    if !runs.is_empty() {
+        let bad =
+            || ActFault::Why("Check the carry-over properties of this session note.".to_owned());
+        if !note.carried_fights.is_empty() {
+            return Err(bad());
+        }
+        let value = serde_yaml_ng::to_value(runs).map_err(|_| bad())?;
+        fields.push(("carried_fights", Some(value)));
+    }
     let text = patch_fields(&whole, &fields).map_err(ActFault::Why)?;
     Ok((text, said))
 }
@@ -556,7 +763,7 @@ impl Sessions {
         let result = draft.apply_with_properties(session, |text| {
             // The draft may have followed an outside change since the offer.
             let note = checked_markers(text, &path, folder, session).map_err(ActFault::Why)?;
-            let (text, words) = apply_carry(text, &source, note)?;
+            let (text, words) = apply_carry(text, &source, note, plan.files())?;
             said = words;
             Ok(text)
         });
@@ -747,8 +954,17 @@ mod tests {
     use super::*;
     use crate::{sessions::Draft, timeline::Kind};
 
-    fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
-        apply_carry(text, source, markers(text).ok_or(ActFault::LineChanged)?)
+    fn carry(
+        text: &str,
+        source: &Source,
+        files: plan::Files<'_>,
+    ) -> Result<(String, String), ActFault> {
+        apply_carry(
+            text,
+            source,
+            markers(text).ok_or(ActFault::LineChanged)?,
+            files,
+        )
     }
 
     const LAST: &str = "## Recap of last time\n\nThe party left at dawn.\n\n\
@@ -758,6 +974,10 @@ mod tests {
         ## Open threads\n\n- [ ] Who burned the ropes?\n- [x] Who paid the toll?\nThe ferry is gone.\n";
     const TONIGHT: &str =
         "## Recap of last time\n\n## Plan for tonight\n\n- [[Ashfall]]\n\n## What happened\n\n";
+
+    fn carry_without_fights(text: &str, source: &Source) -> Result<(String, String), ActFault> {
+        with_plan(&[], |plan| carry(text, source, plan.files()))
+    }
 
     fn fight(name: &str) -> PlanFight {
         PlanFight::unprepared(
@@ -943,7 +1163,7 @@ mod tests {
         let mut words = String::new();
         let undo = draft
             .apply_with_properties(tonight.id, |text| {
-                let (text, done) = carry(text, &source)?;
+                let (text, done) = carry_without_fights(text, &source)?;
                 words = done;
                 Ok(text)
             })
@@ -956,6 +1176,7 @@ mod tests {
              ## What happened\n\n## Open threads\n\n- [ ] Who burned the ropes?\nThe ferry is gone.\n"
         )), "{after}");
         assert!(after.contains(&format!("carried_from: {}\n", last.id)));
+        assert!(!after.contains("carried_fights"), "no chosen setup here");
         let done = "Carried over from Session 1: recap, 3 plan lines and 2 open threads.";
         assert_eq!(words, done);
         // Nothing is offered twice, also when the DM deletes a carried line.
@@ -968,7 +1189,9 @@ mod tests {
         // The write fails: the lines and their marks wait together, also through a move, a
         // reload with its Undo, and a crash.
         splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
-        drop(draft.apply_with_properties(tonight.id, |text| Ok(carry(text, &source)?.0)));
+        drop(draft.apply_with_properties(tonight.id, |text| {
+            Ok(carry_without_fights(text, &source)?.0)
+        }));
         assert!(draft.problem().is_some());
         splat_content_ui::note_draft::FAILING_WRITES.set(None);
         let mut moved = draft.clone();
@@ -1001,14 +1224,14 @@ mod tests {
         let here = "- [x] Talk to [[Hobb]] about the ropes\n";
         let own = before.replace("last time\n\n", "last time\n\nMy own words.\n\n");
         let own = own.replace("- [[Ashfall]]\n", here);
-        let (text, words) = carry(&own, &source).unwrap();
+        let (text, words) = carry_without_fights(&own, &source).unwrap();
         assert!(text.contains("## Recap of last time\n\nMy own words.\n\n## Plan"));
         assert_eq!(text.matches("about the ropes").count(), 1);
         assert!(words.ends_with("2 plan lines and 2 open threads. Your recap was kept."));
         // So it is under a plan with the DM's own name, above secrets inside the plan.
         let prep = own.replace("## Plan for tonight", "## Prep");
         let prep = prep.replace("## What happened", "### Secrets and clues");
-        let (written, said) = carry(&prep, &source).unwrap();
+        let (written, said) = carry_without_fights(&prep, &source).unwrap();
         let plan = format!(
             "\n\n## Prep\n\n{here}- [[Ford Ambush]]\n- [ ] [[Shrine of Cinders]]\n\n### Secrets and clues"
         );
@@ -1016,7 +1239,7 @@ mod tests {
         assert!(said.ends_with("Your recap was kept."), "{said}");
         // With no plan section the lines get one, and the result says so.
         let road = own.replace("## Plan for tonight", "## On the road");
-        let (written, said) = carry(&road, &source).unwrap();
+        let (written, said) = carry_without_fights(&road, &source).unwrap();
         assert!(written.contains("## Plan for tonight\n\n- [[Ford Ambush]]\n"));
         assert!(
             said.ends_with("Splat added the section “Plan for tonight”."),
@@ -1031,17 +1254,20 @@ mod tests {
             Source::read(&last, dir.path(), plan, &Book::default()).unwrap()
         });
         let here = before.replace("- [[Ashfall]]", dawn);
-        let (written, _) = carry(&here, &source).unwrap();
+        let (written, _) = carry_without_fights(&here, &source).unwrap();
         assert!(
             written.contains(dusk) && written.contains(dawn),
             "{written}"
         );
         let here = before.replace("- [[Ashfall]]", dusk);
-        let (written, _) = carry(&here, &source).unwrap();
+        let (written, _) = carry_without_fights(&here, &source).unwrap();
         assert_eq!(written.matches("Ford Ambush").count(), 1);
         let mut twice = source;
-        twice.plan.push(dusk.into());
-        let (written, _) = carry(&here, &twice).unwrap();
+        twice.plan.push(Unit {
+            words: dusk.into(),
+            ..Unit::default()
+        });
+        let (written, _) = carry_without_fights(&here, &twice).unwrap();
         assert_eq!(written.matches(dusk).count(), 2);
     }
 
@@ -1066,7 +1292,7 @@ mod tests {
             });
             let mut words = String::new();
             let undo = draft.apply_with_properties(tonight.id, |text| {
-                let (text, done) = carry(text, &source)?;
+                let (text, done) = carry_without_fights(text, &source)?;
                 words = done;
                 Ok(text)
             });
@@ -1098,6 +1324,16 @@ mod tests {
         assert_eq!(fs::read_to_string(&tonight.path).unwrap(), drafted);
     }
 
+    fn open(folder: &Path, session: Uuid) -> Sessions {
+        let mut page = Sessions {
+            folder: Some(folder.to_owned()),
+            ..Sessions::default()
+        };
+        page.refresh();
+        page.select(Some(session));
+        page
+    }
+
     #[test]
     fn carry_over_from_the_last_time_line_keeps_its_undo_by_the_session() {
         let dir = tempfile::tempdir().unwrap();
@@ -1107,15 +1343,7 @@ mod tests {
         let read = || fs::read_to_string(&tonight.path).unwrap();
         let before = read();
         let label = "Undo carry over from Session 1";
-        let open_page = || {
-            let mut page = Sessions {
-                folder: Some(dir.path().to_owned()),
-                ..Sessions::default()
-            };
-            page.refresh();
-            page.select(Some(tonight.id));
-            page
-        };
+        let open_page = || open(dir.path(), tonight.id);
         let carry_over = |page: &mut Sessions, book: &Book| {
             with_plan(&fights, |plan| page.gv_carry_over(last.id, plan, book));
         };
@@ -1267,6 +1495,7 @@ mod tests {
             "carried_parts: [my notes]",
             "carried_parts: my notes",
             "carried_from: my notes",
+            "carried_fights: my notes",
         ] {
             let bad = before.replacen("---\n", &format!("---\n{field}\n"), 1);
             fs::write(&tonight.path, &bad).unwrap();
@@ -1305,6 +1534,208 @@ mod tests {
         let file = last.path.file_name().unwrap().to_str().unwrap();
         assert!(says(&page, "Nothing was carried over.") && says(&page, file));
         assert_eq!(fs::read_to_string(&last.path).unwrap(), changed_id);
+
+        // The previous note can itself have received a paused fight. A bad
+        // link there must not silently turn Resume into Start on the next carry.
+        let broken = from.replacen("---\n", "---\ncarried_fights: my notes\n", 1);
+        fs::write(&last.path, &broken).unwrap();
+        let mut page = open_page();
+        let listed = offer(&mut page, &book);
+        carry_over(&mut page, &book);
+        assert_eq!(read(), before, "bad source must leave tonight alone");
+        let file = last.path.file_name().unwrap().to_str().unwrap();
+        assert!(listed.unwrap().unwrap_err().contains(file));
+        assert!(says(&page, "Nothing was carried over.") && says(&page, file));
+        assert_eq!(fs::read_to_string(&last.path).unwrap(), broken);
+    }
+
+    #[test]
+    fn carry_over_keeps_a_paused_setup_with_the_inserted_copy() {
+        // The receiving note already has this same line. A paused setup belongs
+        // to the copy that replaces its completed parent, never the earlier one.
+        let dir = tempfile::tempdir().unwrap();
+        let line = "- [[Bridge Ambush]]";
+        let old = format!("## Plan for tonight\n\n- [x] Take the road\n  {line}\n");
+        let last = note(dir.path(), 1, "The Road", &old);
+        let from = fs::read_to_string(&last.path).unwrap();
+        let tonight = note(
+            dir.path(),
+            2,
+            "The Crossing",
+            &TONIGHT.replace("- [[Ashfall]]", line),
+        );
+        let read = || fs::read_to_string(&tonight.path).unwrap();
+        let here = read();
+        let label = "Undo carry over from Session 1";
+        let fights = [fight("Bridge Ambush")];
+        let book = Book::default();
+        let mut setup = paused();
+        setup.source = fights[0].id;
+        setup.round = 0;
+        let targets = plan::targets(&fights, &[]);
+        let rows = plan::fight_entries(&headings(&old), &targets);
+        setup.plan = Some(
+            rows.iter()
+                .flat_map(|row| &row.links)
+                .next()
+                .unwrap()
+                .place(last.id),
+        );
+        let press = |text: &str, available: bool| {
+            fs::write(&tonight.path, text).unwrap();
+            let mut page = open(dir.path(), tonight.id);
+            page.follow_left();
+            with_runs(&fights, std::slice::from_ref(&setup), |plan| {
+                let offer = page.gv_last_time(&book, plan).unwrap().carry.unwrap();
+                assert_eq!(offer.is_ok(), available, "{offer:?}");
+                page.gv_carry_over(last.id, plan, &book);
+            });
+            page
+        };
+        let mut page = press(&here, true);
+        let copied = read();
+        let carried = super::fights(&copied);
+        let rows = plan::fight_entries(&headings(body_of(&copied)), &targets);
+        let links: Vec<_> = rows.iter().flat_map(|row| &row.links).collect();
+        assert_eq!(links.len(), 2);
+        assert_eq!(carried[&FORD_RUN], links[1].place(tonight.id));
+        assert!(!links[0].matches(&carried[&FORD_RUN]));
+        assert_eq!(fs::read_to_string(&last.path).unwrap(), from);
+
+        // A later edit in another section stays. Editing the new property itself
+        // refuses the named Undo. A malformed field refuses the initial act.
+        let edit = "The bridge fell.\n";
+        typed(page.draft.as_mut().unwrap(), edit);
+        page.flush();
+        assert_eq!(undo(&mut page, label), None);
+        assert_eq!(read(), format!("{here}{edit}"));
+        let mut page = press(&here, true);
+        let other = read().replace(&FORD_RUN.to_string(), &Uuid::new_v4().to_string());
+        fs::write(&tonight.path, &other).unwrap();
+        assert!(undo(&mut page, label).is_some());
+        assert_eq!(read(), other);
+        let bad = here.replacen("---\n", "---\ncarried_fights: my notes\n", 1);
+        let page = press(&bad, false);
+        assert!(says(&page, "Nothing was carried over."));
+        assert_eq!(read(), bad);
+
+        // A single fight already in the plan needs only the setup. Keep the DM's
+        // spelling of the list item, including its tick and trailing spaces.
+        let simple = from.replace("- [x] Take the road\n  ", "");
+        let place = |text: &str, id| {
+            let rows = plan::fight_entries(&headings(body_of(text)), &targets);
+            rows.iter()
+                .flat_map(|row| &row.links)
+                .next()
+                .unwrap()
+                .place(id)
+        };
+        let local_id = Uuid::from_u128(32);
+        let one = &[FORD_RUN][..];
+        let both = &[local_id, FORD_RUN][..];
+        for (incoming, existing, owners) in [
+            (line, line, one),
+            (line, line, both),
+            (line, "- [[Bridge Ambush]] ", one),
+            (line, "- [ ] [[Bridge Ambush]]", one),
+            (line, "- [x] [[Bridge Ambush]]", one),
+            ("- [ ] [[Bridge Ambush]]", line, one),
+            ("* [ ] [[Bridge Ambush]]", "+ [X] [[Bridge Ambush]]  ", one),
+            (line, "+ [x] [[Bridge Ambush]] ", both),
+        ] {
+            let original = simple.replace(line, incoming);
+            let here = here.replace(line, existing);
+            fs::write(&last.path, &original).unwrap();
+            fs::write(&tonight.path, &here).unwrap();
+            setup.plan = Some(place(&original, last.id));
+            let mut runs = vec![setup.clone()];
+            if owners.len() == 2 {
+                runs.push(crate::encounter_run::SavedRunInfo {
+                    id: Some(local_id),
+                    source: setup.source,
+                    plan: Some(place(&here, tonight.id)),
+                    ..crate::encounter_run::SavedRunInfo::fixture(
+                        "Local.json",
+                        "Bridge Ambush",
+                        crate::encounter_run::Standing::Unfinished,
+                    )
+                });
+            }
+            let mut page = open(dir.path(), tonight.id);
+            page.follow_left();
+            with_runs(&fights, &runs, |plan| {
+                let offer = page
+                    .gv_last_time(&book, plan)
+                    .unwrap()
+                    .carry
+                    .unwrap()
+                    .unwrap();
+                assert!(offer.contains("1 plan line"), "{offer}");
+                page.gv_carry_over(last.id, plan, &book);
+                let copied = read();
+                assert_eq!(
+                    copied.matches("[[Bridge Ambush]]").count(),
+                    owners.len(),
+                    "{copied}"
+                );
+                if owners.len() == 1 {
+                    assert_eq!(body_of(&copied), body_of(&here));
+                }
+                let carried = super::fights(&copied);
+                let waiting = Paused::new(Some(tonight.id), &carried, plan.saved_runs);
+                let rows = plan::fight_entries(&headings(body_of(&copied)), &targets);
+                let links: Vec<_> = rows.iter().flat_map(|row| &row.links).collect();
+                assert_eq!(links.len(), owners.len());
+                assert_eq!(carried[&FORD_RUN], links.last().unwrap().place(tonight.id));
+                assert_eq!(links[0].words, existing);
+                for (row, &owner) in links.into_iter().zip(owners) {
+                    assert_eq!(waiting.at(fights[0].id, row), Some(owner));
+                }
+                assert!(page.gv_last_time(&book, plan).unwrap().carry.is_none());
+            });
+            assert_eq!(undo(&mut page, label), None);
+            assert_eq!(read(), here);
+            assert_eq!(fs::read_to_string(&last.path).unwrap(), original);
+        }
+
+        // Two setups within one existing item move together, with no extra rows.
+        for parent in ["Escort the cart", "[[Hobb]]"] {
+            let scene = format!("- {parent}\n  - [[Bridge Ambush]]\n  - [[Ford Ambush]]");
+            let before = here.replace(line, &scene);
+            fs::write(&last.path, simple.replace(line, &scene)).unwrap();
+            let pair = ["Bridge Ambush", "Ford Ambush"].map(fight);
+            let targets = plan::targets(&pair, &[]);
+            let rows = plan::fight_entries(&headings(body_of(&before)), &targets);
+            let links: Vec<_> = rows
+                .iter()
+                .filter(|entry| entry.is_fight_line(&targets))
+                .flat_map(|row| &row.links)
+                .collect();
+            assert_eq!(links.len(), 2);
+            let runs = [0, 1].map(|i| crate::encounter_run::SavedRunInfo {
+                id: Some(Uuid::from_u128(40 + i as u128)),
+                source: pair[i].id,
+                plan: Some(links[i].place(last.id)),
+                ..crate::encounter_run::SavedRunInfo::fixture(
+                    format!("{i}.json"),
+                    &pair[i].name,
+                    crate::encounter_run::Standing::Unfinished,
+                )
+            });
+            with_runs(&pair, &runs, |plan| {
+                let source = Source::read(&last, dir.path(), plan, &book).unwrap();
+                let other =
+                    format!("* {parent}  \n  - [X] [[Bridge Ambush]]\n  + [ ] [[Ford Ambush]]");
+                for written in [&before, &here.replace(line, &other)] {
+                    let (after, _) = carry(written, &source, plan.files()).unwrap();
+                    assert_eq!(body_of(&after), body_of(written));
+                    let choices = super::fights(&after);
+                    for i in [0, 1] {
+                        assert_eq!(choices[&runs[i].id.unwrap()], links[i].place(tonight.id));
+                    }
+                }
+            });
+        }
     }
 
     #[test]
@@ -1316,9 +1747,16 @@ mod tests {
         let pending = |plan: &str, played: usize| {
             let played = (played > 0).then_some((fights[1].id, played));
             let plan = format!("## Plan for tonight\n\n{plan}\n");
-            let played = played.into_iter().collect();
-            let (lines, _) = to_come(&headings(&plan), &targets, played, None);
-            lines.join("\n")
+            let played = plan::Played {
+                counts: played.into_iter().collect(),
+                ..Default::default()
+            };
+            let (lines, _) = to_come(&headings(&plan), &targets, played, &Paused::default(), None);
+            lines
+                .into_iter()
+                .map(|line| line.words)
+                .collect::<Vec<_>>()
+                .join("\n")
         };
         let ford = "- [[Ford Ambush]]";
         let done = format!("- [x] Cross the ford\n  {ford}");
@@ -1410,17 +1848,22 @@ mod tests {
         for ending in ["\n", "\r\n"] {
             let text = fs::read_to_string(&lake.path).unwrap();
             fs::write(&lake.path, text.replace('\n', ending)).unwrap();
-            let (written, _) = carry(&shore, &read(&lake)).unwrap();
+            let (written, _) = carry_without_fights(&shore, &read(&lake)).unwrap();
             assert_eq!(body_of(&written), format!("{expected}{example}\n"));
         }
         // An open code block in either note stops the act.
         let marsh = format!("{template}```\nWest gate\n");
         let marsh = note(dir.path(), 12, "Marsh", &marsh);
         let why = "A code block in Session 12 is not closed. Close it, then try again.";
-        assert_eq!(carry(&shore, &read(&marsh)).unwrap_err().words(), why);
+        assert_eq!(
+            carry_without_fights(&shore, &read(&marsh))
+                .unwrap_err()
+                .words(),
+            why
+        );
         let mark = "## Recap of last time\n";
         let open = shore.replace(mark, &format!("{mark}\n```\nNorth signal\n"));
-        assert!(carry(&open, &read(&lake)).is_err());
+        assert!(carry_without_fights(&open, &read(&lake)).is_err());
 
         // Each built-in template has a place for threads. Its secrets stay.
         for (number, (name, template)) in (20..).zip(crate::sessions::BUILT_IN_TEMPLATES) {
@@ -1434,7 +1877,7 @@ mod tests {
             let from = note(dir.path(), number, name, &from);
             let into = note(dir.path(), number + 10, name, template);
             let into = fs::read_to_string(&into.path).unwrap();
-            let (written, _) = carry(&into, &read(&from)).unwrap();
+            let (written, _) = carry_without_fights(&into, &read(&from)).unwrap();
             assert!(written.contains(&thread) && !written.contains("The thief"));
         }
     }

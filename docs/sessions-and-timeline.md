@@ -187,7 +187,8 @@ The previous session stays as it was. The result has an Undo.
 
 If Splat asks you to check the properties of a session note, `carried_from` holds the
 previous session’s ID. The list in `carried_parts` can contain `recap`, `plan` and
-`threads`. Keep other words in the body of the note.
+`threads`. For a paused fight or setup, `carried_fights` links the saved fight to its
+line in this plan. Keep other words in the body of the note.
 
 A word after the title says where a session stands: **Planned**, **In play** or
 **Played**. Quick notes, automatic World

@@ -24,7 +24,7 @@ pub struct Planned {
     pub check: Check,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RoadMark {
     journey: String,
     at: u64,

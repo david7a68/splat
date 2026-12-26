@@ -40,6 +40,7 @@ fn ended(fight: &PlanFight, run: u128) -> SavedRunInfo {
 fn read(body: &str, targets: &Arc<Targets>) -> Rows {
     let words = Words {
         session: None,
+        carried: Carried::default(),
         path: None,
         headings: &headings(body),
         linked: &[],
