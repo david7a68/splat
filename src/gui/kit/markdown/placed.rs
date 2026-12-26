@@ -536,8 +536,20 @@ impl Element for PlacedRows {
             }
             heights.layout(&layout.shown, &self.draw)
         };
-        let apart = layout.shown.covered.clone().filter(|rows| rows.len() > 1);
+        // A final empty line is one line of the open text. With no later
+        // block to hold in place, it needs no second layout of its paragraph.
+        let apart = layout.shown.covered.clone().filter(|rows| {
+            let empty_end = rows.end == self.draw.rows.len()
+                && self
+                    .draw
+                    .rows
+                    .last()
+                    .is_some_and(|row| row.source.is_empty());
+            rows.len() > 1 + usize::from(empty_end)
+        });
         if let Some(rows) = apart.filter(|_| complete && layout.apart.is_none()) {
+            #[cfg(test)]
+            super::COVERED_ROWS.set(super::COVERED_ROWS.get() + rows.len());
             // The words under the open text are new, or the width is.
             let room = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
             for at in rows {

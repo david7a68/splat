@@ -1009,6 +1009,60 @@ fn undo_goes_back_to_its_block() {
     bench.expect_words("Oak. Ashen elm");
 }
 
+/// A key and its Undo only change the wrapping of one line, also after a final newline.
+#[test]
+fn typing_at_the_end_of_a_long_paragraph() {
+    let mut bench = Bench::new("note-long-paragraph");
+    let wrapped = |bench: &Bench| {
+        bench.inspect(|cx| {
+            let input = bench.note.input(cx);
+            let map = input.read(cx).display_map();
+            (map.rewrapped_lines(), map.buffer_line_count())
+        })
+    };
+    for lines in [200, 2_000] {
+        let text = (1..=lines)
+            .map(|n| format!("On watch {n} the party crossed the ford."))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for end in ["", "\n"] {
+            let note = format!("{text}{end}");
+            bench.set(&format!("{note}‸"));
+            let covered = kit::markdown::COVERED_ROWS.get();
+            let before = wrapped(&bench).0;
+            bench.type_text("Q");
+            bench.expect(&format!("{note}Q‸"));
+            let (after, total) = wrapped(&bench);
+            let typed = after - before;
+            assert_eq!(total, lines + end.len());
+            assert_eq!(typed, 1, "typing rewrapped {typed} of {total} lines");
+            bench.inspect(|cx| {
+                let input = bench.note.input(cx);
+                let field = input.read(cx);
+                let height = bench.note.scroll(cx).bounds().size.height;
+                let fits = (height / field.line_height().unwrap()).ceil() as usize;
+                let drawn = field.visible_row_range().unwrap();
+                assert!(drawn.contains(&(total - 1)));
+                assert!(
+                    drawn.len() <= fits + 4,
+                    "laid out {drawn:?} of {total} lines for {fits} rows"
+                );
+                assert!(field.row_bounds(total - 1).is_some());
+                assert!(field.row_bounds(0).is_none());
+            });
+            bench.press("ctrl-z");
+            bench.expect(&format!("{note}‸"));
+            let undone = wrapped(&bench).0 - after;
+            assert_eq!(undone, 1, "Undo rewrapped {undone} of {total} lines");
+            assert_eq!(
+                kit::markdown::COVERED_ROWS.get(),
+                covered,
+                "measured the closed paragraph under the text area"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_still_frame_reads_no_note() {
     let mut bench = linked("note-still", 1200., 800.);
@@ -1687,6 +1741,36 @@ fn the_caret_stays_in_view() {
     bench.wait(Duration::from_millis(300));
     assert_eq!(offset(&mut bench), released);
     bench.expect_words(&long);
+    // A paragraph taller than the view still has a caret after the wheel scrolls
+    // it away. Shift+Up goes to the same wrapped row and column as it did in view.
+    let many = "The watch waited.\n".repeat(200);
+    let text = format!("{many}{}", "A lantern in the east. ".repeat(12));
+    let end = text.len();
+    bench.set(&format!("‸{text}"));
+    bench.press("ctrl-end");
+    assert!(in_view(&mut bench));
+    assert_eq!(bench.selection(), end..end);
+    bench.press("up");
+    let previous = bench.selection().start;
+    assert!((many.len() + 1..end).contains(&previous), "a soft wrap");
+    bench.press("ctrl-home");
+    assert_eq!(bench.selection(), 0..0);
+    assert!(in_view(&mut bench));
+    bench.press("ctrl-end");
+    bench.scroll(middle, up, Modifiers::default());
+    assert!(!in_view(&mut bench));
+    bench.press("shift-up");
+    assert_eq!(bench.selection(), previous..end);
+    assert!(in_view(&mut bench));
+    bench.press("shift-down");
+    assert_eq!(bench.selection(), end..end);
+    bench.press("ctrl-home ctrl-f");
+    bench.replace_in("Find", "lantern");
+    let found = bench.current_match().expect("Find reaches a distant line");
+    let frame = bench.inspect(|cx| bench.note.scroll(cx).bounds());
+    assert!(frame.contains(&found.center()));
+    bench.press("escape");
+    bench.expect_words(&text);
 }
 
 /// The caret of a new line waits where its first word goes, and that word moves nothing below it.

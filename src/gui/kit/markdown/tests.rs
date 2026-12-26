@@ -8,6 +8,8 @@ thread_local! {
     pub(crate) static LAST_PLACED: RefCell<Option<PlacedReport>> = const { RefCell::new(None) };
     /// Lay every row out alone, to compare the kept heights (`PlacedReport::fresh`).
     pub(crate) static CHECK_EVERY_ROW: Cell<bool> = const { Cell::new(false) };
+    /// Rows measured as separate blocks underneath an open text area.
+    pub(crate) static COVERED_ROWS: Cell<usize> = const { Cell::new(0) };
     pub(super) static ROWS_BUILT: RefCell<HashMap<String, (usize, usize)>> = RefCell::default();
 }
 

@@ -698,7 +698,21 @@ impl NoteModel {
                     let words = self.owner(selection.head.0).words_start();
                     selection = Selection::caret(selection.head.0.max(words));
                 }
-                let seat = derived(&self.split.segments, selection);
+                let mut seat = derived(&self.split.segments, selection);
+                // The first letter on an empty last line continues the paragraph above it.
+                // Keep those lines open through typing and Undo, with their wrapping intact.
+                if seat.start == seat.end
+                    && seat.end.0 == self.source.len()
+                    && self.owner(seat.start.0).kind == BlockKind::Blank
+                    && let Some(above) = self.beside(seat, Toward::Start)
+                    && above.kind == BlockKind::Paragraph
+                    && above.style_start == above.text.start
+                    && !self.source[above.text.clone()]
+                        .trim_start()
+                        .starts_with('>')
+                {
+                    seat.start = NoteByte(above.text.start);
+                }
                 let table = table.filter(|_| !self.source_view);
                 table
                     .and_then(|table| table.seat(seat, selection))
