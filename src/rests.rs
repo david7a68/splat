@@ -353,20 +353,19 @@ impl crate::Splat {
     }
 
     fn rest_targets(&self, who: &Who) -> impl Iterator<Item = Target> {
-        let members = self.party.reader.members.iter();
-        let members = members.filter(|m| !matches!(who, Who::One(id) if m.id != *id));
-        let target = |member: &splat_party::party_sync::Member| Target {
+        let reader = &self.party.reader;
+        let members = match who {
+            Who::Party => &reader.members[..],
+            Who::One(id) => reader
+                .member(id)
+                .map(std::slice::from_ref)
+                .unwrap_or_default(),
+        };
+        members.iter().map(|member| Target {
             id: member.id.clone(),
             name: member.name.clone(),
-            to: match self.sheet_holds(&member.id) {
-                Some(why) => Err(why),
-                None => Ok(self.party.reader.sheets[&member.id]
-                    .source
-                    .campaign_id
-                    .clone()),
-            },
-        };
-        members.map(target)
+            to: self.party.rest_destination(&member.id).map(str::to_owned),
+        })
     }
 
     pub(crate) fn rest_on_sheets(&self, who: &Who) -> bool {
@@ -402,29 +401,17 @@ impl crate::Splat {
         if hold.is_some() || !self.rest_on_sheets(who) {
             return hold.map(str::to_owned);
         }
-        let mut targets = self.rest_targets(who);
-        let Some(first) = targets.next() else {
+        let Who::One(id) = who else {
+            return (!self.party.can_rest())
+                .then(|| "No player’s sheet can take a rest now.".into());
+        };
+        let Some(member) = self.party.reader.member(id) else {
             return Some("No linked sheet for this rest.".into());
         };
-        // The first sheet that can take the rest answers for the party.
-        match (who, first.to) {
-            (_, Ok(_)) => None,
-            (Who::One(_), Err(why)) => Some(format!("{}’s sheet: {why}", first.name)),
-            (Who::Party, _) if targets.any(|sheet| sheet.to.is_ok()) => None,
-            (Who::Party, _) => Some("No player’s sheet can take a rest now.".into()),
-        }
-    }
-
-    fn sheet_holds(&self, id: &str) -> Option<&'static str> {
-        let Some(sheet) = self.party.sheet(id) else {
-            return Some("Splat has not read it yet.");
-        };
-        let sync = self.party.combat_for(id);
-        if sheet.source.raw["canEdit"] == false || sync.is_some_and(|sync| sync.read_only()) {
-            Some("This sign-in cannot edit this character on D&D Beyond.")
-        } else {
-            self.party.sync_holds(id)
-        }
+        self.party
+            .rest_destination(id)
+            .err()
+            .map(|why| format!("{}’s sheet: {why}", member.name))
     }
 
     pub(crate) fn plan_in_play(&mut self) -> Option<Uuid> {
@@ -738,6 +725,32 @@ mod tests {
         // The question holds what it asked. A sign-out under it asks again.
         let here = AskedIn::Plan(live);
         app.page = crate::Page::Sessions;
+        // A change of permission between the question and the answer changes who can rest.
+        app.ask_rest(Rest::Long, Who::Party, here.clone());
+        for hero in [first, second] {
+            let mut sheet = hero.snapshot().unwrap();
+            sheet.source.raw["canEdit"] = false.into();
+            app.party.take_read(sheet);
+            app.answer_rest(false, &ctx);
+            assert!(!app.rests.waiting() && app.rests.done.is_none());
+        }
+        let none = Some("No player’s sheet can take a rest now.");
+        let denied =
+            Some("Brannoch Vale’s sheet: This sign-in cannot edit this character on D&D Beyond.");
+        expect(&mut app, "read only", none, denied, none);
+        assert_eq!(app.rests.asked(&here).unwrap().refused.as_deref(), none);
+        app.rests.cancel();
+        app.party.take_read(first.snapshot().unwrap());
+        expect(&mut app, "one writable", None, None, None);
+        let member = app.party.reader.members.remove(0);
+        app.party.reader.glances_changed();
+        let missing = Some("No linked sheet for this rest.");
+        expect(&mut app, "left the party", none, missing, none);
+        app.party.reader.members.push(member);
+        app.party.reader.glances_changed();
+        expect(&mut app, "joined at the end", None, None, None);
+        app.party.take_read(second.snapshot().unwrap());
+
         app.ask_rest(Rest::Long, Who::Party, here.clone());
         let asked = app.rests.asked(&here).unwrap().words();
         connect(&mut app, Account::NotConnected);

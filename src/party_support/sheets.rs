@@ -36,6 +36,8 @@ pub struct Party {
     story: memo::Revised<Story>,
     pub reader: Reader,
     linked: BTreeMap<SheetOwner, linked::Linked>,
+    /// The first sheet that can take a rest, or none. Sync can change this between reads.
+    resting: memo::Kept<(memo::Revision, usize), Option<usize>>,
     connected: bool,
     campaign: Option<Uuid>,
     pub sync_off: BTreeSet<Uuid>,
@@ -139,6 +141,7 @@ impl Party {
         if local != self.campaign {
             self.campaign = local;
             self.linked.clear();
+            self.resting = None;
             self.acts.campaign(local);
             self.stopping = None;
             self.sync_stopped = false;

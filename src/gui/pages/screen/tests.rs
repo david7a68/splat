@@ -449,7 +449,7 @@ fn row_ids(shell: &mut Shell, grid: &str, tile: &str) -> Vec<String> {
 }
 
 /// The harness name of row `at` of a tile's tab `view`: by its item, not its place.
-fn row_press(shell: &mut Shell, grid: &str, tile: &str, at: usize) -> String {
+pub(crate) fn row_press(shell: &mut Shell, grid: &str, tile: &str, at: usize) -> String {
     let id = &row_ids(shell, grid, tile)[at];
     format!("id:screen-row-press-{grid}-{}:{tile}-view-{id}", tile.len())
 }
