@@ -4421,6 +4421,20 @@ fn two_editors_share_one_draft() {
     // The page can hide the title again once the caret leaves it.
     shell.press("ctrl-end ctrl-home");
     assert_eq!(shell.inspect(|cx| page.caret(cx)), heading.len() + 1);
+    // With the heading open again, drag across the paragraph below it in one motion.
+    shell.press("ctrl-shift-z ctrl-z");
+    assert_eq!(shell.inspect(|cx| page.caret(cx)), heading.len());
+    shell.capture("session-two-editors__matching-heading__1920x1080");
+    let [from, to] = shell.inspect(|cx| {
+        [heading.len() + 1, restored.len() - 1].map(|at| {
+            let point = page.drawn_point(at, cx).expect("the paragraph is drawn");
+            gpui::point(point.x, point.y + px(4.))
+        })
+    });
+    shell.drag(from, to);
+    let selected = shell.inspect(|cx| page.read(cx).selection);
+    assert_eq!(&restored[selected], "Ash and elm");
+    assert_eq!(shell.inspect(|cx| page.window(cx).start), heading.len() + 1);
     // A key in one editor changes the marks or the numbers of several lines. The caret of the other
     // stays in its word: `E‸lm`, and the first `E‸cho` of two.
     let quote = "> Ash\n>\n> Elm\n>\n> Fir";

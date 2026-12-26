@@ -921,8 +921,11 @@ impl Ed<'_, '_> {
         let old = self.model.header();
         let source = self.model.is_source();
         let covered = |s: Selection| !source && (old..now.header).contains(&s.range().start);
-        let same_header = old == now.header || self.model.selection().is_some_and(covered);
-        if same_header && self.cache == Some(now.revision) && self.edits.is_empty() {
+        // Hiding the line during a drag would move the rows and invalidate the grip.
+        let keep_header = old == now.header
+            || self.model.selection().is_some_and(covered)
+            || (!source && old < now.header && self.selecting());
+        if keep_header && self.cache == Some(now.revision) && self.edits.is_empty() {
             return;
         }
         self.take(false);
