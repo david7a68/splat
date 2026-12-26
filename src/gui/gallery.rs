@@ -360,7 +360,7 @@ fn controls<V: Host>(
     };
     // Name takes its own typing. A page that sends it a first letter from another control
     // would use focus_typed() for that frame so the field can undo the letter too.
-    let name = kit::TextField::new("g-name", gallery.name.clone())
+    let mut name = kit::TextField::new("g-name", gallery.name.clone())
         .name("Name")
         .text_type(theme::Type::Title)
         .placeholder(gallery.kind.unwrap_or("Choose a kind"))
@@ -370,6 +370,23 @@ fn controls<V: Host>(
         .on_change(kit::on_edit(cx, |root, words: &str| {
             words.clone_into(&mut root.gallery_mut().name)
         }));
+    let input = name.search_edit(window, cx);
+    let layer = kit::layer::suggestions(input.focused(window, cx), px(280.), window, cx);
+    let name = if let Some(layer) = layer.filter(|_| input.words == "Mi") {
+        let take = move |window: &mut Window, cx: &mut gpui::App| input.replace("Mira", window, cx);
+        let field = div().child(name.on_enter(take.clone()));
+        let row = kit::Row::new("g-name-mira", "Mira")
+            .selected(true)
+            .on_click(move |_, window, cx| take(window, cx))
+            .child(kit::body_text("Mira"));
+        layer
+            .attach(field, &"g-name-choices".into(), move |layer| {
+                layer.child(row)
+            })
+            .into_any_element()
+    } else {
+        name.into_any_element()
+    };
     let kind = kit::Dropdown::keyed(
         "g-kind",
         "Kind",
@@ -462,7 +479,7 @@ fn controls<V: Host>(
     });
     let fields = row()
         .items_start()
-        .child(field("Name", 280., name.into_any_element()))
+        .child(field("Name", 280., name))
         .child(field("Kind", 220., kind.into_any_element()))
         .child(field("Fight", 240., fights.into_any_element()))
         .child(field("Rematch", 240., rematch.into_any_element()));

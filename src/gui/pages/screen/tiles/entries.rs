@@ -2,14 +2,14 @@
 use super::super::tile::{self, Body, Room, View};
 use super::super::{acts_on, lookup_for_link, on_grid, tabs};
 use crate::gui::pages::{party, reader::entry, world};
-use crate::gui::theme::{Density, S, Type, XS, colors};
+use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::{ContentIndex, card::Destination};
 use crate::screen::{ENTRY, Found, Kind, Pin, TabKey, Tile, TileKey};
 use crate::screen::{resolve, resolve_at, resolved::Resolved};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, Window,
-    div,
+    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Styled, Window, div,
 };
 use std::{rc::Rc, sync::Arc};
 use uuid::Uuid;
@@ -25,6 +25,7 @@ pub(crate) struct Search {
     refused: Option<String>,
     pub(crate) words: String,
     chosen: Option<Uuid>,
+    reveal: bool,
     found: Option<(String, u64, Vec<usize>)>,
     pub(crate) focus: bool,
 }
@@ -41,7 +42,16 @@ impl Search {
     pub(crate) fn typed(&mut self, words: &str) {
         words.clone_into(&mut self.words);
         self.chosen = None;
+        self.reveal = true;
         self.refused = None;
+    }
+
+    /// A second Enter must not take another result after a refused press.
+    fn refuse(&mut self, id: Uuid, why: Option<String>) {
+        self.chosen = Some(id);
+        self.refused = why;
+        self.reveal = true;
+        self.focus = true;
     }
 
     fn found(&mut self, index: &ContentIndex) -> &[usize] {
@@ -97,6 +107,7 @@ impl Search {
             && let Some(next) = command.step(Some(at), ids.len(), 1, false)
         {
             self.chosen = Some(ids[next]);
+            self.reveal = true;
             return true;
         }
         false
@@ -321,8 +332,11 @@ pub(crate) fn open_search(root: &mut SplatRoot, key: &TileKey, cx: &mut gpui::Ap
 pub(crate) fn picker(
     root: &mut SplatRoot,
     key: &TileKey,
+    width: Pixels,
+    focused: bool,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> Option<(AnyElement, Option<AnyElement>)> {
+) -> Option<AnyElement> {
     let (taken, closed) = (key.clone(), key.clone());
     let take = move |root: &mut SplatRoot, id, window: &mut Window, cx: &mut Context<SplatRoot>| {
         if acts_on(root, &taken.grid, false) {
@@ -346,10 +360,25 @@ pub(crate) fn picker(
         .h(Density::Read.row())
         .child(div().flex_1().min_w_0().child(field))
         .child(cancel);
-    Some((line.into_any_element(), results(root, key, cx)))
+    let Some(layer) = kit::layer::suggestions(focused, width + SCROLL_BAR_WIDTH, window, cx) else {
+        search_at(root, Some(key), cx)?.reveal = true;
+        return Some(line.into_any_element());
+    };
+    let Some(results) = results(root, key, cx) else {
+        return Some(line.into_any_element());
+    };
+    Some(
+        layer
+            .attach(line, &id(key, "results"), results)
+            .into_any_element(),
+    )
 }
 
-fn results(root: &mut SplatRoot, key: &TileKey, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+fn results(
+    root: &mut SplatRoot,
+    key: &TileKey,
+    cx: &mut Context<SplatRoot>,
+) -> Option<impl FnOnce(Div) -> Div + use<>> {
     let index = root.app.lookup.index()?;
     let tile = root.app.screen.tile(key)?;
     let search = root.pages.screen.tile(key, cx).tabs.search.as_mut()?;
@@ -358,15 +387,17 @@ fn results(root: &mut SplatRoot, key: &TileKey, cx: &mut Context<SplatRoot>) -> 
     }
     let c = colors();
     let chosen = search.chosen(&index);
-    let refused = search.refused.clone();
-    let refused = refused.map(|why| kit::Message::new(kit::Tone::Error, why));
-    let layer = kit::menu::raised().absolute().top_0().left_0().right_0();
-    let layer = layer.p(XS).occlude();
-    let mut layer = layer.children(refused);
+    let refused = search.refused.clone().map(|why| {
+        div()
+            .flex_none()
+            .child(kit::Message::new(kit::Tone::Error, why))
+    });
+    let reveal = std::mem::take(&mut search.reveal);
+    let mut matches = kit::v_flex();
     let rows = search.rows(&index).to_vec();
     if rows.is_empty() {
         let none = kit::NoMatches::new(id(key, "search"), "entries", &search.words);
-        layer = layer.child(none);
+        matches = matches.child(none);
     }
     for item in rows {
         let entry = &index.items[item].entry;
@@ -389,15 +420,27 @@ fn results(root: &mut SplatRoot, key: &TileKey, cx: &mut Context<SplatRoot>) -> 
             take(root, &target, id, window, cx);
         });
         let id = format!("screen-found-{}-{}", key.tile, entry.path);
+        let selected = chosen == Some(entry.id);
         let row = kit::Row::new(ElementId::Name(id.into()), name)
-            .selected(chosen == Some(entry.id))
+            .selected(selected)
             .height(Density::Scan.row())
             .on_click(press)
+            .children((selected && reveal).then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
             .child(words);
-        layer = layer.child(row);
+        matches = matches.child(row);
     }
-    let layer = layer.children(search.more().then(|| kit::help(MORE_MATCH)));
-    Some(layer.into_any_element())
+    let list = kit::scroll_column(id(key, "matches"), matches).fit();
+    let hint = search
+        .more()
+        .then(|| kit::help(MORE_MATCH).p(S).flex_none());
+    Some(move |layer: Div| {
+        layer
+            .flex()
+            .flex_col()
+            .children(refused)
+            .child(list)
+            .children(hint)
+    })
 }
 
 enum Row {
@@ -426,9 +469,7 @@ fn take(root: &mut SplatRoot, key: &TileKey, id: Uuid, window: &mut Window, cx: 
     };
     let one = match row_of(&index, tile, id, search.replaces.is_some()) {
         Row::Blocked(_) => {
-            // A second Enter must not take another result.
-            search.chosen = Some(id);
-            search.focus = true;
+            search.refuse(id, None);
             return;
         }
         Row::Free(one) | Row::Pinned(one) => one,
@@ -442,7 +483,7 @@ fn take(root: &mut SplatRoot, key: &TileKey, id: Uuid, window: &mut Window, cx: 
             let entry = Kind::Entry(Pin::of(&index, one));
             match root.app.screen.set_kind(&tab, &was, entry) {
                 Ok(()) => close(root, key, window, cx),
-                Err(why) => search.refused = Some(why),
+                Err(why) => search.refuse(id, Some(why)),
             }
         }
     }

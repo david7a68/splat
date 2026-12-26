@@ -332,6 +332,7 @@ Read the part's doc comment and its callers. See
 | Keep actions beside a selection | [Floating bar](../src/gui/kit/menu.rs) has the same frame as a popup and keeps pane and tab keys active | Place the bar and supply its actions |
 | Offer choices from a button, a status or an icon | [`MenuButton`](../src/gui/kit/menu.rs) shows a scroll bar for a long list and brings the focused choice into view | Give stable keys, labels and any identifying details. Use `menu::row_shortcuts` for a row with its own controls |
 | Open a menu at a point | [`LayerMenu::at`](../src/gui/kit/menu.rs) fits the menu inside the window | Supply a point relative to the parent and the actions |
+| Show matches beside a search on the page | [`Hosted::suggestions`](../src/gui/kit/picker.rs) for picker rows or [`layer::suggestions`](../src/gui/kit/layer.rs) for a list with its own commands. The list yields to menus and dialogs | Supply the search or its group as the focus owner. Keep the words and selected row while the list is hidden |
 | Drag an object | [`drag::source`](../src/gui/kit/drag.rs) shows a chip. `drag::in_place` leaves the moving object visible on its own | Choose the payload and draw the object where it will land |
 | Add a result from a list | [`Button::row_add`](../src/gui/kit/button.rs) keeps a quiet plus and Add visible on every row | Name the target and handle the press |
 | Restore a visible control | [`focus::restore_if_visible`](../src/gui/kit/focus.rs) gives a Tab stop the keyboard only when the whole control is in view | Set the fallback focus and request the stop for one frame |
@@ -494,6 +495,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Popover (`menu`) | `MenuButton::popover(id, Button, content)`, `MenuButton::details(id, StatusLink, make)`, `MenuButton::value(id, Value, make)` | Content in a raised layer under a button, a status or a value. As it opens, its first Tab stop takes the keyboard. `menu::takes_keyboard(window, cx)` is true once while the layer opens, for a field that takes the keyboard with its text selected (`Stepper::focus_selected`). Down and Up move between its Tab stops and wrap; with no other stop, they scroll it by a line. Page Up, Page Down, Home and End scroll it. A text field and a key list keep their own keys. A press outside closes it, and a field that has the keyboard acts as when the DM leaves it. Escape closes it and gives the keyboard back to its button |
 | Drop-down (`menu`) | `Dropdown::keyed(id, name, rows, chosen)`, then `.placeholder(..).blocked(Option<reason>).blocked_choice(key, reason).group_at(n).letters().command(MenuItem).trigger_label(key, label).one_line().small().width(px).density(..).focus(bool).track(&handle).on_select(\|&key, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings). Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs: the value, the keyboard and the press follow the key. Give equal package and campaign names distinct folder labels. `letters()` is for a form, where a choice only fills the form: a letter then chooses in the closed menu too. A list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices come from data (`dropdown-from-data`): a new one is a reviewed raise that says what its list grows with. `small()` is for the rail's campaign switcher, which takes two lines, and with `one_line()` for the menus that say what a list shows |
 | Menu that code opens (`menu`) | `menu::row_shortcuts(row, menu_id)` for right-click and the Menu key, `menu::name_menu(name, menu_id, make, window, cx)` for a name with no button for its menu, or `menu::open_popup(id, window, cx)`, then draw `LayerMenu::new(id).top(element).item(MenuItem)` or `menu::layer_for(&id, content, window, cx)` while `menu::is_open(&id, window, cx)`; `.at(point)` for a menu at the pointer; `menu::any_open`, `menu::close_open_popup` | A row's right-click menu, or a question after a roll. It has the kit's keys, outside press and Escape. `top` is a line over the choices |
+| Search suggestions (`layer`) | `layer::suggestions(focused, width, window, cx)`, then `attach(field, &id, fill)` when available | Fits a raised list above or below its field. A press in the list leaves the keyboard with the search. Keep the field in place when the list hides |
 | Raised layer (`menu`, `layer`) | `raised()`; `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::in_window(menu)`, `layer::column_menu(menu, columns)`, `layer::room_start(px)` / `room_end()` | `raised` is the surface of every layer over the page: the fill, the hairline, the corners and the large shadow. Use `menu::floating_bar()` for a toolbar that leaves F6 and Ctrl+Tab active. A layer stays between the sides of its pane; `in_window` lets it use the window. A part that owns a room other than `Pane` and `EdgeColumn` puts `room_start` and `room_end` around its children |
 | Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).focus(bool).open_search(bool).title().on_value(shown, button).search_name(..).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).stacked_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. The list announces its active choice, including the fixed last row. `Detail::Suffix` keeps a folder or number beside a cut name. Cut a long suffix at its start. Use `stacked_rows` to put the facts under the name. Use `open_search(true)` as a form opens to show the choice and focus its search. Escape returns to the choice. See [Pickers](#pickers) |
 | Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_kind(label, action)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(cx)` | The list of a picker without its frame |
@@ -666,6 +668,9 @@ has keyboard focus, and its words are the control's accessible description.
 A picker chooses one object from a list that can grow with the campaign. `Picker` is a button with a
 layer. `Hosted` is the same list beside a field that the page owns.
 
+- For suggestions on the page, use `Hosted::suggestions` or its shared `layer::suggestions` when
+  the page supplies the rows. Show them only while their owner has the keyboard and no menu or
+  dialog is open. Include Cancel in the owner when it stands beside the field.
 - For a `ChoiceList`, use `picker::Indexed::new(read)`. `read` gives the revision and the index
   together, or `None` when there is no index. The picker searches once for each change of the words or
   the revision and reads only the rows in view. The key of a choice is a `kit::Identity`. A number is none: it is
@@ -4729,10 +4734,11 @@ there. While the first read runs, the page is empty. `Pin to DM screen…` shows
   7. The new tile is whole in the view, then as large as can be.
 - An empty grid says `This grid has no tiles. Choose Arrange to add one.`, with an `Arrange this grid` button under it.
 - **The band.** One `Read` row at the page's bottom edge, outside the grid's scroll, holds the grid names, the
-  latest D&D Beyond roll and `Arrange`. While the names need more than a third of the width, the current name
-  opens a menu instead. **Show current section** stands before `Arrange` while that tile is behind another tab. Number names that repeat (`2 · Table`) in the band, previews and pin destinations;
-  Rename opens with the saved name.
-- **Preview.** Hover or keyboard focus on a grid name opens one raised preview above it: the grid's name in
+  latest D&D Beyond roll and `Arrange`. With one grid, its name opens the grid's commands. With several grids
+  whose names need more than a third of the width, the current name opens a menu to switch grids.
+  **Show current section** stands before `Arrange` while that tile is behind another tab. Number names that
+  repeat (`2 · Table`) in the band, previews and pin destinations. Rename opens with the saved name.
+- **Preview.** Hover or keyboard focus on a grid tab opens a preview above it with the grid's name in
   `Strong` and a hairline box for each tile, with the tile's title where a whole line fits. It draws no tile
   content. None shows while a menu is open: the menu of a name stands at the same place.
 - Ctrl+PageDown and Ctrl+PageUp show the next and the previous grid and stop at the ends. Ctrl+1 to Ctrl+9 show
@@ -4985,7 +4991,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   or with `Pin to DM screen…` in the menu of a row (`placement::pin_command`). A Lookup row of a section has
   `Pin section…` (`placement::file_command`). A map of the grid shows each place as a button; its
   menu chooses another grid without a change of the grid in play. Name the entry above it and the place in words
-  (`Below Clues`).
+  (`Below Clues`). The focused map announces the selected destination as the DM moves or changes grids.
 - The centre of a tile adds a tab, an edge splits the tile when each part fits its tabs, and a free area adds a
   tile. The map opens on the place that `Add tile` takes too (`placement::best`).
 - When a tile holds the pin already, its centre offers **Select existing tab**. Choose a free area for a second
@@ -5009,7 +5015,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   for all of them, and a long one before a short one. The count of new rolls has its place beside **Rolls** at all
   times.
   The active tab has the accent underline and the strip's one Tab stop; Left and Right switch from there, and
-  Ctrl+Tab and Ctrl+Shift+Tab anywhere in the tile. `N more` lists every tab when some are hidden.
+  Ctrl+Tab and Ctrl+Shift+Tab anywhere in the tile. The tile announces its active tab and tile number when it
+  gets the keyboard. `N more` lists every tab when some are hidden.
 - **Add tab** offers **Entry** and **Section** first, then each kind, and last the kinds that the grid has. When
   the tile is too small, give the least span the kind needs.
   Play shows the layout controls while the pointer or the keyboard is in the tile and keeps their space.
@@ -5025,8 +5032,12 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   names the files
   (`More than one file has “Wolf”: a.md and b.md. Splat shows none of them. Keep one in Library.`) or says that
   Splat cannot find the entry, with `Replace entry`. A replacement keeps the tab's id and place.
-- **Add tab → Entry** and Alt+N open a search in the strip's place with up to eight results; say when more
-  match. Enter or a press pins the result as the last tab, with Undo. A result that more than one file gives
+- **Add tab → Entry** and Alt+N open a search in the strip's place with up to eight results. Say when more
+  match. Place results below the field or above it when they need more room. Scroll the list to show the
+  selected row and keep the field in place. Leaving the tile hides the results. Return to the tile to
+  see the same words and selected row. Keep a failed replacement's reason and the hint about more
+  matches outside the scrolling list. Enter or a press pins the result as the last tab, with Undo.
+  A result that more than one file gives
   says `In more than one file` and cannot be pinned. An entry that the tile holds already is shown, not added
   again.
 - The body is the read-only Reader with its dice, roll tables and links. A press on a link opens it in Lookup.

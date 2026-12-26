@@ -1,7 +1,7 @@
 use crate::gui::theme::{S, XS};
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, IntoElement, ParentElement, Pixels, Styled, Window,
-    canvas, deferred, point, px,
+    AnyElement, App, Bounds, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Styled, Window, canvas, deferred, point, px,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -156,6 +156,47 @@ pub fn attach(
     )
 }
 
+/// Suggestions belong to a search on the page. Its owner can include a Cancel button.
+pub(crate) struct Suggestions {
+    width: Pixels,
+}
+
+pub(crate) fn suggestions(
+    focused: bool,
+    width: Pixels,
+    window: &Window,
+    cx: &App,
+) -> Option<Suggestions> {
+    (focused && !super::menu::any_open(window, cx)).then_some(Suggestions { width })
+}
+
+impl Suggestions {
+    pub(crate) fn attach<E: IntoElement>(
+        self,
+        field: Div,
+        id: &ElementId,
+        fill: impl FnOnce(Div) -> E + 'static,
+    ) -> Div {
+        placed(
+            field.relative(),
+            id,
+            true,
+            Origin::Suggestions,
+            move |widest, tallest| {
+                let layer = super::raised()
+                    .relative()
+                    .occlude()
+                    .w(self.width.min(widest))
+                    .max_h(tallest)
+                    .overflow_hidden()
+                    .p(XS)
+                    .capture_any_mouse_down(|_, window, _| window.prevent_default());
+                fill(layer).into_any_element()
+            },
+        )
+    }
+}
+
 /// A layer that only shows: the keys go to what is under it, and the pointer too when the layer
 /// does not block it.
 pub fn passive(id: &ElementId, layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static) -> Div {
@@ -194,6 +235,7 @@ fn placed(
 #[derive(Clone, Copy, PartialEq)]
 enum Origin {
     Control,
+    Suggestions,
     Passive,
     Line,
 }
@@ -238,6 +280,12 @@ fn placed_layer(
     let draw = canvas(
         move |_, window, cx| {
             use gpui::AvailableSpace::MaxContent;
+            // A dialog can take the keyboard after the page built its fields in this frame.
+            if origin == Origin::Suggestions
+                && (super::dialog::any_open(window, cx) || super::menu::any_open(window, cx))
+            {
+                return None;
+            }
             let Anchor { trigger, room } = trigger_of(&id, window, cx)?;
             let width = room.size.width;
             let below = (room.bottom() - trigger.bottom() - XS).max(px(0.));

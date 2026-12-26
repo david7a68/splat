@@ -212,9 +212,12 @@ pub(super) fn render(
     let focused = focus.contains_focused(window, cx);
     let has_strip = tile.tabs.len() > 1;
     let tab_names = has_strip.then(|| tabs::Names::of(root, tile, window));
-    let title = match kind.filter(|_| !has_strip) {
-        Some(kind) => super::shown_name(root, kind),
-        None => tile.title(),
+    let title = match (&active, &tab_names) {
+        (Some((tab, _)), Some(names)) => {
+            names.title(tile, &tab.tab).unwrap_or_else(|| tile.title())
+        }
+        (Some((_, kind)), _) => super::shown_name(root, kind),
+        _ => tile.title(),
     };
     // The name of a section changes in play. The tile keeps its own.
     let of = kind.map_or_else(|| title.clone(), |kind| super::live_title(root, kind));
@@ -237,7 +240,7 @@ pub(super) fn render(
     let strip_room = line - CONTROL - settings_room;
     let tab_line = tab_names.map(|names| tabs::Line::of(root, key, names, strip_room, cx));
     let picker = (!arranging)
-        .then(|| tiles::entries::picker(root, key, cx))
+        .then(|| tiles::entries::picker(root, key, width, focused, window, cx))
         .flatten();
     let searching = picker.is_some();
 
@@ -340,11 +343,10 @@ pub(super) fn render(
         controls.push(button.on_click(remove).into_any_element());
     }
 
-    let (heading, overlay) = if let Some((field, results)) = picker {
-        (field, results)
+    let heading = if let Some(field) = picker {
+        field
     } else if let Some(line) = &tab_line {
-        let strip = tabs::strip(root, key, (tile, line), arranging, window, cx);
-        (strip, None)
+        tabs::strip(root, key, (tile, line), arranging, window, cx)
     } else {
         let taken = (kit::IconButton::SIZE + XS) * (quiet.len() + view.actions.len()) as f32;
         let words = shown_title(root, kind, &title, slot.headings, line - taken, window);
@@ -367,7 +369,7 @@ pub(super) fn render(
             }
             None => caption,
         };
-        (caption.into_any_element(), None)
+        caption.into_any_element()
     };
     let mark = view.warning.filter(|_| !searching).map(|words| {
         let status = div()
@@ -460,22 +462,11 @@ pub(super) fn render(
     if let Some(handle) = &find {
         pane = pane.find(handle, "Find in tile");
     }
-    let pane = match (scroll, overlay) {
-        (Some(scroll), None) => pane.scroll_ruled(&scroll).child(content),
-        (scroll, overlay) => {
-            let content = match scroll {
-                Some(scroll) => kit::scroll_column(part("body-scroll"), content)
-                    .tracked(&scroll)
-                    .into_any_element(),
-                None => content,
-            };
-            let body = div()
-                .relative()
-                .size_full()
-                .child(content)
-                .children(overlay);
-            pane.fixed().child(body)
-        }
+    let pane = match scroll {
+        Some(scroll) => pane.scroll_ruled(&scroll).child(content),
+        None => pane
+            .fixed()
+            .child(div().relative().size_full().child(content)),
     };
     let tile_box = div()
         .id(part("box"))

@@ -754,6 +754,14 @@ fn a_tile_goes_to_another_grid() {
     for (width, height) in [crate::gui::WINDOW_SIZE, (960., 640.)] {
         let mut shell = playing_screen("screen-send", (width, height), PLACES);
         let file = shell.screen_file();
+        shell.screen_reader();
+        tab_within(&mut shell, 16, "alt-3", "grid “Table”");
+        for key in ["shift-f10", "menu", "enter"] {
+            shell.press(key);
+            shell.expect_unclipped(Query::menu("Duplicate grid"));
+            shell.press("escape");
+            shell.expect_accessible_focus("grid “Table”");
+        }
         shell.right_click("grid “Table”");
         shell.capture_step("screen-send__01-one-grid");
         shell.click(Query::menu("Duplicate grid"));
