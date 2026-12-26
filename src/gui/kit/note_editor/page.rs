@@ -201,6 +201,12 @@ impl NoteState {
         let scroll = place.min(px(0.));
         let moves = far(scroll, offset.y) || far(place.max(px(0.)), room);
         if moves {
+            // Keeping the paragraph still moves the origin of a click within the note.
+            if matches!(reveal, Some(Reveal::Keep(..)))
+                && let Some((at, _)) = &mut self.last_click
+            {
+                at.y -= place - drawn;
+            }
             self.scroll.set_offset(point(offset.x, scroll));
         }
         let (line, typed) = self.line_in_use(typing, place - drawn, cx);
