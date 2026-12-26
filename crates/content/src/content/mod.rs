@@ -979,6 +979,9 @@ pub fn validate_contents<'a>(
     });
     for entry in entries {
         for key in entry.fields.keys().filter_map(Value::as_str) {
+            if entry.kind == "campaign" && formats::campaign_folder_key(key) == Some(key) {
+                continue;
+            }
             if let Some(field) = key.strip_prefix("splat_")
                 && !IDENTITY_FIELDS.contains(&key)
                 && !EXTRA.contains(field)
