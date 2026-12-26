@@ -119,6 +119,8 @@ pub enum Refused {
 }
 
 pub const OTHER_NOTE: &str = "This file now holds another note.";
+pub const CHANGED_AGAIN: &str =
+    "The file changed again. Nothing was written. Compare both versions, then choose.";
 pub const UNREADABLE: &str =
     "Not saved. This file’s properties cannot be read. Fix them, then save again.";
 
@@ -564,9 +566,15 @@ impl<F: NoteFile> FileDraft<F> {
         Ok(())
     }
 
+    /// A choice covers only the file in the comparison. Load the bytes we checked.
     pub fn reload_keeping_undo(&mut self) -> Result<ReloadUndo, String> {
+        let disk = self.read_for_reload()?;
+        if self.disk() != Some(disk.as_str()) {
+            self.conflict(disk);
+            return Err(CHANGED_AGAIN.into());
+        }
         let undo = self.dropped();
-        self.reload()?;
+        self.load(disk);
         Ok(undo)
     }
 
@@ -586,20 +594,38 @@ impl<F: NoteFile> FileDraft<F> {
         self.meet_file();
     }
 
-    pub fn discard_missing(&mut self) -> ReloadUndo {
+    pub fn discard_missing(&mut self) -> Option<ReloadUndo> {
+        if !self.state.is_missing() {
+            return None;
+        }
+        match self.read_file() {
+            Err(Refused::Missing(_) | Refused::OtherNote) => {}
+            Ok(disk) => {
+                self.conflict(disk);
+                return None;
+            }
+            Err(why) => {
+                self.read_failed(why);
+                return None;
+            }
+        }
         let undo = self.dropped();
         self.base.head().clone_into(&mut self.head);
         self.body.loaded(self.base.words());
         self.revision = next_revision();
         self.gone();
-        undo
+        Some(undo)
+    }
+
+    fn read_for_reload(&mut self) -> Result<OnDisk, String> {
+        self.read_file().map_err(|why| {
+            self.read_failed(why.clone());
+            why.words()
+        })
     }
 
     pub fn reload(&mut self) -> Result<(), String> {
-        let disk = self.read_file().map_err(|why| {
-            self.read_failed(why.clone());
-            why.words()
-        })?;
+        let disk = self.read_for_reload()?;
         self.load(disk);
         Ok(())
     }
@@ -814,6 +840,22 @@ mod tests {
         }
         // A choice acts only on the bytes that the DM saw.
         let newer = format!("{HEAD}Newer.\n");
+        fs::write(&path, &newer).unwrap();
+        let mut reload = draft.clone();
+        assert!(
+            reload.reload_keeping_undo().is_err(),
+            "Reload must not take an unseen edit"
+        );
+        assert_eq!(reload.disk(), Some(&*newer));
+        assert_eq!(reload.body.as_str(), "Mine.\n");
+        let different_head = newer.replace("coast", "river");
+        fs::write(&path, &different_head).unwrap();
+        assert!(reload.reload_keeping_undo().is_err());
+        assert_eq!(reload.disk(), Some(&*different_head));
+        fs::remove_file(&path).unwrap();
+        assert!(reload.reload_keeping_undo().is_err());
+        assert!(reload.state.is_missing());
+        assert_eq!(reload.body.as_str(), "Mine.\n");
         fs::write(&path, &newer).unwrap();
         assert!(draft.overwrite().is_none());
         assert!(draft.disk() == Some(&*newer) && on_disk() == newer);

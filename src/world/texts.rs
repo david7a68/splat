@@ -20,8 +20,7 @@ const RECENT_EDITS: usize = 32;
 pub const CHOOSE_FIRST: &str =
     "The note changed on disk. Choose between your text and the file first.";
 const SAVE_FIRST: &str = "This note has words that are not saved. Save them first, then undo.";
-pub const CHANGED_AGAIN: &str =
-    "The file changed again. Nothing was written. Look at its words below, then choose.";
+pub use crate::note_draft::CHANGED_AGAIN;
 const NOT_OPEN: &str = "This text is no longer open.";
 
 pub fn managed_block(block: &str) -> Option<String> {
@@ -50,6 +49,15 @@ pub(super) fn file_id(relative: &str, text: &str) -> Option<Uuid> {
         (super::role_of(relative, front, None) == Some(super::Role::World))
             .then(|| super::note_id(relative))
     })
+}
+
+pub(super) fn check_owner(relative: &str, text: &str, note: Uuid) -> Result<(), String> {
+    if file_id(relative, text) != Some(note) {
+        return Err(format!(
+            "{relative} now holds another note. Nothing was written."
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug)]
@@ -886,11 +894,7 @@ impl Texts {
         patch: impl FnOnce(&str) -> Result<String, String>,
     ) -> Result<Written, String> {
         let before = self.whole(campaign, relative, note)?;
-        if file_id(relative, &before) != Some(note) {
-            return Err(format!(
-                "{relative} now holds another note. Nothing was written."
-            ));
-        }
+        check_owner(relative, &before, note)?;
         let after = patch(&before)?;
         let written = self.commit(campaign, relative, before, after)?;
         if written.changed() {
@@ -1160,6 +1164,15 @@ mod tests {
         let first = view.snapshot.revision;
         assert!(restored.same_conflict(campaign.id, id, seen_at, first));
         assert!(!restored.same_conflict(campaign.id, id, seen_at.wrapping_sub(1), first));
+        let outside = format!("{head}From disk again.");
+        fs::write(&path, &outside).unwrap();
+        assert!(
+            restored.reload(campaign.id, id).is_err(),
+            "Lookup saw the earlier file"
+        );
+        assert!(!restored.same_conflict(campaign.id, id, seen_at, first));
+        let (_, draft, disk) = restored.comparison(campaign.id, id).unwrap();
+        assert_eq!((&*draft.words, &*disk), ("My draft.", "From disk again."));
         restored.edited(campaign.id, id, Place::World, "My draft. More.");
         assert!(!restored.same_conflict(campaign.id, id, seen_at, first));
         let other = &index.items[index.position(tower_id).unwrap()];
@@ -1186,7 +1199,7 @@ mod tests {
         change.undo(&restored, &campaign).unwrap();
         assert_eq!(
             restored.words(campaign.id, id).as_deref(),
-            Some("From disk.")
+            Some("From disk again.")
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), outside);
 
@@ -1222,7 +1235,7 @@ mod tests {
         assert!(observing.step(campaign.id, id, Place::World, true));
         assert_eq!(
             observing.words(campaign.id, id).as_deref(),
-            Some("From disk.")
+            Some("From disk again.")
         );
         observing.begin_draw();
         observing.poll(Instant::now());

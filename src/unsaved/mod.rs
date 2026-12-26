@@ -785,7 +785,7 @@ impl Splat {
     }
 }
 
-fn open_session(root: &mut SplatRoot, item: Session) {
+pub(crate) fn open_session(root: &mut SplatRoot, item: Session) {
     if let Session::Scene(id) = item
         && let Some(words) = root.app.sessions.lost_scene(id).map(str::to_owned)
     {

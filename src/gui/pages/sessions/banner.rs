@@ -180,6 +180,18 @@ fn compare(root: &SplatRoot, template: bool, seen_at: u64, cx: &Context<SplatRoo
         }))
 }
 
+/// The banner stays available after the panel closes. A panel for a different
+/// session cannot show this comparison, so open the note on its own page.
+fn show_note(root: &mut SplatRoot) {
+    if root.app.page != crate::Page::Sessions && root.app.sessions.gv_panel_takes_words() {
+        if !root.app.sessions.notes_open {
+            root.app.toggle_notes();
+        }
+    } else if !root.app.sessions.notebook_visible() {
+        crate::unsaved::open_session(root, crate::sessions::page::CloseWork::Note);
+    }
+}
+
 fn draft_warning(
     root: &SplatRoot,
     draft: &Draft,
@@ -192,17 +204,24 @@ fn draft_warning(
         None => format!("Template “{}”", crate::sessions::file_stem(&draft.path)),
     };
     let revision = draft.revision();
-    let act = |label: String, act| {
-        button(at, label, false, cx, move |root| {
+    let press = move |act| {
+        move |root: &mut SplatRoot| {
             root.app.sessions.draft_act(template, revision, act);
+            if let Some((seen, ..)) = root.app.sessions.gv_conflict_texts(template) {
+                root.pages.sessions.note.compared[usize::from(template)] = Some(seen);
+                if !template {
+                    show_note(root);
+                }
+            }
             if template {
                 root.app.sessions.templates_list_only = false;
                 root.pages.sessions.focus_template = true;
             } else {
                 super::note::go_on_writing(root);
             }
-        })
+        }
     };
+    let act = |label: String, act| button(at, label, false, cx, press(act));
     let warning = |words: String| kit::Message::new(Tone::Warning, words);
     let message = match &draft.state {
         DraftState::Conflict { seen_at, .. } => {
@@ -235,11 +254,7 @@ fn draft_warning(
             let discard = kit::Button::destructive(id(at, "Discard"), "Discard")
                 .of_line(subject.clone())
                 .density(Density::Read)
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app
-                        .sessions
-                        .draft_act(template, revision, DraftAct::Discard);
-                }));
+                .on_click(kit::clicked(cx, press(DraftAct::Discard)));
             message
                 .action(act("Save my draft as a new file".to_owned(), DraftAct::SaveAgain))
                 .action(discard)

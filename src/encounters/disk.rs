@@ -6,6 +6,7 @@ use super::*;
 pub(super) struct Files<'a> {
     root: &'a Path,
     paths: &'a HashMap<Uuid, Vec<String>>,
+    pub links: &'a content::formats::Readable,
 }
 
 impl<'a> Files<'a> {
@@ -25,11 +26,25 @@ impl<'a> Files<'a> {
             }
             paths
         });
-        Ok(Self { root, paths })
+        Ok(Self {
+            root,
+            paths,
+            links: &snapshot.group_links,
+        })
     }
 
     pub fn claiming(&self, id: Uuid) -> &[String] {
         self.paths.get(&id).map_or(&[], Vec::as_slice)
+    }
+}
+
+impl Encounters {
+    /// Every disk choice checks the files and their current owners together.
+    pub(super) fn review_files(&mut self) -> Result<(&mut Open, Files<'_>), String> {
+        self.read_now()?;
+        let root = &self.active.as_ref().ok_or(STILL_READING)?.path;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        Ok((&mut self.open, Files::new(root, snapshot)?))
     }
 }
 
@@ -75,9 +90,23 @@ impl Conflict {
         baseline: Option<&str>,
         (what, name): (&str, &str),
     ) -> Result<(), String> {
-        let Some(baseline) = baseline else {
-            return Ok(());
-        };
+        if let Some(baseline) = baseline {
+            self.observe(files, path, baseline, what)?;
+            if self.change.is_some() {
+                return Err(changed_on_disk(what, name));
+            }
+        }
+        Ok(())
+    }
+
+    /// A change blocks a write. Restoring a draft only needs to show the change.
+    pub fn observe(
+        &mut self,
+        files: &Files<'_>,
+        path: &mut String,
+        baseline: &str,
+        what: &str,
+    ) -> Result<(), String> {
         self.change = None;
         let read = Self::read_change(files, path, note_id(baseline), what);
         self.unread = read.is_err();
@@ -88,7 +117,7 @@ impl Conflict {
             return Ok(());
         }
         self.change = Some(change);
-        Err(changed_on_disk(what, name))
+        Ok(())
     }
 
     fn read_change(
@@ -131,17 +160,17 @@ impl Conflict {
         path: &mut String,
         id: Uuid,
         what: &str,
-    ) -> Result<Option<Change>, String> {
-        let Some(shown) = &self.change else {
-            return Ok(None);
-        };
+    ) -> Result<Change, String> {
+        let shown = self.change.as_ref().ok_or("Check the file first.")?;
         let current = Self::read_change(files, &shown.path, Some(id), what)?;
         if &current != shown {
             path.clone_from(&current.path);
             self.change = Some(current);
-            return Ok(None);
+            return Err(format!(
+                "{path} changed again. Check the file and choose again."
+            ));
         }
-        Ok(Some(current))
+        Ok(current)
     }
 
     pub fn accept(&mut self) -> Option<Change> {
@@ -223,6 +252,13 @@ pub struct DiskView {
 }
 
 impl DiskView {
+    pub(super) fn with_error(mut self, why: Option<&str>) -> Self {
+        self.error = why
+            .filter(|why| !self.facts.iter().any(|fact| fact == why))
+            .map(str::to_owned);
+        self
+    }
+
     /// The draft for the clipboard. With unfinished fields, the first line stands before the
     /// properties, so nothing reads the copy as a note with old values.
     pub fn copy_text(&self) -> String {

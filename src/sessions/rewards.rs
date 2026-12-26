@@ -51,12 +51,18 @@ impl Rewards {
     }
 
     pub(super) fn open(&mut self, note: &Note) -> Result<Draft, String> {
-        if let Some(mut draft) = self.parked.remove(&note.id)
-            && draft.follow_undo(note)
-        {
-            return Ok(draft);
+        let open = || Draft::open(&note.path, note.id);
+        let std::collections::btree_map::Entry::Occupied(mut parked) = self.parked.entry(note.id)
+        else {
+            return open();
+        };
+        if parked.get_mut().follow_undo(note) {
+            return Ok(parked.remove());
         }
-        Draft::open(&note.path, note.id)
+        // Only the discarded words can follow a file that changed while the note was closed.
+        let mut fresh = open()?;
+        fresh.dropped = parked.remove().dropped;
+        Ok(fresh)
     }
 }
 

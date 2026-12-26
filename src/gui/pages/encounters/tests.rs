@@ -4416,6 +4416,32 @@ fn a_changed_file_shows_the_draft_beside_it() {
     }
     shell.expect_words("An outside edit.");
     shell.capture("encounter-build__16b-compare-source__1200x800");
+    let later = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("An outside edit.", "A second edit.\n\nAn outside edit.");
+    std::fs::write(&path, &later).unwrap();
+    shell.click("Use disk version");
+    shell.settle();
+    let view = shell.encounter_disk().expect("a new comparison after sync");
+    assert_eq!(view.draft, copied);
+    assert_eq!(view.disk.unwrap().1, later);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), later);
+    shell.expect_unclipped("Use disk version");
+    shell.capture("encounter-conflict__changed-again__1200x800");
+    shell.click("Use disk version");
+    shell.settle();
+    let latest = later.replace("A second edit.", "After another sync.");
+    std::fs::write(&path, &latest).unwrap();
+    shell.click("Undo discard of Shrine of Cinders again");
+    shell.settle();
+    let view = shell
+        .encounter_disk()
+        .expect("Undo restores the draft after sync");
+    assert_eq!(view.draft, copied);
+    assert_eq!(view.disk.unwrap().1, latest);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), latest);
+    shell.expect_unclipped("Use disk version");
+    shell.capture("encounter-conflict__undo-after-sync__1200x800");
     shell.click_through(&["Overwrite with my draft", "Replace file"]);
     assert!(shell.encounter_disk().is_none());
     assert!(!shell.encounter_dirty(), "Overwrite saved the draft");
@@ -4673,6 +4699,26 @@ fn unfinished_forms(name: &'static str, seed: Seed, take_file: bool) {
     shell.replace_in("Hit points", "23");
     shell.click("Save creature");
     shell.expect_unclipped("Compare source text");
+    let (file, shown) = &outside[1];
+    let later = format!("{shown}\nThe gate opens.\n");
+    std::fs::write(file, &later).unwrap();
+    shell.click("Use disk version");
+    shell.settle();
+    assert!(
+        shell.creature_open(),
+        "the second edit keeps the creature draft"
+    );
+    assert_eq!(shell.creature_form().unwrap().0.body, markdown);
+    let view = shell
+        .read_app(|app| app.encounters.creature_disk())
+        .unwrap();
+    assert_eq!(view.disk.unwrap().1, later);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), later);
+    // Going back to the first file is another change.
+    std::fs::write(file, shown).unwrap();
+    shell.click("Use disk version");
+    shell.expect_unclipped("Use disk version");
+    shell.capture("encounter-unfinished__creature-changed-again__1200x800");
     shell.click_through(&["Use disk version", "Clear item", "Save encounter"]);
     shell.expect_unclipped("Compare source text");
     files_unchanged();

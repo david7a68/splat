@@ -1559,6 +1559,17 @@ fn world_edit_round_trip() {
     shell.expect_bounds("Use disk version", "a disk edit waits for the DM's choice");
     shell.capture("world-edit-round-trip__01-other-value__1200x800");
     expect_disk(&path, &outside, "nothing written");
+    let outside = outside.replace("fled", "returned");
+    std::fs::write(&path, &outside).unwrap();
+    shell.click("Use disk version");
+    shell.settle();
+    assert!(
+        editing(&mut shell),
+        "the field changed again before the choice"
+    );
+    shell.expect_contains("The file now has “returned” for Status.");
+    shell.expect_unclipped("Use disk version");
+    shell.capture("world-edit-round-trip__02-new-value__1200x800");
     shell.click("Use disk version");
     expect_disk(&path, &outside, "Reload writes nothing");
     assert!(!shell.has_target("Use disk version"));
@@ -2681,6 +2692,16 @@ fn world_text_is_written_where_it_is_read() {
     assert!(shell.clipboard_text().is_some_and(|words| {
         words.contains(" Mine. Still here. And here.") && !words.contains(" Theirs.")
     }));
+    shell.click("Hide comparison");
+    shell.expect_unclipped("Compare changes");
+    let unseen = format!("{outside}The harbour closes.\n");
+    std::fs::write(&path, &unseen).unwrap();
+    shell.click("Overwrite with my draft");
+    shell.settle();
+    expect_disk(&path, &unseen, "a refused overwrite keeps the file");
+    shell.expect_unclipped("Hide comparison");
+    shell.expect_contains("The harbour closes.");
+    shell.capture("world-text__overwrite-refused__1200x800");
     let outside = format!("{outside}Another outside line.\n");
     std::fs::write(&path, &outside).unwrap();
     shell.click("Overwrite with my draft");
@@ -2709,6 +2730,23 @@ fn world_text_is_written_where_it_is_read() {
     let again = outside.replace("Theirs.", "Theirs again.");
     std::fs::write(&path, &again).unwrap();
     shell.press("ctrl-s");
+    let mine = draft(&mut shell, iselle).unwrap();
+    if shell.has_target("Hide comparison") {
+        shell.click("Hide comparison");
+    }
+    shell.expect_unclipped("Compare changes");
+    let again = again.replace("Keeps a map. Theirs again.", "Sailed west.");
+    std::fs::write(&path, &again).unwrap();
+    shell.click("Use disk version");
+    shell.settle();
+    assert_eq!(
+        draft(&mut shell, iselle),
+        Some(mine),
+        "a second sync keeps the draft"
+    );
+    shell.expect_unclipped("Use disk version");
+    shell.expect_contains("Sailed west.");
+    shell.capture("world-text__changed-again__1200x800");
     shell.click("Use disk version");
     expect_disk(&path, &again, "Reload writes nothing");
     assert!(

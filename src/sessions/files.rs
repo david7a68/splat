@@ -177,10 +177,14 @@ impl Sessions {
         left: Left,
     ) {
         let revision = self.draft_for(&key).map(|draft| draft.revision());
+        let writes = matches!(left, Left::Overwrote(_));
         self.left()
             .insert(key.clone(), (left, revision.unwrap_or_default()));
         self.acts.done(key.clone(), words, undo, move |s| {
-            if let Some(id) = owner {
+            // A missing file can still get its draft back. Only Undo overwrite writes it.
+            if let Some(id) = owner
+                && (writes || s.gv_note_of(id).is_some())
+            {
                 s.single_note(id)
                     .map_err(|fault| fault.words().to_owned())?;
             }
@@ -246,16 +250,17 @@ impl Sessions {
                 if draft.reload_keeping_undo().is_ok() {
                     let words = match template {
                         true => {
-                            "Reloaded from disk. Undo before you edit, open another template or change the file."
+                            "Reloaded from disk. Undo before you edit or open another template."
                         }
-                        false => "Reloaded from disk. Undo before you edit or change the file.",
+                        false => "Reloaded from disk. Undo before you edit the note.",
                     };
                     left = Some((Left::Dropped, words, "reload"));
                 }
             }
             DraftAct::Discard => {
-                draft.discard();
-                left = Some((Left::Dropped, "Draft discarded.", "discard of"));
+                if draft.discard() {
+                    left = Some((Left::Dropped, "Draft discarded.", "discard of"));
+                }
             }
             DraftAct::SaveAgain => draft.save_again(),
             DraftAct::SaveMoved => draft.save_moved(),
@@ -505,11 +510,18 @@ impl Sessions {
         if self.template_locked() {
             return self.template.as_deref() == Some(name);
         }
-        self.template = Some(name.to_owned());
         let path = self
             .listed_template(name)
-            .and_then(|template| template.path.as_deref());
-        self.template_draft = path.and_then(|path| Draft::without_id(path).ok());
+            .and_then(|template| template.path.clone());
+        if self.template.as_deref() == Some(name)
+            && let Some(draft) = &mut self.template_draft
+            && path.as_ref() == Some(&draft.path)
+        {
+            draft.follow_disk();
+            return true;
+        }
+        self.template_draft = path.and_then(|path| Draft::without_id(&path).ok());
+        self.template = Some(name.to_owned());
         true
     }
 
