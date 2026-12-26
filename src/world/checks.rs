@@ -523,7 +523,7 @@ mod tests {
                     "Kabrigar",
                     "splat_type: location",
                     &format!(
-                        "The capital of [[Kaun]]. See [[St.Elia]] and [[map.PNG]].\n\n- {said}\n- About 90 years ago, Kaun won its revolt.\n- [ ] Who rules it now?\n- [x] Is it cold?\n\n## Open questions\n\nNobody knows this yet.\n\n- Who pays the ringers\n- [ ] Who has the key?\n\n## Log\n\n- Session 1: Burned 2 days ago.\n"
+                        "The capital of [[Kaun]]. See [[St.Elia]], [[map.PNG]] and [[Bestiary.html]].\n\n- {said}\n- About 90 years ago, Kaun won its revolt.\n- [ ] Who rules it now?\n- [x] Is it cold?\n\n## Open questions\n\nNobody knows this yet.\n\n- Who pays the ringers\n- [ ] Who has the key?\n\n## Log\n\n- Session 1: Burned 2 days ago.\n"
                     ),
                 ),
             ),
