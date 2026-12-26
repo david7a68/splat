@@ -5188,6 +5188,78 @@ fn the_note_draws_embeds_and_follows_links() {
     assert!(!shell.lookup_open(), "there is no file at that path");
 }
 
+/// A key that finishes a composition must not act on the match under it.
+#[test]
+fn a_composition_keeps_the_match_in_both_find_fields() {
+    use crate::gui::kit::field;
+
+    let note = "East gate. West gate. North gate.";
+    for composing in [false, true] {
+        for name in ["Find", "Replace with"] {
+            for key in [
+                "escape",
+                "enter",
+                "shift-enter",
+                "ctrl-enter",
+                "ctrl-alt-enter",
+            ] {
+                let mut shell = Shell::new("session-find-keys", Seed::Campaign);
+                new_session_on_page(&mut shell, TITLE);
+                set_note(&mut shell, note);
+                shell.focus_note_at(0);
+                shell.press("ctrl-h");
+                let find = name == "Find";
+                shell.replace_in(
+                    "Replace with",
+                    if composing && !find { "ban" } else { "bank" },
+                );
+                shell.replace_in("Find", if composing && find { "gat" } else { "gate" });
+                if !find {
+                    shell.click(name);
+                    shell.press("end");
+                }
+                shell.expect_words("1 of 3");
+                if composing {
+                    let last = if find { "e" } else { "k" };
+                    shell.update(|_, window, cx| field::compose_in_focused_field(last, window, cx));
+                }
+                shell.expect_focus(name);
+                assert_eq!(
+                    shell.update(|_, window, _| field::composing(window)),
+                    composing
+                );
+                shell.press(key);
+                let case = format!("{key} in {name}");
+                if !composing {
+                    match key {
+                        "escape" | "ctrl-enter" => {
+                            shell.expect_no_target("Close find", &case);
+                            shell.insert_text("bank");
+                            shell.expect_note("East bank. West gate. North gate.", &case);
+                        }
+                        "enter" if find => shell.expect_words("2 of 3"),
+                        "shift-enter" => shell.expect_words("3 of 3"),
+                        "enter" => shell.expect_note("East bank. West gate. North gate.", &case),
+                        "ctrl-alt-enter" => {
+                            shell.expect_note("East bank. West bank. North bank.", &case)
+                        }
+                        _ => unreachable!(),
+                    }
+                    continue;
+                }
+                shell.expect_note(note, &case);
+                shell.expect_target("Close find", &case);
+                shell.expect_focus(name);
+                assert!(shell.shows_text("1 of 3"), "{case} moved to another match");
+                if key == "escape" {
+                    shell.press("escape");
+                    shell.expect_no_target("Close find", "the next Escape closes the bar");
+                }
+            }
+        }
+    }
+}
+
 /// The page's own rules for the editor: line endings, Source, and what ends the text history.
 #[test]
 fn a_reload_ends_the_text_history() {
