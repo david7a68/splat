@@ -5550,7 +5550,8 @@ apply](#how-settings-apply) for saving.
   campaign. It never opens a campaign when the DM asked to make one: a click does the act that the button had
   when the mouse went down. The line about the folder keeps its room when it has no words, so no button moves
   then. A name in use gives a warning and no lock. A folder that copies a known campaign offers `Add as a new
-  campaign`. `Cancel` closes the form, with Undo.
+  campaign`. Before changing any file, check that the session and run folders are inside the copy and use
+  no symbolic links. If a setting fails, name it and keep the form open. `Cancel` closes the form, with Undo.
 - **The first campaign.** Before it, each page that needs a campaign shows one start page without a page header:
   `Welcome to Splat`, what Splat is for, and the form without `Cancel`. The form asks for a name only. `Folder`
   comes with the first letter of the name, or with a folder that the DM chose. Three other ways in stand below

@@ -332,6 +332,40 @@ impl NewIdentities {
     }
 }
 
+/// A new campaign must not write sessions or fights through a path back to the original.
+fn check_copy_storage(root: &Path, manifest: &Entry) -> Result<(), String> {
+    use crate::session_notes::{DEFAULT_FOLDER, FOLDER_FIELD};
+    use splat_campaign::campaign::StorageFolder::{Runs, Sessions};
+    let campaign = Campaign::local(manifest.id, &manifest.name, root);
+    for (kind, field, default) in [
+        (Sessions, FOLDER_FIELD, DEFAULT_FOLDER),
+        (Runs, "splat_run_folder", "Encounter Runs"),
+    ] {
+        let invalid = || {
+            format!(
+                "In the copied {}, set {field} to a folder inside the copy. Use a path without symbolic links.",
+                manifest.path
+            )
+        };
+        let name = manifest
+            .fields
+            .get(field)
+            .map_or(Some(default), Value::as_str);
+        let path = campaign
+            .storage_folder(name.ok_or_else(invalid)?, kind)
+            .map_err(|_| invalid())?;
+        let relative = path
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or_else(invalid)?;
+        if !relative.is_empty() {
+            note_path(root, relative).map_err(|_| invalid())?;
+        }
+    }
+    Ok(())
+}
+
 /// A copied folder registered beside its original: every note has a new identity.
 pub struct PackageCopy {
     pub module: Module,
@@ -375,6 +409,9 @@ impl PackageCopy {
             };
             return Err(format!("The copied folder must have one {manifest} file."));
         };
+        if kind == "campaign" {
+            check_copy_storage(&root, manifest)?;
+        }
         let ids: BTreeMap<_, _> = entries
             .iter()
             .map(|e| (e.id, crate::hermetic::new_uuid()))
