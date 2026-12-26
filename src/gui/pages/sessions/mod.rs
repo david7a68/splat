@@ -22,6 +22,7 @@ pub(crate) use note::{edited as note_edited, init, stepped as note_stepped};
 #[cfg(test)]
 pub(crate) mod tests;
 
+use crate::design::Acts;
 use crate::encounter_run::{Run, SavedRunInfo};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::settings::ProcessingSettings;
@@ -74,7 +75,7 @@ pub(crate) fn poll(root: &mut SplatRoot) {
     let previous = std::mem::replace(&mut root.pages.sessions.waiting, now);
     if let Some(why) = previous.filter(|_| now.is_none()) {
         // A different refusal can have taken its place on either page.
-        fn end_wait<W>(acts: &mut crate::design::acts::Acts<W>, why: &str) {
+        fn end_wait<W>(acts: &mut Acts<W>, why: &str) {
             if acts.refusal() == Some(why) {
                 acts.take_refusal();
             }
