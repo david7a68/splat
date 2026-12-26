@@ -2374,7 +2374,11 @@ encounters below; each opens in Lookup.
 `Choose the new folder…` and `Create campaign folder`. The second action asks first, with `Cancel`
 selected. `Create empty folder` says it will not restore the notes. A folder above the campaign gives the folder
 that holds its `Campaign.md`, here and in the form that adds a campaign, so no note goes above it. A chosen folder with
-other notes of Splat is the campaign's own and stays. With more than one `Campaign.md` that fits, or one in the chosen
+other notes of Splat is the campaign's own and stays, unless a separate package also sits beside the campaign.
+In that case, Splat names the package and asks for the campaign folder. If a second campaign appears inside an
+open campaign, Splat names its file and keeps its notes out of the open campaign. The other campaign
+keeps its folder even while the open campaign’s own `Campaign.md` is missing.
+With more than one `Campaign.md` that fits, or one in the chosen
 folder that Splat cannot read, Splat names them and changes nothing. For a missing `Campaign.md`, `Write Campaign.md again`
 writes the copy that Splat last read. With no copy, `Write a new Campaign.md` makes one with the default
 packages. Both have Undo. When `Campaign.md` cannot be read, offer `Repair Campaign.md in Library` and

@@ -307,7 +307,7 @@ impl NewIdentities {
         let made = self.edits.files.iter().zip(&self.redirects.replacements);
         let gone = made.filter(|(_, id)| !there.contains(id));
         let gone: Vec<_> = gone.map(|((_, path), id)| (path, id.to_string())).collect();
-        let folder = content::read_folder(&campaign.path)?;
+        let folder = campaign.read_folder()?;
         let (mut files, mut names) = (Vec::new(), Vec::new());
         for entry in &folder.entries {
             if ["encounter", "encounter_group"].contains(&&*entry.kind) {
@@ -1346,7 +1346,7 @@ impl Catalogue {
         let folders = modules
             .iter()
             .map(|module| content::read_folder(&module.path))
-            .chain(campaign.map(|campaign| content::read_folder(&campaign.path)))
+            .chain(campaign.map(Campaign::read_folder))
             .collect();
         Self::from_folders(modules, campaign, folders)
     }
@@ -1356,7 +1356,7 @@ impl Catalogue {
         modules: &[Module],
         campaign: &Campaign,
     ) -> Result<(CampaignDocument, Arc<Self>), String> {
-        let own = content::read_folder(&campaign.path)?;
+        let own = campaign.read_folder()?;
         let mut document = CampaignDocument::from_folder(campaign, &own)?;
         let packages = modules.iter().map(|m| content::read_folder(&m.path));
         let folders = packages.chain([Ok(own)]).collect();
@@ -1365,7 +1365,7 @@ impl Catalogue {
         Ok((document, catalogue))
     }
 
-    pub fn from_folders(
+    pub(crate) fn from_folders(
         modules: &[Module],
         campaign: Option<&Campaign>,
         folders: Vec<Result<Arc<content::Folder>, String>>,
@@ -1584,29 +1584,12 @@ impl Catalogue {
             entries: Vec::new(),
             private: true,
         });
-        let others = other_campaigns(folder, campaign.id);
+        for path in &folder.other_campaigns.files {
+            self.foreign_file(campaign, path, "another campaign");
+        }
         for entry in folder.entries.iter().cloned() {
-            let shared = entry.kind == "package" && !campaign_package::is_manifest(&entry);
-            if shared && of_another(&others, &entry) {
-                continue;
-            }
-            if shared || others.iter().any(|other| other.path == entry.path) {
-                let what = if shared {
-                    "a package"
-                } else {
-                    "another campaign"
-                };
-                let file = Path::new(&entry.path);
-                let beside = file.parent() == Some(Path::new(""));
-                let beside = beside || campaign_package::in_folder(&entry.path);
-                let it = if beside { "it" } else { "its folder" };
-                let words = format!(
-                    "{} is the file of {what}. Move {it} out of this campaign folder.",
-                    entry.path
-                );
-                self.error_files
-                    .insert(words.clone(), vec![campaign.path.join(file)]);
-                self.errors.push(words);
+            if entry.kind == "package" && !campaign_package::is_manifest(&entry) {
+                self.foreign_file(campaign, &entry.path, "a package");
                 continue;
             }
             if entry.kind == "campaign" {
@@ -1635,6 +1618,16 @@ impl Catalogue {
         }
         self.modules.extend(package);
         Ok(())
+    }
+
+    fn foreign_file(&mut self, campaign: &Campaign, path: &str, what: &str) {
+        let beside = Path::new(path).parent() == Some(Path::new(""));
+        let beside = beside || campaign_package::in_folder(path);
+        let it = if beside { "it" } else { "its folder" };
+        let words = format!("{path} is the file of {what}. Move {it} out of this campaign folder.");
+        self.error_files
+            .insert(words.clone(), vec![campaign.path.join(path)]);
+        self.errors.push(words);
     }
 
     /// The names of the packages for one act. Splat reads the package files again, because a
@@ -1918,23 +1911,7 @@ impl Closure {
 }
 
 fn campaign_manifest(root: &Path, expected: Option<Uuid>) -> Result<Option<Entry>, String> {
-    campaign_manifest_in(&*content::read_folder(root)?, expected)
-}
-
-/// The files of other campaigns below the campaign with this ID. They stop only themselves.
-fn other_campaigns(folder: &content::Folder, own: Uuid) -> Vec<&Entry> {
-    let campaigns = || folder.entries.iter().filter(|e| e.kind == "campaign");
-    if !campaigns().any(|e| e.id == own) {
-        return Vec::new();
-    }
-    campaigns().filter(|e| e.id != own).collect()
-}
-
-/// Whether the package is in the folder of one of these campaigns, as its Campaign Package is.
-fn of_another(others: &[&Entry], package: &Entry) -> bool {
-    let folders = others.iter().filter_map(|e| Path::new(&e.path).parent());
-    let mut folders = folders.filter(|folder| !folder.as_os_str().is_empty());
-    folders.any(|folder| Path::new(&package.path).starts_with(folder))
+    campaign_manifest_in(&*content::read_campaign(root, expected)?, expected)
 }
 
 fn campaign_manifest_in(
@@ -1947,18 +1924,27 @@ fn campaign_manifest_in(
         return Err(errors.collect::<Vec<_>>().join("\n"));
     }
     let manifests: Vec<_> = entries.iter().filter(|e| e.kind == "campaign").collect();
+    // A campaign can contain another package by mistake. A package outside the
+    // campaign's own folder is evidence the chosen parent is not that campaign.
+    if expected.is_none() && manifests.len() <= 1 {
+        let folder = manifests
+            .first()
+            .and_then(|entry| Path::new(&entry.path).parent());
+        let separate = |entry: &&Entry| {
+            entry.kind == "package"
+                && !campaign_package::is_manifest(entry)
+                && folder.is_none_or(|own| !Path::new(&entry.path).starts_with(own))
+        };
+        if let Some(package) = entries.iter().find(separate) {
+            return Err(format!(
+                "This folder has a package: {}. Choose another folder for the campaign.",
+                package.path
+            ));
+        }
+    }
     let mut own = manifests.iter().filter(|entry| Some(entry.id) == expected);
     match (&manifests[..], own.next(), own.next()) {
-        ([], ..) => {
-            let shared = |e: &&Entry| e.kind == "package" && !campaign_package::is_manifest(e);
-            match entries.iter().find(shared) {
-                Some(package) if expected.is_none() => Err(format!(
-                    "This folder has a package: {}. Choose another folder for the campaign.",
-                    package.path
-                )),
-                _ => Ok(None),
-            }
-        }
+        ([], ..) => Ok(None),
         ([only], ..) => Ok(Some((*only).clone())),
         (_, Some(own), None) => Ok(Some((*own).clone())),
         (all, ..) => Err(more_than_one("campaign", all)),
@@ -2283,7 +2269,7 @@ impl CampaignDocument {
     }
 
     pub fn load(campaign: &Campaign) -> Result<Self, String> {
-        let folder = content::read_folder(&campaign.path)?;
+        let folder = campaign.read_folder()?;
         Self::from_folder(campaign, &folder)
     }
 
@@ -2404,9 +2390,7 @@ impl CampaignDocument {
             }
             (Some(Selection::Selected { entries }), None) => !entries.is_empty(),
         };
-        if less
-            && let Some(path) = content::read_folder(&self.campaign.path)?.may_require_anything()
-        {
+        if less && let Some(path) = self.campaign.read_folder()?.may_require_anything() {
             return Err(format!("Fix {path} first."));
         }
         Ok(now)
@@ -2534,7 +2518,7 @@ fn selections_of(entry: &Entry) -> Result<Vec<PackageSelection>, String> {
 }
 
 pub fn check_destination(root: &Path, id: Uuid, private: bool) -> Result<(), String> {
-    let folder = content::read_folder(root)?;
+    let folder = content::read_campaign(root, private.then_some(id))?;
     let (kind, file) = if private {
         ("campaign", "Campaign.md")
     } else {
@@ -4695,6 +4679,7 @@ mod tests {
         for (path, name, kind) in [
             ("Old/Campaign.md", "Old table", "campaign"),
             ("Old/Campaign Package/Package.md", "Old package", "package"),
+            ("Old/Rules/Magic.md", "Old magic", "rule"),
             ("Campaign Package/Package.md", "Own package", "package"),
             (
                 "Campaign Package/Package (conflict).md",
@@ -4707,11 +4692,31 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, note_text(name, kind, Some("other"))).unwrap();
         }
+        let write = |path: &str, words: &str| fs::write(temp.path().join(path), words).unwrap();
+        // A copy under Old must not make the original look like a duplicate.
+        fs::create_dir(temp.path().join("Older")).unwrap();
+        let watch = note_text("Watch", "creature", None);
+        write("Older/Watch.md", &watch);
+        write("Old/Watch.md", &watch);
+        write("Old/Alehouse.md", "Words of the other campaign.");
+        write("Old/Broken.md", "---\nsplat_id: [\n---\n");
+        write("Old/Map.png", "Map");
+        write("Older/Board.png", "Board");
         let document = CampaignDocument::load(&campaign).unwrap();
         assert_eq!(document.campaign.id, campaign.id);
         let found = CampaignDocument::discover(temp.path());
         let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
         assert!(catalogue.entries.contains_key(&campaign.id));
+        let paths = catalogue.entries.values().filter(|item| item.private);
+        let paths: Vec<_> = paths.map(|item| item.entry.path.as_str()).collect();
+        assert!(
+            paths.contains(&"Older/Watch.md"),
+            "the open campaign keeps its note: {paths:?}"
+        );
+        assert!(
+            !paths.iter().any(|path| path.starts_with("Old/")),
+            "{paths:?}"
+        );
         let mut errors = catalogue.errors.clone();
         errors.sort();
         assert_eq!(
@@ -4723,11 +4728,112 @@ mod tests {
             ]
         );
         assert_eq!(check_destination(temp.path(), campaign.id, true), Ok(()));
+        let check_library = || {
+            let library = crate::library::load_all(&[], Some(&campaign)).unwrap();
+            let mut paths = library.notes.iter().map(|note| note.path.as_str());
+            assert!(paths.clone().any(|path| path == "Older/Watch.md"));
+            assert!(
+                !paths.any(|path| path.starts_with("Old/")),
+                "Old is a separate campaign"
+            );
+            library
+        };
+        check_library();
+        let lookup = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let check = |index: &crate::lookup::ContentIndex| {
+            let mut paths = index.items.iter().map(|item| item.entry.path.as_str());
+            assert!(paths.clone().any(|path| path == "Older/Watch.md"));
+            assert!(!paths.any(|path| path.starts_with("Old/")));
+            assert!(index.broken_world.is_empty());
+            assert_eq!(index.image("Map.png"), crate::world::ImageFound::Missing);
+            assert_eq!(
+                index.image("Board.png"),
+                crate::world::ImageFound::Found(&temp.path().join("Older/Board.png"))
+            );
+        };
+        check(&lookup);
+        write("Old/More.md", "Brought by sync after the first read.");
+        let added = BTreeSet::from(["Old/More.md".into()]);
+        let lookup = lookup.followed(&added).unwrap();
+        check(&lookup);
+
+        // The open campaign's file can go away while sync brings another campaign.
+        let own = temp.path().join("Campaign.md");
+        let words = fs::read(&own).unwrap();
+        fs::remove_file(&own).unwrap();
+        assert!(
+            check_library()
+                .issues(None)
+                .rows
+                .iter()
+                .any(|issue| issue.words.contains("Campaign.md is missing"))
+        );
+        let lookup = lookup
+            .followed(&BTreeSet::from(["Campaign.md".into()]))
+            .unwrap();
+        check(&lookup);
+        write(
+            "Older/Campaign.md",
+            &note_text("Older", "campaign", Some("older")),
+        );
+        let changed = BTreeSet::from(["Older/Campaign.md".into()]);
+        let hidden = lookup.followed(&changed).unwrap();
+        assert!(
+            !hidden
+                .items
+                .iter()
+                .any(|item| item.entry.path == "Older/Watch.md")
+        );
+        assert_eq!(hidden.image("Board.png"), crate::world::ImageFound::Missing);
+        fs::remove_file(temp.path().join("Older/Campaign.md")).unwrap();
+        check(&hidden.followed(&changed).unwrap());
+
+        write(
+            "Campaign.md",
+            &note_text("Wrong", "campaign", Some("wrong")),
+        );
+        let why = Catalogue::load(&[], Some(&campaign)).err().unwrap();
+        assert!(why.contains("different ID"), "{why}");
+        fs::write(own, words).unwrap();
         // The same folder opens again on another computer when it holds one campaign.
         assert!(found.is_err(), "two campaigns: the DM chooses the folder");
         fs::remove_dir_all(temp.path().join("Old")).unwrap();
         let found = CampaignDocument::discover(temp.path()).unwrap();
         assert_eq!(found.map(|found| found.id), Some(campaign.id));
+    }
+
+    #[test]
+    fn moving_the_campaign_file_changes_which_creature_a_group_can_use() {
+        let (dir, campaign) = temp_campaign(campaign);
+        let root = dir.path();
+        let shared = root.join("Admin");
+        fs::create_dir(&shared).unwrap();
+        let own = root.join("Campaign.md");
+        let inside = shared.join("Campaign.md");
+        fs::rename(&own, &inside).unwrap();
+        fs::write(
+            shared.join("Old.md"),
+            note_text("Old", "campaign", Some("old")),
+        )
+        .unwrap();
+        let wolf = note_text("Wolf", "creature", None);
+        let target = content::uses::UseTarget::Id(note_id(&wolf).unwrap());
+        fs::write(shared.join("Wolf.md"), wolf).unwrap();
+        let group = format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter_group\nsplat_name: Pack\nsplat_side: enemies\n---\n\n## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| 2 | [[Wolf]] | | | |\n",
+            Uuid::new_v4()
+        );
+        fs::write(root.join("Pack.md"), group).unwrap();
+        let uses_wolf = || {
+            campaign
+                .read_folder()
+                .unwrap()
+                .users(&target)
+                .any(|path| path == "Pack.md")
+        };
+        assert!(uses_wolf(), "both campaigns have a file in Admin");
+        fs::rename(inside, own).unwrap();
+        assert!(!uses_wolf(), "only the other campaign now owns Admin");
     }
 
     #[test]

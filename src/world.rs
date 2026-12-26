@@ -341,13 +341,15 @@ pub fn indexed_path(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+#[cfg(test)]
 pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
-    scan_after(root, sessions_folder, None)
+    scan_after(root, sessions_folder, &Default::default(), None)
 }
 
-pub(crate) fn scan_after(
+pub fn scan_after(
     root: &Path,
     sessions_folder: &Path,
+    other_campaigns: &splat::content::OtherCampaigns,
     before: Option<&ContentIndex>,
 ) -> Scan {
     let mut scan = Scan::default();
@@ -368,6 +370,12 @@ pub(crate) fn scan_after(
         }
     }
     for path in files {
+        if path
+            .strip_prefix(root)
+            .is_ok_and(|relative| other_campaigns.contains(relative))
+        {
+            continue;
+        }
         if is_image(&path.to_string_lossy()) {
             if let Ok(place) = path.strip_prefix(root) {
                 scan.images.add(&place.to_string_lossy(), path.clone());

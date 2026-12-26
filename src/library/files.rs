@@ -494,7 +494,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
         folders.push(read);
     }
     if let Some(campaign) = campaign {
-        let choices = content::read_folder(&campaign.path).and_then(|folder| {
+        let choices = campaign.read_folder().and_then(|folder| {
             notes.extend(campaign_notes(campaign, &folder)?);
             let document = CampaignDocument::from_folder(campaign, &folder)?;
             folders.push(Ok(folder));
