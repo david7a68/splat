@@ -376,10 +376,16 @@ in Lookup. Bold words inside a link follow that link.
 In the note, **Ctrl+Z** steps back through your edits. For example, type
 a line, then add a saved fight with **Fight**. The first press removes
 the link. The next undoes the typing. A tick on a scene is also an edit.
+Saving keeps this history.
 
-For a move or removal in the plan, use the **Undo** that names the row.
-Undo of a move keeps later typing elsewhere in the note. Rewards, link
-updates and **Carry over** also have named Undo actions. Splat checks the
+**Undo any typing mistakes first.** Moving or removing a plan item,
+adding rewards, updating event links and **Carry over** start a new
+typing history in the note they change. So does loading a version changed
+outside Splat. After that, Ctrl+Z cannot restore earlier words.
+
+Use the **Undo** that names the action to reverse it. For example, Undo
+of a move keeps later typing elsewhere in the note. A named Undo or Redo
+that changes the note also starts a new typing history. Splat checks the
 file first. If it cannot reverse the change safely, it says why.
 
 To delete the open note, select **Delete session** from its menu in the page header.

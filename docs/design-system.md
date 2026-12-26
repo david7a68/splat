@@ -756,9 +756,9 @@ layer. `Hosted` is the same list beside a field that the page owns.
 - A page does not rewrite the bound text while the field has the keyboard (a trim, a format). Keep the
   typed words and store the cleaned value.
 - When the program or another object replaces the field's text, its text Undo ends, so another
-  object's words never come back through Ctrl+Z. A note keeps one history in its draft, and the app's
-  own write is a step of it (see [Notes panel](#notes-panel)). A digit sent to Amount from the roster
-  counts as typing in that field.
+  object's words never come back through Ctrl+Z. The views of a note share its draft’s
+  [typing history](#notes-and-templates). A digit sent to Amount from the roster counts as typing
+  in that field.
 - After a step of the run, the DM's next words in the session note start a paragraph of their own. The
   break is in the same Undo step as those words. Moving the caret, another write or another session
   ends the pending break.
@@ -4120,8 +4120,12 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
   change other words, a style or a link, changes nothing, and the editor says why. `[` a second time, with nothing
   between, opens the link picker for them, as Ctrl+K does.
 - Ctrl+Z and Ctrl+Shift+Z step through the draft's edits over all blocks. A pause of 1.5 seconds, a space after
-  80 bytes, or a paste starts a new step. Adding a fight link from the picker and ticking a scene
-  are edits in this history. A removal from the plan has its own named Undo.
+  80 bytes, or a paste starts a new step. In a session, an edit in the note and a line added
+  through `Draft::insert` both make steps. These include a scene tick and a fight added from the
+  picker. Saving keeps the steps. A separate action that rewrites the note ends both Undo and
+  Redo for typing. Examples include moving or removing a plan item, adding rewards, updating
+  event links and **Carry over**. A named Undo or Redo that rewrites the note also ends the
+  typing history, even for an insertion. Loading another version of the file ends it too.
 
 A key that adds, moves or takes away marks acts only when the note then shows the same words, and each block that
 the DM did not select keeps its kind, level, parent, number and style. An item that begins a list keeps the number
