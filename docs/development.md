@@ -24,8 +24,10 @@ focus while the window draws, the screen reader follows it. Only one node can re
 for the same keyboard owner. The [GPUI Kit patch](../nix/gpui-base.patch)
 uses those same families when it measures line breaks. It also exposes Kit's word, line, drag
 and caret functions so the note editor can use them across blocks. It keeps clicks and drags in a
-text area on whole character boundaries. It passes a field’s warning to the accessible description
-of its input. The patch also resolves the icon directory
+text area on whole character boundaries. It lets the editor update a range of plain text without adding
+a second Undo step or measuring unchanged lines again. In a text area that grows to fit the note, it
+draws the rows in view and keeps the caret and its neighbours ready for the arrow keys. It passes a
+field’s warning to the accessible description of its input. The patch also resolves the icon directory
 to its Nix store path so a copied build can find it after the seed worktree is gone.
 Remove each change when a release includes it.
 

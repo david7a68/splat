@@ -100,6 +100,7 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "s
 # Match the design lint's target features. Otherwise switching between gui-test
 # and workspace tests rebuilds the desktop and its dependency tree.
 proc-macro2.workspace = true
+gpui-base = { path = ".devenv/gpui-kit/crates/base", features = ["layout-counts"] }
 gpui = { version = "0.3.0", features = ["test-support"] }
 gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "test-support"] }
 # The screenshot harness's text system: only Splat's own fonts, so captures do not depend on the

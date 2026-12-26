@@ -17,7 +17,7 @@ use gpui_component::input::{InputEvent, TextDecoration, TextareaState, WrappingI
 use splat_content_ui::note_editor::history::{
     self, BodyRevision, Change, Edit, Placement, Snapshot,
 };
-use splat_content_ui::note_editor::{line_end, line_start};
+use splat_content_ui::note_editor::{common, line_end, line_start};
 use splat_note_editor::table::Cell;
 use splat_note_editor::{
     BlockKind, FreshLine, Managed, NoteByte, NoteModel, Revision, Seat, Selection, Stamped, Taken,
@@ -452,18 +452,24 @@ impl NoteState {
         self.input.read(cx).focus_handle(cx).is_focused(window) || self.focus.is_focused(window)
     }
 
-    /// Where a byte is in the text area.
-    pub(super) fn bounds_at(&self, at: usize, cx: &App) -> Option<Bounds<Pixels>> {
+    fn input_byte(&self, at: usize) -> Option<usize> {
         let model = &self.model;
         if !model.window().holds(at) {
             return None;
         }
-        let at = model.shown(self.open_seat()?.seat(model.byte(at))?);
+        Some(model.shown(self.open_seat()?.seat(model.byte(at))?))
+    }
+
+    /// Where a byte is in the text area.
+    pub(super) fn bounds_at(&self, at: usize, cx: &App) -> Option<Bounds<Pixels>> {
+        let at = self.input_byte(at)?;
         self.input.read(cx).range_to_bounds(&(at..at))
     }
 
     pub(super) fn top_of(&self, at: usize, cx: &App) -> Option<Pixels> {
-        let open = self.bounds_at(at, cx).map(|line| line.top());
+        let open = self
+            .input_byte(at)
+            .and_then(|at| field::AreaLines::top(self.input.read(cx), at));
         open.or_else(|| self.probe.row_top(at))
     }
 
@@ -566,8 +572,7 @@ impl NoteState {
         let lines = view.and_then(|view| field::AreaLines::visible(input, column, view.text.len()));
         let Some(lines) = lines else { return hints };
         for (range, target) in &self.shown_links {
-            let range = range.start.max(lines.shown.start)..range.end.min(lines.shown.end);
-            if range.is_empty() {
+            if range.end <= lines.shown.start || range.start >= lines.shown.end {
                 continue;
             }
             let links = &self.host.links;
@@ -577,7 +582,7 @@ impl NoteState {
             };
             let missing = field::missing_link(&target, links, cx);
             let words = if missing { CHOOSE_HINT } else { LINK_HINT };
-            lines.each(input, &range, |bounds| {
+            lines.each(input, range, |bounds| {
                 let at = bounds.origin - self.origin;
                 let hint = div().id(("note-link-hint", hints.len())).absolute();
                 let hint = hint.left(at.x).top(at.y);
@@ -805,8 +810,14 @@ impl Ed<'_, '_> {
         let key = self.model.seat().map(|seat| (seat, self.model.revision()));
         let reseat = text != shown || self.seated != key;
         if reseat {
-            let words = shown.clone();
-            self.area(|input, window, cx| input.set_value(words, window, cx));
+            if self.seated.is_some() {
+                let (start, suffix) = common(&text, &shown);
+                let range = start..text.len() - suffix;
+                let words = &shown[start..shown.len() - suffix];
+                self.area(|input, window, cx| input.set_value_in(range, words, window, cx));
+            } else {
+                self.area(|input, window, cx| input.set_value(shown.clone(), window, cx));
+            }
             self.seated = key;
         }
         if reseat || text != self.styled.0 {
@@ -961,6 +972,9 @@ impl Ed<'_, '_> {
             .and_then(|cache| history::path(now, cache, asked));
         // Another note's words, or a file that moved: no selection goes on to them.
         let known = path.is_some();
+        if !known {
+            self.seated = None;
+        }
         let path = path.unwrap_or_else(|| {
             let changes = history::changes_between(self.model.source(), &now.words);
             changes.into_iter().map(|change| (change, None)).collect()
