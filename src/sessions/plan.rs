@@ -159,8 +159,22 @@ pub struct Row {
     pub item: Item,
     /// `None` for a rest: its line has no link.
     link: Option<PlanLink>,
-    /// The first line of its encounter.
-    first: bool,
+    /// Its number among the pending lines of this encounter. Zero for a single line.
+    ordinal: usize,
+    pub place: Option<PlanPlace>,
+    paused: Option<Uuid>,
+}
+
+impl Row {
+    fn holds(&self, place: Option<&PlanPlace>) -> bool {
+        let Some(place) = place else {
+            return self.ordinal <= 1;
+        };
+        self.place
+            .as_ref()
+            .is_some_and(|here| here.session == place.session)
+            && self.link.as_ref().is_some_and(|link| link.matches(place))
+    }
 }
 
 pub enum What {
@@ -193,6 +207,8 @@ pub struct LogLine {
 #[derive(Default)]
 pub struct Rows {
     pub list: Vec<Row>,
+    pub(super) carried: Carried,
+    pub(super) started: HashSet<Uuid>,
     pub changes: Vec<LogLine>,
     /// The Timeline events that the note has: it links them, or What happened has a line for them.
     pub in_note: HashSet<String>,
@@ -357,12 +373,9 @@ pub(super) struct Paused<'a> {
 
 impl<'a> Paused<'a> {
     pub(super) fn new(session: Option<Uuid>, carried: &'a Carried, runs: &'a SavedRuns) -> Self {
-        let here = session.into_iter().flat_map(|id| runs.paused_in(id));
-        let here = runs
-            .open()
+        let here = session
             .into_iter()
-            .chain(here)
-            .filter(|r| r.standing == crate::encounter_run::Standing::Unfinished);
+            .flat_map(|id| runs.unfinished_from_plan(id));
         let here = here.filter_map(|run| Some((run, run.plan.as_ref()?, false)));
         let earlier = carried.iter().filter_map(|(id, place)| {
             let run = runs.unique(*id)?;
@@ -427,12 +440,16 @@ pub(super) fn fight_entries(
     entries
 }
 
-/// A play from a plan takes only its own line. Other plays take the first lines left.
+type Choices = HashMap<Uuid, HashMap<Arc<str>, usize>>;
+
+/// A play from this plan takes its own line. Other plays can take only free lines.
 #[derive(Default)]
 pub(super) struct Played {
+    started: HashSet<Uuid>,
     pub(super) counts: BTreeMap<Uuid, usize>,
-    pub(super) chosen: HashMap<Uuid, HashMap<Arc<str>, usize>>,
-    pub(super) single: HashSet<Uuid>,
+    chosen: Choices,
+    continued: Choices,
+    single: HashSet<Uuid>,
 }
 
 fn played_in<'a>(
@@ -447,28 +464,32 @@ fn played_in<'a>(
         if carry && runs.unfinished_with_id(run).is_some() {
             continue;
         }
+        played.started.insert(run);
         let mut files = runs.with_id(run);
         if let Some(file) = files.next()
             && files.all(|other| other.source == file.source && other.plan == file.plan)
         {
-            match local(file, carried) {
-                // A continuation belongs to this session too. Choosing a different
-                // session for round one alone gives it no claim on that plan.
-                Some(place) if event.session != session || Some(place.session) == session => {
-                    if place.single && Some(place.session) == session {
-                        played.single.insert(file.source);
-                    }
-                    played
-                        .chosen
-                        .entry(file.source)
-                        .or_default()
-                        .entry(place.key.clone())
-                        .and_modify(|n| *n = (*n).min(place.copies))
-                        .or_insert(place.copies);
+            let Some(place) = local(file, carried) else {
+                *played.counts.entry(file.source).or_default() += 1;
+                continue;
+            };
+            let choices = if Some(place.session) == session {
+                if place.single {
+                    played.single.insert(file.source);
                 }
-                Some(_) => {}
-                None => *played.counts.entry(file.source).or_default() += 1,
-            }
+                &mut played.chosen
+            } else if event.session != session {
+                &mut played.continued
+            } else {
+                // Playing round one elsewhere does not select a line in that plan.
+                continue;
+            };
+            choices
+                .entry(file.source)
+                .or_default()
+                .entry(place.key.clone())
+                .and_modify(|n| *n = (*n).min(place.copies))
+                .or_insert(place.copies);
         }
     }
     played
@@ -488,19 +509,22 @@ pub(super) fn finished_in(
 /// a choice never takes a line twice.
 pub(super) fn take_played(
     played: &mut Played,
-    targets: &Targets,
-    found: &Resolved<Target>,
+    source: Option<Uuid>,
     link: &PlanLink,
+    waiting: Option<Uuid>,
 ) -> bool {
-    let Some(id) = targets.occurrence_id(found) else {
+    let Some(id) = source else {
         return true;
     };
-    let copies = played
-        .chosen
-        .get(&id)
-        .and_then(|keys| keys.get(link.key.as_str()))
-        .copied();
-    if link.holds(copies, played.single.contains(&id)) {
+    let copies = |choices: &Choices| choices.get(&id)?.get(link.key.as_str()).copied();
+    // Start another fight on this row completes it even if an older setup remains.
+    if link.holds(copies(&played.chosen), played.single.contains(&id)) {
+        return false;
+    }
+    if waiting.is_some() {
+        return true;
+    }
+    if link.holds(copies(&played.continued), false) {
         return false;
     }
     let done = played.counts.get_mut(&id);
@@ -543,13 +567,16 @@ impl Rows {
             runs,
             false,
         );
+        let paused = Paused::new(note.session, &note.carried, runs);
         // A group has one row, however often the plan links it.
         let mut groups = Vec::new();
         let mut read = |link: &PlanLink, scene: bool| {
             let name = &link.name;
             let (found, fight) = (targets.resolve(name), targets.has_fight(name));
+            let source = targets.occurrence_id(&found);
+            let waiting = source.and_then(|id| paused.at(id, link));
             let to_come = match fight {
-                true => !scene && take_played(&mut played, targets, &found, link),
+                true => !scene && take_played(&mut played, source, link, waiting),
                 false => !groups.contains(&found),
             };
             if !to_come {
@@ -572,10 +599,10 @@ impl Rows {
             if !fight {
                 groups.push(found);
             }
-            Some(row)
+            Some((row.0, row.1, waiting))
         };
         let mut list = Vec::new();
-        let (mut seen, mut fights) = (HashMap::new(), HashSet::new());
+        let (mut seen, mut fights) = (HashMap::new(), HashMap::new());
         for entry in fight_entries(note.headings, targets) {
             let item = Item::read(&lines, entry.at);
             let id = item.id(&mut seen);
@@ -583,30 +610,54 @@ impl Rows {
             // A task that does not start with a fight is a scene: the note shows it.
             let scene = entry.line.is_some() && !entry.is_fight_line(targets);
             let rest = planned_rest(entry.line.as_ref());
-            rows.extend(rest.map(|rest| (rest.word().to_owned(), What::Rest(rest), None)));
+            rows.extend(rest.map(|rest| (rest.word().to_owned(), What::Rest(rest), None, None)));
             for link in entry.links {
-                let Some((name, mut what)) = read(&link, scene) else {
+                let Some((name, mut what, waiting)) = read(&link, scene) else {
                     continue;
                 };
                 if let What::Fight(_, day) = &mut what {
-                    let mark = checks::marked(&link.words).1;
-                    *day = mark.and_then(|mark| mark.day_words(book, note.session));
+                    *day = link
+                        .mark
+                        .as_ref()
+                        .and_then(|mark| mark.day_words(book, note.session));
                 }
-                rows.push((name, what, Some(link)));
+                rows.push((name, what, Some(link), waiting));
             }
             let moves = item_span(&lines, item.at).is_some();
-            list.extend(rows.into_iter().enumerate().map(|(nth, row)| Row {
-                first: matches!(row.1, What::Fight(at, _) if fights.insert(at)),
-                name: row.0,
-                what: row.1,
-                id: id.clone(),
-                number: nth,
-                moves,
-                item: item.clone(),
-                link: row.2,
-            }));
+            for (number, (name, what, link, waiting)) in rows.into_iter().enumerate() {
+                let ordinal = if let What::Fight(at, _) = what {
+                    let nth = fights.entry(at).or_insert(0usize);
+                    *nth += 1;
+                    *nth
+                } else {
+                    0
+                };
+                let place = link
+                    .as_ref()
+                    .zip(note.session)
+                    .map(|(link, id)| link.place(id));
+                list.push(Row {
+                    ordinal,
+                    paused: waiting,
+                    place,
+                    name,
+                    what,
+                    id: id.clone(),
+                    number,
+                    moves,
+                    item: item.clone(),
+                    link,
+                });
+            }
         }
 
+        for row in &mut list {
+            if let What::Fight(at, _) = row.what
+                && fights[&at] == 1
+            {
+                row.ordinal = 0;
+            }
+        }
         let last = book.shape().last_play;
         let continues = started
             .iter()
@@ -615,6 +666,8 @@ impl Rows {
         let fights = started.into_iter().map(|(_, at, run)| (at, run));
         Self {
             list,
+            carried: note.carried.clone(),
+            started: played.started,
             changes,
             in_note: note.linked.iter().cloned().collect(),
             continues,
@@ -636,10 +689,14 @@ impl Rows {
         Some(self.list.iter().any(is_it))
     }
 
-    /// The first fight still to come, and the first line of encounter `fight`.
-    pub(super) fn fight_line(&self, fight: Option<usize>) -> Option<&PlanLink> {
+    /// A choice must match the same line, even when another fight has the same source.
+    pub(super) fn fight_line(
+        &self,
+        fight: Option<usize>,
+        place: Option<&PlanPlace>,
+    ) -> Option<&PlanLink> {
         let planned = |row: &&Row| match row.what {
-            What::Fight(at, _) => fight.is_none_or(|fight| fight == at),
+            What::Fight(at, _) => fight.is_none_or(|fight| fight == at) && row.holds(place),
             _ => false,
         };
         self.list.iter().find(planned)?.link.as_ref()
@@ -658,7 +715,7 @@ pub struct PlannedFight<'a> {
 }
 
 /// The roster is the one that Start will use. Resume keeps its own state. The open run belongs to
-/// one line: the first of its encounter, or none when the run has its event. A paused run with an
+/// its chosen line or the first of its encounter, until the run has its event. A paused run with an
 /// event in this session belongs to that event, so the line starts a new fight.
 pub fn planned_fight<'a>(
     rows: &Rows,
@@ -668,12 +725,23 @@ pub fn planned_fight<'a>(
 ) -> PlannedFight<'a> {
     use std::borrow::Cow;
     let (fight, name) = (&plan.fights[at], row.name.clone());
+    let here =
+        |run: Option<&SavedRunInfo>| row.holds(run.and_then(|run| local(run, &rows.carried)));
     let open = plan.open_fight.as_ref();
-    let open = open.filter(|open| row.first && open.planned == Some(at));
+    let open = open.filter(|open| open.planned == Some(at) && here(plan.saved_runs.open()));
     let elsewhere = plan.saved_runs.open().filter(|_| open.is_none());
-    let saved = fight.saved.as_ref();
+    let saved = row
+        .paused
+        .and_then(|id| plan.saved_runs.unique(id))
+        .filter(|saved| saved.source == fight.id && here(Some(saved)))
+        .or_else(|| {
+            fight
+                .saved
+                .as_ref()
+                .filter(|saved| saved.plan.is_none() && here(Some(saved)))
+        });
     let saved = saved.filter(|saved| elsewhere.is_none_or(|run| run.path != saved.path));
-    let has_event = |run: &SavedRunInfo| rows.fights.iter().any(|(_, id)| run.id == Some(*id));
+    let has_event = |run: &SavedRunInfo| run.id.is_some_and(|id| rows.started.contains(&id));
     let saved = saved.filter(|saved| !has_event(saved));
     let draft = (plan.draft_fight)(fight.id);
     let mut words = if draft.is_some() {

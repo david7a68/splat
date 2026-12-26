@@ -426,6 +426,8 @@ When the list updates, select the new name.
 **Undo separating `filename`** puts the files back as they were. Splat keeps
 the new session if removing it would leave work without a session. For example,
 if you recorded part of the game in that session, the recording needs it.
+If you started a fight from the plan, Splat keeps the session so you can
+resume the unfinished fight, even before round one.
 The same check applies to **Undo use as sessions**.
 
 **Undo delete** restores the original files and links, even after you delete the

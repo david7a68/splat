@@ -257,11 +257,11 @@ fn to_come(
                 if found == crate::design::resolved::Resolved::None {
                     continue;
                 }
-                if plan::take_played(&mut played, targets, &found, link) {
+                let source = targets.occurrence_id(&found);
+                let setup = source.and_then(|id| paused.at(id, link));
+                if plan::take_played(&mut played, source, link, setup) {
                     pending = true;
-                    if let Some(source) = targets.occurrence_id(&found)
-                        && let Some(run) = paused.at(source, link)
-                    {
+                    if let Some((source, run)) = source.zip(setup) {
                         waiting.push(Waiting {
                             line: 0,
                             nth: nth - finished.len(),
@@ -1747,11 +1747,9 @@ mod tests {
         let pending = |plan: &str, played: usize| {
             let played = (played > 0).then_some((fights[1].id, played));
             let plan = format!("## Plan for tonight\n\n{plan}\n");
-            let played = plan::Played {
-                counts: played.into_iter().collect(),
-                ..Default::default()
-            };
-            let (lines, _) = to_come(&headings(&plan), &targets, played, &Paused::default(), None);
+            let mut plays = plan::Played::default();
+            plays.counts.extend(played);
+            let (lines, _) = to_come(&headings(&plan), &targets, plays, &Paused::default(), None);
             lines
                 .into_iter()
                 .map(|line| line.words)

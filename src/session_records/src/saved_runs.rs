@@ -274,9 +274,14 @@ impl SavedRuns {
         self.of(source, true).next()
     }
 
-    /// The paused fights and setups started from this plan, newest first.
-    pub fn paused_in(&self, session: Uuid) -> impl Iterator<Item = &SavedRunInfo> + '_ {
-        self.beside(self.by_plan.get(&session))
+    /// Fights and setups still using this plan. The open run comes before the paused ones.
+    pub fn unfinished_from_plan(&self, session: Uuid) -> impl Iterator<Item = &SavedRunInfo> + '_ {
+        let open = self.open().filter(|run| {
+            let owner = run.plan.as_ref().map(|place| place.session);
+            run.standing == Standing::Unfinished && owner == Some(session)
+        });
+        open.into_iter()
+            .chain(self.beside(self.by_plan.get(&session)))
     }
 
     pub fn open_has_twin(&self) -> bool {
