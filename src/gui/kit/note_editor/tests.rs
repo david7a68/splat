@@ -3716,11 +3716,26 @@ fn menus_of_a_link_and_of_selected_words() {
     bench.expect_unclipped("Choose existing");
     bench.press("escape");
     // The paragraph with the caret draws its links and marks as the others do: no word moves.
-    bench.load("See [[Nowhere]] and [[Verori]] at the ==old== mill.\n\nAsh");
+    bench.load(
+        "See [[Nowhere]] and [[Verori]] at the ==old== mill. Read [[Guide.pdf|the guide]].\n\nAsh",
+    );
     let places = ["Nowhere", "Verori", "old", "mill"].map(|word| bench.of(word));
     let looks = [("Ash", "09-links-drawn"), ("mill", "10-links-open")].map(|(word, name)| {
         bench.click_word(word);
         bench.capture(&format!("note-menus__{name}__960x1080"));
+        let guide = bench.of("the guide");
+        let [from, to] = [guide, guide + "the guide".len()].map(|at| bench.at(at));
+        let area = Bounds::from_corners(from - point(px(0.), px(8.)), to + point(px(0.), px(8.)));
+        let picture = bench.screenshot();
+        let c = crate::gui::theme::colors();
+        assert!(
+            bench.paints(&picture, area, c.text),
+            "{name}: plain handout label"
+        );
+        assert!(
+            !bench.paints(&picture, area, c.accent),
+            "{name}: handout in link colour"
+        );
         let dots = ["Nowhere", "Verori"].map(|word| bench.dotted(word));
         assert_eq!(
             dots,

@@ -2,7 +2,7 @@
 //! asks. `ContentIndex::resolve_link` finds the note.
 use super::ContentIndex;
 use crate::world::Go;
-use splat::content::links::{Inside, LinkText};
+use splat::content::links::{Inside, LinkFile, LinkText};
 use std::ops::Range;
 use uuid::Uuid;
 
@@ -20,7 +20,7 @@ pub fn target(line: &str) -> Option<(&str, Option<&str>)> {
     let inner = &line[reference(line, 0..line.len())?];
     let link @ LinkText { name, heading } = LinkText::of(inner);
     (!name.is_empty()
-        && !link.other_file()
+        && link.file() == LinkFile::Note
         && !name.contains(['[', ']'])
         && heading.is_none_or(|heading| !heading.is_empty() && !heading.starts_with('^')))
     .then_some((name, heading))
