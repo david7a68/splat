@@ -647,7 +647,9 @@ fn question(
             (words, new, "Play again")
         }
     };
-    let play = kit::Button::primary("play-question-play", play).density(Density::Read);
+    let play = kit::Button::primary("play-question-play", play)
+        .density(Density::Read)
+        .blocked(root.app.sessions.session_use_blocked(id));
     let play = play.on_click(close(|root, id, cx| go(root, id, false, cx)));
     let message = kit::Message::new(kit::Tone::Info, words)
         .action(other.density(Density::Read))
