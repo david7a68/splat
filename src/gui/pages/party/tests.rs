@@ -930,6 +930,79 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
         );
         shell.press("alt-1 down");
         costs.extend([cost(&mut shell, None), cost(&mut shell, Some("down"))]);
+        // Leave the tile at the end. Only the last sheet, then no sheet, can take a rest.
+        use crate::gui::pages::screen::tests::row_press;
+        use crate::rests::Who;
+        use splat_party::party_sync::MEMBERS_ASKED;
+        let last = shell.read_app(|app| app.party.reader.members.last().unwrap().id.clone());
+        let start = row_press(&mut shell, "table", "party", 0);
+        let start = shell.expect_unclipped(&start);
+        let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-10000.)));
+        shell.scroll(start.center(), down, Default::default());
+        let end = row_press(&mut shell, "table", "party", count - 1);
+        shell.expect_unclipped(&end);
+        for allowed in [true, false] {
+            shell.update_app(|app| {
+                let reader = &mut app.party.reader;
+                for (id, sheet) in &mut reader.sheets {
+                    let edit = allowed && id == &last;
+                    std::sync::Arc::make_mut(sheet).source.raw["canEdit"] = edit.into();
+                }
+                reader.glances_changed();
+                let why = app.rest_blocker(&Who::Party);
+                assert_eq!(why.is_none(), allowed);
+                let one = Who::One(last.clone());
+                assert_eq!(app.rest_blocker(&one).is_none(), allowed);
+                MEMBERS_ASKED.set(0);
+                assert_eq!(app.rest_blocker(&one).is_none(), allowed);
+                let missing = Who::One("not linked".into());
+                assert!(app.rest_blocker(&missing).is_some());
+                costs.push(MEMBERS_ASKED.get());
+                SHEETS_ASKED.set(0);
+                assert_eq!(app.rest_blocker(&Who::Party), why);
+                costs.push(SHEETS_ASKED.get());
+            });
+            // The same viewport can hold a different number of rows at the end of the list.
+            shell.update_and_notify(|_| {});
+            MEMBERS_ASKED.set(0);
+            let sheets = asked(&mut shell);
+            let members = MEMBERS_ASKED.get();
+            let rows = shell.whole_rows("screen-row-press-table-5:party-view-");
+            // At the end add one partial row, a row for Tab and the selected sheet's name.
+            assert!(
+                rows > 0 && (1..=50).contains(&sheets) && (rows..=rows + 3).contains(&members),
+                "a quiet tile asked for {sheets} sheets and {members} members for {rows} of {count} rows"
+            );
+        }
+        // The only writable sheet gets busy and free without changing any displayed value.
+        shell.update_app(|app| {
+            let owner = app.party.selected_owner().unwrap();
+            let id = owner.character.to_string();
+            let mut sheet = app.party.sheet(&id).unwrap().clone();
+            sheet.source.raw["canEdit"] = true.into();
+            app.party.take_read(sheet);
+            receive_sheet(app);
+            let before = app.party.numbers();
+            assert_eq!(app.rest_blocker(&Who::Party), None);
+            let finish = app.party.editor_mut(owner).unwrap().hold_read();
+            assert!(app.rest_blocker(&Who::Party).is_some());
+            let why = app.rest_blocker(&Who::One(id.clone())).unwrap();
+            assert!(why.contains("Wait for the current sheet read."), "{why}");
+            finish(app.party.editor_mut(owner).unwrap());
+            assert_eq!(app.rest_blocker(&Who::Party), None);
+            assert_eq!(app.party.numbers(), before);
+
+            // With another writable sheet later in the list, the party can still rest.
+            assert_ne!(id, last);
+            let mut other = app.party.sheet(&last).unwrap().clone();
+            other.source.raw["canEdit"] = true.into();
+            app.party.take_read(other);
+            assert_eq!(app.rest_blocker(&Who::Party), None);
+            let finish = app.party.editor_mut(owner).unwrap().hold_read();
+            assert!(app.rest_blocker(&Who::One(id)).is_some());
+            assert_eq!(app.rest_blocker(&Who::Party), None);
+            finish(app.party.editor_mut(owner).unwrap());
+        });
         // A member in Lookup asks for one sheet, not for the sheet of each member.
         shell.show_page(Page::Encounters);
         shell.press("ctrl-k");
@@ -939,9 +1012,10 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
         costs.push(asked(&mut shell));
         costs
     };
+    let many = costs(80);
     let few = costs(8);
     assert!(few[0] > 0 && few.last() > Some(&0), "{few:?}");
-    assert_eq!(few, costs(80));
+    assert_eq!(few, many);
 }
 
 pub(crate) fn add_cantrip(sheet: &mut splat_character::character::EntitySnapshot) {
@@ -3934,6 +4008,53 @@ fn sheet_numbers_roll() {
     shell.press("escape");
     shell.click("World");
     assert!(shell.read_app(|app| app.number_preview().is_none()));
+    // A refresh can put another member under an open menu, even with the same
+    // name, label and bonus. A later read can change the roll on that same sheet.
+    shell.click("Party");
+    shell.wait_until("back on the first sheet", sheet_ready);
+    let (member, another) = shell.read_app(|app| {
+        let roster = &app.party.reader.members;
+        (roster[0].id.clone(), roster[1].id.clone())
+    });
+    shell.expect_member(&member, "the roll starts with Brannoch");
+    let strength = format!("Strength {}", crate::design::signed(check));
+    let set_check = |sheet: &mut EntitySnapshot, value| {
+        sheet.definition.splat_name = "Brannoch Vale".into();
+        sheet
+            .definition
+            .splat_stats
+            .get_mut("strength_modifier")
+            .unwrap()
+            .value = value;
+    };
+    shell.read_changed(&another, |sheet| set_check(sheet, check));
+    shell.right_click(&strength);
+    shell.expect_unclipped("Roll with advantage");
+    shell.update_app(|app| {
+        let reader = &mut app.party.reader;
+        reader.simulate_roster(vec![reader.members[1].clone()]);
+    });
+    shell.wait_until("the next member", sheet_ready);
+    shell.expect_member(&another, "the first member left the party");
+    shell.expect_unclipped(&strength);
+    shell.expect_no_target(
+        "Roll with advantage",
+        "the menu belonged to the first sheet",
+    );
+    assert!(shell.read_app(|app| app.number_preview().is_none()));
+
+    shell.right_click(&strength);
+    shell.expect_unclipped("Roll with advantage");
+    shell.read_changed(&another, |sheet| set_check(sheet, check + 1));
+    let changed = format!("Strength {}", crate::design::signed(check + 1));
+    shell.expect_unclipped(&changed);
+    shell.expect_no_target("Roll with advantage", "the roll changed on the same sheet");
+    assert!(shell.read_app(|app| app.number_preview().is_none()));
+    shell.right_click(&changed);
+    shell.update_and_notify(|_| {});
+    shell.expect_unclipped("Roll with advantage");
+    shell.click("Roll");
+    expect_answer(&mut shell, "Brannoch Vale: Strength check", check + 1);
     // On a short screen the keyboard must reveal the last skill, including its focus ring.
     let mut shell = Shell::sized("party-rolls", Seed::Campaign, 960.0, 640.0);
     shell.click("Party");
@@ -3945,6 +4066,11 @@ fn sheet_numbers_roll() {
         })
         .expect("Tab reaches Survival");
     assert_eq!(bounds.intersect(&view), bounds, "Tab shows the whole roll");
+    shell.press("shift-f10");
+    shell.expect_unclipped("Roll with disadvantage");
+    shell.capture("party-rolls__04-skill-menu__960x640");
+    shell.press("escape");
+    shell.expect_focus(&skill);
     shell.press("enter");
     expect_answer(&mut shell, "Brannoch Vale: Survival", bonus);
     shell.capture("party-rolls__03-skill__960x640");

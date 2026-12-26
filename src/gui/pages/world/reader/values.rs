@@ -641,7 +641,7 @@ fn picker_of(
         let command = part.create(definition.command);
         part = command.create_alternate("Create by type…", by_type);
     }
-    part.on_pick(move |root, pick, _, cx| {
+    part.on_pick(move |root, pick, window, cx| {
         let Some((_, index)) = world(root) else {
             return kit::Answer::Took;
         };
@@ -662,7 +662,10 @@ fn picker_of(
         if reader.picker != Some(key) || reader.showing() != Some(id) {
             return kit::Answer::Took;
         }
-        reader.pick(act);
+        if reader.pick(act) {
+            kit::picker::open(picker_id(host, key), window, cx);
+            return kit::Answer::Deferred;
+        }
         if reader.picker.is_some()
             && let Some(error) = reader.acts.take_refusal()
         {

@@ -422,6 +422,20 @@ impl Sessions {
     }
 
     pub fn record_blocked(&self, settings: &ProcessingSettings) -> Option<String> {
+        self.record_status(settings).0
+    }
+
+    /// Why Record waits, and whether to offer recording settings.
+    pub fn record_status(&self, settings: &ProcessingSettings) -> (Option<String>, bool) {
+        if let Some(why) = self.selected.and_then(|id| self.session_use_blocked(id)) {
+            return (Some(why.to_owned()), false);
+        }
+        let blocked = self.recorder_blocked(settings);
+        let link = blocked.is_some();
+        (blocked, link)
+    }
+
+    fn recorder_blocked(&self, settings: &ProcessingSettings) -> Option<String> {
         if self.folder.as_ref().is_none_or(|folder| !folder.is_dir()) {
             Some(NO_FOLDER.to_owned())
         } else if let Some(live) = &self.live {
@@ -485,7 +499,8 @@ impl Sessions {
         {
             return;
         }
-        let blocked = self.record_blocked(settings);
+        // The DM can also choose the active session. Check that choice at start.
+        let blocked = self.recorder_blocked(settings);
         let result = blocked.map_or_else(|| self.start_recording(settings, session), Err);
         if let Err(error) = result {
             self.acts.refuse(error);
@@ -611,6 +626,10 @@ impl Sessions {
         tool: crate::recording::Tool,
         input: Option<&str>,
     ) -> Result<(), String> {
+        // A restart can arrive after the original press.
+        if let Some(why) = self.session_use_blocked(session) {
+            return Err(why.to_owned());
+        }
         let folder = self.folder.as_ref().filter(|folder| folder.is_dir());
         let path = new_recording_path(folder.ok_or(NO_FOLDER)?, session);
         let label = self.recording_session_label(session);

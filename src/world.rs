@@ -1006,6 +1006,12 @@ pub enum CreateError {
     Other(String),
 }
 
+impl From<&str> for CreateError {
+    fn from(why: &str) -> Self {
+        Self::Other(why.to_owned())
+    }
+}
+
 impl From<String> for CreateError {
     fn from(why: String) -> Self {
         Self::Other(why)
@@ -1021,6 +1027,16 @@ impl From<CreateError> for String {
 }
 
 impl CreateError {
+    /// A template read can only answer a refusal for that type.
+    pub fn follow(current: &mut Option<Self>, index: &ContentIndex) {
+        if let Some(Self::Template(kind, why)) = current {
+            match campaign_template(index, kind) {
+                Some(Err(now)) => why.clone_from(now),
+                _ => *current = None,
+            }
+        }
+    }
+
     pub fn message(&self) -> &str {
         match self {
             Self::Template(_, why) | Self::Other(why) => why,

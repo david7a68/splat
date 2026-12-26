@@ -29,9 +29,9 @@ struct Left {
 
 /// The events of the session. A new day is no event of the evening.
 fn events(book: &Book, session: Uuid) -> impl Iterator<Item = &Event> {
-    let places = book.shape().of_session(Some(session)).to_vec();
-    let events = places.into_iter().map(move |at| &book.events()[at]);
-    events.filter(|event| event.kind != Kind::Day)
+    book.of_session(Some(session))
+        .map(|(_, event)| event)
+        .filter(|event| event.kind != Kind::Day)
 }
 
 /// The event with its result.

@@ -117,9 +117,10 @@ impl ValueChoices {
             ..Matches::default()
         };
         let mut ranked = Vec::new();
-        for row in 0..hits.len() {
-            let at = hits.place(row).and_then(|place| names.key_at(place));
-            let Some(&at) = at else { continue };
+        for place in hits.places() {
+            let Some(&at) = names.key_at(place) else {
+                continue;
+            };
             let item = &index.items[at];
             let Some((tier, _)) = item.name_match(words).filter(|_| item.is_private()) else {
                 continue;

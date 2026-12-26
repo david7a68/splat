@@ -1646,6 +1646,11 @@ mod tests {
     fn edit_markdown_and_follow_links() {
         let mut shell = Shell::new("gpui-source-links", Seed::World);
         shell.expect_index();
+        shell.inspect(|cx| {
+            let at = |text: &str| crate::gui::kit::markdown_source::link_at(text, 3, None, cx);
+            assert_eq!(at("[[Guide.pdf|the guide]]"), None);
+            assert!(at("[[Guide.pdf.md|the notes]]").is_some());
+        });
         let text = format!("Ride to [[Verori|The home country]]\n{MARK}\n");
         let model = Rc::new(RefCell::new(text.clone()));
         let handle = shell.update(|_, window, cx| EditorHandle::new(window, cx));

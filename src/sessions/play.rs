@@ -197,6 +197,9 @@ impl Sessions {
     }
 
     pub fn play_blocked(&mut self, session: Option<Uuid>) -> Option<&'static str> {
+        if let Some(why) = session.and_then(|id| self.session_use_blocked(id)) {
+            return Some(why);
+        }
         let lock = self.play_lock()?;
         let owner = self.run_destination();
         (session.is_none() || owner.is_some() && owner != session).then_some(lock)
@@ -244,6 +247,7 @@ impl Sessions {
             }
             self.target(EventTarget::Interrupted(owner));
         } else if let Some(id) = self.current()
+            && self.session_use_blocked(id).is_none()
             && let Some(label) = self.label_of(id)
         {
             self.play_for_activity(id, label);
@@ -559,8 +563,14 @@ impl Sessions {
         let (session, note) = (start.session, start.note);
         let written = start.written.or(start.recorded.then_some(CHANGED));
         // Play goes back to its session only while that one has a note.
-        let gone = matches!(start.before.0.events_to,
-            EventTarget::Playing(id) if self.place_of(id).is_none());
+        let gone = if let EventTarget::Playing(id) = start.before.0.events_to {
+            if let Some(why) = self.session_use_blocked(id) {
+                return Some(why);
+            }
+            self.place_of(id).is_none()
+        } else {
+            false
+        };
         let unsaved = self.selected == Some(session) && self.has_unsaved_words();
         let noted = unsaved || self.print_of(session) != note;
         let written = written.or(noted.then_some(CHANGED));
@@ -601,6 +611,10 @@ impl Sessions {
 
     fn play_at(&mut self, place: &Resume) -> Result<(), String> {
         let id = place.session;
+        // A press from before Undo must leave the open draft and its selection alone.
+        if let Some(why) = self.session_use_blocked(id) {
+            return Err(why.to_owned());
+        }
         // The session shows first, so that the answer stands with it. A form with words stays open,
         // and so does a note that waits for a choice.
         self.view = View::Notes;

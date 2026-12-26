@@ -144,6 +144,11 @@ pub fn order_notes(
     notes
 }
 
+/// Hidden files, templates and recordings are outside the session note scan.
+pub fn note_entry(name: &std::ffi::OsStr) -> bool {
+    !name.to_string_lossy().starts_with('.') && name != TEMPLATES && name != RECORDINGS
+}
+
 /// Gives each note file of a session folder, and each folder in it that cannot be read.
 pub fn each_note_path(
     folder: &Path,
@@ -155,8 +160,7 @@ pub fn each_note_path(
     };
     for file in files.flatten() {
         let path = file.path();
-        let name = file.file_name();
-        if name.to_string_lossy().starts_with('.') || name == TEMPLATES || name == RECORDINGS {
+        if !note_entry(&file.file_name()) {
             continue;
         }
         let kind = file.file_type();

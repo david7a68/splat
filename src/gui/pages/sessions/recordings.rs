@@ -126,7 +126,6 @@ fn action_width(width: gpui::Pixels, window: &Window) -> gpui::Pixels {
 
 fn empty(root: &SplatRoot, cx: &Context<SplatRoot>) -> AnyElement {
     let sessions = &root.app.sessions;
-    let blocked = sessions.record_blocked(&root.app.processing);
     let (words, settings) = match &sessions.live {
         Some(live) if Some(live.session) == sessions.gv_selected() => {
             let words = "The recorder is starting. Its file appears here in a moment.";
@@ -134,7 +133,7 @@ fn empty(root: &SplatRoot, cx: &Context<SplatRoot>) -> AnyElement {
         }
         Some(live) => (format!("Recording “{}” now.", live.label), false),
         None => {
-            let settings = blocked.is_some();
+            let (blocked, settings) = sessions.record_status(&root.app.processing);
             let words = blocked.unwrap_or_else(|| "Choose Record to start.".to_owned());
             (words, settings)
         }

@@ -175,8 +175,8 @@ impl Run {
             return FoundArrivals { rows, near, again };
         }
         let found = offer.choices.find(words, &[]);
-        let places = (0..found.len()).filter_map(|row| found.place(row));
-        let found: Vec<Uuid> = places
+        let found: Vec<Uuid> = found
+            .places()
             .filter_map(|at| offer.choices.key_at(at).copied())
             .collect();
         let near: std::collections::HashSet<_> = near.collect();

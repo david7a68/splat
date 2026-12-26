@@ -1301,9 +1301,10 @@ impl Reader {
         }
     }
 
-    pub fn pick(&mut self, act: PickAct) {
+    /// True if the picker should keep its query while a template is read again.
+    pub fn pick(&mut self, act: PickAct) -> bool {
         let (Some((_, index, _)), Some(key)) = (self.shown(), self.picker) else {
-            return;
+            return false;
         };
         let done = match act {
             PickAct::Match(to) => {
@@ -1311,11 +1312,16 @@ impl Reader {
                 self.change(key, Some(link), None, None)
             }
             PickAct::Clear => self.change(key, None, None, None),
-            PickAct::Create(new) => self.create(key, new),
+            PickAct::Create(new) => match self.create(key, new) {
+                Ok(()) => Ok(()),
+                Err(CreateError::Other(why)) => Err(why),
+                Err(CreateError::Template(..)) => return true,
+            },
         };
         if let Err(why) = done {
             self.acts.refuse(why);
         }
+        false
     }
 
     pub fn link_draft(&self, note: Uuid) -> Option<LinkDraft> {
@@ -1365,7 +1371,8 @@ impl Reader {
         {
             match self.create(link.key, link.creation) {
                 Ok(()) => drop(self.take_link(note)),
-                Err(why) => self.acts.refuse(why),
+                Err(CreateError::Other(why)) => self.acts.refuse(why),
+                Err(CreateError::Template(..)) => {} // The draft shows the current reason.
             }
         }
     }
@@ -1386,12 +1393,19 @@ impl Reader {
 
     /// Makes the note that the value names. A link that finds it as it stands keeps its words, and
     /// then only the new file is written.
-    fn create(&mut self, key: &str, new: FieldCreation) -> Result<(), String> {
+    fn create(&mut self, key: &str, new: FieldCreation) -> Result<(), CreateError> {
         let (campaign, index, at) = self.shown().ok_or(NOT_SHOWN)?;
         let entry = &index.items[at].entry;
-        let (link, plan) = PlannedNote::of(&campaign, &index, (entry.id, key), new)?;
+        let (link, plan) =
+            PlannedNote::of(&campaign, &index, (entry.id, key), new).inspect_err(|why| {
+                if matches!(why, CreateError::Template(..)) {
+                    self.reload.add(Changed::templates(campaign.id));
+                }
+            })?;
         if let Some(link) = link {
-            return self.change(key, Some(link.into()), None, Some(plan));
+            return self
+                .change(key, Some(link.into()), None, Some(plan))
+                .map_err(Into::into);
         }
         let now = self.texts.whole(&campaign, &entry.path, entry.id)?;
         as_shown(entry, &now, key)?;

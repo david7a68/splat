@@ -1624,6 +1624,15 @@ fn new_notes_start_in_their_world_template() {
         ("The great flood", "Create event", "## What happened"),
     ] {
         shell.type_in("Add note", name);
+        if name == "Mira" {
+            let template = shell.campaign().path.join(templates);
+            outside::write(&template, [0xff]).unwrap();
+            shell.choose_menu("Create by type", item);
+            let file = shell.campaign().path.join("NPCs/Mira.md");
+            assert!(!file.exists());
+            shell.repair_template(&template, Some("## Rumour\n\n## Secrets\n"));
+            assert!(!file.exists());
+        }
         shell.choose_menu("Create by type", item);
         shell.insert_text("A barge missed the tide.");
         shell.press("ctrl-s");

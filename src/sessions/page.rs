@@ -19,7 +19,7 @@ use splat_content::recovery::key as draft_key;
 use splat_content::recovery::{Checkpoint, Kind as DraftKind};
 use splat_content_ui::note_draft::BackupRevision;
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Joining, Snapshot};
-use splat_content_ui::requests::Ask;
+use splat_content_ui::requests::{Ask, LINK_INDEX};
 pub use splat_content_ui::session_notes::FolderFault;
 use splat_session_records::encounters::PlannedGroups;
 use std::{
@@ -196,6 +196,8 @@ pub struct Sessions {
     folder_text: String,
     saved_folder_text: String,
     old_write: old_notes::OldWrite,
+    #[cfg(any(test, feature = "test-support"))]
+    hold_old_write: Option<std::sync::mpsc::Receiver<()>>,
     identity_undo: Option<files::IdentityUndo>,
     /// A late Undo or Redo refusal for the window when the Session results are hidden.
     pub identity_refusal: Option<String>,
@@ -368,6 +370,19 @@ impl Sessions {
         if due(self.last_scan, SCAN_EVERY) {
             self.last_scan = Some(now);
             self.scan_folder();
+            if let (Some(campaign), Some(folder)) = (&self.campaign, &self.folder)
+                && matches!(self.folder_error, None | Some(FolderFault::NotSaved(_)))
+                && let Some(index) = ctx.get(LINK_INDEX)
+            {
+                let files = self
+                    .templates
+                    .iter()
+                    .filter_map(|file| Some((file.path.as_deref()?, file.body.as_ref().err())));
+                if index.templates_changed(campaign, folder, files) {
+                    self.index_change
+                        .add(crate::lookup::Changed::templates(campaign.id));
+                }
+            }
         }
         self.link_book(book);
         book.poll(ctx);
@@ -2880,10 +2895,29 @@ mod tests {
         let (_dirs, [a, b]) = two_campaigns();
         let ctx = StateContext::new();
         let (mut sessions, mut book) = opened(&a);
+        let moved = a.path.join("Moved");
+        let old = sessions.folder.clone().unwrap();
+        let note = sessions.notes[0].clone();
+        fs::create_dir(old.join("Archive")).unwrap();
+        let link = old.join("Archive/One.md");
+        std::os::unix::fs::symlink(&note.path, &link).unwrap();
+        sessions.refresh();
+        assert_eq!(
+            sessions.notes.as_slice(),
+            std::slice::from_ref(&note),
+            "reading skips links"
+        );
         sessions.set_folder_text("Moved");
         sessions.folder_act(&book, FolderAct::Move);
+        let why = sessions
+            .folder_problem()
+            .expect("A linked note must stop the move");
+        assert!(why.contains("Archive/One.md is a link"), "{why}");
+        assert_eq!(crate::sessions::folder(&a).unwrap(), old);
+        assert!(link.is_symlink() && note.path.exists() && !moved.exists());
+        fs::remove_file(link).unwrap();
+        sessions.folder_act(&book, FolderAct::Move);
         assert!(says(&sessions, "Moved 2 files to Moved."));
-        let moved = a.path.join("Moved");
         let aside = a.path.join("Kept aside");
         fs::rename(&moved, &aside).unwrap();
         sessions.refresh();
@@ -2985,6 +3019,27 @@ mod tests {
         assert_eq!(sessions.folder_problem(), None);
         assert!(sessions.notes.is_empty() && sessions.draft.is_none());
         assert!(sessions.links().is_empty());
+
+        // A link alone must offer the choice. Only an explicit save leaves it behind.
+        let empty = a.path.join("Empty");
+        let link = empty.join("One.md");
+        std::os::unix::fs::symlink(&one.path, &link).unwrap();
+        sessions.refresh();
+        sessions.set_folder_text("Elsewhere");
+        let question = sessions.folder_question();
+        sessions.folder_act(&book, FolderAct::Save);
+        assert_eq!(crate::sessions::folder(&a).unwrap(), empty);
+        let elsewhere = a.path.join("Elsewhere");
+        assert!(!elsewhere.exists());
+        sessions.folder_act(&book, FolderAct::WithoutMoving);
+        assert_eq!(
+            crate::sessions::folder(&a).unwrap(),
+            elsewhere,
+            "Save without moving must leave a linked note in place"
+        );
+        assert!(question.unwrap().contains("keeps 1 file."));
+        assert!(sessions.folder_problem().is_none());
+        assert!(link.is_symlink() && one.path.exists() && !elsewhere.join("One.md").exists());
     }
 
     #[test]

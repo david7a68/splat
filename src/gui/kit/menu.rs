@@ -195,7 +195,10 @@ pub fn name_menu<E: InteractiveElement + ParentElement + Styled>(
 }
 
 /// A right click, Shift+F10 and the Menu key ask for the menu.
-fn menu_asks<E: InteractiveElement>(row: E, open: impl Fn(&mut Window, &mut App) + 'static) -> E {
+pub(super) fn menu_asks<E: InteractiveElement>(
+    row: E,
+    open: impl Fn(&mut Window, &mut App) + 'static,
+) -> E {
     let open = Rc::new(open);
     let keyed = open.clone();
     row.on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {

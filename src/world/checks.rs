@@ -35,7 +35,7 @@ fn markdown_request(
             Some(super::repair_name(&written.path, Some(from)))
         }
         RelativeLink::Name(name, section) => index
-            .link_is_missing(&format!("{name}{section}"), from)
+            .note_is_missing(&format!("{name}{section}"), from)
             .then_some(name),
     }
 }
@@ -47,8 +47,7 @@ fn wiki_request(
 ) -> Option<String> {
     let name = splat::content::links::LinkText::of(target).name;
     let name = super::repair_name(name, Some(from));
-    let other_file = splat::content::links::LinkText::other_file(&name);
-    (!name.is_empty() && !other_file && index.link_is_missing(target, from)).then_some(name)
+    (!name.is_empty() && index.link_is_missing(target, from)).then_some(name)
 }
 
 pub fn repair_at(
@@ -523,7 +522,7 @@ mod tests {
                     "Kabrigar",
                     "splat_type: location",
                     &format!(
-                        "The capital of [[Kaun]]. See [[St.Elia]] and [[map.PNG]].\n\n- {said}\n- About 90 years ago, Kaun won its revolt.\n- [ ] Who rules it now?\n- [x] Is it cold?\n\n## Open questions\n\nNobody knows this yet.\n\n- Who pays the ringers\n- [ ] Who has the key?\n\n## Log\n\n- Session 1: Burned 2 days ago.\n"
+                        "The capital of [[Kaun]]. See [[St.Elia]], [[map.PNG]] and [[Bestiary.html]].\n\n- {said}\n- About 90 years ago, Kaun won its revolt.\n- [ ] Who rules it now?\n- [x] Is it cold?\n\n## Open questions\n\nNobody knows this yet.\n\n- Who pays the ringers\n- [ ] Who has the key?\n\n## Log\n\n- Session 1: Burned 2 days ago.\n"
                     ),
                 ),
             ),
@@ -756,6 +755,12 @@ mod tests {
         assert!(checks.questions.iter().all(|task| task.page != page));
         let from = crate::lookup::NoteFile::of(&index.items[page].entry);
         assert_eq!(repair_at(&index, &from, &session, name), session.find("[["));
+        let files = "[[Bestiary.html]] or [[Bestiary.html.md#Birds|our notes]]";
+        assert_eq!(index.broken_link_count("[[Bestiary.html]]", &from), 0);
+        assert_eq!(index.broken_link_count("[[Bestiary.html.md]]", &from), 1);
+        assert_eq!(repair_at(&index, &from, files, "Bestiary.html"), Some(21));
+        let link = "[our notes](Bestiary.html.md#Birds)";
+        assert_eq!(repair_at(&index, &from, link, "Bestiary.html"), Some(0));
         let markdown = session.replace(
             "[[../Places/Old Ford#^ford|the keeper]]",
             "[the keeper](../Places/Old%20Ford.md#^ford)",

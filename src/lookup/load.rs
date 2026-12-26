@@ -459,19 +459,30 @@ impl ContentIndex {
     }
 
     fn read_templates(&self) -> imbl::OrdMap<String, Result<String, String>> {
-        let mut hints = imbl::OrdMap::new();
-        if let Some(campaign) = &self.campaign {
-            let default = campaign.path.join(crate::session_notes::DEFAULT_FOLDER);
-            let folder = self.timeline_folder.as_ref().unwrap_or(&default);
-            for (name, template) in crate::note_template::by_type(folder) {
-                let hint = template.and_then(|template| {
-                    let file = template.file_name();
-                    template.body.map(|_| format!("Template · {file}"))
-                });
-                hints.insert(name, hint);
-            }
-        }
-        hints
+        let Some(campaign) = &self.campaign else {
+            return Default::default();
+        };
+        let default = campaign.path.join(crate::session_notes::DEFAULT_FOLDER);
+        let folder = self.timeline_folder.as_ref().unwrap_or(&default);
+        let files = crate::note_template::stored(folder);
+        crate::note_template::hints(
+            files
+                .iter()
+                .map(|file| (file.path.as_path(), file.body.as_ref().err())),
+        )
+    }
+
+    /// The index can have seen a refusal between two identical Session scans.
+    /// After a folder move, a scan of the old folder cannot update this index.
+    pub fn templates_changed<'a>(
+        &self,
+        campaign: &Campaign,
+        folder: &std::path::Path,
+        files: impl Iterator<Item = (&'a std::path::Path, Option<&'a String>)>,
+    ) -> bool {
+        self.campaign.as_ref().map(Campaign::place) == Some(campaign.place())
+            && self.timeline_folder.as_deref() == Some(folder)
+            && self.template_hints != crate::note_template::hints(files)
     }
 
     fn moved_files(&self) -> Vec<PathBuf> {

@@ -313,6 +313,60 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     assert_eq!(shell.read_run(Run::log_len), lines);
     shell.expect_unclipped("Roll for them");
     assert_eq!(amount(&mut shell), "");
+
+    // Enter belongs to the roll menu even with damage ready in Amount.
+    shell.press("escape");
+    shell.click(WOLF);
+    shell.type_in("Amount", "1");
+    shell.expect_focus("Amount");
+    assert_eq!(amount(&mut shell), "1");
+    let before = hp(&mut shell, WOLF);
+    shell.right_click(&bite);
+    shell.expect_unclipped("Roll with advantage");
+    shell.press("enter");
+    assert_eq!(hp(&mut shell, WOLF), before);
+    assert_eq!(armed(&mut shell), Some(Mode::Normal));
+    shell.press("escape");
+
+    // A turn can pass while this same creature and its action stay on the card.
+    let wolf = index(&mut shell, WOLF);
+    shell.right_click(&bite);
+    shell.expect_unclipped("Roll with advantage");
+    let before = shell.read_run(Run::current);
+    on_run(&mut shell, |run| {
+        run.next_turn();
+        run.select(wolf);
+    });
+    assert_ne!(shell.read_run(Run::current), before);
+    shell.expect_unclipped(&bite);
+    shell.expect_no_target("Roll with advantage", "that menu was for the last turn");
+    assert_eq!(armed(&mut shell), None);
+
+    // A sheet update may arrive while the DM is choosing a roll.
+    let mut shell = Shell::new("run-rolls-sync", Seed::Campaign);
+    connected(&mut shell);
+    open_saved(&mut shell, RUN);
+    shell.click(WOLF);
+    let bite = shell.target_starting("Bite");
+    on_run(&mut shell, |run| run.simulate_connection = true);
+    shell.click_through(&["Fight menu", "Start combat sync"]);
+    let before = hp(&mut shell, WOLF);
+    let hero = hp(&mut shell, HERO);
+    shell.replace_in("Amount", "1");
+    shell.expect_focus("Amount");
+    shell.right_click(&bite);
+    shell.expect_unclipped("Roll with advantage");
+    on_run(&mut shell, |run| run.simulate_read(HERO, 1));
+    assert_ne!(hp(&mut shell, HERO), hero, "the sheet changed");
+    assert_eq!(selected(&mut shell), WOLF);
+    assert_eq!(amount(&mut shell), "1");
+    shell.press("enter");
+    assert_eq!(
+        hp(&mut shell, WOLF),
+        before,
+        "Enter in the menu must not deal damage"
+    );
+    assert_eq!(armed(&mut shell), Some(Mode::Normal));
 }
 
 #[test]

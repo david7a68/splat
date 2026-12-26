@@ -43,37 +43,55 @@ pub fn stored(sessions: &Path) -> Vec<Stored> {
         .collect()
 }
 
-impl Stored {
-    pub fn file_name(&self) -> String {
-        self.path
-            .file_name()
-            .expect("a template file")
-            .to_string_lossy()
-            .into_owned()
-    }
+fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
+    path.file_name().expect("a template file").to_string_lossy()
 }
 
 /// The preview and the write must agree even when the directory order changes.
-pub fn by_type(sessions: &Path) -> BTreeMap<String, Result<Stored, String>> {
-    let mut files = stored(sessions);
-    files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+fn unique<T>(mut files: Vec<T>, path: impl Fn(&T) -> &Path) -> BTreeMap<String, Result<T, String>> {
+    files.sort_unstable_by(|a, b| path(a).cmp(path(b)));
     let mut types = BTreeMap::new();
     for next in files {
-        let name = next.name.to_ascii_lowercase();
+        let name = path(&next)
+            .file_stem()
+            .expect("a template file")
+            .to_string_lossy()
+            .to_ascii_lowercase();
         types
             .entry(name)
-            .and_modify(|found: &mut Result<Stored, String>| {
+            .and_modify(|found: &mut Result<T, String>| {
                 if let Ok(first) = found {
                     *found = Err(format!(
                         "{} and {} match the same type. Rename one template.",
-                        first.file_name(),
-                        next.file_name()
+                        file_name(path(first)),
+                        file_name(path(&next))
                     ));
                 }
             })
             .or_insert(Ok(next));
     }
     types
+}
+
+pub fn by_type(sessions: &Path) -> BTreeMap<String, Result<Stored, String>> {
+    unique(stored(sessions), |file| &file.path)
+}
+
+/// A change to a readable template's words alone does not change the preview.
+/// Create reads those words again at the press.
+pub(crate) fn hints<'a>(
+    files: impl Iterator<Item = (&'a Path, Option<&'a String>)>,
+) -> imbl::OrdMap<String, Result<String, String>> {
+    unique(files.collect(), |file| file.0)
+        .into_iter()
+        .map(|(name, file)| {
+            let hint = file.and_then(|(path, error)| match error {
+                Some(why) => Err(why.clone()),
+                None => Ok(format!("Template · {}", file_name(path))),
+            });
+            (name, hint)
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

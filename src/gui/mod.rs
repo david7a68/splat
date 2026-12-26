@@ -434,7 +434,14 @@ impl SplatRoot {
         app.route_rolls(ctx);
         let rolled = app.number_preview().cloned();
         let run = app.encounters.run().filter(|_| app.page == Page::Run);
-        kit::roll_link::show(ctx, rolled, run.and_then(|run| run.card_roll()), window, cx);
+        kit::roll_link::show(
+            ctx,
+            rolled,
+            run.and_then(|run| run.card_roll()),
+            run.map(|run| run.roll_owner()),
+            window,
+            cx,
+        );
         app.route(ctx);
         pages::canvas::open_asked(self);
         let Self { app, .. } = self;

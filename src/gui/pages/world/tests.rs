@@ -59,6 +59,23 @@ fn expect_disk(path: &Path, expected: &str, why: &str) {
 }
 
 impl Shell {
+    /// A sync corrects or removes an unreadable template with the picker still open.
+    #[track_caller]
+    pub(crate) fn repair_template(&mut self, path: &Path, body: Option<&str>) {
+        let name = path.file_name().unwrap().to_string_lossy();
+        let fault = format!("{name} as text.");
+        let warnings =
+            |shell: &mut Shell| shell.visible_words().filter(|s| s.contains(&fault)).count();
+        assert_eq!(warnings(self), 1, "one explanation for {name}");
+        match body {
+            Some(words) => outside::write(path, words).unwrap(),
+            None => std::fs::remove_file(path).unwrap(),
+        }
+        self.advance_clock(std::time::Duration::from_secs(6));
+        self.settle();
+        assert_eq!(warnings(self), 0, "the picker follows the repair of {name}");
+    }
+
     #[track_caller]
     fn expect_world_note(&mut self, id: Uuid, why: &str) {
         assert_eq!(self.selected_world_note(), Some(id), "{why}");
@@ -285,14 +302,51 @@ fn world_follows_templates_outside_the_campaign() {
     let file = shell.campaign().path.join("NPCs/Harper.md");
     shell.click("Create NPC");
     assert!(!file.exists());
+    // Sync repairs the file while the form keeps the keyboard.
+    let wait = std::time::Duration::from_secs(6);
+    let before = shell.index_generation();
+    shell.advance_clock(wait);
+    shell.settle();
+    assert_eq!(
+        shell.index_generation(),
+        before,
+        "an unchanged fault needs no reload"
+    );
+    std::fs::write(&template, "## First sight\n").unwrap();
+    shell.advance_clock(wait);
+    // Use the app's own idle frame before making the test draw anything.
+    assert!(shell.read(|root| root.ctx.waker().come_due_of("src/gui/recovery.rs")));
+    assert!(!shell.idle_until_closed(crate::gui::POLL_EVERY));
+    assert!(
+        shell.read_app(|app| app.lookup.updating_index()) || shell.index_generation() != before,
+        "the idle scan requested a new preview"
+    );
+    shell.settle();
+    shell.expect_words("Template · NPC.md");
+    assert!(!file.exists(), "a repair does not press Create");
+
+    // Coming back from the editor still checks immediately.
+    std::fs::write(&template, [0xff]).unwrap();
+    shell.focus_window_again();
+    shell.expect_contains("NPC.md as text.");
     std::fs::write(&template, "## Their secret\n").unwrap();
     shell.focus_window_again();
+    let repaired = shell.index_generation();
+    std::fs::write(&template, "## Their secret\n\nA new clue.\n").unwrap();
+    shell.advance_clock(wait);
+    shell.settle();
+    assert_eq!(
+        shell.index_generation(),
+        repaired,
+        "the preview did not change"
+    );
     shell.click("Create NPC");
     assert!(
         file.exists(),
         "Create works after fixing the outside template"
     );
     assert!(read_note(&file).contains("## Their secret"));
+    assert!(read_note(&file).contains("A new clue."));
 }
 
 #[test]
@@ -3322,6 +3376,13 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     );
     shell.open_note(ember);
     shell.type_in("Change Place", "Harbor Gate");
+    let template = base.join("Sessions/Templates/Location.md");
+    outside::create(&template, [0xff]).unwrap();
+    shell.press("enter");
+    assert!(!base.join("Locations/Harbor Gate.md").exists());
+    shell.repair_template(&template, None);
+    assert!(!base.join("Locations/Harbor Gate.md").exists());
+    shell.expect_contains("Create location “Harbor Gate”");
     shell.press("enter");
     assert!(read_note(base.join("Locations/Emberfall.md")).contains("splat_in: '[[Harbor Gate]]'"));
     let gate = read_note(base.join("Locations/Harbor Gate.md"));
@@ -4511,6 +4572,14 @@ fn a_linked_note_is_made_only_by_create() {
     shell.capture("world-link-drafts__returned__1200x800");
     let made = dir.join("Captains/Nerava.md");
     assert!(!made.exists(), "only Create and link can make the note");
+    let template = dir.join("Sessions/Templates/Captain.md");
+    outside::create(&template, [0xff]).unwrap();
+    shell.click("Create and link");
+    assert!(!made.exists());
+    assert_eq!(current(), original);
+    shell.repair_template(&template, None);
+    kept(&mut shell);
+    assert!(!made.exists());
     let outside = original.replace("Reed", "Finch");
     std::fs::write(&source, &outside).unwrap();
     shell.click("Create and link");
@@ -7236,7 +7305,17 @@ fn a_relationship_and_a_portrait_are_chosen() {
         let title = shell.unique_text(|words, at| words == "Varra" && at.left() > px(400.));
         let title = title.expect("the title").1.center();
         // No move of the pointer comes between the last key and the drop.
-        shell.drop_files(title, &[picture.to_str().unwrap()]);
+        let before = read_note(&file);
+        shell.hold_files(title, &[picture.to_str().unwrap()]);
+        shell.in_window(|window, cx| {
+            let drop = gpui::FileDropEvent::Submit { position: title };
+            window.dispatch_event(gpui::PlatformInput::FileDrop(drop), cx);
+            assert_eq!(
+                read_note(&file),
+                before,
+                "the drop must return before setting the portrait"
+            );
+        });
     };
     drop_on_title(&mut shell, &copy);
     assert_eq!(read_note(&file), with, "a drop on the title takes it too");

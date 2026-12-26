@@ -7,7 +7,9 @@ use crate::lookup::{Changed, ContentIndex, EntryFile, IndexRead, NoteFile, card:
 use crate::persistence::Campaign;
 use crate::sessions::StoryTask;
 use crate::timeline::EventNames;
-use crate::world::{SuggestedPlace, UnmakeError, WorldType, attach, indexed_path, world_type};
+use crate::world::{
+    CreateError, MadeNote, SuggestedPlace, UnmakeError, WorldType, attach, indexed_path, world_type,
+};
 use crate::{Page, Splat};
 use gpui::{App, Context, WeakEntity, Window};
 use kit::note_editor::{EntryName, NamePlace, NpcAction, NpcCard};
@@ -20,8 +22,8 @@ use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use splat_content_ui::npc_generator::{Generated, Tables};
 use splat_note_editor::LinkContext;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use uuid::Uuid;
@@ -547,8 +549,8 @@ fn make(
     root: &mut SplatRoot,
     new: &NewNote,
     source: Option<&Host>,
-) -> Result<crate::world::MadeNote, String> {
-    let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
+    campaign: &Campaign,
+) -> Result<MadeNote, CreateError> {
     let index = root.app.lookup.index();
     let index = index.as_deref();
     let none = WorldType::NONE;
@@ -580,7 +582,7 @@ fn make(
             };
             let words = match source {
                 Some(Host::Session(Some(id))) if !summary.is_empty() => {
-                    let to = crate::world::planned_entry(&campaign, index, name, kind)?;
+                    let to = crate::world::planned_entry(campaign, index, name, kind)?;
                     moved_words(&mut root.app, &campaign.path, *id, summary, &to)?
                 }
                 _ => summary.clone(),
@@ -588,12 +590,27 @@ fn make(
             (name, kind, words, place)
         }
     };
-    let made = crate::world::create_placed(&campaign, index, place.as_ref(), name, kind, &words)?;
-    note_written(root, campaign.id, &made.relative);
-    Ok(made)
+    let made = crate::world::create_placed(campaign, index, place.as_ref(), name, kind, &words);
+    note_created(root, campaign.id, made)
 }
 
-pub(crate) fn note_written(root: &mut SplatRoot, campaign: Uuid, relative: &str) {
+/// A card or link may discover a changed template between the preview and the write.
+pub(crate) fn note_created(
+    root: &mut SplatRoot,
+    campaign: Uuid,
+    made: Result<MadeNote, CreateError>,
+) -> Result<MadeNote, CreateError> {
+    match &made {
+        Ok(note) => note_written(root, campaign, &note.relative),
+        Err(CreateError::Template(..)) => {
+            root.app.lookup.files_written(Changed::templates(campaign))
+        }
+        Err(CreateError::Other(_)) => {}
+    }
+    made
+}
+
+fn note_written(root: &mut SplatRoot, campaign: Uuid, relative: &str) {
     let lookup = &mut root.app.lookup;
     lookup.files_written(Changed::note(campaign, relative));
     lookup.files_changed = true;
@@ -666,13 +683,60 @@ fn unmake_linked(
     Ok(())
 }
 
-/// Save `image` where the campaign keeps the images of `note`, and name that folder. An image that
-/// is in the campaign gives its link only. The first bytes give its kind.
-pub(crate) fn attach(
+/// A campaign image needs only its link. A copy waits for the editor or reader to accept it.
+pub(crate) enum Image {
+    Existing(String),
+    Copy(attach::PreparedImage, String),
+}
+
+impl Image {
+    pub(crate) fn publish(self) -> Result<kit::Attached, String> {
+        match self {
+            Self::Existing(embed) => Ok(kit::Attached { embed, made: None }),
+            Self::Copy(copy, folder) => {
+                let made = copy.publish()?;
+                Ok(kit::Attached {
+                    embed: made.embed.clone(),
+                    made: Some((made, folder)),
+                })
+            }
+        }
+    }
+}
+
+pub(crate) type Prepared = (Option<String>, Result<Image, String>);
+
+/// Read and stage a whole drop in order. The worker owns the bytes, including a clipboard image.
+pub(crate) fn prepare_images(
+    campaign: &Campaign,
+    note: &Path,
+    images: Vec<kit::NewImage>,
+    cx: &App,
+) -> gpui::Task<Vec<Prepared>> {
+    let campaign = campaign.path.clone();
+    let note = campaign.join(note);
+    cx.background_executor().spawn(async move {
+        let mut taken = HashSet::new();
+        images
+            .into_iter()
+            .map(|image| {
+                let name = match &image {
+                    kit::NewImage::File(path) => path.file_name(),
+                    kit::NewImage::Pasted { .. } => None,
+                };
+                let name = name.map(|name| name.to_string_lossy().into_owned());
+                (name, prepare(&campaign, &note, image, &mut taken))
+            })
+            .collect()
+    })
+}
+
+fn prepare(
     campaign: &Path,
     note: &Path,
     image: kit::NewImage,
-) -> Result<(String, Option<(attach::MadeImage, String)>), String> {
+    taken: &mut HashSet<PathBuf>,
+) -> Result<Image, String> {
     let (bytes, stem, extension) = match image {
         kit::NewImage::Pasted { bytes } => {
             let extension = attach::pasted(&bytes)?.to_owned();
@@ -685,29 +749,30 @@ pub(crate) fn attach(
             };
             let name = words(path.file_name());
             let fault = |error| crate::world::file_fault::FileFault::read(&path, &error).message();
-            let mut head = Vec::new();
-            let read = std::fs::File::open(&path).and_then(|file| {
-                use std::io::Read;
-                file.take(attach::HEAD as u64).read_to_end(&mut head)
-            });
-            read.map_err(fault)?;
-            attach::dropped(&name, &head)?;
+            use std::io::Read as _;
+            let mut file = std::fs::File::open(&path).map_err(fault)?;
+            let mut bytes = Vec::new();
+            file.by_ref()
+                .take(attach::HEAD as u64)
+                .read_to_end(&mut bytes)
+                .map_err(fault)?;
+            attach::dropped(&name, &bytes)?;
             if path.starts_with(campaign) {
                 let mut folder = path.parent().into_iter();
                 if folder.any(|folder| crate::world::scan_reaches(campaign, folder)) {
-                    return Ok((attach::embed_for(campaign, &path)?, None));
+                    return attach::embed_for(campaign, &path).map(Image::Existing);
                 }
                 return Err(format!(
                     "“{name}” is in a folder Splat does not read (a hidden folder, or a link to another folder), so it cannot show here. Move it, then try again."
                 ));
             }
-            let bytes = std::fs::read(&path).map_err(fault)?;
+            file.read_to_end(&mut bytes).map_err(fault)?;
             let extension = words(path.extension()).to_lowercase();
             (bytes, words(path.file_stem()), extension)
         }
     };
     let folder = attach::folder_for(campaign, note);
-    let made = attach::save(campaign, &folder, &stem, &extension, &bytes)?;
+    let copy = attach::prepare(campaign, &folder, &stem, &extension, &bytes, taken)?;
     let words = if Some(folder.as_path()) == note.parent() {
         "the note’s folder".to_owned()
     } else if folder == campaign {
@@ -715,7 +780,37 @@ pub(crate) fn attach(
     } else {
         indexed_path(campaign, &folder)
     };
-    Ok((made.embed.clone(), Some((made, words))))
+    Ok(Image::Copy(copy, words))
+}
+
+/// A draft can still refuse the edit after publication. Checking a copy before removing it reads
+/// the entire file, so keep that work off the input thread too.
+pub(crate) fn discard_images<T: 'static>(
+    copies: Vec<attach::MadeImage>,
+    cx: &mut Context<T>,
+    report: impl FnOnce(&mut T, String) + 'static,
+) {
+    if copies.is_empty() {
+        return;
+    }
+    let removing = cx.background_executor().spawn(async move {
+        let errors: Vec<_> = copies
+            .iter()
+            .filter_map(|file| attach::unmake(file).err())
+            .map(UnmakeError::reason)
+            .collect();
+        errors.join(" ")
+    });
+    cx.spawn(async move |this, cx| {
+        let errors = removing.await;
+        if !errors.is_empty() {
+            let _ = this.update(cx, |state, cx| {
+                report(state, errors);
+                cx.notify();
+            });
+        }
+    })
+    .detach();
 }
 
 fn parsed(link: &str) -> Option<(String, String)> {
@@ -1064,12 +1159,14 @@ impl CampaignLinks {
         self.in_root(cx, |root| plan(root, made, context))
     }
 
-    pub fn make(&self, new: &NewNote, cx: &mut App) -> Result<kit::MadeFile, String> {
+    pub fn make(&self, new: &NewNote, cx: &mut App) -> Result<kit::MadeFile, CreateError> {
         let (made, campaign) = self.in_root(cx, |root| {
             let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
-            let made = make(root, new, self.owner.as_ref().map(|(host, _)| host))?;
+            let source = self.owner.as_ref().map(|(host, _)| host);
+            let made = make(root, new, source, &campaign);
             Ok((made, campaign))
         })?;
+        let made = made?;
         let root = self.root.clone();
         let name = made.name.clone();
         let made = Rc::new(made);
@@ -1123,22 +1220,24 @@ impl CampaignLinks {
         }
     }
 
-    pub fn attach(
+    pub(crate) fn host(&self) -> Option<&Host> {
+        self.owner.as_ref().map(|(host, _)| host)
+    }
+
+    pub(crate) fn campaign(&self, cx: &App) -> Result<Campaign, String> {
+        self.root
+            .upgrade()
+            .and_then(|root| root.read(cx).app.campaigns.active_campaign())
+            .ok_or_else(|| NO_CAMPAIGN.to_owned())
+    }
+
+    pub(crate) fn added_image(
         &self,
-        note: &Path,
-        image: kit::NewImage,
+        campaign: &Campaign,
+        made: attach::MadeImage,
+        folder: String,
         cx: &mut App,
-    ) -> Result<kit::Attached, String> {
-        let campaign = self.in_root(cx, |root| {
-            let campaign = root.app.campaigns.active_campaign();
-            campaign.ok_or_else(|| NO_CAMPAIGN.to_owned())
-        })?;
-        // Joining keeps the whole path of a session note outside the campaign.
-        let note = campaign.path.join(note);
-        let (embed, made) = attach(&campaign.path, &note, image)?;
-        let Some((made, folder)) = made else {
-            return Ok(kit::Attached { embed, made: None });
-        };
+    ) -> kit::MadeFile {
         let written = Changed::note(campaign.id, &indexed_path(&campaign.path, &made.path));
         let _ = self.in_root(cx, |root| {
             root.app.lookup.files_written(written.clone());
@@ -1154,13 +1253,12 @@ impl CampaignLinks {
             });
             Ok(())
         };
-        let made = Some(kit::MadeFile {
+        kit::MadeFile {
             name,
             kind: kit::MadeKind::Image { folder, path },
             step: None,
             unmake: Rc::new(unmake),
-        });
-        Ok(kit::Attached { embed, made })
+        }
     }
 
     pub fn resume_name(&self, snapshot: &Snapshot, open: &mut dyn FnMut(NamePlace) -> bool) {
@@ -1371,11 +1469,10 @@ pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<S
         kit::Pick::Row(NoteKey::Event { .. } | NoteKey::Canvas { .. }) => Err(GONE.to_owned()),
         kit::Pick::Create(name) => {
             let new = plan(root, Made::Note { name, shown: None }, LinkContext::Prose)?;
-            let made = make(root, &new, None)?;
-            if let Some(campaign) = root.app.campaigns.active_campaign() {
-                let id = root.app.world_page.files.record(&campaign, made, None);
-                root.pages.sessions.made_note = Some(id);
-            }
+            let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
+            let made = make(root, &new, None, &campaign)?;
+            let id = root.app.world_page.files.record(&campaign, made, None);
+            root.pages.sessions.made_note = Some(id);
             Ok(new.link)
         }
         kit::Pick::Clear => Err(String::new()),

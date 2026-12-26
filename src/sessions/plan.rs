@@ -303,18 +303,27 @@ impl crate::sessions::PlanEntry {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static PLAY_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn plays(book: &Book, session: Option<Uuid>) -> impl Iterator<Item = (u64, usize, Uuid)> {
+    book.of_session(session).filter_map(|(at, event)| {
+        #[cfg(test)]
+        PLAY_VISITS.set(PLAY_VISITS.get() + 1);
+        Some((event.played_order, at, event.played_run()?))
+    })
+}
+
 /// How often each encounter was played in the session, by its id.
-pub(super) fn played_in(
-    events: &[timeline::Event],
-    session: Option<Uuid>,
+fn played_in(
+    starts: impl Iterator<Item = Uuid>,
     runs: &SavedRuns,
     carry: bool,
 ) -> BTreeMap<Uuid, usize> {
     let mut played = BTreeMap::new();
-    for event in events.iter().filter(|event| event.is_in(session)) {
-        let Some(run) = event.played_run() else {
-            continue;
-        };
+    for run in starts {
         if carry && runs.unfinished_with_id(run).is_some() {
             continue;
         }
@@ -326,6 +335,14 @@ pub(super) fn played_in(
         }
     }
     played
+}
+
+pub(super) fn finished_in(book: &Book, session: Uuid, runs: &SavedRuns) -> BTreeMap<Uuid, usize> {
+    played_in(
+        plays(book, Some(session)).map(|(_, _, run)| run),
+        runs,
+        true,
+    )
 }
 
 /// Whether this plan line is still to come. Each play takes the first line of its encounter.
@@ -343,8 +360,8 @@ pub(super) fn take_played(
 impl Rows {
     pub(super) fn read(
         note: &Words<'_, '_>,
-        events: &[timeline::Event],
-        starts: &[Option<u64>],
+        book: &Book,
+        before: Option<Uuid>,
         files: Files<'_>,
         index: Option<&ContentIndex>,
     ) -> Self {
@@ -364,7 +381,11 @@ impl Rows {
             });
         }
 
-        let mut played = played_in(events, note.session, runs, false);
+        // Confirm a travel check against the plan just before its own fight.
+        let mut started: Vec<_> = plays(book, note.session)
+            .filter(|(_, _, run)| Some(*run) != before)
+            .collect();
+        let mut played = played_in(started.iter().map(|&(_, _, run)| run), runs, false);
         // A group has one row, however often the plan links it.
         let mut groups = Vec::new();
         let mut read = |name: &str, scene: bool| {
@@ -411,7 +432,7 @@ impl Rows {
                 };
                 if let What::Fight(_, day) = &mut what {
                     let mark = checks::marked(&link.words).1;
-                    *day = mark.and_then(|mark| mark.day_words(events, starts, note.session));
+                    *day = mark.and_then(|mark| mark.day_words(book, note.session));
                 }
                 rows.push((name, what, Some(link)));
             }
@@ -428,21 +449,17 @@ impl Rows {
             }));
         }
 
-        let last = timeline::last_play(events);
-        let of_last =
-            |event: &timeline::Event| event.is_in(note.session) && event.played_run() == last;
-        let started = events.iter().enumerate();
-        let started = started.filter(|(_, event)| event.is_in(note.session));
-        let started =
-            started.filter_map(|(at, event)| Some((event.played_order, at, event.played_run()?)));
-        let mut started: Vec<_> = started.collect();
+        let last = book.shape().last_play;
+        let continues = started
+            .iter()
+            .find_map(|&(_, at, run)| (Some(run) == last).then_some(at));
         started.sort_by_key(|(order, at, _)| std::cmp::Reverse((*order, *at)));
         let fights = started.into_iter().map(|(_, at, run)| (at, run));
         Self {
             list,
             changes,
             in_note: note.linked.iter().cloned().collect(),
-            continues: last.and_then(|_| events.iter().position(of_last)),
+            continues,
             fights: fights.collect(),
             xp: None,
             targets: targets.clone(),
@@ -620,6 +637,7 @@ impl Watched {
 struct RowsKey {
     words: u64,
     book: Revision,
+    unreadable: bool,
     files: [Option<Revision>; 2],
     index: Option<u64>,
 }
@@ -825,7 +843,8 @@ impl Sessions {
     ) -> Result<Rc<Rows>, PlayedFault> {
         let key = RowsKey {
             words: self.words_revision(note),
-            book: book.revision(),
+            book: book.session_revision(note),
+            unreadable: book.unreadable().is_some(),
             files: files.read,
             index: index.map(ContentIndex::generation),
         };
@@ -859,11 +878,11 @@ impl Sessions {
             headings: &headings,
             linked: &linked,
         };
-        let mut rows = Rows::read(&words, book.events(), &book.shape().starts, files, index);
+        let mut rows = Rows::read(&words, book, None, files, index);
         let happened = headings.section_text(crate::sessions::WHAT_HAPPENED);
         let written = happened.map(|words| super::evening::written(book, note, &words));
         rows.in_note.extend(written.into_iter().flatten());
-        if book.unreadable().is_some() {
+        if key.unreadable {
             rows.continues = None;
         }
         let (xp, fights) = xp_in_note(body, &|id| book.is_played_fight(id));

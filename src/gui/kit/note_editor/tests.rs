@@ -3041,7 +3041,17 @@ fn pictures_and_entries_go_where_they_are_dropped() {
     };
     assert_ne!(near(&before), near(&now), "the caret of the drop is drawn");
     assert_eq!(bench.selection(), 0..4);
-    bench.release_files(at);
+    let notes = bench.campaign().path.join("Notes");
+    let copy = notes.join("Ford.png");
+    bench.in_window(|window, cx| {
+        let drop = gpui::FileDropEvent::Submit { position: at };
+        window.dispatch_event(gpui::PlatformInput::FileDrop(drop), cx);
+        assert!(
+            !copy.exists(),
+            "the drop must return before saving the image"
+        );
+    });
+    assert_eq!(std::fs::read(&copy).unwrap(), png);
     let words = "Seen by the ![[Notes/Ford.png]]ford.\n\n> [!note] Map\n> Here";
     bench.expect_words(words);
     // Two files are one step, each on its own line, inside the callout.
@@ -3072,6 +3082,12 @@ fn pictures_and_entries_go_where_they_are_dropped() {
     let address = url::Url::from_file_path(&mill).unwrap().to_string();
     bench.set("Map: «here»");
     bench.clip(ClipboardItem::new_string(address.clone()));
+    // A move before the save finishes must not replace either the old or the new selection.
+    bench.type_then_press_unsettled("", "ctrl-v left");
+    bench.expect("Map: ‸here");
+    assert!(!notes.join("Mill 1.png").exists(), "no stray copy");
+    assert_eq!(std::fs::read(notes.join("Mill.png")).unwrap(), png);
+    bench.select(5..9, false);
     bench.press("ctrl-v");
     let pasted = bench.words();
     assert!(

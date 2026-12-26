@@ -220,7 +220,12 @@ fn follow(root: &mut SplatRoot) {
         page.reveal_detail = None;
     }
     let listing = sessions.notes_revision();
-    page.follow_choices(listing, || sessions.note_choices(), &app.timeline);
+    page.follow_choices(
+        listing,
+        || sessions.note_choices(),
+        &app.timeline,
+        &root.ctx,
+    );
 }
 
 fn open_event(root: &SplatRoot) -> Option<String> {

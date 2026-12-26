@@ -6,6 +6,7 @@ use crate::sessions::{patch_fields, path_name};
 use splat_campaign::file_batch::{Change, FileAct, Print, Refusal};
 use splat_content_ui::note_template::{Date, note_from};
 use splat_content_ui::session_notes::split_note;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 /// More files than this wait for the disk on a thread of their own.
@@ -217,7 +218,12 @@ pub(super) struct Step {
 pub(super) enum OldWrite {
     #[default]
     Idle,
-    Writing(Step, mpsc::Receiver<Result<(), String>>),
+    Writing {
+        step: Step,
+        /// Only Undo removes IDs. The writer holds the files' lock until it is done.
+        removing: HashSet<Uuid>,
+        receiver: mpsc::Receiver<Result<(), String>>,
+    },
     /// For the frame in which it ended: whether it changed all the files.
     Ended(bool),
 }
@@ -236,7 +242,17 @@ impl Sessions {
 
     /// Splat writes the files now.
     pub fn using_old_notes(&self) -> bool {
-        matches!(self.old_write, OldWrite::Writing(..))
+        matches!(self.old_write, OldWrite::Writing { .. })
+    }
+
+    /// Why work that needs this session's ID must wait, even while its note is still there.
+    pub fn session_use_blocked(&self, session: Uuid) -> Option<&'static str> {
+        let OldWrite::Writing { removing, .. } = &self.old_write else {
+            return None;
+        };
+        removing
+            .contains(&session)
+            .then_some("Wait for Undo to finish with this session.")
     }
 
     /// Whether the write that ended in this frame changed all the files.
@@ -278,12 +294,20 @@ impl Sessions {
             id: ResultOrder::step(HasUndo::Later),
             press: Some(why),
         };
-        if let Err(why) = self.write_old(press) {
+        if let Err(why) = self.write_old(press, BTreeSet::new()) {
             self.acts.refuse(why);
         }
     }
 
-    fn write_old(&mut self, step: Step) -> Result<(), String> {
+    /// Hold the next background write after its checks and before it touches a file.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_old_write(&mut self) -> impl FnOnce() + use<> {
+        let (release, wait) = mpsc::channel();
+        assert!(self.hold_old_write.replace(wait).is_none());
+        move || release.send(()).unwrap()
+    }
+
+    fn write_old(&mut self, step: Step, removing: BTreeSet<Uuid>) -> Result<(), String> {
         let count = step.files.lock().map_or(0, |files| files.files().len());
         if count <= AT_ONCE {
             let wrote = swap(&step.files);
@@ -291,13 +315,27 @@ impl Sessions {
         }
         let (sender, receiver) = mpsc::channel();
         let files = Arc::clone(&step.files);
-        self.old_write = OldWrite::Writing(step, receiver);
-        std::thread::spawn(move || sender.send(swap(&files)));
+        self.old_write = OldWrite::Writing {
+            step,
+            removing: removing.into_iter().collect(),
+            receiver,
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        let wait = self.hold_old_write.take();
+        std::thread::spawn(move || {
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some(wait) = wait
+                && wait.recv().is_err()
+            {
+                return Ok(());
+            }
+            sender.send(swap(&files))
+        });
         Ok(())
     }
 
     pub(super) fn poll_old_notes(&mut self, ctx: &StateContext) {
-        let OldWrite::Writing(_, receiver) = &self.old_write else {
+        let OldWrite::Writing { receiver, .. } = &self.old_write else {
             self.old_write = OldWrite::Idle;
             return;
         };
@@ -307,7 +345,7 @@ impl Sessions {
             }
             wrote => wrote.unwrap_or_else(|_| Err("The write stopped.".to_owned())),
         };
-        if let OldWrite::Writing(step, _) = std::mem::take(&mut self.old_write) {
+        if let OldWrite::Writing { step, .. } = std::mem::take(&mut self.old_write) {
             let (id, press) = (step.id, step.press.is_some());
             let all = wrote.is_ok() && step.press.as_ref().is_none_or(String::is_empty);
             self.old_write = OldWrite::Ended(all);
@@ -364,8 +402,8 @@ impl Sessions {
                 .swap_at(id, page, words, "Undo use as sessions", move |sessions| {
                     let step = undo.clone();
                     sessions.with_timeline(id, move |sessions, book| {
-                        sessions.may_swap(&step, book)?;
-                        sessions.write_old(step)
+                        let removing = sessions.may_swap(&step, book)?;
+                        sessions.write_old(step, removing)
                     })
                 });
         }
@@ -379,8 +417,8 @@ impl Sessions {
         Ok(())
     }
 
-    /// The DM has no new words in these notes, and plays none of them.
-    fn may_swap(&mut self, step: &Step, book: &Book) -> Result<(), String> {
+    /// Check the files and keep the IDs that this write will remove.
+    fn may_swap(&mut self, step: &Step, book: &Book) -> Result<BTreeSet<Uuid>, String> {
         let files = step.files.lock().unwrap_or_else(PoisonError::into_inner);
         let paths: BTreeSet<_> = files
             .files()
@@ -395,12 +433,12 @@ impl Sessions {
             let file = path.file_name().unwrap_or_default().to_string_lossy();
             return Err(format!("{file} has new words since then. No note changed."));
         }
+        let mut ids = BTreeSet::new();
         if self.acts.applied(step.id) == Some(true) {
             files
                 .verify()
                 .map_err(|why| format!("{why} No note changed."))?;
             let removing = self.notes.iter().filter(|note| ours(&note.path));
-            let mut ids = BTreeSet::new();
             for note in removing {
                 if !note.also.is_empty() {
                     return Err(format!(
@@ -415,7 +453,7 @@ impl Sessions {
             }
             self.may_remove_sessions(book, &ids, None)?;
         }
-        Ok(())
+        Ok(ids)
     }
 }
 
