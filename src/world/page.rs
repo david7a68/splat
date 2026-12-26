@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use splat::content::creature_filter::{Facet, Filter};
 use splat_content::recovery::{Drafts, Editor, Kind};
 use splat_content_ui::requests::Ask;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -297,12 +297,18 @@ struct TaskGroup {
 }
 
 impl Tick {
+    // Every task parsed from a note has a positive count. A recovered answer
+    // without a question keeps its words in the same draft format until Move.
+    const UNASSIGNED: (usize, usize) = (0, 0);
+
     pub fn reopening(&self) -> bool {
         reopening(&self.task.words)
     }
 
     fn asks_the_same(&self, other: &Self) -> bool {
-        (self.campaign, self.note, &self.task) == (other.campaign, other.note, &other.task)
+        // Two unfinished answers must both survive recovery.
+        self.task.which != Self::UNASSIGNED
+            && (self.campaign, self.note, &self.task) == (other.campaign, other.note, &other.task)
     }
 
     fn group(&self) -> TaskGroup {
@@ -386,11 +392,18 @@ pub struct AnswerDraft {
     pub tick: Tick,
 }
 
+/// Only the action that took this question can give its position back.
+enum AnswerPlace {
+    At((usize, usize)),
+    Taken(String),
+    Ambiguous,
+}
+
 /// The Undo owns the original words. The page follows a discarded answer only
-/// while that Undo is live. None means its question changed under it.
+/// while that Undo is live.
 struct DiscardedAnswer {
     tick: Tick,
-    which: Cell<Option<(usize, usize)>>,
+    place: RefCell<AnswerPlace>,
 }
 
 impl Tick {
@@ -403,6 +416,9 @@ impl Tick {
         from: &Task,
         to: &Task,
     ) -> Result<Option<(usize, usize)>, String> {
+        if which == Self::UNASSIGNED {
+            return Ok(Some(which));
+        }
         let task = &self.task;
         let (at, count) = which;
         let same = |other: &Task| task.under == other.under && task.words == other.words;
@@ -436,7 +452,10 @@ impl DiscardedAnswer {
             )
         };
         let mut tick = self.tick.clone();
-        tick.task.which = self.which.get().ok_or_else(changed)?;
+        tick.task.which = match *self.place.borrow() {
+            AnswerPlace::At(which) => which,
+            AnswerPlace::Taken(_) | AnswerPlace::Ambiguous => Tick::UNASSIGNED,
+        };
         if page.matching(&tick).is_some() {
             // A later draft owns this question. A different old count keeps
             // the earlier words under Unfinished answer, away from every sibling.
@@ -457,13 +476,18 @@ impl DiscardedAnswer {
         Ok(())
     }
 
-    fn follow(&self, from: &Task, to: &Task) {
-        // A discarded draft cannot block a write. Refuse its Undo if the
-        // question was taken or the new count would make it ambiguous.
-        if let Some(which) = self.which.get() {
-            self.which
-                .set(self.tick.after_edit(which, from, to).ok().flatten());
-        }
+    fn follow(&self, object: &str, from: &Task, to: &Task) {
+        use AnswerPlace::*;
+        let mut place = self.place.borrow_mut();
+        *place = match &*place {
+            At(which) => match self.tick.after_edit(*which, from, to) {
+                Ok(Some(now)) => At(now),
+                Ok(None) => Taken(object.to_owned()),
+                Err(_) => Ambiguous,
+            },
+            Taken(owner) if owner == object => At(to.which),
+            Taken(_) | Ambiguous => return,
+        };
     }
 }
 
@@ -1526,8 +1550,12 @@ impl WorldPage {
             name.push_str(&format!("{} · {answer}", tick.place(None)));
         }
         let object = tick.object(id);
+        let place = match tick.task.which {
+            Tick::UNASSIGNED => AnswerPlace::Ambiguous,
+            which => AnswerPlace::At(which),
+        };
         let discarded = Rc::new(DiscardedAnswer {
-            which: Cell::new(Some(tick.task.which)),
+            place: RefCell::new(place),
             tick,
         });
         self.discarded.retain(|old| old.strong_count() > 0);
@@ -1608,6 +1636,11 @@ impl WorldPage {
         tick: &Tick,
         edit: TaskEdit<'_>,
     ) -> Result<Task, String> {
+        if tick.task.which == Tick::UNASSIGNED {
+            return Err(format!(
+                "Move this answer to a question in {TASKS_TITLE} first. Nothing was written."
+            ));
+        }
         let (Some(campaign), Some(index)) = (&self.reader.campaign, &self.reader.index) else {
             return Err("The campaign’s notes are still loading.".into());
         };
@@ -1670,7 +1703,7 @@ impl WorldPage {
         }
         for discarded in self.discarded.iter().filter_map(Weak::upgrade) {
             if discarded.tick.note == tick.note {
-                discarded.follow(from, &now);
+                discarded.follow(object, from, &now);
             }
         }
         let changes = self.ticks.entry(group).or_default();
@@ -2236,6 +2269,22 @@ mod tests {
         reopened
     }
 
+    fn discard(
+        page: &mut WorldPage,
+        index: &ContentIndex,
+        at: usize,
+        words: &str,
+    ) -> design::ResultOrder {
+        let id = draft(page, index, at, words);
+        page.discard_answer(id);
+        page.acts.next(false).unwrap().id
+    }
+
+    #[track_caller]
+    fn step(page: &mut WorldPage, id: design::ResultOrder) {
+        assert_eq!(design::acts::undo(page, |p| &mut p.acts, id), None);
+    }
+
     #[test]
     fn identical_ticks_cannot_reopen_the_other_line() {
         for first in [0, 1] {
@@ -2470,6 +2519,9 @@ mod tests {
 
     #[test]
     fn undo_of_a_discard_follows_the_other_question_through_save_and_undo() {
+        // The first tick leaves the second question on its own. Its own
+        // tick and both Undos must bring it back to the second line.
+        undo_ticks_before_discard(1, &[0, 0]);
         for save_first in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let campaign = docks(&dir);
@@ -2527,6 +2579,198 @@ mod tests {
         }
     }
 
+    const EARLIER: &str = "  The ferryman  ";
+    const ONE: &str = "## The docks\n- [ ] Who sent Ira?\n";
+
+    fn undo_ticks_before_discard(owner: usize, order: &[usize]) {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = docks(&dir);
+        let path = dir.path().join("Docks.md");
+        let read = || std::fs::read_to_string(&path).unwrap();
+        let original = note(&format!(
+            "## The docks\n{}",
+            "- [ ] Who sent Ira?\n".repeat(order.len())
+        ));
+        let mut text = original.clone();
+        std::fs::write(&path, &text).unwrap();
+        let mut page = WorldPage::default();
+        let index = refresh_questions(&mut page, &campaign);
+        let old = discard(&mut page, &index, owner, EARLIER);
+        let mut steps = Vec::new();
+        for &at in order {
+            let index = refresh_questions(&mut page, &campaign);
+            let row = index.world_checks.questions.iter().nth(at).unwrap();
+            assert!(page.decide(page.question(&index, row).unwrap()));
+            steps.push((page.acts.next(false).unwrap().id, text.clone()));
+            let pos = text.match_indices("[ ]").nth(at).unwrap().0;
+            text.replace_range(pos..pos + 3, "[x]");
+            assert_eq!(read(), text);
+        }
+        for (id, before) in steps.into_iter().rev().chain([(old, original.clone())]) {
+            refresh_questions(&mut page, &campaign);
+            assert_eq!(page.acts.next(false).unwrap().id, id);
+            step(&mut page, id);
+            assert_eq!(read(), before);
+        }
+        let mut page = restart(page, &campaign);
+        let index = refresh_questions(&mut page, &campaign);
+        let row = index.world_checks.questions.iter().nth(owner).unwrap();
+        assert_eq!(page.answers.len(), 1);
+        assert_eq!(page.answer_for(&index, row).unwrap().tick.answer, EARLIER);
+        assert_eq!(read(), original);
+    }
+
+    #[test]
+    fn undo_of_its_own_tick_restores_the_discarded_answer() {
+        undo_ticks_before_discard(0, &[0]);
+        // While the middle question is ticked, both siblings change.
+        undo_ticks_before_discard(1, &[1, 1, 0]);
+    }
+
+    #[test]
+    fn undo_of_a_new_answer_gives_the_question_back_to_the_earlier_discard() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = docks(&dir);
+        let path = dir.path().join("Docks.md");
+        let read = || std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, note(ONE)).unwrap();
+        let mut page = WorldPage::default();
+        let index = refresh_questions(&mut page, &campaign);
+        let old = discard(&mut page, &index, 0, EARLIER);
+        let newer = draft(&mut page, &index, 0, "  The captain  ");
+        assert!(page.save_answer(newer));
+        let saved = page.acts.next(false).unwrap().id;
+        assert_eq!(
+            read(),
+            note("## The docks\n- [x] Who sent Ira? The captain\n")
+        );
+        refresh_questions(&mut page, &campaign);
+        step(&mut page, saved);
+        let index = refresh_questions(&mut page, &campaign);
+        let row = index.world_checks.questions.iter().next().unwrap();
+        let why = design::acts::undo(&mut page, |p| &mut p.acts, old).unwrap();
+        assert!(why.contains("another answer"), "{why}");
+        let returned = page.answer_for(&index, row).unwrap();
+        assert_eq!(returned.tick.answer, "  The captain  ");
+        page.discard_answer(returned.id);
+        step(&mut page, old);
+        let mut page = restart(page, &campaign);
+        let index = refresh_questions(&mut page, &campaign);
+        let row = index.world_checks.questions.iter().next().unwrap();
+        assert_eq!(page.answer_for(&index, row).unwrap().tick.answer, EARLIER);
+        assert_eq!(read(), note(ONE));
+    }
+
+    #[test]
+    fn a_discard_can_be_recovered_while_the_question_is_ticked_or_answered() {
+        for answer in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = docks(&dir);
+            let path = dir.path().join("Docks.md");
+            let read = || std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, ONE).unwrap();
+            let mut page = WorldPage::default();
+            let index = refresh_questions(&mut page, &campaign);
+            let old = discard(&mut page, &index, 0, EARLIER);
+            let row = index.world_checks.questions.iter().next().unwrap();
+            let saved = if answer {
+                let id = draft(&mut page, &index, 0, "The captain");
+                assert!(page.save_answer(id));
+                let saved = page.acts.next(false).unwrap().id;
+                step(&mut page, saved);
+                assert_eq!(read(), ONE);
+                assert_eq!(page.acts.next(true).unwrap().id, saved);
+                step(&mut page, saved);
+                "## The docks\n- [x] Who sent Ira? The captain\n"
+            } else {
+                assert!(page.decide(page.question(&index, row).unwrap()));
+                "## The docks\n- [x] Who sent Ira?\n"
+            };
+            let changed = page.acts.next(false).unwrap().id;
+            // Even before refresh, the editor for the old line must not claim it.
+            step(&mut page, old);
+            assert!(page.answer_for(&index, row).is_none());
+            let index = refresh_questions(&mut page, &campaign);
+            let lost = page.lost_answers(&index);
+            assert_eq!(lost.len(), 1);
+            assert_eq!(lost[0].0.tick.answer, EARLIER);
+            assert!(!page.save_answer(lost[0].0.id));
+            assert_eq!(read(), saved);
+            step(&mut page, changed);
+            let mut page = restart(page, &campaign);
+            let index = refresh_questions(&mut page, &campaign);
+            let lost = page.lost_answers(&index);
+            assert_eq!(lost.len(), 1);
+            assert_eq!(lost[0].0.tick.answer, EARLIER);
+            let row = index.world_checks.questions.iter().next().unwrap();
+            if answer {
+                assert!(lost[0].1.is_empty());
+                assert_eq!(
+                    page.answer_for(&index, row).unwrap().tick.answer,
+                    "The captain"
+                );
+            } else {
+                let (id, to) = (lost[0].0.id, lost[0].1[0].clone());
+                page.move_answer(id, &to);
+                assert_eq!(page.answer_for(&index, row).unwrap().tick.answer, EARLIER);
+            }
+            assert_eq!(read(), ONE);
+        }
+    }
+
+    #[test]
+    fn ambiguous_discards_survive_together_beside_an_occupied_question() {
+        use world::texts::Place::World;
+
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = docks(&dir);
+        let path = dir.path().join("Docks.md");
+        std::fs::write(&path, note(ONE)).unwrap();
+        let mut page = WorldPage::default();
+        let index = refresh_questions(&mut page, &campaign);
+        let old = discard(&mut page, &index, 0, EARLIER);
+        let next = discard(&mut page, &index, 0, "The pilot");
+        // Sync inserted a twin. A tick brings the old count back by chance.
+        std::fs::write(&path, note(OPEN)).unwrap();
+        let index = refresh_questions(&mut page, &campaign);
+        let row = index.world_checks.questions.iter().next().unwrap();
+        assert!(page.decide(page.question(&index, row).unwrap()));
+        let index = refresh_questions(&mut page, &campaign);
+        let row = index.world_checks.questions.iter().next().unwrap();
+        let to = page.question(&index, row).unwrap();
+        draft(&mut page, &index, 0, "The captain");
+        // The same note also has unsaved text and a different version on disk.
+        let texts = page.reader.texts();
+        let item = &index.items[row.page];
+        texts.view(&campaign, item, World).unwrap();
+        texts.edited(campaign.id, to.note, World, "My notes.");
+        let outside = note(&OPEN.replacen("[ ]", "[x]", 1)) + "\nFrom sync.\n";
+        std::fs::write(&path, &outside).unwrap();
+        texts.save_pending();
+        assert!(texts.comparison(campaign.id, to.note).is_some());
+        step(&mut page, old);
+        step(&mut page, next);
+        let mut page = restart(page, &campaign);
+        let index = refresh_questions(&mut page, &campaign);
+        let lost = page.lost_answers(&index);
+        let words = lost.iter().map(|(draft, _)| draft.tick.answer.as_str());
+        assert_eq!(words.collect::<Vec<_>>(), [EARLIER, "The pilot"]);
+        page.move_answer(lost[0].0.id, &to);
+        let row = index.world_checks.questions.iter().next().unwrap();
+        assert_eq!(
+            page.answer_for(&index, row).unwrap().tick.answer,
+            "The captain"
+        );
+        assert_eq!(page.lost_answers(&index).len(), 2);
+        let texts = page.reader.texts();
+        assert!(texts.comparison(campaign.id, to.note).is_some());
+        assert_eq!(
+            texts.words(campaign.id, to.note).as_deref(),
+            Some("My notes.")
+        );
+        assert_eq!(std::fs::read_to_string(path).unwrap(), outside);
+    }
+
     #[test]
     fn a_discarded_answer_cannot_replace_a_newer_one() {
         let dir = tempfile::tempdir().unwrap();
@@ -2571,12 +2815,21 @@ mod tests {
         // Sync adds a third question at the ferryman's old place before refresh.
         let first = draft(&mut page, &index, 0, "A sailor");
         assert!(page.save_answer(first));
-        let outside = std::fs::read_to_string(&path).unwrap() + "- [ ] Who sent Ira?\n";
+        let before = std::fs::read_to_string(&path).unwrap();
+        let outside = before.clone() + "- [ ] Who sent Ira?\n";
         std::fs::write(&path, &outside).unwrap();
         let why = design::acts::undo(&mut page, |p| &mut p.acts, later)
             .expect("a new question must not take the discarded answer");
         assert!(why.contains("changed"), "{why}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+        // Once the conflict is resolved the same named Undo can be retried.
+        std::fs::write(&path, &before).unwrap();
+        let index = refresh_questions(&mut page, &campaign);
+        step(&mut page, later);
+        let lost = page.lost_answers(&index);
+        assert_eq!(lost.len(), 1);
+        assert_eq!(lost[0].0.tick.answer, "The ferryman");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     }
 
     #[test]
