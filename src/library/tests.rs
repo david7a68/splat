@@ -1987,8 +1987,15 @@ fn a_draft_comes_back_after_a_crash_over_the_file_as_it_is_now() {
     bench.library.set_field("Gear", gear);
     bench.library.set_field("Hit Points", "22");
     let whole = |bench: &mut Bench, step: &str| {
+        let file = bench.file("Wolf.md");
         let library = &mut bench.library;
         assert_eq!(library.typed("Gear"), Some((gear, true)), "{step}");
+        assert!(
+            library
+                .draft_words()
+                .any(|(path, words)| path == file && words.contains(gear)),
+            "World must see the words outside the table: {step}"
+        );
         assert!(library.draft_text().contains("| Hit Points | 22 |"));
         let wrong = library.save_state().wrong.expect(step);
         assert!(wrong.contains("“Gear”"), "{step}: {wrong}");

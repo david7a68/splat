@@ -2450,18 +2450,23 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
     ];
     let mut desk = Desk::hob(&files);
     let texts = desk.reader.texts().clone();
+    let id = desk.item(HOB).entry.id;
+    texts.set_drafts(vec![DraftUse::of(Some(&desk.index), Some(id), "")]);
+    assert!(
+        !texts.waits(desk.campaign().id, HOB),
+        "a proposed link only needs the note’s identity"
+    );
     let waits = |desk: &mut Desk, act: &dyn Fn(&mut Desk) -> Result<(), String>| {
-        for (path, _) in files {
+        let edits = files.map(|(path, _)| (path, "Not saved"));
+        for (path, words) in edits.into_iter().chain([("Sessions/12.md", "")]) {
             let before = files.map(|(path, _)| desk.read(path));
-            texts.set_drafts(vec![DraftUse {
-                path: path.into(),
-                ..DraftUse::of(None, None, "Not saved")
-            }]);
-            let refused = act(desk).unwrap_err();
+            texts.set_drafts(vec![DraftUse::in_file(path.into(), words.into())]);
+            let refused = act(desk).expect_err("a rename must wait even for a cleared file");
             assert_eq!(
                 refused,
                 format!("{path} has unsaved words. Save or discard them first.")
             );
+            assert!(texts.waits(desk.campaign().id, path));
             assert_eq!(files.map(|(path, _)| desk.read(path)), before);
         }
         texts.set_drafts(Vec::new());

@@ -660,11 +660,15 @@ impl SceneDrafts {
 
     pub(super) fn set_words(&mut self, words: String) {
         if let Some(id) = self.open {
-            match words.is_empty() {
-                true => self.words.remove(&id),
-                false => self.words.insert(id, words),
-            };
+            self.write(id, words);
         }
+    }
+
+    fn write(&mut self, id: Uuid, words: String) {
+        match words.is_empty() {
+            true => self.words.remove(&id),
+            false => self.words.insert(id, words),
+        };
     }
 
     pub(super) fn park(&mut self) {
@@ -1052,6 +1056,15 @@ impl Sessions {
     pub fn close_scene_field(&mut self) {
         self.scene_drafts.park();
         self.scenes.link_error = None;
+    }
+
+    /// The scene can be parked while the DM takes back the note that its picker created.
+    pub fn undo_scene_link(&mut self, scene: &crate::world::files::SceneLink) {
+        if let Some((id, words)) = self.scene_drafts.words.get_key_value(&scene.session)
+            && scene.matches(*id, words)
+        {
+            self.scene_drafts.write(*id, scene.before.clone());
+        }
     }
 
     /// The words of the Scene field of `session` become a scene, and the field is ready for the

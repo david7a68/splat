@@ -1300,14 +1300,11 @@ fn scene_field(sessions: &mut Sessions, cx: &mut Context<SplatRoot>) -> Option<A
         .on_pick(move |root, pick, _, cx| {
             let field = root.app.sessions.scene_field();
             let typed = field.filter(|(owner, _)| *owner == session);
-            let Some(typed) = typed.map(|(_, words)| words.trim_end().to_owned()) else {
+            let Some(typed) = typed.map(|(_, words)| words.to_owned()) else {
                 return kit::Answer::Took;
             };
-            match crate::gui::links::picked(root, pick) {
-                Ok(link) => {
-                    let words = format!("{typed} {link}").trim_start().to_owned();
-                    root.app.sessions.type_scene(session, words);
-                }
+            match crate::gui::links::picked_scene(root, pick, session, typed) {
+                Ok(words) => root.app.sessions.type_scene(session, words),
                 Err(why) if !why.is_empty() => {
                     root.app.sessions.plan_view().link_error = Some(why);
                 }

@@ -27,12 +27,17 @@ pub struct Source {
     open: bool,
 }
 
+fn all_words(words: &str, refused: &BTreeMap<String, String>) -> String {
+    let refused = refused
+        .iter()
+        .map(|(label, words)| format!("\n\n{label}: {words}"));
+    words.to_owned() + &refused.collect::<String>()
+}
+
 impl Source {
     /// All words of the draft, for the DM to read.
     pub fn all_words(&self) -> String {
-        let refused = self.refused.iter();
-        let refused = refused.map(|(label, words)| format!("\n\n{label}: {words}"));
-        self.words.clone() + &refused.collect::<String>()
+        all_words(&self.words, &self.refused)
     }
 
     /// The file says all that the draft says.
@@ -56,11 +61,8 @@ impl Slot {
 
     /// A free place. One that waits with the same words is this draft, after its editor lost it.
     fn find(&mut self, drafts: &mut Drafts, source: &Source) -> Claim {
-        let same = |number: &usize| {
-            let waiting: Option<Source> = drafts.pending_source(*number);
-            waiting.as_ref() == Some(source)
-        };
-        let number = drafts.sources().into_iter().find(same);
+        let number = pending_sources(drafts)
+            .find_map(|(slot, waiting)| (waiting == *source).then_some(slot));
         let number = number.unwrap_or_else(|| drafts.free_source());
         self.number = Some(number);
         let (claim, _) = drafts.claim::<Source>(&self.editor, Kind::source(number));
@@ -109,17 +111,30 @@ pub struct WaitingSource {
     id: Option<Uuid>,
 }
 
+fn source_root(owner: OwnerKey, campaigns: &Campaigns) -> Option<&Path> {
+    match owner {
+        OwnerKey::Package(id) => Some(&campaigns.registered_module(id)?.path),
+        OwnerKey::Campaign(id) if Some(id) == campaigns.active_id() => {
+            Some(&campaigns.campaign(id)?.path)
+        }
+        _ => None,
+    }
+}
+
+fn pending_sources(drafts: &Drafts) -> impl Iterator<Item = (usize, Source)> + '_ {
+    drafts
+        .sources()
+        .into_iter()
+        .filter_map(|slot| Some((slot, drafts.pending_source(slot)?)))
+}
+
 impl WaitingSource {
     pub fn key(&self) -> String {
         format!("{:?}:{:?}:{:?}", self.campaign, self.file, self.id)
     }
 
     pub fn registered(&self, campaigns: &Campaigns) -> bool {
-        match self.file.0 {
-            OwnerKey::Package(id) => campaigns.registered_module(id).is_some(),
-            OwnerKey::Campaign(id) => campaigns.active_id() == Some(id),
-            OwnerKey::Builtin => false,
-        }
+        source_root(self.file.0, campaigns).is_some()
     }
 
     pub fn label(&self, campaigns: &Campaigns) -> String {
@@ -170,14 +185,11 @@ impl WaitingSource {
 
 impl Library {
     pub fn waiting_sources(drafts: &Drafts) -> impl Iterator<Item = WaitingSource> + '_ {
-        drafts.sources().into_iter().filter_map(|slot| {
-            let saved: Source = drafts.pending_source(slot)?;
-            Some(WaitingSource {
-                slot,
-                campaign: drafts.campaign(),
-                file: saved.file,
-                id: saved.unique_id,
-            })
+        pending_sources(drafts).map(|(slot, saved)| WaitingSource {
+            slot,
+            campaign: drafts.campaign(),
+            file: saved.file,
+            id: saved.unique_id,
         })
     }
 
@@ -313,17 +325,32 @@ impl Library {
         })
     }
 
-    /// The file and the words of each unsaved draft.
-    pub fn draft_words(&self) -> impl Iterator<Item = (PathBuf, &str)> {
+    /// The files and words of the open draft and drafts left with their entries.
+    pub fn draft_words(&self) -> impl Iterator<Item = (PathBuf, String)> {
         let open = self.open_file().filter(|_| self.dirty());
-        let open = open.map(|file| (file, self.draft.as_str()));
+        let open = open.map(|file| (file, all_words(self.draft_text(), &self.fields.refused)));
         let left = self.left_drafts.values().filter_map(|left| {
             let (owner, path) = &left.source.file;
             let owners = &self.loaded.as_ref()?.owners;
             let owner = owners.iter().find(|known| known.key() == *owner)?;
-            Some((owner.root()?.join(path), &*left.source.words))
+            Some((owner.root()?.join(path), left.source.all_words()))
         });
         open.into_iter().chain(left)
+    }
+
+    /// A file action must also check drafts before the Library has read their entries.
+    pub fn protected_words(
+        &self,
+        campaigns: &Campaigns,
+        drafts: Option<&Drafts>,
+    ) -> impl Iterator<Item = (PathBuf, String)> {
+        let current = drafts.filter(|drafts| drafts.campaign() == campaigns.active_id());
+        let waiting = current.into_iter().flat_map(pending_sources);
+        self.draft_words()
+            .chain(waiting.filter_map(move |(_, source)| {
+                let root = source_root(source.file.0, campaigns)?;
+                Some((root.join(&source.file.1), source.all_words()))
+            }))
     }
 
     /// Take back the unsaved words after a start, and write down those of now.

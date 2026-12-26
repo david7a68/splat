@@ -811,14 +811,6 @@ impl WorldPage {
         }
     }
 
-    /// The notes that a file act moved: the id and the file before, and those now.
-    pub fn moved_notes(&self) -> impl Iterator<Item = [&(Uuid, String); 2]> {
-        self.files.went.iter().filter_map(|went| match went {
-            Went::Moved { from, to } => Some([from, to]),
-            Went::Gone(..) => None,
-        })
-    }
-
     /// Follows the notes that a file act took away or moved.
     pub fn follow_files(&mut self, lookup: &mut Lookup) {
         for went in std::mem::take(&mut self.files.went) {

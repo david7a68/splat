@@ -1378,23 +1378,41 @@ impl kit::PickerSource<SplatRoot> for Notes {
     }
 }
 
-/// The link for a pick of `Notes`. A pick of Create makes the note, with a result that names it.
-pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<String, String> {
+/// Append the pick to the scene. A new note keeps the scene with its Undo.
+pub(crate) fn picked_scene(
+    root: &mut SplatRoot,
+    pick: kit::Pick<NoteKey>,
+    session: Uuid,
+    before: String,
+) -> Result<String, String> {
+    use crate::world::files::{SavedCard, SceneLink};
+    let append = |link: &str| {
+        format!("{} {link}", before.trim_end())
+            .trim_start()
+            .to_owned()
+    };
     match pick {
         kit::Pick::Row(NoteKey::File { id, path }) => {
             let index = root.app.lookup.index().ok_or(GONE)?;
             let at = index.at_file(id, &path).ok_or(GONE)?;
             let link = written_link(&index, at, None, LinkContext::Prose)?;
-            Ok(link.text().to_owned())
+            Ok(append(link.text()))
         }
         kit::Pick::Row(NoteKey::Event { .. } | NoteKey::Canvas { .. }) => Err(GONE.to_owned()),
         kit::Pick::Create(name) => {
             let new = plan(root, Made::Note { name, shown: None }, LinkContext::Prose)?;
             let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
             let made = make(root, &new, None, &campaign)?;
-            let id = root.app.world_page.files.record(&campaign, made, None);
-            root.pages.sessions.made_note = Some(id);
-            Ok(new.link)
+            let words = append(&new.link);
+            let scene = SceneLink {
+                session,
+                before,
+                after: words.clone(),
+            };
+            let source = SavedCard::Scene(Arc::new(scene));
+            let files = &mut root.app.world_page.files;
+            root.pages.sessions.made_note = Some(files.record(&campaign, made, Some(source)));
+            Ok(words)
         }
         kit::Pick::Clear => Err(String::new()),
     }

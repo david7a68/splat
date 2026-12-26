@@ -104,11 +104,19 @@ pub struct TextView {
 /// Unsaved words outside the shared texts: the note that they belong to, and its file.
 pub struct DraftUse {
     pub note: Option<Uuid>,
-    pub field: Option<super::InlineField>,
     pub path: String,
     pub words: String,
+    pub part: DraftPart,
+}
+
+pub enum DraftPart {
+    Words,
+    /// A proposed link needs a note's identity, without edits to the file.
+    Identity,
+    Field(super::InlineField),
+    Scene(Uuid),
     /// The label of an arrow. It is no link, also when it is the name of a note.
-    pub label: Option<String>,
+    Label(String),
 }
 
 /// What an act takes away or renames, asked of each unsaved text.
@@ -118,10 +126,20 @@ pub(super) trait Named {
 }
 
 impl DraftUse {
+    /// Clearing a file or field is an edit.
+    fn edits_file(&self) -> bool {
+        !matches!(self.part, DraftPart::Identity)
+    }
+
     pub fn of(index: Option<&ContentIndex>, note: Option<Uuid>, words: &str) -> Self {
         let path = index.and_then(|index| Some(&index.items[index.position(note?)?].entry.path));
+        let part = match (note, words) {
+            (Some(_), "") => DraftPart::Identity,
+            _ => DraftPart::Words,
+        };
         Self {
             note,
+            part,
             ..Self::in_file(path.cloned().unwrap_or_default(), words.to_owned())
         }
     }
@@ -129,10 +147,9 @@ impl DraftUse {
     pub fn in_file(path: String, words: String) -> Self {
         Self {
             note: None,
-            field: None,
             path,
             words,
-            label: None,
+            part: DraftPart::Words,
         }
     }
 }
@@ -783,7 +800,7 @@ impl Texts {
         let store = self.store.borrow();
         let mut drafts = store.drafts.iter();
         let mut texts = store.unsaved(campaign);
-        drafts.any(|draft| !draft.words.is_empty() && draft.path == path)
+        drafts.any(|draft| draft.edits_file() && draft.path == path)
             || texts.any(|text| text.relative == path)
     }
 
@@ -801,8 +818,8 @@ impl Texts {
             let note = draft.note.filter(|_| draft.path.is_empty());
             let at = note.and_then(|note| index.position(note));
             let path = at.map_or(&*draft.path, |at| &index.items[at].entry.path);
-            let written = !draft.words.is_empty() && writes.contains(path);
-            let target = target.filter(|_| draft.label.is_none());
+            let written = draft.edits_file() && writes.contains(path);
+            let target = target.filter(|_| !matches!(draft.part, DraftPart::Label(_)));
             (written || target.is_some_and(|target| target.in_draft(draft))).then_some(path)
         });
         let texts = store.unsaved(campaign).filter(|text| {
@@ -820,7 +837,8 @@ impl Texts {
         let store = self.store.borrow();
         let is_name = |label: &String| splat::content::links::same_name(label.trim(), name);
         let drafts = store.drafts.iter();
-        let labels = drafts.filter(|draft| draft.label.as_ref().is_some_and(is_name));
+        let labels =
+            drafts.filter(|draft| matches!(&draft.part, DraftPart::Label(label) if is_name(label)));
         labels.map(|draft| draft.path.clone()).collect()
     }
 
@@ -978,7 +996,10 @@ impl Texts {
                 let mut fields = drafts
                     .iter()
                     .filter(|d| d.note == Some(note))
-                    .filter_map(|d| d.field);
+                    .filter_map(|d| match d.part {
+                        DraftPart::Field(field) => Some(field),
+                        _ => None,
+                    });
                 if let Some(field) = fields.find(|f| f.read(&current) != f.read(&restored)) {
                     return Err(format!(
                         "{relative} has unsaved changes to {}. Save them first.",

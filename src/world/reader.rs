@@ -632,7 +632,7 @@ impl Reader {
         let draft = |id, words: &str| texts::DraftUse::of(self.index.as_deref(), Some(id), words);
         fields
             .map(|d| texts::DraftUse {
-                field: Some(d.field),
+                part: texts::DraftPart::Field(d.field),
                 ..draft(d.note, &d.words)
             })
             .chain(logs.map(|log| draft(log.note, &log.words)))
