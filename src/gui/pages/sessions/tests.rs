@@ -1770,6 +1770,46 @@ fn resume_the_chosen_session_form() {
     assert_eq!(form(&mut shell).0, "Towers");
 }
 
+/// Following a session save on the window thread reads no other notes from the campaign.
+#[test]
+fn a_session_save_skips_the_folder() {
+    use splat::content::work::{EntryWork, entry_work_done, folders_walked};
+    let mut shell = Shell::new("session-save-work", Seed::Campaign);
+    new_session_on_page(&mut shell, TITLE);
+    let path = session_file(&mut shell);
+    let campaign = shell.campaign();
+    let mut made = 0;
+    let mut work = Vec::new();
+    for count in [10, 100] {
+        for n in made..count {
+            std::fs::write(campaign.path.join(format!("Town {n}.md")), "The town.\n").unwrap();
+        }
+        made = count;
+        shell.reload_index(None);
+        shell.expect_index();
+        let before = shell.index_generation();
+        shell.end_of_note();
+        let words = format!("Crossed {count} towns.");
+        let notes = || entry_work_done()[EntryWork::FolderNote as usize];
+        let start = (folders_walked(), notes());
+        shell.type_then_press_unsettled(&words, "ctrl-s");
+        shell.settle();
+        shell.expect_index();
+        work.push((folders_walked() - start.0, notes() - start.1));
+        assert_ne!(
+            shell.index_generation(),
+            before,
+            "the index followed the save"
+        );
+        assert!(std::fs::read_to_string(&path).unwrap().ends_with(&words));
+    }
+    assert_eq!(
+        work,
+        [(0, 0), (0, 0)],
+        "folder walks and notes read by the window"
+    );
+}
+
 /// Typed words reach the file: after a failed write, an outside edit and a step of the run.
 #[test]
 fn typed_words_reach_the_file() {
