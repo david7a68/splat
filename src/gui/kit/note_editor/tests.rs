@@ -3594,10 +3594,13 @@ fn menus_of_a_link_and_of_selected_words() {
     bench.expect(selected);
     // A web address is a link as it stands.
     bench.set("See https://a.exam‸ple/map.");
+    bench.screen_reader();
     bench.press("shift-f10");
+    bench.expect_accessible_focus("Follow link");
     bench.expect_unclipped("Follow link");
     bench.expect_no_target("Remove link", "an address has no marks to take away");
     bench.press("escape");
+    bench.expect_accessible_focus("Note editor");
     let address = bench.of("example");
     let address = bench.at(address);
     bench.pointer_batch(vec![pointer::hover(address)]);

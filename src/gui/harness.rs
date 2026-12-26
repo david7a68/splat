@@ -467,6 +467,16 @@ impl Shell {
             .clone()
     }
 
+    /// The control a screen reader announces, including a list's active item.
+    pub(crate) fn expect_accessible_focus(&mut self, label: &str) {
+        let tree = self.accessibility_tree();
+        let id = tree["active_descendant_focus"]
+            .as_str()
+            .or_else(|| tree["gpui_focus"].as_str())
+            .expect("a focused accessibility node");
+        assert_eq!(tree["nodes"][id]["aria"]["label"], label);
+    }
+
     /// The timers of the frame logic come due at the next frame.
     pub(crate) fn advance_clock(&mut self, by: Duration) {
         splat_design::frame_clock::advance(by);
