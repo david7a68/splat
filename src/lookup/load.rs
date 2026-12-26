@@ -174,13 +174,14 @@ impl ContentIndex {
         let stamps = walk_stamps(modules, campaign);
         let catalogue = Catalogue::load(modules, campaign)?;
         let files = campaign.zip(catalogue.campaign_files.as_ref());
-        let document = files.and_then(|(campaign, folder)| {
-            crate::content_workspace::CampaignDocument::from_folder(campaign, folder).ok()
+        let manifest = files.map(|(campaign, folder)| {
+            crate::content_workspace::CampaignDocument::from_folder(campaign, folder)
         });
+        let document = manifest.as_ref().and_then(|result| result.as_ref().ok());
         let own = || catalogue.entries.values().filter(|entry| entry.private);
         let usable = campaign.map(|campaign| {
             let mut usable: imbl::HashSet<_> = own().map(|entry| entry.entry.id).collect();
-            if let Some(document) = &document {
+            if let Some(document) = document {
                 let closure = catalogue.closure(&document.selections, campaign.id);
                 usable.extend(closure.direct);
                 usable.extend(closure.required.keys().copied());
@@ -193,9 +194,7 @@ impl ContentIndex {
             usable
         });
         let builtin = catalogue.modules.first().map(|module| module.id);
-        let timeline_folder = document
-            .as_ref()
-            .and_then(|doc| crate::session_notes::folder_of(doc).ok());
+        let timeline_folder = document.and_then(|doc| crate::session_notes::folder_of(doc).ok());
         let sessions_folder = timeline_folder.clone().or_else(|| {
             campaign.map(|campaign| campaign.path.join(crate::session_notes::DEFAULT_FOLDER))
         });
@@ -296,6 +295,7 @@ impl ContentIndex {
         let generation = next_made();
         let mut index = Self {
             campaign: campaign.cloned(),
+            manifest: manifest.map(|result| result.map(|doc| doc.path)),
             timeline_folder,
             modules: modules.to_vec(),
             items: items.into_iter().map(Arc::new).collect(),

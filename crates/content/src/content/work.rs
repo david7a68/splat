@@ -14,10 +14,14 @@ pub enum EntryWork {
     Closure,
     /// The name of an entry that needs another one.
     User,
+    /// One note read while walking a content folder, including a cached note.
+    FolderNote,
 }
 
+const KINDS: usize = EntryWork::FolderNote as usize + 1;
+
 thread_local! {
-    static DONE: Cell<[usize; 8]> = const { Cell::new([0; 8]) };
+    static DONE: Cell<[usize; KINDS]> = const { Cell::new([0; KINDS]) };
     static FOLDERS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -37,6 +41,6 @@ pub fn entry_work(work: EntryWork) {
     });
 }
 
-pub fn entry_work_done() -> [usize; 8] {
+pub fn entry_work_done() -> [usize; KINDS] {
     DONE.with(Cell::get)
 }

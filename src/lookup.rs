@@ -341,6 +341,7 @@ impl EntryFile {
 pub struct ContentIndex {
     pub spelling: crate::spelling::Vocabulary,
     pub campaign: Option<Campaign>,
+    manifest: Option<Result<String, String>>,
     pub(crate) timeline_folder: Option<PathBuf>,
     modules: Vec<Module>,
     pub items: imbl::Vector<Arc<Item>>,
@@ -2142,8 +2143,14 @@ impl view::Links for ContentIndex {
 }
 
 impl splat_campaign::trackers::RuleSource for ContentIndex {
-    fn manifest(&self, campaign: &Campaign) -> Result<String, String> {
-        crate::content_workspace::CampaignDocument::load(campaign).map(|document| document.path)
+    fn manifest(&self, campaign: &Campaign) -> Result<&str, &str> {
+        self.campaign
+            .as_ref()
+            .filter(|own| own.place() == campaign.place())
+            .and(self.manifest.as_ref())
+            .ok_or("The index does not belong to this campaign.")?
+            .as_deref()
+            .map_err(String::as_str)
     }
 
     fn note(&self, id: Uuid) -> Option<(&splat_content::content::Entry, bool)> {

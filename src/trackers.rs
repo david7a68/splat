@@ -126,7 +126,6 @@ pub struct Made {
 pub struct Trackers {
     draft_editor: Editor,
     campaign: Option<Campaign>,
-    manifest: Option<Result<String, String>>,
     index: Option<Arc<dyn RuleSource>>,
     next_id: Option<fn() -> Uuid>,
     last_check: Option<Instant>,
@@ -199,20 +198,18 @@ impl Trackers {
             self.rolls.clear();
             self.played = played;
         }
-        let key = |campaign: &Campaign| (campaign.id, campaign.path.clone());
-        if campaign.map(key) != self.campaign.as_ref().map(key) {
+        if campaign.map(Campaign::place) != self.campaign.as_ref().map(Campaign::place) {
             self.change_campaign(campaign);
         }
-        let Some(campaign) = campaign else {
+        if campaign.is_none() {
             return false;
-        };
+        }
         self.follow_clock(timeline);
         let read = index.filter(|index| {
             self.index.as_ref().map(|old| old.generation()) != Some(index.generation())
         });
         let again = read.is_some();
         if let Some(index) = read {
-            self.manifest = Some(index.manifest(campaign));
             self.index = Some(index);
             self.replace_rules(self.rules_now());
             self.settle();
@@ -440,14 +437,12 @@ impl Trackers {
     }
 
     pub fn rules_now(&self) -> Rules {
-        match (&self.campaign, &self.manifest, &self.index) {
-            (Some(campaign), Some(Ok(manifest)), Some(index)) => {
-                rules_on_disk(campaign, manifest, index.as_ref())
-            }
-            (_, Some(Err(error)), _) => {
-                Rules::cannot_read(format!("Campaign.md cannot be read: {error}"))
-            }
-            _ => Rules::default(),
+        let (Some(campaign), Some(index)) = (&self.campaign, &self.index) else {
+            return Rules::default();
+        };
+        match index.manifest(campaign) {
+            Ok(manifest) => rules_on_disk(campaign, manifest, index.as_ref()),
+            Err(error) => Rules::cannot_read(format!("Campaign.md cannot be read: {error}")),
         }
     }
 

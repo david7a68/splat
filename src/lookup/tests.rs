@@ -384,6 +384,25 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let next = Arc::new(index).checked().unwrap();
     assert_eq!(names(&next, next.search("zylvark")), ["Bog Beast"]);
     assert_eq!(next.items[mill].entry.path, "Locations/Old Mill.md");
+    // The manifest can move, go missing and come back under a new name.
+    use splat_campaign::trackers::RuleSource;
+    let manifest = dir.path().join("Campaign.md");
+    let saved = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::remove_file(manifest).unwrap();
+    let missing = next.followed(&["Campaign.md".into()].into()).unwrap();
+    assert!(missing.manifest(&campaign).unwrap_err().contains("missing"));
+    put(dir.path(), "Adventure.md", &saved);
+    let moved = missing.followed(&["Adventure.md".into()].into()).unwrap();
+    assert_eq!(moved.manifest(&campaign).unwrap(), "Adventure.md");
+    let other = Campaign::local(campaign.id, "Elsewhere", shelf.path());
+    assert!(moved.manifest(&other).is_err());
+    let other = Campaign::local(Uuid::new_v4(), "Another campaign", dir.path());
+    assert!(moved.manifest(&other).is_err());
+    std::fs::rename(
+        dir.path().join("Adventure.md"),
+        dir.path().join("Campaign.md"),
+    )
+    .unwrap();
     // A load reads no symbolic link, so a file that becomes one is gone.
     #[cfg(unix)]
     {

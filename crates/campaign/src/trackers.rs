@@ -16,7 +16,7 @@ use uuid::Uuid;
 pub const IMPLEMENTATION: &str = "splat:house_rules";
 
 pub trait RuleSource {
-    fn manifest(&self, campaign: &crate::campaign::Campaign) -> Result<String, String>;
+    fn manifest(&self, campaign: &crate::campaign::Campaign) -> Result<&str, &str>;
     fn note(&self, id: Uuid) -> Option<(&Note, bool)>;
     fn loot_sources(&self) -> Arc<Sources>;
     fn generation(&self) -> u64;

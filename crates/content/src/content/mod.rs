@@ -1399,6 +1399,8 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
             Ok(_) => return,
             Err(issue) => return report(issue),
         };
+        #[cfg(any(test, feature = "test-support"))]
+        work::entry_work(work::EntryWork::FolderNote);
         let text = match unless_vanished(std::fs::read_to_string(&path)) {
             Ok(Some(text)) => text,
             Ok(None) => return,
