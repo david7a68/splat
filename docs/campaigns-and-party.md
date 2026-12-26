@@ -2,14 +2,16 @@
 
 ## Add or switch a campaign
 
-- **Local campaign.** In **Settings**, open the **Add campaign** form if it is
-  closed. Enter a **Campaign name** and a **Folder**. You can use **Browse…**
-  to choose an existing folder in an Obsidian vault. Splat reads the folder and
-  says what it found. Select **Create campaign** to make a campaign or
-  **Open campaign** to open the one that Splat found.
+- **Local campaign.** On **Welcome to Splat**, type a **Campaign name**.
+  For another campaign, select **Add campaign…** in **Settings**.
+  Check the **Folder** or use **Browse…** to choose one in an Obsidian
+  vault. Select **Create campaign** or, if Splat found a campaign there,
+  **Open campaign**. On the welcome page, **Open an existing folder…**
+  opens a campaign as soon as you choose its folder.
 - **D&D Beyond campaign.** After connecting, expand **Add from D&D Beyond**
   and select **Add…** beside the campaign. Splat fills in its name. Check the
-  folder and select **Create campaign**. Each D&D Beyond campaign can link to
+  folder. Select **Create campaign** for a new campaign or **Open and link**
+  for an existing local campaign. Each D&D Beyond campaign can link to
   one local campaign. If the campaign disappears from the list, open the
   drafts menu to review, copy or discard the unfinished import. Connect and
   refresh to resume it when the campaign returns.
@@ -126,11 +128,11 @@ first. In the Session party bar, select a name to open that character. If the ba
    To take damage between fights, type **−9**; to heal, type **+5**. Without a connection, and
    for a character that you made by hand, Splat keeps the HP for the next fight. When you
    connect again, choose **Send Splat’s value** or **Use D&D Beyond’s value**.
-   The words at the end of the tab row say if the sheet has your changes. Select them to see
-   which changes need review, and to send a rest.
-   In Lookup and on the DM screen, a party member has the same numbers as on **Party**. The line
-   under them says whether the HP is from the open fight or from the sheet, and when Splat last
-   read the sheet. **Open in Party** goes to the character.
+   With sync on, select the sync status at the top right of the sheet to review
+   changes or send a rest. See [Starting HP and rests](sessions-and-timeline.md#starting-hp-and-rests)
+   to check the HP or spend Hit Dice.
+   Lookup and the DM screen use the same numbers as **Party**. **Last read**
+   gives the age of the sheet. **Open in Party** goes to the character.
    To write about a character, such as a secret or what the player wants, select **Add notes**
    beside its name. Splat makes the World note “*name* notes” and opens it in Lookup. When
    another note has that title, the new one gets a number. The same place then opens it again

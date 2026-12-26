@@ -4,8 +4,12 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 ## Play at the table
 
-- Choose **Play session** on the Session page. Starting or resuming a fight and
-  starting a recording also start play. Opening History leaves play alone.
+- Choose **Play session** on the Session page. Check the session named
+  on the **DM screen** before you choose **Start fight** there. It starts
+  play in that session as soon as the fight opens, even in setup.
+  From **Encounters**, setup waits for **Start round 1**. Resuming a live
+  fight or starting a recording also starts play. Reading History leaves
+  play alone.
 - The **DM screen** shows the party, scene and notes together. Before play it
   shows the next session to read, and **Play session** in its bar lets you
   write in the same tiles. Splat keeps
@@ -14,11 +18,12 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Select a player, or press Enter on the party tile, to read the sheet in
   Lookup. Press Enter on the fight's tile, or select its run icon, to open the
   run.
-- **Fights and groups** has the fights of this session and the rest of its plan. A
-  paused fight comes first. Click a row or press Enter to read the encounter in
-  Lookup or edit the group. Use Tab to reach **Start fight**, **Resume** or
-  **Continue fight**. During a fight, **Add to fight now** adds a group at once
-  and keeps the DM screen open. **Undo** takes the group out again.
+- **Fights and groups** shows the open fight first, then paused fights,
+  the last fight, the rest of the plan and earlier fights. Click a row or
+  press Enter to read an encounter or group in Lookup. Tab to **Start fight**,
+  **Resume fight**, **Continue fight** or **Edit group**. If the group can
+  join the open fight, use **Add to fight now** or open the row menu for
+  **Edit group**. **Undo** takes the group out again.
 - On a **Party** tile, the cup and bed icons beside a player take a short rest
   or a long rest for that player. **Short rest** and **Long rest** under the rows
   take one for the whole party. A small
@@ -33,17 +38,32 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   Undo removes only the Timeline event and its starting HP rule.
 - A **Quick actions** tile shows the house rules' quick actions you chose in its
   settings, as buttons. Select one, or press its number (1 to 9) while the tile
-  has the keyboard, to make it as Trackers does. Its result and **Undo** show at
-  the tile's foot. An action that is no longer in play shows its name, muted.
+  has the keyboard, to make the same change as in Trackers. The names of
+  actions no longer in play are muted.
 - A **Trackers** tile shows each tracker with its value, its goal and its actions.
 - On a **Due** tile, select a notice or press Enter to open it in Trackers.
   Choose **Done** to apply the changes you ticked. While rolls wait, the button is
   **Review** and opens the notice in Trackers. Choose **Dismiss** or press
   Delete to dismiss the notice. On a narrow tile, open the row menu to find
-  **Dismiss**. The result and **Undo** appear at the foot of the tile and in Trackers.
-- Select a grid by name at the bottom of the screen. If the names do not fit,
-  open the menu under the current name. Point at a name or focus it with Tab
-  to preview the grid. Press Ctrl+1 to Ctrl+9 to open a grid by number.
+  **Dismiss**.
+- For **Quick actions** and **Due**, look for the result near the bottom
+  of the window. To see it again, open **Recent actions** in the sidebar.
+  The latest tracker action has **Undo**. Undo it and open **Recent actions**
+  again to reach the previous one.
+- Select a grid by name at the bottom of the screen. Point at a visible
+  name or focus it with Tab to preview that grid. If the names do not fit,
+  open the menu under the current name. Press Ctrl+1 to Ctrl+9 to open a
+  grid by number.
+- To keep a reference in view, select **Pin…** in the reader. Choose a
+  place on the grid and select **Pin here**. You can also drag **Pin…**
+  onto the grid. Drop it in the centre of a tile to add a tab, near an
+  edge to split the tile if both parts fit, or in free space for a new
+  tile. When tiles stack in one column, a drop can only add a tab.
+- In a tile, press Alt+N to find an entry to pin as a tab. Ctrl+Tab and
+  Ctrl+Shift+Tab switch tabs. **Add tab** and **Add tile** list **Entry**
+  first. For **Section**, you can name a heading before you write it in
+  this session. To pin a section of a specific note, choose a heading that
+  occurs once in that note.
 - Select **Arrange** to move, resize, split or remove a tile. The tiles show
   a preview of their contents. Drag a tile to move it or drag its corner to
   resize it. With the keyboard, use the arrow keys to move, Shift with an
@@ -86,13 +106,12 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   or **Create by type** for a World entry. **Another type…** lets you find
   or enter a custom type. **Event** creates a World history
   note and leaves the play Timeline unchanged.
-  Click a word on a card to edit there. Drag its title or focus the title
-  and use the arrow keys to move the card. Press Enter on the title to
-  return to the last place you edited on that card, or to start at the top
-  on your first visit. Press Escape to return to the title.
-  Drag empty space to pan. Use **Overview** to see the layout or **Cards**
-  to find a card by name. You can open a card in World and press Alt+Left
-  to return to your draft.
+  Click once to select a card. Double-click a word on a note card to edit
+  there, or press Enter on the title to resume editing. Escape returns to
+  the title. Compact cards open the note in World. Press Alt+Left to return.
+  Drag a title or use the arrow keys on it to move the card. Drag empty
+  space to pan. Use **Fit** to see the layout, **Find a card** to search
+  and the percentage or Ctrl+0 to return to 100%.
 - To try an idea, select a card, choose **Draw arrow** and select a second
   card. Give the arrow a label if useful, then press Enter. To change where a
   character is, select the value beside **Place** and choose a location.
@@ -115,20 +134,27 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   **Alt+Page Down** step through older and newer notes. The reference is
   read-only. It keeps the line breaks you typed. Your draft and the session
   in play stay where you left them.
-- Open **Lookup** on the right with **Ctrl+K**. Select **Play session** to open the
+- Use **Ctrl+P** or **Ctrl+O** for [Lookup](app-behavior.md#navigation-and-narrow-windows),
+  even while writing a link. Select **Play session** to open the
   **DM screen**. **Return to play** takes you back to the same live section
   even if you opened another draft.
-- Write the plan in the note, under **Plan for tonight**. Splat also reads a heading of
-  your own at level 2 or below: `Plan`, `The plan`, `Tonight`, `Tonight’s plan`,
-  `Plan for the session`, `Session plan`, `Prep`, `Session prep`, `Preparation` or
-  `Scenes`. The first one is the plan. It ends where another section starts, such as
-  **Secrets and clues** or **Open threads**, also at a lower level. A fight or group that you
-  link elsewhere in the note is not planned. If the note has none, Splat adds
-  `Plan for tonight` when you add a fight or a scene, and says so. Tick, change and
-  move the scenes in the note.
+- Write the plan under **Plan for tonight**. This heading takes priority
+  at any level. For example, if `## Prep` comes before `## Plan for tonight`,
+  put the fight links under **Plan for tonight**. Links elsewhere do not
+  plan a fight or group.
+- Without **Plan for tonight**, Splat uses the first of these headings at
+  level 2 or deeper outside the sections below. Use `Plan`, `The plan`,
+  `Tonight`, `Tonight’s plan`, `Plan for the session`, `Session plan`, `Prep`,
+  `Session prep`, `Preparation` or `Scenes`. If none qualifies, adding a
+  fight or scene adds **Plan for tonight**.
+- The plan ends at the next heading of the same or a higher level. These
+  sections also end it at any depth, even as subheadings of the plan.
+  They are **Recap**, **Recap of last time**, **Secrets and clues**,
+  **What happened**, **Open threads**, **Next time** and **Loot and rewards**.
 - Select **Events** above the draft, or press `Ctrl+Shift+E`, to see the session’s events and
-  planned fights. It stays open when you change sessions. The events and the note are one page:
-  scroll down to write. The line that you type stays where it is when an event comes or goes.
+  planned fights. It stays open when you change sessions. Where there is room,
+  the events sit beside the draft. Otherwise scroll past them to write.
+  The line you type stays in place when an event comes or goes.
 - Select **Fight** to add or create an encounter. Splat adds a link such as
   `- [[Encounters/Bridge Ambush|Bridge Ambush]]` under `Plan for tonight`.
   The link opens the file in Obsidian. You can also use a path with `.md`,
@@ -166,6 +192,8 @@ numbers) puts the fights, rests and travel of tonight under **What happened**, a
 during play under **People and places**. **Write what happened** takes you to the end of
 that section, and **Prepare the next session** starts a draft of it. If Splat closes during play, it opens
 that session again. Choose **Resume session** to go on or **End play** to finish.
+If a live fight continues after you reopen Splat, you can already take notes
+for its session.
 **Play session** asks first when you already played a session with a past date.
 
 On the DM screen, the **Current section** tile shows one section of the session’s note, with its name as the
@@ -174,39 +202,65 @@ and **Ctrl+Shift+Page Up** from any tile. Select **Sections** to choose one. **E
 
 ### Starting HP and rests
 
-A new fight starts each player at the HP from their last fight in this
-session. A fight counts in every session where you play it. Opening it to
-read it adds no session. Conditions stay with the fight. Select **Use the
-starting HP** to use the values of the sheet and the encounter instead.
+On **Party**, each player in an open fight shows that fight’s HP.
+Between fights, Splat works out HP and temporary HP for each player in
+play order. **Last read** tells you when Splat read a linked sheet.
+For the whole party it gives the age of the oldest sheet.
 
-Until the fight starts, Setup has the HP that Party shows: after a rest, a
-fight, a change on Party or a switch to another session. This also applies to
-a saved Setup that you open again. While live sync is on, the HP comes from
-the sheet instead. Setup keeps HP you set or corrected until a newer rest or
-fight, or a newer number on Party, also one from the sheet. Undo restores the
-earlier values.
+- Splat uses the player’s last fight in this session since the last
+  counted long rest. A fight counts in each session where you play it.
+  Reading it adds no session. Conditions stay with the fight.
+- If the player has no such fight, a long rest that counts in this session
+  gives full HP and 0 temporary HP. Without a known maximum, Splat uses
+  the sheet’s HP. Without a fight or a counted rest, it uses the sheet
+  for both values.
+- A newer correction on **Party** takes priority for the value you changed.
+  It lasts until a later fight or counted rest gives that player HP.
+  A change to HP leaves a separate correction to temporary HP intact.
+
+Setup follows Party, even after you switch sessions or reopen setup.
+A value you set there stays until a newer fight, rest or change to that
+value on Party.
+A sheet change counts when Party uses the sheet for that value. With
+sync off, a starting value set in the encounter takes priority over Party.
+With live sync, the sheet supplies HP. Resolve any conflict before play.
+
+To reverse a change from Party, select **Use the starting HP** in a new
+setup for the sheet and encounter values. In a reopened setup, select
+**Use the saved HP**. Both affect only rows that still have the values
+from Party. **Undo** restores the earlier values.
 
 Open **Rest** in **Events**. Each part has a short and a long rest.
 
 - **Later** adds a task line to the session note. Tick it there.
-- **Already taken** adds an event to the selected session. You can also record a rest
-  on **Timeline**. That changes no HP. To start the next fight of that session at full HP, press **Start at full HP** in
-  the result, or open the event and tick **Party starts at full HP**. The rest needs a session. In a session that you did not play yet, the
-  rest changes no HP in older sessions. It counts for the campaign from when you
-  play that session or a newer one. Clear the tick to keep the event without that effect. This
-  never changes sheets.
+- **Already taken** adds an event to the selected session. You can also
+  record a rest on **Timeline**. Recording alone changes no HP. To count
+  a long rest, select **Start at full HP** in the result or tick **Party
+  starts at full HP** on the event. The rest needs a session. In a future
+  session it waits until you play that session or a newer one. Clear the
+  tick to keep the event without that effect. This never changes sheets.
 - **Now** applies the rest to the session in play and adds its event. The heading says whether
-  it also goes to D&D Beyond. A long rest starts the next fight at full HP. A short rest spends no
+  it also goes to D&D Beyond. A long rest counts for starting HP. A short rest spends no
   Hit Dice. The DM screen and **Party** offer the same actions. Before sending, Splat gives the
   number of sheets that get the rest and names the characters that it skips. **Undo add Long rest**
   removes the event and its HP ruling. D&D Beyond cannot undo a rest.
 
-To spend Hit Dice, use the character's **Sync** tab on **Party**. A confirmed
-long rest for one character from Party or the DM screen makes the next setup
-use that player's sheet in place of their last fight until they fight again
-or Splat closes. Starting HP set in an encounter takes precedence when sync is
-off. When sync is on, the first read can use the sheet's HP or raise a conflict
-if it differs from your full-HP ruling.
+To spend Hit Dice for one character, open **Party**. Use a connected
+sheet with **Combat sync** on.
+
+1. Select the character, then the sync status at the top right of the
+   sheet, beside the tabs if they are visible.
+2. Choose **Short rest…**. If you already started a short rest for that
+   player on the DM screen, select **Choose Hit Dice…** instead.
+3. Under **Hit Dice to spend**, set the number for each class. Check the
+   character’s name. **Take short rest** sends the rest to D&D Beyond.
+   You cannot undo it.
+4. Add the HP the player gained in **Current HP**.
+
+After D&D Beyond confirms a long rest for one player, Splat sets aside
+that player’s last fight until they fight again or you close Splat.
+On the first read with sync on, check the sheet’s HP. If it differs from
+a full-HP ruling, you may need to choose which value to keep.
 
 ## Edit notes and templates
 
@@ -244,8 +298,8 @@ to see the result.
 
 Splat finds a section, such as **Plan for tonight** or **What happened**, by
 its heading at any level, in any case. Splat skips `#` lines inside code
-blocks, quotes and lists. The section ends at the next heading of the same
-level or higher.
+blocks, quotes and lists. A section normally ends at the next heading of the same
+level or higher. The [plan](#plan-a-session) can end earlier.
 
 The arrow keys move through the whole note. **Ctrl+Z** undoes edits across
 it. A pause of 1.5 seconds starts a new Undo step. Splat also breaks long
@@ -254,8 +308,11 @@ stretches of typing into smaller steps. Press **Ctrl+Shift+Z** to redo a step.
 Press **Ctrl+F** to find text or **Ctrl+H** to replace it. Select words on
 one line first to start with those words. Press **Enter** in **Find** to
 see the next match.
-Press **Ctrl+Enter** to start writing at the match or **Escape** to return
-to your earlier position. Under **Find options**, turn on **Whole word**
+If you opened Find in the note, **Escape** closes it and selects the
+editable match. Typing replaces the selection. Press **Ctrl+Z** to undo
+that change. Without an editable match, Escape returns the keyboard to
+the note. **Ctrl+Enter** selects an editable match even if you opened Find
+elsewhere. Under **Find options**, turn on **Whole word**
 and **Match case** to find `Ash` without matching `ash` or `Ashford`.
 These choices also apply to replacements until you close Find.
 
@@ -290,8 +347,10 @@ Select words and right-click them or press **Shift+F10**. The menu shows
 **Look up** (**Ctrl+Shift+K**), which searches Lookup for the words.
 You can combine bold and italic. Both also work on words selected in one
 table cell.
-Use **Link** with words on one line to search for a note. Press **F1** and
-look under **In a note** for these shortcuts.
+With words selected on one line, **Ctrl+K** opens the link picker.
+Press **Ctrl+K** again to look up the words. At an unfinished `[[` link
+or Create command, **Ctrl+K** resumes it. Press **F1** and look under
+**In a note** for these shortcuts.
 
 Press **Ctrl+B** or **Ctrl+I** again to remove that style. With no selection
 in formatted text, press the key and type. All words have the style until
@@ -314,10 +373,26 @@ you are editing, click to place the caret. To follow the link, use
 click the link to follow it or click a bold name to open a matching entry
 in Lookup. Bold words inside a link follow that link.
 
-An act of Splat on the note (a fight added to the plan, a ticked scene, rewards, a link update)
-has its own **Undo** beside its result. It works while the note holds the words that the act
-left. After your typing, another act or a change from outside Splat, it changes nothing and
-says why. **Ctrl+Z** in the note steps through your own edits since the last such act.
+In the note, **Ctrl+Z** steps back through your edits. For example, type
+a line, then add a saved fight with **Fight**. The first press removes
+the link. The next undoes the typing. A tick on a scene is also an edit.
+Saving keeps this history.
+
+**Undo any typing mistakes first.** When another command rewrites the note,
+it starts a new typing history. Examples include renaming the session,
+changing its date or number, moving or removing a plan item and adding a
+fight from **Encounters** or a journey check. The same rule applies to
+changing a thread from World, adding rewards, updating event links and
+**Carry over**.
+
+Use **Ctrl+Z** before you open another session. Switching sessions usually
+ends the typing history. Loading a version changed outside Splat also ends
+it. After that, Ctrl+Z cannot restore earlier words.
+
+Use the **Undo** that names the action to reverse it. For example, Undo
+of a move keeps later typing elsewhere in the note. A named Undo or Redo
+that changes the note also starts a new typing history. Splat checks the
+file first. If it cannot reverse the change safely, it says why.
 
 To delete the open note, select **Delete session** from its menu in the page header.
 Splat moves the note and any copies with the same ID to the system Trash.
@@ -390,9 +465,8 @@ name and all the details. A new roll in that note ends this Undo.
 Use **Resume fight** to reopen a saved fight. Its menu offers **Start another fight**
 and **Delete the saved fight**, with Undo for deletion. **Remove from plan**
 removes the plan link and keeps the words around it. To put the fight or group
-back, use **Undo** below the rows before you edit that session's note.
-Open a played fight for
-its final HP, **Log**, **Whole run** and **Timeline** links.
+back, use the named **Undo** in the result or open **Recent actions**.
+Open a played fight for its final HP, **Log**, **Whole run** and **Timeline** links.
 
 ## Adjust the timeline
 

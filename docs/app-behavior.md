@@ -45,8 +45,9 @@ This reference describes how Splat behaves across pages. The
   that starts with it. Under the results, press a kind (**Creatures 12**) to see only that kind. Your words stay when you follow a link: choose **Show results** or press Ctrl+K for the list. With no
   words, Lookup lists the entries you opened last in this campaign, also after a restart. If a name or a link matches
   several notes, choose one by its type and path.
-- When a search finds nothing, press **Clear search** under the line, or Escape. Escape again goes to
-  the list.
+- In Lookup, press **Clear** to remove your search words. Escape closes the
+  panel and keeps the words for next time. In the Library search field,
+  Escape clears the words. If no entries match, you can also press **Clear search**.
 - Alt+Left and Alt+Right, or the mouse Back and Forward buttons, return to pages, World notes,
   sessions, encounters, Library entries, Timeline events and character sheets you opened. In
   Lookup they go through what you read there, with the search and the reading position. Unsaved
@@ -80,10 +81,11 @@ This reference describes how Splat behaves across pages. The
   pressed last. Elsewhere it goes to the page's search field and selects its words. In a dialog or
   a menu it finds only there. It ignores case by default and shows the position, such as
   `3 of 12`. **Find options** has **Match case** and **Whole word**, which reset when you close
-  Find. Enter and Shift+Enter bring the next and the previous match into view. In a note,
-  Escape closes the bar and selects the match, so the DM can write there. Ctrl+Enter or
-  **Find options → Edit match** does the same from each place. With no match to edit, Escape
-  gives the keyboard back.
+  Find. Enter and Shift+Enter bring the next and the previous match into view.
+  If you opened Find in a note, Escape closes the bar and selects the editable match.
+  Typing replaces it. Press Ctrl+Z to undo that change. If the match is read-only, there is
+  no match or you opened Find elsewhere, Escape gives the keyboard back to the earlier control.
+  Ctrl+Enter or **Find options → Edit match** selects an editable match from any starting point.
 - In an editable note, Ctrl+H adds a `Replace with` row. Enter in it replaces the current match.
   Ctrl+Alt+Enter or `Replace all` replaces every editable match, and one Ctrl+Z in the note undoes
   it. Replace skips read-only previews and matches that cross formatting (`**bold** word`). It
@@ -126,20 +128,18 @@ This reference describes how Splat behaves across pages. The
 
 - Splat counts missing initiative and ties across the whole roster. Shared
   rolls need no tie ruling. Unread roster rows block **Start fight** and
-  **Begin combat**, including starts from the plan and resumed setups.
+  **Start round 1**, including starts from the plan and resumed setups.
 - **Edit** opens a participant's values and leaves sync as it was.
 - Session and Timeline use the same fight and rest states. A long rest's row shows
   **Full starting HP** or **Starting HP unchanged**. Assign a session before counting a rest for
   starting HP. Change the ruling on either page, with Undo.
-- A long rest in a session to come waits until you start play in that session. In the session in
-  play it counts at once. A rest that you write by hand in a session that is over does not replace
-  HP that you set, unless you play that session again.
-- After a long rest, saved fights past Setup keep their HP. A Setup has the HP
-  that Party shows, also when you open it again after a rest, a fight or a
-  change on Party. Starting HP that the encounter sets does not change. HP that
-  you set in the Setup stays until something newer gives that member HP. In a
-  Setup that you open again, **Use the saved HP** restores the previous HP and
-  temporary HP, with Undo.
+- A counted long rest in a future session waits until you play that session or a newer one.
+  In the session in play it counts at once. A rest you write by hand in a session that is over
+  leaves your corrections in place unless you play that session again.
+- A rest leaves a saved fight past setup unchanged. Setup follows
+  [Party’s starting HP](sessions-and-timeline.md#starting-hp-and-rests), even when you
+  reopen it. With sync off, starting HP set in the encounter takes priority. In a reopened
+  setup, **Use the saved HP** restores the previous HP and temporary HP, with Undo.
 
 ## Recordings and messages
 

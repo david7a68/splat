@@ -2,9 +2,9 @@
 
 ## Find and edit a World note
 
-- Open **World** to browse campaign notes. Press Ctrl+K to search from any page.
-- Group the list by **Places**, **Types** or **Stories**. Select **Show
-  details** to see the place, type and summary of each note.
+- Open **World** to browse campaign notes. Press Ctrl+P to search in Lookup from any page.
+- Group the list by **Places**, **Types**, **Folders** or **Stories**.
+  Select **Show details** to see the place, type and summary of each note.
   Follow Markdown and Obsidian links in the reader. If several files match a
   link, choose one.
 - In an editable note, click a missing link or put the caret in it and press
@@ -35,15 +35,18 @@
   Alt+Left returns to the passage and selection you left. Ctrl+Z undoes typing
   in that note, even after you visit others. Splat keeps this history for
   the last 32 notes you edited, until the file changes or you close the window.
-- In a note, Ctrl+F finds text. Press Enter to see the next match and
-  Ctrl+Enter to put the caret there. Escape returns to your earlier caret.
+- In a note, Ctrl+F finds text. Press Enter to see the next match.
+  Escape closes Find and selects the match if you can edit it.
+  Typing replaces the selection. Press Ctrl+Z to undo that change.
+  Without an editable match, Escape returns to the note. Ctrl+Enter
+  selects an editable match even if you opened Find elsewhere.
   To replace a name, press Ctrl+H and choose **Whole word** and **Match case**
   in **Find options**. One Ctrl+Z in the note undoes **Replace all**.
 - **Recent play** shows excerpts from saved notes. Select the source name to
   open the exact passage, even in a read-only session. When you edit a session,
   you can leave the entry open. The excerpts refresh after each save.
   **Updating…** means Splat is still checking the index.
-- In **Questions**, filter by question or source. Select **Answer…** in the
+- In **Tasks and questions**, filter by question or source. Select **Answer…** in the
   list or in a note. Select **Save answer** or press Enter or Ctrl+S to add
   your answer and tick the task. Each question keeps its own draft until you
   save or discard it. **Undo** reopens the question with your answer ready
@@ -76,9 +79,10 @@
   Keep typing in your local draft. Make the file or folder writable and press
   Ctrl+S. **Saved** confirms the write.
 - The line under the title shows the type and the values of an entry. Press a
-  value to change it there. **Status**, **Priority** and **Visibility** open a
-  menu of the usual words. Choose **Other…** to type your own, or **Clear value**
-  to remove it. To change a link, press the small button after it. The link
+  value to change it there. **Status**, **Priority** and **Visibility** open
+  a menu. Choose **Clear value** to remove the value. For **Status** and
+  **Priority**, choose **Other…** to type your own words.
+  To change a link, press the small button after it. The link
   itself opens the note.
 - Select **Add field** at the end of the line for a value that the entry does
   not have yet: a place, a group, a status, a stat block or a home base.
@@ -172,9 +176,12 @@ another name to keep all the words below a new heading. Press Enter.
 The card stays in place with its arrows. Undo restores the text card and
 removes the new note if both files are unchanged and nothing else uses the note.
 
-Drag empty space to pan. Select **Overview** to see how the cards connect.
-Choose a card to return to reading size, or use **Cards** to find it by
-name, type or file. Drag a title to move a card. With the title focused, use the arrow
+Drag empty space to pan. Select **Fit** to see how the cards connect.
+Use **Find a card** to search by name, type or file. A click selects a
+card and keeps the zoom. Select the percentage or press Ctrl+0 to return
+to 100%.
+
+Drag a title to move a card. With the title focused, use the arrow
 keys to move it, or Shift and an arrow key to move it five steps. Hold
 the key to keep moving. Release it to save one move, or press Escape to
 cancel. Use
@@ -186,9 +193,11 @@ Right-click a card or press Shift+F10 and choose **Card colour…**.
 Choose one of six colours or **No colour**. On pictures and links the menu
 opens straight to the colours. On the name of a group, choose **Group colour…**.
 
-Click the card’s text to edit at that point. Press Enter on its title to
-return to your last position on that card, or to start at the top on your
-first visit. Use **Open in World** for the full note and its connections. Press Alt+Left
+On a note card with room for text, double-click a word to edit there.
+Press Enter on the title to return to your last edit or to start at the top
+on your first visit. On a compact card, a double-click or Enter opens the
+note in World. You can also choose **Open in World** for the full note and
+its connections. Press Alt+Left
 to return. **Draw arrow** connects two cards without changing either
 note’s fields. Press A on a card’s title to choose the other card by name.
 Drag from a dot on a card to another card to draw an arrow without a label.
@@ -369,16 +378,18 @@ Escape to return to the tracker.
 
 ## Prepare and award loot
 
-1. In the encounter editor, go to **Loot** below the roster. Type a reward
-   such as `30 gp`, select **Add item** to search the Library, or select **Roll on a table**. For
-   loot carried by one creature, open **Changes** on its roster or group row.
+1. In the encounter editor, go to [**Loot**](encounters-and-runs.md#prepare-loot)
+   below the roster. Type a reward such as `30 gp`, select **All items…**
+   to search for an item, or select **Roll on a table…**. For a creature’s
+   own loot, select **Edit** on its roster or group row and expand **More changes**.
 2. When a creature drops to 0 HP, open its loot from the run. After the fight,
    the ended view lists the encounter's loot and the loot of creatures at 0 HP.
    Select **Roll all** to make the remaining rolls as one Undo step.
-3. Select **Copy loot** for a Markdown list. From the session plan, select
-   **Add rewards** to add the fight link, XP and loot to **Loot and rewards**.
-   **Undo add rewards** removes that block. Delete the XP line from the latest
-   block to leave XP out of future blocks.
+3. Select **Copy loot** for a Markdown list. In the session plan, choose
+   whether to **Include XP**. Splat takes the default from the last reward
+   block in this note or, if there is none, from an earlier session.
+   Select **Add rewards** to put the fight link, loot and optional XP in
+   **Loot and rewards**. **Undo add rewards** removes this fight’s block.
 
 Splat saves encounter loot in the note under `## Loot`.
 
