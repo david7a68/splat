@@ -20,6 +20,7 @@ use std::sync::Arc;
 pub(super) struct State {
     query: Revised<String>,
     pub(super) place: Option<world::SuggestedPlace>,
+    pub(super) refusal: Option<world::CreateError>,
     keys: kit::KeyList,
     matches: Option<Rc<Matches>>,
     shown: bool,
@@ -28,6 +29,7 @@ pub(super) struct State {
 impl State {
     pub(super) fn set(&mut self, words: String) {
         self.query.set(words);
+        self.refusal = None;
         self.keys.reset();
     }
 
@@ -128,6 +130,9 @@ pub(super) fn render(
         .take()
         .filter(|old| old.query == query && old.index.generation() == index.generation());
     let changed = old.is_none();
+    if changed && !root.app.lookup.updating_index() {
+        world::CreateError::follow(&mut state.refusal, &index);
+    }
     let matches = old.unwrap_or_else(|| {
         let rows = index.world_files(&words);
         Rc::new(Matches {
@@ -291,9 +296,15 @@ fn make(
     {
         return kit::Answer::Took;
     }
+    root.pages.canvas.search().refusal = None;
     match create(root, kind, window, cx) {
         Ok(()) => kit::Answer::Took,
-        Err(why) => {
+        Err(error @ world::CreateError::Template(..)) => {
+            // The type menu closed. Keep its reason with this search.
+            root.pages.canvas.search().refusal = Some(error);
+            kit::Answer::Deferred
+        }
+        Err(world::CreateError::Other(why)) => {
             super::error(root, why.clone());
             kit::Answer::Refused(why.into())
         }
@@ -320,6 +331,7 @@ fn creation_actions(
             let state = root.pages.canvas.search();
             if state.query.revision() == query {
                 state.place = place;
+                state.refusal = None;
             }
         },
     );
@@ -367,7 +379,7 @@ fn create(
     kind: &WorldType,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> Result<(), String> {
+) -> Result<(), world::CreateError> {
     let Some((campaign, index)) = super::super::world::world(root) else {
         return Ok(());
     };
@@ -382,8 +394,8 @@ fn create(
         from.check(root)?;
     }
     let place = root.pages.canvas.search().place.as_ref();
-    let made = world::create_placed(&campaign, Some(&index), place, &name, kind, "")?;
-    crate::gui::links::note_written(root, campaign.id, &made.relative);
+    let made = world::create_placed(&campaign, Some(&index), place, &name, kind, "");
+    let made = crate::gui::links::note_created(root, campaign.id, made)?;
     if let Some(board) = super::board_focus(root) {
         window.focus(&board, cx);
     }

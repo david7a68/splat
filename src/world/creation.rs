@@ -180,7 +180,7 @@ impl PlannedNote {
         index: &ContentIndex,
         (note, key): (Uuid, &str),
         new: FieldCreation,
-    ) -> Result<(Option<String>, Self), String> {
+    ) -> Result<(Option<String>, Self), CreateError> {
         let (_, link) = Creation::of(index, note, key, &new).made()?;
         let relative = planned_entry(campaign, Some(index), &new.name, &new.kind)?;
         let place = |id| SuggestedPlace::picked(index, id)?.checked_link(campaign, index);

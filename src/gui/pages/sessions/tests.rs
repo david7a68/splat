@@ -5221,8 +5221,17 @@ fn the_note_makes_and_links_world_entries() {
         let typed = note_words(&mut shell);
         shell.press("enter");
         shell.type_text(name);
-        shell.press("enter");
         let path = dir.join(folder).join(format!("{name}.md"));
+        if kind == "npc" {
+            let template = dir.join("Sessions/Templates/NPC.md");
+            outside::create(&template, [0xff]).unwrap();
+            shell.press("enter");
+            shell.expect_note(&typed, "a refused entry restores the command");
+            assert!(!path.exists());
+            shell.repair_template(&template, None);
+            assert!(!path.exists());
+        }
+        shell.press("enter");
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains(&format!("splat_type: {kind}\n")), "{text}");
         assert_eq!(note_words(&mut shell), format!("{before} [[{name}]]"));

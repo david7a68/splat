@@ -417,12 +417,7 @@ impl Lookup {
         if self.load.next == Changed::Nothing {
             self.here.moved = None;
             // An earlier read cannot clear the refusal while its check is queued.
-            if let Some(world::CreateError::Template(kind, why)) = &mut self.here.create_error {
-                match world::campaign_template(&index, kind) {
-                    Some(Err(current)) => why.clone_from(current),
-                    _ => self.here.create_error = None,
-                }
-            }
+            world::CreateError::follow(&mut self.here.create_error, &index);
         }
         self.reader.many = None;
         if index.last_full_read == index.generation {

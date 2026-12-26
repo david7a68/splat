@@ -904,8 +904,14 @@ pub(super) fn render(
 
 pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let state = &root.pages.canvas;
+    let template = state.tab().filter(|_| state.adding()).and_then(|tab| {
+        tab.search
+            .refusal
+            .as_ref()
+            .map(|error| error.message().to_owned())
+    });
     let label = state.label_fault();
-    let faults = [&state.read_error, &label, &state.error];
+    let faults = [&state.read_error, &label, &state.error, &template];
     let faults = faults.into_iter().flatten();
     let faults = faults.map(|why| (kit::Tone::Error, why.clone()));
     let warning = state.tab().and_then(|tab| tab.board.warning());
