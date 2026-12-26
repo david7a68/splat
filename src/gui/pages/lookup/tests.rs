@@ -1294,7 +1294,8 @@ fn an_npc_joins_after_a_refused_save() {
     std::fs::write(&run, b"outside").unwrap();
     shell.press("enter");
     shell.settle();
-    let why = "The run file changed on disk. Choose how to keep this run first.";
+    let name = run.file_name().unwrap().to_string_lossy();
+    let why = format!("{name} changed on disk. Choose how to keep this fight.");
     shell.expect_words(&format!(
         "Bridge Warden was not added to Bridge Ambush. {why}"
     ));

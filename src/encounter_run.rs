@@ -2716,16 +2716,55 @@ mod tests {
         (dir, run, path, external, campaign)
     }
 
-    const CHANGED: &str = "The run file changed on disk. Choose how to keep this run first.";
+    fn changed_file(path: &Path) -> String {
+        let name = path.file_name().unwrap().to_string_lossy();
+        format!("{name} changed on disk. Choose how to keep this fight.")
+    }
 
     #[test]
     fn a_run_file_that_changed_outside_is_never_overwritten() {
+        // A second sync arrives while the first decision waits. Even a retry of Save
+        // must not take that as permission to replace the new participant note.
+        let (_dir, mut run, path, _, campaign) = run_with_changed_file();
+        let mut other = Run::open(&path, campaign).unwrap();
+        other.play(Command::Note(0, "The west gate is open.".into()));
+        other.save().unwrap();
+        let (outside, here) = (fs::read(&path).unwrap(), json(&run));
+        let replace = run.notes()[0].choices[1].1.clone();
+        assert!(run.save().is_err());
+        assert!(
+            run.keep_this_run().is_err(),
+            "a second sync needs a new decision"
+        );
+        run.fix(replace);
+        run.autosave();
+        assert_eq!(fs::read(&path).unwrap(), outside, "the new note stays");
+        assert_eq!(json(&run), here);
+        assert!(run.needs_save() && run.has_disk_conflict());
+        assert!(run.save_problem().unwrap().contains("changed again"));
+        run.undo();
+        let [note] = &run.notes()[..] else { panic!() };
+        assert!(note.words.contains("was not undone.") && note.words.contains("changed again"));
+        run.keep_this_run().unwrap();
+        assert_eq!(json(&Run::open(&path, campaign).unwrap()), here);
+
+        // A moved file is no longer the file the DM agreed to replace.
+        let (_dir, mut run, path, external, _) = run_with_changed_file();
+        let moved = path.with_file_name("Moved fight.json");
+        fs::rename(&path, &moved).unwrap();
+        assert!(run.keep_this_run().is_err());
+        run.autosave();
+        assert!(!path.exists() && run.needs_save());
+        assert_eq!(fs::read(&moved).unwrap(), external);
+        assert_eq!(run.save_fix(), "Save it again");
+
         let (dir, mut run, path, external, campaign) = run_with_changed_file();
+        let changed = changed_file(&path);
         let (state, steps) = (json(&run), run.step_count());
         run.undo();
         assert_eq!((json(&run), run.step_count()), (state.clone(), steps));
         let refused = format!(
-            "“5 damage to {}” was not undone. {CHANGED}",
+            "“5 damage to {}” was not undone. {changed}",
             run.row(0).name
         );
         assert_eq!(run.error, Some(refused));
@@ -2733,7 +2772,7 @@ mod tests {
         assert_eq!(run.error, None, "the next act ends the refusal");
         run.autosave();
         assert_eq!(fs::read(&path).unwrap(), external);
-        assert!(run.needs_save() && run.save_problem().as_deref() == Some(CHANGED));
+        assert!(run.needs_save() && run.save_problem() == Some(changed));
 
         // A new file for this fight keeps both.
         let before = run.timeline_fact();
@@ -2750,7 +2789,7 @@ mod tests {
         assert!(copy.live_info().unwrap().label.starts_with("Copy 1 · "));
         assert_eq!(run.path().unwrap().parent(), Some(dir.path()));
 
-        // Keep this run replaces the file as it is now, and autosave works again.
+        // The file is still the one the DM saw. Autosave works again.
         let (_dir, mut run, path, _, campaign) = run_with_changed_file();
         run.keep_this_run().unwrap();
         run.play(Command::Damage(0, 1));
@@ -2847,7 +2886,10 @@ mod tests {
         fs::write(&path, b"outside").unwrap();
         run.redo();
         assert_eq!(json(&run), json(&reopened));
-        let refused = format!("“1 damage to Guard 2” was not redone. {CHANGED}");
+        let refused = format!(
+            "“1 damage to Guard 2” was not redone. {}",
+            changed_file(&path)
+        );
         assert_eq!(run.error, Some(refused));
         assert_eq!(read(), b"outside");
     }
@@ -2876,7 +2918,7 @@ mod tests {
         fs::write(&path, b"outside").unwrap();
         undo(&mut run);
         let refused = run.added.of("plan").unwrap().refused.clone().unwrap();
-        assert!(refused.ends_with(CHANGED), "{refused}");
+        assert!(refused.ends_with(&changed_file(&path)), "{refused}");
         assert_eq!(run.rows().len(), roster + 2);
         fs::write(&path, added).unwrap();
         undo(&mut run);

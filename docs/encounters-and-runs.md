@@ -363,12 +363,15 @@ folder and takes those fights out of the list. If the folder or a rule changes i
 **Discard** to take the file's value. **Edit run folder** on Encounters goes to this field
 when Splat cannot use the folder.
 
-Runs save as JSON. If the run file has changed on disk, choose **Replace the
-file with this fight** or **Save as a new file**. The new copy keeps your changes
-without replacing the disk version. If the file is gone, choose **Save it again**, or close the
-fight without it. Undo keeps up to 100 steps, with Redo, while the run
-is open. They end when you close the run or Splat; the fight itself stays
-saved.
+Runs save as JSON. If a file changes on disk, Splat names it and waits.
+Choose **Save as a new file** to keep both versions and continue in the copy.
+To discard the outside changes, choose **Replace the file with this fight**,
+then **Replace file**. You cannot undo this. If the file changes again before
+you confirm, Splat keeps both versions and asks you to choose again.
+If the file is gone, choose **Save it again** or close the fight without it.
+
+Undo keeps up to 100 steps, with Redo, while the run is open. They end when
+you close the run or Splat. The fight itself stays saved.
 
 For NPC initiative, choose identical NPC groups, individual rolls, one
 group per side, or the encounter's initiative groups. **Roll NPCs**

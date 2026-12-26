@@ -650,8 +650,9 @@ fn a_group_joins_the_open_fight_and_the_keyboard_keeps_its_line() {
     let with_group = in_fight(&mut shell);
     shell.click(&undo);
     assert_eq!(in_fight(&mut shell), with_group);
-    let why = "The run file changed on disk. Choose how to keep this run first.";
-    shell.expect_painted(why, "the refusal");
+    let name = file.file_name().unwrap().to_string_lossy();
+    let why = format!("{name} changed on disk. Choose how to keep this fight.");
+    shell.expect_painted(&why, "the refusal");
     assert_eq!(fs::read(&file).unwrap(), synced, "the sync's bytes stay");
     fs::write(&file, saved).unwrap();
     shell.click(&undo);
