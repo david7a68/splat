@@ -32,7 +32,7 @@ pub(super) fn render(
             .density(Density::Read)
             .on_click(kit::clicked(cx, close_sign_in));
         status = status.child(cancel);
-    } else if account == NotConnected {
+    } else if account == NotConnected && !open {
         let connect = Button::quiet("account-connect-open", "Connect…")
             .density(Density::Read)
             .on_click(kit::clicked(cx, |r| r.app.settings.focus_sign_in()));
