@@ -25,7 +25,7 @@ pub enum Intent {
     Action,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
     pub intent: Intent,
     pub link: RollLink,

@@ -313,6 +313,22 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     assert_eq!(shell.read_run(Run::log_len), lines);
     shell.expect_unclipped("Roll for them");
     assert_eq!(amount(&mut shell), "");
+
+    // A turn can pass while this same creature and its action stay on the card.
+    shell.press("escape");
+    shell.click(WOLF);
+    let wolf = index(&mut shell, WOLF);
+    shell.right_click(&bite);
+    shell.expect_unclipped("Roll with advantage");
+    let before = shell.read_run(Run::current);
+    on_run(&mut shell, |run| {
+        run.next_turn();
+        run.select(wolf);
+    });
+    assert_ne!(shell.read_run(Run::current), before);
+    shell.expect_unclipped(&bite);
+    shell.expect_no_target("Roll with advantage", "that menu was for the last turn");
+    assert_eq!(armed(&mut shell), None);
 }
 
 #[test]

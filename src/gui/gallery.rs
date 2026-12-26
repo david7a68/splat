@@ -560,7 +560,9 @@ fn controls<V: Host>(
     let choices = choices
         .child(die(20, "Crit"))
         .child(die(1, "Miss"))
-        .child(kit::help("Tab to a number to leave room for its roll."));
+        .child(kit::help(
+            "Tab to a number. Shift+F10 offers modes for that roll.",
+        ));
     let saved = kit::PaneStop::new("g-saved");
     let undo_save = kit::on_act(cx, |root| {
         root.gallery_mut().record("Undo save Bridge Ambush");

@@ -11,13 +11,28 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use splat::content::dice_text::RollLink;
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 /// A press belongs to its control and its roll: after a read the control can hold another roll.
 type Pressed = (gpui::WeakFocusHandle, RollLink);
 const PRESSED: Slot<Pressed> = Slot::new("number-pressed");
 const SHOWN: Slot<(Pressed, SharedString)> = Slot::new("number-shown");
 const ANSWER: Slot<Arc<rolls::NumberPreview>> = Slot::new("roll-answer");
+
+type Fight = (crate::design::memo::Revision, usize);
+type Offer = (Rc<rolls::Ask>, Option<Fight>);
+
+#[derive(Default)]
+pub(super) struct RollMenu {
+    fight: Option<Fight>,
+    opened: Option<Offer>,
+}
+
+impl RollMenu {
+    fn offer(&self, ask: &Rc<rolls::Ask>) -> Offer {
+        (ask.clone(), self.fight.filter(|_| ask.roller.is_some()))
+    }
+}
 
 pub(crate) fn pressed(ctx: &StateContext, key: &gpui::FocusHandle, link: &RollLink) {
     ctx.set(PRESSED, (key.downgrade(), link.clone()));
@@ -28,9 +43,16 @@ pub(crate) fn show(
     ctx: &StateContext,
     rolled: Option<Arc<rolls::NumberPreview>>,
     live: Option<&rolls::Rolled>,
+    fight: Option<Fight>,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let open = super::menu::any_open(window, cx);
+    let rolls = &mut super::layer::of(window, cx).rolls;
+    rolls.fight = fight;
+    if !open {
+        rolls.opened = None;
+    }
     // A long answer can wrap. Reveal against the actual height once, then leave the wheel alone.
     if window.last_input_was_keyboard()
         && let Some(answer) = &rolled
@@ -191,7 +213,7 @@ pub(crate) fn armed_actions(
 #[derive(IntoElement)]
 struct Modes {
     id: ElementId,
-    ask: rolls::Ask,
+    ask: Rc<rolls::Ask>,
     keyboard: Option<gpui::FocusHandle>,
     inspired: bool,
 }
@@ -199,6 +221,13 @@ struct Modes {
 impl RenderOnce for Modes {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         if !super::menu::is_open(&self.id, window, cx) {
+            return gpui::Empty.into_any_element();
+        }
+        // A re-read can put another attack at this same button. A new turn can
+        // leave the same attack in view. Neither inherits the previous menu.
+        let rolls = &super::layer::of(window, cx).rolls;
+        if rolls.opened != Some(rolls.offer(&self.ask)) {
+            super::menu::close_open_popup(window, cx);
             return gpui::Empty.into_any_element();
         }
         let mut menu = super::LayerMenu::new(self.id);
@@ -209,7 +238,7 @@ impl RenderOnce for Modes {
             let ask = rolls::Ask {
                 mode,
                 inspired,
-                ..self.ask.clone()
+                ..(*self.ask).clone()
             };
             let keyboard = self.keyboard.clone();
             let mut item = super::MenuItem::new(words);
@@ -289,7 +318,15 @@ pub(crate) fn modes<E: InteractiveElement + ParentElement>(
     }
     let id = ElementId::from((owner, "roll-modes"));
     let inspired = ask.roller.is_some() && inspired;
-    super::menu::row_shortcuts(element, id.clone()).child(Modes {
+    let menu = id.clone();
+    let ask = Rc::new(ask);
+    let opening = ask.clone();
+    let element = super::menu::menu_asks(element, move |window, cx| {
+        let rolls = &mut super::layer::of(window, cx).rolls;
+        rolls.opened = Some(rolls.offer(&opening));
+        super::menu::open_popup(menu.clone(), window, cx);
+    });
+    element.child(Modes {
         id,
         ask,
         keyboard,
