@@ -1,0 +1,171 @@
+use super::*;
+
+// A save can follow an outside edit before the window or its index hears about it.
+// The writer has its own queue. Draining it must not consume Lookup's events.
+type Stamps = HashMap<PathBuf, crate::stamp::Stamp>;
+
+enum Changes {
+    Watched {
+        watch: crate::watch::Watch,
+        written: Stamps,
+    },
+    Compare(HashMap<PathBuf, Stamps>),
+}
+
+pub(super) struct CampaignPaths {
+    pub(super) root: PathBuf,
+    changes: Changes,
+    pub(super) other: Arc<OtherCampaigns>,
+}
+
+impl CampaignPaths {
+    pub(super) fn start(root: &Path, previous: Option<Self>) -> Self {
+        let watch = if let Some(previous) = previous
+            && previous.root == root
+            && let Changes::Watched { mut watch, .. } = previous.changes
+        {
+            // The full read covers all earlier events. Keep the same queue
+            // for changes during the read, or re-arm it if coverage was lost.
+            let _ = watch.paths(root);
+            watch
+        } else {
+            crate::watch::Watch::start(root)
+        };
+        let changes = if watch.covered() {
+            Changes::Watched {
+                watch,
+                written: Stamps::new(),
+            }
+        } else {
+            Changes::Compare(HashMap::new())
+        };
+        Self {
+            root: root.to_owned(),
+            changes,
+            other: Arc::default(),
+        }
+    }
+
+    pub(super) fn observe(&mut self, path: &Path) {
+        if matches!(self.changes, Changes::Compare(_)) {
+            self.remember(path);
+        }
+    }
+
+    pub(super) fn remember(&mut self, path: &Path) {
+        if let Some(stamp) = crate::stamp::Stamp::at(path)
+            && let Some(parent) = path.parent()
+        {
+            let files = match &mut self.changes {
+                Changes::Watched { written, .. } => written,
+                Changes::Compare(folders) => folders.entry(parent.to_owned()).or_default(),
+            };
+            files.insert(path.to_owned(), stamp);
+        }
+    }
+
+    /// Only a file directly in one of these directories can claim a note.
+    /// Check all the files there before a destructive action, once per directory.
+    pub(super) fn refresh<'a>(
+        &mut self,
+        owner: Uuid,
+        parents: impl Iterator<Item = &'a Path>,
+        fresh: bool,
+    ) -> Result<Option<Arc<OtherCampaigns>>, String> {
+        use std::collections::HashSet;
+        let root = &self.root;
+        let mut changed = HashSet::new();
+        let compare = match &mut self.changes {
+            Changes::Watched { watch, written } => {
+                let Some(paths) = watch.paths(root) else {
+                    // Coverage was lost. Start again before reading the campaign.
+                    return Ok(None);
+                };
+                for path in paths {
+                    if is_note_file(&path)
+                        && written
+                            .get(&path)
+                            .is_none_or(|stamp| crate::stamp::Stamp::at(&path) != Some(*stamp))
+                    {
+                        changed.insert(path);
+                    }
+                }
+                written.clear();
+                false
+            }
+            Changes::Compare(_) => true,
+        };
+        if fresh || compare {
+            let parents: BTreeSet<_> = parents.collect();
+            if fresh {
+                // Removed manifest files won't appear in the directory listing.
+                for path in self.other.manifests.keys() {
+                    if path.parent().is_some_and(|parent| parents.contains(parent)) {
+                        changed.insert(root.join(path));
+                    }
+                }
+            }
+            for parent in parents {
+                let folder = root.join(parent);
+                let now = note_stamps(root, &folder)?;
+                let before = match &self.changes {
+                    Changes::Compare(folders) if !fresh => folders.get(&folder),
+                    _ => None,
+                };
+                if let Some(before) = before {
+                    changed.extend(before.keys().filter(|p| !now.contains_key(*p)).cloned());
+                }
+                for (path, stamp) in &now {
+                    if before.and_then(|old| old.get(path)) != Some(stamp) {
+                        changed.insert(path.clone());
+                    }
+                }
+                if let Changes::Compare(folders) = &mut self.changes {
+                    folders.insert(folder, now);
+                }
+            }
+        }
+        if !changed.is_empty() {
+            let mut manifests = self.other.manifests.clone();
+            for path in changed {
+                let relative = path.strip_prefix(root).expect("a path from this campaign");
+                manifests.remove(relative);
+                if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
+                    continue;
+                }
+                #[cfg(any(test, feature = "test-support"))]
+                work::entry_work(work::EntryWork::FolderNote);
+                if let Ok(text) = std::fs::read_to_string(&path)
+                    && let Some(id) = manifest_id(&relative.to_string_lossy(), &text)
+                {
+                    manifests.insert(relative.to_owned(), id);
+                }
+            }
+            if manifests != self.other.manifests {
+                self.other = Arc::new(OtherCampaigns::from_manifests(manifests, owner));
+            }
+        }
+        Ok(Some(self.other.clone()))
+    }
+}
+
+fn note_stamps(root: &Path, folder: &Path) -> Result<Stamps, String> {
+    use crate::file_fault::{if_there, on_read};
+    let mut now = Stamps::new();
+    if let Some(entries) = if_there(std::fs::read_dir(folder)).map_err(on_read(folder))? {
+        for file in entries {
+            let path = file.map_err(on_read(folder))?.path();
+            if is_note_file(&path)
+                && !hidden(&path)
+                && let Some(meta) =
+                    if_there(std::fs::symlink_metadata(&path)).map_err(on_read(&path))?
+                && meta.is_file()
+            {
+                now.insert(path, crate::stamp::Stamp::of(&meta));
+            }
+        }
+    } else if folder == root {
+        return Err(on_read(root)(io::ErrorKind::NotFound.into()));
+    }
+    Ok(now)
+}
