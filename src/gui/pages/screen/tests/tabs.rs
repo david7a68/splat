@@ -14,6 +14,7 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
     playing(&mut shell);
     write_screen(&mut shell, MIXED);
     shell.expect_index();
+    shell.screen_reader();
     let file = shell.screen_file();
     shell.press("alt-1 tab right");
     shell.expect_tab_of("mixed", "Lookup", "Right in the strip");
@@ -24,6 +25,7 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
         shell.type_in("Entry", "gate mechanics");
         shell.press("enter");
         shell.expect_tab_of("mixed", "Gate Mechanics", "the new tab");
+        shell.expect_accessible_focus("Gate Mechanics, tile 1");
     };
     pin(&mut shell);
     shell.capture("screen-tile-tabs__01-entry__960x1080");
@@ -37,6 +39,7 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
     shell.expect_tab_of("mixed", "Gate Mechanics", "the moved tab stays selected");
     shell.press("ctrl-tab");
     shell.expect_tab_of("mixed", "Lookup", "and stands before Lookup");
+    shell.expect_accessible_focus("Lookup, tile 1");
     shell.click_through(&["Undo move tab “Gate Mechanics”", "tab Gate Mechanics"]);
     remove_tab(&mut shell, "Gate Mechanics");
     shell.click_through(&["tab Due", "Undo remove tab “Gate Mechanics”"]);

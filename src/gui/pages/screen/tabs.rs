@@ -417,6 +417,11 @@ impl Names {
     pub fn width(&self) -> Pixels {
         self.whole(XS)
     }
+
+    pub fn title(&self, tile: &Tile, shown: &str) -> Option<String> {
+        let at = tile.tabs.iter().position(|tab| tab.id == shown)?;
+        Some(self.words[at].0.clone())
+    }
 }
 
 /// The line of the tabs in this frame.

@@ -1151,9 +1151,10 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         window: &mut Window,
         cx: &mut App,
     ) -> Div {
-        if !input.focused(window, cx) || super::menu::any_open(window, cx) {
+        let Some(layer) = super::layer::suggestions(input.focused(window, cx), width, window, cx)
+        else {
             return field;
-        }
+        };
         let kept = window.use_keyed_state(id.clone(), cx, |_, _| Suggestions {
             words: SharedString::default(),
             picker: None,
@@ -1186,27 +1187,14 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     cx.stop_propagation();
                 }
             });
-        super::layer::attach(
-            field,
-            &child(&id, "choices"),
-            true,
-            move |widest, tallest| {
-                let layer = super::raised()
-                    .id(child(&id, "layer"))
-                    .relative()
-                    .occlude()
-                    .w(width.min(widest))
-                    .max_h(tallest)
-                    .overflow_hidden()
-                    .p(XS)
-                    .capture_any_mouse_down(|_, window, _| window.prevent_default())
-                    .child(content)
-                    .child(super::menu::dismiss_outside(move |window, cx| {
-                        dismiss(&kept, window, cx)
-                    }));
-                layer.into_any_element()
-            },
-        )
+        layer.attach(field, &child(&id, "choices"), move |layer| {
+            layer
+                .id(child(&id, "layer"))
+                .child(content)
+                .child(super::menu::dismiss_outside(move |window, cx| {
+                    dismiss(&kept, window, cx)
+                }))
+        })
     }
 
     pub fn stacked(self) -> Self {

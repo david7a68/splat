@@ -59,7 +59,7 @@ pub(super) fn render(
         }
         dots.into_any_element()
     } else {
-        grid_name(shown, window, cx)
+        grid_name(root, shown, window, cx)
     };
     let rolls = (!compact && !root.app.encounters.has_run())
         .then(|| crate::gui::live_rolls::latest(&root.app.party.reader, cx));
@@ -96,23 +96,28 @@ fn current_section(
 
 /// One name for all: that of the grid shown, with its menu.
 pub(super) fn grid_name(
+    root: &SplatRoot,
     shown: &ShownGrid,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let label = shown.label().to_owned();
-    if shown.grids.len() == 1 {
-        let name = kit::text::one_line(Type::Small, colors().muted, label.clone());
-        let name = kit::h_flex().h(Density::Read.control()).child(name);
-        let name = super::grids::with_menu(name, shown, shown.at, window, cx);
-        return kit::target(name, format!("grid “{label}”")).into_any_element();
-    }
-    let trigger = kit::Button::quiet("screen-grid-picker-button", label)
+    let label = shown.label();
+    let trigger = kit::Button::quiet("screen-grid-picker-button", label.to_owned())
         .fit()
-        .name("Switch grid")
         .icon_after(icons::DOWN)
         .density(Density::Read);
-    let mut menu = kit::MenuButton::new("screen-grid-picker", trigger);
+    if shown.grids.len() == 1 {
+        let id = ElementId::Name(format!("screen-grid-commands-{}", shown.grid.id).into());
+        let trigger = trigger.small().name(format!("grid “{label}”"));
+        let mut menu = kit::MenuButton::new(id.clone(), trigger);
+        if menu.is_open(window, cx) {
+            let commands = super::grids::commands(root, shown, shown.at, cx);
+            menu = commands.into_iter().fold(menu, kit::MenuButton::item);
+        }
+        let name = kit::button::toolbar(menu).min_w_0();
+        return kit::menu::row_shortcuts(name, id).into_any_element();
+    }
+    let mut menu = kit::MenuButton::new("screen-grid-picker", trigger.name("Switch grid"));
     for (at, (id, name)) in shown.grids.iter().enumerate() {
         let (id, campaign) = (id.clone(), shown.campaign);
         let item = kit::MenuItem::keyed(id.clone(), name.clone()).checked(at == shown.at);

@@ -1912,6 +1912,17 @@ fn the_kit_parts_work() {
     let name = |shell: &mut Shell| gallery(shell, |g| g.name.clone());
     shell.type_in("Name", "Ashen");
     assert_eq!(name(&mut shell), "Ashen");
+    shell.press("ctrl-a");
+    shell.type_text("Mi");
+    shell.expect_unclipped("Mira");
+    shell.press("tab");
+    shell.expect_no_target("Mira", "leaving the field hides its suggestion");
+    shell.click_through(&["Name", "Mira"]);
+    assert_eq!(name(&mut shell), "Mira");
+    shell.press("ctrl-a");
+    shell.type_text("Mi");
+    shell.press("enter");
+    assert_eq!(name(&mut shell), "Mira");
     gallery(&mut shell, |g| g.name = "Reset".into());
     shell.type_in("Name", "!");
     assert!(name(&mut shell).contains("Reset"));
