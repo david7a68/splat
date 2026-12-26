@@ -3328,8 +3328,9 @@ It does not count how many the DM adds, and its hint says `Hides only what is to
 match equally well, the lower challenge rating comes first, so `3 goblin` gives warriors before their boss. At the
 same match, book creatures with no challenge rating come last.
 
-**The head** holds the way back with its destination (`Encounters`, `Session` or `Events`), the name, and one save
-row: the state, Discard, Save, then Start or Resume. A press that also saves says so: `Save and start`,
+**The head** holds the way back with its destination (`Encounters`, `Session` or `Events`), the name and the save
+row. The state, Discard and Save come before Start or Resume. If the fight buttons do not fit beside the save
+row, move them together to the next line. A press that also saves says so, as in `Save and start` and
 `Save and resume`. Reserve the longest word, so nothing moves while the DM types. Only a fight in progress
 blocks Start. An ended fight closes first and stays in History. While an encounter's own fight is open, Save
 updates the text in that fight, and the help says that roster changes wait for the next fight.
