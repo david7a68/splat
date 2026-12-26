@@ -7,7 +7,7 @@ mod party_hp_tests;
 
 use crate::{
     design::{
-        ResultOrder,
+        HasUndo, ResultOrder,
         acts::{self, Act, Acts},
         count, icons,
         memo::{Changed, Memo, Revised, Revision},
@@ -24,11 +24,11 @@ use splat_content::{file_fault::FileFault, recovery};
 use splat_content_ui::note_draft::SaveDeadline;
 use splat_content_ui::requests::Ask;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::{Arc, OnceLock},
     time::{Duration, SystemTime},
 };
@@ -38,6 +38,18 @@ use uuid::Uuid;
 pub struct SessionLink {
     pub id: Uuid,
     pub label: String,
+}
+
+/// The session writer owns the one set of IDs that other work must leave alone.
+#[derive(Default)]
+pub struct RemovingSessions(HashSet<Uuid>);
+
+impl RemovingSessions {
+    pub fn blocked(&self, session: Uuid) -> Option<&'static str> {
+        self.0
+            .contains(&session)
+            .then_some("Wait for Undo to finish with this session.")
+    }
 }
 
 pub fn fights_that_keep_hp(
@@ -168,6 +180,7 @@ const REPAIR_FILE: &str = "The timeline file must be repaired first.";
 const DISK_NOT_READ: &str = "Timeline.md on disk cannot be read. Your version stays.";
 const FILE_CHANGED: &str = "Timeline.md changed on disk. Splat left the file as it is.";
 const EVENT_GONE: &str = "The event is no longer in the Timeline.";
+const RECOVER_EVENT: &str = "Restore without missing links";
 const EVENT_CHANGED: &str = "This event changed. Splat left it as it is.";
 const WHOLE_FILE: &str = "";
 
@@ -179,7 +192,7 @@ enum Addition {
 
 enum Presence {
     Here(Box<formats::Piece>),
-    Gone(Arc<formats::Piece>, u64),
+    Gone(Arc<formats::Piece>, u64, BTreeSet<Uuid>),
 }
 
 /// The words that the DM types in a new event belong to its add, so one Undo takes both.
@@ -232,6 +245,7 @@ pub struct Book {
     pub renamed_links: BTreeMap<String, Vec<String>>,
     link_titles: BTreeMap<String, String>,
     pub session_links: BTreeMap<Uuid, String>,
+    removing_sessions: Weak<RemovingSessions>,
     draft_editor: recovery::Editor,
     drafted: Option<Revision>,
     draft: Option<Draft>,
@@ -1519,7 +1533,8 @@ impl Book {
         let (old, new) = (old.label(self.made_shape().days[at]), self.label(at));
         let words = format!("Renamed “{old}” to “{new}”.");
         let owner = id.to_owned();
-        self.swap_event(owner.clone(), words, format!("rename {new}"), move |book| {
+        let label = format!("rename {new}");
+        self.swap_event(owner.clone(), words, label, move |book, _| {
             let at = book.position(&owner).ok_or(EVENT_GONE)?;
             if book.events[at].title != after {
                 return Err(EVENT_CHANGED.into());
@@ -1613,9 +1628,11 @@ impl Book {
         id: String,
         words: impl Into<String>,
         label: impl Into<String>,
-        mut swap: impl FnMut(&mut Self) -> Result<(), String> + 'static,
+        mut swap: impl FnMut(&mut Self, ResultOrder) -> Result<(), String> + 'static,
     ) {
-        self.acts.swap(
+        let order = ResultOrder::step(HasUndo::Now);
+        self.acts.swap_at(
+            order,
             id.clone(),
             words,
             format!("Undo {}", label.into()),
@@ -1623,7 +1640,7 @@ impl Book {
                 if !book.read_if_changed() || book.unreadable().is_some() {
                     return Err(FILE_CHANGED.into());
                 }
-                swap(book)?;
+                swap(book, order)?;
                 book.reveal = Some(id.clone());
                 Ok(())
             },
@@ -1638,6 +1655,54 @@ impl Book {
             .ok_or(EVENT_CHANGED)
     }
 
+    /// A change or delete can take a link away. Undo must check just those links,
+    /// leaving a missing ID already in the DM's words as it was.
+    fn detached_sessions(&self, before: &Event, after: Option<&Event>) -> BTreeSet<Uuid> {
+        let known = before
+            .sessions()
+            .flatten()
+            .filter(|id| self.session_links.contains_key(id));
+        let mut links: BTreeSet<_> = known.collect();
+        if let Some(after) = after {
+            for id in after.sessions().flatten() {
+                links.remove(&id);
+            }
+        }
+        links
+    }
+
+    /// The session writer drops this set when it hands back the files.
+    pub fn removing_sessions(&mut self, ids: BTreeSet<Uuid>) -> Rc<RemovingSessions> {
+        let removing = Rc::new(RemovingSessions(ids.into_iter().collect()));
+        self.removing_sessions = Rc::downgrade(&removing);
+        removing
+    }
+
+    /// Wait for the writer before deciding which links the DM can recover.
+    fn missing_event_links(
+        &self,
+        ids: impl IntoIterator<Item = Uuid>,
+    ) -> Result<BTreeSet<Uuid>, &'static str> {
+        let removing = self.removing_sessions.upgrade();
+        let mut missing = BTreeSet::new();
+        for id in ids {
+            if let Some(why) = removing.as_ref().and_then(|set| set.blocked(id)) {
+                return Err(why);
+            }
+            if !self.session_links.contains_key(&id) {
+                missing.insert(id);
+            }
+        }
+        Ok(missing)
+    }
+
+    fn check_event_links(&self, ids: impl IntoIterator<Item = Uuid>) -> Result<(), &'static str> {
+        self.missing_event_links(ids)?
+            .is_empty()
+            .then_some(())
+            .ok_or("Restore the session with its original ID, then try again.")
+    }
+
     /// Change event `at` as one act.
     pub(crate) fn change(
         &mut self,
@@ -1650,8 +1715,11 @@ impl Book {
         change(&mut self.events[at]);
         self.touch();
         let mut after = self.story.pieces[at].clone();
-        self.swap_event(after.event.id.clone(), words, label, move |book| {
+        let mut links = self.detached_sessions(&before.event, Some(&after.event));
+        self.swap_event(after.event.id.clone(), words, label, move |book, _| {
             let at = book.as_left(&after)?;
+            book.check_event_links(links.iter().copied())?;
+            links = book.detached_sessions(&after.event, Some(&before.event));
             std::mem::swap(&mut before, &mut after);
             book.events[at] = after.event.clone();
             book.story.pieces[at] = after.clone();
@@ -1677,6 +1745,9 @@ impl Book {
 
     /// `to_come`: `Sessions::is_to_come` of the new session.
     pub fn set_session(&mut self, id: &str, session: Option<Uuid>, to_come: bool) {
+        if let Err(why) = self.check_event_links(session) {
+            return self.acts.refuse(why);
+        }
         if let Some(at) = self.position(id)
             && self.events[at].session != session
         {
@@ -1793,6 +1864,7 @@ impl Book {
         session: Option<Uuid>,
     ) -> Result<String, &'static str> {
         use Insertion::*;
+        self.check_event_links(session)?;
         let anchor = entry.after();
         let changed = "The timeline changed. Check where Day 1 starts.";
         let (kind, gap) = match entry {
@@ -1886,6 +1958,11 @@ impl Book {
         Some(add)
     }
 
+    fn gone_event(&self, removed: Arc<formats::Piece>, hole: u64) -> Presence {
+        let links = self.detached_sessions(&removed.event, None);
+        Presence::Gone(removed, hole, links)
+    }
+
     fn swap_presence(
         &mut self,
         words: String,
@@ -1895,9 +1972,12 @@ impl Book {
     ) {
         let id = match &*state.borrow() {
             Presence::Here(piece) => piece.event.id.clone(),
-            Presence::Gone(removed, _) => removed.event.id.clone(),
+            Presence::Gone(removed, ..) => removed.event.id.clone(),
         };
-        self.swap_event(id, words, label, move |book| {
+        // The offer authorizes just this press and just the missing links it saw.
+        let choice = Rc::<Cell<Option<BTreeSet<Uuid>>>>::default();
+        self.swap_event(id, words, label, move |book, order| {
+            let approved = choice.take();
             let mut state = state.borrow_mut();
             *state = match &*state {
                 Presence::Here(piece) => {
@@ -1910,9 +1990,9 @@ impl Book {
                     } else {
                         book.delete(at)
                     };
-                    Presence::Gone(removed, hole)
+                    book.gone_event(removed, hole)
                 }
-                Presence::Gone(removed, hole) => {
+                Presence::Gone(removed, hole, links) => {
                     let event = &removed.event;
                     if book.position(&event.id).is_some()
                         || event
@@ -1927,10 +2007,46 @@ impl Book {
                     {
                         return Err(why.into());
                     }
+                    if added.is_none() && let Some(act) = book.acts.show_result(order) {
+                        act.offers.retain(|(label, _)| label != RECOVER_EVENT);
+                    }
+                    let missing = book.missing_event_links(links.iter().copied())?;
+                    // Undo of Delete keeps its exact retry. A refused Redo loses
+                    // its step, so Redo of Add must bring the words back now.
+                    if !missing.is_empty() && added.is_none() && approved.as_ref() != Some(&missing) {
+                        let choice = choice.clone();
+                        let restore = move |book: &mut Book| {
+                            if let Some(act) = book.act(order)
+                                && act.refused.is_some()
+                                && act.offers.iter().any(|(label, _)| label == RECOVER_EVENT)
+                            {
+                                choice.set(Some(missing.clone()));
+                                book.undo(order);
+                                choice.set(None);
+                            }
+                        };
+                        if let Some(act) = book.acts.show_result(order) {
+                            act.offers.push((RECOVER_EVENT.into(), Rc::new(restore)));
+                        }
+                        return Err("Restore the session with its original ID or keep the event without the missing links.".into());
+                    }
                     let at = book.story.put_back((**removed).clone(), *hole);
                     book.removed.remove(&event.id);
-                    book.events.insert(at, event.clone());
+                    let mut restored = event.clone();
+                    if !missing.is_empty() {
+                        restored.unlink_sessions(&missing);
+                        book.story.edit(at, &restored, &book.session_links);
+                    }
+                    book.events.insert(at, restored);
                     book.touch();
+                    if !missing.is_empty() && added.is_some() {
+                        let label = book.label(at);
+                        if let Some(act) = book.acts.show_result(order) {
+                            act.words = format!("Restored “{label}” without the missing session links.");
+                            act.attention = Some(crate::design::Tone::Warning);
+                            act.offers.clear();
+                        }
+                    }
                     Presence::Here(Box::new(book.story.pieces[at].clone()))
                 }
             };
@@ -2016,7 +2132,8 @@ impl Book {
         let mut left = side(self, &before, to);
         let way = if to < from { "up" } else { "down" };
         let words = format!("Moved “{label}” {way}.");
-        self.swap_event(id.clone(), words, format!("move {label}"), move |book| {
+        let action = format!("move {label}");
+        self.swap_event(id.clone(), words, action, move |book, _| {
             let stood = book.story.marked(stand).unwrap_or(now.as_deref());
             // The event that it goes back to can be deleted now.
             let kept = |at| side(book, &before, at).is_none_or(|side| Some(side) == left);
@@ -2087,7 +2204,7 @@ impl Book {
         self.swap_presence(
             words,
             format!("delete {label}"),
-            Rc::new(RefCell::new(Presence::Gone(removed, hole))),
+            Rc::new(RefCell::new(self.gone_event(removed, hole))),
             None,
         );
         for &(note, ref label) in offered {
@@ -3857,7 +3974,11 @@ mod tests {
     fn a_rest_takes_its_order_when_its_session_is_played() {
         let campaign = Campaign::new(None);
         let mut book = campaign.book();
-        let [last, next, later] = [1, 2, 3].map(|at| Some(Uuid::from_u128(at)));
+        let [last, next, later] = [1, 2, 3].map(|at| {
+            let id = Uuid::from_u128(at);
+            book.session_links.insert(id, format!("Session {at}"));
+            Some(id)
+        });
         let fight = |book: &mut Book, id, session| {
             let id = Uuid::from_u128(id);
             let fact = RunFact {
@@ -4227,6 +4348,8 @@ mod tests {
         for act in acts {
             campaign.write(STORY);
             let mut book = campaign.book();
+            book.session_links
+                .insert(Uuid::from_u128(4), "Session 4".into());
             act(&mut book);
             book.save();
             assert_ne!(campaign.read(), STORY);
@@ -4450,6 +4573,88 @@ mod tests {
         assert_eq!(ids(&book), [&*first, &*late, &*second], "after its session");
         let start = book.start_clock(None);
         assert_eq!(start, None, "the clock runs");
+    }
+
+    #[test]
+    fn restoring_a_deleted_fight_keeps_the_other_links_and_words() {
+        let [ford, mill, lost, unknown, replacement] = [1, 2, 3, 4, 5].map(Uuid::from_u128);
+        let active = BTreeMap::from([
+            (ford, "Ford".to_owned()),
+            (mill, "Mill".to_owned()),
+            (lost, "Tower".to_owned()),
+        ]);
+        let mut fight = Event::new("t-fight".into(), Kind::Encounter, Some(ford));
+        fight.run = Some(Uuid::from_u128(41));
+        fight.notes = "First  watch.\nA bell rings.".into();
+        for session in [mill, lost, unknown] {
+            fight.record_play(Some(session), 1);
+        }
+        let words = formats::render(std::slice::from_ref(&fight), &active)
+            + "  - Weather: Cold  rain.\n\n- Event: **Mill** ^t-mill\n";
+        for missing in [vec![ford], vec![lost], vec![ford, lost]] {
+            let campaign = Campaign::new(Some(&words));
+            let mut book = campaign.book();
+            book.session_links.clone_from(&active);
+            book.reload();
+            assert_eq!(ids(&book), ["t-fight", "t-mill"]);
+            assert!(book.remove("t-fight", &[]));
+            let delete = book.acts.of("t-fight").unwrap().id;
+            book.edit_event("t-mill", |event| event.notes = "Keep  me.".into());
+            book.save();
+            let kept = campaign.read();
+            for id in &missing {
+                book.session_links.remove(id);
+            }
+            if missing.contains(&ford) {
+                book.session_links.insert(replacement, "Ford".into());
+            }
+            let recover = |book: &Book| {
+                book.act(delete)
+                    .unwrap()
+                    .offers
+                    .iter()
+                    .find(|(label, _)| label == "Restore without missing links")
+                    .expect("offer a way to keep the words")
+                    .1
+                    .clone()
+            };
+            assert!(!book.undo(delete));
+            let first = recover(&book);
+            let writing = book.removing_sessions(BTreeSet::from([mill]));
+            first(&mut book);
+            assert_eq!(ids(&book), ["t-mill"]);
+            assert_eq!(campaign.read(), kept);
+            drop(writing);
+            assert!(!book.undo(delete));
+            let restore = recover(&book);
+            restore(&mut book);
+            assert_eq!(ids(&book), ["t-fight", "t-mill"]);
+            let restored = get(&book, "t-fight");
+            assert_eq!(restored.notes, fight.notes);
+            assert_eq!(restored.run, fight.run);
+            assert_eq!(restored.session, (!missing.contains(&ford)).then_some(ford));
+            for id in [mill, unknown, lost] {
+                assert_eq!(restored.is_in(Some(id)), !missing.contains(&id));
+            }
+            assert!(!restored.is_in(Some(replacement)));
+            assert_eq!(get(&book, "t-mill").notes, "Keep  me.");
+            book.save();
+            assert!(campaign.read().contains("  - Weather: Cold  rain.\n"));
+            let mut reopened = campaign.book();
+            reopened.session_links.clone_from(&book.session_links);
+            reopened.reload();
+            assert_eq!(reopened.events(), book.events());
+            first(&mut book);
+            assert_eq!(
+                book.events(),
+                reopened.events(),
+                "a stale button cannot delete"
+            );
+            assert!(book.undo(delete));
+            assert_eq!(ids(&book), ["t-mill"]);
+            assert!(book.undo(delete));
+            assert_eq!(book.events(), reopened.events());
+        }
     }
 
     #[test]

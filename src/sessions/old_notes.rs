@@ -3,10 +3,10 @@
 use super::*;
 use crate::design::{HasUndo, ResultOrder};
 use crate::sessions::{patch_fields, path_name};
+use crate::timeline::RemovingSessions;
 use splat_campaign::file_batch::{Change, FileAct, Print, Refusal};
 use splat_content_ui::note_template::{Date, note_from};
 use splat_content_ui::session_notes::split_note;
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 /// More files than this wait for the disk on a thread of their own.
@@ -221,7 +221,7 @@ pub(super) enum OldWrite {
     Writing {
         step: Step,
         /// Only Undo removes IDs. The writer holds the files' lock until it is done.
-        removing: HashSet<Uuid>,
+        removing: Rc<RemovingSessions>,
         receiver: mpsc::Receiver<Result<(), String>>,
     },
     /// For the frame in which it ended: whether it changed all the files.
@@ -250,9 +250,7 @@ impl Sessions {
         let OldWrite::Writing { removing, .. } = &self.old_write else {
             return None;
         };
-        removing
-            .contains(&session)
-            .then_some("Wait for Undo to finish with this session.")
+        removing.blocked(session)
     }
 
     /// Whether the write that ended in this frame changed all the files.
@@ -294,7 +292,7 @@ impl Sessions {
             id: ResultOrder::step(HasUndo::Later),
             press: Some(why),
         };
-        if let Err(why) = self.write_old(press, BTreeSet::new()) {
+        if let Err(why) = self.write_old(press, Rc::default()) {
             self.acts.refuse(why);
         }
     }
@@ -307,7 +305,7 @@ impl Sessions {
         move || release.send(()).unwrap()
     }
 
-    fn write_old(&mut self, step: Step, removing: BTreeSet<Uuid>) -> Result<(), String> {
+    fn write_old(&mut self, step: Step, removing: Rc<RemovingSessions>) -> Result<(), String> {
         let count = step.files.lock().map_or(0, |files| files.files().len());
         if count <= AT_ONCE {
             let wrote = swap(&step.files);
@@ -317,7 +315,7 @@ impl Sessions {
         let files = Arc::clone(&step.files);
         self.old_write = OldWrite::Writing {
             step,
-            removing: removing.into_iter().collect(),
+            removing,
             receiver,
         };
         #[cfg(any(test, feature = "test-support"))]
@@ -402,7 +400,8 @@ impl Sessions {
                 .swap_at(id, page, words, "Undo use as sessions", move |sessions| {
                     let step = undo.clone();
                     sessions.with_timeline(id, move |sessions, book| {
-                        let removing = sessions.may_swap(&step, book)?;
+                        let ids = sessions.may_swap(&step, book)?;
+                        let removing = book.removing_sessions(ids);
                         sessions.write_old(step, removing)
                     })
                 });
