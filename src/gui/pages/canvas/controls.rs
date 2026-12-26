@@ -122,6 +122,18 @@ fn index_cards(root: &mut SplatRoot) {
     };
 }
 
+/// Use the same folder or number as Find a card, including for a card outside the view.
+/// Keep the list lazy when no screen reader is connected.
+pub(super) fn spoken_name(root: &mut SplatRoot, card: &Card, window: &Window) -> Option<String> {
+    if !window.is_a11y_active() {
+        return None;
+    }
+    index_cards(root);
+    let cards = &root.pages.canvas.cards;
+    let at = cards.choices.place(&card.id)?;
+    Some(cards.rows[at].title())
+}
+
 fn names(root: &SplatRoot) -> Option<(Revision, &ChoiceList<String>)> {
     let names = &root.pages.canvas.name_choices;
     Some((names.revision(), names))
@@ -523,6 +535,27 @@ pub(super) fn duplicate(root: &mut SplatRoot, id: &str, revision: Revision) {
     }
 }
 
+fn arrow_blocked(board: &super::Board) -> Option<&'static str> {
+    (board.cards().len() < 2).then_some("Add a second card first.")
+}
+
+/// The bar and card menu offer the same command on the same board revision.
+pub(super) fn arrow_button(board: &super::Board, id: &str, cx: &Context<SplatRoot>) -> kit::Button {
+    let revision = board.revision();
+    let from = id.to_owned();
+    let draw = cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
+        if super::at_revision(root, revision) {
+            let keyboard = matches!(event, gpui::ClickEvent::Keyboard(_));
+            draw_arrow(root, &from, keyboard, window, cx);
+            cx.notify();
+        }
+    });
+    kit::Button::quiet("canvas-arrow", "Draw arrow")
+        .reserve_label("Cancel")
+        .blocked(arrow_blocked(board))
+        .on_click(draw)
+}
+
 pub(super) fn draw_arrow(
     root: &mut SplatRoot,
     id: &str,
@@ -536,8 +569,11 @@ pub(super) fn draw_arrow(
         .board
         .card(id)
         .is_some_and(crate::canvas::Card::editable)
-        || tab.board.cards().len() < 2
     {
+        return;
+    }
+    if let Some(why) = arrow_blocked(&tab.board) {
+        state.error = Some(why.into());
         return;
     }
     tab.selection = Some(super::Selection::new(id.to_owned()));
@@ -697,16 +733,7 @@ pub(super) fn card_actions(
             .hint(format!("Cancel the arrow from {name}"))
             .on_click(kit::clicked(cx, super::cancel))
     } else {
-        let from = id.clone();
-        let draw = cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
-            let keyboard = matches!(event, gpui::ClickEvent::Keyboard(_));
-            draw_arrow(root, &from, keyboard, window, cx);
-            cx.notify();
-        });
-        kit::Button::quiet("canvas-arrow", "Draw arrow")
-            .reserve_label("Cancel")
-            .blocked((tab.board.cards().len() < 2).then_some("Add a second note first."))
-            .on_click(draw)
+        arrow_button(&tab.board, &id, cx)
     };
     actions.push(arrow.density(Density::Read));
     let revision = tab.board.revision();

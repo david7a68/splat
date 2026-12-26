@@ -830,10 +830,13 @@ fn card_key_down(
 
 fn card_keys(
     key: Drag,
+    focus: &gpui::FocusHandle,
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&gpui::KeyDownEvent, &mut Window, &mut gpui::App) + 'static {
+    let focus = focus.clone();
     cx.listener(move |root, event, window, cx| {
-        if card_key_down(root, &key, event, window, cx) {
+        // A link or reading area inside the card owns its own keys.
+        if focus.is_focused(window) && card_key_down(root, &key, event, window, cx) {
             cx.stop_propagation();
             cx.notify();
         }
@@ -1003,7 +1006,7 @@ fn header(
         .child(line.min_w_0().flex_1())
         .on_mouse_down(MouseButton::Left, press)
         .on_click(click)
-        .on_key_down(card_keys(Drag::of(layout, drawn.card), cx))
+        .on_key_down(card_keys(Drag::of(layout, drawn.card), &focus, cx))
         .children(track)
         .on_hover(hover);
     let handle = if connecting {
@@ -1011,7 +1014,9 @@ fn header(
     } else {
         handle
     };
-    let handle = kit::named_target(handle, gpui::Role::Button, format!("Card {title}"));
+    let name = super::controls::spoken_name(root, drawn.card, window);
+    let name = name.as_deref().unwrap_or(title);
+    let handle = kit::named_target(handle, gpui::Role::Button, format!("Card {name}"));
     let mut handle = kit::focus::tab_stop(handle, &focus, kit::focus::Ring::Border, window, cx);
     if drawn.editing && !connecting {
         handle = draggable(handle, drawn.card, layout, cx);
@@ -1403,16 +1408,8 @@ fn with_menu(
                 )),
             );
         }
-        let source = id.clone();
-        let arrow = kit::MenuItem::new("Draw arrow")
-            .key("A")
-            .on_click(cx.listener(move |root, event, window, cx| {
-                if super::at_revision(root, revision) {
-                    let keyboard = matches!(event, gpui::ClickEvent::Keyboard(_));
-                    super::controls::draw_arrow(root, &source, keyboard, window, cx);
-                    cx.notify();
-                }
-            }));
+        let draw = super::controls::arrow_button(super::board(root).unwrap(), id, cx);
+        let arrow = kit::MenuItem::from(draw).key("A");
         actions.extend([arrow, color]);
         let mut seen = std::collections::HashMap::new();
         let arrows = super::board(root)
@@ -1518,6 +1515,9 @@ fn imported(
             }
         }
         Content::Text(text) if !short => {
+            // Markdown can give a link the keyboard when it can scroll the link into view.
+            let key = named(&root.pages.canvas.tab().unwrap().key(), id);
+            let scroll = window.use_keyed_state(key, cx, |_, _| ScrollHandle::new());
             let page = kit::Markdown::new(named("words", id), text.clone());
             let page = page.read_note().compact().full_width();
             let page = page.dragged_by_host().ends_flush();
@@ -1531,13 +1531,15 @@ fn imported(
             );
             let words = div().w_full().child(match choosing {
                 true => page.on_target(press),
-                false => page,
+                false => page.jump_in(scroll.read(cx)),
             });
             #[cfg(test)]
             let words = kit::target(words, format!("Canvas text {id}"));
-            frame
-                .p(S)
-                .child(kit::scroll_column(named("text", id), words).reading())
+            frame.p(S).child(
+                kit::scroll_column(named("text", id), words)
+                    .tracked(scroll.read(cx))
+                    .reading(),
+            )
         }
         _ => frame.px(XS).justify_center().child(kit::text::one_line(
             Type::Small,
@@ -1545,8 +1547,10 @@ fn imported(
             card.caption().to_owned(),
         )),
     };
-    let frame = frame.on_key_down(card_keys(Drag::of(layout, card), cx));
     let focus = handle_focus(root, card, window, cx);
+    let frame = frame.on_key_down(card_keys(Drag::of(layout, card), &focus, cx));
+    let name = super::controls::spoken_name(root, card, window);
+    let name = name.as_deref().unwrap_or_else(|| card.caption());
     let frame = if choosing {
         let to = id.clone();
         let press = cx.listener(move |root, _, window, cx| {
@@ -1554,13 +1558,12 @@ fn imported(
             cx.notify();
         });
         let frame = frame.cursor_pointer().on_click(press);
-        kit::named_target(
-            frame,
-            gpui::Role::Button,
-            format!("Show card {}", card.caption()),
-        )
+        kit::named_target(frame, gpui::Role::Button, format!("Show card {name}"))
     } else {
+        // Keep the links in a card as separate stops inside the group.
         frame
+            .role(gpui::Role::Group)
+            .aria_label(format!("Canvas item {name}"))
     };
     let frame = kit::focus::tab_stop(frame, &focus, kit::focus::Ring::Edge, window, cx);
     kit::target(frame, format!("Canvas item {}", card.caption()))
@@ -2104,6 +2107,7 @@ pub(super) fn render(
         }
     }
     let board = super::board(root).unwrap();
+    let name = format!("Canvas {}", board.name());
     let empty = board.cards().is_empty() && matches!(root.pages.canvas.mode, Mode::Browse);
     let state = root.pages.canvas.viewport();
     if room.width == Pixels::ZERO {
@@ -2262,6 +2266,8 @@ pub(super) fn render(
     });
     let area = div()
         .id("canvas-area")
+        .role(gpui::Role::Group)
+        .aria_label(name)
         .capture_pinch(
             cx.listener(move |root, event: &gpui::PinchEvent, window, cx| {
                 gesture(root, event.position, 1. + event.delta, window, cx);

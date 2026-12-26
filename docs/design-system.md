@@ -2610,6 +2610,9 @@ space. Holding a card within 40 px of an edge scrolls the board. Shift+click add
 from the selection. Shift+drag on empty space selects the note and text cards the box touches. Ctrl+A selects all
 note and text cards. A drag, an arrow key or Delete acts on the whole selection with one Undo. Save a move on
 release and cancel on Escape or a release outside the canvas.
+Give the board its canvas name for a screen reader. Name each card as in **Find a card**,
+including a folder or number for equal names. Links in a text card have their own Tab stops.
+While a link has the keyboard, the card leaves the keys to the link.
 Tab visits each card and then the arrows that leave it. Press Space to select a focused card. Delete, A and movement
 keys require the selected title to have the keyboard. Arrows move the card. Shift+arrows move it five
 steps. A draws an arrow and Delete removes the card. Ctrl+Alt+arrows go to the next card. Shift+F10
@@ -2634,7 +2637,9 @@ write its name in that search and wait for the DM to choose. Never find a card b
 share a name.
 
 **Arrows.** A small bar beside the selection holds **Draw arrow** and **Remove from canvas**. Keep it
-in view when the card is partly outside. Prefer a position clear of card and group names. For several cards, show the removal count at the group.
+in view when the card is partly outside. Keep the selected title and focus ring clear.
+If an arrow label is in the way, look above and below it. Prefer a position clear of other card
+and group names. For several cards, show the removal count at the group.
 On hover or selection, show a dot at each edge of a note card where a 24 px target fits clear of
 controls, other cards, the names of groups, arrows and their labels. Try the middle of the edge, then each quarter
 point. Reserve space for a label that appears on hover. Drag from a dot to preview an arrow
@@ -2644,6 +2649,8 @@ Drop on empty space to open **Add note** there. The card menu’s **Add linked n
 the same picker and draws from the side with most room. Save a new card and its arrow together. If the note
 is on the canvas, link to its card. Undo leaves the note in World. Escape cancels the drag.
 
+On a board with one card, **Draw arrow** in the bar and menu and the A key all say
+`Add a second card first.` Keep **Add linked note…** available.
 **Draw arrow** becomes **Cancel**. A line follows the pointer until the DM chooses a target. A on
 the selected title or the keyboard on **Draw arrow** opens the card list in that bar, and no line shows. Escape or a click on empty
 space cancels. Put the optional label field near the target. Keep typed words if the file changes.
