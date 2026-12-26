@@ -22,15 +22,24 @@ const ANSWER: Slot<Arc<rolls::NumberPreview>> = Slot::new("roll-answer");
 
 type Offer = (Rc<rolls::Ask>, Option<RollOwner>);
 
+/// Keep the roll owner in every phase. Only a running fight has Amount.
+#[derive(Clone, Copy)]
+pub(crate) struct Fight {
+    pub owner: RollOwner,
+    pub running: bool,
+}
+
 #[derive(Default)]
 pub(super) struct RollMenu {
-    fight: Option<RollOwner>,
+    fight: Option<Fight>,
     opened: Option<Offer>,
+    heading: Option<gpui::FocusHandle>,
 }
 
 impl RollMenu {
     fn offer(&self, ask: &Rc<rolls::Ask>) -> Offer {
-        (ask.clone(), self.fight.filter(|_| ask.roller.is_some()))
+        let owner = self.fight.map(|fight| fight.owner);
+        (ask.clone(), owner.filter(|_| ask.roller.is_some()))
     }
 }
 
@@ -43,7 +52,7 @@ pub(crate) fn show(
     ctx: &StateContext,
     rolled: Option<Arc<rolls::NumberPreview>>,
     live: Option<&rolls::Rolled>,
-    fight: Option<RollOwner>,
+    fight: Option<Fight>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -52,6 +61,7 @@ pub(crate) fn show(
     rolls.fight = fight;
     if !open {
         rolls.opened = None;
+        rolls.heading.take_if(|handle| !handle.is_focused(window));
     }
     // A long answer can wrap. Reveal against the actual height once, then leave the wheel alone.
     if window.last_input_was_keyboard()
@@ -69,6 +79,16 @@ pub(crate) fn show(
         ctx.take(SHOWN);
     }
     ctx.put(ANSWER, rolled);
+}
+
+/// If the roll goes away while its menu has the keyboard, Enter must not act on
+/// Amount or the roster. The heading of the card takes no action on Enter.
+pub(crate) fn fight_heading(name: gpui::Div, window: &Window, cx: &App) -> gpui::Div {
+    let heading = super::layer::get(window, cx).and_then(|layer| layer.rolls.heading.as_ref());
+    let Some(heading) = heading else { return name };
+    // The ring clears the letters without moving them.
+    let name = name.relative().mx(-XS).px(XS);
+    focus::tab_stop(name, heading, focus::Ring::Border, window, cx)
 }
 
 /// A press or a key belongs to no pane until a pane takes it. A menu acts for the pane that
@@ -227,7 +247,10 @@ impl RenderOnce for Modes {
         // leave the same attack in view. Neither inherits the previous menu.
         let rolls = &super::layer::of(window, cx).rolls;
         if rolls.opened != Some(rolls.offer(&self.ask)) {
-            super::menu::close_open_popup(window, cx);
+            // In a fight, let the menu vanish just as if the attack left the sheet.
+            if rolls.heading.is_none() {
+                super::menu::close_open_popup(window, cx);
+            }
             return gpui::Empty.into_any_element();
         }
         let mut menu = super::LayerMenu::new(self.id);
@@ -322,9 +345,18 @@ pub(crate) fn modes<E: InteractiveElement + ParentElement>(
     let ask = Rc::new(ask);
     let opening = ask.clone();
     let element = super::menu::menu_asks(element, move |window, cx| {
+        // A roll in Lookup can also return to Amount when the fight is beside it.
+        let rolls = &super::layer::of(window, cx).rolls;
+        // The heading can itself be the opener if the DM tries the updated roll.
+        let opener = rolls.heading.clone();
+        let heading = rolls
+            .fight
+            .filter(|fight| fight.running)
+            .map(|_| opener.unwrap_or_else(|| cx.focus_handle()));
         let rolls = &mut super::layer::of(window, cx).rolls;
         rolls.opened = Some(rolls.offer(&opening));
-        super::menu::open_popup(menu.clone(), window, cx);
+        rolls.heading = heading.clone();
+        super::menu::open_with_fallback(menu.clone(), heading, window, cx);
     });
     element.child(Modes {
         id,

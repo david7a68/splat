@@ -31,6 +31,8 @@ struct MenuRow {
 pub(super) struct OpenPopup {
     open: Option<ElementId>,
     opener: Option<FocusHandle>,
+    /// Where to put the keyboard if the trigger disappears while this menu is open.
+    when_gone: Option<FocusHandle>,
     /// The opener is a `Button::no_return`.
     no_return: bool,
     focus_in: bool,
@@ -221,6 +223,16 @@ pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
     open_layer(id.into(), window, cx);
 }
 
+pub(super) fn open_with_fallback(
+    id: ElementId,
+    fallback: Option<FocusHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_layer(id, window, cx);
+    state(window, cx).when_gone = fallback;
+}
+
 pub(super) fn open_row(id: ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) {
     open_layer(id, window, cx);
     state(window, cx).row = Some(items);
@@ -271,11 +283,16 @@ pub fn takes_keyboard(window: &Window, cx: &mut App) -> bool {
 }
 
 /// The focused element left the window. A visible layer keeps the keyboard.
-/// Otherwise use the page's return target.
+/// When the trigger disappears, use the menu's fallback or the page's return target.
 pub fn take_lost_focus(page: &FocusHandle, window: &mut Window, cx: &mut App) {
-    let layer = open(window, cx).filter(|popup| popup.drawn);
-    let to = layer.and_then(|popup| popup.frame_focus.clone());
-    window.focus(&to.unwrap_or_else(|| page.clone()), cx);
+    let to = open(window, cx).and_then(|popup| {
+        if popup.drawn {
+            popup.frame_focus.clone()
+        } else {
+            popup.when_gone.clone().filter(|to| to.is_rendered(window))
+        }
+    });
+    window.focus(to.as_ref().unwrap_or(page), cx);
 }
 
 #[cfg(test)]

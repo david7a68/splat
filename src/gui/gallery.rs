@@ -607,7 +607,9 @@ fn controls<V: Host>(
             ),
             "Wolf".into(),
         ))
-        .child(kit::help("Shift+F10 on +3 shows the roll modes."));
+        .child(kit::help(
+            "Shift+F10 on +3 opens the roll menu. If +3 changes during combat, the card gets the keyboard.",
+        ));
     let saved = kit::PaneStop::new("g-saved");
     let undo_save = kit::on_act(cx, |root| {
         root.gallery_mut().record("Undo save Bridge Ambush");
