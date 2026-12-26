@@ -494,6 +494,7 @@ fn controls<V: Host>(
         root.gallery_mut().filter = filter.clone()
     }));
     let choices = row()
+        .gap_y(theme::XS)
         .child(
             // A popup blocks pane steps. For actions that stay beside a selection,
             // use menu::floating_bar instead, as on a canvas.
@@ -537,8 +538,11 @@ fn controls<V: Host>(
         .child(filter)
         .child(kit::reading("Reading content…"))
         .child(
-            kit::Checkbox::new("g-remember", "Remember my sign-in", gallery.remember)
-                .on_click(toggle(|g| &mut g.remember)),
+            // A narrow choice wraps the label inside the same press target.
+            div().w(px(128.)).child(
+                kit::Checkbox::new("g-remember", "Remember my sign-in", gallery.remember)
+                    .on_click(toggle(|g| &mut g.remember)),
+            ),
         )
         .child(
             kit::Switch::new("g-sync", "Combat sync", gallery.sync)

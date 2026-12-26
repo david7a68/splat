@@ -1933,6 +1933,11 @@ fn the_kit_parts_work() {
     shell.click_through(&["id:g-menu-button", "Remember my sign-in"]);
     shell.expect_no_target("Rename", "the press closed the menu");
     assert!(!gallery(&mut shell, |g| g.remember));
+    let box_size = shell.expect_unclipped("Remember my sign-in").size;
+    assert!(
+        box_size.height > super::theme::MIN_TARGET,
+        "the label wraps"
+    );
     shell.click("Remember my sign-in");
     assert!(gallery(&mut shell, |g| g.remember));
     // A press on a text field closes the menu and also puts the keyboard there.

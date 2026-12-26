@@ -588,14 +588,6 @@ impl Snapshot {
         })
     }
 
-    pub(super) fn encounter_sides(&self, owner: Option<Uuid>) -> Sides {
-        owner
-            .and_then(|id| self.templates.first_with_id(id))
-            .and_then(|template| self.previews.get(&template.path))
-            .map(|preview| Sides::from_encounter(&preview.sides))
-            .unwrap_or_default()
-    }
-
     pub fn run_creatures(&self) -> &Arc<RunCreatures> {
         self.run_creatures.get_or_init(|| {
             let usable = |c: &&Arc<Creature>| !c.linked && c.unavailable.is_none();

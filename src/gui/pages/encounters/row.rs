@@ -886,15 +886,33 @@ pub(super) fn hostility(
     table: Table,
     side: &str,
     cx: &mut Context<SplatRoot>,
-) -> Option<kit::Checkbox> {
-    let hostile = root.app.encounters.hostility(table, side)?;
+) -> Option<AnyElement> {
+    let page = &root.app.encounters;
+    let hostile = page.hostility(table, side)?;
     let words = human_label(side);
-    let words = format!("All members of {words} are hostile to the party");
-    let side = side.to_owned();
-    let tick = kit::Checkbox::new(name_id(format!("{id}:hostile")), words, hostile);
-    Some(tick.on_click(page_act(cx, move |page| {
-        page.set_hostility(table, &side, !hostile)
-    })))
+    let choice = |label: String| {
+        let side = side.to_owned();
+        kit::Checkbox::new(name_id(format!("{id}:hostile")), label, hostile)
+            .on_click(page_act(cx, move |page| {
+                page.set_hostility(table, &side, !hostile)
+            }))
+    };
+    let Some((owner, foe)) = page.owner_hostility(table, side) else {
+        return Some(
+            choice(format!("All members of {words} are hostile to the party")).into_any_element(),
+        );
+    };
+    let role = if foe { "hostile" } else { "neutral" };
+    let rule = format!("{owner} treats {words} as {role} to the party.");
+    let label = format!("Treat {words} as hostile by default");
+    let name = format!("{label}. {rule}");
+    Some(
+        kit::v_flex()
+            .gap(XS)
+            .child(kit::help(rule))
+            .child(choice(label).name(name))
+            .into_any_element(),
+    )
 }
 
 // Another creature for a row whose own is gone.

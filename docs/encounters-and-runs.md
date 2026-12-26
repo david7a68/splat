@@ -90,6 +90,14 @@ join, repair the group before copying it.
 - Select **New group** in Encounters, or on Session in **Events** under **Group**. Add creatures and set their counts and changes.
 - Use **Belongs to** to assign the group to one encounter or make it available
   to any encounter. A group added to the plan stays linked there.
+- Choose a **Default side** for the group. To give a member a different side,
+  select **Edit** on its row. If the encounter has a rule for that side, the
+  editor shows the encounter's name and rule. The group's checkbox sets the
+  rule for encounters that have no rule of their own for that side.
+- If you leave an encounter without saving it, **Groups** uses the draft's name
+  and rules to show the group and its XP. Look for **(draft)** after the encounter
+  name. Discard the draft to return to the saved rules. These changes do not
+  affect a fight in progress.
 - If some members are missing or invalid, the group names each of them with the reason and a
   repair link. In a fight you can still add the others.
 - Use **Edit** to change a saved group. In the encounter editor, **Move to another

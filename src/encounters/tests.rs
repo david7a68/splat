@@ -2628,6 +2628,49 @@ fn mixed_group_cost_follows_the_encounter_without_losing_allies() {
     desk.page.set_hostility(Table::Roster, "Watch", true);
     assert_eq!(desk.page.members_heading(copy), "XP 100");
     assert_eq!(desk.page.difficulty().unwrap().xp, 100);
+
+    // A clean group has its own editor while its encounter waits for Save.
+    let owner = desk.draft().id;
+    let check = |desk: &mut Desk, name: &str, hostile: bool| {
+        let ledger = desk.ledger();
+        let group = ledger.note(copy).unwrap();
+        assert_eq!(group.under, format!("For {name}"));
+        let expected = if hostile { "100" } else { "0" };
+        assert!(matches!(&group.kind, RowKind::Group { xp: Some(xp), .. } if xp == expected));
+        assert!(
+            group.detail.contains(&format!("XP {expected}")),
+            "{}",
+            group.detail
+        );
+        assert!(desk.page.return_to(Some(copy)));
+        assert_eq!(
+            desk.page.owner_hostility(Table::Group(copy), "Watch"),
+            Some((name.into(), hostile))
+        );
+        assert_eq!(desk.page.members_heading(copy), format!("XP {expected}"));
+    };
+    desk.page.rename("The last vigil");
+    desk.page.leave_for_list();
+    check(&mut desk, "The last vigil (draft)", true);
+    desk.page.rename("Gate patrol");
+    desk.page.leave_for_list();
+    let parked = desk.ledger();
+    let row = parked.note(copy).unwrap();
+    assert!(matches!(&row.kind, RowKind::Draft { summary, .. } if summary.contains("XP 100")));
+    assert!(desk.page.resume_draft(copy));
+    desk.page.discard();
+    assert!(desk.page.resume_draft(owner));
+    desk.page.discard();
+    desk.page.leave_for_list();
+    check(&mut desk, "Watchtower", false);
+    assert_eq!(desk.undo("Undo discard of The last vigil"), None);
+    desk.page.read_owned_groups();
+    desk.saves();
+    desk.read();
+    desk.page.leave_for_list();
+    check(&mut desk, "The last vigil", true);
+    assert!(desk.page.return_to(Some(owner)));
+    desk.page.read_owned_groups();
     let guard = desk.group().rows[1].key.clone();
     desk.page.set_side(&guard, "enemies");
     assert_eq!(desk.page.members_heading(copy), "XP 100 + unknown");
