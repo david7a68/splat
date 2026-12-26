@@ -326,7 +326,7 @@ fn values(
     cx: &mut App,
 ) -> AnyElement {
     if facet == Facet::Challenge {
-        return challenge(&host, &choices[&facet]).into_any_element();
+        return challenge(&host, &choices).into_any_element();
     }
     let scope = counts_help.map(|words| super::secondary_text(words.clone()).px(S).py(XS));
     let rows = v_flex().children(scope);
@@ -358,10 +358,10 @@ fn values(
 }
 
 /// One press chooses a rating, and a press on another makes the range between them.
-fn challenge(host: &Host, values: &[(String, usize)]) -> gpui::Div {
+fn challenge(host: &Host, choices: &Choices) -> gpui::Div {
     let range = host.filter.challenge;
     let (low, high) = range;
-    let values = values.iter().filter_map(|(value, _)| {
+    let values = choices[&Facet::Challenge].iter().filter_map(|(value, _)| {
         let number = challenge_value(value)?;
         let within = low.is_none_or(|low| low <= number) && high.is_none_or(|high| number <= high);
         let id = child(&host.id, format!("cr:{value}"));

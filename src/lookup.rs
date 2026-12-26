@@ -387,7 +387,6 @@ pub struct ContentIndex {
     /// The name and the aliases of each item, each on a line that starts with a line break.
     name_words: matching::LiteralIndex,
     bodies: Arc<crate::body_search::Bodies>,
-    world_counts: Arc<creature_filter::Counts>,
     pub world_choices: Arc<creature_filter::Choices>,
 }
 

@@ -353,13 +353,12 @@ impl ContentIndex {
         });
         #[cfg(not(feature = "test-support"))]
         self.link_words();
-        let mut counts = creature_filter::Counts::default();
-        let world = self.tables.world.iter();
-        for facets in world.filter_map(|&at| self.facets[at].as_ref()) {
-            counts.add(facets, true);
-        }
-        self.world_choices = Arc::new(counts.choices());
-        self.world_counts = Arc::new(counts);
+        let world = self
+            .tables
+            .world
+            .iter()
+            .filter_map(|&at| facets[at].as_ref());
+        self.world_choices = Arc::new(creature_filter::choices(world));
     }
 
     /// Everything one note says about another. After a move, only the words of `pages` can
@@ -816,13 +815,11 @@ impl ContentIndex {
         if old.as_ref() != new {
             self.shelf.facts.apply(at as u32, old.as_ref(), new);
             if item.in_world() {
-                let counts = Arc::make_mut(&mut self.world_counts);
-                for (facets, add) in [(old.as_ref(), false), (new, true)] {
-                    facets
-                        .into_iter()
-                        .for_each(|facets| counts.add(facets, add));
-                }
-                self.world_choices = Arc::new(counts.choices());
+                creature_filter::change_choices(
+                    Arc::make_mut(&mut self.world_choices),
+                    old.as_ref(),
+                    new,
+                );
             }
         }
         if let Some(entry) = item.indexed_body() {

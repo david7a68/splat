@@ -1,8 +1,8 @@
 use super::{Entry, stat_blocks::title_words};
-use imbl::OrdMap;
+use imbl::{OrdMap, Vector};
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Filtered {
@@ -348,6 +348,13 @@ impl Facets {
             .map(|(_, v)| v.as_str())
     }
 
+    fn labels(&self) -> impl Iterator<Item = (Option<Facet>, String)> {
+        let values = self.values.iter().map(|(f, s)| (Some(*f), s));
+        values
+            .chain(self.tags.iter().map(|s| (None, s)))
+            .map(|(key, s)| (key, s.to_ascii_lowercase()))
+    }
+
     fn numbers(&self) -> impl Iterator<Item = (Number, f64)> {
         let levels = self
             .values(Facet::SpellLevel)
@@ -675,46 +682,67 @@ fn in_range(value: Option<f64>, (low, high): (Option<f64>, Option<f64>)) -> bool
     value.is_some_and(|v| low.is_none_or(|l| v >= l) && high.is_none_or(|h| v <= h))
 }
 
-pub type Choices = BTreeMap<Facet, Vec<(String, usize)>>;
-
-pub fn choices<'a>(creatures: impl IntoIterator<Item = &'a Facets>) -> Choices {
-    let mut counts = Counts::default();
-    for facets in creatures {
-        counts.add(facets, true);
-    }
-    counts.choices()
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static FACT_NOTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static FACT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct Counts(BTreeMap<Facet, BTreeMap<String, usize>>);
+fn visited() {
+    #[cfg(any(test, feature = "test-support"))]
+    FACT_VISITS.set(FACT_VISITS.get() + 1);
+}
 
-impl Counts {
-    pub fn add(&mut self, facets: &Facets, add: bool) {
-        for (facet, value) in &facets.values {
-            let values = self.0.entry(*facet).or_default();
-            if add {
-                *values.entry(value.clone()).or_default() += 1;
-            } else if let Some(count) = values.get_mut(value) {
-                *count -= 1;
-                if *count == 0 {
-                    values.remove(value);
-                }
-            }
-            if values.is_empty() {
-                self.0.remove(facet);
-            }
+/// The counts in menu order. A snapshot shares the unchanged rows of each long menu.
+pub type Choices = BTreeMap<Facet, Vector<(String, usize)>>;
+
+pub fn choices<'a>(creatures: impl IntoIterator<Item = &'a Facets>) -> Choices {
+    let mut counts = BTreeMap::<Facet, BTreeMap<String, usize>>::new();
+    for facts in creatures {
+        for (facet, value) in &facts.values {
+            visited();
+            let values = counts.entry(*facet).or_default();
+            *values.entry(value.clone()).or_default() += 1;
         }
     }
+    counts
+        .into_iter()
+        .map(|(facet, counts)| {
+            let mut values: Vec<_> = counts.into_iter().collect();
+            values.sort_by_key(|(value, _)| facet.rank(value));
+            (facet, values.into())
+        })
+        .collect()
+}
 
-    pub fn choices(&self) -> Choices {
-        self.0
-            .iter()
-            .map(|(&facet, values)| {
-                let mut values: Vec<_> = values.iter().map(|(v, n)| (v.clone(), *n)).collect();
-                values.sort_by_key(|(value, _)| facet.rank(value));
-                (facet, values)
-            })
-            .collect()
+pub fn change_choices(choices: &mut Choices, old: Option<&Facets>, new: Option<&Facets>) {
+    let [old, new] = [old, new].map(|facts| {
+        facts
+            .into_iter()
+            .flat_map(|facts| &facts.values)
+            .collect::<BTreeSet<_>>()
+    });
+    for &key in old.symmetric_difference(&new) {
+        let (facet, value) = key;
+        let add = new.contains(key);
+        let values = choices.entry(*facet).or_default();
+        let rank = facet.rank(value);
+        let place = values.binary_search_by(|(word, _)| {
+            visited();
+            facet.rank(word).cmp(&rank).then_with(|| word.cmp(value))
+        });
+        match (place, add) {
+            (Err(at), true) => values.insert(at, (value.clone(), 1)),
+            (Ok(at), true) => values[at].1 += 1,
+            (Ok(at), false) if values[at].1 > 1 => values[at].1 -= 1,
+            (Ok(at), false) => {
+                values.remove(at);
+                if values.is_empty() {
+                    choices.remove(facet);
+                }
+            }
+            (Err(_), false) => {}
+        }
     }
 }
 
@@ -765,11 +793,52 @@ impl Query {
 
 pub use crate::matching::Postings;
 
+/// A common fact can have every note. Keep it in shared chunks and lend a flat slice
+/// only when a search chooses this list.
+#[derive(Clone, Default)]
+pub(crate) struct FactList {
+    ids: Vector<u32>,
+    flat: OnceLock<Arc<[u32]>>,
+}
+
+impl FactList {
+    pub(crate) fn ids(&self) -> &Vector<u32> {
+        &self.ids
+    }
+
+    pub(crate) fn read(&self) -> &[u32] {
+        let first = self.ids.leaves().next().unwrap_or_default();
+        if first.len() == self.ids.len() {
+            return first;
+        }
+        self.flat.get_or_init(|| self.ids.iter().copied().collect())
+    }
+
+    fn change(&mut self, id: u32, add: bool) {
+        self.flat.take();
+        if add && self.ids.back().is_none_or(|&last| id > last) {
+            self.ids.push_back(id);
+            return;
+        }
+        let place = self.ids.binary_search_by(|value| {
+            visited();
+            value.cmp(&id)
+        });
+        match (place, add) {
+            (Err(at), true) => self.ids.insert(at, id),
+            (Ok(at), false) => {
+                self.ids.remove(at);
+            }
+            _ => {}
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct FactIndex {
     // None holds type tags, found in a search but absent from the menu.
-    values: OrdMap<Option<Facet>, OrdMap<String, Arc<Vec<u32>>>>,
-    numbers: OrdMap<(Number, i64), Arc<Vec<u32>>>,
+    values: OrdMap<Option<Facet>, OrdMap<String, FactList>>,
+    numbers: OrdMap<(Number, i64), FactList>,
 }
 
 // f64::total_cmp order with both zeros under one key.
@@ -788,39 +857,37 @@ impl FactIndex {
     }
 
     pub fn apply(&mut self, id: u32, old: Option<&Facets>, new: Option<&Facets>) {
+        #[cfg(any(test, feature = "test-support"))]
+        FACT_NOTES.set(FACT_NOTES.get() + 1);
         if old == new {
             return;
         }
-        for (facts, add) in [(old, false), (new, true)] {
-            let Some(facts) = facts else { continue };
-            let update = |list: &mut Arc<Vec<u32>>| match (list.binary_search(&id), add) {
-                (Err(i), true) => Arc::make_mut(list).insert(i, id),
-                (Ok(i), false) => {
-                    Arc::make_mut(list).remove(i);
-                }
-                _ => {}
-            };
-            for (key, text) in facts
-                .values
-                .iter()
-                .map(|(f, s)| (Some(*f), s))
-                .chain(facts.tags.iter().map(|s| (None, s)))
-            {
-                let group = self.values.entry(key).or_default();
-                let value = text.to_ascii_lowercase();
-                let ids = group.entry(value.clone()).or_default();
-                update(ids);
-                if ids.is_empty() {
-                    group.remove(&value);
-                }
+        let [before, after] = [old, new].map(|facts| {
+            facts
+                .into_iter()
+                .flat_map(Facets::labels)
+                .collect::<BTreeSet<_>>()
+        });
+        for key @ (facet, value) in before.symmetric_difference(&after) {
+            let group = self.values.entry(*facet).or_default();
+            let list = group.entry(value.clone()).or_default();
+            list.change(id, after.contains(key));
+            if list.ids.is_empty() {
+                group.remove(value);
             }
-            for (number, value) in facts.numbers() {
-                let key = (number, number_key(value));
-                let ids = self.numbers.entry(key).or_default();
-                update(ids);
-                if ids.is_empty() {
-                    self.numbers.remove(&key);
-                }
+        }
+        let [before, after] = [old, new].map(|facts| {
+            facts
+                .into_iter()
+                .flat_map(Facets::numbers)
+                .map(|(number, value)| (number, number_key(value)))
+                .collect::<BTreeSet<_>>()
+        });
+        for key in before.symmetric_difference(&after) {
+            let list = self.numbers.entry(*key).or_default();
+            list.change(id, after.contains(key));
+            if list.ids.is_empty() {
+                self.numbers.remove(key);
             }
         }
     }
@@ -837,7 +904,7 @@ impl FactIndex {
             return Postings::default();
         }
         let values = self.numbers.range((number, from)..=(number, to));
-        Postings::new(values.map(|(_, ids)| ids.as_slice()).collect())
+        Postings::new(values.map(|(_, ids)| ids).collect())
     }
 
     pub fn filter_candidates(&self, filter: &Filter) -> Option<Postings<'_>> {
@@ -852,7 +919,7 @@ impl FactIndex {
                     .iter()
                     .map(String::as_str)
                     .chain((*facet == Facet::Habitat).then_some(ANY_HABITAT))
-                    .filter_map(|value| Some(group.get(&value.to_ascii_lowercase())?.as_slice()))
+                    .filter_map(|value| group.get(&value.to_ascii_lowercase()))
                     .collect::<Vec<_>>();
                 Postings::new(lists)
             })
@@ -872,7 +939,7 @@ impl FactIndex {
                             if word.to_lowercase().contains(term.as_str())
                                 || (*facet == Facet::Habitat && word == "any")
                             {
-                                lists.push(ids.as_slice());
+                                lists.push(ids);
                             }
                         }
                     }
