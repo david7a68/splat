@@ -37,7 +37,7 @@ enum Exit {
 struct Roll {
     /// Present only during combat, including for a preview in Lookup.
     heading: Option<FocusHandle>,
-    participant: bool,
+    takes_keyboard: bool,
 }
 
 #[derive(Default)]
@@ -245,7 +245,7 @@ pub(super) fn open_roll(
     open_layer(id, window, cx);
     state(window, cx).roll = Some(Roll {
         heading,
-        participant,
+        takes_keyboard: participant && super::pane_step::writing_beside_fight(window, cx),
     });
 }
 
@@ -310,16 +310,14 @@ impl OpenPopup {
         if exit == Exit::Dismissed {
             return from.cloned();
         }
-        // A chosen combat roll gives the DM the fight's keys to aim or cancel.
-        // A preview or a lost roll can give a field its keyboard back. An Enter
-        // still meant for that roll must leave the note alone.
+        // A digit meant for the fight must never replace words in another pane.
+        if exit == Exit::Chosen
+            && roll.takes_keyboard
+            && let Some(heading) = roll.heading.as_ref().filter(|h| h.is_rendered(window))
+        {
+            return Some(heading.clone());
+        }
         if let Some(field) = from.and_then(|from| super::find::roll_input(from, window, cx)) {
-            if exit == Exit::Chosen
-                && roll.participant
-                && let Some(heading) = roll.heading.as_ref().filter(|h| h.is_rendered(window))
-            {
-                return Some(heading.clone());
-            }
             field.protect_enter();
         } else if exit == Exit::Gone
             && let Some(heading) = &roll.heading

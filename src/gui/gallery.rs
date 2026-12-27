@@ -608,7 +608,7 @@ fn controls<V: Host>(
             "Wolf".into(),
         ))
         .child(kit::help(
-            "Shift+F10 opens Roll. Choose a combat roll to focus the card. A changed roll returns focus to the field.",
+            "Shift+F10 opens Roll. A combat roll moves the keyboard from text outside the fight to the card.",
         ));
     let saved = kit::PaneStop::new("g-saved");
     let undo_save = kit::on_act(cx, |root| {
