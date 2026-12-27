@@ -1509,19 +1509,18 @@ impl Lookup {
 
     fn hit(&self, row: usize) -> Option<(&Matches, Hit)> {
         let found = self.matches()?;
-        Some((found, *found.hits.get(row)?))
+        Some((found, found.hit(row)?))
     }
 
     fn keep_matches(&mut self, found: Matches) {
-        let row = |hit: Hit| found.hits.iter().position(|other| *other == hit);
         let highlight = match self.here.open {
             _ if !self.here.seen.found => None,
             _ if self.here.seen.words.trim().to_lowercase() != found.query => None,
-            Showing::Written(at) => row(Hit::Written(at)),
+            Showing::Written(at) => found.hits.row_of(Hit::Written(at)),
             Showing::Entry(at) => {
                 let heading = self.target_heading();
-                let heading = heading.and_then(|n| row(Hit::Heading(at, n)));
-                heading.or_else(|| row(Hit::Entry(at)))
+                let heading = heading.and_then(|n| found.hits.row_of(Hit::Heading(at, n)));
+                heading.or_else(|| found.hits.row_of(Hit::Entry(at)))
             }
             _ => None,
         };

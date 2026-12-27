@@ -360,6 +360,8 @@ pub struct ContentIndex {
     /// The notes that changed since a generation, when nothing moved.
     change: Option<(u64, Vec<usize>)>,
     tables: Arc<load::Tables>,
+    /// Headings follow the text of a note, even when the title did not move.
+    headings: search::Headings,
     pub world_checks: Arc<world::checks::Checks>,
     pub stories: world::stories::Stories,
     spell_cache: Arc<crate::library::spells::SpellCache>,
@@ -1799,10 +1801,12 @@ impl ContentIndex {
         if query.trim().is_empty() {
             return Arc::default();
         }
-        let unused = |item: &Item| item.entry.kind == "creature" && !self.usable_in_play(item);
-        let mut found = self.found(Asked::read(query), &(), None, unused);
-        found.retain(|(rank, ..)| !rank.typo);
-        let found = self.first(found, 5).into_iter().map(|at| &self.items[at]);
+        let answer = self.shelf.look(Asked::read(query), &(), None);
+        let shown = &answer.typed & &self.tables.unused_creatures;
+        let found = self
+            .ordered(&answer, shown, false)
+            .take(5)
+            .map(|at| &self.items[at]);
         let found = found.filter_map(|item| {
             let Folder::Package(owner) = item.folder else {
                 return None;
@@ -1927,8 +1931,10 @@ impl ContentIndex {
     }
 
     pub fn creatures_matching(&self, query: &str, limit: usize) -> Vec<usize> {
-        let creature = |item: &Item| item.entry.kind == "creature";
-        self.first(self.found(Asked::read(query), &(), None, creature), limit)
+        let answer = self.shelf.search(Asked::read(query), &());
+        self.best(&answer, &self.tables.creature_set)
+            .take(limit)
+            .collect()
     }
 
     pub fn unique_first(&self, ranked: &[usize], words: &str) -> bool {

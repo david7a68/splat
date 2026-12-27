@@ -3,9 +3,9 @@ use super::filters::{Kind, Op, Query};
 use super::*;
 use crate::matching::asked::Asked;
 use crate::matching::fts::Vocabulary;
+use crate::matching::order::{Order, Ordered};
 use crate::matching::shelf::{Answer, Form, RoaringBitmap, Texts};
 use creature_filter::{Facet, Filter};
-use std::{cmp::Reverse, collections::BinaryHeap};
 
 /// What the glossary adds to a name: `Prone [Condition]`.
 pub(super) const KIND_TAGS: [&str; 5] = [
@@ -94,11 +94,6 @@ impl WrittenNotes {
 
     fn words(&self) -> &WrittenWords {
         self.words.get_or_init(|| {
-            let of = |text: fn(&Written) -> String| {
-                matching::SearchIndex::new(self.notes.len(), |at, add| {
-                    add(&text(&self.notes[at]).to_lowercase());
-                })
-            };
             let is_event = |at: &u32| {
                 let place = &self.notes[*at as usize].place;
                 matches!(place, WrittenIn::Event(_))
@@ -111,10 +106,14 @@ impl WrittenNotes {
                 events,
                 sessions,
                 shelf: Shelf {
-                    lines: of(|note| note.title.clone()),
+                    lines: matching::SearchIndex::for_lines(self.notes.len(), |at, add| {
+                        add(&self.notes[at].title.to_lowercase());
+                    }),
                     ..Default::default()
                 },
-                texts: of(Written::visible_words),
+                texts: matching::SearchIndex::new(self.notes.len(), |at, add| {
+                    add(&self.notes[at].visible_words().to_lowercase());
+                }),
             }
         })
     }
@@ -146,6 +145,186 @@ pub(super) struct Snapshot {
 
 pub type Excerpt = (String, Option<world::Passage>);
 
+/// The first heading in each note, then the second in each note and so
+/// on. This keeps the same note numbers as the index of names and facts.
+#[derive(Default, Clone)]
+pub(super) struct Headings(imbl::Vector<matching::shelf::HeadingNames>);
+
+impl Headings {
+    pub fn replace(&mut self, at: usize, old: &[(String, bool)], new: &[(String, bool)]) {
+        for n in 0..old.len().max(new.len()) {
+            let old = old.get(n).map_or("", |(s, _)| s.as_str());
+            let new = new.get(n).map_or("", |(s, _)| s.as_str());
+            if n == self.0.len() {
+                self.0.push_back(Default::default());
+            }
+            if old != new {
+                self.0[n].replace(at, old, new);
+            }
+        }
+    }
+
+    fn ranked(
+        &self,
+        index: &ContentIndex,
+        entries: &Answer,
+        words: &WrittenWords,
+    ) -> BTreeMap<(Rank, Origin), HeadingRows> {
+        let tables = &index.tables;
+        let sessions = &tables.linkable - &tables.searched;
+        let mut result = BTreeMap::new();
+        for (n, names) in self.0.iter().enumerate() {
+            let title = |at: u32| index.items[at as usize].headings()[n].0.to_lowercase();
+            for (rank, mut notes) in names.ranks(entries, title) {
+                // A session already has a row with its own title.
+                for at in &notes & &sessions {
+                    if words.titles.contains(&title(at)) {
+                        notes.remove(at);
+                    }
+                }
+                for (&origin, places) in &tables.origins {
+                    let found = &notes & places;
+                    if found.is_empty() {
+                        continue;
+                    }
+                    let rows = result.entry((rank, origin)).or_insert_with(|| HeadingRows {
+                        by_name: tables.by_name.clone(),
+                        slots: Vec::new(),
+                        len: 0,
+                    });
+                    rows.len += found.len() as usize;
+                    rows.slots.push((n, found));
+                }
+            }
+        }
+        result
+    }
+}
+
+/// Order headings by their parent note first, then by their position
+/// inside the note. A note can have more than one matching heading.
+struct HeadingRows {
+    by_name: Order,
+    slots: Vec<(usize, RoaringBitmap)>,
+    len: usize,
+}
+
+impl HeadingRows {
+    fn count(&self, range: std::ops::Range<u32>) -> usize {
+        self.slots
+            .iter()
+            .map(|(_, found)| found.range_cardinality(range.clone()) as usize)
+            .sum()
+    }
+
+    fn in_note(&self, at: u32) -> impl Iterator<Item = usize> {
+        self.slots
+            .iter()
+            .filter_map(move |(n, found)| found.contains(at).then_some(*n))
+    }
+
+    fn get(&self, mut row: usize) -> Option<Hit> {
+        for mut range in self.by_name.runs().iter().cloned() {
+            let len = self.count(range.clone());
+            if row >= len {
+                row -= len;
+                continue;
+            }
+            while range.len() > 1 {
+                let mid = range.start.midpoint(range.end);
+                let len = self.count(range.start..mid);
+                if row < len {
+                    range.end = mid;
+                } else {
+                    range.start = mid;
+                    row -= len;
+                }
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            crate::content::work::entry_work(crate::content::work::EntryWork::SearchRow);
+            let n = self.in_note(range.start).nth(row)?;
+            return Some(Hit::Heading(range.start as usize, n));
+        }
+        None
+    }
+
+    fn row_of(&self, at: u32, n: usize) -> Option<usize> {
+        let mut row = self.in_note(at).position(|pos| pos == n)?;
+        for range in self.by_name.runs() {
+            if range.contains(&at) {
+                return Some(row + self.count(range.start..at));
+            }
+            row += self.count(range.clone());
+        }
+        None
+    }
+}
+
+/// A rank can have entries from several sources, then headings in note
+/// order. The count and both directions of navigation read these groups.
+#[derive(Default)]
+pub(super) struct Hits(Vec<Group>);
+
+enum Group {
+    Entries(Ordered),
+    Written(Ordered),
+    Headings(HeadingRows),
+}
+
+impl Group {
+    fn len(&self) -> usize {
+        match self {
+            Self::Entries(rows) | Self::Written(rows) => rows.len(),
+            Self::Headings(rows) => rows.len,
+        }
+    }
+
+    fn get(&self, row: usize) -> Option<Hit> {
+        Some(match self {
+            Self::Entries(rows) => Hit::Entry(rows.get(row)? as usize),
+            Self::Written(rows) => Hit::Written(rows.get(row)? as usize),
+            Self::Headings(rows) => rows.get(row)?,
+        })
+    }
+
+    fn row_of(&self, hit: Hit) -> Option<usize> {
+        match (self, hit) {
+            (Self::Entries(rows), Hit::Entry(at)) | (Self::Written(rows), Hit::Written(at)) => {
+                rows.row_of(number(at))
+            }
+            (Self::Headings(rows), Hit::Heading(at, n)) => rows.row_of(number(at), n),
+            _ => None,
+        }
+    }
+}
+
+impl Hits {
+    pub fn len(&self) -> usize {
+        self.0.iter().map(Group::len).sum()
+    }
+
+    fn get(&self, mut row: usize) -> Option<Hit> {
+        for group in &self.0 {
+            if row < group.len() {
+                return group.get(row);
+            }
+            row -= group.len();
+        }
+        None
+    }
+
+    pub fn row_of(&self, hit: Hit) -> Option<usize> {
+        let mut before = 0;
+        for group in &self.0 {
+            if let Some(row) = group.row_of(hit) {
+                return Some(before + row);
+            }
+            before += group.len();
+        }
+        None
+    }
+}
+
 /// The answer to one query, in the index that it was asked of.
 pub(super) struct Matches {
     pub source: Snapshot,
@@ -155,7 +334,8 @@ pub(super) struct Matches {
     pub query: String,
     entries: Answer,
     notes: Answer,
-    pub hits: Vec<Hit>,
+    pub hits: Hits,
+    shown_hits: std::cell::RefCell<HashMap<usize, Hit>>,
     /// How many results each kind has, when more than one has some.
     pub kinds: Vec<(Kind, usize)>,
     lines: std::cell::RefCell<HashMap<usize, Option<Excerpt>>>,
@@ -185,68 +365,81 @@ impl Snapshot {
         let texts = &words.texts;
         words.shelf.look_close(&mut notes, texts, notes_of, none);
 
-        // The same rank: a name comes before a heading, and an entry before a session or an event.
-        // The text of a book comes after what the DM wrote.
-        let mut found = Vec::new();
-        for at in entries.found() {
-            let (at, item) = (at as usize, &index.items[at as usize]);
-            let place = (item.origin, index.place_in_order(at));
-            if item.searched() {
-                let rank = index.rank(&entries, at);
-                let late = !item.is_private() && !rank.is_near();
-                found.push(((rank, false, 2 * u8::from(late), place, 0), Hit::Entry(at)));
+        let tables = &index.tables;
+        let order = &tables.by_name;
+        let shown = (&entries.typed | &entries.close) & &tables.searched;
+        let written = &notes.typed | &notes.close;
+
+        // Count the kinds before splitting by rank. A heading belongs to
+        // its note and does not add to that count.
+        let mut kinds = Vec::new();
+        if of.is_none() {
+            for kind in Kind::ALL {
+                let count = match kind {
+                    Kind::Entry(section) => tables
+                        .sections
+                        .get(&section)
+                        .map_or(0, |of| shown.intersection_len(of)),
+                    Kind::Session => written.intersection_len(&words.sessions),
+                    Kind::Event => written.intersection_len(&words.events),
+                };
+                if count != 0 {
+                    kinds.push((kind, count as usize));
+                }
             }
-            let headings = of.is_none().then(|| item.headings());
-            for (n, (heading, _)) in headings.into_iter().flatten().enumerate() {
-                let heading = heading.to_lowercase();
-                let rank = entries.name_rank(number(at), &heading, false);
-                // The note has a row of its own with these words.
-                let own =
-                    item.note_role() == Some(Role::Session) && words.titles.contains(&heading);
-                let rank = rank.filter(|_| !own);
-                let hit = Hit::Heading(at, n);
-                found.extend(rank.map(|rank| ((rank, true, 0, place, n), hit)));
+            if kinds.len() < 2 {
+                kinds.clear();
+            }
+        }
+        let named = |&at: &usize| {
+            shown.contains(number(at))
+                && index.items[at].in_world()
+                && matches!(index.items[at].name_match(text), Some((0, _)))
+        };
+        let ambiguous =
+            index.shared_link_name(text) && index.named_items(text).filter(named).nth(1).is_some();
+
+        // At the same rank entries come first. A far match in a book
+        // follows the DM's own words, and a heading comes last.
+        let mut result = BTreeMap::new();
+        for (rank, source, group) in index.ranked(&entries, shown) {
+            let mut add = |priority, positions: RoaringBitmap| {
+                if !positions.is_empty() {
+                    result.insert(
+                        (rank, priority, source),
+                        Group::Entries(order.select(positions)),
+                    );
+                }
+            };
+            if rank.is_near() {
+                add(0, group);
+            } else {
+                add(0, &group & &tables.private);
+                add(2, group - &tables.private);
             }
         }
         let mut new_name = !query.is_empty() && of.is_none() && !index.names_exactly(&query);
-        for at in notes.found() {
-            let rank = words.shelf.rank(&notes, at, false);
+        let empty = RoaringBitmap::new();
+        for (rank, positions) in words.shelf.ranks(&notes, written, &empty) {
             new_name &= rank != Rank::typed(0);
-            let place = (Origin::Own, at);
-            found.push(((rank, false, 1, place, 0), Hit::Written(at as usize)));
+            let rows = Order::default().select(positions);
+            result.insert((rank, 1, Origin::Own), Group::Written(rows));
         }
-        found.sort_unstable_by_key(|(key, _)| *key);
-        let hits: Vec<_> = found.into_iter().map(|(_, hit)| hit).collect();
-        // A heading is a row of its note, so it has no count of its own.
-        let kind = |hit: &Hit| match *hit {
-            Hit::Entry(at) => Some(Kind::Entry(index.items[at].section)),
-            Hit::Heading(..) => None,
-            Hit::Written(at) => Some(match self.written.notes[at].place {
-                WrittenIn::Session(_) => Kind::Session,
-                WrittenIn::Event(_) => Kind::Event,
-            }),
-        };
-        let mut kinds: Vec<_> = Kind::ALL.map(|kind| (kind, 0)).into();
-        for kind in hits.iter().filter_map(kind).filter(|_| of.is_none()) {
-            let row = kinds.iter_mut().find(|(of, _)| *of == kind);
-            row.into_iter().for_each(|(_, count)| *count += 1);
+        if of.is_none() {
+            for ((rank, origin), headings) in index.headings.ranked(index, &entries, words) {
+                result.insert((rank, 3, origin), Group::Headings(headings));
+            }
         }
-        kinds.retain(|(_, count)| *count > 0);
-        if kinds.len() < 2 {
-            kinds.clear();
-        }
-        let named = |hit: &&Hit| {
-            matches!(hit, Hit::Entry(at) if index.items[*at].in_world()
-                && matches!(index.items[*at].name_match(text), Some((0, _))))
-        };
+        let hits = Hits(result.into_values().collect());
         Matches {
-            ambiguous: index.shared_link_name(text) && hits.iter().filter(named).nth(1).is_some(),
+            ambiguous,
             made: next_made(),
             entries,
             notes,
             source: self,
             query,
             hits,
+            shown_hits: Default::default(),
             kinds,
             lines: Default::default(),
             first_lines: Default::default(),
@@ -256,19 +449,34 @@ impl Snapshot {
 }
 
 impl Matches {
+    /// The title, excerpt and commands of a row all use the same hit. Keep a
+    /// few pages with this search so a still frame can reuse those hits.
+    pub fn hit(&self, row: usize) -> Option<Hit> {
+        let mut shown = self.shown_hits.borrow_mut();
+        if let Some(&hit) = shown.get(&row) {
+            return Some(hit);
+        }
+        let hit = self.hits.get(row)?;
+        if shown.len() >= 4 * panel_view::RESULTS_LISTED {
+            shown.clear();
+        }
+        shown.insert(row, hit);
+        Some(hit)
+    }
+
     /// The words of the search in a row, to mark them.
     pub fn terms(&self, row: usize) -> Vec<String> {
-        let words = |hit: &Hit| match *hit {
+        let words = |hit: Hit| match hit {
             Hit::Entry(at) | Hit::Heading(at, _) => self.entries.words(number(at)),
             Hit::Written(at) => self.notes.words(number(at)),
         };
-        self.hits.get(row).map(words).unwrap_or_default()
+        self.hit(row).map(words).unwrap_or_default()
     }
 
     /// The words that the line under the title of a row shows, and that its reader goes to: what the
     /// title does not say.
     pub fn line_words(&self, row: usize) -> Vec<String> {
-        let words = |hit: &Hit| match *hit {
+        let words = |hit: Hit| match hit {
             Hit::Entry(at) => {
                 let name = &self.source.index.items[at].lower;
                 self.entries.words_beside(number(at), name)
@@ -279,12 +487,12 @@ impl Matches {
                 self.notes.words_beside(number(at), &title)
             }
         };
-        self.hits.get(row).map(words).unwrap_or_default()
+        self.hit(row).map(words).unwrap_or_default()
     }
 
     pub fn excerpt(&self, row: usize) -> Option<Excerpt> {
         let index = &self.source.index;
-        let read = || match *self.hits.get(row)? {
+        let read = || match self.hit(row)? {
             Hit::Entry(at) => index.excerpt(&self.entries, at, ""),
             Hit::Heading(..) => None,
             Hit::Written(at) => {
@@ -304,7 +512,7 @@ impl Matches {
         if let Some((words, _)) = self.excerpt(row) {
             return Some(words);
         }
-        let hit = *self.hits.get(row)?;
+        let hit = self.hit(row)?;
         let read = || match hit {
             Hit::Entry(at) => super::card::result_line(&self.source.index.items[at]),
             Hit::Heading(at, n) => {
@@ -319,6 +527,24 @@ impl Matches {
 }
 
 impl ContentIndex {
+    /// Name-order groups for each rank and origin.
+    fn ranked(
+        &self,
+        answer: &Answer,
+        shown: RoaringBitmap,
+    ) -> impl Iterator<Item = (Rank, Origin, RoaringBitmap)> + '_ {
+        let by_rank = self.shelf.ranks(answer, shown, &self.tables.creature_set);
+        by_rank.into_iter().flat_map(|(rank, positions)| {
+            self.tables
+                .origins
+                .iter()
+                .filter_map(move |(&origin, mask)| {
+                    let group = &positions & mask;
+                    (!group.is_empty()).then_some((rank, origin, group))
+                })
+        })
+    }
+
     /// The campaign's World notes that the words find, for a file picker.
     pub fn world_files(&self, words: &str) -> Vec<usize> {
         let (mut rows, answer) = self.world_found(words, &Filter::default());
@@ -528,23 +754,26 @@ impl ContentIndex {
         let query = Query::parse(query);
         let asked = Asked::read(&query.text);
         let of = self.passing(&query, &Filter::default(), &asked.facts);
-        let found = self.found(asked, &AllTexts(self), of.as_ref(), Item::searched);
-        self.first(found, usize::MAX)
+        let texts = AllTexts(self);
+        let mut answer = self.shelf.look(asked, &texts, of.as_ref());
+        let none = answer.typed.is_empty();
+        self.shelf
+            .look_close(&mut answer, &texts, of.as_ref(), none);
+        self.best(&answer, &self.tables.searched).collect()
     }
 
     /// The same without the text of rules and creatures.
     pub fn pin_candidates(&self, words: &str) -> Vec<usize> {
-        let found = self.found(Asked::read(words), &self.texts, None, Item::searched);
-        self.first(found, usize::MAX)
+        let answer = self.shelf.search(Asked::read(words), &self.texts);
+        self.best(&answer, &self.tables.searched).collect()
     }
 
     /// The best few names for a link.
     pub fn search_best(&self, words: &str, best: usize) -> Vec<usize> {
-        let wanted = |item: &Item| item.searched() || item.note_role() == Some(Role::Session);
-        self.first(
-            self.found(Asked::read(words), &self.texts, None, wanted),
-            best,
-        )
+        let answer = self.shelf.search(Asked::read(words), &self.texts);
+        self.best(&answer, &self.tables.linkable)
+            .take(best)
+            .collect()
     }
 
     /// The items with a name that the words can be in. When `best` different names start with the
@@ -570,64 +799,61 @@ impl ContentIndex {
     /// The notes that have the words in another way, the best first: in another order, with a typing
     /// fault, in a fact or in the text. The campaign's own come first.
     pub fn written_with(&self, words: &str, named: &[usize]) -> impl Iterator<Item = usize> {
-        let wanted = |item: &Item| item.note_role() != Some(Role::Transcript);
-        let found = self.found(Asked::read(words), &self.texts, None, wanted);
-        let found = found.into_iter().filter(|(.., at)| !named.contains(at));
-        let found = found.map(|(rank, origin, at)| {
-            let book = !self.items[at].is_private();
-            Reverse((book, rank, origin, self.place_in_order(at), at))
-        });
-        let mut found: BinaryHeap<_> = found.collect();
-        std::iter::from_fn(move || found.pop()).map(|Reverse((.., at))| at)
+        let (answer, shown) = self.other_links(words, named);
+        self.ordered(&answer, shown, true)
     }
 
     /// Whether `written_with` has a note.
     pub fn is_written_with(&self, words: &str, named: &[usize]) -> bool {
+        !self.other_links(words, named).1.is_empty()
+    }
+
+    fn other_links(&self, words: &str, named: &[usize]) -> (Answer, RoaringBitmap) {
         let answer = self.shelf.search(Asked::read(words), &self.texts);
-        let mut found = answer.found().map(|at| at as usize);
-        found.any(|at| self.items[at].note_role() != Some(Role::Transcript) && !named.contains(&at))
+        let mut shown = (&answer.typed | &answer.close) & &self.tables.linkable;
+        for &at in named {
+            shown.remove(number(at));
+        }
+        (answer, shown)
     }
 
     pub fn place_in_order(&self, at: usize) -> u32 {
         self.tables.order[at]
     }
 
-    pub(super) fn first<R: Ord>(
+    pub(super) fn best(
         &self,
-        mut found: Vec<(R, Origin, usize)>,
-        best: usize,
-    ) -> Vec<usize> {
-        if found.len() > best {
-            found.select_nth_unstable_by(best, |a, b| self.compare_hits(a, b));
-            found.truncate(best);
+        answer: &Answer,
+        of: &RoaringBitmap,
+    ) -> impl Iterator<Item = usize> + use<> {
+        self.ordered(answer, (&answer.typed | &answer.close) & of, false)
+    }
+
+    /// The first few suggestions should not read the rest. Links put
+    /// every campaign result before the first result in a book.
+    pub(super) fn ordered(
+        &self,
+        answer: &Answer,
+        shown: RoaringBitmap,
+        own_first: bool,
+    ) -> impl Iterator<Item = usize> + use<> {
+        let order = &self.tables.by_name;
+        let mut first = Vec::new();
+        let mut later = Vec::new();
+        for (_, _, mut group) in self.ranked(answer, shown) {
+            if own_first {
+                let books = &group - &self.tables.private;
+                if !books.is_empty() {
+                    group -= &books;
+                    later.push(order.select(books));
+                }
+            }
+            if !group.is_empty() {
+                first.push(order.select(group));
+            }
         }
-        found.sort_unstable_by(|a, b| self.compare_hits(a, b));
-        found.into_iter().map(|(.., at)| at).collect()
-    }
-
-    fn compare_hits<R: Ord>(
-        &self,
-        (rank, origin, at): &(R, Origin, usize),
-        (other, source, pos): &(R, Origin, usize),
-    ) -> std::cmp::Ordering {
-        let order = (rank, origin).cmp(&(other, source));
-        order.then_with(|| self.compare_items(*at, *pos))
-    }
-
-    /// The items that have each part of the words, in no order.
-    pub(super) fn found(
-        &self,
-        asked: Asked,
-        texts: &impl Texts,
-        of: Option<&RoaringBitmap>,
-        wanted: impl Fn(&Item) -> bool,
-    ) -> Vec<(Rank, Origin, usize)> {
-        let mut answer = self.shelf.look(asked, texts, of);
-        let none = answer.typed.is_empty();
-        self.shelf.look_close(&mut answer, texts, of, none);
-        let found = answer.found().map(|at| at as usize);
-        let found = found.filter(|&at| wanted(&self.items[at]));
-        let rank = |at| (self.rank(&answer, at), self.items[at].origin, at);
-        found.map(rank).collect()
+        first.into_iter().chain(later).flat_map(|rows| {
+            (0..rows.len()).map(move |row| rows.get(row).expect("a result") as usize)
+        })
     }
 }

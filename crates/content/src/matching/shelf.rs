@@ -1,6 +1,8 @@
 //! One search over the names, the facts and the text of entries. An entry must have each part of
 //! what the DM asks for, in any of the three. The indexes answer: only a rank reads a name.
 use super::asked::{Asked, Part, is_number, one_letter, stem};
+use super::index::Lines;
+use super::names::Columns;
 use super::{
     Postings, Rank, SearchIndex, assign, fts::Vocabulary, name_rank, typos_allowed, words,
 };
@@ -130,6 +132,94 @@ impl Had {
     fn fits(&self, name: &str) -> bool {
         let starts = |word: &String| !is_number(word) && name.starts_with(word.as_str());
         starts(&self.words[0]) || self.words.iter().any(|form| form == name)
+    }
+}
+
+/// The headings at one position in each note. A change to the text
+/// replaces only the headings of that note.
+#[derive(Clone, Default)]
+pub struct HeadingNames {
+    names: Columns,
+    notes: RoaringBitmap,
+}
+
+impl HeadingNames {
+    pub fn replace(&mut self, at: usize, old: &str, new: &str) {
+        let lower = |s: &str| Lines::names(&s.to_lowercase().replace(['\n', '\t'], " "));
+        self.names.replace(at, &lower(old), &lower(new));
+        if new.is_empty() {
+            self.notes.remove(at as u32);
+        } else {
+            self.notes.insert(at as u32);
+        }
+    }
+
+    /// A heading has a rank only when its parent is a match.
+    pub fn ranks(
+        &self,
+        answer: &Answer,
+        name: impl Fn(u32) -> String,
+    ) -> BTreeMap<Rank, RoaringBitmap> {
+        let mut ranks = BTreeMap::<Rank, RoaringBitmap>::new();
+        let mut typed = &self.notes & &answer.typed;
+        let mut read = &self.notes & &answer.close;
+        if let Some(part) = answer.single_word() {
+            part.group_names(&self.names, &RoaringBitmap::new(), &mut typed, &mut ranks);
+        } else {
+            read |= typed;
+        }
+        for at in read {
+            #[cfg(any(test, feature = "test-support"))]
+            entry_work(EntryWork::Rank);
+            if let Some(rank) = answer.name_rank(at, &name(at), false) {
+                ranks.entry(rank).or_default().insert(at);
+            }
+        }
+        ranks
+    }
+}
+
+fn take_group(
+    ranks: &mut BTreeMap<Rank, RoaringBitmap>,
+    left: &mut RoaringBitmap,
+    tier: u8,
+    set: RoaringBitmap,
+) {
+    let group = &*left & &set;
+    if !group.is_empty() {
+        *left -= &group;
+        ranks.insert(Rank::typed(tier), group);
+    }
+}
+
+impl Had {
+    fn group_names(
+        &self,
+        names: &Columns,
+        flat: &RoaringBitmap,
+        left: &mut RoaringBitmap,
+        ranks: &mut BTreeMap<Rank, RoaringBitmap>,
+    ) {
+        if left.is_empty() {
+            return;
+        }
+        let word = &self.words[0];
+        let mut take = |tier, set| take_group(ranks, left, tier, set);
+        let exact = |word: &str| names.holding(&format!("\n{word}\n"));
+        let other = |word: &String| exact(word);
+        take(0, exact(word));
+        take(
+            1,
+            names.holding(&format!("\n{word}")) | self.words[1..].iter().map(other).union(),
+        );
+        let name = names.holding(word);
+        let whole = self
+            .words
+            .iter()
+            .map(|word| Lines::word_in_name(names, word, true))
+            .union();
+        take(2, whole | (&name & flat));
+        take(3, name);
     }
 }
 
@@ -321,36 +411,17 @@ impl Shelf {
         flat: &RoaringBitmap,
     ) -> BTreeMap<Rank, RoaringBitmap> {
         let mut ranks = BTreeMap::<Rank, RoaringBitmap>::new();
-        let word = answer.single_word();
+        // A filter alone gives every name the same rank.
+        if !of.is_empty() && answer.parts.is_empty() && answer.phrases.is_empty() {
+            return BTreeMap::from([(Rank::typed(8), of)]);
+        }
         if of.len() > 32
-            && let (Some(lines), Some(part)) = (&self.lines.fields, word)
+            && let (Some(lines), Some(part)) = (&self.lines.fields, answer.single_word())
         {
-            let word = &part.words[0];
             let mut left = &of & &answer.typed;
             of -= &left;
-            let mut take = |tier, set: RoaringBitmap| {
-                let group = &left & &set;
-                if !group.is_empty() {
-                    left -= &group;
-                    ranks.insert(Rank::typed(tier), group);
-                }
-            };
-            let exact = |word: &str| lines.names.holding(&format!("\n{word}\n"));
-            let other = |word: &String| exact(word);
-            take(0, exact(word));
-            take(
-                1,
-                lines.names.holding(&format!("\n{word}"))
-                    | part.words[1..].iter().map(other).union(),
-            );
-            let name = lines.names.holding(word);
-            let whole = part
-                .words
-                .iter()
-                .map(|word| lines.word_in_name(word, true))
-                .union();
-            take(2, whole | (&name & flat));
-            take(3, name);
+            part.group_names(&lines.names, flat, &mut left, &mut ranks);
+            let mut take = |tier, set| take_group(&mut ranks, &mut left, tier, set);
             let in_line = |word: &String| lines.line.holding(&format!(" {word} "));
             take(10, part.words.iter().map(in_line).union());
             take(11, &part.line | &answer.phrase);
