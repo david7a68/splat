@@ -110,7 +110,18 @@ impl Selection {
 
 enum Compact {
     Move,
+    /// A discarded draft belongs to a card, even when the canvas file changes.
+    Discard(String),
     Created(String, ResultOrder),
+}
+
+impl Compact {
+    fn object(&self, tab: &Tab) -> String {
+        match self {
+            Self::Discard(key) => key.clone(),
+            Self::Move | Self::Created(..) => tab.key(),
+        }
+    }
 }
 
 struct Tab {
@@ -613,6 +624,9 @@ impl State {
     }
 
     fn switch(&mut self, name: Option<String>) {
+        if self.active.current != name {
+            self.leave_discard();
+        }
         self.reset();
         self.history = None;
         self.read_error = None;
@@ -660,15 +674,16 @@ impl State {
                 return;
             }
         }
+        // Switch while the old tab can still put its draft action in Recent actions.
+        let current = self.active.current.clone();
+        let current = current.filter(|name| self.names.contains(name));
+        match current.or_else(|| self.names.first().cloned()) {
+            Some(name) => self.load(name),
+            None => self.switch(None),
+        }
         let names = &self.names;
         for (_, tab) in self.active.open.extract_if(|name, _| !names.contains(name)) {
             self.active.acts.changed(tab.key());
-        }
-        let current = self.active.current.clone();
-        let current = current.filter(|name| names.contains(name));
-        match current.or_else(|| names.first().cloned()) {
-            Some(name) => self.load(name),
-            None => self.switch(None),
         }
     }
 
@@ -719,11 +734,30 @@ impl State {
     }
 
     fn compact(&mut self, display: Compact) {
-        let Some(key) = self.tab().map(Tab::key) else {
+        let Some(key) = self.tab().map(|tab| display.object(tab)) else {
             return;
         };
-        if let Some(id) = self.active.acts.of(key).map(|act| act.id) {
-            self.tab_mut().unwrap().compact = Some((id, display));
+        let Some(id) = self.active.acts.of(key).map(|act| act.id) else {
+            return;
+        };
+        // The toolbar already showed the old step. Keep it in Recent actions.
+        let old = self.tab_mut().unwrap().compact.replace((id, display));
+        if let Some((previous, _)) = old {
+            self.retire(previous);
+        }
+    }
+
+    // A draft can be recovered from any tab. Do not replay its message on another board
+    // or after the next change. Its own toolbar slot can still return after an Undo.
+    fn leave_discard(&mut self) {
+        if let Some((id, Compact::Discard(_))) = self.tab().and_then(|tab| tab.compact.as_ref()) {
+            self.retire(*id);
+        }
+    }
+
+    fn retire(&mut self, id: ResultOrder) {
+        if self.active.acts.current_mut().any(|act| act.id == id) {
+            self.active.acts.dismiss(id);
         }
     }
 
@@ -734,6 +768,7 @@ impl State {
         };
         tab.acted = Some(tab.board.revision());
         let (key, beside, opened) = (tab.key(), tab.beside(), tab.opened);
+        self.leave_discard();
         // Only the side that puts the card on the board needs the note.
         let mut notes = [None, placed];
         let (mut act, mut links) = (wrote.act, wrote.links);
