@@ -393,6 +393,10 @@ fn create(
     if let Some(from) = placement.pull() {
         from.check(root)?;
     }
+    let failed = matches!(root.app.lookup.index_read(), IndexRead::Failed(_));
+    super::board(root)
+        .ok_or("Open a canvas first.")?
+        .checked_path(failed)?;
     let place = root.pages.canvas.search().place.as_ref();
     let made = world::create_placed(&campaign, Some(&index), place, &name, kind, "");
     let made = crate::gui::links::note_created(root, campaign.id, made)?;
@@ -400,9 +404,14 @@ fn create(
         window.focus(&board, cx);
     }
     let typed = (!kind.is_none()).then_some(made.id);
+    let source = if failed {
+        crate::canvas::FileCard::CreatedAfterFailedRead(&made)
+    } else {
+        crate::canvas::FileCard::Path(&made.relative)
+    };
     let card = match super::put(
         root,
-        &made.relative,
+        source,
         typed,
         placement,
         (&made.name, super::viewport::CARD_HEIGHT),

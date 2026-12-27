@@ -4208,7 +4208,7 @@ fn plain_note_properties(shell: &mut Shell) {
     let path = shell.campaign().path.join("Harbor Log.md");
     let before = std::fs::read(&path).unwrap();
     let undo_type = "Undo change to Type";
-    let mut board = crate::canvas::Board::create(&shell.campaign().path, "Harbor").unwrap();
+    let mut board = crate::canvas::Board::create(shell.campaign().place(), "Harbor").unwrap();
     board.add("Harbor Log.md", None, 20, 40, 240, 280).unwrap();
     shell.choose_menu("Give this note a type", "NPC");
     shell.reload_index(None);
