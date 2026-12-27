@@ -843,6 +843,20 @@ fn rules_and_runs_discard_and_undo() {
     assert_eq!(rules(&mut shell), saved_rules);
     assert_ne!(std::fs::read(&rule).unwrap(), before);
     shell.click_through(&both);
+    // The campaign file is unchanged, but another initiative choice arrived by sync.
+    let current = std::fs::read_to_string(&rule).unwrap();
+    let newer = current.replace("grouping: identical", "grouping: by_side");
+    assert_ne!(newer, current);
+    std::fs::write(&rule, &newer).unwrap();
+    shell.press("ctrl-s");
+    shell.expect_contains("Encounter Initiative.md");
+    assert_eq!(std::fs::read_to_string(&rule).unwrap(), newer);
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(rules(&mut shell), changed);
+    shell.capture("campaign-rules__02c-rule-changed-on-disk__1200x800");
+    shell.click_through(&["Settings", "id:settings-reload", "Campaign"]);
+    run_settings_read(&mut shell);
+    assert_eq!(rules(&mut shell), changed);
     shell.click("Link and folder");
     let saved = folder(&mut shell);
     let id = shell.campaign().id;
@@ -897,6 +911,11 @@ fn rules_and_runs_discard_and_undo() {
     run_settings_read(&mut shell);
     assert!(!shell.read(|root| root.app.encounters.settings_unsaved()));
     assert_eq!(rules(&mut shell), changed);
+    assert!(
+        std::fs::read_to_string(&rule)
+            .unwrap()
+            .contains("grouping: by_side")
+    );
     shell.click("Link and folder");
     for (field, value) in [
         ("encounter_folder", "Combat/Encounters"),

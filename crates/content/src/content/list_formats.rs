@@ -801,6 +801,19 @@ fn rule_slot(label: &str, choice: &str) -> String {
     })
 }
 
+fn rule_row<'a>(rules: &'a super::layout::Table, slot: &str) -> Option<&'a [Cell]> {
+    rules
+        .rows
+        .iter()
+        .map(Vec::as_slice)
+        .find(|row| row.len() == 2 && rule_slot(&row[0].value, &row[1].value) == slot)
+}
+
+/// An unread choice has a row too, even when its name and id do not resolve.
+pub fn has_rule_choice(text: &str, slot: &str) -> bool {
+    table(text, "Rule choices", RULES).is_some_and(|rules| rule_row(&rules, slot).is_some())
+}
+
 fn rule_value(slot: &str, choice: &Value) -> String {
     let name = choice["link"]
         .as_str()
@@ -1109,11 +1122,7 @@ pub(super) fn patch_parsed(
                     continue;
                 }
                 let table = table(&after, "Rule choices", RULES);
-                let found = table.as_ref().and_then(|t| {
-                    t.rows
-                        .iter()
-                        .find(|r| r.len() == 2 && rule_slot(&r[0].value, &r[1].value) == slot)
-                });
+                let found = table.as_ref().and_then(|rules| rule_row(rules, slot));
                 let replacement = wanted.get(slot).map(|c| rule_value(slot, c));
                 match (found, replacement) {
                     (Some(row), Some(value)) => {
