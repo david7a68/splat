@@ -106,25 +106,43 @@ impl SharedEntry {
         if self.entry.id != target.id {
             return Err(format!("Another note is at {}.", self.path.display()));
         }
-        // A partial list can suggest a destination. Only a complete list
-        // from the bytes about to change can be written back.
         let listed = listed_ids(&target);
-        if target.fields.get(DNDBEYOND_IDS).is_some_and(|field| {
-            field
-                .as_sequence()
-                .is_none_or(|ids| ids.len() != listed.len())
-        }) {
-            return Err(format!(
-                "Use a list of text values for {DNDBEYOND_IDS} in {}. Put quotes around a number.",
-                self.path.display()
-            ));
-        }
         Ok(SharedFile {
             source: self,
             current,
             previous: pending.and_then(|write| write.previous.as_deref()),
             target,
             listed,
+        })
+    }
+}
+impl SharedFile<'_> {
+    fn check_ids(&self) -> Result<(), String> {
+        if self.target.fields.get(DNDBEYOND_IDS).is_some_and(|field| {
+            !field.is_null()
+                && field
+                    .as_sequence()
+                    .is_none_or(|ids| ids.len() != self.listed.len())
+        }) {
+            return Err(format!(
+                "Use a list of text values for {DNDBEYOND_IDS} in {}. Put quotes around a number.",
+                self.source.path.display()
+            ));
+        }
+        Ok(())
+    }
+
+    // A partial list can identify a rule. Only a write needs the whole list.
+    fn into_write(self, text: String) -> Result<Note, String> {
+        self.check_ids()?;
+        let original = self
+            .previous
+            .map_or_else(|| self.current.into_owned(), str::to_owned);
+        Ok(Note {
+            path: self.source.path.clone(),
+            mode: super::campaign::Mode::Package(self.source.owner.clone()),
+            previous: Some(original),
+            text,
         })
     }
 }
@@ -750,7 +768,8 @@ pub(super) fn route(
                                 ));
                             }
                         }
-                        if let Ok(Some(write)) = package_write(file, Some(entry), &route.sources) {
+                        if let Ok(Some(text)) = package_patch(&file, Some(entry), &route.sources) {
+                            let write = file.into_write(text)?;
                             shared.insert(write.path.clone(), write);
                         }
                         Some(&live.path)
@@ -790,20 +809,20 @@ pub(super) fn route(
         updates,
     })
 }
-fn package_write(
-    file: SharedFile<'_>,
+fn package_patch(
+    file: &SharedFile<'_>,
     note: Option<&Entry>,
     sources: &[String],
-) -> Result<Option<Note>, String> {
+) -> Result<Option<String>, String> {
     let path = &file.source.path;
     if fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly()) {
         return Err("This package file is read only.".into());
     }
-    let target = file.target;
+    let target = &file.target;
     let mut merged = serde_json::to_value(&target.fields).map_err(|e| e.to_string())?;
     let mut changed = Vec::new();
-    let mut listed = file.listed;
-    if sources.iter().any(|source| !listed.contains(source)) {
+    if sources.iter().any(|source| !file.listed.contains(source)) {
+        let mut listed = file.listed.clone();
         listed.extend_from_slice(sources);
         listed.sort();
         listed.dedup();
@@ -813,7 +832,7 @@ fn package_write(
     if let Some(note) = note.filter(|note| note.kind == target.kind) {
         let before = changed.len();
         for field in RULE_FIELDS {
-            match (json_field(note, field), json_field(&target, field)) {
+            match (json_field(note, field), json_field(target, field)) {
                 (Some(value), None) => {
                     merged[field] = value;
                     changed.push(field);
@@ -852,15 +871,7 @@ fn package_write(
         .collect::<Result<Vec<_>, _>>()?;
     let text = crate::content::formats::patch_model(&file.current, &changes)
         .map_err(|why| format!("{}: {why}", path.display()))?;
-    let original = file
-        .previous
-        .map_or_else(|| file.current.into_owned(), str::to_owned);
-    Ok(Some(Note {
-        path: path.to_owned(),
-        mode: super::campaign::Mode::Package(file.source.owner.clone()),
-        previous: Some(original),
-        text,
-    }))
+    Ok(Some(text))
 }
 fn fill(target: &mut Value, source: &Value) -> bool {
     match (&mut *target, source) {
@@ -947,7 +958,7 @@ impl Proposal {
     fn target_problem(&self, d: &Destinations) -> Option<String> {
         let to = self.to.as_ref()?;
         match d.selected(to.package()?, to.id) {
-            Ok(live) => live.checked(None).err(),
+            Ok(live) => live.checked(None).and_then(|file| file.check_ids()).err(),
             Err(why) => Some(format!("{}: {why}", self.target.as_ref()?.display())),
         }
     }
@@ -968,11 +979,9 @@ impl Proposal {
             let generated = fs::read_to_string(package_path(campaign, relative)?)
                 .ok()
                 .and_then(|s| Entry::parse(relative, super::campaign::parts(&s).generated).ok());
-            if let Some(write) = package_write(
-                live.checked(writes.get(&live.path))?,
-                generated.as_ref(),
-                &to.sources,
-            )? {
+            let file = live.checked(writes.get(&live.path))?;
+            if let Some(text) = package_patch(&file, generated.as_ref(), &to.sources)? {
+                let write = file.into_write(text)?;
                 changed = true;
                 writes.insert(write.path.clone(), write);
             }
@@ -2987,6 +2996,34 @@ mod tests {
         let batch = enabled(&folder);
         if routed {
             save_sheet(root, &batch, &records[0]);
+            // Keep all the imported facts. A sheet-only change needs no write to Rod.
+            let complete = fs::read_to_string(&rod).unwrap();
+            let mixed = serde_yaml_ng::to_value(json!([IDENTITY, 1234567])).unwrap();
+            let edited =
+                crate::content::formats::patch_model(&complete, &[(DNDBEYOND_IDS, Some(mixed))])
+                    .unwrap();
+            fs::write(&rod, edited).unwrap();
+            let before = tree(&folder);
+            let mut ash = records[0].clone();
+            for d in [&batch, &enabled(&folder)] {
+                for replace in [false, true] {
+                    ash.initial.hp -= 1;
+                    let result = if replace {
+                        ash.overwrite_campaign_copy_to(root, d).map(drop)
+                    } else {
+                        ash.save_campaign_copy_to(root, d).map(drop)
+                    };
+                    let text = fs::read_to_string(ash.campaign_path(root)).unwrap();
+                    let saved = Entry::parse("Ash.md", &text).unwrap();
+                    assert_eq!(tree(&folder), before);
+                    assert_eq!(
+                        (result, saved.fields["splat_initial"]["hp"].as_i64()),
+                        (Ok(()), Some(ash.initial.hp)),
+                        "An unchanged Rod with a mixed list must allow HP updates"
+                    );
+                    assert!(sheet_requires(&ash, root, WAND));
+                }
+            }
         } else {
             save_sheet(root, &none(), &records[0]);
         }
@@ -2998,6 +3035,38 @@ mod tests {
         }
         let names_field = |why: &str| why.contains("Items/Rod.md") && why.contains(DNDBEYOND_IDS);
         let files = || (tree(root), tree(&folder));
+        for field in ["splat_dndbeyond_ids:\n", "splat_dndbeyond_ids: []\n"] {
+            let empty = package_note("", WORDS).replacen("---\n", &format!("---\n{field}"), 1);
+            fs::write(&rod, &empty).unwrap();
+            let before = files();
+            let fresh = enabled(&folder);
+            let moved = if routed {
+                save_sheet(root, &fresh, &records[0]);
+                None
+            } else {
+                let rows = review(root, &fresh, &records);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].change, to_rod());
+                assert_eq!(
+                    rows[0].blocked, None,
+                    "An empty ID field can take the first ID"
+                );
+                let result = apply(root, &fresh, &records, &rows);
+                assert_eq!(result.done(), 1, "{result:?}");
+                Some(result)
+            };
+            let text = fs::read_to_string(&rod).unwrap();
+            assert!(text.contains(WORDS));
+            assert_eq!(
+                listed_ids(&Entry::parse("Rod.md", &text).unwrap()),
+                [IDENTITY]
+            );
+            assert!(sheet_requires(&records[0], root, WAND));
+            if let Some(result) = moved {
+                assert!(matches!(result.undo(), Undone::Done { .. }));
+                assert_eq!(files(), before);
+            }
+        }
         for ids in [
             "splat_dndbeyond_ids: item:1:99\n",
             "splat_dndbeyond_ids:\n- 1234567\n",
@@ -3138,8 +3207,8 @@ mod tests {
         )
         .unwrap();
         assert!(
-            package_write(
-                enabled(&folder).target(PACKAGE, WAND).unwrap(),
+            package_patch(
+                &enabled(&folder).target(PACKAGE, WAND).unwrap(),
                 Some(&note),
                 &[IDENTITY.to_owned()],
             )

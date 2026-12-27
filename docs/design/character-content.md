@@ -172,9 +172,10 @@ splat_dndbeyond_ids:
 - action:5119104
 ```
 
-The field can be absent. When present it must be a list of text values. A single ID
-also needs a list. A sheet save or move that would update a malformed list names the
-file and field and leaves the original bytes in place.
+An absent or blank field means the note lists no IDs. Put even a single ID in a
+list of text values. If a sheet save or move needs to change a note with a malformed
+list, Splat names the file and field and keeps the original bytes. A sheet can still
+use a complete rule without changing the note.
 
 The IDs are `feature:ID`, `action:ID`, `item:KEY`, and `spell:ID`, the same identities as the
 [conversion registry](character-rule-conversion.md). A species note can list every trait it
@@ -251,8 +252,9 @@ the checks that depend on it.
 A new route needs the registered package and a note that belongs to it. Before the first
 write, a sheet save checks the owners of the shared notes it will change. Each write
 checks the owner, package ID and original bytes again. An unchanged rule can stay linked
-while the DM updates the character's hit points. Apply checks the selected moves. A
-problem with a different rule on the same sheet does not make it a target of that move.
+while the DM updates the character's hit points. Apply can update only the shared
+rules selected for the move. If the sheet also needs a new link, Splat checks the
+owner of that note before saving.
 Undo checks the owners of the shared notes that Apply changed. If the check fails,
 the DM can repair the folder and try Undo again.
 
