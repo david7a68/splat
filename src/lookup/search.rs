@@ -425,6 +425,70 @@ impl Hits {
     }
 }
 
+/// Indexed rows of an entry picker. The caller can count matches and
+/// navigate in both directions without walking earlier rows.
+#[derive(Default)]
+pub struct EntryRows {
+    hits: Hits,
+}
+
+impl EntryRows {
+    fn new(groups: impl IntoIterator<Item = Ordered>) -> Self {
+        Self {
+            hits: Hits(groups.into_iter().map(Group::Entries).collect()),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.hits.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn get(&self, row: usize) -> Option<usize> {
+        match self.hits.get(row)? {
+            Hit::Entry(at) => Some(at),
+            _ => unreachable!("entry picker"),
+        }
+    }
+
+    pub fn row_of(&self, at: usize) -> Option<usize> {
+        self.hits.row_of(Hit::Entry(at))
+    }
+
+    pub fn positions(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.len()).filter_map(|row| self.get(row))
+    }
+
+    pub fn position(&self, index: &ContentIndex, id: Uuid) -> Option<usize> {
+        index
+            .files_with_id(id)
+            .iter()
+            .filter_map(|&at| self.row_of(at))
+            .min()
+    }
+
+    fn has_any(&self, of: &RoaringBitmap) -> bool {
+        self.hits
+            .0
+            .iter()
+            .any(|group| matches!(group, Group::Entries(entries) if entries.first_in(of).is_some()))
+    }
+}
+
+/// What has exactly the typed name, as its name or an alias.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum ExactChoice {
+    /// Nothing, so a new note can have it.
+    #[default]
+    Nothing,
+    Row,
+    /// A note that is no choice.
+    Note(usize),
+}
+
 /// The answer to one query, in the index that it was asked of.
 pub(super) struct Matches {
     pub source: Snapshot,
@@ -647,17 +711,83 @@ impl ContentIndex {
     }
 
     /// The campaign's World notes that the words find, for a file picker.
-    pub fn world_files(&self, words: &str) -> Vec<usize> {
+    pub fn world_files(&self, words: &str) -> EntryRows {
         let (rows, answer) = self.world_found(words, &Filter::default());
         let rows = rows & &self.tables.private;
         let ranks = match answer {
             Some(answer) => self.shelf.ranks(&answer, rows, &self.tables.creature_set),
             None => BTreeMap::from([(Rank::LAST, rows)]),
         };
-        ranks
-            .into_values()
-            .flat_map(|rows| self.tables.by_name.select(rows).positions())
-            .collect()
+        EntryRows::new(
+            ranks
+                .into_values()
+                .map(|rows| self.tables.by_name.select(rows)),
+        )
+    }
+
+    fn without(&self, mut shown: RoaringBitmap, leave_out: &[Uuid]) -> RoaringBitmap {
+        for &id in leave_out {
+            for &at in self.files_with_id(id) {
+                shown.remove(number(at));
+            }
+        }
+        shown
+    }
+
+    pub fn creatures_matching(&self, words: &str, leave_out: &[Uuid]) -> EntryRows {
+        let answer = self.shelf.search(Asked::read(words), &());
+        let shown = (&answer.typed | &answer.close) & &self.tables.creature_set;
+        let shown = self.without(shown, leave_out);
+        EntryRows::new(self.ordered_groups(&answer, shown, false))
+    }
+
+    /// Keep the preferred kind first and use the best title or alias in
+    /// each section. Do not admit file-only matches.
+    pub fn value_matches(
+        &self,
+        list: &ItemChoices,
+        words: &str,
+        leave_out: &[Uuid],
+    ) -> (EntryRows, usize, ExactChoice) {
+        let ranks = self.name_words.ranks(words);
+        let mut groups = Vec::new();
+        let mut first = 0;
+        for (part, of) in [&*list.first, &*list.other].into_iter().enumerate() {
+            if of.is_empty() {
+                continue;
+            }
+            let mask = self.without(of.clone(), leave_out);
+            for rank in &ranks {
+                let rows = &mask & rank;
+                if !rows.is_empty() {
+                    if part == 0 {
+                        first += rows.len() as usize;
+                    }
+                    groups.push(self.tables.by_name.select(rows));
+                }
+            }
+        }
+        let rows = EntryRows::new(groups);
+        let named = if ranks[0].is_empty() {
+            ExactChoice::Nothing
+        } else if rows.has_any(&ranks[0]) {
+            ExactChoice::Row
+        } else {
+            self.exact_notes(&ranks[0])
+                .max()
+                .map_or(ExactChoice::Nothing, |at| ExactChoice::Note(at as usize))
+        };
+        (rows, first, named)
+    }
+
+    /// Enter must not quietly choose between notes that share a name.
+    pub fn also_named(&self, rows: &EntryRows, at: usize) -> bool {
+        let mut names = Self::location_names(&self.items[at].entry);
+        names.any(|name| {
+            let mut same = self.notes_named(name);
+            same.remove(number(at));
+            rows.has_any(&same)
+        })
     }
 
     pub fn compare_items(&self, left: usize, right: usize) -> std::cmp::Ordering {
@@ -682,15 +812,16 @@ impl ContentIndex {
     }
 
     /// The campaign's notes that have this name or alias.
-    pub fn notes_named(&self, name: &str) -> Vec<usize> {
-        let name = name.trim().to_lowercase();
-        let mentions = self.filter_options(Op::Mentions);
-        let has_name = |&at: &usize| {
-            let item = &self.items[at];
-            let exact = || item.name_match(&name).is_some_and(|(tier, _)| tier == 0);
-            item.is_private() && mentions.place(&at).is_some() && exact()
-        };
-        self.named_items(&name).filter(has_name).collect()
+    fn exact_notes(&self, exact: &RoaringBitmap) -> RoaringBitmap {
+        exact & &self.tables.private & &self.tables.world_set
+    }
+
+    fn notes_named(&self, name: &str) -> RoaringBitmap {
+        self.exact_notes(&self.name_words.exact(&name.trim().to_lowercase()))
+    }
+
+    pub fn first_note_named(&self, name: &str) -> Option<usize> {
+        self.notes_named(name).min().map(|at| at as usize)
     }
 
     /// The campaign's note whose file has this name. Its own name can be another one.
@@ -882,9 +1013,9 @@ impl ContentIndex {
     }
 
     /// The same without the text of rules and creatures.
-    pub fn pin_candidates(&self, words: &str) -> Vec<usize> {
+    pub fn pin_candidates(&self, words: &str) -> impl Iterator<Item = usize> + use<> {
         let answer = self.shelf.search(Asked::read(words), &self.texts);
-        self.best(&answer, &self.tables.searched).collect()
+        self.best(&answer, &self.tables.searched)
     }
 
     /// The best few names for a link.
@@ -968,6 +1099,16 @@ impl ContentIndex {
         shown: RoaringBitmap,
         own_first: bool,
     ) -> impl Iterator<Item = usize> + use<> {
+        self.ordered_groups(answer, shown, own_first)
+            .flat_map(Ordered::positions)
+    }
+
+    fn ordered_groups(
+        &self,
+        answer: &Answer,
+        shown: RoaringBitmap,
+        own_first: bool,
+    ) -> impl Iterator<Item = Ordered> + use<> {
         let order = &self.tables.by_name;
         let mut first = Vec::new();
         let mut later = Vec::new();
@@ -983,6 +1124,6 @@ impl ContentIndex {
                 first.push(order.select(group));
             }
         }
-        first.into_iter().chain(later).flat_map(Ordered::positions)
+        first.into_iter().chain(later)
     }
 }

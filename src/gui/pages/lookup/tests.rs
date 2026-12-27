@@ -456,7 +456,7 @@ fn each_way_to_an_entry_shows_the_words_that_go_with_it() {
     shell.expect_index();
     let guard = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
-        let at = index.creatures_matching("Guard", 1)[0];
+        let at = index.creatures_matching("Guard", &[]).get(0).unwrap();
         index.items[at].entry.id
     });
     let creature = format!("  creature: {{id: {guard}}}\n");
@@ -1266,7 +1266,7 @@ fn npc_in_lookup() {
     shell.expect_index();
     let guard = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
-        index.items[index.creatures_matching("Guard", 1)[0]]
+        index.items[index.creatures_matching("Guard", &[]).get(0).unwrap()]
             .entry
             .id
     });

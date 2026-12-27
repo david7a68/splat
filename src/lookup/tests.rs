@@ -170,8 +170,8 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         ("places", &lists.places),
         ("groups offered", &lists.groups),
     ] {
-        let matches = choices.find("", &[]);
-        let offered = choices.rows(&matches, 0..matches.len());
+        let matches = choices.list.find("", &[]);
+        let offered = choices.list.rows(&matches, 0..matches.len());
         all.insert(name.into(), format!("{offered:?}"));
     }
     for op in [filters::Op::In, filters::Op::Type] {
@@ -186,7 +186,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
     let offered = types.rows(&matches, 0..matches.len());
     let folder = index.type_folder(&world::WorldType::from_words("district"));
     let own = world::is_own_template(index, "district");
-    let parts = (lists.places.first_len(), lists.groups.first_len());
+    let parts = (lists.places.list.first_len(), lists.groups.list.first_len());
     all.insert(
         "types".into(),
         format!("{offered:?} {folder:?} {own} {parts:?}"),
@@ -906,7 +906,10 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
         "Werewolf Lore",
     ];
     assert!(order.map(place).is_sorted(), "{wolves:?}");
-    assert_eq!(names(&index, index.world_files("川")), ["Azure 2"]);
+    assert_eq!(
+        names(&index, index.world_files("川").positions()),
+        ["Azure 2"]
+    );
     // One letter finds names, and not every text that has it.
     let found = names(&index, index.search("z"));
     assert!(!found.is_empty() && found.iter().all(|name| name.to_lowercase().contains('z')));
@@ -942,7 +945,9 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     };
     searches::check('K', |words| titles(&mut lookup, words));
     let index = lookup.index().unwrap().clone();
-    searches::check('W', |words| names(&index, index.world_files(words)));
+    searches::check('W', |words| {
+        names(&index, index.world_files(words).positions())
+    });
 
     let said = "The abbess said that a piercing cold keeps the drowned in the crypt.";
     let night = |at: u128| written(at, &format!("Session {at}"), said);
@@ -2250,6 +2255,25 @@ fn a_common_name_needs_only_the_shown_rows_in_lookup() {
                 rows <= 9 && visits <= 16,
                 "{rows} rows and {visits} positions to find nine links in {size} notes"
             );
+
+            // Placing a note on the Canvas needs a count and the requested page.
+            let rows = entry_work_done()[EntryWork::SearchRow as usize];
+            let files = index.world_files(words);
+            assert_eq!(files.len(), size);
+            for at in [0, size - 1] {
+                assert_eq!(files.get(at), Some(at));
+                assert_eq!(files.row_of(at), Some(at));
+            }
+            let reads = entry_work_done()[EntryWork::SearchRow as usize] - rows;
+            let before = entry_work_done()[EntryWork::SearchRow as usize];
+            let pinned = index.pin_candidates(words).take(9);
+            assert!(pinned.eq(0..9));
+            let pins = entry_work_done()[EntryWork::SearchRow as usize] - before;
+            assert_eq!(
+                (reads, pins),
+                (2, 9),
+                "two canvas rows and nine pin suggestions in {size} files"
+            );
             cost
         })
     });
@@ -2260,6 +2284,38 @@ fn a_common_name_needs_only_the_shown_rows_in_lookup() {
             .all(|&(ranks, rows, places)| ranks <= 32 && (1..=32).contains(&rows) && places <= 64),
         "ranks, rows and visits at 5,000 and 20,000 notes: {costs:?}"
     );
+}
+
+#[test]
+fn choosing_a_stat_block_reads_only_the_requested_rows() {
+    use crate::content::work::{EntryWork, entry_work_done};
+    for size in [2_500, 10_000] {
+        let items = (0..size).map(|n| {
+            let name = format!("Watch Guard {n}");
+            let mut entry = world::note_entry(&format!("{name}.md"), &name, String::new());
+            entry.kind = "creature".into();
+            Arc::new(Item::plain(entry, String::new(), String::new()))
+        });
+        let mut index = ContentIndex {
+            items: items.collect(),
+            ..Default::default()
+        };
+        index.tables = Arc::new(load::Tables::of(&index));
+        index.index_words();
+        let skip = index.items[1].entry.id;
+        for words in ["w", "wa", "watch"] {
+            let before = entry_work_done()[EntryWork::SearchRow as usize];
+            let rows = index.creatures_matching(words, &[skip]);
+            assert_eq!(rows.len(), size - 1);
+            assert_eq!(rows.row_of(1), None);
+            for (row, at) in [(0, 0), (1, 2), (size - 2, size - 1)] {
+                assert_eq!(rows.get(row), Some(at));
+                assert_eq!(rows.row_of(at), Some(row));
+            }
+            let reads = entry_work_done()[EntryWork::SearchRow as usize] - before;
+            assert_eq!(reads, 3, "three stat blocks in {size} creatures");
+        }
+    }
 }
 
 fn written(at: u128, title: &str, text: &str) -> Written {

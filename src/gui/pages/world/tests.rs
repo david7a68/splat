@@ -298,6 +298,35 @@ fn tab_leaves_a_long_list() {
             }
             shell.reload_index(None);
         }
+        // The place picker offers all the custom notes except this one.
+        // Reading the last choice must not cost the rows above it.
+        shell.read(|root| {
+            use kit::PickerSource as _;
+            let note = |n| splat::character::stable_id(&format!("Crates/Crate {n}.md"));
+            let source = super::reader::place_choices(note(1));
+            for words in ["c", "cr", "crate"] {
+                POSTINGS_READ.set(0);
+                let before = entry_work_done()[EntryWork::SearchRow as usize];
+                let found = source.find(root, words);
+                assert!(source.count(&found) >= size - 1);
+                assert_eq!(source.position(root, &found, &note(1)), None);
+                for id in [note(0), note(size - 1)] {
+                    let row = source.position(root, &found, &id).unwrap();
+                    let shown = source.rows(root, &found, row..row + 1);
+                    assert_eq!(shown.len(), 1);
+                    assert_eq!(shown[0].key, id);
+                }
+                if words == "crate" {
+                    assert_eq!(source.preselect(root, &found, words), None);
+                }
+                let read = entry_work_done()[EntryWork::SearchRow as usize] - before;
+                let places = POSTINGS_READ.get();
+                assert!(
+                    read <= 16 && places <= 32,
+                    "{read} rows and {places} positions for two place choices in {size} notes"
+                );
+            }
+        });
         shell.show_note(splat::character::stable_id("Crates/Crate 1.md"));
         shell.click("Search the world");
         shell.press("ctrl-a");
@@ -3771,6 +3800,42 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     assert!(read_note(base.join("Locations/Emberfall.md")).contains("splat_in: '[[Harbor Gate]]'"));
     let gate = read_note(base.join("Locations/Harbor Gate.md"));
     assert!(!gate.contains("splat_in"), "{gate}");
+
+    // Keep exact names, prefixes, whole words and other matches in that
+    // order within each part. An alias in the other part can veto Enter.
+    let places = [
+        shell.world_entry("Locations/Këll.md", "location", ""),
+        shell.flat_note(
+            "Locations/Rafter.md",
+            "splat_type: location\naliases: [Këll Ford]",
+            "",
+        ),
+        shell.world_entry("Locations/The Këll Watch.md", "location", ""),
+        shell.world_entry("Locations/Darkëll.md", "location", ""),
+        shell.flat_note(
+            "Regions/Basin.md",
+            "splat_type: region\naliases: [Këll]",
+            "",
+        ),
+    ];
+    shell.reload_index(Some(ember));
+    shell.read(|root| {
+        use kit::PickerSource as _;
+        for (omit, count, active) in [(ember, 5, None), (places[4], 4, Some(0))] {
+            let source = super::reader::place_choices(omit);
+            let found = source.find(root, "këll");
+            assert_eq!(source.count(&found), count);
+            assert_eq!(source.second_part(&found), Some((4, "Your own types")));
+            let rows = source.rows(root, &found, 0..count);
+            assert!(
+                rows.iter()
+                    .map(|row| row.key)
+                    .eq(places[..count].iter().copied())
+            );
+            assert!(rows[1].words.starts_with("Këll Ford → Rafter"));
+            assert_eq!(source.preselect(root, &found, "këll"), active);
+        }
+    });
 }
 
 #[test]
