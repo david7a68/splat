@@ -887,7 +887,7 @@ impl Splat {
         if !on_page {
             self.lookup.close();
             if waiting {
-                self.sessions.notes_come_back();
+                self.sessions.notes_come_back(true);
                 return;
             }
         }

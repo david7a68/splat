@@ -86,8 +86,7 @@ impl Site {
                 (Timeline.name(), on_page || act && words)
             }
             On(Sessions) => {
-                let here = (app.page == Sessions || root.notes_beside())
-                    && app.sessions.shown_owners()(owner);
+                let here = root.shows_session_results() && app.sessions.shown_owners()(owner);
                 let link = app.page == Timeline
                     && app.timeline_page.selected.as_deref().is_some_and(|event| {
                         owner == event_key(event)

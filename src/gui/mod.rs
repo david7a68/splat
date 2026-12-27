@@ -427,7 +427,8 @@ impl SplatRoot {
         ctx.tick_clock();
         if app.notes_gave_way && !app.lookup.open {
             app.notes_gave_way = false;
-            app.sessions.notes_come_back();
+            // Restore the panel. The kit keeps the opener or the control the DM moved to.
+            app.sessions.notes_come_back(false);
         }
         if let Some(ticket) = app.add_tracker_act_to_timeline() {
             let show = kit::acts::control("tracker-events", "Show event", ticket);
@@ -563,7 +564,11 @@ impl SplatRoot {
     }
 
     fn notes_beside(&self) -> bool {
-        self.app.sessions.notes_open && self.app.page != Page::Sessions
+        self.app.sessions.notes_open && self.app.page != Page::Sessions && !self.lookup_beside()
+    }
+
+    fn shows_session_results(&self) -> bool {
+        self.app.page == Page::Sessions || self.notes_beside()
     }
 
     fn lookup_beside(&self) -> bool {
@@ -660,6 +665,10 @@ impl SplatRoot {
     fn place_lookup(&mut self) {
         let host = pages::screen::lookup_host(self);
         self.app.lookup.host = host;
+        // A link can open Lookup directly. Only the side panel takes the place of Notes.
+        if self.lookup_beside() && self.app.sessions.notes_open {
+            self.app.notes_give_way();
+        }
     }
 
     fn notes_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -700,7 +709,6 @@ impl SplatRoot {
         // The same order as `side_column`: close the panel that shows.
         if self.lookup_beside() {
             self.app.lookup.close();
-            kit::pane_step::leave(&self.focus, window, cx);
         } else if self.notes_beside() {
             self.app.sessions.notes_open = false;
             pages::screen::end_refusal(self);
@@ -1313,8 +1321,7 @@ impl Render for SplatRoot {
         pages::run::end_draw(self);
         // Session and the Notes panel already show the reason beside the action.
         if let Some(why) = self.app.sessions.identity_refusal.take()
-            && self.app.page != Page::Sessions
-            && (self.lookup_beside() || !self.notes_beside())
+            && !self.shows_session_results()
         {
             self.undo.notice = Some(why);
         }
