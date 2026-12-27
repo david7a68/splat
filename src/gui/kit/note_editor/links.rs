@@ -134,7 +134,7 @@ impl Picker {
 #[derive(Default)]
 pub(super) struct Links {
     pub source: Option<NoteLinks>,
-    importing: Option<gpui::Task<()>>,
+    importing: links::ImageImport,
     pub open: Option<Open>,
     just_written: Option<Stamped<(NoteByte, bool)>>,
     pub added: Vec<super::results::Added>,
@@ -1023,43 +1023,57 @@ impl Ed<'_, '_> {
         self.model
             .link_context_for(&place.range)
             .ok_or("No image can go here: it is code, a comment or the front matter.")?;
-        let campaign = links.campaign(self.cx)?;
+        let (campaign, page) = links.image_target(self.cx)?;
+        let waiting = self
+            .picker
+            .importing
+            .start(campaign.id, &file, images.len())?;
         let preparing = links::prepare_images(&campaign, &file, images, self.cx);
         let kept = (self.cache, target(&self.model));
         let typing = self.owns_keys(self.window, self.cx);
-        self.picker.importing = Some(self.cx.spawn_in(self.window, async move |this, cx| {
-            let images = preparing.await;
-            let _ = this.update_in(cx, |state, window, cx| {
-                let Some(here) = state.picker.source.as_ref() else {
-                    return;
-                };
-                if !state.focus.is_rendered(window)
-                    || state.host.file.as_ref() != Some(&file)
-                    || here.host() != links.host()
-                    || !here
-                        .campaign(cx)
-                        .is_ok_and(|now| now.id == campaign.id && now.path == campaign.path)
-                {
-                    return;
-                }
-                state.event(window, cx, |ed| {
-                    let busy = ed.selecting()
-                        || ed.model.dragging()
-                        || ed.cx.has_active_drag()
-                        || ed.composing()
-                        || typing && !ed.owns_keys(ed.window, ed.cx);
-                    if !busy {
-                        ed.commit();
+        self.cx
+            .spawn_in(self.window, async move |this, cx| {
+                let images = preparing.await;
+                let delivered = this.update_in(cx, |state, window, cx| {
+                    let here = state.picker.source.as_ref()?;
+                    let (now, shown) = here.image_target(cx).ok()?;
+                    if !state.focus.is_rendered(window)
+                        || !state.picker.importing.owns(&waiting)
+                        || state.host.file.as_ref() != Some(&file)
+                        || here.host() != links.host()
+                        || now.id != campaign.id
+                        || now.path != campaign.path
+                        || shown != page
+                    {
+                        return None;
                     }
-                    ed.picker.refused = if busy || (ed.cache, target(&ed.model)) != kept {
-                        Some("The note or the selection changed. Add the images again.".into())
-                    } else {
-                        ed.attach_all(&links, &campaign, place, images).err()
-                    };
-                    ed.cx.notify();
+                    state.event(window, cx, |ed| {
+                        let why = if typing && !ed.owns_keys(ed.window, ed.cx) {
+                            Some("The keyboard moved away from the note.")
+                        } else if ed.selecting() || ed.model.dragging() || ed.cx.has_active_drag() {
+                            Some("A drag or selection was still in progress.")
+                        } else if ed.composing() {
+                            Some("The input method was still composing text.")
+                        } else {
+                            ed.commit();
+                            ((ed.cache, target(&ed.model)) != kept)
+                                .then_some("The note or the selection changed.")
+                        };
+                        ed.picker.refused = if let Some(why) = why {
+                            Some(format!(
+                                "Splat stopped the import. {why} Try again in the note."
+                            ))
+                        } else {
+                            ed.attach_all(&links, &campaign, place, images).err()
+                        };
+                        ed.cx.notify();
+                    });
+                    Some(())
                 });
-            });
-        }));
+                let delivered = matches!(delivered, Ok(Some(())));
+                let _ = cx.update(|_, cx| links.finish_images(&waiting, delivered, cx));
+            })
+            .detach();
         Ok(())
     }
 

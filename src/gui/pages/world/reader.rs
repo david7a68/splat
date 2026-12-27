@@ -234,7 +234,7 @@ type Reading = (Option<Uuid>, Uuid, u64);
 #[derive(Default)]
 pub(crate) struct Jump {
     pub(crate) resume_text: Option<Uuid>,
-    picture: Option<gpui::Task<()>>,
+    picture: crate::gui::links::ImageImport,
     comparing: bool,
     connections: Option<connections::Connections>,
     campaign: Option<Uuid>,
