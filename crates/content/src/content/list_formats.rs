@@ -1098,6 +1098,11 @@ pub(super) fn patch_parsed(
     changes: &[(&str, Option<Value>)],
 ) -> Result<String, String> {
     let expected = formats::changed(&original, changes);
+    let setting = |key: &str| {
+        original.kind == "campaign"
+            && formats::campaign_setting_key(key) == Some(key)
+            && original.fields.contains_key(key)
+    };
     let mut after = text.to_owned();
     for (key, value) in changes {
         let needs_slot_keys = *key == "splat_encounter"
@@ -1198,10 +1203,7 @@ pub(super) fn patch_parsed(
                     .collect::<Vec<_>>(),
             )?;
             after = patch_data(&after, &data)?;
-        } else if original.kind == "campaign"
-            && formats::campaign_setting_key(key) == Some(*key)
-            && original.fields.contains_key(*key)
-        {
+        } else if setting(key) {
             formats::patch_campaign_setting(&mut after, key, value.as_ref())?;
         } else {
             after = patch_fields(&after, &[(*key, value.clone())])?;
@@ -1209,6 +1211,14 @@ pub(super) fn patch_parsed(
     }
     let checked = Entry::parse("note.md", &after)?;
     if canonical(&checked.fields) != canonical(&expected) {
+        // A removed property can expose a second copy in the payload.
+        if let Some((key, _)) = changes.iter().find(|(key, value)| {
+            value.is_none() && setting(key) && checked.fields.contains_key(*key)
+        }) {
+            return Err(format!(
+                "“{key}” appears twice. Keep one copy and try again."
+            ));
+        }
         return Err("Edit changed another value. The file was kept.".into());
     }
     Ok(after)
