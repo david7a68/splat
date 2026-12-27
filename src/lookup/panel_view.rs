@@ -358,12 +358,13 @@ impl Lookup {
             }
     }
 
+    fn scan_pending(&self) -> bool {
+        !self.load.checked || matches!(self.load.disk, Disk::Checking { .. })
+    }
+
     /// Even before the scan finds a changed file, a search result can be out of date.
     pub fn index_read(&self) -> IndexRead<'_> {
-        if !self.load.checked
-            || matches!(self.load.disk, Disk::Checking { .. })
-            || self.updating_index()
-        {
+        if self.scan_pending() || self.updating_index() {
             IndexRead::Reading
         } else if let Some(why) = &self.error {
             IndexRead::Failed(why)
@@ -456,6 +457,12 @@ impl Lookup {
                     }
                     self.files_changed |= plain.is_none() && changed.affects_other_readers();
                     self.load.next.add(changed);
+                    if self.load.checked && self.load.next == Changed::Nothing {
+                        // No further index is coming. A later save cannot answer this request.
+                        self.here
+                            .waiting_for
+                            .take_if(|w| matches!(w, WaitingFor::Id(_)));
+                    }
                     watches
                 }
                 Err(TryRecvError::Empty) => {
@@ -585,10 +592,13 @@ impl Lookup {
             }
             self.error = None;
         }
+        // A save can open its own note now. Only the scan can supply a missing link target.
+        let wait = self.scan_pending()
+            && matches!(self.here.waiting_for, Some(WaitingFor::Id(id)) if index.position(id).is_none());
         self.index = Some(Arc::new(index));
         self.check_target();
         self.restart_search();
-        if self.load.next == Changed::Nothing {
+        if self.load.next == Changed::Nothing && !wait {
             self.finish_waiting();
         }
     }

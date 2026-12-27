@@ -344,6 +344,20 @@ fn check_campaign_saves(compare: bool) {
         assert!(folder.plain_notes().any(|(name, _)| name == path));
         assert!(folder.other_campaigns.contains(there));
         assert!(check_campaign_note(root, owner, there).is_err());
+
+        // A failed load must not make every later save reread the same notes.
+        let offline = dir.path().join("Offline");
+        fs::rename(root, &offline).unwrap();
+        fs::write(root, "Offline.").unwrap();
+        assert!(read_campaign(root, Some(owner)).is_err());
+        fs::remove_file(root).unwrap();
+        fs::rename(offline, root).unwrap();
+        assert!(check_campaign_note(root, owner, there).is_err());
+        fs::remove_file(&moved).unwrap();
+        check_campaign_note(root, owner, there).unwrap();
+        let before = work();
+        check_campaign_note(root, owner, there).unwrap();
+        assert_eq!(work(), before, "reread unchanged notes after a failed load");
         fs::remove_dir_all(&away).unwrap();
     }
     let read = || {

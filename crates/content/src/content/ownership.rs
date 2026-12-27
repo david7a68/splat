@@ -8,9 +8,6 @@ type Stamps = HashMap<PathBuf, Option<crate::stamp::Stamp>>;
 // The writer has its own queue. Draining it must not consume Lookup's events.
 enum Changes {
     NeedRead,
-    // The loader took the watch. Check each requested directory afresh
-    // until a successful full read supplies a watch or a set of stamps.
-    Fresh,
     Watched {
         watch: crate::watch::Watch,
         written: Stamps,
@@ -46,11 +43,12 @@ impl CampaignPaths {
         let previous = {
             let mut live = slot.lock().unwrap_or_else(|e| e.into_inner());
             let current = live.as_mut().expect("an owned folder has a reader");
-            let saving = Self {
-                root: root.to_owned(),
-                changes: Changes::Fresh,
-                other: current.other.clone(),
-            };
+            let mut saving = Self::cold(root);
+            saving.other = current.other.clone();
+            // An unchecked stamp also catches a manifest removed before the first save.
+            for path in current.other.manifests.keys() {
+                saving.record(&root.join(path), None);
+            }
             std::mem::replace(current, saving)
         };
         let watch = if previous.root == root
@@ -93,7 +91,8 @@ impl CampaignPaths {
     }
 
     pub(super) fn require_read(&mut self) {
-        if !matches!(self.changes, Changes::Fresh) {
+        // Only a watch can lose events. A failed comparison keeps its old stamps.
+        if matches!(self.changes, Changes::Watched { .. }) {
             self.changes = Changes::NeedRead;
         }
     }
@@ -113,7 +112,7 @@ impl CampaignPaths {
     fn record(&mut self, path: &Path, stamp: Option<crate::stamp::Stamp>) {
         if let Some(parent) = path.parent() {
             let files = match &mut self.changes {
-                Changes::NeedRead | Changes::Fresh => return,
+                Changes::NeedRead => return,
                 Changes::Watched { written, .. } => written,
                 Changes::Compare(folders) => folders.entry(parent.to_owned()).or_default(),
             };
@@ -141,17 +140,13 @@ impl CampaignPaths {
         &mut self,
         owner: Option<Uuid>,
         parents: impl Iterator<Item = &'a Path>,
-        mut fresh: bool,
+        fresh: bool,
     ) -> Result<Option<Arc<OtherCampaigns>>, String> {
         use std::collections::HashSet;
         let root = &self.root;
         let mut changed = HashSet::new();
         let compare = match &mut self.changes {
             Changes::NeedRead => return Ok(None),
-            Changes::Fresh => {
-                fresh = true;
-                false
-            }
             Changes::Watched { watch, written } => {
                 let Some(paths) = watch.paths(root) else {
                     // Coverage was lost. Start again before reading the campaign.

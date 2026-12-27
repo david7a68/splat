@@ -2247,7 +2247,7 @@ fn sync_follows_new_folders_moves_partial_writes_and_deletes() {
 
 #[test]
 fn a_write_during_a_read_lands_in_the_next_index() {
-    let ids: [Uuid; 6] = std::array::from_fn(|_| Uuid::new_v4());
+    let ids: [Uuid; 8] = std::array::from_fn(|_| Uuid::new_v4());
     let file = |at: usize, words: &str| {
         let (name, words) = (format!("Place {at}"), format!("{words}\n"));
         world_file(ids[at], &name, "  type: location", &words)
@@ -2383,6 +2383,7 @@ fn a_write_during_a_read_lands_in_the_next_index() {
     write(1, "Old Hazelmoor.");
     let land = scan(&mut opening);
     save(&mut opening, 5, "New Hearthglen.");
+    opening.open_id(ids[5]);
     opening.poll(&ctx, &campaigns);
     assert_eq!(
         opening.load.next,
@@ -2399,6 +2400,7 @@ fn a_write_during_a_read_lands_in_the_next_index() {
     assert!(opening.wait_for_load());
     opening.poll(&ctx, &campaigns);
     assert_eq!(finds(&opening, "cranevale"), [path(1)]);
+    assert_eq!(opening.current_id(), Some(ids[5]), "the save can open now");
     assert!(finds(&opening, "hazelmoor").is_empty());
     assert!(!opening.updating_index());
     assert!(matches!(opening.index_read(), IndexRead::Reading));
@@ -2445,6 +2447,33 @@ fn a_write_during_a_read_lands_in_the_next_index() {
     settle(&mut opening);
     assert!(opening.files_changed);
     assert_eq!(finds(&opening, "meadowgate"), [path(0), path(2)]);
+
+    // An unrelated save can finish before the scan finds the requested note.
+    write(6, "From sync.");
+    let land = scan(&mut opening);
+    opening.open_id(ids[6]);
+    save(&mut opening, 0, "New Alderport.");
+    opening.poll(&ctx, &campaigns);
+    assert!(opening.wait_for_load());
+    opening.poll(&ctx, &campaigns);
+    assert_eq!(finds(&opening, "alderport"), [path(0)]);
+    assert_eq!(opening.current_id(), Some(ids[5]));
+    land();
+    settle(&mut opening);
+    assert_eq!(opening.current_id(), Some(ids[6]), "lost the sync request");
+
+    // If neither read found the note, a later save must not open it.
+    let land = scan(&mut opening);
+    opening.open_id(ids[7]);
+    save(&mut opening, 1, "Old Alderport.");
+    opening.poll(&ctx, &campaigns);
+    assert!(opening.wait_for_load());
+    opening.poll(&ctx, &campaigns);
+    land();
+    settle(&mut opening);
+    save(&mut opening, 7, "Another note.");
+    settle(&mut opening);
+    assert_eq!(opening.current_id(), Some(ids[6]), "an expired request");
 }
 
 #[test]
