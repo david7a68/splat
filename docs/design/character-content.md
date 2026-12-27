@@ -213,11 +213,14 @@ anything by themselves. `campaign_package::apply` carries out the ticked changes
   If this campaign’s file is missing or a checked name has no single match, the review
   holds the moves that depend on that choice. Only a readable package file can rule out
   an alias. A missing, repeated or mistyped list mark can leave a checked box
-  in doubt. The same applies to an escaped box, a damaged tick, a damaged
-  package link or ID and an entry list with a fault. A name can include an
-  edition in brackets, as in `Book [II]`. If a checked name ends in a package ID without its
-  `^`, the review holds a return from that package unless the full name matches
-  a real package. A link in ordinary list text does not affect the choice.
+  in doubt. The same applies to an escaped or formatted box, a damaged tick,
+  a broken package link or ID and an entry list with a fault. An empty box
+  stays clear even after a second list mark. A name can include bracketed
+  words, as in `[Homebrew] Monsters` or `Book [II]`. A full name that matches a
+  package takes priority over possible formatting. If a checked name ends in
+  a package ID without its `^`, the review holds a return from that package unless
+  the full name matches a real package. A link in ordinary list text does not
+  affect the choice.
   When a selected entry is missing, ambiguous or belongs to another package,
   the review holds returns from the package that lists it under `Only:`. It keeps
   direct choices and the entries they require. The review names the file and line
