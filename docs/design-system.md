@@ -2819,6 +2819,9 @@ Clear the selection and give the keyboard to the board. A second Delete does not
 the number of cards and count the arrows in the result. Show only the last result for each canvas.
 For a move or a discarded text card draft, put Undo beside **Find a card** or the zoom controls.
 Keep the board’s height and the words on a selected card clear while the DM compares cards in the list.
+When the DM edits a text card, hide the earlier toolbar Undo until the visit ends, even after an
+automatic save. Keep **Undo discard text** in **Recent actions**. Opening a card to read it
+leaves the toolbar Undo in place.
 When a form takes the place of the toolbar, show the draft action in a message. After a change to
 this canvas or a switch to another one, keep the draft in **Recent actions** without showing its
 message again. The named Undo restores the draft without undoing later edits.

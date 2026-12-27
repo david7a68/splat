@@ -652,7 +652,8 @@ fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<Strin
     let acts = &state.active.acts;
     let act = if matches!(display, super::Compact::Discard(_)) {
         // Outside the toolbar the draft stays in Recent actions, without a new message.
-        if matches!(state.mode, Mode::Form(_) | Mode::Destination { .. })
+        if state.text_edited()
+            || matches!(state.mode, Mode::Form(_) | Mode::Destination { .. })
             || acts.changed_since(&tab.key(), id)
         {
             return None;
@@ -668,6 +669,8 @@ fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<Strin
         return None;
     }
     match display {
+        // A move exchanges the whole file. Wait for the text visit to end.
+        super::Compact::Move if state.text_edited() => Some((id, None)),
         super::Compact::Move | super::Compact::Discard(_) => Some((id, Some(act.undo.clone()?))),
         super::Compact::Created(card, creation) => {
             // The placement already knows the card while World is indexing its new file.
