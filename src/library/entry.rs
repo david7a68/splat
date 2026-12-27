@@ -27,21 +27,58 @@ pub enum Then {
     SaveAgain,
 }
 
-/// A campaign and a package may each have their own copy of a rule.
+/// A restored draft keeps its earlier restrictions even if a copy disappears.
+#[derive(Default)]
+pub(super) enum DraftOrigin {
+    #[default]
+    Catalogue,
+    Restored(Option<MoveId>),
+}
+
+/// Each campaign or package may have its own copy of a rule.
 /// A draft follows an ID across sources only if it had no other copy.
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub(super) enum MoveId {
     Unique(Uuid),
-    InCampaign { campaign_entry: Uuid },
+    InSource {
+        // The draft's file key identifies the source. Keep the saved spelling.
+        #[serde(rename = "campaign_entry")]
+        id: Uuid,
+    },
 }
 
 impl MoveId {
     pub(super) fn unique(self) -> Option<Uuid> {
         match self {
             Self::Unique(id) => Some(id),
-            Self::InCampaign { .. } => None,
+            Self::InSource { .. } => None,
         }
+    }
+
+    /// The first name may already be gone. Count distinct files in this read.
+    /// A recovered draft and its moved file can have two rows at one path.
+    pub(super) fn checked(self, loaded: &Loaded, owner: OwnerKey) -> Option<Self> {
+        let id = match self {
+            Self::Unique(id) | Self::InSource { id } => id,
+        };
+        let files = loaded.files_with_id(id);
+        let several = |within: Option<OwnerKey>| {
+            let mut paths = files.iter().filter_map(|&at| {
+                let note = &loaded.notes[at];
+                let key = note.owner.key();
+                within
+                    .is_none_or(|only| only == key)
+                    .then_some((key, &note.path))
+            });
+            paths
+                .next()
+                .is_some_and(|first| paths.any(|path| path != first))
+        };
+        if !several(None) {
+            return Some(self);
+        }
+        (!several(Some(owner))).then_some(Self::InSource { id })
     }
 }
 
@@ -591,8 +628,8 @@ impl Library {
     /// A restored draft can be listed beside its moved file. Use the identity
     /// from before the move until the editor takes a new baseline.
     pub(super) fn move_id(&self) -> Option<MoveId> {
-        if let Some(id) = self.recovered_move {
-            return Some(id);
+        if let DraftOrigin::Restored(id) = self.draft_origin {
+            return id;
         }
         let (loaded, at) = (self.loaded.as_ref()?, self.open?);
         let note = &loaded.notes[at];
@@ -601,16 +638,7 @@ impl Library {
             .as_ref()
             .map(|entry| entry.id)
             .or_else(|| note_id(&note.text))?;
-        let files = loaded.files_with_id(id);
-        if files == [at] {
-            return Some(MoveId::Unique(id));
-        }
-        let owner = note.owner.key();
-        (matches!(owner, OwnerKey::Campaign(_))
-            && files
-                .iter()
-                .all(|&i| i == at || loaded.notes[i].owner.key() != owner))
-        .then_some(MoveId::InCampaign { campaign_entry: id })
+        MoveId::Unique(id).checked(loaded, note.owner.key())
     }
 
     fn can_follow(&self, note: &Note) -> bool {
@@ -638,16 +666,17 @@ impl Library {
         let moved = || id.map(|id| new.files_with_id(id)).unwrap_or_default();
         let mut files = here.map_or_else(moved, |here| vec![here]);
         files.retain(|&at| !new.notes[at].manifest_gone);
-        if matches!(note.owner, Owner::Campaign(_)) {
-            let refusal = note.owner.checked_file(&note.path).err();
-            if refusal.is_some() || matches!(self.move_id(), Some(MoveId::InCampaign { .. })) {
-                files.retain(|&at| new.notes[at].owner.key() == note.owner.key());
-            }
-            if files.len() != 1
-                && let Some(why) = refusal
-            {
-                return self.set_disk(Err(why));
-            }
+        let refusal = match &note.owner {
+            Owner::Campaign(_) => note.owner.checked_file(&note.path).err(),
+            _ => None,
+        };
+        if refusal.is_some() || matches!(self.move_id(), Some(MoveId::InSource { .. })) {
+            files.retain(|&at| new.notes[at].owner.key() == note.owner.key());
+        }
+        if files.len() != 1
+            && let Some(why) = refusal
+        {
+            return self.set_disk(Err(why));
         }
         match files[..] {
             [] if then == Then::SaveAgain || then == Then::Save && note.manifest_gone => {
@@ -1020,7 +1049,7 @@ impl Library {
         let text = self.draft.as_str().to_owned();
         self.rebase(at, Note::from_entry(entry, text, old.owner.clone()));
         self.fields.saved(self.draft.shared());
-        self.recovered_move = None;
+        self.draft_origin = DraftOrigin::Catalogue;
         // A load that began before this write does not have it.
         self.stale |= self.pending.is_some();
         if package && let (Some(id), Some(note)) = (id, self.note(at)) {

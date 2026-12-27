@@ -1835,6 +1835,10 @@ menu lists the draft as `<name> in <place> · Library`, and the draft comes back
 DM opens the entry again. Each entry keeps one draft. A link in the entry opens in Lookup, beside the draft. A
 search shows no preview of an entry whose draft waits: `Press Enter to open “<name>”.` After a restart, the
 draft that was open opens again, unless the DM asked for another entry meanwhile. The others wait.
+Follow a moved file again if it moves a second time. When Library has seen two files with the same ID
+in one campaign or package at the same time, keep each draft with its own file. If one file disappears,
+offer the missing-file choices for its draft. A copy in a different source still allows a move within
+the original campaign or package. The draft cannot follow that copy.
 
 **An entry that Splat cannot read.** Say one cause and what to type, and give the file line: `splat_name is
 empty. Type the name after it.` The lines between `---` at the top of a file are its properties. `Fix in
