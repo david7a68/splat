@@ -4843,6 +4843,10 @@ mod tests {
         let q = other.id;
         let both = [modules[0].clone(), other];
         for tasks in [
+            "- [ ]x **P**".to_owned(),
+            "- [ ]X `Guide`".to_owned(),
+            "- [x] [Homebrew] [P](P.md)".to_owned(),
+            "- [x] [P]P.md)".to_owned(),
             "- [x] [P](P.md".to_owned(),
             "- [x] [P](P.md).".to_owned(),
             "- [x] [P](P.md) core rules".to_owned(),
@@ -4998,6 +5002,14 @@ mod tests {
             "- [x] [Homebrew] Monsters [II]".to_owned(),
             "- [x] [Homebrew] See [Tome](url).".to_owned(),
             "- [x] [Homebrew] See [Tome](url)".to_owned(),
+            "- [x] [Homebrew] Monsters (2014)".to_owned(),
+            "- [x] [Homebrew] [DM] Monsters".to_owned(),
+            "- [ ] [Homebrew] [P](P.md)".to_owned(),
+            "- [ ]x **Q**".to_owned(),
+            "- [ ]x `[[Q|P]]`".to_owned(),
+            format!("- [ ]x `Guide` ^{q}"),
+            format!("- [x] [Homebrew] [P](P.md) ^{q}"),
+            format!("- [x] [P]P.md) ^{q}"),
             "- [ ] [P](P.md".to_owned(),
             format!("- [x] [P](P.md ^{q}"),
             format!("- [ ] P ^{package}\n- [x] [P](P.md)."),
@@ -5093,6 +5105,8 @@ mod tests {
             ("dash", "- P"),
             ("title", "[Homebrew] P"),
             ("markdown", "[P](P.md)"),
+            ("tagged", "[Homebrew] [P](P.md)"),
+            ("target", "[P]P.md)"),
             ("highlight", "==Guide=="),
             ("destination", "[P](P.md"),
             ("inline", "`Guide`"),
@@ -5186,6 +5200,29 @@ mod tests {
             review(&routes(&[both[0].clone(), literal])).as_ref(),
             Some(&back)
         );
+
+        // The first letter of a name can touch a clear box.
+        fs::write(
+            &path,
+            fixture(&format!(
+                "splat_id: {package}\nsplat_kind: package\nsplat_name: Xanathar\nsplat_namespace: p\n"
+            )),
+        )
+        .unwrap();
+        let renamed = [crate::library::local_module(folder).unwrap()];
+        choose("- [x] Xanathar");
+        assert!(routes(&renamed).lists("item:needed"));
+        choose("- [ ]Xanathar");
+        let words = fs::read(&manifest).unwrap();
+        let to = routes(&renamed);
+        assert_eq!(review(&to).as_ref(), Some(&back));
+        let applied = apply(&campaign_root, &to, &sheets, &[back]);
+        assert_eq!(applied.lines()[0].outcome, campaign_package::Outcome::Moved);
+        assert_eq!(fs::read(&manifest).unwrap(), words);
+        assert!(
+            matches!(applied.undo(), campaign_package::Undone::Done { faults, .. } if faults.is_empty())
+        );
+        assert_eq!(fs::read(&file).unwrap(), before);
     }
 
     #[test]
