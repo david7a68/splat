@@ -1843,6 +1843,23 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     assert_eq!(std::fs::read_to_string(&manifest).unwrap(), theirs);
     std::fs::remove_file(&manifest).unwrap();
     shell.update_and_notify(|root| root.app.sessions.check_files());
+    // The whole Session folder goes away while the note is missing.
+    std::fs::remove_dir_all(&outside).unwrap();
+    shell.click("Save my draft as a new file");
+    let gone = "Session folder is gone.";
+    shell.expect_contains(gone);
+    shell.update_and_notify(|root| root.app.sessions.check_files());
+    shell.expect_contains(gone);
+    shell.capture("session-external-owner__gone__960x640");
+    assert!(!outside.exists());
+    std::fs::create_dir(&outside).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.check_files());
+    shell.capture("session-external-owner__back__960x640");
+    assert!(!shell.has_text(|words| words.contains(gone)));
+    shell.expect_note(&mine, "the folder came back without the note");
+    shell.expect_unclipped("Save my draft as a new file");
+    shell.expect_unclipped("Discard");
+    assert!(!note.path.exists());
     // A poll clears a repaired folder warning, but cannot confirm a failed write.
     shell.update_app(|app| app.sessions.gv_fail_note_writes(Some(28)));
     shell.click("Save my draft as a new file");
