@@ -1,7 +1,9 @@
 //! Builds the content index from the folders, and follows changed files without a full load.
 use super::*;
+use crate::content_workspace::CampaignDocument;
 use crate::library::{FileId, OwnerKey};
 use crate::matching::shelf::RoaringBitmap;
+use crate::session_notes::FolderChoice;
 use splat::content::links::{self, LinkIndex as _};
 use splat::content::{Requirements, required_references};
 
@@ -213,6 +215,10 @@ impl WatchedNote {
 }
 
 impl ContentIndex {
+    pub(crate) fn belongs_to(&self, campaign: &Campaign) -> bool {
+        self.campaign.as_ref().map(Campaign::place) == Some(campaign.place())
+    }
+
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Self, String> {
         Self::load_after(modules, campaign, None)
     }
@@ -229,9 +235,13 @@ impl ContentIndex {
         let stamps = walk_stamps(modules, campaign);
         let catalogue = Catalogue::load(modules, campaign)?;
         let files = campaign.zip(catalogue.campaign_files.as_ref());
-        let manifest = files.map(|(campaign, folder)| {
-            crate::content_workspace::CampaignDocument::from_folder(campaign, folder)
-        });
+        let read = files.map(|(campaign, folder)| CampaignDocument::read_in(campaign, folder));
+        let prior = before.filter(|index| campaign.is_some_and(|c| index.belongs_to(c)));
+        let template_folder = read
+            .as_ref()
+            .map(|doc| FolderChoice::for_templates(doc, prior.map(|i| &i.template_folder)))
+            .unwrap_or_default();
+        let manifest = read.map(|result| result.map_err(|why| why.message().to_owned()));
         let document = manifest.as_ref().and_then(|result| result.as_ref().ok());
         let own = || catalogue.entries.values().filter(|entry| entry.private);
         let usable = campaign.map(|campaign| {
@@ -249,7 +259,7 @@ impl ContentIndex {
             usable
         });
         let builtin = catalogue.modules.first().map(|module| module.id);
-        let timeline_folder = document.and_then(|doc| crate::session_notes::folder_of(doc).ok());
+        let timeline_folder = document.and_then(|doc| template_folder.current(&doc.campaign).ok());
         let sessions_folder = timeline_folder.clone().or_else(|| {
             campaign.map(|campaign| campaign.path.join(crate::session_notes::DEFAULT_FOLDER))
         });
@@ -358,6 +368,7 @@ impl ContentIndex {
             other_campaigns,
             manifest: manifest.map(|result| result.map(|doc| doc.path)),
             timeline_folder,
+            template_folder,
             modules: modules.to_vec(),
             items: items.into_iter().map(Arc::new).collect(),
             usable,
@@ -525,15 +536,19 @@ impl ContentIndex {
         let Some(campaign) = &self.campaign else {
             return Default::default();
         };
-        let default = campaign.path.join(crate::session_notes::DEFAULT_FOLDER);
-        let folder = self.timeline_folder.as_ref().unwrap_or(&default);
-        let files = crate::note_template::stored(folder, Some(campaign));
+        let folder = match self.template_folder.current(campaign) {
+            Ok(folder) => folder,
+            Err(why) => return crate::note_template::Hints::failed(why.into()),
+        };
+        let files = crate::note_template::stored(&folder, Some(campaign));
         crate::note_template::hints(
             &campaign.path,
-            folder,
-            files
-                .iter()
-                .map(|file| (file.path.as_path(), file.body.as_deref())),
+            &folder,
+            files.as_ref().map(|files| {
+                files
+                    .iter()
+                    .map(|file| (file.path.as_path(), file.body.as_deref()))
+            }),
         )
     }
 
@@ -543,10 +558,13 @@ impl ContentIndex {
         &self,
         campaign: &Campaign,
         folder: &std::path::Path,
-        files: impl Iterator<Item = (&'a std::path::Path, Result<&'a str, &'a String>)>,
+        files: Result<
+            impl Iterator<Item = (&'a std::path::Path, Result<&'a str, &'a String>)>,
+            &'a String,
+        >,
     ) -> bool {
-        self.campaign.as_ref().map(Campaign::place) == Some(campaign.place())
-            && self.timeline_folder.as_deref() == Some(folder)
+        self.belongs_to(campaign)
+            && self.template_folder.current(campaign).as_deref() == Ok(folder)
             && self.template_hints != crate::note_template::hints(&campaign.path, folder, files)
     }
 

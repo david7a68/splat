@@ -645,7 +645,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
             templates::create_template(root);
         }
     } else if focused && sessions.gv_form_open() {
-        sessions.gv_form_create(&root.app.timeline);
+        form::submit(root);
     } else if !sessions.gv_form_open() {
         sessions.gv_save_note();
     }

@@ -4525,11 +4525,26 @@ keeps its caret and scroll position. A built-in template is read-only until **Cu
 changed built-in offers **Go back to built-in** in place of **Delete**; both have an Undo. **New template** asks
 if the template is for a session or for World notes, then for a name or a type. It shows the file's path, and
 starts with the title line only. A template for World notes has their type in its properties (`splat_type`). The
-list has a group for each kind, and the form of a new session offers only the first. A template shows its fields as
+list groups session templates first. A session template whose name matches a World type also supplies
+new notes of that type. The name field, row and editor say so. Only the default session heading changes to
+a World title. If another number field would stay in the note, the World preview says so.
+A template shows its fields as
 written, and **Insert field** puts one at the caret: `{{title}}`, `{{date}}`, `{{time}}` and `{{campaign}}`. Only
 sessions also fill `{{number}}`, so a template for World notes does not offer it. A template with no `splat_type`
-and no `{{number}}` is for World notes when it has the name of a World type. A template that cannot be read names its file and offers **Try again**; it still takes the place
-of its built-in.
+and no `{{number}}` is for World notes when it has the name of a World type. A new session offers
+session templates. If its last choice is now for World notes only, keep it visible and ask for another
+choice before creating the session. Check again at the press. When the choice depends on a custom
+World type, keep the fields until Splat has read the campaign’s types. Offer **Try again** if that read
+fails. The DM can still choose a numbered session template. An unreadable template names its
+file and offers **Try again**. It still takes the place of its built-in. If the Templates folder cannot be
+read, name it and wait for a successful read before creating a session or a typed World note.
+If the chosen session folder is unavailable, keep its path and check it again on refresh. World
+must not use an older template under `Sessions`. A plain note does not need a template.
+If a campaign’s settings file disappears, wait for it to return before using a different folder.
+If sync replaces the campaign ID, an explicit **Create** at a free path can still use the starter
+sections the open campaign offered. Never borrow the other campaign’s templates. If the preview
+offered a template or showed an error, wait for the campaign to return. Later saves still check
+who owns the file and keep the draft if that check fails.
 
 ### Links in a note
 

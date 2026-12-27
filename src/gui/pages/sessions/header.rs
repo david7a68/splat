@@ -148,7 +148,7 @@ pub(super) fn render(
         .then(|| session::record_control(root, compact, window, cx));
     let no_folder = folder_missing.then_some(super::NO_FOLDER);
     if templates {
-        let count = root.app.sessions.templates.len();
+        let count = root.app.sessions.templates().len();
         let count = (count > 0 && !folder_missing)
             .then(|| crate::design::count(count, "template", "templates"));
         let mut header = kit::Header::new("Templates").count(count);

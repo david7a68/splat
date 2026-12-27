@@ -489,12 +489,39 @@ pub struct TemplateText {
     of_world: Option<bool>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TemplateUse {
+    Session,
+    World,
+    Both,
+    /// An unmarked file may take its name from one of the campaign’s World types.
+    NeedsTypes,
+}
+
+impl TemplateUse {
+    pub fn for_session(self) -> Result<(), &'static str> {
+        match self {
+            Self::Session | Self::Both => Ok(()),
+            Self::World => Err("This template is now for World notes. Choose another template."),
+            Self::NeedsTypes => {
+                Err("Splat needs the World types to check this template. You can choose another.")
+            }
+        }
+    }
+}
+
 impl Template {
-    /// For whom the template is: the World notes of a type, or a session. Its type says so, then
-    /// the number that only a session has, then its name: `type_name` when that is a World type.
-    pub fn of_world(&self, type_name: bool) -> bool {
+    pub fn purpose(&self, index: Option<&crate::lookup::ContentIndex>) -> TemplateUse {
+        let named = self.path.is_some() && world_template(index, &self.name);
         let says = self.body.as_ref().ok().and_then(|text| text.of_world);
-        says.unwrap_or(type_name)
+        match (says, named) {
+            (Some(true), _) | (None, true) => TemplateUse::World,
+            (Some(false), true) => TemplateUse::Both,
+            (None, false) if self.path.is_some() && self.body.is_ok() && index.is_none() => {
+                TemplateUse::NeedsTypes
+            }
+            _ => TemplateUse::Session,
+        }
     }
 }
 
@@ -534,14 +561,15 @@ pub const BUILT_IN_TEMPLATES: [(&str, &str); 2] = [
     ),
 ];
 
-pub fn world_template(name: &str) -> bool {
-    crate::world::BUILTINS
-        .iter()
-        .any(|kind| kind.label.eq_ignore_ascii_case(name.trim()))
+pub fn world_template(index: Option<&crate::lookup::ContentIndex>, name: &str) -> bool {
+    index.is_some_and(|index| crate::world::is_own_template(index, name))
+        || crate::world::BUILTINS
+            .iter()
+            .any(|kind| kind.label.eq_ignore_ascii_case(name.trim()))
 }
 
-pub fn list_templates(folder: &Path, campaign: Option<&Campaign>) -> Vec<Template> {
-    let mut own: Vec<Template> = splat_content_ui::note_template::stored(folder, campaign)
+pub fn list_templates(folder: &Path, campaign: Option<&Campaign>) -> Result<Vec<Template>, String> {
+    let mut own: Vec<Template> = splat_content_ui::note_template::stored(folder, campaign)?
         .into_iter()
         .map(|stored| Template {
             name: stored.name,
@@ -559,7 +587,7 @@ pub fn list_templates(folder: &Path, campaign: Option<&Campaign>) -> Vec<Templat
             });
         }
     }
-    own
+    Ok(own)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -3265,12 +3293,12 @@ mod tests {
     fn templates_list_the_campaigns_own_first_and_replace_a_built_in_of_the_same_name() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
-            list_templates(dir.path(), None).len(),
+            list_templates(dir.path(), None).unwrap().len(),
             BUILT_IN_TEMPLATES.len()
         );
         create_template(dir.path(), "Downtime", "Between adventures").unwrap();
         create_template(dir.path(), "Short notes", "My version").unwrap();
-        let templates = list_templates(dir.path(), None);
+        let templates = list_templates(dir.path(), None).unwrap();
         let names: Vec<&str> = templates.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["Downtime", "Short notes", "Standard session"]);
         assert_eq!(templates[1].body.as_ref().unwrap().source, "My version");

@@ -3425,7 +3425,8 @@ fn nim_and_sessions(name: &str) -> (Shell, uuid::Uuid, [uuid::Uuid; 3]) {
         let session = shell.update_app(|app| {
             app.sessions.gv_start_new_session().unwrap();
             app.sessions.gv_form_set(FormField::Date, date);
-            app.sessions.gv_form_create(&app.timeline);
+            app.sessions
+                .gv_form_create(&app.timeline, app.lookup.index().as_deref());
             app.sessions.gv_selected().unwrap()
         });
         shell.settle();

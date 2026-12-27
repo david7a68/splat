@@ -817,8 +817,28 @@ impl Sessions {
         true
     }
 
+    pub(super) fn read_templates(&mut self) {
+        self.templates = self
+            .folder
+            .as_deref()
+            .map(|folder| list_templates(folder, self.campaign.as_ref()));
+    }
+
+    pub fn templates(&self) -> &[Template] {
+        self.templates
+            .as_ref()
+            .and_then(|files| files.as_deref().ok())
+            .unwrap_or_default()
+    }
+
+    pub fn template_error(&self) -> Option<&str> {
+        self.templates.as_ref()?.as_ref().err().map(String::as_str)
+    }
+
     pub fn listed_template(&self, name: &str) -> Option<&Template> {
-        self.templates.iter().find(|template| template.name == name)
+        self.templates()
+            .iter()
+            .find(|template| template.name == name)
     }
 
     /// The name of the open template. Its draft stays open while it holds words that no file has, or
@@ -829,7 +849,7 @@ impl Sessions {
         let name = self.template.as_ref();
         if !keeps
             && name.is_none_or(|name| self.listed_template(name).is_none())
-            && let Some(first) = self.templates.first().map(|t| t.name.clone())
+            && let Some(first) = self.templates().first().map(|t| t.name.clone())
         {
             self.select_template(&first);
         }
@@ -916,9 +936,7 @@ impl Sessions {
 
     fn refresh_templates(&mut self) {
         self.folder_files = None;
-        if let Some(folder) = &self.folder {
-            self.templates = list_templates(folder, self.campaign.as_ref());
-        }
+        self.read_templates();
         if let Some(campaign) = &self.campaign {
             self.index_change
                 .add(crate::lookup::Changed::templates(campaign.id));

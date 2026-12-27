@@ -295,6 +295,8 @@ fn world_follows_templates_outside_the_campaign() {
     let folder = crate::gui::pages::sessions::tests::external_sessions(&mut shell);
     let template = folder.path().join("Templates/NPC.md");
     outside::create(&template, [0xff]).unwrap();
+    let old = shell.campaign().path.join("Sessions/Templates/NPC.md");
+    outside::create(&old, "## An older local template\n").unwrap();
     shell.reload_index(None);
     shell.click_through(&["World", "New ▾", "NPC…"]);
     shell.type_text("Harper");
@@ -353,6 +355,21 @@ fn world_follows_templates_outside_the_campaign() {
         repaired,
         "the preview did not change"
     );
+    // The selected folder goes away after a good preview, with an older copy still at home.
+    let away = tempfile::tempdir().unwrap();
+    let parked = away.path().join("Parked");
+    std::fs::rename(folder.path(), &parked).unwrap();
+    shell.click("Create NPC");
+    assert!(!file.exists(), "do not use another folder at the press");
+    shell.advance_clock(wait);
+    shell.settle();
+    shell.expect_contains("cannot find the session folder");
+    assert_eq!(shell.read_app(|app| new_name(app).to_owned()), "Harper");
+    shell.capture("world-outside-template__missing-folder__1200x800");
+    std::fs::rename(&parked, folder.path()).unwrap();
+    shell.focus_window_again();
+    shell.expect_words("Template · NPC.md");
+    assert!(!file.exists(), "returning the folder does not press Create");
     shell.click("Create NPC");
     assert!(
         file.exists(),
@@ -360,6 +377,8 @@ fn world_follows_templates_outside_the_campaign() {
     );
     assert!(read_note(&file).contains("## Their secret"));
     assert!(read_note(&file).contains("A new clue."));
+    assert!(!read_note(&file).contains("An older local template"));
+    assert_eq!(read_note(old), "## An older local template\n");
 }
 
 #[test]

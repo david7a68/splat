@@ -2,6 +2,7 @@
 //! stay when the DM leaves a form, and come back after a close.
 use super::*;
 use crate::design::colors;
+use crate::lookup::ContentIndex;
 use splat_content_ui::note_draft::{Backup, FileDraft};
 use splat_content_ui::note_template::Date;
 
@@ -155,11 +156,11 @@ impl Sessions {
             && !self.folder_missing()
     }
 
-    pub fn form_ready(&self) -> Result<Option<String>, &'static str> {
+    pub fn form_ready(&self, index: Option<&ContentIndex>) -> Result<Option<String>, &'static str> {
         let Some(form) = &self.form else {
             return Ok(None);
         };
-        let number = self.check_form(form)?;
+        let number = self.check_form(form, index)?;
         let folder = self.folder.as_ref().filter(|_| form.editing.is_none());
         Ok(folder.map(|folder| {
             let path = super::super::note_path(folder, number, &form.title);
@@ -174,7 +175,7 @@ impl Sessions {
         form.day(form.owner().is_none_or(planned))
     }
 
-    fn check_form(&self, form: &Form) -> Result<u32, &'static str> {
+    fn check_form(&self, form: &Form, index: Option<&ContentIndex>) -> Result<u32, &'static str> {
         let number = form.number.trim().parse();
         let number = number.map_err(|_| "Enter the session number as a whole number.")?;
         if form.day(false).is_none() {
@@ -183,13 +184,17 @@ impl Sessions {
                 false => "The date in the note is not a valid day. Enter one such as 2027-01-03.",
             });
         }
-        if form.editing.is_none() && !self.templates.is_empty() {
-            let template = self.templates.iter().find(|t| t.name == form.template);
+        if form.editing.is_none() && self.folder.is_some() {
+            if self.template_error().is_some() {
+                return Err("Check the Templates folder and try again.");
+            }
+            let template = self.listed_template(&form.template);
             let template =
                 template.ok_or("The chosen template is gone from the folder. Choose another.")?;
             if template.body.is_err() {
                 return Err("Try again or choose another template.");
             }
+            template.purpose(index).for_session()?;
         }
         Ok(number)
     }
@@ -198,7 +203,7 @@ impl Sessions {
     /// the DM changed.
     pub fn details_line(&self, book: &Book) -> Option<Result<String, &'static str>> {
         let form = self.form.as_ref().filter(|_| self.gv_editing_details())?;
-        if let Err(why) = self.check_form(form) {
+        if let Err(why) = self.check_form(form, None) {
             return Some(Err(why));
         }
         let day = self.form_day(form, book).filter(|_| form.date_changed());
@@ -314,15 +319,19 @@ impl Sessions {
         let number = number.unwrap_or_else(|| self.old_notes().last_number()) + 1;
         let last = self.notebook().and_then(|book| book.template.as_deref());
         let first = super::super::BUILT_IN_TEMPLATES[0].0;
-        let named = |name| self.templates.iter().find(|template| template.name == name);
-        let template = last.and_then(named).or_else(|| named(first));
-        let template = template.or(self.templates.first());
-        let template = template.map_or_else(String::new, |template| template.name.clone());
+        let template = match last {
+            Some(name)
+                if self.listed_template(name).is_some() || self.template_error().is_some() =>
+            {
+                name
+            }
+            _ => first,
+        };
         let today = crate::hermetic::today();
         let days = self.notes.iter().filter_map(|note| Date::parse(&note.date));
         let date = Date::parse(&today).map(|today| Date::next_likely(days, today));
         let date = date.map_or(today, |date| date.0.to_string());
-        self.form = Some(Form::of(None, number, date, template));
+        self.form = Some(Form::of(None, number, date, template.to_owned()));
     }
 
     pub fn gv_edit_details(&mut self) {
@@ -340,16 +349,14 @@ impl Sessions {
         self.focus_form = Some(FormFocus::Date);
     }
 
-    pub fn gv_form_create(&mut self, book: &Book) {
+    pub fn gv_form_create(&mut self, book: &Book, index: Option<&ContentIndex>) {
         let Some(mut form) = self.form.take() else {
             return;
         };
-        if form.editing.is_none()
-            && let Some(folder) = &self.folder
-        {
-            self.templates = list_templates(folder, self.campaign.as_ref());
+        if form.editing.is_none() {
+            self.read_templates();
         }
-        let ready = self.check_form(&form).ok();
+        let ready = self.check_form(&form, index).ok();
         let Some((number, day)) = ready.zip(self.form_day(&form, book)) else {
             self.form = Some(form);
             return;
@@ -438,11 +445,15 @@ impl Sessions {
 
     fn create_session(&mut self, form: &Form, number: u32, day: &str) -> Result<Uuid, String> {
         let folder = self.folder.as_ref().ok_or("No session folder.")?;
-        let template = self.templates.iter().find(|t| t.name == form.template);
-        let template = match template.map(|template| &template.body) {
-            Some(body) => body.as_ref().map_err(Clone::clone)?.source.as_str(),
-            None => "",
-        };
+        let template = self
+            .listed_template(&form.template)
+            .expect("the checked template");
+        let template = template
+            .body
+            .as_ref()
+            .map_err(Clone::clone)?
+            .source
+            .as_str();
         let new = NewNote {
             number,
             title: &form.title,
@@ -709,7 +720,7 @@ impl Sessions {
                 self.other_forms.is_empty()
                     && owner.is_some()
                     && form.owner() == owner
-                    && self.check_form(form).is_ok()
+                    && self.check_form(form, None).is_ok()
             }),
             _ => (self.edited_files()).any(|(of, draft)| of == item && draft.can_save()),
         }
@@ -724,7 +735,7 @@ impl Sessions {
             if !self.can_save_on_close(CloseWork::Form(self.selected)) {
                 return false;
             }
-            self.gv_form_create(book);
+            self.gv_form_create(book, None);
         }
         !save_details || self.form.is_none()
     }

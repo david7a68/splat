@@ -692,6 +692,49 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     assert_eq!(followed.last_full_read, external.last_full_read);
     assert_eq!(followed.errors, external.errors);
 
+    // Losing the configured folder is not the same as having no template for this type.
+    let parked = tempfile::tempdir().unwrap();
+    let moved = parked.path().join("Away");
+    std::fs::rename(away.path(), &moved).unwrap();
+    let missing = load(&campaign);
+    let npc = &world::WorldType::NPC;
+    let path = away.path().to_str().unwrap();
+    let preview = |index: &ContentIndex| world::destination(index, "Rowan", npc);
+    assert!(
+        preview(&missing).is_err_and(|why| why.contains(path)),
+        "name the missing folder at load"
+    );
+    let checked = Arc::new(followed).checked().unwrap();
+    assert!(
+        preview(&checked).is_err_and(|why| why.contains(path)),
+        "name it on the next scan"
+    );
+    let make = || world::create_placed(&campaign, None, None, "Rowan", npc, "");
+    assert!(
+        make().is_err_and(|why| why.message().contains(path)),
+        "no local substitute"
+    );
+    assert!(!dir.path().join("NPCs/Rowan.md").exists());
+    let plain = &world::WorldType::NONE;
+    let made = world::create_placed(&campaign, Some(&missing), None, "Tide", plain, "").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(made.relative)).unwrap(),
+        "# Tide\n"
+    );
+    std::fs::rename(&moved, away.path()).unwrap();
+    let back = Arc::new(missing).checked().unwrap();
+    assert_eq!(preview(&back).unwrap(), "NPCs/Rowan.md");
+    assert!(make().unwrap().text().contains("## The quay"));
+    let invalid = splat::content::formats::patch_model(&saved, &[(field, Some(7.into()))]).unwrap();
+    put(dir.path(), "Campaign.md", &invalid);
+    let wrong = load(&campaign);
+    let problem = "session folder must be text";
+    assert!(world::destination(&wrong, "Sorrel", npc).is_err_and(|why| why.contains(problem)));
+    assert!(
+        world::create_made(&campaign, "Sorrel", npc, "").is_err_and(|why| why.contains(problem))
+    );
+    assert!(!dir.path().join("NPCs/Sorrel.md").exists());
+
     // A new Library NPC needs only its campaign creature, even with a built-in namesake.
     let path = "Creatures/Aboleth.md";
     let (_dir, campaign) = campaign_with(&[(path, &creature("Aboleth", ""))]);
@@ -713,6 +756,62 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     assert_eq!(next.items[built_in].source_label(), Some(BUILTIN_SHORT));
     let words = ["aboleth", "type:npc"];
     assert_eq!(facts(&next, &words), facts(&load(&campaign), &words));
+
+    // A replaced root cannot supply a template, even one that appeared after the preview.
+    let root = &campaign.path;
+    let own = std::fs::read_to_string(root.join("Campaign.md")).unwrap();
+    let other = own.replace(&campaign.id.to_string(), &Uuid::new_v4().to_string());
+    let npc = &world::WorldType::NPC;
+    assert!(!world::uses_template(&next, npc));
+    put(root, template, "## Someone else’s secret\n");
+    let promised = load(&campaign);
+    assert!(world::uses_template(&promised, npc));
+    let create = |index| world::create_placed(&campaign, index, None, "Fern", npc, "");
+    put(root, "Campaign.md", "");
+    assert!(create(Some(&next)).is_err(), "empty settings need repair");
+    put(root, "Campaign.md", &other);
+    assert!(create(None).is_err(), "no permission from an unseen folder");
+    assert!(create(Some(&promised)).is_err(), "no silent substitution");
+    assert!(!root.join("NPCs/Fern.md").exists());
+    let starter = create(Some(&next));
+    assert!(
+        starter.is_ok(),
+        "an explicit note needs no foreign template"
+    );
+    let text = std::fs::read_to_string(root.join("NPCs/Fern.md"));
+    assert!(text.is_ok_and(|s| s.contains("## Secrets") && !s.contains("Someone else’s secret")));
+    assert_eq!(
+        std::fs::read_to_string(root.join("Campaign.md")).unwrap(),
+        other
+    );
+
+    // Losing a setting already read is different from opening a folder of ordinary notes.
+    let configured = splat::content::formats::patch_model(
+        &own,
+        &[(field, Some(away.path().to_str().unwrap().into()))],
+    )
+    .unwrap();
+    put(root, "Campaign.md", &configured);
+    let external = Arc::new(load(&campaign));
+    assert!(world::uses_template(&external, npc));
+    std::fs::remove_file(root.join("Campaign.md")).unwrap();
+    let make =
+        |index: &ContentIndex| world::create_placed(&campaign, Some(index), None, "Brynn", npc, "");
+    assert!(
+        make(&external).is_err_and(|why| why.message().contains("Campaign.md")),
+        "do not switch folders when the settings disappear"
+    );
+    let absent = external.checked().unwrap();
+    let unavailable = |index: &ContentIndex| {
+        world::destination(index, "Bay", npc).is_err_and(|why| why.contains("Campaign.md"))
+    };
+    assert!(unavailable(&absent), "keep the settings error on refresh");
+    let again = ContentIndex::load_after(&[], Some(&campaign), Some(&absent)).unwrap();
+    assert!(unavailable(&again), "a second refresh still needs settings");
+    assert!(!root.join("NPCs/Brynn.md").exists());
+    put(root, "Campaign.md", &configured);
+    let restored = absent.checked().unwrap();
+    assert!(make(&restored).is_ok_and(|note| note.text().contains("## The quay")));
 }
 
 #[test]
