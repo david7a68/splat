@@ -364,7 +364,23 @@ fn bad_values_are_flagged_where_they_were_written() {
             &format!("memo: [{{title: Winter}}, {{title: Spring, {key}: Games}}]"),
             2,
         );
-        if key != folder {
+        if key == folder {
+            let payload = text.replacen("memo: |", "splat_payload:", 1);
+            let direct = payload.replacen(&format!("{folder}: Home\n"), "", 1);
+            let entry = parse(&direct);
+            assert_eq!(entry.fields[folder], "Games");
+            assert!(entry.flags.is_empty(), "read {folder}: {:?}", entry.flags);
+
+            let duplicate = parse(&payload);
+            assert_eq!(duplicate.fields[folder], "Home");
+            let [flag] = duplicate.flags.as_slice() else {
+                panic!("only the duplicate warning: {:?}", duplicate.flags);
+            };
+            assert!(flag.message.contains("Duplicate payload field") && flag.message.contains(key));
+            check(&format!("splat_payload:\n  memo:\n  {row}"), 4);
+            check(&format!("memo:\n  splat_payload:\n  {row}"), 4);
+        } else {
+            check(&format!("splat_payload:\n{row}"), 3);
             let old = check(&format!("{key}: Games"), 2);
             let report = super::validate(&[parse(&old)]);
             assert!(
