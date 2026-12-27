@@ -335,20 +335,34 @@ fn folder_warning(key: &Value, nested: bool) -> Option<Flag> {
     let why = if key != expected {
         format!("Splat did not read “{key}”. Use “{expected}” at the same level as “splat_name”.")
     } else if nested {
-        format!("Splat reads “{key}” only at the same level as “splat_name”.")
+        format!("Splat ignores “{key}” here. Write it at the same level as “splat_name”.")
     } else {
         return None;
     };
     Some(Flag::new(line.parse().ok()?, why))
 }
 
-fn misplaced_folders(value: &Value, nested: bool, flags: &mut Vec<Flag>) {
+const PAYLOAD: &str = "splat_payload";
+
+enum FolderLevel {
+    Root,
+    Payload,
+    Nested,
+}
+
+fn misplaced_folders(value: &Value, level: FolderLevel, flags: &mut Vec<Flag>) {
+    use FolderLevel::*;
     for (key, value) in value.as_mapping().into_iter().flatten() {
-        flags.extend(folder_warning(key, nested));
-        misplaced_folders(value, true, flags);
+        flags.extend(folder_warning(key, matches!(level, Nested)));
+        // Only the root payload contributes fields to the campaign.
+        let next = match (&level, key.as_str()) {
+            (Root, Some(PAYLOAD)) => Payload,
+            _ => Nested,
+        };
+        misplaced_folders(value, next, flags);
     }
     for row in value.as_sequence().into_iter().flatten() {
-        misplaced_folders(row, true, flags);
+        misplaced_folders(row, Nested, flags);
     }
 }
 
@@ -357,9 +371,9 @@ pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
     if fields.field("splat_kind").as_str() == Some("campaign")
         && let Some(numbered) = numbered_folders(text)
     {
-        misplaced_folders(&numbered, false, &mut flags);
+        misplaced_folders(&numbered, FolderLevel::Root, &mut flags);
     }
-    if let Some(Value::Mapping(payload)) = fields.remove("splat_payload") {
+    if let Some(Value::Mapping(payload)) = fields.remove(PAYLOAD) {
         for (key, value) in payload {
             if fields.contains_key(&key) {
                 // A YAML key is usually text; any other key keeps its YAML form.
@@ -588,7 +602,7 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
             after = patch_fields(&after, &world_changes(old, world))?;
             continue;
         }
-        let payload = DataFence::find(&after, "splat_payload")?.and_then(|fence| {
+        let payload = DataFence::find(&after, PAYLOAD)?.and_then(|fence| {
             let data = serde_yaml_ng::from_str::<Mapping>(&fence.code).ok()?;
             data.contains_key(*key).then_some((fence, data))
         });
@@ -1004,7 +1018,7 @@ pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String>
         body = stat_blocks::insert_section(&body, section, kind);
     }
     if character {
-        fences.push_str(&fence("splat_payload", &payload)?);
+        fences.push_str(&fence(PAYLOAD, &payload)?);
     }
     if let Some(pages) = entry
         .fields
