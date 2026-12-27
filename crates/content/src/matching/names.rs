@@ -15,13 +15,75 @@ fn tested(count: usize) {
     let _ = count;
 }
 
-/// Each byte of a picker label has a column for its offset. Intersect
-/// consecutive columns to find even a long phrase without visiting names.
+/// Each byte has a column for its offset. Intersect consecutive columns
+/// to find even a long phrase without visiting the names.
+#[derive(Clone, Default)]
+pub(super) struct Columns(OrdMap<(u8, usize), Arc<RoaringBitmap>>);
+
+impl Columns {
+    pub fn new(rows: impl Iterator<Item = impl AsRef<str>>) -> Self {
+        let mut columns = FxHashMap::<_, RoaringBitmap>::default();
+        for (place, text) in rows.enumerate() {
+            for (offset, byte) in text.as_ref().bytes().enumerate() {
+                columns
+                    .entry((byte, offset))
+                    .or_default()
+                    .insert(place as u32);
+            }
+        }
+        Self(
+            columns
+                .into_iter()
+                .map(|(key, set)| (key, Arc::new(set)))
+                .collect(),
+        )
+    }
+
+    pub fn replace(&mut self, place: usize, old: &str, new: &str) {
+        let (old, new) = (old.as_bytes(), new.as_bytes());
+        for offset in 0..old.len().max(new.len()) {
+            let (old, new) = (old.get(offset), new.get(offset));
+            if old == new {
+                continue;
+            }
+            if let Some(&byte) = old {
+                let key = (byte, offset);
+                let set = Arc::make_mut(&mut self.0[&key]);
+                set.remove(place as u32);
+                if set.is_empty() {
+                    self.0.remove(&key);
+                }
+            }
+            if let Some(&byte) = new {
+                let set = self.0.entry((byte, offset)).or_default();
+                Arc::make_mut(set).insert(place as u32);
+            }
+        }
+    }
+
+    fn starting_at(&self, offset: usize, words: &str) -> RoaringBitmap {
+        words
+            .bytes()
+            .enumerate()
+            .map(|(n, byte)| self.0.get(&(byte, offset + n)).map(Arc::as_ref).ok_or(()))
+            .intersection()
+            .unwrap_or_default()
+    }
+
+    pub fn holding(&self, part: &str) -> RoaringBitmap {
+        let first = part.as_bytes()[0];
+        self.0
+            .range((first, 0)..=(first, usize::MAX))
+            .map(|(&(_, offset), _)| self.starting_at(offset, part))
+            .union()
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct NameList {
     words: Vector<Arc<str>>,
     all: Arc<RoaringBitmap>,
-    columns: OrdMap<(u8, usize), Arc<RoaringBitmap>>,
+    columns: Columns,
 }
 
 impl NameList {
@@ -31,19 +93,7 @@ impl NameList {
             .map(|name| name.to_lowercase().into())
             .collect();
         tested(words.len());
-        let mut columns = FxHashMap::<_, RoaringBitmap>::default();
-        for (place, name) in words.iter().enumerate() {
-            for (offset, byte) in name.bytes().enumerate() {
-                columns
-                    .entry((byte, offset))
-                    .or_default()
-                    .insert(place as u32);
-            }
-        }
-        let columns = columns
-            .into_iter()
-            .map(|(key, set)| (key, Arc::new(set)))
-            .collect();
+        let columns = Columns::new(words.iter());
         let mut all = RoaringBitmap::new();
         all.insert_range(0..words.len() as u32);
         Self {
@@ -63,41 +113,12 @@ impl NameList {
 
     pub fn rename(&mut self, place: usize, name: &str) {
         let lower = name.to_lowercase();
-        let old = self.words[place].as_bytes();
-        let new = lower.as_bytes();
-        for offset in 0..old.len().max(new.len()) {
-            let (old, new) = (old.get(offset), new.get(offset));
-            if old == new {
-                continue;
-            }
-            if let Some(&byte) = old {
-                let key = (byte, offset);
-                let set = Arc::make_mut(&mut self.columns[&key]);
-                set.remove(place as u32);
-                if set.is_empty() {
-                    self.columns.remove(&key);
-                }
-            }
-            if let Some(&byte) = new {
-                let set = self.columns.entry((byte, offset)).or_default();
-                Arc::make_mut(set).insert(place as u32);
-            }
-        }
+        self.columns.replace(place, &self.words[place], &lower);
         self.words[place] = lower.into();
     }
 
     pub(super) fn starting_at(&self, offset: usize, words: &str) -> RoaringBitmap {
-        words
-            .bytes()
-            .enumerate()
-            .map(|(n, byte)| {
-                self.columns
-                    .get(&(byte, offset + n))
-                    .map(Arc::as_ref)
-                    .ok_or(())
-            })
-            .intersection()
-            .unwrap_or_default()
+        self.columns.starting_at(offset, words)
     }
 
     pub fn holding(&self, words: &str) -> Shown {
@@ -106,17 +127,10 @@ impl NameList {
 
     /// The places whose words hold each of these parts, in any order.
     pub fn holding_each<'a>(&self, parts: impl IntoIterator<Item = &'a str>) -> Shown {
-        let places = |part: &str| {
-            let first = part.as_bytes()[0];
-            self.columns
-                .range((first, 0)..=(first, usize::MAX))
-                .map(|(&(_, offset), _)| self.starting_at(offset, part))
-                .union()
-        };
         let kept = parts
             .into_iter()
             .filter(|part| !part.is_empty())
-            .map(places)
+            .map(|part| self.columns.holding(part))
             .reduce(|a, b| a & b);
         Shown(kept.map_or_else(|| self.all.clone(), Arc::new))
     }

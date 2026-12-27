@@ -1,3 +1,5 @@
+#[path = "matching/order.rs"]
+pub(crate) mod order;
 pub use splat_content::matching::*;
 use std::ops::Range;
 
