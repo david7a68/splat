@@ -3697,6 +3697,24 @@ fn settings_are_the_edited_fields_over_the_file() {
     let form = desk.page.run_form().unwrap();
     let now = (form.roster_ties, form.grouping);
     assert_eq!(now, (!ties, Grouping::Individual));
+    // A party edit leaves the initiative file alone, even before a reload.
+    let rule = "Rules/Encounter Initiative.md";
+    let saved = desk.text(rule);
+    let synced = saved.replace("tie: roster", "tie: core_rule");
+    assert_ne!(synced, saved);
+    desk.page.set_weigh_for(Some((4, 3)));
+    desk.write(rule, &synced);
+    desk.page.save_run_settings(&active);
+    assert_eq!(desk.text(rule), synced);
+    assert!(!desk.page.settings_unsaved());
+    let form = desk.page.run_form().unwrap();
+    assert_eq!((form.roster_ties, form.weigh_for), (false, Some((4, 3))));
+    // The within-group order is independent of ties. Keep it after a read too.
+    desk.read();
+    desk.page.set_weigh_for(Some((4, 4)));
+    desk.page.save_run_settings(&active);
+    assert_eq!(desk.text(rule), synced);
+    assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 4)));
     // A choice that Splat cannot read is no edit of the DM. Save replaces it.
     let text = manifest(&desk);
     let (before, after) = text.split_once("| Campaign initiative %%").unwrap();
@@ -3709,6 +3727,19 @@ fn settings_are_the_edited_fields_over_the_file() {
     desk.page.save_run_settings(&active);
     let save = desk.page.run_save(&active).unwrap();
     assert_eq!((save.status().word, save.can_save()), ("Saved", false));
+    // The chosen rule now lives in a note the DM maintains.
+    let moved = "Rules/House order.md";
+    desk.rename(rule, moved);
+    let hand = desk.text(moved).replace("splat_run_settings: true\n", "");
+    assert_ne!(hand, desk.text(moved));
+    desk.write(moved, &hand);
+    desk.read();
+    desk.page.set_weigh_for(Some((4, 5)));
+    desk.page.save_run_settings(&active);
+    assert_eq!(desk.text(moved), hand);
+    assert!(!desk.holds(rule));
+    assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 5)));
+    assert!(!desk.page.settings_unsaved());
     // A value that both sides changed waits for the DM, also when the file’s is not valid.
     for theirs in ["Theirs", "12", "13"] {
         desk.page.set_folder(CombatFolder::Groups, "Mine");
