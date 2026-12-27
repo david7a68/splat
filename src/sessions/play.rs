@@ -125,6 +125,12 @@ pub(super) const NO_FILE: &str = "Splat cannot find this note.";
 /// The session that goes in play with a fight, checked by `play_with_fight`.
 pub struct FightPlays(Resume);
 
+/// A question can stay open while sync removes a session from the list.
+pub struct FightFile {
+    id: Uuid,
+    path: std::path::PathBuf,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
     pub session: Uuid,
@@ -603,6 +609,38 @@ impl Sessions {
     /// The same session for the setup header, starting HP and the question before play.
     pub fn fight_destination(&self, chosen: Option<Uuid>) -> Option<Uuid> {
         chosen.or_else(|| self.current()).or_else(|| self.in_play())
+    }
+
+    pub fn fight_file(&mut self, session: Option<Uuid>) -> Option<FightFile> {
+        let note = self.gv_note_of(session?)?;
+        Some(FightFile {
+            id: note.id,
+            path: note.path.clone(),
+        })
+    }
+
+    /// A refresh drops notes claimed by another campaign. Keep the paths of the
+    /// original plan and the chosen destination so the refusal names the file.
+    pub fn refresh_for_fight(
+        &mut self,
+        source: Option<&FightFile>,
+        chosen: Option<Uuid>,
+    ) -> Result<(), String> {
+        let other = chosen.filter(|id| source.is_none_or(|file| file.id != *id));
+        let target = self.fight_file(other);
+        self.refresh();
+        for file in source.into_iter().chain(target.as_ref()) {
+            if self.gv_note_of(file.id).is_none()
+                && let Some(campaign) = &self.campaign
+                && let Err(why) = campaign.check_note(&file.path)
+            {
+                if self.form.is_none() {
+                    self.follow_note_path();
+                }
+                return Err(format!("The fight did not start. {why}"));
+            }
+        }
+        Ok(())
     }
 
     /// Check the chosen session before opening a fight. Keep the old play until it opens.

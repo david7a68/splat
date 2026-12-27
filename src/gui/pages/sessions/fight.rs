@@ -3,7 +3,10 @@
 use crate::encounter_run::Phase;
 use crate::gui::pages::screen;
 use crate::gui::{SplatRoot, kit};
-use crate::sessions::page::{PlanAct, play::PlayQuestion};
+use crate::sessions::page::{
+    PlanAct,
+    play::{FightFile, PlayQuestion},
+};
 use crate::{Page, Splat};
 use gpui::{AnyElement, Context, ParentElement, Window};
 use uuid::Uuid;
@@ -15,6 +18,7 @@ pub(super) struct Pending {
     page: Page,
     asked: Option<Uuid>,
     question: Question,
+    source: Option<FightFile>,
     open: Open,
 }
 
@@ -119,10 +123,11 @@ pub(crate) fn start(
         open(root, chosen)
     };
     let before = app.sessions.fight_destination(asked);
+    let source = app.sessions.fight_file(planned.or(before));
     if app.sessions.explicit_play().is_none()
         || asked.is_some() && asked != app.sessions.explicit_play()
     {
-        app.sessions.refresh();
+        app.sessions.refresh_for_fight(source.as_ref(), before)?;
     }
     if before != app.sessions.fight_destination(asked) {
         return Err("The session changed. Check the session and start the fight again.".to_owned());
@@ -138,6 +143,7 @@ pub(crate) fn start(
         page: app.page,
         asked,
         question,
+        source,
         open: Box::new(open),
     });
     Ok(())
@@ -266,11 +272,15 @@ fn choose(root: &mut SplatRoot, session: Uuid) {
         return;
     };
     let app = &mut root.app;
-    app.sessions.refresh();
-    if pending.campaign != app.campaigns.active_id()
-        || pending.page != app.page
-        || question(app, pending.asked).as_ref() != Some(&pending.question)
+    let here = pending.campaign == app.campaigns.active_id() && pending.page == app.page;
+    if here
+        && let Err(why) = app
+            .sessions
+            .refresh_for_fight(pending.source.as_ref(), Some(session))
     {
+        return refuse(root, why);
+    }
+    if !here || question(app, pending.asked).as_ref() != Some(&pending.question) {
         return refuse(
             root,
             "The session changed. Start the fight again.".to_owned(),
