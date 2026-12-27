@@ -2,12 +2,12 @@
 //! generated NPC, a note to repair, or the questions and suggestions of the campaign.
 use crate::{
     design::{self, Acts, icons},
-    lookup::{Changed, ContentIndex, GeneratedCard, Lookup, WorldGroups},
+    lookup::{Changed, ContentIndex, GeneratedCard, IndexRead, Lookup, WorldGroups},
     matching::shelf::Answer,
     npc_generator::{OpenCard, Reroll},
     persistence::Campaign,
     world::{
-        self, MadeNote, Nav, Passage, Reader, SuggestedPlace, WorldType,
+        self, MadeNote, Nav, Passage, Reader, SuggestedPlace, TextFocus, WorldType,
         checks::{self, Checks, Found, put_task, reopening},
         file_fault::{FileFault, read_campaign_note},
         files::{Files, SavedCard, Went, act_parts},
@@ -900,6 +900,7 @@ impl WorldPage {
 
     /// Closes what the pane shows, and keeps each draft.
     pub fn leave_pane(&mut self) {
+        self.reader.focus_text = None;
         self.answers.retain(|draft| !draft.tick.answer.is_empty());
         self.repairs.retain(Repair::dirty);
         self.form.take_if(|form| !form.touched());
@@ -1030,6 +1031,7 @@ impl WorldPage {
                 Went::Gone(id, card) => {
                     let shown = self.row_selected(id);
                     if self.at.note == Some(id) {
+                        self.reader.focus_text = None;
                         self.at.note = None;
                         self.reveal = None;
                     }
@@ -1167,7 +1169,7 @@ impl WorldPage {
         }
     }
 
-    pub fn create(&mut self, campaign: &Campaign, index: &ContentIndex) {
+    pub fn create(&mut self, campaign: &Campaign, index: &ContentIndex, read: IndexRead<'_>) {
         let form = self.form.as_mut().filter(|_| self.open == Open::Form);
         let Some(form) = form.filter(|_| self.campaign == Some(campaign.id)) else {
             return;
@@ -1184,17 +1186,29 @@ impl WorldPage {
         match world::create_placed(campaign, Some(index), place, &form.name, &kind, "") {
             Ok(made) => {
                 self.form = None;
-                self.made(campaign, made, None);
+                self.made(campaign, made, None, read);
             }
             Err(error) => self.refused_create(campaign, error),
         }
     }
 
-    fn made(&mut self, campaign: &Campaign, made: MadeNote, card: Option<SavedCard>) {
+    pub fn open_from_library(&mut self, campaign: &Campaign, made: MadeNote, read: IndexRead<'_>) {
+        self.follow_campaign(campaign.id);
+        self.made(campaign, made, None, read);
+    }
+
+    fn made(
+        &mut self,
+        campaign: &Campaign,
+        made: MadeNote,
+        card: Option<SavedCard>,
+        read: IndexRead<'_>,
+    ) {
         self.reload.add(Changed::note(campaign.id, &made.relative));
+        let focus = TextFocus::after_create(campaign, &made, read);
         let id = self.files.record(campaign, made, card);
         self.press_note(id);
-        self.reader.focus_text = Some(id);
+        self.reader.focus_text = Some(focus);
     }
 
     pub fn card(&self) -> Option<&OpenCard<GeneratedCard>> {
@@ -1267,7 +1281,13 @@ impl WorldPage {
         }
     }
 
-    pub fn card_act(&mut self, act: CardAct, campaign: &Campaign, index: &ContentIndex) {
+    pub fn card_act(
+        &mut self,
+        act: CardAct,
+        campaign: &Campaign,
+        index: &ContentIndex,
+        read: IndexRead<'_>,
+    ) {
         let Some(open) = self.card.as_mut().filter(|_| self.open == Open::Card) else {
             return;
         };
@@ -1287,7 +1307,7 @@ impl WorldPage {
                 match world::create_placed(campaign, Some(index), place, name, &kind, &details) {
                     Ok(made) => {
                         self.card = None;
-                        self.made(campaign, made, Some(SavedCard::World(card)));
+                        self.made(campaign, made, Some(SavedCard::World(card)), read);
                     }
                     Err(error) => self.refused_create(campaign, error),
                 }

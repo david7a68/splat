@@ -921,7 +921,11 @@ fn text_editor(
 ) -> (AnyElement, Stopped) {
     let (id, campaign_id, place) = (item.entry.id, campaign.id, host.place());
     let texts = root.app.world_notes.clone();
-    let view = match texts.view(campaign, item, place) {
+    let created = match &host.reader(root).focus_text {
+        Some(crate::world::TextFocus::Created(note)) => Some(note),
+        _ => None,
+    };
+    let view = match texts.view_with_creation(campaign, item, place, created) {
         Ok(view) => view,
         Err(error) => {
             let message = kit::Message::new(kit::Tone::Error, error);
@@ -930,8 +934,11 @@ fn text_editor(
     };
     let now = &view.snapshot;
     let can_log = host.reader(root).can_log(item, index);
-    let new_note = host.reader(root).focus_text.take_if(|new| *new == id);
-    let new_note = new_note.is_some();
+    let new_note = host
+        .reader(root)
+        .focus_text
+        .take_if(|new| new.id() == id)
+        .is_some();
     let jump = host.jump(root);
     let key = (campaign_id, id, jump.passage);
     let handle = jump.editors.open(key, now, window, cx);

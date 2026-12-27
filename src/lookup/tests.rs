@@ -607,6 +607,28 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     assert!(followed.template_hints.previews["npc"].is_ok());
     assert_eq!(followed.last_full_read, external.last_full_read);
     assert_eq!(followed.errors, external.errors);
+
+    // A new Library NPC needs only its campaign creature, even with a built-in namesake.
+    let path = "Creatures/Aboleth.md";
+    let (_dir, campaign) = campaign_with(&[(path, &creature("Aboleth", ""))]);
+    crate::content_workspace::CampaignDocument::save_metadata(&campaign, None).unwrap();
+    let before = load(&campaign);
+    let source = before.at_path(path).unwrap();
+    let made = world::make_npc_note(&campaign, Some(&before), &before.items[source].entry).unwrap();
+    let next = before.followed(&[made.relative].into()).unwrap();
+    assert_eq!(
+        next.last_full_read, before.last_full_read,
+        "the NPC needs no full read"
+    );
+    let npc = &next.items[next.position(made.id).unwrap()].entry;
+    assert_eq!(next.world_target(npc, "creature"), Some(source));
+    let built_in = next
+        .titled("aboleth")
+        .find(|&at| next.items[at].is_builtin())
+        .unwrap();
+    assert_eq!(next.items[built_in].source_label(), Some(BUILTIN_SHORT));
+    let words = ["aboleth", "type:npc"];
+    assert_eq!(facts(&next, &words), facts(&load(&campaign), &words));
 }
 
 #[test]

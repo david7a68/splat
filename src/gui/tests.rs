@@ -192,6 +192,125 @@ fn one_outside_body_edit_keeps_the_catalogues() {
     );
 }
 
+/// The World reader and Library keep the same words for one typed campaign note.
+#[test]
+fn a_saved_world_text_reaches_its_library_row() {
+    use crate::library::OwnerKey;
+    use std::fs;
+
+    let mut shell = Shell::new("world-text-to-library", Seed::Campaign);
+    let campaign = shell.campaign();
+    let source = "Lore/Journey.md";
+    let host = shell.world_entry(source, "lore", "");
+    let file = campaign.path.join(source);
+    let original = fs::read_to_string(&file).unwrap();
+    shell.reload_index(Some(host));
+    shell.show_page(Page::Library);
+    let owner = OwnerKey::Campaign(campaign.id);
+    let read = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let loaded = app.library.loaded.as_ref().unwrap();
+            let at = loaded.file(owner, source).unwrap();
+            loaded.notes[at].text.to_string()
+        })
+    };
+    assert_eq!(read(&mut shell), original);
+    // The body editor reports a save when it loses focus. A sync can
+    // change the campaign after the write and before this notification.
+    shell.show_page(Page::World);
+    shell.update_app(|app| app.world_page.press_note(host));
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.insert_text("Cross at dawn.");
+    shell.press("ctrl-s");
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("Cross at dawn."));
+    assert_eq!(read(&mut shell), original);
+    let game = file.with_file_name("Campaign.md");
+    let marker = crate::library::note_text("Other", "campaign", Some("other"));
+    fs::write(&game, marker).unwrap();
+    fs::write(&file, format!("{saved}\nOther campaign.\n")).unwrap();
+    shell.click("Search the world");
+    assert_eq!(
+        read(&mut shell),
+        original,
+        "a delayed save took another campaign’s words"
+    );
+    shell.show_page(Page::Library);
+    shell.read_app(|app| {
+        let loaded = app.library.loaded.as_ref().unwrap();
+        let owner = crate::library::OwnerKey::Campaign(campaign.id);
+        assert!(
+            loaded.file(owner, source).is_none(),
+            "the next load leaves the other campaign out"
+        );
+    });
+    fs::remove_file(game).unwrap();
+    fs::write(&file, &saved).unwrap();
+    shell.focus_window_again();
+    shell.reload_index(Some(host));
+    assert_eq!(read(&mut shell), saved);
+
+    let mut stale = Vec::new();
+    for (state, words) in [
+        ("closed", "The ferryman is late."),
+        ("open", " One boat remains."),
+        ("draft", " The tide turns."),
+    ] {
+        if state == "open" {
+            shell.update_app(|app| app.library.edit_copy(host, Some(campaign.id)));
+        }
+        let draft = (state == "draft").then(|| read(&mut shell) + "\nMy crossing.");
+        if let Some(text) = &draft {
+            shell.update_app(|app| app.library.edit_draft(text));
+        }
+        shell.read_app(|app| {
+            assert_eq!(app.library.open_id() == Some(host), state != "closed");
+            assert_eq!(app.library.dirty(), draft.is_some());
+        });
+        shell.show_page(Page::World);
+        shell.update_app(|app| app.world_page.press_note(host));
+        shell.click("Text");
+        shell.press("ctrl-end");
+        shell.insert_text(words);
+        shell.press("ctrl-s");
+        shell.click("Search the world");
+        let saved = fs::read_to_string(&file).unwrap();
+        assert!(saved.contains(words));
+        shell.expect_index();
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            assert!(
+                index.items[index.position(host).unwrap()]
+                    .entry
+                    .body
+                    .contains(words)
+            );
+        });
+        shell.show_page(Page::Library);
+        let current = if let Some(draft) = draft {
+            shell.read_app(|app| {
+                assert_eq!(app.library.draft_text(), draft);
+                let disk = app.library.disk.as_ref().and_then(|change| change.text());
+                disk.is_some_and(|text| **text == saved)
+            })
+        } else {
+            read(&mut shell) == saved
+                && (state == "closed"
+                    || shell.read_app(|app| {
+                        app.library.open_id() == Some(host) && app.library.draft_text() == saved
+                    }))
+        };
+        if !current {
+            stale.push(state);
+        }
+    }
+    assert!(
+        stale.is_empty(),
+        "Library missed the saved World text when {stale:?}"
+    );
+}
+
 /// A sync adds a session and updates an existing rule while the Library is open.
 #[test]
 fn a_session_scan_keeps_the_library_current() {

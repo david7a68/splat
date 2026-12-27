@@ -604,7 +604,7 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
             room.link("write-here", "Write here", move |root, window, cx| {
                 lookup_for_link(root, &key, window, cx, |root| {
                     root.app.lookup.open_id(id);
-                    root.app.lookup.reader.focus_text = Some(id);
+                    root.app.lookup.reader.focus_text = Some(crate::world::TextFocus::Note(id));
                 });
             })
         });

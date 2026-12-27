@@ -536,8 +536,8 @@ impl Texts {
         self.view_with_creation(campaign, item, place, None)
     }
 
-    /// Canvas can explicitly create a note after a failed read. Its first view can
-    /// use the words just written. Every read and save still checks the campaign.
+    /// After a failed read the first view of an explicitly created note can use
+    /// the words just written. Every read and save still checks the campaign.
     pub fn view_with_creation(
         &self,
         campaign: &Campaign,

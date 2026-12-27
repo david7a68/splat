@@ -627,6 +627,51 @@ impl Library {
         }
     }
 
+    /// World and Lookup share a text editor. A saved Splat note also has a Library row.
+    pub fn follow_world(&mut self, campaigns: &Campaigns, saved: &Changed) {
+        let Changed::Notes(files) = saved else { return };
+        let Some(campaign) = campaigns
+            .active_campaign()
+            .filter(|c| Some(c.id) == self.campaign)
+        else {
+            return;
+        };
+        let root = &campaign.path;
+        for (owner, path) in files {
+            if *owner != OwnerKey::Campaign(campaign.id) {
+                continue;
+            }
+            if self.needs_file_check() {
+                return self.refresh_destination(root);
+            }
+            let Some(at) = self.file_at(*owner, path) else {
+                continue;
+            };
+            let Some(note) = self.saved_world_text(at, root) else {
+                return self.refresh_destination(root);
+            };
+            self.rebase(at, note);
+        }
+    }
+
+    /// The editor reports a save when it loses focus. The file may have changed since.
+    fn saved_world_text(&self, at: usize, root: &Path) -> Option<Note> {
+        let note = self.note(at)?;
+        if self.open == Some(at)
+            || note.owner.root() != Some(root)
+            || note.entry.as_ref()?.kind != "world"
+            || self.left.contains_key(&file_object(&root.join(&note.path)))
+        {
+            return None;
+        }
+        let text = note.owner.checked_file(&note.path).ok()?.read().ok()??;
+        let (head, _) = splat_content::split_note(&text)?;
+        if splat_content::split_note(&note.text)?.0 != head {
+            return None;
+        }
+        Some(Note::read(note.owner.clone(), &note.path, text))
+    }
+
     /// Files in `root` changed outside: look at the file of the open draft.
     pub fn refresh_destination(&mut self, root: &Path) {
         self.stale = true;
@@ -1489,7 +1534,8 @@ impl Library {
             let campaign = campaign.clone();
             match crate::world::make_npc_note(&campaign, index, entry) {
                 Ok(made) => {
-                    self.wrote();
+                    // World updates the index with just the note it opens.
+                    self.stale = true;
                     self.asks.push(Ask::NpcMade(campaign, made));
                 }
                 Err(why) => self.acts.refuse(why),
