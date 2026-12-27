@@ -114,6 +114,13 @@ pub enum Peek {
     Link(Uuid),
 }
 
+/// An explicit jump in this window, with its link target for the history menu.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Visit {
+    pub id: u64,
+    heading: Option<Arc<str>>,
+}
+
 /// The entry that the reader shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reading {
@@ -152,7 +159,7 @@ pub struct Library {
     pub reveal: Option<Reveal>,
     /// Where the list was, for the history.
     pub list_place: Option<design::list_place::ListPlace>,
-    visits: crate::world::passage::Visits<u64, FileId>,
+    visits: crate::world::passage::Visits<Visit, FileId>,
 
     open: Option<usize>,
     opened_by: OpenedBy,
@@ -1008,13 +1015,15 @@ impl Library {
         }
     }
 
-    pub fn passage(&self, file: &FileId) -> u64 {
+    pub fn passage(&self, file: &FileId) -> Visit {
         self.visits.resume(self.campaign, file.clone())
     }
 
-    pub fn jump(&mut self, file: &FileId) -> u64 {
-        self.visits
-            .jump(self.campaign, file.clone(), std::convert::identity)
+    pub fn jump(&mut self, file: &FileId, heading: Option<&str>) -> Visit {
+        self.visits.jump(self.campaign, file.clone(), |id| Visit {
+            id,
+            heading: heading.map(Arc::from),
+        })
     }
 
     pub fn place(&self) -> Option<Place> {
@@ -1051,9 +1060,13 @@ impl Library {
 
     pub fn place_source(&self, place: &Place) -> Option<String> {
         let source = self.placed(place)?.owner.source();
-        Some(match place.file.1.rsplit_once('/') {
+        let source = match place.file.1.rsplit_once('/') {
             Some((folder, _)) => format!("{source} · {folder}"),
             None => source.to_owned(),
+        };
+        Some(match &place.passage.heading {
+            Some(heading) => format!("{heading} · {source}"),
+            None => source,
         })
     }
 
@@ -1119,7 +1132,7 @@ impl Library {
             return false;
         }
         self.visits
-            .restore(self.campaign, place.file.clone(), place.passage);
+            .restore(self.campaign, place.file.clone(), place.passage.clone());
         self.view = place.view.clone();
         self.sorts.insert(self.view.section, place.sort);
         if self.recent_shown.1 != place.recent {

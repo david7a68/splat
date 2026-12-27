@@ -191,8 +191,7 @@ impl State {
     }
 
     pub(crate) fn review_text(root: &mut SplatRoot, board: &str, id: &str) {
-        root.app.lookup.close();
-        root.app.sessions.notes_open = false;
+        root.app.close_panels();
         root.app.page = crate::Page::World;
         root.app
             .world_page

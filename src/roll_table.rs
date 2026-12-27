@@ -151,6 +151,8 @@ mod tests {
             ("d6,Gift;1,a;2–5,b;6,c", Some("1d6")),
             ("Roll,Gift;1–2,a;3,b;4–6,c", Some("1d6")),
             ("2d4,Sum;2-5,a;6-8,b", Some("2d4")),
+            ("Level,Feature;1,a;2,b;3,c;4,d", None),
+            (" LEVEL ,Bonus;1–2,+2;3–4,+3", None),
             ("Roll,Gift;1-2,a;4-6,b", None),
             ("Roll,Gift;1-3,a;4-7,b", None),
             ("Roll,Gift;1-6,a", None),

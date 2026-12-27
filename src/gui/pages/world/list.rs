@@ -426,7 +426,7 @@ pub(super) fn render(
                 .items_center()
                 .gap(theme::XS)
                 .when(filter.is_empty(), |row| {
-                    let words = "Outside these results";
+                    let words = "Not in results";
                     row.child(kit::text::one_line(
                         theme::Type::Small,
                         theme::colors().muted,

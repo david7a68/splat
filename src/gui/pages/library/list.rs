@@ -265,20 +265,24 @@ fn sections_list(
     keys.column("library-sections-keys", "Sections", root, rows, window, cx)
 }
 
-/// The second line of a row: its fault and facts, then where it comes from. The facts are cut first,
-/// and the folder never.
+/// Keep the distinguishing end of the folder. Use the space before it for the source,
+/// and what remains for the facts.
 fn subtitle(line: &RowLine) -> Div {
     kit::list::detail(&line.marked(&line.facts), |rest, color| {
         let part = |words: String| kit::text::one_line(Type::Small, color, words);
-        let folder = line.folder.as_ref();
-        let folder = folder.map(|folder| part(format!(" · {folder}")).flex_none());
-        let source = part(line.source.clone()).flex_none();
+        let words = kit::flex_row()
+            .min_w_0()
+            .child(part(rest.to_owned()).min_w_0())
+            .child(part(line.source.clone()).flex_none().max_w_full());
+        let Some(folder) = &line.folder else {
+            return words.flex_1();
+        };
+        let end = kit::text::path_line(Type::Small, color, format!(" · {folder}"));
         kit::flex_row()
             .flex_1()
             .min_w_0()
-            .child(part(rest.to_owned()).min_w_0())
-            .child(source.max_w(relative(0.5)))
-            .children(folder)
+            .child(words)
+            .child(end.flex_none().max_w_full())
     })
 }
 
@@ -570,7 +574,7 @@ pub(super) fn entries_column(
         line.items_center().child(heading).into_any_element()
     };
     let words = |words: String| kit::text::one_line(Type::Small, colors().muted, words);
-    let outside = library.outside();
+    let outside = library.outside_label();
     let mut column = kit::v_flex()
         .size_full()
         .child(search)
@@ -640,7 +644,9 @@ pub(super) fn entries_column(
             .height(height)
             .selected(open)
             .unsaved(unsaved && !columns.table)
-            .only_words(!columns.table)
+            .only_words(
+                !columns.table && entry.line.source.is_empty() && entry.line.folder.is_none(),
+            )
             .child(content)
             .children(columns.cells(&entry))
             .drags(entry.file.map(ghost));

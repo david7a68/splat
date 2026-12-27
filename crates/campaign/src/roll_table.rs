@@ -347,7 +347,12 @@ pub fn implied_marker(rows: &[Vec<String>]) -> Option<Marker> {
     if rows.len() < 3 {
         return None;
     }
-    let dice = match header_dice(rows.first()?.first()?) {
+    // A class progression can cover every face of a d20. Only a marker makes it rollable.
+    let header = rows.first()?.first()?;
+    if header.trim().eq_ignore_ascii_case("level") {
+        return None;
+    }
+    let dice = match header_dice(header) {
         Some(dice) => dice,
         None => {
             let high = |row: &Vec<String>| Some(parse_range(row.first()?)?.1);

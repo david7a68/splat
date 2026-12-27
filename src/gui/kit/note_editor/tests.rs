@@ -2422,6 +2422,21 @@ fn find_and_replace_in_the_note() {
             }
         }
         let picture = bench.capture_pixels(&format!("note-editor__19-{mark}-on-grounds__1200x800"));
+        if mark != "match" {
+            let at = bench.at(boxes.find("\n\n").unwrap() + 1);
+            let c = crate::gui::theme::colors();
+            if mark == "passage" {
+                assert!(
+                    bench.has_ink(&picture, at, c.page),
+                    "the empty line needs no mark of its own at {at:?}"
+                );
+            } else {
+                assert!(
+                    bench.has_ink(&picture, at, c.page.blend(c.selection)),
+                    "a selected line break needs a visible cell at {at:?}"
+                );
+            }
+        }
         let shown = inks(&mut bench, &picture).into_iter().zip(&plain);
         let under = reeds
             .iter()

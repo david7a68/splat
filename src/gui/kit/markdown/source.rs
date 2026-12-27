@@ -292,6 +292,12 @@ pub(super) struct Placement {
     pub heights: Rc<RefCell<Heights>>,
 }
 
+/// A selection includes line breaks. A passage marks the words on either side.
+pub(super) enum Tint {
+    Selection,
+    Passage,
+}
+
 #[derive(Default)]
 pub(super) struct Presses {
     hits: RefCell<Vec<Hit>>,
@@ -626,11 +632,18 @@ impl Presses {
         Some(parts.filter(|part| !part.is_empty()).collect())
     }
 
-    pub fn tint(&self, source: &str, range: &Range<usize>, window: &Window) -> Vec<Bounds<Pixels>> {
+    pub fn tint(
+        &self,
+        source: &str,
+        range: &Range<usize>,
+        kind: Tint,
+        window: &Window,
+    ) -> Vec<Bounds<Pixels>> {
         if let Some(letters) = self.cell_letters(range) {
             return letters;
         }
-        let space = kit::measure::width(window, Type::Prose, " ").max(px(3.0));
+        let space = matches!(kind, Tint::Selection)
+            .then(|| kit::measure::width(window, Type::Prose, " ").max(px(3.0)));
         let meets = |bytes: Range<usize>| bytes.start < range.end && range.start < bytes.end;
         let line_break = |line: &Range<usize>| {
             let last = line.end.checked_sub(1).filter(|last| *last >= line.start)?;
@@ -644,21 +657,26 @@ impl Presses {
                     let span = map.shown_span(range);
                     for line in Line::of(layout) {
                         let mut tint = line.part(&span);
-                        let end = map.at(line.bytes.end, true).unwrap_or(hit.range.start);
-                        let rest = end.clamp(hit.range.start, hit.range.end)..hit.range.end;
-                        let ends = source.get(rest.clone()).and_then(|rest| rest.find('\n'));
-                        if !line.wraps && ends.is_some_and(|at| range.contains(&(rest.start + at)))
+                        if let Some(space) = space
+                            && !line.wraps
                         {
-                            let end = line.x(line.bytes.end);
-                            let left = tint.map_or(end, |tint| tint.left());
-                            let size = size(end + space - left, line.height);
-                            tint = Some(Bounds::new(point(left, line.top), size));
+                            let end = map.at(line.bytes.end, true).unwrap_or(hit.range.start);
+                            let rest = end.clamp(hit.range.start, hit.range.end)..hit.range.end;
+                            let ends = source.get(rest.clone()).and_then(|rest| rest.find('\n'));
+                            if ends.is_some_and(|at| range.contains(&(rest.start + at))) {
+                                let end = line.x(line.bytes.end);
+                                let left = tint.map_or(end, |tint| tint.left());
+                                let size = size(end + space - left, line.height);
+                                tint = Some(Bounds::new(point(left, line.top), size));
+                            }
                         }
                         boxes.extend(tint);
                     }
                 }
                 Kind::Row(row, Look::Blank) => {
-                    if line_break(row).is_some_and(|at| range.contains(&at)) {
+                    if let Some(space) = space
+                        && line_break(row).is_some_and(|at| range.contains(&at))
+                    {
                         let cell = size(space, hit.bounds.size.height);
                         boxes.push(Bounds::new(hit.bounds.origin, cell));
                     }

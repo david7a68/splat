@@ -126,6 +126,24 @@ fn lookup_follows_the_grid_and_the_page() {
     shell.expect_lookup(Place::Panel, "the found note is in the panel");
     assert_eq!(scroll(&mut shell).offset().y, px(-240.));
     shell.capture("screen-lookup-grids__01-panel__1920x1080");
+
+    // The first grid has a place for Lookup and no log to take the session's words.
+    shell.press("ctrl-w ctrl-1");
+    shell.click("Encounters");
+    shell.press("ctrl-j");
+    shell.expect_unclipped("Note text");
+    shell.press("ctrl-k");
+    shell.expect_unclipped("Notes (waiting)");
+    shell.click("DM screen");
+    shell.expect_lookup(Place::Tile, "the grid takes Lookup");
+    shell.settle();
+    shell.capture("screen-lookup-grids__02-notes__1920x1080");
+    shell.expect_unclipped("Close Notes");
+    shell.click("Encounters");
+    shell.expect_lookup(Place::Panel, "the panel takes Lookup again");
+    shell.expect_unclipped("Notes (waiting)");
+    shell.press("ctrl-w");
+    shell.expect_unclipped("Close Notes");
 }
 
 #[test]

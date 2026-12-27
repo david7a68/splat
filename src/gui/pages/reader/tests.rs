@@ -593,6 +593,7 @@ fn a_figure_opens_full_size() {
     let picture = |shell: &mut Shell| shell.expect_bounds(FULL_SIZE, "the viewer is open");
     shell.click("The keep");
     let fit = picture(&mut shell);
+    shell.expect_words("Wheel to zoom");
     shell.click("Zoom out");
     wheel(&mut shell, fit.center(), -1.);
     assert_eq!(
@@ -747,6 +748,12 @@ fn reader_tables() {
     );
     let copied = copy(&mut shell);
     assert!(copied.starts_with("Level\tProficiency Bonus\t") && copied.ends_with("\tNinth-slot\n"));
+    // The DM can explicitly ask for a random level.
+    let levels = "| Level | Gift |\n|---|---|\n| 1–2 | A net |\n| 3–4 | A bell |\n";
+    let marked = format!("<!-- splat:rolls key=gifts dice=1d4 -->\n\n{levels}");
+    show_words(&mut shell, "level-roll", MEASURE, marked);
+    shell.expect_unclipped("Roll 1d4");
+    shell.expect_unclipped("Your roll for Gifts");
 }
 
 /// A jump goes to its heading, also far away and before a picture above it has its size. The
@@ -1390,4 +1397,19 @@ fn a_picture_that_cannot_be_read_says_so_in_the_note() {
         shell.has_text(|words| words.contains("Cannot read image")),
         "the note says that Splat cannot read the picture"
     );
+    let explains = |shell: &mut Shell| {
+        shell.has_text(|words| words.contains("map.png") && words.contains("F5"))
+    };
+    let in_note = explains(&mut shell);
+    shell.click("The keep");
+    shell.capture("reader-figure-unreadable-viewer");
+    shell.expect_unclipped("Close");
+    assert!(!shell.has_text(|words| words.contains("Wheel to zoom")));
+    shell.expect_no_target("Zoom in", "there is no picture to zoom");
+    assert!(
+        in_note && explains(&mut shell),
+        "name the file and how to retry in both places"
+    );
+    shell.press("escape");
+    shell.expect_unclipped("The keep");
 }

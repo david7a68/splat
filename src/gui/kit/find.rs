@@ -349,6 +349,27 @@ pub(super) struct Marks {
     pub inner: Option<usize>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mark {
+    Passage,
+    Match,
+    InPassage,
+    Current,
+}
+
+impl Marks {
+    pub(super) fn mark(&self, at: usize, passage: Option<&Range<usize>>) -> Mark {
+        let bytes = &self.found[at].bytes;
+        if self.current == Some(at) {
+            Mark::Current
+        } else if passage.is_some_and(|p| p.start < bytes.end && bytes.start < p.end) {
+            Mark::InPassage
+        } else {
+            Mark::Match
+        }
+    }
+}
+
 impl FindHandle {
     fn state(&self) -> RefMut<'_, State> {
         self.0.borrow_mut()
@@ -1050,18 +1071,27 @@ impl Element for Searched {
 }
 
 /// Keep the same ground under the words on a page, in code and in a selected row.
-/// An extra edge distinguishes the current match even without colour.
-pub(super) fn mark(bounds: Bounds<Pixels>, current: bool, window: &mut Window) {
+/// A heavier line separates a match from a passage. Only the current match has a top edge.
+pub(super) fn mark(mut bounds: Bounds<Pixels>, kind: Mark, window: &mut Window) {
     let c = colors();
-    let (top, bottom) = if current {
-        (HAIRLINE_WIDTH, UNDERLINE_WIDTH)
-    } else {
-        (px(0.0), HAIRLINE_WIDTH)
+    let none = px(0.);
+    let (top, bottom, side) = match kind {
+        Mark::Current => (HAIRLINE_WIDTH, UNDERLINE_WIDTH, none),
+        Mark::InPassage => {
+            // Short ends distinguish adjacent matches within a passage.
+            window.paint_quad(gpui::fill(bounds, c.found));
+            let height = XS.min(bounds.size.height);
+            bounds.origin.y = bounds.bottom() - height;
+            bounds.size.height = height;
+            (none, UNDERLINE_WIDTH, HAIRLINE_WIDTH)
+        }
+        Mark::Passage | Mark::Match => (none, HAIRLINE_WIDTH, none),
     };
     let edges = gpui::Edges {
         top,
         bottom,
-        ..Default::default()
+        left: side,
+        right: side,
     };
     window.paint_quad(
         gpui::fill(bounds, c.found)
@@ -1070,17 +1100,20 @@ pub(super) fn mark(bounds: Bounds<Pixels>, current: bool, window: &mut Window) {
     );
 }
 
-/// Paints the box of each match, and says which are of the current one.
-pub(super) fn tint(boxes: impl Iterator<Item = (Bounds<Pixels>, bool)>, window: &mut Window) {
-    let mut whole: Option<Bounds<Pixels>> = None;
-    for (bounds, current) in boxes {
-        if current {
-            whole = Some(whole.map_or(bounds, |whole| whole.union(&bounds)));
-        }
-        mark(bounds, current, window);
+pub(super) fn current(boxes: &[(Bounds<Pixels>, Mark)]) -> Option<Bounds<Pixels>> {
+    boxes
+        .iter()
+        .filter_map(|&(part, mark)| (mark == Mark::Current).then_some(part))
+        .reduce(|all, part| all.union(&part))
+}
+
+/// Paint every visible match. Report the same bounds that scrolling uses.
+pub(super) fn tint(boxes: &[(Bounds<Pixels>, Mark)], window: &mut Window) {
+    for &(bounds, kind) in boxes {
+        mark(bounds, kind, window);
     }
     #[cfg(test)]
-    if let Some(whole) = whole {
+    if let Some(whole) = current(boxes) {
         super::probe::note_match(whole, window);
     }
 }

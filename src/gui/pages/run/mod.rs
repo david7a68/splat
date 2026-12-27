@@ -141,15 +141,14 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         && root.side_width(window, cx).is_some()
         && compact(root.page_width(window, cx), window.viewport_size().width)
     {
-        root.app.sessions.notes_open = false;
-        root.app.notes_gave_way = false;
+        root.app.close_notes();
         root.app.lookup.make_room_for_run();
     }
     // The window uncovers waiting Notes after this poll. Only take the keyboard
     // for the fight when the last panel closes.
     let side_open = root.app.lookup.place() == crate::lookup::Place::Panel
         || root.app.sessions.notes_open
-        || root.app.notes_gave_way;
+        || root.app.notes_waiting();
     if std::mem::replace(&mut root.pages.run.side_open, side_open) && !side_open {
         window.focus(&root.focus, cx);
     }

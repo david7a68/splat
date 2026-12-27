@@ -34,7 +34,7 @@ pub(crate) use tile::{ProseSize, TileProse};
 #[cfg(test)]
 pub(crate) use viewer::FULL_SIZE;
 pub use viewer::{PictureForm, image_preview};
-pub(crate) use viewer::{framed_image, picture};
+pub(crate) use viewer::{framed_error, framed_image, image_error, picture};
 
 use super::find::{FindHandle, Found, Marks, Query, Replacer};
 use super::{child, v_flex};

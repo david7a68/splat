@@ -557,7 +557,7 @@ impl Label {
     }
 
     /// The boxes of the matches in these words, and if each is of the current one.
-    fn matches(&self, marks: &find::Marks) -> Vec<(Bounds<Pixels>, bool)> {
+    fn matches(&self, marks: &find::Marks) -> Vec<(Bounds<Pixels>, find::Mark)> {
         let text = self.text.layout();
         let lines = Drawn::of(text);
         let mut all = Vec::new();
@@ -567,10 +567,11 @@ impl Label {
             };
             let from = all.len();
             let boxes = Drawn::parts(&lines, range);
-            all.extend(boxes.map(|part| (part, marks.current == Some(at))));
+            let mark = marks.mark(at, None);
+            all.extend(boxes.map(|part| (part, mark)));
             // An ellipsis stands for these words.
             if all.len() == from {
-                all.push((text.bounds(), marks.current == Some(at)));
+                all.push((text.bounds(), mark));
             }
         }
         all
@@ -598,9 +599,7 @@ impl Label {
         let marks = self.found.as_ref().and_then(|found| found.marks());
         let marks = marks.filter(|marks| marks.reveal && marks.current.is_some());
         if let Some((found, marks)) = self.found.as_ref().zip(marks) {
-            let boxes = self.matches(&marks).into_iter();
-            let boxes = boxes.filter_map(|(part, current)| current.then_some(part));
-            found.shows(boxes.reduce(|all, part| all.union(&part)), window, cx);
+            found.shows(find::current(&self.matches(&marks)), window, cx);
         }
     }
 
@@ -762,7 +761,7 @@ impl Element for Label {
         cx: &mut App,
     ) {
         if let Some(marks) = self.found.as_ref().and_then(|found| found.marks()) {
-            find::tint(self.matches(&marks).into_iter(), window);
+            find::tint(&self.matches(&marks), window);
         }
         if let Some(hit) = self.hit {
             paint(state(window, cx), hit, window);

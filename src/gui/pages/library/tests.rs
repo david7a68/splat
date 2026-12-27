@@ -1498,6 +1498,44 @@ fn library_scope() {
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Cinder Wolf"));
     shell.capture("library-scope__05-compare-in-lookup__1200x800");
 
+    // A failed read must fit the same place as the creature's picture, above its stats.
+    let art = package_folder(&mut shell).join("Art/cinder-wolf.png");
+    let original = std::fs::read(&art).unwrap();
+    std::fs::write(&art, "Half of a sync").unwrap();
+    shell.press("f5");
+    shell.settle();
+    let frame = shell.expect_unclipped("Cinder Wolf");
+    let (words, message) = shell
+        .drawn_words()
+        .into_iter()
+        .find(|(words, _)| words.contains("Cannot read image"))
+        .expect("the damaged picture has a visible reason");
+    assert!(
+        message.top() >= frame.top()
+            && message.bottom() <= frame.bottom()
+            && message.left() >= frame.left()
+            && message.right() <= frame.right(),
+        "the error must fit the art box: {words:?} {message:?} in {frame:?}"
+    );
+    // Show the full stat block too. At 800 px high its last line needs the scroll bar.
+    shell.resize(1920., 1080.);
+    shell.capture("library-scope__05a-damaged-art__1920x1080");
+    shell.resize(1200., 800.);
+    let frame = shell.expect_unclipped("Cinder Wolf");
+    shell.hint_at(frame.center(), "cinder-wolf.png");
+    shell.expect_contains("press F5");
+    std::fs::write(&art, original).unwrap();
+    shell.press("f5");
+    shell.settle();
+    let at = shell.expect_unclipped("Cinder Wolf").center();
+    let shot = shell.screenshot();
+    let scale = shot.width() as f32 / f32::from(shell.size().width);
+    let ink = shot.get_pixel(
+        (f32::from(at.x) * scale) as u32,
+        (f32::from(at.y) * scale) as u32,
+    );
+    assert!(ink[0] > 160 && ink[2] < 80, "F5 restores the wolf: {ink:?}");
+
     // With two packages of one name, the closed menu says which one the list shows.
     let first = package_folder(&mut shell);
     let (second, _) = same_name_package(&mut shell);
@@ -3545,12 +3583,39 @@ fn open_found(shell: &mut Shell, name: &str) {
     shell.expect_library_entry(name);
 }
 
+/// Check the painted source, both before and while the row shows its menu.
+fn row_source(shell: &mut Shell, title: &str, source: &str) -> (gpui::Pixels, bool) {
+    let name = shell.target_starting(&format!("{title} · "));
+    let row = shell.expect_unclipped(&name);
+    let clear = |shell: &mut Shell, edge| {
+        shell.drawn_words().iter().any(|(words, at)| {
+            row.contains(&at.center()) && words.ends_with(source) && at.right() <= edge
+        })
+    };
+    let before = clear(shell, row.right());
+    crate::gui::pages::reader::tests::rest_pointer(shell, row.center());
+    let menu = shell.expect_unclipped(&format!("More actions for {name}"));
+    (row.size.width, before && clear(shell, menu.left()))
+}
+
 #[test]
 fn stat_formats() {
     let mut shell = Shell::small("stat-formats", Seed::Formats);
     library(&mut shell);
     open_found(&mut shell, "Slate Wolf");
     shell.capture("stat-formats__01-schema-2-creature-library__960x640");
+    let source = |shell: &mut Shell| row_source(shell, "Slate Wolf", "Campaign");
+    let mut widths = vec![source(&mut shell)];
+    for (width, height) in [
+        (960., 1080.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+    ] {
+        shell.resize(width, height);
+        widths.push(source(&mut shell));
+        shell.capture_step("stat-formats__01-schema-2-creature-library");
+    }
     let mut shell = Shell::new("stat-formats", Seed::Formats);
     library(&mut shell);
     open_found(&mut shell, "Slate Wolf");
@@ -3564,6 +3629,15 @@ fn stat_formats() {
     shell.expect_bounds("Bite", "Bite rolls");
     assert!(shell.has_target("File and source"));
     shell.capture("stat-formats__01-schema-2-creature-library__1200x800");
+    widths.push(source(&mut shell));
+    assert!(
+        widths.iter().all(|(_, clear)| *clear),
+        "the menu must clear Campaign at all sizes: {widths:?}"
+    );
+    assert!(
+        widths[2].0 > widths[5].0,
+        "more room for the facts at desktop width: {widths:?}"
+    );
     shell.click(&modifier);
     let rolled = |shell: &mut Shell| {
         let line = shell.expect_unclipped("Roll result");
@@ -4819,6 +4893,18 @@ fn library_navigation() {
         top(&mut shell);
         shell.expect_library_entry("Ash Exposure");
     }
+    shell.press("alt-right");
+    shell.expect_library_entry("Ashfall");
+    open_row(&mut shell, "Ash Exposure · ");
+    shell.screen_reader();
+    shell.right_click("Go back");
+    shell.capture_step("library-navigation__02-visits-to-the-spell");
+    for heading in ["Recovery", "Embers"] {
+        let source = format!("{heading} · Ashen Marches · Spells");
+        shell.expect_words(&source);
+        shell.accessible("MenuItem", &format!("Ashfall · Library. {source}"));
+    }
+    shell.press("escape");
     search(&mut shell, "ash exposure");
     shell.click(Query::link("Watch by id"));
     shell.expect_library_entry("Ashfall");
@@ -4997,6 +5083,11 @@ fn share_to_package() {
     shell
         .expect_contains("Copied “Watch Orders”, “Captain Varra” to Ashen Marches/Watch/Captains.");
     shell.capture("share-to-package__03-shared-copy-created__1200x800");
+    let outside = "Outside these results: Ashen Marches · Watch Orders";
+    assert!(
+        shell.drawn_words().iter().any(|(line, _)| line == outside),
+        "the notice identifies the copy as well as the visible original"
+    );
     scope(&mut shell, "Ashen Marches");
     search(&mut shell, "Watch Orders");
     open_row(&mut shell, "Watch Orders · ");
@@ -6409,6 +6500,11 @@ fn builtin_reader_text() {
     assert!(text.contains("Wizard Spell List"), "{text}");
     assert!(text.contains("Wizard Progression"), "{text}");
     assert_eq!(text.matches("Wizard Features").count(), 1, "{text}");
+    shell.expect_no_target("Roll 1d20", "a level progression is not a die");
+    shell.expect_no_target(
+        "Your roll for Proficiency bonus",
+        "the bonus goes with a level",
+    );
     assert!(text.contains("Core Wizard Traits"), "{text}");
     assert!(text.contains("(A) 2 Daggers"), "{text}");
     let text = reader_text(&mut shell, "College of Lore");
@@ -6557,6 +6653,7 @@ fn comparing_creatures_keeps_each_readers_count() {
 #[test]
 fn reader_more_follows_the_open_file() {
     let mut previous_editor = px(0.);
+    let mut sources = Vec::new();
     for (w, h) in [
         (960, 640),
         (960, 1080),
@@ -6566,7 +6663,9 @@ fn reader_more_follows_the_open_file() {
         (3840, 2160),
     ] {
         let mut shell = Shell::sized("library-more", Seed::Campaign, w as f32, h as f32);
-        let editor_beside_lookup = |shell: &mut Shell, previous: &mut gpui::Pixels| {
+        let mut editor_beside_lookup = |shell: &mut Shell, previous: &mut gpui::Pixels| {
+            sources.push(row_source(shell, "Cinder Wolf", "Ashen Marches"));
+            shell.capture_step("library-more__source-on-hover");
             reader_action(shell, "Markdown");
             assert!(shell.library_source_open());
             let editor = shell.expect_unclipped("Markdown editor");
@@ -6732,4 +6831,9 @@ fn reader_more_follows_the_open_file() {
             shell.expect_no_target(&undo, "Undo ends the addition");
         }
     }
+    assert_eq!(sources.len(), 6);
+    assert!(
+        sources.iter().all(|(_, clear)| *clear),
+        "show all of Ashen Marches clear of the menu at all sizes: {sources:?}"
+    );
 }

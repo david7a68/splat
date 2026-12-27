@@ -313,8 +313,9 @@ order wins. Missing or invalid tables fall back to the built-in lists.
 
 A table rolls in World and Lookup when its first column holds a die's ranges
 (`1-2`, `3`, `4-6`) that cover every result, or when its header names the dice
-(`d6`). Loot, journeys and the NPC generator need the table's key: select
-**Add to roll tables** under the table, and Splat writes a roll marker above
+(`d6`). A first column headed **Level** rolls only with a marker.
+Loot, journeys and the NPC generator need the table’s key. Select
+**Add to roll tables** under a rollable table, and Splat writes a roll marker above
 it. You can also write the marker yourself. Use numbers or ranges in the first
 column and cover every result the dice can roll.
 
