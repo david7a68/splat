@@ -559,8 +559,8 @@ pub(super) fn conditions(
     let exhaustion = editor.exhaustion.as_ref();
     let boxes = editor.conditions.as_ref()?.iter().map(|(id, name, on)| {
         let label = splat_content::combat::condition_label(name, exhaustion.map(|step| step.value));
-        let tick = host.tick(Field::Condition(*id, name), label, *on, cx);
-        tick.name(*name).blocked(blocked)
+        host.tick(Field::Condition(*id, name), label, *on, cx)
+            .blocked(blocked)
     });
     let boxes = condition_boxes(boxes.collect(), window);
     let columns = (LABEL, Pixels::ZERO);

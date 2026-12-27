@@ -738,7 +738,6 @@ fn conditions(
         let id = name_id(format!("changes-condition:{name}:{key}"));
         let label = splat_content::combat::condition_label(name, level.filter(|_| on));
         let button = kit::Button::quiet(id, label)
-            .name(name)
             .icon(if on { icons::OK } else { icons::ADD })
             .density(Density::Read)
             .selected(on)

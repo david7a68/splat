@@ -335,6 +335,7 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     give(&mut shell, CASTER, "Exhaustion 4");
     let partial = both(&mut shell);
     shell.expect_unclipped("label:Exhaustion");
+    shell.expect_accessible_toggle("Button", "Exhaustion", "False");
     shell.expect_no_target("label:Exhaustion 4", "the button does not give level 4");
     shell.expect_words("1 of 2 targets at level 4");
     shell.capture("encounter-run__08b-partial-exhaustion__1200x800");
@@ -360,6 +361,10 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         give(&mut shell, &name, words);
         assert!(both(&mut shell)[0].contains(words));
         shell.expect_unclipped(label);
+        let spoken = label.strip_prefix("label:").unwrap();
+        shell.expect_accessible_toggle("Button", spoken, "True");
+        shell.press("left e x");
+        shell.expect_accessible_focus(spoken);
         on_run(&mut shell, |run| {
             run.undo();
         });
@@ -2041,6 +2046,10 @@ fn a_linked_player_plays_from_the_sheet() {
         );
     });
     shell.capture("run-sync-states__05-correct-sync-editor__1200x1600");
+    shell.screen_reader();
+    shell.click_through(&["Sheet conditions", "Exhaustion"]);
+    shell.expect_accessible_toggle("CheckBox", "Exhaustion 1", "True");
+    shell.click("Exhaustion 1");
 
     // The death saves are the fight's. At 0 HP they show once, in the head, and move no tab.
     shell.click("Close Edit");
@@ -2464,10 +2473,12 @@ fn effects_and_counters_act_on_their_own_row() {
     }
     assert!(states(&mut shell, CASTER).contains("Exhaustion (6)"));
     shell.expect_unclipped("label:Exhaustion 6");
+    shell.expect_accessible_toggle("Button", "Exhaustion 6", "True");
     shell.capture("encounter-run__exhaustion__1200x800");
     shell.click("Lower exhaustion");
     assert!(states(&mut shell, CASTER).contains("Exhaustion (5)"));
     shell.expect_unclipped("label:Exhaustion 5");
+    shell.expect_accessible_toggle("Button", "Exhaustion 5", "True");
     while turn(&mut shell).as_deref() != Some(CASTER) {
         shell.click("Next turn");
     }

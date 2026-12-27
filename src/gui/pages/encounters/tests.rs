@@ -2469,6 +2469,11 @@ fn a_group_is_edited_and_saved() {
     assert_eq!(shell.group_dirty(), Some(true));
     shell.click(&member("change", ""));
     shell.click_starting("More changes");
+    shell.screen_reader();
+    let tick = format!("id:changes-condition:Exhaustion:{captain}");
+    shell.click(&tick);
+    shell.expect_accessible_toggle("Button", "Exhaustion 1", "True");
+    shell.click(&tick);
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Add"));
     shell.click("Done with changes");
@@ -2971,12 +2976,15 @@ fn a_rows_changes_are_edited_in_its_form() {
     });
     assert!(level.iter().any(|name| name == "Exhaustion 4"));
     let tick = format!("id:changes-condition:Exhaustion:{key}");
+    shell.screen_reader();
     shell.scroll_into_view(&tick);
     shell.expect_unclipped("Exhaustion 4");
+    shell.expect_accessible_toggle("Button", "Exhaustion 4", "True");
     shell.capture("run-overrides__exhaustion__1200x800");
     shell.click(&tick);
     shell.expect_no_target("Exhaustion 4", "removing it ends the level");
     shell.expect_unclipped("Exhaustion");
+    shell.expect_accessible_toggle("Button", "Exhaustion", "False");
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Add"));
     assert_eq!(

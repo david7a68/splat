@@ -2150,12 +2150,16 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.click_through(&["Exhaustion", "Poisoned"]);
     shell.replace_in("Exhaustion level", "2");
     shell.press("ctrl-s");
+    shell.screen_reader();
     shell.expect_unclipped("Exhaustion 2");
+    shell.expect_accessible_toggle("CheckBox", "Exhaustion 2", "True");
     let card = shell.target_starting("Bex Hand · ");
     let has = |card: &str| ["Poisoned", "Exhaustion (2)"].map(|name| card.contains(name));
     assert_eq!(has(&card), [true; 2], "{card}");
     shell.capture("signed-in__10-hand-conditions__960x640");
-    shell.click_through(&["Poisoned", "Poisoned", "Exhaustion", "Exhaustion"]);
+    shell.click_through(&["Poisoned", "Poisoned", "Exhaustion 2"]);
+    shell.expect_accessible_toggle("CheckBox", "Exhaustion", "False");
+    shell.click("Exhaustion");
     let unsaved = shell.read_app(|app| app.party.by_hand.dirty());
     assert!(!unsaved, "off and on again is no change");
     // One level up and back again gives the words of the note.
@@ -2186,7 +2190,7 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.reload_from_disk();
     shell.click("Party");
     shell.scroll_into_view("Poisoned");
-    shell.click_through(&["Exhaustion", "Poisoned"]);
+    shell.click_through(&["Exhaustion 2", "Poisoned"]);
     shell.press("ctrl-s");
     let card = shell.target_starting("Bex Hand · ");
     assert_eq!(has(&card), [false; 2], "{card}");
@@ -2656,13 +2660,17 @@ fn one_open_layer_is_one_act() {
     shell.expect_words("1 spent, limit unknown");
     // The tick, the level and the summary of the sheet are one value.
     shell.expect_words("Sheet: Exhaustion 2");
+    shell.screen_reader();
     shell.click("Change conditions");
     shell.expect_unclipped("Exhaustion 2");
+    shell.expect_accessible_toggle("CheckBox", "Exhaustion 2", "True");
     shell.click("Increase Exhaustion level");
     shell.expect_unclipped("Exhaustion 3");
+    shell.expect_accessible_toggle("CheckBox", "Exhaustion 3", "True");
     shell.expect_words("Sheet: Exhaustion 3");
     shell.capture("party-one-act__exhaustion__1200x800");
-    shell.click("Exhaustion");
+    shell.click("Exhaustion 3");
+    shell.expect_accessible_toggle("CheckBox", "Exhaustion", "False");
     shell.press("escape");
     assert_eq!(
         values(&mut shell, "conditions", "4"),
