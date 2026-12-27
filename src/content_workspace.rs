@@ -4823,6 +4823,13 @@ mod tests {
             "- **[x] P**".to_owned(),
             "- **[x]** P".to_owned(),
             "- [x] **P**".to_owned(),
+            "- [x] [P](P.md)".to_owned(),
+            "- [x] [Guide](splat:p)".to_owned(),
+            "- **[x] P**  ".to_owned(),
+            "**- [x] P**".to_owned(),
+            "- [x] **_P_**".to_owned(),
+            "- *[x]* *P*".to_owned(),
+            "- [x] ==Guide==".to_owned(),
             "- [x] [x] P".to_owned(),
             format!("- [x] ^{package}"),
             "- ~~[x] P~~".to_owned(),
@@ -4929,6 +4936,10 @@ mod tests {
             "- See [x] P".to_owned(),
             "- [x] [Homebrew] Monsters".to_owned(),
             "- [x] Import [Tome](url)".to_owned(),
+            "- [ ] [P](P.md)".to_owned(),
+            format!("- [x] [P](P.md) ^{q}"),
+            "- [x] **_[[Q|P]]_**".to_owned(),
+            "- ==[x] Q==  ".to_owned(),
             "- **[x] [[Q|P]]**".to_owned(),
             "- [x] **[[Q|P]]**".to_owned(),
             "- [x] [x] Q".to_owned(),
@@ -5009,6 +5020,8 @@ mod tests {
             ("name", "**P**"),
             ("dash", "- P"),
             ("title", "[Homebrew] P"),
+            ("markdown", "[P](P.md)"),
+            ("highlight", "==Guide=="),
         ] {
             let literal =
                 crate::library::create_module(&root.path().join(folder), name, folder).unwrap();

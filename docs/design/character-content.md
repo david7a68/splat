@@ -216,11 +216,12 @@ anything by themselves. `campaign_package::apply` carries out the ticked changes
   in doubt. The same applies to an escaped or formatted box, a damaged tick,
   a broken package link or ID and an entry list with a fault. An empty box
   stays clear even after a second list mark. A name can include bracketed
-  words, as in `[Homebrew] Monsters` or `Book [II]`. A full name that matches a
-  package takes priority over possible formatting. If a checked name ends in
-  a package ID without its `^`, the review holds a return from that package unless
-  the full name matches a real package. A link in ordinary list text does not
-  affect the choice.
+  words, as in `[Homebrew] Monsters` or `Book [II]`. When the whole name is a
+  Markdown link such as `[Guide](Guide.md)`, Splat cannot rule out its target.
+  A matching package name takes priority over a link or formatting marks.
+  If a checked name ends in a package ID without its `^`, the review holds a
+  return from that package unless the full name matches a real package.
+  A link in ordinary list text does not affect the choice.
   When a selected entry is missing, ambiguous or belongs to another package,
   the review holds returns from the package that lists it under `Only:`. It keeps
   direct choices and the entries they require. The review names the file and line
