@@ -449,8 +449,7 @@ fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
     let words = root.app.sessions.folder_fault();
     let words = words.unwrap_or_else(|| NO_FOLDER.to_owned());
     let message = kit::Message::new(kit::Tone::Warning, words).action(edit_folder(cx));
-    let column = kit::v_flex().items_start().max_w(theme::READER_MEASURE);
-    column.child(message).into_any_element()
+    message.into_any_element()
 }
 
 fn edit_folder(cx: &Context<SplatRoot>) -> kit::Button {

@@ -447,6 +447,11 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     fn read_file(&mut self) -> Result<OnDisk, Refused> {
+        let folder_back = || {
+            self.path
+                .parent()
+                .is_some_and(|dir| fs::read_dir(dir).is_ok())
+        };
         if let Some(campaign) = &self.campaign
             && let Err(error) = campaign.note_access(&self.path)
         {
@@ -460,6 +465,16 @@ impl<F: NoteFile> FileDraft<F> {
                 _ => return Err(Refused::NotSaved(error.words())),
             };
             if matches!(check.try_exists(), Ok(false)) {
+                // The folder can return under another owner before its file returns.
+                if let NoteAccessError::Refused(why) = &error
+                    && let DraftState::Missing {
+                        problem: Some(problem @ Failure::FolderGone(_)),
+                        ..
+                    } = &mut self.state
+                    && folder_back()
+                {
+                    *problem = Failure::Read(why.clone());
+                }
                 return Err(Refused::Missing(error.words()));
             }
             return Err(match error {
@@ -469,10 +484,9 @@ impl<F: NoteFile> FileDraft<F> {
         }
         // An owner can accept a path even when a nested folder is gone.
         if let DraftState::Missing { problem, .. } = &mut self.state {
-            let folder = self.path.parent();
             problem.take_if(|failure| match failure {
                 Failure::Read(_) => true,
-                Failure::FolderGone(_) => folder.is_some_and(|dir| fs::read_dir(dir).is_ok()),
+                Failure::FolderGone(_) => folder_back(),
                 Failure::Write(_) => false,
             });
         }

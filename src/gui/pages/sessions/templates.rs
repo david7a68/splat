@@ -24,19 +24,32 @@ pub(super) fn render(
 ) -> AnyElement {
     let width = root.page_width(window, cx);
     let narrow = width < super::TWO_COLUMNS_FROM;
-    if let Some(why) = root.app.sessions.template_error()
-        && root.app.sessions.editor_draft(true).is_none()
-        && !root.app.sessions.gv_new_template_open()
-    {
-        return kit::v_flex()
-            .items_start()
-            .child(back_to_sessions(cx))
-            .child(read_fault(why.to_owned(), cx))
-            .into_any_element();
-    }
+    let sessions = &root.app.sessions;
+    let held = sessions.editor_draft(true).is_some() || sessions.gv_new_template_open();
+    let list_only = narrow && sessions.templates_list_only;
+    let fault = sessions.template_error().map(|why| {
+        // Retry takes the list’s keyboard stop until its rows return.
+        let focus = root.pages.sessions.template_keys.focus_handle(cx);
+        let mut message =
+            kit::Message::new(kit::Tone::Error, why.to_owned()).action(retry(cx).track(&focus));
+        if held && list_only {
+            let label = if sessions.gv_new_template_open() {
+                "Return to new template"
+            } else {
+                "Return to editor"
+            };
+            message = message.action(kit::Button::quiet("template-return", label).on_click(
+                kit::clicked(cx, |root| {
+                    root.app.sessions.templates_list_only = false;
+                    root.pages.sessions.focus_template = true;
+                }),
+            ));
+        }
+        message
+    });
     let template = root.app.sessions.open_template();
-    if narrow && root.app.sessions.templates_list_only {
-        return list(root, window, cx);
+    if list_only || (fault.is_some() && !held) {
+        return list(root, fault, window, cx);
     }
     let editor = editor(root, template, window, cx);
     if narrow {
@@ -49,10 +62,11 @@ pub(super) fn render(
         return kit::v_flex()
             .size_full()
             .child(kit::button::flush_toolbar(back))
+            .children(fault)
             .child(div().flex_1().min_h_0().child(editor))
             .into_any_element();
     }
-    let list = list(root, window, cx);
+    let list = list(root, fault, window, cx);
     let widths = super::LIST_MIN..super::LIST_MAX;
     let size = kit::EdgeColumn::list(kit::edge::TEMPLATES, super::LIST_WIDTH, widths);
     kit::ListDetail::new("template-columns", size, list)
@@ -68,7 +82,16 @@ fn delete_word(name: &str) -> &'static str {
     }
 }
 
-fn list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn list(
+    root: &mut SplatRoot,
+    fault: Option<kit::Message>,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let pane = kit::Pane::new("template-list").header(back_to_sessions(cx).pb(S));
+    if let Some(fault) = fault {
+        return pane.child(fault).into_any_element();
+    }
     let sessions = &root.app.sessions;
     let chosen = sessions.template.clone();
     let chosen = chosen.filter(|_| !sessions.gv_new_template_open());
@@ -142,9 +165,7 @@ fn list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let lines = lines.collect();
     let list = keys.column("template-list", "Templates", root, lines, window, cx);
     let list = kit::scroll_column("template-list-scroll", list);
-    kit::Pane::new("template-list")
-        .fixed()
-        .header(back_to_sessions(cx).pb(S))
+    pane.fixed()
         .child(div().flex_1().min_h_0().child(list))
         .into_any_element()
 }
@@ -156,16 +177,16 @@ fn back_to_sessions(cx: &mut Context<SplatRoot>) -> gpui::Div {
     kit::button::flush_toolbar(back)
 }
 
+fn retry(cx: &mut Context<SplatRoot>) -> kit::Button {
+    kit::Button::quiet("template-retry", "Try again").on_click(kit::clicked(cx, |root| {
+        root.app.sessions.gv_retry_templates()
+    }))
+}
+
 pub(super) fn read_fault(why: String, cx: &mut Context<SplatRoot>) -> gpui::Div {
     kit::v_flex()
         .child(kit::Message::new(kit::Tone::Error, why))
-        .child(kit::button::line([kit::Button::quiet(
-            "template-retry",
-            "Try again",
-        )
-        .on_click(kit::clicked(cx, |root| {
-            root.app.sessions.gv_retry_templates()
-        }))]))
+        .child(kit::button::line([retry(cx)]))
 }
 
 fn editor(
@@ -178,24 +199,19 @@ fn editor(
     let focus = std::mem::take(&mut root.pages.sessions.focus_template);
     let index = current_types(&root.app.lookup);
     let pane = if let Some(form) = new_form {
-        let owns_save = super::form::owns_save(root);
-        kit::Pane::new("template").child(new_template(form, index.as_deref(), focus, owns_save, cx))
+        kit::Pane::new("template").child(new_template(root, form, index.as_deref(), focus, cx))
     } else if let Some(name) = template {
-        let listed = root.app.sessions.listed_template(&name).cloned();
-        let purpose = listed
-            .as_ref()
-            .map(|template| template.purpose(index.as_deref()));
+        let listed = root.app.sessions.editor_template(&name);
+        let purpose = listed.map(|template| template.purpose(index.as_deref()));
         let world = purpose == Some(TemplateUse::World);
-        let own = listed
-            .as_ref()
-            .is_some_and(|template| template.path.is_some());
+        let own = listed.is_some_and(|template| template.path.is_some());
         let line = kit::h_flex()
             .gap(L)
             .min_h(Density::Scan.control())
             .child(kit::text(Type::Section, colors().text, name.clone()).flex_1());
         let (line, words) = match (
             root.app.sessions.editor_draft(true).is_some(),
-            listed.map(|template| template.body),
+            listed.map(|template| &template.body),
         ) {
             (true, _) => template_editor(root, line, (name, world), focus, window, cx),
             (false, Some(Ok(body))) if !own => {
@@ -209,13 +225,13 @@ fn editor(
                     }));
                 let line = line.max_w(theme::READER_MEASURE);
                 let line = line.child(kit::status(&read_only)).child(customize);
-                let text = kit::markdown("template-preview", body.source).written();
+                let text = kit::markdown("template-preview", body.source.clone()).written();
                 let text = div().max_w(theme::READER_MEASURE).child(text);
                 let text = kit::scroll_column("template-built-in", text);
                 (line, text.into_any_element())
             }
             (false, body) => {
-                let why = body.and_then(Result::err);
+                let why = body.and_then(|body| body.as_ref().err()).cloned();
                 let why = why.unwrap_or_else(|| format!("Could not open {name}.md."));
                 (line, read_fault(why, cx).into_any_element())
             }
@@ -312,13 +328,12 @@ fn template_editor(
             toggle.toggle_source(window, cx);
         });
     let fields = insert_field(world, &path, &handle, cx);
-    let delete = kit::Button::quiet("template-delete", delete_word(&name)).on_click(kit::clicked(
-        cx,
-        move |root| {
+    let delete = kit::Button::quiet("template-delete", delete_word(&name))
+        .blocked(root.app.sessions.template_action_blocked())
+        .on_click(kit::clicked(cx, move |root| {
             let seen = root.app.sessions.template_print(&name);
             root.app.sessions.gv_delete_template(&name, seen)
-        },
-    ));
+        }));
     let line = line.flex_wrap().child(status).child(fields);
     let line = line.child(source).child(delete);
     let (edited, stepped) = (path.clone(), path.clone());
@@ -361,17 +376,22 @@ pub(super) fn create_template(root: &mut SplatRoot) {
 }
 
 fn new_template(
+    root: &SplatRoot,
     form: NewTemplate,
     index: Option<&ContentIndex>,
     focus: bool,
-    owns_save: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let file = form.file();
     let shared = file
         .as_ref()
         .is_ok_and(|(name, _)| crate::sessions::world_template(index, name));
-    let destination = file.map(|(name, _)| format!("{}/{name}.md", crate::sessions::TEMPLATES));
+    let destination = file.and_then(|(name, _)| {
+        if let Some(why) = root.app.sessions.template_action_blocked() {
+            return Err(why.to_owned());
+        }
+        Ok(format!("{}/{name}.md", crate::sessions::TEMPLATES))
+    });
     let (title, label, help) = match form.of_world {
         true => (
             "New template for World notes",
@@ -389,7 +409,7 @@ fn new_template(
         ),
     };
     let create = kit::Button::primary("template-create", "Create template")
-        .key_when("Ctrl+S", owns_save)
+        .key_when("Ctrl+S", super::form::owns_save(root))
         .on_click(kit::clicked(cx, create_template));
     let cancel = kit::Button::quiet("template-cancel", "Cancel")
         .on_click(kit::clicked(cx, |root| {

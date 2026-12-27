@@ -249,7 +249,7 @@ pub struct Sessions {
     pub other_forms: Vec<Form>,
     pub focus_form: Option<FormFocus>,
 
-    templates: Option<Result<Vec<Template>, String>>,
+    templates: Option<Result<Vec<Template>, files::TemplateFault>>,
     pub template: Option<String>,
     template_draft: Option<Draft>,
     template_copy: Checkpoint<(String, PathBuf, BackupRevision)>,
@@ -406,7 +406,7 @@ impl Sessions {
                         Some((file.path.as_deref()?, body))
                     })
                 });
-                if index.templates_changed(campaign, folder, files) {
+                if index.templates_changed(campaign, folder, files.map_err(|fault| &fault.why)) {
                     self.index_change
                         .add(crate::lookup::Changed::templates(campaign.id));
                 }
@@ -2418,7 +2418,24 @@ mod tests {
         }
         // One idle save saw the gap in the restore. The other first sees the new folder.
         let mut returned = sessions.editor_draft(true).unwrap().clone();
+        fs::remove_dir(folder).unwrap();
+        act(&mut sessions, DraftAct::SaveAgain);
+        assert!(
+            check(&mut sessions)
+                .unwrap()
+                .contains("Session folder is gone.")
+        );
+        fs::create_dir(folder).unwrap();
         fs::copy(b.path.join("Campaign.md"), &manifest).unwrap();
+        let why = check(&mut sessions).unwrap();
+        assert!(
+            why.contains("Mine.md") && why.contains("belongs to another campaign"),
+            "{why}"
+        );
+        let draft = sessions.editor_draft(true).unwrap();
+        assert!(draft.state.is_missing());
+        assert_eq!(draft.body.as_str(), "Mine Rain. Fog.");
+        assert!(!path.exists());
         let refused = |draft: &Draft| {
             draft
                 .problem()
@@ -2446,6 +2463,11 @@ mod tests {
         assert_eq!(read(), "Another campaign's template.");
         fs::remove_file(&path).unwrap();
         fs::remove_file(&manifest).unwrap();
+        assert_eq!(
+            check(&mut sessions),
+            None,
+            "the Templates folder is ours again"
+        );
         act(&mut sessions, DraftAct::Discard);
         assert_eq!(sessions.open_template().unwrap(), "Mine");
         assert_eq!(undo(&mut sessions, "Undo discard of Mine"), None);
