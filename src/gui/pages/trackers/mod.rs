@@ -544,7 +544,11 @@ fn body(
                 message = message.action(kit::OpenFile::Show(path).link("trackers-show-file"));
             }
         }
-        let problem = trackers.asking(&HERE).and_then(Asking::warning);
+        let asking = trackers.asking(&HERE);
+        if let Some(words) = asking.and_then(|ask| ask.hidden_value(&trackers.rules)) {
+            message = message.detail(kit::secondary_text(words));
+        }
+        let problem = asking.and_then(Asking::warning);
         return div()
             .pt(S)
             .child(message)

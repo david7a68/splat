@@ -858,12 +858,15 @@ fn tracker_controls_in_a_four_column_lookup_tile() {
         shell.capture_layout("tracker-tile-roll");
         shell.press("enter");
         shell.expect_words("Next Keyring · 1 of 3 rolled");
-        (span, visible)
+        let pending =
+            crate::gui::pages::trackers::tests::pending_team_value(shell, "tracker-tile-pending");
+        (span, visible, pending)
     });
     assert!(sizes.minimum.1 < sizes.narrow.1, "{sizes:?}");
     assert!(sizes.narrow.0 > sizes.desktop.0, "{sizes:?}");
     assert!(sizes.compact.1 < sizes.desktop.1, "{sizes:?}");
     assert!(sizes.desktop.0 > sizes.full_4k.0, "{sizes:?}");
+    assert!(sizes.minimum.2 > sizes.desktop.2, "{sizes:?}");
 }
 
 #[test]

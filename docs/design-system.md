@@ -2226,7 +2226,9 @@ the form opens. Offer the same link when Delete or Undo cannot change the block.
 With notes but none in play, also offer `Campaign → Rules and runs`.
 Name unsaved switches in Trackers and point to `Save run settings`. Keep the saved rules in play until Save.
 When `Campaign.md` or `Trackers.md` cannot be read, name the file, show no tracker and offer `Try again` and
-`Show file` for the second.
+`Show file` for the second. If the warning hides an edited value, show the tracker, the number as
+entered and whether closing Trackers will try to save it. `Try again` reads the file. A refused
+write still needs Enter in the field.
 When the ledger contains invalid UTF-8, ask the DM to save it as UTF-8. Leave the whole file unchanged.
 If a tracker repeats a mark value, name the note, tracker and value. Use the first mark only.
 If a value or day mark repeats a table key, stop that tracker or day mark and explain how to combine the names.

@@ -43,6 +43,44 @@ pub enum Asked {
 }
 
 impl Asking {
+    pub(super) fn amount(&self) -> Option<i64> {
+        parse_signed(&self.typed).filter(|n| i32::try_from(*n).is_ok())
+    }
+
+    pub(super) fn unchanged(&self, amount: Option<i64>) -> bool {
+        amount.is_some() && amount == self.original
+    }
+
+    pub(super) fn applies_on_leave(&self) -> bool {
+        matches!(self.asked, Asked::Value(_)) && self.warning().is_none()
+    }
+
+    /// A file warning can hide the field before it loses focus, or after a write failed.
+    pub fn hidden_value(&self, rules: &Rules) -> Option<String> {
+        let Asked::Value(line) = &self.asked else {
+            return None;
+        };
+        let amount = self.amount();
+        if self.unchanged(amount) {
+            return None;
+        }
+        let name = place_name(rules, &line.tracker, line.line.as_deref());
+        let typed = &self.typed;
+        Some(if amount.is_none() {
+            format!(
+                "“{typed}” is not valid for {name}. Splat will not save it when you close Trackers."
+            )
+        } else if self.applies_on_leave() {
+            format!(
+                "“{typed}” is pending for {name}. Splat will try to save it when you close Trackers."
+            )
+        } else {
+            format!(
+                "“{typed}” was not saved for {name}. Closing Trackers will not retry. Press Enter in the field to try again."
+            )
+        })
+    }
+
     pub fn warning(&self) -> Option<&str> {
         match &self.state {
             InputState::Invalid => Some("Type a whole number. Enter applies it. Escape cancels."),
