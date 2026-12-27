@@ -371,12 +371,50 @@ fn bad_values_are_flagged_where_they_were_written() {
             assert_eq!(entry.fields[folder], "Games");
             assert!(entry.flags.is_empty(), "read {folder}: {:?}", entry.flags);
 
+            let direct = direct.replacen("Games", "Games # location\n  extra: pad", 1);
+            let saved = edit(&direct, folder, |v| *v = "Quay".into());
+            assert_eq!(saved, direct.replacen("Games", "Quay", 1), "{folder}");
+            assert!(parse(&saved).flags.is_empty());
+            let change = [
+                ("splat_name", Some("Haven".into())),
+                (folder, Some("Quay".into())),
+            ];
+            let batch = formats::patch_model(&direct, &change).unwrap();
+            assert_eq!(batch, saved.replacen("Fixture", "Haven", 1));
+            assert_eq!(formats::patch_model(&batch, &change).unwrap(), batch);
+
+            let bare = payload.replacen(&format!("{folder}: Home\n"), "", 1);
+            let cleared = formats::patch_model(&bare, &[(folder, None)]).unwrap();
+            assert!(!parse(&cleared).fields.contains_key(folder));
+            assert!(cleared.contains("Keep this prose."));
+
+            let fenced = format!(
+                "{}\n<!-- splat:yaml path=splat_payload -->\n\n```yaml\n{folder}: Games # location\nextra: pad\n```\n",
+                fixture("campaign")
+            );
+            let saved = edit(&fenced, folder, |v| *v = "Quay".into());
+            assert_eq!(saved, fenced.replacen("Games", "Quay", 1));
+            assert!(parse(&saved).flags.is_empty());
+
             let duplicate = parse(&payload);
             assert_eq!(duplicate.fields[folder], "Home");
             let [flag] = duplicate.flags.as_slice() else {
                 panic!("only the duplicate warning: {:?}", duplicate.flags);
             };
             assert!(flag.message.contains("Duplicate payload field") && flag.message.contains(key));
+            assert_eq!(flag.line, 3, "{folder}");
+            let saved = edit(&payload, folder, |v| *v = "Quay".into());
+            assert_eq!(saved, payload.replacen("Home", "Quay", 1));
+            let fenced = fenced.replacen("---\n", &format!("---\n{folder}: Home\n"), 1);
+            let line = fenced
+                .lines()
+                .position(|line| line.ends_with("# location"))
+                .unwrap();
+            let entry = parse(&fenced);
+            assert_eq!(entry.fields[folder], "Home");
+            assert_eq!(entry.flags[0].line, line + 1);
+            let saved = edit(&fenced, folder, |v| *v = "Quay".into());
+            assert_eq!(saved, fenced.replacen("Home", "Quay", 1));
             check(&format!("splat_payload:\n  memo:\n  {row}"), 4);
             check(&format!("memo:\n  splat_payload:\n  {row}"), 4);
         } else {

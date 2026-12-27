@@ -1293,11 +1293,23 @@ impl OtherCampaigns {
         other
     }
 
+    pub fn unidentified(&self, file: impl AsRef<Path>) -> bool {
+        self.manifests.get(file.as_ref()) == Some(&Manifest::Unknown)
+    }
+
+    /// A hidden campaign file could still belong to the open campaign.
+    pub fn unidentified_file(&self) -> Option<&str> {
+        self.files
+            .iter()
+            .map(String::as_str)
+            .find(|file| self.unidentified(file))
+    }
+
     /// Check the actual destination, including a default path when no note was found.
     pub fn check_destination(&self, relative: impl AsRef<Path>) -> Result<(), String> {
         let path = relative.as_ref();
         if let Some(file) = path.ancestors().find_map(|p| self.folders.get(p))
-            && self.manifests.get(file) == Some(&Manifest::Unknown)
+            && self.unidentified(file)
         {
             return Err(format!(
                 "Check the campaign ID in {} before changing {}.",
