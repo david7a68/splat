@@ -826,6 +826,59 @@ fn a_local_campaign_opens_its_steps_and_keeps_the_import_separate() {
         |app| app.campaigns.import_open() && app.campaigns.form_words().0 == "Later import"
     ));
 }
+
+fn expect_settings_controls_clear(shell: &mut Shell) {
+    shell.settle();
+    let result = shell.expect_unclipped("Window results");
+    for button in [
+        "id:settings-keys",
+        "id:settings-report-problem",
+        "id:settings-report-problem-copy",
+        "id:settings-reload",
+        "Less motion",
+    ] {
+        let control = shell.expect_unclipped(button);
+        assert!(
+            !result.intersects(&control),
+            "the rename result {result:?} covers {button} at {control:?}"
+        );
+    }
+}
+
+#[test]
+fn campaign_rename_result_layout() {
+    let sizes = crate::gui::harness::layout(
+        "settings-campaign-rename",
+        Seed::Campaign,
+        |shell| {
+            shell.click("Settings");
+            let more = format!("id:campaign-more-{}", shell.campaign().id);
+            shell.choose_menu(&more, "Rename…");
+            shell.type_text("Emberfall revised");
+            shell.press("enter");
+        },
+        |shell| {
+            assert_eq!(shell.campaign().name, "Emberfall revised");
+            let more = format!("id:campaign-more-{}", shell.campaign().id);
+            let edge = shell.expect_unclipped(&more).right();
+            let beside = shell.expect_unclipped("Connect…").left() > edge;
+            let width = edge - shell.expect_unclipped("Add campaign").left();
+            let visible = shell.whole_rows("settings-keys");
+            if visible == 0 {
+                shell.scroll_into_view("id:settings-keys");
+                shell.capture_step("settings-campaign-rename__about");
+            }
+            expect_settings_controls_clear(shell);
+            (visible, beside, width)
+        },
+    );
+    assert!(sizes.minimum.0 < sizes.narrow.0, "About comes into view");
+    assert!(!sizes.narrow.1 && sizes.compact.1 && sizes.desktop.1);
+    assert!(sizes.compact.2 < sizes.desktop.2, "more room for paths");
+    assert_eq!(sizes.desktop, sizes.tall);
+    assert_eq!(sizes.tall, sizes.full_4k);
+}
+
 #[test]
 fn campaign_and_account_layout() {
     let sizes = crate::gui::harness::layout(
@@ -1652,6 +1705,7 @@ fn campaign_copy_registered() {
     assert_eq!(fs::read_to_string(&game).unwrap(), other);
     shell.expect_contains("Lore/Guard.md");
     shell.capture_step("campaign-copy__other-campaign");
+    expect_settings_controls_clear(&mut shell);
     // Lorebook belongs to the same parent but has no files in this Undo.
     let safe = copy.join("Lorebook");
     fs::create_dir(&safe).unwrap();
