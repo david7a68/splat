@@ -88,7 +88,7 @@ impl Shell {
         self.read_app(|app| matches!(app.close_state, CloseState::Prompt(_)))
     }
 
-    fn turn_wheel(&mut self, at: gpui::Point<gpui::Pixels>, y: f32) {
+    pub(super) fn turn_wheel(&mut self, at: gpui::Point<gpui::Pixels>, y: f32) {
         self.scroll(
             at,
             ScrollDelta::Pixels(point(px(0.), px(y))),

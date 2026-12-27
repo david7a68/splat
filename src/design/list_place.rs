@@ -56,6 +56,22 @@ pub struct ListPlace {
     within: f32,
 }
 
+impl ListPlace {
+    fn at_start(&self) -> bool {
+        self.index == 0 && self.within <= 0.0
+    }
+
+    /// The top row went away. Prefer a row below it to one above it.
+    fn nearest(&mut self, count: usize, moved: impl Fn(usize) -> Option<(RowKey, usize)>) {
+        let mut near = (self.index + 1..count).chain((0..self.index).rev());
+        if let Some((row, index)) = near.find_map(moved) {
+            self.row = row;
+            self.index = index;
+            self.within = 0.;
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Places {
     /// The one not used for the longest time is first.
@@ -87,7 +103,7 @@ impl Places {
         let shown = match kept {
             Some(kept) if same => returned.then_some((kept.index, kept.within)),
             // Rows that came above the very top of a list show.
-            Some(kept) if kept.index == 0 && kept.within <= 0.0 => Some((0, 0.0)),
+            Some(kept) if kept.at_start() => Some((0, 0.0)),
             Some(kept) => match (0..count).find(|&at| row(at) == Some(kept.row)) {
                 Some(index) => Some((index, kept.within)),
                 None => returned.then_some((0, 0.0)),
@@ -115,25 +131,48 @@ impl Places {
         self.shown.remove(key.list);
     }
 
-    /// The next draw is a return. If the old top went away in this view, keep the
-    /// first surviving row below it, or the last one above it.
-    pub fn rebuilt(&mut self, key: &PlaceKey, old: &[RowKey], new: &[RowKey]) {
+    /// On a rebuild the next draw is a return. The old order only belongs to this view.
+    fn rebuilding(&mut self, key: &PlaceKey) -> Option<&mut ListPlace> {
         if self.shown.remove(key.list) != Some(*key) {
-            return;
+            return None;
         }
-        let Some(top) = self.kept.iter_mut().find(|place| place.key == *key) else {
+        self.kept.iter_mut().find(|place| place.key == *key)
+    }
+
+    pub fn rebuilt(&mut self, key: &PlaceKey, old: &[RowKey], new: &[RowKey]) {
+        let Some(top) = self.rebuilding(key) else {
             return;
         };
         if old.get(top.index) != Some(&top.row) || new.contains(&top.row) {
             return;
         }
         let positions: HashMap<_, _> = new.iter().copied().zip(0..).collect();
-        let (before, after) = old.split_at(top.index);
-        let mut near = after.iter().chain(before.iter().rev());
-        if let Some((row, index)) = near.find_map(|row| positions.get_key_value(row)) {
-            top.row = *row;
-            top.index = *index;
-            top.within = 0.;
+        top.nearest(old.len(), |at| Some((old[at], *positions.get(&old[at])?)));
+    }
+
+    /// The caller has both orders and can find the new position of an old row.
+    pub fn rebuilt_by(
+        &mut self,
+        key: &PlaceKey,
+        old_count: usize,
+        moved: impl Fn(usize) -> (RowKey, Option<usize>),
+    ) {
+        let Some(top) = self.rebuilding(key).filter(|top| top.index < old_count) else {
+            return;
+        };
+        let (row, index) = moved(top.index);
+        if row != top.row {
+            return;
+        }
+        if let Some(index) = index {
+            if !top.at_start() {
+                top.index = index;
+            }
+        } else {
+            top.nearest(old_count, |at| {
+                let (row, index) = moved(at);
+                Some((row, index?))
+            });
         }
     }
 
@@ -259,6 +298,30 @@ mod tests {
         list.scroll(190_003.0, &key, &ids);
         list.scroll(190_003.0, &key, &ids);
         assert!((1..=2).contains(&list.asked.get()), "{}", list.asked.get());
+
+        // The same row moves down one place, then goes away. A refresh can locate
+        // just this row and, when it goes, the row after it.
+        let mut more = ids.clone();
+        more.insert(0, 20_000);
+        let visits = Cell::new(0);
+        list.places.rebuilt_by(&key, ids.len(), |at| {
+            visits.set(visits.get() + 1);
+            (RowKey::of(&ids[at]), Some(at + 1))
+        });
+        assert_eq!(list.draw(&key, &more), 190_013.0);
+        assert_eq!(visits.replace(0), 1);
+        assert!((1..=2).contains(&list.asked.get()));
+
+        let mut fewer = more.clone();
+        fewer.remove(19_001);
+        let positions: HashMap<_, _> = fewer.iter().copied().zip(0..).collect();
+        list.places.rebuilt_by(&key, more.len(), |at| {
+            visits.set(visits.get() + 1);
+            (RowKey::of(&more[at]), positions.get(&more[at]).copied())
+        });
+        assert_eq!(list.draw(&key, &fewer), 190_010.0);
+        assert_eq!(visits.get(), 2);
+        assert!((1..=2).contains(&list.asked.get()));
     }
 
     #[test]

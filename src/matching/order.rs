@@ -54,6 +54,11 @@ pub(crate) struct Ordered {
 }
 
 impl Ordered {
+    /// The same run order and the same note numbers give exactly the same rows.
+    pub fn same_rows(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.order.0, &other.order.0) && self.found == other.found
+    }
+
     pub fn len(&self) -> usize {
         self.found.len() as usize
     }

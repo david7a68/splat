@@ -443,6 +443,7 @@ window to clear the samples. You can leave Splat running.
 - **List and editor** lets you search, choose a session with the arrows and Enter, edit its
   Markdown and move the splitter. Tab from the search to the sessions. Move down a row and press
   Shift+F10. A screen reader names the session, then **Copy link**, then the same session after Escape.
+  Scroll down, search for a session, then clear the search. The list returns to its saved position.
 
 The gallery tests run with `devenv shell -- gui-test gui::gallery -- gui::tests::the_kit_parts_work`.
 
