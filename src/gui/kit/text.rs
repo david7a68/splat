@@ -1,3 +1,4 @@
+use super::markdown::select::CutHint;
 use crate::gui::kit::flex_row;
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{HAIRLINE_WIDTH, L, Type, TypeExt, XL, XS, colors};
@@ -182,11 +183,14 @@ pub fn one_line(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
 
 /// One line with no hint while it is cut, for an object that the DM is moving.
 pub fn still_line(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
-    let words = words.into();
+    hinted_line(ty, color, words.into(), CutHint::Silent)
+}
+
+pub(super) fn hinted_line(ty: Type, color: Hsla, words: SharedString, hint: CutHint) -> Div {
     let element = div().ty(ty).text_color(color).truncate();
     #[cfg(test)]
     let element = element.child(super::probe::text(words.clone()));
-    element.child(super::markdown::select::label(words).still())
+    element.child(super::markdown::select::label(words).cut_hint(hint))
 }
 
 pub fn path_line(ty: Type, color: Hsla, path: impl Into<SharedString>) -> Div {

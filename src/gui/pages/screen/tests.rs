@@ -35,6 +35,15 @@ use gpui::{Bounds, Modifiers, Pixels, px};
 use std::fs;
 use std::ops::Range;
 
+/// The actual Resume action, kept as the button was drawn before Undo began.
+pub(crate) fn resume_shown(shell: &mut Shell) -> impl FnOnce(&mut Shell) + use<> {
+    let press = shell.update(|root, _, cx| {
+        let fight = root.app.encounters.paused_run().unwrap().target();
+        std::rc::Rc::new(super::resume(fight, cx)) as crate::gui::kit::OnClick
+    });
+    move |shell| shell.in_window(|window, cx| press(&gpui::ClickEvent::default(), window, cx))
+}
+
 /// Half a 1080p screen, where rows wrap, and a whole one. `starter_grid_layout` has all six sizes.
 const SIZES: [(f32, f32); 2] = [(960.0, 1080.0), (1920.0, 1080.0)];
 

@@ -340,24 +340,57 @@ impl Sessions {
     }
 
     /// A change of identity must leave a draft and its Undo with the same file.
-    fn draft_on(&self, path: &Path, owner: Option<Uuid>) -> bool {
-        self.draft_affected(|file, id| file == path || owner.is_some() && owner == id)
-    }
-
-    pub(super) fn draft_affected(&self, affected: impl Fn(&Path, Option<Uuid>) -> bool) -> bool {
-        let editing = |form: &Form| {
+    pub(super) fn check_drafts(
+        &self,
+        affected: impl Fn(&Path, Option<Uuid>) -> bool,
+        editing: impl FnOnce() -> String,
+    ) -> Result<(), String> {
+        let editing_form = |form: &Form| {
             form.editing
                 .as_ref()
                 .is_some_and(|note| affected(&note.path, Some(note.id)))
         };
-        self.draft.as_ref().is_some_and(|draft| {
-            affected(&draft.path, self.selected)
-                && (draft.unsaved() || draft.dropped.is_some() || self.draft_held())
-        }) || self.form.iter().chain(&self.other_forms).any(editing)
-            || self
-                .rewards
-                .dropped()
-                .any(|(id, path)| affected(path, Some(id)))
+        let open = self
+            .draft
+            .as_ref()
+            .filter(|draft| affected(&draft.path, self.selected));
+        if open.is_some_and(|draft| draft.unsaved() || self.draft_held())
+            || self.form.iter().chain(&self.other_forms).any(editing_form)
+        {
+            return Err(editing());
+        }
+        let current = open
+            .filter(|draft| draft.dropped.is_some())
+            .map(|draft| (self.selected, draft.path.as_path()));
+        let mut parked = self
+            .rewards
+            .dropped()
+            .filter(|(id, path)| affected(path, Some(*id)))
+            .map(|(id, path)| (Some(id), path));
+        let Some((id, path)) = current.or_else(|| parked.next()) else {
+            return Ok(());
+        };
+        let undo = id
+            .and_then(|id| {
+                let key = id.to_string();
+                self.acts
+                    .newest_first()
+                    .filter(|act| act.object == key)
+                    .find_map(|act| act.undo.as_deref())
+            })
+            .unwrap_or("Undo");
+        let name = self.relative_file(path);
+        let copies = id
+            .and_then(|id| self.place_of(id))
+            .is_some_and(|at| !self.notes[at].also.is_empty());
+        let first = if copies {
+            "Move the other copies out of the session folder for now. Press F5. "
+        } else {
+            ""
+        };
+        Err(format!(
+            "{first}Open {name} and use “{undo}” before editing to recover your earlier words. Save what you need before trying again."
+        ))
     }
 
     /// Check both the file that gets the new id and the one that keeps the history.
@@ -373,12 +406,16 @@ impl Sessions {
             return Err(CHANGED.to_owned());
         }
         self.check_owners(seen.files.iter().map(|(path, _)| path.as_path()))?;
-        if self.draft_on(copy, seen.is_open(copy).then_some(seen.session)) {
-            return Err(format!(
-                "Finish editing {} before separating it.",
-                self.relative_file(copy)
-            ));
-        }
+        let owner = seen.is_open(copy).then_some(seen.session);
+        self.check_drafts(
+            |path, id| path == copy || owner.is_some() && owner == id,
+            || {
+                format!(
+                    "Finish editing {} before separating it.",
+                    self.relative_file(copy)
+                )
+            },
+        )?;
         let mut checked = None;
         for (path, print) in &seen.files {
             let name = self.relative_file(path);
@@ -399,6 +436,26 @@ impl Sessions {
         after.insert(id, crate::sessions::file_stem(copy));
         if !book.keeps_sessions(&folder, &after)? {
             let name = self.relative_file(copy);
+            // The other copy adds its file name to the links, whichever file gets the new ID.
+            let added = if seen.is_open(copy) { kept } else { copy };
+            let key = timeline::formats::session_link_key(&crate::sessions::file_stem(added));
+            let clash = book.session_links.iter().find(|(id, stem)| {
+                **id != seen.session && timeline::formats::session_link_key(stem) == key
+            });
+            if let Some((id, _)) = clash
+                && let Some(at) = self.place_of(*id)
+            {
+                let other = self.relative_file(&self.notes[at].path);
+                let history = if added == kept {
+                    " Use the new name without the folder only for this session’s events."
+                } else {
+                    ""
+                };
+                let file = self.relative_file(added);
+                return Err(format!(
+                    "An event would leave its session. {file} and {other} have the same link name. Give {file} a unique name. In Timeline.md, keep links to {other} unchanged.{history} Try again."
+                ));
+            }
             let link = crate::sessions::file_stem(kept);
             let kept = self.relative_file(kept);
             return Err(format!(
@@ -577,11 +634,14 @@ impl Sessions {
             {
                 return Err("The session files changed. Check the files and try again.".into());
             }
-            if sessions.draft_on(path, Some(id))
-                || (was_open && sessions.draft_on(&kept, Some(session)))
-            {
-                return Err("Finish editing this draft to undo.".to_owned());
-            }
+            sessions.check_drafts(
+                |file, owner| {
+                    file == path
+                        || owner == Some(id)
+                        || was_open && (file == kept || owner == Some(session))
+                },
+                || "Finish editing this draft to undo.".to_owned(),
+            )?;
             let restore = was_open.then_some((session, path));
             sessions.may_remove_sessions(book, runs, &BTreeSet::from([id]), restore)?;
             write.restore_session()?;

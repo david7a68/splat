@@ -98,6 +98,16 @@ fn fight(key: u32) -> (String, Option<String>) {
             "Bridge Ambush".to_owned(),
             Some("Encounters/South/Bridge Ambush.md".to_owned()),
         ),
+        // In Rematch, arrow to either long name to see its end above or below both lines.
+        4 | 5 => {
+            let side = if key == 4 { "east" } else { "west" };
+            (
+                format!(
+                    "Fight {key} at the old river crossing beyond the harbour wall by the {side} tower"
+                ),
+                None,
+            )
+        }
         _ => (format!("Fight {key}"), None),
     }
 }

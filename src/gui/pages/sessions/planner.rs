@@ -1205,14 +1205,14 @@ const DATED_BAR: Pixels = px(640.);
 /// and a narrow bar has the lesser acts in its menu.
 pub(crate) fn play_bar(
     root: &mut SplatRoot,
+    on: OnScreen,
     page: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let compact = page < WIDE_BAR;
-    let on = root.app.sessions.on_screen();
     let Some(id) = on.session() else {
         let words = kit::text::one_line(Type::Strong, colors().text, NO_SESSION);
-        let actions = resume_part(root, cx).into_iter();
+        let actions = resume_part(root, on, cx).into_iter();
         let actions = actions
             .chain([new_session(root, cx).into_any_element()])
             .collect();
@@ -1246,7 +1246,7 @@ pub(crate) fn play_bar(
     bar = bar.child(words.min_w_0());
     let mut actions = Vec::new();
     if !compact {
-        actions.extend(resume_part(root, cx));
+        actions.extend(resume_part(root, on, cx));
     }
     let mut blocked = None;
     if playing {
@@ -1280,7 +1280,7 @@ pub(crate) fn play_bar(
         actions.extend(controls.drain(if compact { first.. } else { 0.. }));
     }
     if compact || !playing {
-        actions.extend(more_menu(root, playing, compact, cx).map(IntoElement::into_any_element));
+        actions.extend(more_menu(root, on, compact, cx).map(IntoElement::into_any_element));
     }
     play_line(bar.child(at_end(actions)), blocked, cx)
 }
@@ -1337,12 +1337,12 @@ pub(crate) fn start_new_session(root: &mut SplatRoot) {
 /// What the bar has no room for, or what the DM needs less.
 fn more_menu(
     root: &mut SplatRoot,
-    playing: bool,
+    on: OnScreen,
     compact: bool,
     cx: &Context<SplatRoot>,
 ) -> Option<kit::MenuButton> {
     let mut items = Vec::new();
-    if !playing {
+    if matches!(on, OnScreen::Next(_)) {
         let new = kit::MenuItem::new("New session…").blocked(super::locked(root));
         let new = new.icon(icons::ADD).key(kit::new_key::CHORD.words());
         items.push(new.on_click(kit::clicked(cx, start_new_session)));
@@ -1361,7 +1361,7 @@ fn more_menu(
             let end = kit::MenuItem::new("End play").blocked(root.app.sessions.play_lock());
             items.push(end.on_click(cx.listener(|root, _, window, cx| end_play(root, window, cx))));
         }
-        for paused in Paused::all(root) {
+        for paused in Paused::all(root, on) {
             let words = paused.words();
             items.push(paused.item(words, cx));
         }

@@ -1,10 +1,13 @@
 use super::field::SearchEdit;
+use super::markdown::select::CutHint;
 pub use super::menu::open_popup as open;
 use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
 use super::{KeyList, ListCommand, Row, TextField, child, target};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
-use crate::gui::theme::{Density, FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, XS, colors};
+use crate::gui::theme::{
+    Density, FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, TypeFace, XS, colors,
+};
 use crate::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found as ChoiceMatches};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -391,7 +394,8 @@ impl<V: 'static, S: PickerSource<V>> Choices<V, S> {
     fn row_height(&self) -> Pixels {
         match self.form {
             RowForm::Line | RowForm::Wide => self.density.control(),
-            RowForm::TwoLines | RowForm::Stacked => Density::Glance.row(),
+            RowForm::TwoLines => Density::Glance.row(),
+            RowForm::Stacked => Density::Glance.row() + S,
             RowForm::Command => MIN_TARGET,
         }
     }
@@ -1036,7 +1040,20 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let checked = self.choices.start.as_ref() == Some(&choice);
         let below = self.choices.form == RowForm::Stacked;
         let two_lines = below || self.choices.form == RowForm::TwoLines;
-        let title = super::text::one_line(Type::Body, c.text, words.clone());
+        let hint = if active
+            && window.last_input_was_keyboard()
+            && matches!(self.choices.form, RowForm::Wide | RowForm::Stacked)
+        {
+            let gap = if below {
+                Type::Small.line_px()
+            } else {
+                Pixels::ZERO
+            };
+            CutHint::Keyboard(child(&self.choices.id, "active-title"), gap)
+        } else {
+            CutHint::Hover
+        };
+        let title = super::text::hinted_line(Type::Body, c.text, words.clone(), hint);
         let suffix = row.detail.as_ref().and_then(|detail| {
             let Detail::Suffix(end, _) = detail else {
                 return None;

@@ -1,5 +1,5 @@
 use crate::gui::theme::{
-    HAIRLINE_WIDTH, RADIUS_LAYER, S, TOOLTIP_WIDTH, Type, TypeExt, XS, colors,
+    HAIRLINE_WIDTH, RADIUS_LAYER, S, TOOLTIP_WIDTH, Type, TypeExt, TypeFace, XS, colors,
 };
 use gpui::{
     AnyElement, AnyView, App, AppContext, Bounds, Context, InteractiveElement, IntoElement,
@@ -65,7 +65,11 @@ pub fn tip_box(words: SharedString) -> gpui::Div {
         .ty(Type::Small)
         .text_color(c.text);
     #[cfg(test)]
-    let tip = super::shown_text(tip, &words);
+    let (tip, words) = {
+        let tip = super::shown_text(tip, &words);
+        let text = gpui::StyledText::new(words);
+        (super::drawn_text(tip, &text), text)
+    };
     tip.child(words)
 }
 
@@ -151,11 +155,27 @@ pub(crate) fn forget_on_move() -> impl IntoElement {
 }
 
 /// The whole of words that were drawn with `…`. `Label` puts it over them, so no page has to.
-pub(super) fn whole_words(words: SharedString, at: Bounds<Pixels>) -> AnyElement {
+pub(super) fn whole_words(
+    words: SharedString,
+    at: Bounds<Pixels>,
+    keyboard: Option<(&gpui::ElementId, Pixels)>,
+) -> AnyElement {
     // Equal words can be cut twice in one row, so the place is the name.
     let id = format!("whole-words-{:?}", at.origin);
     let place = div().id(SharedString::from(id)).size_full();
     place
+        .when_some(keyboard, |place, (id, gap)| {
+            let whole = words.clone();
+            place
+                .relative()
+                .child(super::layer::passive(id, move |width, height| {
+                    // The label's ellipsis also applies here. Let the hint use every line that fits.
+                    let room = height - (gap + XS + HAIRLINE_WIDTH) * 2.;
+                    let lines = (room / Type::Small.line_px()).max(1.) as usize;
+                    let tip = wrapped(whole, width).line_clamp(lines);
+                    div().py(gap).child(tip).into_any_element()
+                }))
+        })
         .tooltip(move |window, cx| {
             let words = words.clone();
             let whole = |_: &mut Context<Whole>| Whole {

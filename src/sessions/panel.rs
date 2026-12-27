@@ -202,11 +202,21 @@ impl Sessions {
             (self.notes_open && self.notes_session().is_some()).then_some(NoteLine::Play);
     }
 
+    pub fn restore_note_advice(&self) -> String {
+        format!(
+            "Restore the note in “{}”, then press F5.",
+            self.saved_folder()
+        )
+    }
+
     pub fn notes_hint(&mut self) -> String {
         if self.form.is_some() {
             return "Press Escape to leave the form, then press Ctrl+J for Notes.".into();
         }
         let Some(id) = self.notes_session() else {
+            if self.missing_play_note() {
+                return self.restore_note_advice();
+            }
             let words = match self.resume_offer() {
                 Some(_) => "Resume the last session or end its play before taking notes.",
                 None => "Choose a session to play before taking notes.",

@@ -545,6 +545,23 @@ fn undo_result(shell: &mut Shell, label: &str) {
     shell.settle();
 }
 
+#[test]
+fn a_timeline_refusal_ends_when_the_session_undo_does() {
+    use crate::gui::pages::sessions::tests::{WAIT_FOR_UNDO, converted_vault};
+    let mut shell = converted_vault("timeline-undo-end");
+    let finish = shell.hold_session_undo();
+    shell.click_through(&["Timeline", "Start Day 1"]);
+    assert!(events(&mut shell).is_empty());
+    shell.expect_words(WAIT_FOR_UNDO);
+    finish(&mut shell);
+    shell.capture("timeline-undo-end__finished__1200x800");
+    assert!(!shell.has_text(|words| words.contains(WAIT_FOR_UNDO)));
+    assert!(
+        events(&mut shell).is_empty(),
+        "the refusal never adds an event"
+    );
+}
+
 /// A conversion Undo may be writing on another thread while the DM chooses a session.
 #[test]
 fn adding_an_event_waits_for_session_undo() {
@@ -596,6 +613,7 @@ fn adding_an_event_waits_for_session_undo() {
     finish(&mut shell);
     assert_eq!(ids(&mut shell), [day.as_str()]);
     assert_eq!(on_disk(&timeline, &day).session, None);
+    shell.expect_unclipped("Undo add Day 1");
     let kept = fs::read(&timeline).unwrap();
     undo_result(&mut shell, undo);
     assert_eq!(

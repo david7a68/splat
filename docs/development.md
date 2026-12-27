@@ -431,6 +431,8 @@ window to clear the samples. You can leave Splat running.
   names `Keep.png` and says how to try again.
   Open **Change next fight**. Tab to the list and press Up twice. Down goes from the last fight to
   **Clear value**. A screen reader names both choices.
+  Open **Rematch**. Arrow to Fight 4 and Fight 5. Read the full names in the hints to find
+  the east and west towers. Move the pointer to another name to leave the keyboard hint.
 - **List and editor** lets you search, choose a session with the arrows and Enter, edit its
   Markdown and move the splitter. Tab from the search to the sessions. Move down a row and press
   Shift+F10. A screen reader names the session, then **Copy link**, then the same session after Escape.

@@ -475,8 +475,16 @@ pub(crate) struct Label {
     hit: Option<(usize, usize)>,
     /// The words with their own ground, such as code in a line.
     pub(super) fills: Fills,
-    still: bool,
+    cut_hint: CutHint,
     pub(super) dots: Dots,
+}
+
+/// What a label does when its last words do not fit.
+pub(in crate::gui::kit) enum CutHint {
+    Hover,
+    /// Show the full name while the keyboard is here, clear of the rest of the row.
+    Keyboard(ElementId, Pixels),
+    Silent,
 }
 
 /// The words with dots below them.
@@ -545,14 +553,13 @@ impl Label {
             found: None,
             hit: None,
             fills: Default::default(),
-            still: false,
+            cut_hint: CutHint::Hover,
             dots: Vec::new(),
         }
     }
 
-    /// Cut words give no hint.
-    pub(in crate::gui::kit) fn still(mut self) -> Self {
-        self.still = true;
+    pub(in crate::gui::kit) fn cut_hint(mut self, hint: CutHint) -> Self {
+        self.cut_hint = hint;
         self
     }
 
@@ -719,15 +726,20 @@ impl Element for Label {
             recorder.words(layout.clone(), self.words.clone(), map, range);
         }
         ground(layout, &self.fills, window);
+        let silent = matches!(self.cut_hint, CutHint::Silent);
         #[cfg(test)]
-        if (self.still || !self.links.is_empty()) && self.cut(window).is_some() {
+        if (silent || !self.links.is_empty()) && self.cut(window).is_some() {
             kit::probe::layout::cut(&self.words, bounds, window);
         }
-        if self.still {
+        if silent {
             return None;
         }
         if self.links.is_empty() {
-            let mut hint = kit::tooltip::whole_words(self.cut(window)?, bounds);
+            let keyboard = match &self.cut_hint {
+                CutHint::Keyboard(id, gap) => Some((id, *gap)),
+                _ => None,
+            };
+            let mut hint = kit::tooltip::whole_words(self.cut(window)?, bounds, keyboard);
             let room = bounds.size.map(AvailableSpace::Definite);
             hint.prepaint_as_root(bounds.origin, room, window, cx);
             return Some(hint);
