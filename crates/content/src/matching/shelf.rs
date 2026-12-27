@@ -9,7 +9,7 @@ use crate::content::creature_filter::{FactIndex, Filter};
 use crate::content::work::{EntryWork, entry_work};
 use roaring::MultiOps;
 pub use roaring::RoaringBitmap;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One way that a text can have a part of a search.
 #[derive(Clone, Debug, PartialEq)]
@@ -312,6 +312,59 @@ impl Shelf {
         }
     }
 
+    /// Group by rank before asking for any rows. The common case of one
+    /// typed word can be answered with sets of names, facts and paths.
+    pub fn ranks(
+        &self,
+        answer: &Answer,
+        mut of: RoaringBitmap,
+        flat: &RoaringBitmap,
+    ) -> BTreeMap<Rank, RoaringBitmap> {
+        let mut ranks = BTreeMap::<Rank, RoaringBitmap>::new();
+        let word = answer.single_word();
+        if of.len() > 32
+            && let (Some(lines), Some(part)) = (&self.lines.fields, word)
+        {
+            let word = &part.words[0];
+            let mut left = &of & &answer.typed;
+            of -= &left;
+            let mut take = |tier, set: RoaringBitmap| {
+                let group = &left & &set;
+                if !group.is_empty() {
+                    left -= &group;
+                    ranks.insert(Rank::typed(tier), group);
+                }
+            };
+            let exact = |word: &str| lines.names.holding(&format!("\n{word}\n"));
+            let other = |word: &String| exact(word);
+            take(0, exact(word));
+            take(
+                1,
+                lines.names.holding(&format!("\n{word}"))
+                    | part.words[1..].iter().map(other).union(),
+            );
+            let name = lines.names.holding(word);
+            let whole = part
+                .words
+                .iter()
+                .map(|word| lines.word_in_name(word, true))
+                .union();
+            take(2, whole | (&name & flat));
+            take(3, name);
+            let in_line = |word: &String| lines.line.holding(&format!(" {word} "));
+            take(10, part.words.iter().map(in_line).union());
+            take(11, &part.line | &answer.phrase);
+            if !left.is_empty() {
+                ranks.insert(Rank::typed(12), left);
+            }
+        }
+        for at in of {
+            let rank = self.rank(answer, at, flat.contains(at));
+            ranks.entry(rank).or_default().insert(at);
+        }
+        ranks
+    }
+
     /// How well an entry that the search found fits. `flat`: a word of the name is as good as a
     /// piece of one, for creatures.
     pub fn rank(&self, answer: &Answer, at: u32, flat: bool) -> Rank {
@@ -335,6 +388,17 @@ impl Shelf {
 }
 
 impl Answer {
+    fn single_word(&self) -> Option<&Had> {
+        let [part] = self.parts.as_slice() else {
+            return None;
+        };
+        let Part::Word(word) = &part.part else {
+            return None;
+        };
+        (self.phrases.len() == 1 && self.phrases[0] == *word && !ends_in_number(word))
+            .then_some(part)
+    }
+
     /// The entries that the search found: as typed, then those with a close spelling.
     pub fn found(&self) -> impl Iterator<Item = u32> {
         self.typed.iter().chain(&self.close)

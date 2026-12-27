@@ -631,9 +631,10 @@ impl Library {
         let stays = fault || line.folder.is_some();
         // What the search found takes the place of the facts that matter less.
         let excerpt = found.excerpt(at, note);
+        let in_body = excerpt.is_some();
         let words = if let Some(words) = excerpt {
             hover = format!("{hover}\n{words}");
-            Some((1, words.to_owned()))
+            Some((1, words))
         } else {
             let kept = 1 + usize::from(self.view.section == Section::All);
             let fact = found.matched_fact(loaded, at);
@@ -644,7 +645,7 @@ impl Library {
             let facts = line.facts.split(" · ").take(kept).chain([&*words]);
             line.facts = facts.collect::<Vec<_>>().join(" · ");
             line.rest.clear();
-            if excerpt.is_some() {
+            if in_body {
                 line.source.clear();
             }
         }
