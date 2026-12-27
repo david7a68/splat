@@ -243,9 +243,13 @@ fn check_campaign_saves(compare: bool) {
     fs::create_dir_all(root.join("Archive/Sessions")).unwrap();
     fs::write(&manifest, &own).unwrap();
     fs::write(root.join(path), "At the mill.").unwrap();
+    let read = || {
+        work::COMPARE_FILES.set(compare);
+        read_campaign(root, Some(owner)).unwrap()
+    };
     // A save can be the first request for the owner. Only the folders
     // on this path can claim the note. Check the others when we reach them.
-    if !compare {
+    {
         let away = root.join("Elsewhere");
         fs::create_dir(&away).unwrap();
         fs::write(away.join("Game.md"), &other).unwrap();
@@ -264,7 +268,7 @@ fn check_campaign_saves(compare: bool) {
         );
         assert!(check_campaign_note(root, owner, "Elsewhere/Two.md").is_err());
         fs::write(away.join("Game.md"), "").unwrap();
-        read_campaign(root, Some(owner)).unwrap();
+        read();
         assert!(check_campaign_note(root, owner, "Elsewhere/Two.md").is_err());
         fs::remove_file(away.join("Game.md")).unwrap();
         assert!(check_campaign_note(root, owner, "Elsewhere/Two.md").is_ok());
@@ -280,7 +284,7 @@ fn check_campaign_saves(compare: bool) {
                         reading.send(()).unwrap();
                         let _ = resume.recv_timeout(std::time::Duration::from_secs(3));
                     })));
-                    read_campaign(root, Some(owner)).unwrap()
+                    read()
                 });
                 started.recv().unwrap();
                 let (walks, notes) = work();
@@ -318,15 +322,57 @@ fn check_campaign_saves(compare: bool) {
         });
         assert_eq!((waited, walks), (false, 0));
         assert!(!hidden.plain_notes().any(|(name, _)| name == path));
+        let before = work();
         assert!(check().is_err());
+        if compare {
+            assert_eq!(work(), before, "reread the unchanged empty file");
+        }
         assert!(batch().is_err());
+        fs::write(&nested, "At the quay.").unwrap();
+        check().expect("ordinary words released the folder");
+
+        // Only the save finds Game.md. It moves out after the walk and
+        // before the next save, with or without another scan in between.
+        fs::remove_file(&nested).unwrap();
+        let there = "Elsewhere/Two.md";
+        let moved = away.join("Game.md");
+        fs::write(&moved, campaign(Uuid::from_u128(3))).unwrap();
+        let folders = || work::entry_work_done()[work::EntryWork::OwnershipFolder as usize];
+        for reload in [false, true] {
+            let (loaded, (waited, walks, _)) = during_read(&|| {
+                fs::write(&nested, &other).unwrap();
+                assert!(check().unwrap_err().contains(path));
+            });
+            assert_eq!((waited, walks), (false, 0));
+            assert!(loaded.other_campaigns.contains(path));
+            assert!(loaded.other_campaigns.contains(there));
+            fs::remove_file(&nested).unwrap();
+            if reload {
+                assert!(
+                    read().plain_notes().any(|(name, _)| name == path),
+                    "a second scan kept a campaign that had moved out"
+                );
+            }
+            let before = work();
+            let listed = folders();
+            check().expect("a campaign found during the scan moved out before the next save");
+            check().unwrap();
+            if compare {
+                assert_eq!(folders() - listed, 6, "two checks of three ancestors each");
+            }
+            assert!(
+                check_campaign_note(root, owner, there)
+                    .unwrap_err()
+                    .contains(there)
+            );
+            assert_eq!(work(), before, "reread unchanged notes after the move");
+        }
+        fs::remove_file(&moved).unwrap();
 
         // A move releases the old folder before the first comparison.
         // An error on another path must not release the new one.
         fs::write(&nested, &other).unwrap();
-        read_campaign(root, Some(owner)).unwrap();
-        let moved = away.join("Game.md");
-        let there = "Elsewhere/Two.md";
+        read();
         let (folder, (waited, walks, _)) = during_read(&|| {
             fs::rename(&nested, &moved).unwrap();
             check().unwrap();
@@ -360,14 +406,6 @@ fn check_campaign_saves(compare: bool) {
         assert_eq!(work(), before, "reread unchanged notes after a failed load");
         fs::remove_dir_all(&away).unwrap();
     }
-    let read = || {
-        let folder = read_campaign(root, Some(owner)).unwrap();
-        if compare {
-            let slot = folder_slot(root, Some(owner));
-            slot.paths.lock().unwrap().as_mut().unwrap().compare_files();
-        }
-        folder
-    };
     read();
     let walks = work::folders_walked();
     let check = || check_campaign_note(root, owner, path);

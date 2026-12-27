@@ -32,11 +32,6 @@ impl CampaignPaths {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn compare_files(&mut self) {
-        self.changes = Changes::Compare(HashMap::new());
-    }
-
     pub(super) fn start(root: &Path, slot: &Mutex<Option<Self>>) -> Self {
         // While the loader owns the watch, saves can compare just their
         // ancestors. Keep the known manifests even if the walk fails.
@@ -63,6 +58,10 @@ impl CampaignPaths {
         };
         let mut paths = Self::cold(root);
         paths.other = previous.other;
+        #[cfg(test)]
+        if work::COMPARE_FILES.take() {
+            return paths;
+        }
         if watch.covered() {
             paths.changes = Changes::Watched {
                 watch,
@@ -99,7 +98,8 @@ impl CampaignPaths {
 
     pub(super) fn observe(&mut self, path: &Path) {
         if matches!(self.changes, Changes::Compare(_)) {
-            self.remember(path);
+            // A recheck replaces the walk's stamp even if the file just moved.
+            self.record(path, crate::stamp::Stamp::at(path));
         }
     }
 
@@ -224,7 +224,7 @@ impl OtherCampaigns {
     /// already have changed again or a sync may have left it empty.
     pub(super) fn after_saves(
         &self,
-        root: &Path,
+        reader: &mut CampaignPaths,
         owner: Uuid,
         before: &Self,
         now: &Self,
@@ -235,7 +235,9 @@ impl OtherCampaigns {
             if before.manifests.get(path) != now.manifests.get(path) {
                 let last = manifests.remove(path);
                 let latest = now.manifests.get(path).copied().or(last);
-                if let Some(claim) = checked_manifest(&root.join(path), path, latest)? {
+                let file = reader.root.join(path);
+                reader.observe(&file);
+                if let Some(claim) = checked_manifest(&file, path, latest)? {
                     manifests.insert(path.clone(), claim);
                 }
             }

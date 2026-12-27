@@ -1608,7 +1608,8 @@ fn campaign_copy_registered() {
     const NAME: &str = "Emberfall Again";
     let mut shell = settings("campaign-copy-registered", Seed::Campaign);
     let active = shell.campaign();
-    let copy = active.path.with_file_name("emberfall-copy");
+    let vault = active.path.with_file_name("Vault");
+    let copy = vault.join("Again");
     fs::create_dir_all(&copy).unwrap();
     let manifest = copy.join("Campaign.md");
     let original = active.path.join("Campaign.md");
@@ -1668,7 +1669,11 @@ fn campaign_copy_registered() {
     .unwrap();
     fs::write(&manifest, &repaired).unwrap();
     let note = copy.join("Lore/Guard.md");
-    let words = note_text("Guard", "rule", None);
+    let words = patch_fields(
+        &note_text("Guard", "rule", None),
+        &[("splat_key", Some("other:rules/night_watch".into()))],
+    )
+    .unwrap();
     splat_campaign::file_batch::outside::create(&note, &words).unwrap();
     let ward = note.with_file_name("Ward.md");
     let needs = vec![note_id(&words).unwrap().to_string()].into();
@@ -1682,34 +1687,54 @@ fn campaign_copy_registered() {
     let other = note_text("Other", "campaign", Some("other"));
     let list = |shell: &mut Shell| shell.read_app(|app| app.campaigns.all().to_vec());
     let before = list(&mut shell);
-    let kept = |shell: &mut Shell, current: &str| {
-        let read = |file| fs::read_to_string(file).unwrap();
+    let kept = |shell: &mut Shell, file: &str, current: &str| {
+        let read = |file: &std::path::Path| fs::read_to_string(file).unwrap();
         assert_eq!(
             [read(&note), read(&ward)],
             [words.clone(), link.clone()],
             "adding the copy changed another campaign’s notes"
         );
-        assert_eq!(read(&game), current);
+        assert_eq!(read(&copy.join(file)), current);
         assert_eq!(read(&manifest), repaired);
         assert_eq!(read(&original), original_manifest);
         assert_eq!(shell.campaign(), active);
         assert_eq!(list(shell), before);
-        shell.expect_contains("Lore/Game.md");
+        shell.expect_contains(file);
     };
     // Sync adds a campaign between the copy offer and the write, then empties its file.
     fs::write(&game, &other).unwrap();
     shell.click("Add as a new campaign");
-    kept(&mut shell, &other);
+    kept(&mut shell, "Lore/Game.md", &other);
     fs::write(&game, "").unwrap();
     shell.click_through(&[
         "id:campaign-add",
         "id:campaign-add",
         "Add as a new campaign",
     ]);
-    kept(&mut shell, "");
+    kept(&mut shell, "Lore/Game.md", "");
     shell.expect_unclipped("Add as a new campaign");
     shell.capture_step("campaign-copy__empty-manifest");
     fs::remove_file(&game).unwrap();
+    // Only the parent check sees this file before sync empties it.
+    let book = copy.join("Lore/Book.md");
+    fs::write(&book, &other).unwrap();
+    crate::hermetic::closed::next_folder(vault);
+    shell.click("id:campaign-browse-add");
+    shell.expect_contains("Again/Lore/Book.md");
+    shell.click_through(&["Discard", "Add campaign"]);
+    shell.type_in("Campaign name", NAME);
+    fs::write(&book, "").unwrap();
+    crate::hermetic::closed::next_folder(copy.clone());
+    shell.click_through(&[
+        "id:campaign-browse-add",
+        "Open campaign",
+        "Add as a new campaign",
+    ]);
+    kept(&mut shell, "Lore/Book.md", "");
+    shell.expect_unclipped("Add as a new campaign");
+    shell.capture_step("campaign-copy__after-discard");
+    fs::remove_file(&book).unwrap();
+    fs::write(copy.join("Lore/Blank.md"), "").unwrap();
     shell.click("Add as a new campaign");
     assert!(shell.read_app(|app| app.campaigns.all().iter().any(|c| c.name == NAME)));
     shell.expect_no_target("Campaign name", "registering a copy closes Add");
