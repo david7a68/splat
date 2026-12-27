@@ -289,6 +289,50 @@ fn a_side_key_takes_precedence_over_another_sides_label() {
 }
 
 #[test]
+fn a_new_encounter_and_its_group_stay_in_the_open_campaign() {
+    let mut desk = Desk::new();
+    desk.page.new_encounter();
+    desk.draft().name = "Arena".into();
+    desk.page.add_creature(Roster::Encounter, desk.scout, true);
+    desk.page.start_owned_group(None);
+    desk.group().name = "Rivals".into();
+    desk.page.add_creature(Roster::Encounter, desk.guard, true);
+    for file in [ARENA, RIVALS] {
+        let folder = desk.active.path.join(file).parent().unwrap().to_owned();
+        fs::create_dir_all(&folder).unwrap();
+        let other = folder.join("Game.md");
+        fs::write(
+            &other,
+            splat_content_ui::library::note_text("Old", "campaign", Some("old")),
+        )
+        .unwrap();
+        desk.refuses();
+        let why = desk.page.save_error().unwrap();
+        assert!(
+            why.contains(file) && why.contains("another campaign"),
+            "{why}"
+        );
+        assert!(!desk.holds(ARENA) && !desk.holds(RIVALS));
+        fs::remove_file(other).unwrap();
+    }
+    desk.saves();
+    assert!(desk.holds(ARENA) && desk.holds(RIVALS));
+    let other = "Encounter Groups/Game.md";
+    desk.write(
+        other,
+        &splat_content_ui::library::note_text("Old", "campaign", Some("old")),
+    );
+    let why = desk.undo("Undo create Arena").unwrap();
+    assert!(
+        why.contains(RIVALS) && desk.holds(ARENA) && desk.holds(RIVALS),
+        "{why}"
+    );
+    desk.remove(other);
+    assert_eq!(desk.undo("Undo create Arena"), None);
+    assert!(!desk.holds(ARENA) && !desk.holds(RIVALS));
+}
+
+#[test]
 fn a_save_keeps_every_word_that_splat_does_not_own() {
     let path = "Encounter Groups/Patrol.md";
     let mut desk = Desk::patrol();
@@ -2881,6 +2925,27 @@ fn a_removed_note_comes_back_and_never_over_another() {
         }
     };
     let old = shown(&mut desk);
+    let other = "Encounter Groups/Game.md";
+    let game = splat_content_ui::library::note_text("Old", "campaign", Some("old"));
+    desk.write(other, &game);
+    for action in [
+        ListAction::Remove(old.clone()),
+        ListAction::Duplicate(old.clone()),
+    ] {
+        desk.page.list_act(action, &active);
+        assert!(
+            desk.holds(path),
+            "the displayed row belongs to a different campaign now"
+        );
+        assert_eq!(desk.text(path), text);
+        assert!(!desk.holds("Encounter Groups/Patrol copy.md"));
+        assert!(
+            desk.page
+                .take_refusal()
+                .is_some_and(|why| why.contains(path))
+        );
+    }
+    desk.remove(other);
     // The file changed after the list was drawn.
     let synced = text.clone() + "\nFrom a sync.\n";
     desk.write(path, &synced);
@@ -2904,6 +2969,10 @@ fn a_removed_note_comes_back_and_never_over_another() {
         assert_eq!(desk.text(other), words);
         desk.remove(other);
     }
+    desk.write(other, &game);
+    let why = desk.undo("Undo delete group Patrol").unwrap();
+    assert!(why.contains(path) && !desk.holds(path), "{why}");
+    desk.remove(other);
     assert_eq!(desk.undo("Undo delete group Patrol"), None);
     assert_eq!(desk.text(path), synced);
 
@@ -3129,17 +3198,37 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     assert_eq!(form.fields.name, "Elk");
     form.fields.name.clear();
     assert_eq!(desk.undo("Undo discard of Owl"), None);
-    let make = |desk: &mut Desk| {
+    let fill = |desk: &mut Desk| {
         let form = desk.page.creature_mut().unwrap();
         form.fields.name = "Owl".into();
         form.fields.hp = "5".into();
         form.fields.armor_class = "12".into();
         desk.page.save_creature();
+    };
+    let make = |desk: &mut Desk| {
+        fill(desk);
         let left = desk.page.creature_form().map(|form| form.error.clone());
         assert_eq!(left, None);
         assert_eq!(desk.group().rows.len(), 2);
         desk.group().rows[1].key.clone()
     };
+    let elsewhere = desk.active.path.join("Creatures");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let other = elsewhere.join("Game.md");
+    fs::write(
+        &other,
+        splat_content_ui::library::note_text("Old", "campaign", Some("old")),
+    )
+    .unwrap();
+    fill(&mut desk);
+    assert!(
+        !desk.holds("Creatures/Owl.md"),
+        "Owl would go into another campaign"
+    );
+    let why = desk.page.creature_form().unwrap().error.as_deref().unwrap();
+    assert!(why.contains("Creatures/Owl.md"), "{why}");
+    fs::remove_file(other).unwrap();
+
     // Undo of a new creature takes its row too, here in a group.
     make(&mut desk);
     assert_eq!(desk.undo("Undo make creature Owl"), None);

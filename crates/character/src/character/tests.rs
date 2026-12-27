@@ -3,6 +3,14 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use super::*;
+pub(super) fn campaign_file(folder: &std::path::Path, id: Uuid) -> std::path::PathBuf {
+    let words = format!(
+        "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: campaign\nsplat_name: Test\nsplat_namespace: test\n---\n"
+    );
+    let path = folder.join("Campaign.md");
+    std::fs::write(&path, words).unwrap();
+    path
+}
 pub(super) fn sample() -> EntitySnapshot {
     let abilities = ["str", "dex", "con", "int", "wis", "cha"]
         .iter()

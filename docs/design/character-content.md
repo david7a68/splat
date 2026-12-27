@@ -152,7 +152,8 @@ bindings keep character-specific casting details.
 live under `Campaign Package/{Items,Spells,Rules}/`, and a campaign route stores its note's path
 (`path`), so one id has one file whatever name a sheet gives it. A route to a package stores the
 package and the note's link. The catalogue lists this package, and its entries are private to
-the campaign.
+the campaign. If another campaign takes over the destination of a sheet or a definition, Splat
+names the file and stops before writing. This check also applies to Replace and Undo.
 
 A route stores the source IDs of one generated note in `sources`. A feature and an action
 that produce one rule travel together. Separate rules can use the same species note. They keep
@@ -196,8 +197,10 @@ note by its words: the source text of an item or spell must end with them, and a
 must be in the character's species note, or in exactly one other note. Words never move
 anything by themselves. `campaign_package::apply` carries out the ticked changes.
 
-- **To a package.** Splat adds all the IDs to the destination note, changes the routes,
-  and saves each affected sheet. One move covers all campaign notes that hold those IDs.
+- **To a package.** Splat checks that each source still belongs to this campaign. If another
+  campaign owns a source, Splat names the file and blocks that move. Otherwise Splat adds
+  all the IDs to the destination note, changes the routes, and saves each affected sheet.
+  One move covers all campaign notes that hold those IDs.
   The old campaign notes stay in place until the DM approves their removal.
 - **Back to the campaign package.** Splat writes the campaign definition before it changes
   the route and saves the sheets. It keeps the shared note and its IDs for other campaigns.

@@ -812,6 +812,7 @@ impl Reader {
                 no_loop_back(index, note, &change.path, &change.undo)?;
                 if !change.created.is_empty() {
                     let fresh = files::fresh(&reader.texts, index)?;
+                    fresh.other_campaigns.check_destination(&change.path)?;
                     for made in &change.created {
                         Target::made(made, &fresh)?.unused(
                             &campaign,

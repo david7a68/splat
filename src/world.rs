@@ -337,13 +337,15 @@ pub fn indexed_path(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+#[cfg(test)]
 pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
-    scan_after(root, sessions_folder, None)
+    scan_after(root, sessions_folder, &Default::default(), None)
 }
 
-pub(crate) fn scan_after(
+pub fn scan_after(
     root: &Path,
     sessions_folder: &Path,
+    other_campaigns: &splat::content::OtherCampaigns,
     before: Option<&ContentIndex>,
 ) -> Scan {
     let mut scan = Scan::default();
@@ -364,6 +366,12 @@ pub(crate) fn scan_after(
         }
     }
     for path in files {
+        if path
+            .strip_prefix(root)
+            .is_ok_and(|relative| other_campaigns.contains(relative))
+        {
+            continue;
+        }
         if is_image(&path.to_string_lossy()) {
             if let Ok(place) = path.strip_prefix(root) {
                 scan.images.add(&place.to_string_lossy(), path.clone());
@@ -1490,6 +1498,10 @@ fn removed_creation(path: &Path, removed: batch::Written<Vec<u8>>) -> Result<(),
 
 /// Removes a note that a link made, while it is as Splat wrote it.
 pub fn unmake(campaign: &Campaign, made: &MadeNote) -> Result<(), UnmakeError> {
+    campaign
+        .read_folder()
+        .and_then(|folder| folder.other_campaigns.check_destination(&made.relative))
+        .map_err(UnmakeError::Retry)?;
     let boards = crate::canvas::stamps(&campaign.path).map_err(UnmakeError::Retry)?;
     let entry = Entry::parse(&made.relative, made.text())
         .unwrap_or_else(|_| note_entry(&made.relative, &made.name, String::new()));
@@ -1527,6 +1539,9 @@ pub fn entry_path_problem(index: &ContentIndex, relative: &str) -> Option<String
         return Some(problem);
     }
     let unread = index.broken_world.iter().any(|(path, _)| path == relative);
+    if let Err(why) = index.other_campaigns.check_destination(relative) {
+        return Some(why);
+    }
     (unread || index.campaign_file(campaign.id, relative).is_some())
         .then(|| format!("{relative}{TAKEN_ENTRY_NAME}"))
 }
@@ -1585,9 +1600,31 @@ pub fn planned_entry(
     if note_path(&campaign.path, &relative)?.exists() {
         return Err(format!("{relative}{TAKEN_ENTRY_NAME}"));
     }
-    if index.is_some_and(|i| i.campaign.as_ref().map(Campaign::place) == Some(campaign.place())) {
+    let index =
+        index.filter(|i| i.campaign.as_ref().map(Campaign::place) == Some(campaign.place()));
+    if let Some(index) = index {
+        index.other_campaigns.check_destination(&relative)?;
+        // Check for a newly synced campaign in a subfolder. A failed read of
+        // the open root still allows an explicit Create at a free path.
+        for folder in Path::new(&relative).ancestors().skip(1) {
+            if folder.as_os_str().is_empty() {
+                break;
+            }
+            let file = campaign.path.join(folder).join("Campaign.md");
+            if Stamp::at(&file).is_none_or(|now| index.stamp_of(&file) == Some(now)) {
+                continue;
+            }
+            let name = indexed_path(&campaign.path, &file);
+            let text = file_fault::read_note(&campaign.path, &name)?;
+            if splat::content::another_campaign(campaign.id, &name, &text) {
+                return Err(format!(
+                    "{name} changed. Check the campaign folder before creating {relative}."
+                ));
+            }
+        }
         check_explicit_create(campaign.place(), &relative)?;
     } else {
+        // The link picker can open before the campaign's index is ready.
         campaign
             .read_folder()?
             .other_campaigns
@@ -1773,6 +1810,7 @@ fn create_at(
             .1
             .into_act()
     };
+    splat::content::campaign_note_written(&campaign.path, campaign.id, &relative);
     let id = if kind.is_none() {
         note_id(&relative)
     } else {

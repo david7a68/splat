@@ -410,26 +410,40 @@ impl Sessions {
     }
 
     pub fn rename_links(&mut self, old: &str, new: &str) {
-        if let Some(campaign) = &self.campaign {
-            let entries = splat::content::read_directory(&campaign.path);
-            let folder = self.folder.as_deref().unwrap_or(&campaign.path);
-            let notes = crate::world::scan(&campaign.path, folder).notes;
-            if entries.is_ok_and(|(all, _)| all.iter().any(|entry| same_name(&entry.name, old)))
-                || notes.iter().any(|note| same_name(&note.name, old))
-            {
-                return self.acts.refuse(format!(
-                    "More than one note can answer to {old}. Links were kept. Choose the group in each note before renaming its link."
-                ));
-            }
-        }
         if let Err(why) = self.move_links(old, NewName::Name(new)) {
             self.acts.refuse(why);
         }
     }
 
-    /// Each link to `old` in the session notes goes to its new place.
+    /// Only this campaign's sessions follow a group or encounter rename.
     pub fn move_links(&mut self, old: &str, new: NewName<'_>) -> Result<(), String> {
-        if let Some(draft) = &mut self.draft {
+        let Some(campaign) = &self.campaign else {
+            return Ok(());
+        };
+        let files = campaign.read_folder()?;
+        let others = &files.other_campaigns;
+        others.check_destination("")?;
+        if matches!(new, NewName::Name(_)) {
+            let folder = self.folder.as_deref().unwrap_or(&campaign.path);
+            let notes = crate::world::scan_after(&campaign.path, folder, others, None).notes;
+            if files
+                .entries
+                .iter()
+                .any(|entry| same_name(&entry.name, old))
+                || notes.iter().any(|note| same_name(&note.name, old))
+            {
+                return Err(format!(
+                    "More than one note can answer to {old}. Links were kept. Choose the group in each note before renaming its link."
+                ));
+            }
+        }
+        // A configured session folder can also be outside the campaign.
+        let ours = |path: &Path| {
+            !path
+                .strip_prefix(&campaign.path)
+                .is_ok_and(|file| others.contains(file))
+        };
+        if let Some(draft) = self.draft.as_mut().filter(|draft| ours(&draft.path)) {
             // An edit made outside Splat a moment ago can hold the link.
             draft.follow_disk();
             let typed = draft.unsaved();
@@ -446,7 +460,7 @@ impl Sessions {
         let others = self
             .notes
             .iter()
-            .filter(|note| Some(note.id) != self.selected);
+            .filter(|note| Some(note.id) != self.selected && ours(&note.path));
         let rename = |note: &&Note| crate::sessions::rename_links_in_file(&note.path, old, new);
         let kept: Vec<_> = others
             .filter(|note| rename(note).is_err())

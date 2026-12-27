@@ -182,16 +182,6 @@ impl ContentIndex {
         let canvases = canvases.unwrap_or_default();
         // A file that changes during the load has another stamp later, so it is followed.
         let stamps = walk_stamps(modules, campaign);
-        // Prepare the writer's watch on the loading thread. The catalogue
-        // still includes notes from other campaigns during discovery.
-        if let Some(game) = campaign
-            && before
-                .and_then(|index| index.campaign.as_ref())
-                .map(Campaign::place)
-                != Some(game.place())
-        {
-            game.read_folder()?;
-        }
         let catalogue = Catalogue::load(modules, campaign)?;
         let files = campaign.zip(catalogue.campaign_files.as_ref());
         let manifest = files.map(|(campaign, folder)| {
@@ -218,9 +208,14 @@ impl ContentIndex {
         let sessions_folder = timeline_folder.clone().or_else(|| {
             campaign.map(|campaign| campaign.path.join(crate::session_notes::DEFAULT_FOLDER))
         });
+        let other_campaigns = files
+            .map(|(_, folder)| folder.other_campaigns.clone())
+            .unwrap_or_default();
         let scan = campaign
             .zip(sessions_folder.as_deref())
-            .map(|(campaign, sessions)| world::scan_after(&campaign.path, sessions, before));
+            .map(|(campaign, sessions)| {
+                world::scan_after(&campaign.path, sessions, &other_campaigns, before)
+            });
         let session_names = session_names(
             campaign,
             sessions_folder.as_deref(),
@@ -315,6 +310,7 @@ impl ContentIndex {
         let generation = next_made();
         let mut index = Self {
             campaign: campaign.cloned(),
+            other_campaigns,
             manifest: manifest.map(|result| result.map(|doc| doc.path)),
             timeline_folder,
             modules: modules.to_vec(),
@@ -594,6 +590,10 @@ impl ContentIndex {
         let (mut gone, mut notes) = (None, Vec::new());
         let mut canvases = false;
         for (owner, path) in files {
+            // Only a fresh reading can tell if this folder still belongs to another campaign.
+            if matches!(owner, OwnerKey::Campaign(_)) && self.other_campaigns.contains(path) {
+                return None;
+            }
             if let Some(campaign) = &self.campaign
                 && *owner == OwnerKey::Campaign(campaign.id)
                 && path == crate::session_notes::TEMPLATES

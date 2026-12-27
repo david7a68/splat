@@ -1143,6 +1143,16 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     make(&mut desk);
     let (made, linked) = (desk.read(ford), desk.read(HOB));
     assert!(linked.contains("splat_in: '[[Old Ford]]'\n"), "{linked}");
+    // The item made for the link is still ours. Its host no longer is.
+    desk.put("NPCs/Game.md", &other_campaign());
+    let refused = desk.undo();
+    assert!(
+        desk.exists(ford),
+        "Undo must keep the note when its host changes campaign"
+    );
+    assert_eq!(desk.read(HOB), linked);
+    assert!(refused.is_err_and(|why| why.contains(HOB)));
+    fs::remove_file(desk.dir.path().join("NPCs/Game.md")).unwrap();
     for (path, words) in [
         ("Other.md", "Meet at [[Old Ford]].\n"),
         (
@@ -1494,6 +1504,14 @@ fn a_file_goes_only_as_the_dm_saw_it_and_comes_back_whole() {
     assert!(!desk.exists(HOB));
     assert!(matches!(desk.files.went[..], [Went::Gone(..)]));
     desk.load();
+    desk.put("NPCs/Game.md", &other_campaign());
+    let refused = desk.undo_file();
+    assert!(
+        !desk.exists(HOB),
+        "Undo would restore the note in another campaign"
+    );
+    assert!(refused.is_err_and(|why| why.contains(HOB)));
+    fs::remove_file(desk.dir.path().join("NPCs/Game.md")).unwrap();
     // Another file with this id, or at this path, stops the Undo and keeps its words.
     for path in ["Copy.md", HOB] {
         desk.put(path, &hob());
@@ -1601,6 +1619,19 @@ fn a_delete_keeps_the_names_as_text_and_undo_brings_the_links_back() {
     assert!(desk.key_file(false).unwrap().contains("Hob.md"));
     fs::remove_file(desk.dir.path().join(HOB)).unwrap();
     desk.load();
+
+    // The deleted file is still ours. An entry that linked it is not.
+    let road = desk.read("Routes/Road.md");
+    desk.put("Routes/Game.md", &other_campaign());
+    let refused = desk.undo_file();
+    assert_eq!(
+        desk.read("Routes/Road.md"),
+        road,
+        "Undo would change links in another campaign"
+    );
+    assert!(!desk.exists(HOB));
+    assert!(refused.is_err_and(|why| why.contains("Routes/Road.md")));
+    fs::remove_file(desk.dir.path().join("Routes/Game.md")).unwrap();
     desk.undo_file().unwrap();
     assert_eq!(desk.read(HOB), hob());
     for (path, before) in &files {
@@ -2598,6 +2629,17 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
             .iter()
             .all(|(path, _)| desk.read(path).contains("[[Rook]]"))
     );
+    desk.put("Canvases/Game.md", &other_campaign());
+    let before = files.map(|(path, _)| desk.read(path));
+    let refused = desk.undo_file();
+    assert_eq!(
+        files.map(|(path, _)| desk.read(path)),
+        before,
+        "the canvas now belongs to another campaign"
+    );
+    assert!(desk.exists("NPCs/Rook.md"));
+    assert!(refused.is_err_and(|why| why.contains("Canvases/Map.canvas")));
+    fs::remove_file(desk.dir.path().join("Canvases/Game.md")).unwrap();
     waits(&mut desk, "Rook", &|desk| desk.undo_file());
     assert_eq!(
         files.map(|(path, _)| desk.read(path)),
@@ -3262,6 +3304,14 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
     let plain = create_made(&campaign, "Watch notes", &WorldType::NONE, "").unwrap();
     assert_eq!(plain.id, note_id("Notes/Watch notes.md"));
     assert_eq!(desk.read(&plain.relative), "# Watch notes\n");
+    desk.put("Notes/Game.md", &other_campaign());
+    let undo = unmake(&campaign, &plain);
+    assert!(
+        desk.exists(&plain.relative),
+        "the picker must not remove another campaign’s note"
+    );
+    assert!(undo.is_err_and(|why| why.reason().contains(&plain.relative)));
+    fs::remove_file(desk.dir.path().join("Notes/Game.md")).unwrap();
     // A template of a type fills in the campaign too. A word that Splat does not know stays.
     desk.put(
         "Sessions/Templates/Organization.md",
@@ -3293,6 +3343,46 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
             "{bad}"
         );
     }
+
+    let other = other_campaign();
+    desk.put("Old/Game.md", &other);
+    let plain = &WorldType::NONE;
+    let stale = planned_entry(&campaign, Some(&desk.index), "Old/Inn", plain);
+    assert!(stale.is_err_and(|why| why.contains("Old/Inn.md")));
+    desk.load();
+    let path = "Old/Inn.md";
+    let reason = entry_path_problem(&desk.index, path);
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|why| why.contains("another campaign")),
+        "{reason:?}"
+    );
+    for seen in [Some(desk.index.as_ref()), None] {
+        let why =
+            String::from(create_placed(&campaign, seen, None, "Old/Inn", plain, "").unwrap_err());
+        assert!(why.contains(path) && !desk.exists(path), "{why}");
+    }
+    desk.put("Notes/Campaign.md", &other);
+    let stale = Some(desk.index.as_ref());
+    let made = create_placed(&campaign, stale, None, "Ford", plain, "");
+    assert!(
+        made.is_err() && !desk.exists("Notes/Ford.md"),
+        "a campaign arrived after the last read"
+    );
+    let why = String::from(made.unwrap_err());
+    assert!(
+        why.contains("Notes/Campaign.md") && why.contains("Notes/Ford.md"),
+        "{why}"
+    );
+    desk.load();
+    assert!(planned_entry(&campaign, Some(&desk.index), "Ford", plain).is_err());
+    fs::remove_file(campaign.path.join("Notes/Campaign.md")).unwrap();
+    desk.load();
+    assert_eq!(
+        planned_entry(&campaign, Some(&desk.index), "Ford", plain).unwrap(),
+        "Notes/Ford.md"
+    );
 
     // The place of a kept form must still be that location when the note is saved.
     let gate = desk.item(place).entry.id;

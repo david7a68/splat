@@ -2853,7 +2853,7 @@ mod tests {
 
     #[test]
     fn integrity_d16_a_same_named_world_note_keeps_ambiguous_links() {
-        let (_dirs, [campaign, _]) = two_campaigns();
+        let (_dirs, [campaign, other]) = two_campaigns();
         let (mut sessions, _) = opened(&campaign);
         let words = |sessions: &Sessions| sessions.draft.as_ref().unwrap().body.as_str().to_owned();
         sessions.gv_note_set("[[Ash Pack#Members]]\n");
@@ -2865,6 +2865,47 @@ mod tests {
         fs::remove_file(place).unwrap();
         sessions.rename_links("Ash Pack", "Cinder Pack");
         assert_eq!(words(&sessions), "[[Cinder Pack#Members]]\n");
+
+        // A sync can put a campaign around two sessions after the list was read.
+        let inside = sessions.folder.clone().unwrap().join("Other");
+        let folder = inside.join("Sessions");
+        fs::create_dir_all(&folder).unwrap();
+        let link = "[[Ash Pack]]\n";
+        let open = note_in(&folder, 2, "Two", link);
+        let closed = note_in(&folder, 3, "Three", link);
+        let own = sessions.draft.as_ref().unwrap().path.clone();
+        sessions.gv_note_set(link);
+        sessions.refresh();
+        sessions.select(Some(open.id));
+        sessions.gv_note_set("[[Ash Pack]] and my draft\n");
+        let before = words(&sessions);
+        let read = |note: &Note| fs::read_to_string(&note.path).unwrap();
+        let files = [read(&open), read(&closed)];
+        fs::copy(other.path.join("Campaign.md"), inside.join("Campaign.md")).unwrap();
+        fs::write(inside.join("Ash Pack.md"), "# Ash Pack\n").unwrap();
+        sessions.rename_links("Ash Pack", "Cinder Pack");
+        assert_eq!(words(&sessions), before, "another campaign's draft");
+        assert_eq!([read(&open), read(&closed)], files);
+        assert!(
+            fs::read_to_string(&own)
+                .unwrap()
+                .contains("[[Cinder Pack]]")
+        );
+        sessions
+            .move_links(
+                "Ash Pack",
+                crate::sessions::NewName::File("Encounters/Ford"),
+            )
+            .unwrap();
+        assert_eq!(words(&sessions), before);
+        assert_eq!([read(&open), read(&closed)], files);
+
+        let external = tempfile::tempdir().unwrap();
+        super::super::save_folder(&campaign, external.path().to_str().unwrap()).unwrap();
+        note_in(external.path(), 4, "Four", link);
+        let (mut external, _) = opened(&campaign);
+        external.rename_links("Ash Pack", "Cinder Pack");
+        assert!(words(&external).contains("[[Cinder Pack]]"));
     }
 
     #[test]

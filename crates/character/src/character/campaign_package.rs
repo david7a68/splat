@@ -165,6 +165,14 @@ impl Destinations {
         self.uncertain = ReturnHolds { other, packages };
         self
     }
+    pub(super) fn campaign_folder(
+        &self,
+        campaign: &Path,
+    ) -> Result<Arc<crate::content::Folder>, String> {
+        let folder = crate::content::read_campaign(campaign, self.campaign)?;
+        folder.other_campaigns.check_destination(MANIFEST)?;
+        Ok(folder)
+    }
     fn owner(&self, campaign: &Path) -> Result<Uuid, String> {
         if let Some(id) = self.campaign {
             return Ok(id);
@@ -1193,7 +1201,7 @@ fn check_with(
     if manifest.previous.is_none() {
         return Ok(Vec::new());
     }
-    let folder = crate::content::read_folder(campaign)?;
+    let folder = destinations.campaign_folder(campaign)?;
     let notes = Notes::read(&folder, Some(destinations))?;
     let cached = records.iter().map(|r| r.definition.splat_id).collect();
     let unreadable = notes.unknown.clone();
@@ -1308,10 +1316,15 @@ fn check_with(
         for k in keys {
             let r = &manifest.routes[k];
             taken.insert(k.clone());
-            let problem = notes
-                .problem(r.id)
+            // Check even a hidden source. shared() reads its original path.
+            let path = r.path().unwrap();
+            let problem = folder
+                .other_campaigns
+                .check_destination(path)
+                .err()
+                .or_else(|| notes.problem(r.id))
                 .or_else(|| notes.several(r.id))
-                .or_else(|| notes.misplaced(r.id, r.path().unwrap()))
+                .or_else(|| notes.misplaced(r.id, path))
                 .or_else(|| local(r).and_then(|e| kept_note(campaign, e)))
                 .or_else(|| user_block(r.id).map(|(_, why)| why));
             if problem.is_some() && p.review_file.is_none() {
@@ -1498,6 +1511,7 @@ pub struct Applied {
     lines: Vec<Line>,
     writes: Arc<Writes>,
     campaign: PathBuf,
+    owner: Option<Uuid>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
@@ -1533,6 +1547,7 @@ impl Applied {
             lines,
             writes: Arc::default(),
             campaign: PathBuf::new(),
+            owner: None,
         }
     }
 
@@ -1544,6 +1559,7 @@ impl Applied {
             lines,
             writes: Arc::new(writes),
             campaign: PathBuf::new(),
+            owner: None,
         }
     }
 
@@ -1570,7 +1586,7 @@ impl Applied {
     pub fn undo(&self) -> Undone {
         let _saving = saving();
         self.writes
-            .undo(|changes| still_needed(&self.campaign, changes))
+            .undo(|changes| still_needed(&self.campaign, self.owner, changes))
     }
 
     #[must_use = "the count of what was done is the only reason to ask for it"]
@@ -1621,9 +1637,10 @@ fn apply_with(
         lines,
         writes: Arc::new(writes),
         campaign: campaign.to_owned(),
+        owner: destinations.campaign,
     }
 }
-fn still_needed(campaign: &Path, changes: &[Change]) -> Option<Undone> {
+fn still_needed(campaign: &Path, owner: Option<Uuid>, changes: &[Change]) -> Option<Undone> {
     let relative = |path: &Path| {
         path.strip_prefix(campaign)
             .ok()
@@ -1639,22 +1656,29 @@ fn still_needed(campaign: &Path, changes: &[Change]) -> Option<Undone> {
         .filter(|change| change.after.is_none())
         .filter_map(|change| Some((change, parsed(&change.path, change.before.as_deref())?.id)))
         .collect();
-    if removed.is_empty() {
-        return None;
-    }
-
-    let folder = match crate::content::read_folder(campaign) {
-        Ok(f) => f,
-        Err(e) => return Some(Undone::Refused(e)),
-    };
-    let notes = match Notes::read(&folder, None) {
-        Ok(n) => n,
-        Err(e) => return Some(Undone::Refused(e)),
-    };
     let touched: BTreeSet<String> = changes
         .iter()
         .filter_map(|change| relative(&change.path))
         .collect();
+    if touched.is_empty() {
+        return None;
+    }
+    let folder = match crate::content::read_campaign(campaign, owner) {
+        Ok(f) => f,
+        Err(e) => return Some(Undone::Refused(e)),
+    };
+    for path in &touched {
+        if let Err(e) = folder.other_campaigns.check_destination(path) {
+            return Some(Undone::Refused(e));
+        }
+    }
+    if removed.is_empty() {
+        return None;
+    }
+    let notes = match Notes::read(&folder, None) {
+        Ok(n) => n,
+        Err(e) => return Some(Undone::Refused(e)),
+    };
     let restored: Vec<Entry> = changes
         .iter()
         .filter_map(|change| parsed(&change.path, change.after.as_deref()))
@@ -1926,7 +1950,7 @@ mod tests {
         clippy::disallowed_methods,
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
-    use super::super::tests::sample;
+    use super::super::tests::{campaign_file, sample};
     use super::*;
     const WORDS: &str = "A slim wand of dark wood that hums when held.";
     const CAMPAIGN: Uuid = Uuid::from_u128(1);
@@ -2288,6 +2312,37 @@ mod tests {
         assert!(after.contains("name: Rope # mine\n") && !after.contains("name: Lamp\n"));
     }
     #[test]
+    fn a_refresh_stops_if_another_campaign_takes_over_a_destination() {
+        for (folder, file) in [
+            ("Characters", "Example.md"),
+            (FOLDER, "Package.md"),
+            ("", "Campaign.md"),
+        ] {
+            let campaign = tempfile::tempdir().unwrap();
+            let root = campaign.path();
+            campaign_file(root, CAMPAIGN);
+            let mut record = sample();
+            let places = none();
+            save_sheet(root, &places, &record);
+            campaign_file(&root.join(folder), Uuid::new_v4());
+            let before = tree(root);
+            record.initial.hp += 1;
+            for error in [
+                record.save_campaign_copy_to(root, &places).unwrap_err(),
+                record
+                    .overwrite_campaign_copy_to(root, &places)
+                    .unwrap_err(),
+            ] {
+                let why = error.to_string();
+                assert!(
+                    why.contains(file) && why.contains("another campaign"),
+                    "{why}"
+                );
+            }
+            assert_eq!(tree(root), before);
+        }
+    }
+    #[test]
     fn removals_recheck_the_sheet_and_note_and_undo_keeps_outside_edits() {
         let campaign = tempfile::tempdir().unwrap();
         let destinations = none();
@@ -2350,6 +2405,15 @@ mod tests {
             "a refused Undo writes nothing"
         );
         fs::remove_file(&note).unwrap();
+        let other = campaign_file(note.parent().unwrap(), Uuid::new_v4());
+        let before = tree(campaign.path());
+        let undone = applied.undo();
+        assert!(
+            matches!(&undone, Undone::Refused(why) if why.contains("another campaign")),
+            "Undo must not put the note into another campaign: {undone:?}"
+        );
+        assert_eq!(tree(campaign.path()), before);
+        fs::remove_file(other).unwrap();
         fs::write(&archive, "The DM's words.\n").unwrap();
         let undone = applied.undo();
         assert!(
@@ -2537,6 +2601,29 @@ mod tests {
             assert_eq!(apply(root, &dest, &records, &proposals).done(), 0);
             assert_eq!((tree(root), tree(&folder)), before);
         }
+        let other = campaign_file(note.parent().unwrap(), Uuid::new_v4());
+        let foreign = package_note(
+            "splat_rule:\n  mechanic: test:rules/other\n  implementation: test:rules/other\n",
+            WORDS,
+        )
+        .replace(&WAND.to_string(), &Uuid::new_v4().to_string());
+        fs::write(&note, foreign).unwrap();
+        let before = (tree(root), tree(&folder));
+        let applied = apply(root, &dest, &records, &proposals);
+        let rod = fs::read_to_string(folder.join("Items/Rod.md")).unwrap();
+        assert!(
+            !rod.contains("test:rules/other"),
+            "A shared item took another campaign’s rule"
+        );
+        assert_eq!(outcomes(&applied, &proposals), [Outcome::Stale]);
+        assert_eq!((tree(root), tree(&folder)), before);
+        let rows = review(root, &dest, &records);
+        let why = rows[0].blocked.as_deref().unwrap();
+        assert!(
+            why.contains("another campaign") && why.contains("Wand"),
+            "{why}"
+        );
+        fs::remove_file(other).unwrap();
         let mut manifest = read_manifest(root);
         let path = "Moved.md".to_owned();
         let route = manifest

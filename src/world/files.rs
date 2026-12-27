@@ -356,7 +356,8 @@ impl Target {
         crate::canvas::check_removal(&campaign.path, self, &boards, card)
     }
 
-    /// Refuses an act that moves the note while a file with unsaved words is in its way.
+    /// The note and every file that changes with it must still be ours,
+    /// and none of those files can have unsaved words.
     fn settled(
         &self,
         texts: &texts::Texts,
@@ -364,6 +365,10 @@ impl Target {
         campaign: Uuid,
         edits: &[&str],
     ) -> Result<(), String> {
+        index.other_campaigns.check_destination(&self.path)?;
+        for path in edits {
+            index.other_campaigns.check_destination(path)?;
+        }
         let writes = edits.iter().copied().collect();
         match texts.unsaved_file(Some(self), index, campaign, &writes) {
             Some(path) if path.is_empty() => Err(self.draft_refusal(&path)),
@@ -709,6 +714,11 @@ impl Files {
         };
         let (campaign, index) = self.fresh()?;
         let relative = indexed_path(&campaign.path, &note.path);
+        for file in act.files() {
+            index
+                .other_campaigns
+                .check_destination(indexed_path(&campaign.path, &file.path))?;
+        }
         if writable(&campaign.path, &relative)? != note.path {
             return Err("Open the campaign of this note first.".into());
         }
@@ -877,6 +887,10 @@ impl Files {
         // Another file at this path does not end the Undo: it holds the only copy of the words.
         self.acts.checked(object, words, undo, move |files| {
             let (campaign, index) = files.fresh()?;
+            index.other_campaigns.check_destination(&path)?;
+            for (linked, _) in &links {
+                index.other_campaigns.check_destination(&linked.path)?;
+            }
             writable(&campaign.path, &path)?;
             if let Some(at) = index.position(id) {
                 let other = &index.items[at].entry.path;
@@ -973,6 +987,7 @@ impl Files {
         retitle: Option<bool>,
     ) -> Result<Moved, String> {
         writable(&campaign.path, &note.path)?;
+        index.other_campaigns.check_destination(to)?;
         let at = note.current(index)?;
         let target = Target::of(&index.items[at].entry, index);
         let (before, after, mut edits) = plan_move(campaign, index, at, to, retitle)?;
@@ -1147,6 +1162,7 @@ impl Moved {
         index: &ContentIndex,
         [now, before]: [Uuid; 2],
     ) -> Result<LinkReport, String> {
+        index.other_campaigns.check_destination(&self.from)?;
         let at = index
             .at_file(now, &self.to)
             .ok_or_else(|| batch::Refusal::Changed.words(Path::new(&self.to)))?;

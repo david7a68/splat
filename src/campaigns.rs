@@ -1095,10 +1095,6 @@ impl Campaigns {
     /// Write a missing Campaign.md: the words Splat last read, or a new one.
     pub fn write_campaign_again(&mut self, campaign: &Campaign) -> Result<ManifestWrite, String> {
         self.check_manifest_target(campaign)?;
-        if CampaignDocument::discover(&campaign.path)?.is_some() {
-            let reload = crate::design::RELOAD;
-            return Err(format!("The campaign already has a Campaign.md. {reload}."));
-        }
         let held = self.held_manifests.get_mut().get(&campaign.id).cloned();
         let (path, text) = match held {
             Some(held) => held,
@@ -1367,7 +1363,7 @@ fn folder_again(campaign: Campaign, seen: Option<u64>) -> Result<NameRead, Optio
     if now.is_some() && now == seen {
         return Err(now);
     }
-    let folder = splat::content::read_folder(&campaign.path).map_err(|_| None)?;
+    let folder = campaign.read_folder().map_err(|_| None)?;
     let read = CampaignDocument::from_folder(&campaign, &folder);
     let read = read.map_err(|_| now.filter(|_| folder.read_all()))?;
     Ok((campaign, read.campaign, (read.path, read.text)))
@@ -1575,7 +1571,17 @@ mod tests {
         assert!(!path.exists());
         assert_eq!(campaigns.active_campaign().as_ref(), Some(&missing));
         assert!(campaigns.manifest_error(campaign.id).is_some());
+        let other = campaign.path.join("Old/Campaign.md");
+        std::fs::create_dir(other.parent().unwrap()).unwrap();
+        let words = crate::library::note_text("Old", "campaign", Some("old"));
+        std::fs::write(&other, &words).unwrap();
+        let moved = path.with_file_name("Home.md");
+        std::fs::write(&moved, &text).unwrap();
+        assert!(campaigns.write_campaign_again(&missing).is_err());
+        assert!(!path.exists());
+        std::fs::remove_file(moved).unwrap();
         let write = campaigns.write_campaign_again(&missing).unwrap();
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), words);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         let outside = format!("{text}\nOutside notes.\n");
         std::fs::write(&path, &outside).unwrap();
@@ -1805,6 +1811,25 @@ mod tests {
             }
         });
         assert_eq!(kept, ["", "", "", "", "Campaign.md"]);
+        // A loose note beside a campaign and a separate package does not make their parent
+        // a campaign. Without the loose note, the campaign still opens in its own folder.
+        let vault = dir.path().join("mixed");
+        let inner = vault.join("North");
+        let loose = vault.join("Inn.md");
+        splat_campaign::file_batch::outside::create(inner.join("Campaign.md"), &text).unwrap();
+        crate::library::create_module(&vault.join("Rules"), "Rules", "rules").unwrap();
+        splat_campaign::file_batch::outside::create(loose.clone(), &world).unwrap();
+        for id in [None, Some(north.id)] {
+            let found = discover_folder(&vault, id);
+            assert!(
+                found.is_err(),
+                "the parent has a separate package: {found:?}"
+            );
+            assert!(found.unwrap_err().contains("Rules/Package.md"));
+        }
+        std::fs::remove_file(loose).unwrap();
+        let found = discover_folder(&vault, None).unwrap().unwrap();
+        assert_eq!(found.path, inner.canonicalize().unwrap());
         campaigns.follow_folder(north.id, &above).unwrap();
         assert_eq!(campaigns.all()[0].path, moved);
         assert_eq!(std::fs::read_dir(&above).unwrap().count(), 3);
