@@ -481,6 +481,28 @@ fn a_draft_follows_its_file_to_one_place_only() {
         bench.watch();
     }
 
+    // Both packages have the rule. The draft can follow a rename in its own
+    // package, but a deletion cannot send it to the other package's copy.
+    let original = bench.read("Twin.md");
+    fs::write(&moved, &original).unwrap();
+    bench.watch();
+    let draft = bench.draft("Twin.md", "Five.");
+    fs::rename(bench.file("Twin.md"), bench.file("Grey.md")).unwrap();
+    bench.library.save();
+    bench.frame();
+    assert_eq!(bench.library.open_file(), Some(bench.file("Grey.md")));
+    assert_eq!(bench.read("Grey.md"), draft);
+    assert!(!bench.file("Twin.md").exists());
+    let draft = bench.draft("Grey.md", "Six.");
+    fs::remove_file(bench.file("Grey.md")).unwrap();
+    bench.library.save();
+    bench.frame();
+    assert_eq!(bench.disk(), "missing");
+    bench.library.keep_draft();
+    bench.frame();
+    assert_eq!(bench.read("Grey.md"), draft);
+    assert_eq!(fs::read_to_string(&moved).unwrap(), original);
+
     // The sync moved the entry and restored another campaign in its old folder.
     // Even a copy with the same ID there cannot stand in for the moved file.
     let (mut bench, path, _) = stale_campaign_entry();
@@ -500,6 +522,36 @@ fn a_draft_follows_its_file_to_one_place_only() {
     bench.library.save();
     assert_eq!(fs::read_to_string(&moved).unwrap(), draft);
     assert_eq!(fs::read_to_string(&old).unwrap(), other);
+
+    // Both drafts stay open in turn, so no fresh list replaces the one from the restart.
+    {
+        let mut bench = Bench::new(&["Bear", "Wolf"]);
+        let bear = bench.draft("Bear.md", "In the den.");
+        let wolf = bench.draft("Wolf.md", "In the woods.");
+        let mut drafts = Drafts::new(Some(bench.campaign.id));
+        restart(&mut bench, &mut drafts, |b| {
+            fs::rename(b.file("Wolf.md"), b.file("Grey.md")).unwrap();
+        });
+        assert_eq!(bench.library.open_file(), Some(bench.file("Grey.md")));
+        assert_eq!(bench.library.draft_text(), wolf);
+        bench.open("Bear.md");
+        bench.frame();
+        assert_eq!(bench.library.draft_text(), bear);
+        bench.open("Grey.md");
+        bench.frame();
+        assert_eq!(bench.library.draft_text(), wolf);
+        fs::rename(bench.file("Grey.md"), bench.file("Timber.md")).unwrap();
+        let mut expected = bench.files();
+        bench.library.save();
+        bench.frame();
+        assert_eq!(bench.read("Timber.md"), wolf, "second move after a restart");
+        expected.insert(bench.file("Timber.md"), wolf.into_bytes());
+        assert_eq!(bench.files(), expected);
+        assert_eq!(bench.library.open_file(), Some(bench.file("Timber.md")));
+        assert!(!bench.library.dirty());
+        bench.open("Bear.md");
+        assert_eq!(bench.library.draft_text(), bear);
+    }
 }
 
 #[test]
@@ -515,6 +567,128 @@ fn the_other_file_of_a_double_id_is_not_the_place_of_a_deleted_one() {
     bench.library.keep_draft();
     assert_eq!(bench.read("Wolf.md"), draft);
     assert_eq!(bench.read("Wolf copy.md"), text);
+
+    // The copy can leave the catalogue for a while. Opening the original
+    // must not give this draft permission to follow the copy when it returns.
+    for same_source in [true, false] {
+        let mut bench = Bench::new(&["Bear", "Wolf"]);
+        let original = bench.read("Wolf.md");
+        let copy = if same_source {
+            bench.file("Pack.md")
+        } else {
+            bench.campaign.path.join("Pack.md")
+        };
+        fs::write(&copy, &original).unwrap();
+        bench.watch();
+        let draft = bench.draft("Wolf.md", "Only for Wolf.");
+        bench.open("Bear.md");
+        let mut drafts = Drafts::new(Some(bench.campaign.id));
+        restart(&mut bench, &mut drafts, |_| fs::remove_file(&copy).unwrap());
+        bench.open("Wolf.md");
+        assert_eq!(bench.library.draft_text(), draft);
+        fs::write(&copy, &original).unwrap();
+        fs::remove_file(bench.file("Wolf.md")).unwrap();
+        let files = bench.files();
+        bench.library.save();
+        bench.frame();
+        assert_eq!(bench.files(), files, "the copy came back");
+        assert_eq!(bench.disk(), "missing");
+    }
+
+    // A waiting draft can outlive a move before a second copy arrives.
+    let check = |in_package: bool, from: &str, seen: bool, changed: bool| {
+        let mut bench = Bench::new(&["Bear"]);
+        let original = rule("Oath");
+        let (folder, other) = if in_package {
+            (bench.module.path.clone(), &bench.campaign.path)
+        } else {
+            (bench.campaign.path.clone(), &bench.module.path)
+        };
+        outside::create(other.join("Oath.md"), &original).unwrap();
+        let start = "House/Oath.md";
+        let old = folder.join(start);
+        let current = folder.join(from);
+        let copy = folder.join("Shrine.md");
+        outside::create(&old, &original).unwrap();
+        bench.watch();
+        let draft = bench.draft(start, "Our promise.");
+        bench.open("Bear.md");
+        let left = bench.library.left_drafts().next().unwrap().0.clone();
+        let mut drafts = Drafts::new(Some(bench.campaign.id));
+        bench.library.recover(&mut drafts, &bench.campaigns);
+        let sync = |bench: &mut Bench| {
+            bench.library.refresh_destination(&folder);
+            bench.frame();
+            assert!(!bench.library.loading());
+        };
+        let entry = |bench: &Bench, path| {
+            let at = bench.library.file_at(left.0, path)?;
+            Some(bench.library.note(at)?.entry.as_ref()?.id)
+        };
+        let id = note_id(&original).unwrap();
+        if from != start {
+            fs::rename(&old, &current).unwrap();
+            sync(&mut bench);
+            assert_eq!(entry(&bench, start), None);
+            assert_eq!(entry(&bench, from), Some(id));
+            assert_eq!(entry(&bench, "Shrine.md"), None);
+        }
+        let text = original + if changed { "Outside.\n" } else { "" };
+        fs::write(&copy, &text).unwrap();
+        if seen {
+            if changed {
+                restart(&mut bench, &mut drafts, |_| {});
+            } else {
+                sync(&mut bench);
+            }
+            assert_eq!(entry(&bench, from), Some(id));
+            assert_eq!(entry(&bench, "Shrine.md"), Some(id));
+        }
+        fs::remove_file(&current).unwrap();
+        sync(&mut bench);
+        assert_eq!(entry(&bench, from), None);
+        assert_eq!(entry(&bench, "Shrine.md"), Some(id));
+        let mut expected = bench.files();
+        if changed {
+            restart(&mut bench, &mut drafts, |_| {});
+        }
+        bench.library.open_left(&left);
+        bench.frame();
+        assert_eq!(bench.library.draft_text(), draft);
+        assert_eq!(bench.files(), expected);
+        if seen {
+            assert_eq!(bench.disk(), "missing", "a copy seen beside {from}");
+            assert_eq!(bench.library.open_file().as_ref(), Some(&old));
+            bench.library.save();
+            bench.frame();
+            assert_eq!(bench.files(), expected, "Save cannot take the known copy");
+            bench.library.keep_draft();
+            expected.insert(old, draft.into_bytes());
+        } else {
+            // Copy and deletion between two reads are one ordinary move.
+            if changed {
+                assert_eq!(bench.disk(), "moved");
+                let shown = bench.library.disk.as_ref().and_then(DiskChange::text);
+                assert_eq!(shown.map(Arc::as_ref), Some(text.as_str()));
+                bench.library.keep_draft();
+            } else {
+                assert_eq!(bench.library.open_file().as_ref(), Some(&copy));
+                bench.library.save();
+            }
+            expected.insert(copy, draft.into_bytes());
+        }
+        bench.frame();
+        assert_eq!(bench.files(), expected);
+        assert!(!bench.library.dirty());
+    };
+    for in_package in [false, true] {
+        for from in ["Chapel.md", "House/Oath.md"] {
+            for seen in [true, false] {
+                check(in_package, from, seen, false);
+                check(in_package, from, seen, true);
+            }
+        }
+    }
 }
 
 #[test]

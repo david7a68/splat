@@ -17,7 +17,7 @@ pub(super) struct Stamp {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct Source {
     pub(super) file: FileId,
-    /// A bare UUID still means one file across all sources. A local ID names only this campaign’s copy.
+    /// A bare UUID means one file across all sources. A local ID names only this file's source.
     unique_id: Option<entry::MoveId>,
     baseline: String,
     manifest_gone: bool,
@@ -36,6 +36,12 @@ fn all_words(words: &str, refused: &BTreeMap<String, String>) -> String {
 }
 
 impl Source {
+    fn observe(&mut self, loaded: &Loaded) -> bool {
+        let before = self.unique_id;
+        self.unique_id = before.and_then(|id| id.checked(loaded, self.file.0));
+        self.unique_id != before
+    }
+
     /// All words of the draft, for the DM to read.
     pub fn all_words(&self) -> String {
         all_words(&self.words, &self.refused)
@@ -103,6 +109,13 @@ pub(super) struct Left {
 }
 
 impl Left {
+    /// A later deletion cannot turn a known copy into this draft's destination.
+    pub(super) fn observe(&mut self, loaded: &Loaded) {
+        if self.source.observe(loaded) {
+            self.written = false;
+        }
+    }
+
     /// The next load has the owner of the file, or only this copy has the words.
     pub fn stays(&self, (campaign, packages): &LoadKey) -> bool {
         let here = match self.source.file.0 {
@@ -278,10 +291,10 @@ impl Library {
         let Some(file) = self.note(at).map(Note::file) else {
             return;
         };
-        let Some(left) = self.left_drafts.remove(&file) else {
+        let Some(mut left) = self.left_drafts.remove(&file) else {
             return;
         };
-        let Some((at, disk)) = self.over_file(&left.source) else {
+        let Some((at, disk)) = self.over_file(&mut left.source) else {
             self.left_drafts.insert(file, left);
             return;
         };
@@ -486,7 +499,7 @@ impl Library {
             }
             let name = note.map_or_else(|| saved.file.1.clone(), |note| note.name().to_owned());
             waiting.unchanged(drafts);
-            let left = Left {
+            let mut left = Left {
                 name,
                 place: owner_words(&owner),
                 source: Source {
@@ -496,6 +509,9 @@ impl Library {
                 slot,
                 written: true,
             };
+            if let Some(loaded) = &self.loaded {
+                left.observe(loaded);
+            }
             self.left_drafts.insert(left.source.file.clone(), left);
         }
         // The entry can be open already, with the words of its file.
@@ -513,12 +529,12 @@ impl Library {
 
     /// Put a draft back over its file as the file is now. A file that changed meanwhile asks the
     /// DM. Nothing when the place of the file is not known.
-    pub(super) fn restore_source(&mut self, source: Source) -> Option<()> {
+    pub(super) fn restore_source(&mut self, mut source: Source) -> Option<()> {
         if self.has_draft(&source.file) || !self.leave_draft() {
             return None;
         }
         let owner = self.source_owner(&source)?;
-        let (at, disk) = self.over_file(&source)?;
+        let (at, disk) = self.over_file(&mut source)?;
         if matches!(disk, Ok(None)) && self.note(at).is_some_and(|note| source.is_saved(note)) {
             return Some(());
         }
@@ -537,18 +553,18 @@ impl Library {
         self.source = true;
         self.parsed.take();
         self.start_draft(source.words);
-        if matches!(disk, Ok(Some(DiskChange::Looking(_)))) {
-            self.recovered_move = source.unique_id;
-        }
+        self.draft_origin = entry::DraftOrigin::Restored(source.unique_id);
         self.set_disk(disk);
         self.fields.refused = source.refused;
     }
 
     /// The entry of a draft, with the text that the draft started from, and what happened to its
     /// file since then.
-    fn over_file(&mut self, source: &Source) -> Option<(usize, entry::Disk)> {
+    fn over_file(&mut self, source: &mut Source) -> Option<(usize, entry::Disk)> {
         let owner = self.source_owner(source)?;
         let loaded = self.loaded.as_mut()?;
+        // Check the real files before adding the draft's old path to the list.
+        source.observe(loaded);
         let (key, path) = &source.file;
         let at = loaded.file(*key, path);
         let disk = source.compare(&owner, at.map(|at| &loaded.notes[at]));
