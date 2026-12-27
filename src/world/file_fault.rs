@@ -27,7 +27,7 @@ pub fn read_indexed_note(campaign: &Campaign, path: &str) -> Result<String, Stri
         .ok()
         .and_then(Path::to_str)
         .ok_or_else(|| format!("{} is outside the current session folder.", shown(file)))?;
-    campaign.check_note(file)?;
+    campaign.files_in(&folder).check_note(file)?;
     read_note(&folder, relative)
 }
 

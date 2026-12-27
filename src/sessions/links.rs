@@ -250,14 +250,13 @@ impl Sessions {
         session: Uuid,
         act: impl FnOnce(&mut Draft) -> Result<R, ActFault>,
     ) -> Result<R, ActFault> {
-        let campaign = self.campaign.clone();
-        self.with_note_in(session, &mut CampaignFolders::new(campaign.as_ref()), act)
+        self.with_note_in(session, &mut CampaignFolders::new(self.file_owner()), act)
     }
 
     fn with_note_in<R>(
         &mut self,
         session: Uuid,
-        folders: &mut CampaignFolders<'_>,
+        folders: &mut CampaignFolders,
         act: impl FnOnce(&mut Draft) -> Result<R, ActFault>,
     ) -> Result<R, ActFault> {
         let path = self.single_note(session)?.path.clone();
@@ -268,9 +267,8 @@ impl Sessions {
                 false => Err(ActFault::Changed),
             };
         }
-        let mut draft = Draft::open_for(&path, Some(session))
-            .map_err(ActFault::from)?
-            .in_campaign(self.campaign.as_ref());
+        let draft = Draft::open_for(&path, Some(session)).map_err(ActFault::from)?;
+        let mut draft = self.owned_draft(draft);
         let result = act(&mut draft);
         self.read_note_again(session, &path);
         match draft.unsaved() {
@@ -291,8 +289,7 @@ impl Sessions {
             true => Err(ActFault::Changed),
             false => Ok(()),
         };
-        let campaign = self.campaign.clone();
-        let mut folders = CampaignFolders::new(campaign.as_ref());
+        let mut folders = CampaignFolders::new(self.file_owner());
         for id in &linked {
             if self.with_note_in(*id, &mut folders, ready).is_err() {
                 waits = Some(self.file_name_of(*id));
@@ -351,8 +348,7 @@ impl Sessions {
             "Undo link update",
             move |sessions| {
                 sessions.check_owners(left.borrow().iter().map(|(_, _, act)| act.path.as_ref()))?;
-                let campaign = sessions.campaign.clone();
-                let mut folders = CampaignFolders::new(campaign.as_ref());
+                let mut folders = CampaignFolders::new(sessions.file_owner());
                 let mut refused = None;
                 left.borrow_mut().retain(|(id, file, act)| {
                     let Err(fault) =
@@ -425,7 +421,7 @@ impl Sessions {
         others.check_destination("")?;
         if matches!(new, NewName::Name(_)) {
             let folder = self.folder.as_deref().unwrap_or(&campaign.path);
-            let notes = crate::world::scan_after(&campaign.path, folder, others, None).notes;
+            let notes = crate::world::scan_after(campaign, folder, others, None).notes;
             if files
                 .entries
                 .iter()
@@ -437,12 +433,8 @@ impl Sessions {
                 ));
             }
         }
-        // A configured session folder can also be outside the campaign.
-        let ours = |path: &Path| {
-            !path
-                .strip_prefix(&campaign.path)
-                .is_ok_and(|file| others.contains(file))
-        };
+        let mut folders = CampaignFolders::new(self.file_owner());
+        let mut ours = |path: &Path| folders.check_note(path).is_ok();
         if let Some(draft) = self.draft.as_mut().filter(|draft| ours(&draft.path)) {
             // An edit made outside Splat a moment ago can hold the link.
             draft.follow_disk();
@@ -492,7 +484,7 @@ impl Sessions {
             at.is_some_and(|at| index.items[at].entry.path.trim_end_matches(".md") == file)
         };
         let says = |words: &str| same_name(words.trim(), old);
-        let mut folders = CampaignFolders::new(self.campaign.as_ref());
+        let mut folders = CampaignFolders::new(self.file_owner());
         let shown = self.notes.iter().filter_map(|note| {
             folders.check_note(&note.path).ok()?;
             let open = self.open_draft(note.id).map(|draft| draft.body.to_string());

@@ -21,16 +21,57 @@ pub enum StorageFolder {
     Runs,
 }
 
+/// A campaign's files can live in a separate Session folder. A draft or job
+/// keeps the root it opened, even if the campaign changes its folder setting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CampaignFiles {
+    pub id: Uuid,
+    pub root: PathBuf,
+}
+
+impl CampaignFiles {
+    fn relative<'a>(&self, file: &'a Path) -> Result<&'a Path, String> {
+        file.strip_prefix(&self.root)
+            .map_err(|_| format!("{} is outside the current folder.", file.display()))
+    }
+
+    pub fn check_note(&self, path: &Path) -> Result<(), String> {
+        let relative = self.relative(path)?;
+        let claims =
+            crate::content::campaign_ancestors(&self.root, self.id, relative.ancestors().skip(1))?;
+        // A claim on the root names its manifest. Also name the affected note.
+        claims
+            .check_destination("")
+            .map_err(|why| format!("{}: {why}", relative.display()))?;
+        claims.check_destination(relative)
+    }
+
+    pub fn note_written(&self, path: &Path) {
+        if let Ok(relative) = self.relative(path) {
+            crate::content::campaign_note_written(&self.root, self.id, &relative.to_string_lossy());
+        }
+    }
+
+    /// Check every path against a fresh read before changing any file.
+    pub fn check_files<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) -> Result<(), String> {
+        let files = paths
+            .into_iter()
+            .map(|path| self.relative(path))
+            .collect::<Result<Vec<_>, _>>()?;
+        crate::content::check_campaign_files(&self.root, self.id, files.into_iter())
+    }
+}
+
 /// One read of a tree or list of notes. Without a watch, checking a folder
 /// lists every sibling in it. Visit the common parents only once per read.
 /// Writes still use the campaign's own fresh checks.
-pub struct CampaignFolders<'a> {
-    campaign: Option<&'a Campaign>,
+pub struct CampaignFolders {
+    campaign: Option<CampaignFiles>,
     seen: HashSet<PathBuf>,
 }
 
-impl<'a> CampaignFolders<'a> {
-    pub fn new(campaign: Option<&'a Campaign>) -> Self {
+impl CampaignFolders {
+    pub fn new(campaign: Option<CampaignFiles>) -> Self {
         Self {
             campaign,
             seen: HashSet::new(),
@@ -46,17 +87,15 @@ impl<'a> CampaignFolders<'a> {
     }
 
     fn check(&mut self, path: &Path, file: bool) -> Result<(), String> {
-        let Some(campaign) = self.campaign else {
+        let Some(campaign) = &self.campaign else {
             return Ok(());
         };
-        let Ok(relative) = path.strip_prefix(&campaign.path) else {
-            return Ok(());
-        };
+        let relative = campaign.relative(path)?;
         let folders = relative
             .ancestors()
             .skip(usize::from(file))
             .take_while(|dir| self.seen.insert(dir.to_path_buf()));
-        crate::content::campaign_ancestors(&campaign.path, campaign.id, folders)?
+        crate::content::campaign_ancestors(&campaign.root, campaign.id, folders)?
             .check_destination(relative)
     }
 }
@@ -92,18 +131,21 @@ impl Campaign {
         crate::content::read_campaign(&self.path, Some(self.id))
     }
 
-    /// A session folder may be outside the campaign. Inside, only this campaign's
-    /// files can take a save, even when the note's own bytes have not changed.
-    pub fn check_note(&self, path: &Path) -> Result<(), String> {
-        if let Ok(relative) = path.strip_prefix(&self.path) {
-            crate::content::check_campaign_note(&self.path, self.id, &relative.to_string_lossy())?;
-        }
-        Ok(())
+    pub fn files(&self) -> CampaignFiles {
+        self.files_in(&self.path)
     }
 
-    pub fn note_written(&self, path: &Path) {
-        if let Ok(relative) = path.strip_prefix(&self.path) {
-            crate::content::campaign_note_written(&self.path, self.id, &relative.to_string_lossy());
+    /// Only a separately selected folder sets a new boundary. Inside the campaign,
+    /// any ancestor up to the campaign itself can still claim a note.
+    pub fn files_in(&self, folder: &Path) -> CampaignFiles {
+        let root = if folder.starts_with(&self.path) {
+            &self.path
+        } else {
+            folder
+        };
+        CampaignFiles {
+            root: root.to_owned(),
+            id: self.id,
         }
     }
 

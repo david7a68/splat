@@ -201,7 +201,7 @@ impl Sessions {
         let session = session?;
         let at = *self.note_places().get(&session)?;
         let note = &self.notes[at];
-        let disk = read_plan_file(note, self.campaign.as_ref()).ok()?;
+        let disk = read_plan_file(note, self.campaign.as_ref(), self.folder.as_deref()).ok()?;
         // A fresh choice can still be waiting for autosave. Use the open note
         // only while the file still has the words that the DM edited.
         let draft = self.draft.as_ref().filter(|draft| {

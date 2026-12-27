@@ -415,7 +415,7 @@ impl Sessions {
         &self,
         paths: impl IntoIterator<Item = &'a Path>,
     ) -> Result<(), String> {
-        if let Some(campaign) = &self.campaign {
+        if let Some(campaign) = self.file_owner() {
             campaign.check_files(paths)?;
         }
         Ok(())
@@ -523,7 +523,7 @@ impl Sessions {
                     .into(),
             );
         }
-        let mut folders = crate::sessions::CampaignFolders::new(self.campaign.as_ref());
+        let mut folders = crate::sessions::CampaignFolders::new(self.file_owner());
         for id in removing {
             if runs.unfinished_from_plan(*id).next().is_some() {
                 let file = self
@@ -812,7 +812,7 @@ impl Sessions {
         self.template_draft = path
             .filter(|path| self.owns_note(path))
             .and_then(|path| Draft::without_id(&path).ok())
-            .map(|draft| draft.in_campaign(self.campaign.as_ref()));
+            .map(|draft| self.owned_draft(draft));
         self.template = Some(name.to_owned());
         true
     }

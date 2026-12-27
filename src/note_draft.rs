@@ -9,8 +9,8 @@ use crate::file_act::{self, Refusal, WriteUndo, Wrote, write_guarded};
 use crate::file_batch::Print;
 pub use crate::file_batch::not_saved_because;
 use crate::note_editor::{floor_boundary, history::BodyRevision, normalise_line_endings};
-use crate::persistence::Campaign;
 pub use body::NoteBody;
+use splat_campaign::campaign::CampaignFiles;
 use splat_content::file_fault::FileFault;
 use std::{
     fs, io,
@@ -218,7 +218,7 @@ pub struct FileDraft<F: NoteFile> {
     pub state: DraftState,
     timer: Option<SaveDeadline<Instant>>,
     owner: Option<Uuid>,
-    pub campaign: Option<Campaign>,
+    pub campaign: Option<CampaignFiles>,
     pub revision: u64,
     pub file: F,
     writes: u64,
@@ -260,7 +260,7 @@ impl<F: NoteFile> FileDraft<F> {
     /// The draft of a backup, checked against the file as a save checks it. A crash just after
     /// the write leaves words that the file holds: they are saved.
     pub fn recover(
-        campaign: Option<&Campaign>,
+        campaign: Option<CampaignFiles>,
         path: &Path,
         file: F,
         owner: Option<Uuid>,
@@ -274,7 +274,7 @@ impl<F: NoteFile> FileDraft<F> {
         };
         let mut draft = Self::of_disk(path.to_owned(), file, owner, disk);
         // An identical copy in another campaign cannot confirm this save.
-        draft.campaign = campaign.cloned();
+        draft.campaign = campaign;
         if let Some(head) = backup.proposed_header {
             draft.head = head;
         }
@@ -439,7 +439,18 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     fn read_file(&mut self) -> Result<OnDisk, Refused> {
-        self.check_owner().map_err(Refused::NotSaved)?;
+        if let Err(why) = self.check_owner() {
+            // An absent root stops the ownership check before the idle save
+            // sees a missing file. Keep waiting through later disk checks.
+            if (self.autosaves() || self.state.is_missing())
+                && let Some(root) = self.root()
+                && self.path.starts_with(root)
+                && matches!(root.try_exists(), Ok(false))
+            {
+                return Err(Refused::Missing(why));
+            }
+            return Err(Refused::NotSaved(why));
+        }
         let read = OnDisk::read(&self.file, &self.path, self.owner);
         if matches!(read, Err(Refused::OtherNote)) && !self.base.displaced {
             self.base.displaced = true;
@@ -509,7 +520,7 @@ impl<F: NoteFile> FileDraft<F> {
     fn root(&self) -> Option<&Path> {
         self.campaign
             .as_ref()
-            .map(|campaign| campaign.path.as_path())
+            .map(|campaign| campaign.root.as_path())
     }
 
     pub fn check_owner(&self) -> Result<(), String> {

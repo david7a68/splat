@@ -189,7 +189,7 @@ impl SessionFolder {
         let scan = self.scans;
         let mut changed = fresh;
         let (mut paths, mut unlisted) = (Vec::new(), Vec::new());
-        let mut folders = CampaignFolders::new(campaign);
+        let mut folders = CampaignFolders::new(campaign.map(|c| c.files_in(folder)));
         each_note_path(folder, &mut folders, &mut |found| match found {
             Ok(path) => paths.push(path),
             Err((folder, error)) => unlisted.push(FileFault::read(&folder, &error).message()),
@@ -516,7 +516,7 @@ impl SessionFolder {
         }
         let path = folder.join(NOTE_PATHS);
         if let Some(campaign) = &self.campaign {
-            campaign.check_note(&path)?;
+            campaign.files_in(&folder).check_note(&path)?;
         }
         let text = serde_json::to_string_pretty(&paths).map_err(|error| error.to_string())?;
         let written = super::replace_owned_io(Owned::NotePaths { sessions: &folder }, &text);
@@ -525,7 +525,7 @@ impl SessionFolder {
             return Err(super::not_saved(&error));
         }
         if let Some(campaign) = &self.campaign {
-            campaign.note_written(&path);
+            campaign.files_in(&folder).note_written(&path);
         }
         self.known = Known::new(Stamp::at(&path), now, paths);
         Ok(())

@@ -65,9 +65,18 @@ pub(crate) fn open_folder_typed(
     Ok((folder, document))
 }
 
+/// The selected external folder itself may be new. There are no claims
+/// to check above it. An internal folder always has the campaign as a parent.
+fn destination(campaign: &Campaign, folder: &Path) -> Option<CampaignFiles> {
+    let new = !folder.starts_with(&campaign.path) && matches!(folder.try_exists(), Ok(false));
+    (!new).then(|| campaign.files_in(folder))
+}
+
 pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let path = resolve(campaign, name)?;
-    campaign.check_note(&path.join(splat_campaign::timeline::FILE))?;
+    if let Some(files) = destination(campaign, &path) {
+        files.check_note(&path.join(splat_campaign::timeline::FILE))?;
+    }
     fs::create_dir_all(&path).map_err(not_created)?;
     let document = CampaignDocument::load(campaign)?;
     let text = splat::content::formats::patch_model(
@@ -218,7 +227,7 @@ fn storage_files(folder: &Path, campaign: Option<&Campaign>) -> Result<StorageFi
     fn files(
         folder: &Path,
         root: &Path,
-        folders: &mut CampaignFolders<'_>,
+        folders: &mut CampaignFolders,
         all: bool,
         out: &mut StorageFiles,
     ) -> Result<(), String> {
@@ -268,7 +277,7 @@ fn storage_files(folder: &Path, campaign: Option<&Campaign>) -> Result<StorageFi
         Ok(())
     }
     let mut out = StorageFiles::default();
-    let mut folders = CampaignFolders::new(campaign);
+    let mut folders = CampaignFolders::new(campaign.map(|c| c.files_in(folder)));
     files(folder, folder, &mut folders, false, &mut out)?;
     Ok(out)
 }
@@ -300,11 +309,12 @@ pub(crate) fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, S
         }
         pairs.push((source, target));
     }
-    campaign.check_files(
-        pairs
-            .iter()
-            .flat_map(|(source, target)| [source.as_path(), target.as_path()]),
-    )?;
+    campaign
+        .files_in(&old)
+        .check_files(pairs.iter().map(|(path, _)| path.as_path()))?;
+    if let Some(files) = destination(campaign, &new) {
+        files.check_files(pairs.iter().map(|(_, path)| path.as_path()))?;
+    }
     let mut moved = 0;
     let result = pairs.iter().try_for_each(|(source, target)| {
         transfer_file(source, target)?;
@@ -372,7 +382,7 @@ fn create_note_in(
     let id = crate::hermetic::new_uuid();
     let path = note_path(folder, new.number, new.title);
     if let Some(campaign) = campaign {
-        campaign.check_note(&path)?;
+        campaign.files_in(folder).check_note(&path)?;
     }
     let mut front = serde_yaml_ng::Mapping::new();
     front.insert("session_id".into(), id.to_string().into());
@@ -384,7 +394,7 @@ fn create_note_in(
     let text = splat_content_ui::note_template::note_from(&fill_template(new), &front, "")?;
     write_new_io(&path, &text).map_err(not_created)?;
     if let Some(campaign) = campaign {
-        campaign.note_written(&path);
+        campaign.files_in(folder).note_written(&path);
     }
     parse_note(&path, &text).ok_or_else(|| "The new note could not be read back.".to_owned())
 }
@@ -571,7 +581,7 @@ fn create_template_in(
     let templates = folder.join(TEMPLATES);
     let path = templates.join(format!("{name}.md"));
     if let Some(campaign) = campaign {
-        campaign.check_note(&path)?;
+        campaign.files_in(folder).check_note(&path)?;
     }
     match fs::create_dir(&templates) {
         Ok(()) => {}
@@ -583,7 +593,7 @@ fn create_template_in(
     }
     write_new_io(&path, body).map_err(not_created)?;
     if let Some(campaign) = campaign {
-        campaign.note_written(&path);
+        campaign.files_in(folder).note_written(&path);
     }
     Ok(Template {
         name,
@@ -1448,22 +1458,16 @@ impl Draft {
         Self::open_for(path, None).map_err(|error| error.words())
     }
 
-    pub fn in_campaign(mut self, campaign: Option<&Campaign>) -> Self {
-        self.core.campaign = campaign.cloned();
+    fn in_campaign(mut self, campaign: Option<CampaignFiles>, folder: Option<&Path>) -> Self {
+        self.core.campaign = campaign;
+        if let Some(folder) = folder {
+            self.search_folder = folder.to_owned();
+        }
         self
     }
 
     fn open_for(path: &Path, note: Option<Uuid>) -> Result<Self, Refused> {
         Ok(Self::from_core(FileDraft::open(path, SessionNote, note)?))
-    }
-
-    fn search_folder(path: &Path) -> PathBuf {
-        path.ancestors()
-            .skip(1)
-            .find(|folder| folder.join(NOTE_PATHS).is_file())
-            .or_else(|| path.parent())
-            .unwrap_or(path)
-            .to_owned()
     }
 
     /// The draft of a closed note opens again with its Undo, while the file has its words.
@@ -1479,14 +1483,13 @@ impl Draft {
         }
         if self.path != note.path {
             self.path.clone_from(&note.path);
-            self.search_folder = Self::search_folder(&note.path);
         }
         true
     }
 
     fn from_core(core: FileDraft<SessionNote>) -> Self {
         Self {
-            search_folder: Self::search_folder(&core.path),
+            search_folder: core.path.parent().unwrap_or(&core.path).to_owned(),
             core,
             restored: None,
             dropped: None,
@@ -1513,7 +1516,7 @@ impl Draft {
         let DraftState::Missing { moved_to, .. } = &mut self.core.state else {
             return false;
         };
-        let mut found = notes_in(&self.search_folder, self.core.campaign.as_ref());
+        let mut found = notes_in(&self.search_folder, self.core.campaign.clone());
         found.retain(|found| found.id == note);
         let path = match found.as_slice() {
             [found] if found.also.is_empty() && found.path != self.core.path => Some(&found.path),
@@ -1613,7 +1616,7 @@ impl Draft {
         let note = self.core.owner();
         let followed = self.take_moved_to().and_then(|path| {
             let moved = Self::open(&path, note?).ok()?;
-            Some(moved.in_campaign(self.core.campaign.as_ref()))
+            Some(moved.in_campaign(self.core.campaign.clone(), Some(&self.search_folder)))
         });
         if let Some(moved) = followed {
             *self = moved;
@@ -3383,6 +3386,38 @@ mod tests {
             "{refused}"
         );
         assert!(all_in(&new) && !dir.path().join("Nights").exists());
+
+        fs::remove_file(new.join("Archive/Bad.md")).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let other = Campaign::local(Uuid::from_u128(27), "Other", outside.path());
+        CampaignDocument::new(&other).unwrap().save().unwrap();
+        // A campaign above the chosen folder does not claim it. One below it can.
+        let nights = outside.path().join("Nights");
+        let setting = nights.to_str().unwrap();
+        let manifest = nights.join("Recordings/Game.md");
+        fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        fs::copy(other.path.join("Campaign.md"), &manifest).unwrap();
+        assert!(
+            move_storage(&campaign, setting).is_err(),
+            "A foreign destination took recordings"
+        );
+        assert!(all_in(&new));
+        fs::remove_file(manifest).unwrap();
+        move_storage(&campaign, setting).unwrap();
+        assert!(all_in(&nights));
+        let archive = nights.join("Archive");
+        fs::copy(other.path.join("Campaign.md"), archive.join("Game.md")).unwrap();
+        let next = outside.path().join("Later");
+        move_storage(&campaign, next.to_str().unwrap()).unwrap();
+        assert_eq!(
+            fs::read_to_string(archive.join("Session 2.md")).unwrap(),
+            broken
+        );
+        assert!(!next.join("Archive/Session 2.md").exists());
+        assert_eq!(
+            fs::read(next.join("Templates/Own.md")).unwrap(),
+            b"Templates/Own.md"
+        );
     }
 
     #[test]

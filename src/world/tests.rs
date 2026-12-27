@@ -2216,6 +2216,89 @@ fn file_rename_follows_links(outside: Option<&std::path::Path>) {
     assert_eq!(desk.read("Forms.md"), forms);
 }
 
+/// A campaign can arrive after the list was read or after the board was renamed.
+#[test]
+fn an_external_session_follows_only_its_own_campaigns_canvas() {
+    let outside = tempfile::tempdir().unwrap();
+    let folder = outside.path().display();
+    let setting = campaign_note(&format!("splat_session_folder: '{folder}'\n"));
+    let [own, other, manifest, book] = [
+        "One.md",
+        "East/Sessions/Two.md",
+        "East/Game.md",
+        "Timeline.md",
+    ]
+    .map(|file| format!("{folder}/{file}"));
+    let session = |number| {
+        format!(
+            "---\nsession_id: {}\n---\n[[Map.canvas]]\n",
+            Uuid::from_u128(number)
+        )
+    };
+    let timeline =
+        "---\ntimeline_version: 3\n---\nAt [[Map.canvas]].\n\n- Travel: **Road** ^road\n";
+    let [from, to] = ["Canvases/Map.canvas", "Canvases/Quay.canvas"];
+    let mut desk = Desk::new(&[
+        ("Campaign.md", &setting),
+        (from, "{}"),
+        (&own, &session(1)),
+        (&other, &session(2)),
+        (&book, timeline),
+    ]);
+    desk.put(&manifest, &other_campaign());
+    let dir = desk.dir.path().to_owned();
+    let rename = |from: &str, to: &str| {
+        fs::rename(dir.join(from), dir.join(to)).map_err(|why| why.to_string())
+    };
+    let (_, _, undo) = desk
+        .files
+        .move_canvas([from, to], None, || rename(from, to))
+        .unwrap();
+    assert!(desk.exists(to) && !desk.exists(from));
+    let moved = |s: &str| s.replace("Map.canvas", "Quay.canvas");
+    assert_eq!(
+        desk.read(&other),
+        session(2),
+        "A nested campaign's link changed"
+    );
+    assert_eq!(desk.read(&own), moved(&session(1)));
+    assert_eq!(desk.read(&book), moved(timeline));
+    let followed = desk.index.followed(&[other.clone()].into()).unwrap();
+    assert!(followed.at_path(&other).is_none());
+    desk.load();
+    assert!(desk.index.at_path(&other).is_none());
+
+    // The DM changes the setting. Undo must check the folder of the original links.
+    let later = "Sessions/Three.md";
+    desk.put(later, &moved(&session(3)));
+    desk.put(
+        "Campaign.md",
+        &campaign_note("splat_session_folder: Sessions\n"),
+    );
+    desk.load();
+    let root = format!("{folder}/Game.md");
+    desk.put(&root, &other_campaign());
+    let refused = desk
+        .files
+        .move_canvas([to, from], Some(&undo), || rename(to, from));
+    assert!(
+        desk.exists(to) && !desk.exists(from),
+        "Undo moved the board before checking its links"
+    );
+    assert!(refused.is_err_and(|why| why.contains("Game.md")));
+    assert_eq!(desk.read(&own), moved(&session(1)));
+    assert_eq!(desk.read(&book), moved(timeline));
+    fs::remove_file(root).unwrap();
+    desk.files
+        .move_canvas([to, from], Some(&undo), || rename(to, from))
+        .unwrap();
+    assert!(desk.exists(from) && !desk.exists(to));
+    assert_eq!(desk.read(later), moved(&session(3)));
+    assert_eq!(desk.read(&own), session(1));
+    assert_eq!(desk.read(&book), timeline);
+    assert_eq!(desk.read(&other), session(2));
+}
+
 /// The note of the next session is beside this one, and neither is in the campaign.
 #[test]
 fn a_path_from_a_session_note_outside_the_campaign_leads_to_its_neighbour() {
@@ -2480,6 +2563,15 @@ fn a_path_in_a_session_note_outside_the_campaign_is_a_use() {
     assert_eq!(desk.file_error(), format!("{night} links to Hob."));
     desk.rename(HOB, "Rook", false).unwrap();
     assert_eq!(desk.read(&night), played("Rook"));
+    let marker = format!("{folder}/Game.md");
+    desk.put(&marker, &other_campaign());
+    assert!(
+        desk.undo_file().is_err(),
+        "Undo wrote an external Session in another campaign"
+    );
+    assert_eq!(desk.read(&night), played("Rook"));
+    assert!(desk.exists("NPCs/Rook.md"));
+    fs::remove_file(&marker).unwrap();
     desk.undo_file().unwrap();
     assert_eq!(desk.read(&night), played("Hob"));
     // The Undo of Create finds the path too, and the new note stays.
@@ -2507,6 +2599,23 @@ fn a_path_in_a_session_note_outside_the_campaign_is_a_use() {
     texts.set_drafts(Vec::new());
     desk.files.delete(&note, false);
     assert!(!desk.exists(HOB));
+    desk.undo_file().unwrap();
+    desk.put(&night, &played("Hob"));
+    desk.load();
+    desk.files.delete(&note, true);
+    assert!(!desk.exists(HOB));
+    let deleted = desk.read(&night);
+    assert_ne!(deleted, played("Hob"));
+    desk.put(&marker, &other_campaign());
+    assert!(
+        desk.undo_file().is_err(),
+        "Delete Undo wrote another campaign's Session"
+    );
+    assert_eq!(desk.read(&night), deleted);
+    assert!(!desk.exists(HOB));
+    fs::remove_file(&marker).unwrap();
+    desk.undo_file().unwrap();
+    assert_eq!(desk.read(&night), played("Hob"));
 }
 
 /// The new name can lead to another file from there, so the link says the path.

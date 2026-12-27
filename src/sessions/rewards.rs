@@ -508,7 +508,7 @@ impl Sessions {
             return act(draft).map_err(why);
         }
         let draft = self.rewards.open(&file)?;
-        let mut draft = draft.in_campaign(self.campaign.as_ref());
+        let mut draft = self.owned_draft(draft);
         let keeps = draft.rewards_now().is_some() || draft.dropped.is_some();
         let before = keeps.then(|| draft.clone());
         let done = act(&mut draft).map_err(why);

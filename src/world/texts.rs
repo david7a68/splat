@@ -209,7 +209,7 @@ impl Text {
             name: entry.name.clone(),
         };
         let mut draft = FileDraft::of_text(&path, file, Some(entry.id), text)?;
-        draft.campaign = Some(campaign.clone());
+        draft.campaign = Some(campaign.files());
         Ok(Self::with_draft(
             campaign,
             entry.id,
@@ -493,7 +493,8 @@ impl Texts {
                 root: campaign.path.clone(),
                 name: item.name,
             };
-            let draft = FileDraft::recover(Some(campaign), &path, file, Some(id), item.backup);
+            let draft =
+                FileDraft::recover(Some(campaign.files()), &path, file, Some(id), item.backup);
             let text = Text::with_draft(campaign, id, item.relative, item.place, draft);
             store.texts.push(text);
         }

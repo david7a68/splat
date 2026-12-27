@@ -1150,13 +1150,24 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
     assert_eq!(fs::read(&path).unwrap(), before);
 
     // A separate sessions folder can still give a fight its place on the road.
-    fs::remove_file(other.join("Campaign.md")).unwrap();
     let external = tempfile::tempdir().unwrap();
-    page.campaign = Some(Campaign::local(
-        Uuid::from_u128(1),
-        "Marches",
-        external.path(),
-    ));
+    let campaign = Campaign::local(Uuid::from_u128(1), "Marches", external.path());
+    crate::content_workspace::CampaignDocument::new(&campaign)
+        .unwrap()
+        .save()
+        .unwrap();
+    let folder =
+        crate::sessions::save_folder(&campaign, road.page.dir.path().to_str().unwrap()).unwrap();
+    page.folder = Some(crate::sessions::open_folder(&campaign).unwrap());
+    assert_eq!(page.folder.as_ref(), Some(&folder));
+    page.campaign = Some(campaign);
+    page.disk_checks += 1;
+    assert!(
+        page.plan_rows(note.id, book, shown.files(), None).is_err(),
+        "An external folder still contains Other/Campaign.md"
+    );
+    assert!(page.road_mark(session, &fight, book, None).is_none());
+    fs::remove_file(other.join("Campaign.md")).unwrap();
     page.disk_checks += 1;
     let rows = page.plan_rows(note.id, book, shown.files(), None).unwrap();
     assert_eq!(rows.plans("Bridge", Some(&mark)), Some(true));

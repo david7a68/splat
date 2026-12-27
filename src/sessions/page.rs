@@ -310,6 +310,15 @@ pub struct Sessions {
 }
 
 impl Sessions {
+    fn file_owner(&self) -> Option<super::CampaignFiles> {
+        let campaign = self.campaign.as_ref()?;
+        Some(campaign.files_in(self.folder.as_deref().unwrap_or(&campaign.path)))
+    }
+
+    fn owned_draft(&self, draft: Draft) -> Draft {
+        draft.in_campaign(self.file_owner(), self.folder.as_deref())
+    }
+
     pub(crate) fn campaign_root(&self) -> Option<PathBuf> {
         self.campaign.as_ref().map(|campaign| campaign.path.clone())
     }
@@ -631,8 +640,7 @@ impl Sessions {
 
     /// A folder can change hands between the Session scan and an editor or preview read.
     fn owns_note(&self, path: &Path) -> bool {
-        self.campaign
-            .as_ref()
+        self.file_owner()
             .is_none_or(|campaign| campaign.check_note(path).is_ok())
     }
 
@@ -825,7 +833,7 @@ impl Sessions {
             .and_then(|id| self.notes.iter().find(|note| note.id == id))
             .filter(|note| self.owns_note(&note.path))
             .and_then(|note| self.rewards.open(note).ok())
-            .map(|draft| draft.in_campaign(self.campaign.as_ref()));
+            .map(|draft| self.owned_draft(draft));
         self.reading = None;
         self.scenes.open = None;
         self.reads.fight = None;
@@ -1544,7 +1552,16 @@ mod tests {
 
     #[test]
     fn a_refused_delete_keeps_the_recording_and_its_result() {
+        recording_delete(None);
+        let outside = tempfile::tempdir().unwrap();
+        recording_delete(Some(outside.path()));
+    }
+
+    fn recording_delete(outside: Option<&Path>) {
         let (_dirs, [a, b]) = two_campaigns();
+        if let Some(folder) = outside {
+            super::super::move_storage(&a, folder.to_str().unwrap()).unwrap();
+        }
         let folder = super::super::open_folder(&a).unwrap();
         let session = Uuid::from_u128(1);
         let recordings = super::super::clip::recordings_folder(&folder, session);
@@ -1672,8 +1689,17 @@ mod tests {
 
     #[test]
     fn a_synced_campaign_keeps_its_sessions_through_delete_and_undo() {
+        session_delete_and_undo(None);
+        let outside = tempfile::tempdir().unwrap();
+        session_delete_and_undo(Some(outside.path()));
+    }
+
+    fn session_delete_and_undo(outside: Option<&Path>) {
         use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
         let (_dirs, [campaign, other]) = two_campaigns();
+        if let Some(folder) = outside {
+            super::super::move_storage(&campaign, folder.to_str().unwrap()).unwrap();
+        }
         let (mut sessions, book) = opened(&campaign);
         let own = sessions.gv_selected_note().unwrap().clone();
         let inside = sessions.folder.clone().unwrap().join("Other");
@@ -1732,7 +1758,16 @@ mod tests {
 
     #[test]
     fn a_synced_campaign_keeps_its_sessions_through_recovery() {
+        session_recovery(None);
+        let outside = tempfile::tempdir().unwrap();
+        session_recovery(Some(outside.path()));
+    }
+
+    fn session_recovery(outside: Option<&Path>) {
         let (_dirs, [campaign, other]) = two_campaigns();
+        if let Some(folder) = outside {
+            super::super::move_storage(&campaign, folder.to_str().unwrap()).unwrap();
+        }
         let (mut sessions, _) = opened(&campaign);
         let folder = sessions.folder.clone().unwrap();
         let note = sessions.gv_selected_note().unwrap().clone();
@@ -1845,6 +1880,53 @@ mod tests {
             fs::read_to_string(&template).unwrap(),
             "Mine in progress. More."
         );
+
+        // An idle save and two disk checks see the whole folder offline.
+        back.gv_note_set("Across the bridge.\n");
+        let mine = back.draft.as_ref().unwrap().text();
+        typed(back.template_draft.as_mut().unwrap(), " Rain.");
+        let elsewhere = tempfile::tempdir().unwrap();
+        let away = elsewhere.path().join("Offline");
+        let mut check = |sessions: &mut Sessions| {
+            sessions.last_check = None;
+            sessions.last_scan = None;
+            sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        };
+        fs::rename(&folder, &away).unwrap();
+        back.save_pending();
+        let missing = back.draft.as_ref().unwrap().state.is_missing();
+        check(&mut back);
+        check(&mut back);
+        let mut changed = back.draft.as_ref().unwrap().clone();
+        assert!(!folder.exists());
+
+        // The unchanged note resumes. The template needs a comparison.
+        fs::write(away.join("Templates/Mine.md"), "Their template.").unwrap();
+        fs::rename(&away, &folder).unwrap();
+        check(&mut back);
+        back.save_pending();
+        assert_eq!(back.draft.as_ref().unwrap().state, DraftState::Saved);
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), mine);
+        assert!(missing && changed.state.is_missing());
+        let draft = back.template_draft.as_ref().unwrap();
+        assert_eq!(draft.body.as_str(), "Mine in progress. More. Rain.");
+        assert_eq!(draft.disk(), Some("Their template."));
+        assert_eq!(fs::read_to_string(&template).unwrap(), "Their template.");
+
+        // The same waiting note can come back changed, or under another owner.
+        let mut claimed = changed.clone();
+        fs::write(&note.path, &theirs).unwrap();
+        changed.follow_disk();
+        assert_eq!(changed.disk(), Some(theirs.as_str()));
+        assert_eq!(changed.text(), mine);
+        fs::write(&note.path, &copy).unwrap();
+        fs::copy(other.path.join("Campaign.md"), folder.join("Campaign.md")).unwrap();
+        claimed.follow_disk();
+        let why = claimed.problem().unwrap();
+        assert!(why.contains(&note.link()) && why.contains("belongs to another campaign"));
+        assert!(claimed.save().is_none());
+        assert_eq!(claimed.text(), mine);
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), copy);
     }
 
     #[test]
@@ -2609,12 +2691,38 @@ mod tests {
         super::super::save_folder(&campaign, outside.path().to_str().unwrap()).unwrap();
         let (_, mut book) = opened(&campaign);
         let event = book.add(Kind::Event, None);
+        let add = book
+            .record_added(&event, None, crate::saved_runs::SavedRuns::none())
+            .unwrap();
+        let nested = outside.path().join("Archive");
+        fs::create_dir(&nested).unwrap();
+        let source = other.path.join("Campaign.md");
+        fs::copy(&source, nested.join("Game.md")).unwrap();
         book.edit_event(&event, |e| e.notes = "In the inn.".into());
         book.save();
         assert!(
             fs::read_to_string(outside.path().join("Timeline.md"))
                 .unwrap()
                 .contains("In the inn.")
+        );
+        let path = outside.path().join("Timeline.md");
+        let before = fs::read(&path).unwrap();
+        let manifest = outside.path().join("Game.md");
+        fs::copy(&source, &manifest).unwrap();
+        assert!(
+            !book.undo(add),
+            "Undo in another campaign's external folder"
+        );
+        book.edit_event(&event, |e| e.notes = "Out by the well.".into());
+        book.save();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        fs::remove_file(&manifest).unwrap();
+        book.retry_read();
+        book.save();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("Out by the well.")
         );
     }
 
@@ -2853,7 +2961,16 @@ mod tests {
 
     #[test]
     fn integrity_d16_a_same_named_world_note_keeps_ambiguous_links() {
+        session_rename_links(None);
+        let outside = tempfile::tempdir().unwrap();
+        session_rename_links(Some(outside.path()));
+    }
+
+    fn session_rename_links(outside: Option<&Path>) {
         let (_dirs, [campaign, other]) = two_campaigns();
+        if let Some(folder) = outside {
+            super::super::move_storage(&campaign, folder.to_str().unwrap()).unwrap();
+        }
         let (mut sessions, _) = opened(&campaign);
         let words = |sessions: &Sessions| sessions.draft.as_ref().unwrap().body.as_str().to_owned();
         sessions.gv_note_set("[[Ash Pack#Members]]\n");
