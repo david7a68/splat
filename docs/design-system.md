@@ -2652,6 +2652,8 @@ selected, the first letter opens the card and is in it. A card shows its Markdow
 The editor has the words as written. Each card, plain or marked, and its editor use the type of a note.
 Right-click empty space or press Shift+F10 on the board for **Add text**, **Add note here…**, **Paste** and **Fit**.
 Double-click a text card, press Enter or choose **Edit text**. **Done** or Escape closes the editor.
+Beside **Done**, show the card’s own `Edited` until the idle save or Ctrl+S writes the words.
+Show `Saved` after the write. Leave **Done** in place. An empty new card has no saved mark.
 Ctrl+Z edits the words there. On the board it reverses one visit, including all automatic saves.
 An empty new card leaves no file change. Keep a local draft for unsaved words. Compare it with the file
 before replacing outside changes. After a restart, let the DM choose what to keep.
@@ -2744,7 +2746,9 @@ The note card menu has **Copy note** (the full Markdown with unsaved edits), **C
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Give the card name or
 the number of cards and count the arrows in the result. Show only the last result for each canvas.
-For a move, put Undo beside **Find a card** or the zoom controls so the board keeps its height. When a new note and its
+For a move or a discarded text card draft, put Undo beside **Find a card** or the zoom controls.
+Keep the board’s height and the words on a selected card clear while the DM compares cards in the list.
+When a new note and its
 card share an Undo, show the creation result once. Keep the separate card Undo after an edit.
 Ctrl+Z and Ctrl+Shift+Z step through the campaign history, including earlier moves on the same board.
 Undo and Redo exchange the whole canvas file. Check each path for the expected words or absence,
@@ -2761,6 +2765,7 @@ share a name.
 
 **Arrows.** A small bar beside the selection holds **Draw arrow** and **Remove from canvas**. Keep it
 in view when the card is partly outside. Keep the selected title and focus ring clear.
+When a single card fills the view with no room on any side, put the actions just below the board.
 If an arrow label is in the way, look above and below it. Prefer a position clear of other card
 and group names. For several cards, show the removal count at the group.
 On hover or selection, show a dot at each edge of a note card where a 24 px target fits clear of
@@ -2777,14 +2782,19 @@ On a board with one card, **Draw arrow** in the bar and menu and the A key all s
 **Draw arrow** becomes **Cancel**. A line follows the pointer until the DM chooses a target. A on
 the selected title or the keyboard on **Draw arrow** opens the card list in that bar, and no line shows. Escape or a click on empty
 space cancels. Put the optional label field near the target. Keep typed words if the file changes.
-Say when the arrow is gone, or show the new label before a second save.
+Say when the arrow is gone. If an arrow label or group name changed outside Splat, show the
+outside words under the field and change Save to **Replace label** or **Replace name**.
+Keep that warning as the DM types. Enter and the button check the file again before replacing
+the displayed words. A further outside change needs a fresh decision.
 
 Draw a curve from the sides in the file, or the facing sides, in the file colour or muted ink.
 Save both sides of a new arrow. Use the edge the DM dragged from and choose facing sides otherwise.
 Omit the arrowhead for `toEnd: "none"`. Use the
 accent for the selected arrow, the one under the pointer and the arrows of selected cards. Separate
-parallel arrows. Centre the label on the curve in Small at every zoom, including Fit. When the curve
-is shorter than the label and arrowhead together, show the label only on hover or selection.
+parallel arrows. Centre the label on the curve in Small at every zoom, including Fit. If it covers
+a card title, try nearby points on the curve, then just above or below it. Move the target with the
+words. When the curve is shorter than the label and arrowhead together, show the label only on hover
+or selection.
 Every arrow has a 24 px target, even without a label. Click the line or press Space to select it.
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
 **Reverse** in the menu swaps the ends with their sides and keeps the label.
