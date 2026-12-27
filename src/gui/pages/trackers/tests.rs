@@ -1175,7 +1175,8 @@ fn quick_actions_amounts_and_values() {
         }
     }
 
-    // A failed write needs an explicit retry, even after the file is repaired.
+    // Tab reaches the field before the next check. A failed write needs an explicit retry,
+    // even after the file is repaired.
     press_in_view(&mut shell, field);
     shell.type_text("9");
     fs::write(&ledger, "unreadable ledger").unwrap();
@@ -1183,11 +1184,86 @@ fn quick_actions_amounts_and_values() {
     shell.settle();
     let why = "Nothing was recorded for Crowd Favor. Trackers.md cannot be read: Trackers.md has no properties block at its top.";
     shell.expect_text(Query::under("trackers-scroll", why));
+    shell.capture_step("trackers__refused-before-check");
+    shell.expect_text(Query::under(
+        "trackers-scroll",
+        "“9” was not saved for Crowd Favor. Closing Trackers will not retry. Press Enter in the field to try again.",
+    ));
+    assert_eq!(fs::read(&ledger).unwrap(), b"unreadable ledger");
     fs::write(&ledger, &before).unwrap();
     shell.click("Try again");
     assert_eq!(typed(&mut shell).as_deref(), Some("9"));
+    assert_eq!(fs::read(&ledger).unwrap(), before);
     shell.press("ctrl-t");
     assert_eq!(fs::read(&ledger).unwrap(), before);
+    shell.press("ctrl-t");
+    assert_eq!(value(&mut shell, "favor", None), 1);
+
+    // The check runs on Tab's frame, or has already hidden the field when Tab arrives.
+    // In both cases closing makes the first attempt.
+    for check_first in [false, true] {
+        let before = fs::read(&ledger).unwrap();
+        press_in_view(&mut shell, field);
+        shell.type_text("9");
+        fs::write(&ledger, "unreadable ledger").unwrap();
+        shell.advance_clock(std::time::Duration::from_secs(1));
+        if check_first {
+            shell.settle();
+            shell.expect_no_target(field, "the check hid the field before Tab");
+        }
+        shell.press("tab");
+        shell.expect_no_target(field, "the file is unreadable");
+        shell.expect_text(Query::under(
+            "trackers-scroll",
+            "“9” is pending for Crowd Favor. Splat will try to save it when you close Trackers.",
+        ));
+        assert!(!shell.shows_text(why));
+        assert_eq!(fs::read(&ledger).unwrap(), b"unreadable ledger");
+        fs::write(&ledger, &before).unwrap();
+        shell.click("Try again");
+        assert_eq!(typed(&mut shell).as_deref(), Some("9"));
+        assert_eq!(fs::read(&ledger).unwrap(), before);
+        shell.press("ctrl-t");
+        let count = |bytes: &[u8]| ledger::parse_bytes(Some(bytes)).unwrap().changes.len();
+        assert_eq!(count(&fs::read(&ledger).unwrap()), count(&before) + 1);
+        shell.press("ctrl-t");
+        assert_eq!(value(&mut shell, "favor", None), 9);
+        shell.click("Undo: Crowd Favor change");
+        assert_eq!(value(&mut shell, "favor", None), 1);
+    }
+}
+
+/// The warning names the team and keeps the number as entered in both hosts.
+pub(crate) fn pending_team_value(shell: &mut Shell, capture: &str) -> gpui::Pixels {
+    let ledger = ledger_file(shell);
+    let before = fs::read(&ledger).unwrap();
+    let field = "Set value: Seals · Party";
+    shell.type_in("Find a tracker", "Party");
+    shell.click(field);
+    shell.expect_focus(field);
+    shell.type_text("+09");
+    fs::write(&ledger, "unreadable ledger").unwrap();
+    shell.update_and_notify(|root| root.app.trackers.read_disk());
+    shell.capture_layout(capture);
+    let status = shell.expect_text(Query::under(
+        "trackers-scroll",
+        "“+09” is pending for Seals (Party). Splat will try to save it when you close Trackers.",
+    ));
+    shell.expect_unclipped("Try again");
+    shell.expect_unclipped("Show file");
+    fs::write(&ledger, &before).unwrap();
+    shell.click("Try again");
+    assert_eq!(typed(shell).as_deref(), Some("+09"));
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    shell.expect_unclipped(Query::from(field).role(gpui::Role::TextInput));
+    // Escape in the search clears the filter. Escape in the number cancels the edit.
+    shell.click(field);
+    shell.expect_focus(field);
+    shell.press("escape");
+    assert_eq!(typed(shell), None);
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    shell.click("Clear tracker search");
+    status.size.height
 }
 
 /// A notice: its jump, its rolls, its changes, Done and Undo, at the smallest window.
@@ -1833,6 +1909,7 @@ fn tracker_panel_layout() {
             refused(shell, 0);
             shell.replace_in(field, "3");
             shell.press("escape");
+            pending_team_value(shell, "tracker-panel-pending");
             shell.press("ctrl-t");
             let path = shell.campaign().path.join("Tournament.md");
             let note = fs::read_to_string(path).unwrap();

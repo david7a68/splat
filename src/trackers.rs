@@ -7,7 +7,7 @@ pub mod history;
 pub mod view;
 
 use crate::design::memo::{Changed, Revised, Revision};
-use crate::design::{Acts, HasUndo, ResultOrder, parse_signed};
+use crate::design::{Acts, HasUndo, ResultOrder};
 use ledger::{Action, Entry, Ledger, NoticeAct, NoticeRef, Op};
 pub use splat_campaign::trackers::*;
 use splat_campaign::{campaign::Campaign, timeline};
@@ -18,12 +18,11 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
 };
 use uuid::Uuid;
 use view::{Asked, AskedIn, Asking, DueRoll, DueRow, QuickAction, RollKey, Tick, TrackerLine};
 
-const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
+const CHECK_DISK_EVERY: f64 = 1.;
 
 /// The part of the Timeline that says which day it is.
 pub struct Clock<'a> {
@@ -130,7 +129,7 @@ pub struct Trackers {
     campaign: Option<Campaign>,
     index: Option<Arc<dyn RuleSource>>,
     next_id: Option<fn() -> Uuid>,
-    last_check: Option<Instant>,
+    last_check: Option<f64>,
     clock_seen: Option<(u64, bool)>,
     today: Today,
     /// The ledger's bytes as read or written last.
@@ -216,9 +215,10 @@ impl Trackers {
             self.settle();
             self.last_check = None;
         }
-        let checked = |at: Instant| at.elapsed() < CHECK_DISK_EVERY;
-        if self.in_play() && !self.last_check.is_some_and(checked) {
-            self.last_check = Some(Instant::now());
+        let now = splat_design::frame_clock::now();
+        let due = |at: f64| now - at >= CHECK_DISK_EVERY;
+        if self.in_play() && self.last_check.is_none_or(due) {
+            self.last_check = Some(now);
             self.read_disk();
         }
         again
@@ -758,14 +758,12 @@ impl Trackers {
         let Some(asking) = self.asking(from) else {
             return;
         };
-        if asking.warning().is_some() {
-            return;
-        }
-        if asking.typed.is_empty() && asking.original.is_none() {
-            self.end_asking(from, false);
-        } else if matches!(asking.asked, Asked::Value(_)) {
+        if asking.applies_on_leave() {
             self.end_asking(from, true);
             self.focus_asking = false;
+        } else if asking.typed.is_empty() && asking.original.is_none() && asking.warning().is_none()
+        {
+            self.end_asking(from, false);
         }
     }
 
@@ -786,15 +784,12 @@ impl Trackers {
         if matches!(end, Finish::Cancel) {
             return;
         }
-        let amount = parse_signed(&asking.typed).filter(|n| i32::try_from(*n).is_ok());
-        if amount.is_some() && amount == asking.original {
+        let amount = asking.amount();
+        if asking.unchanged(amount) {
             return;
         }
         let enter = matches!(end, Finish::Enter);
-        let apply = enter
-            || matches!(end, Finish::Leave)
-                && matches!(asking.asked, Asked::Value(_))
-                && asking.warning().is_none();
+        let apply = enter || matches!(end, Finish::Leave) && asking.applies_on_leave();
         if apply {
             asking.state = match (&asking.asked, amount) {
                 (_, None) => view::InputState::Invalid,
