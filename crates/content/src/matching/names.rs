@@ -127,7 +127,7 @@ impl NameList {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shown(Arc<RoaringBitmap>);
 
 impl Shown {
@@ -139,9 +139,22 @@ impl Shown {
         self.0.is_empty()
     }
 
-    pub(super) fn remove(&mut self, place: usize) {
+    pub(super) fn remove(&mut self, place: usize) -> bool {
         took(1);
-        Arc::make_mut(&mut self.0).remove(place as u32);
+        Arc::make_mut(&mut self.0).remove(place as u32)
+    }
+
+    pub(super) fn insert(&mut self, place: usize) {
+        took(1);
+        Arc::make_mut(&mut self.0).insert(place as u32);
+    }
+
+    pub(super) fn intersection(&self, other: &Self) -> Self {
+        Self(Arc::new(&*self.0 & &*other.0))
+    }
+
+    pub(super) fn first_in(&self, prefix: &RoaringBitmap) -> Option<usize> {
+        (&*self.0 & prefix).min().map(|at| at as usize)
     }
 
     pub fn at(&self, row: usize) -> Option<usize> {

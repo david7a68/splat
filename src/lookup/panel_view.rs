@@ -384,7 +384,7 @@ impl Lookup {
 
     pub fn custom_types(&self) -> Option<(u64, &ChoiceList<WorldType>)> {
         let index = self.index.as_ref()?;
-        Some((index.generation(), &index.world_lists.custom_types))
+        Some((index.generation(), index.world_lists.custom_types()))
     }
 
     /// Return true when drafts need a disk check while an outside edit is read.

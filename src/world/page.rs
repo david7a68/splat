@@ -1836,9 +1836,8 @@ impl WorldPage {
 impl WorldPage {
     pub fn header_counts(index: &ContentIndex) -> (Option<String>, Option<String>, Option<String>) {
         let broken = index.broken_world.len();
-        let faults = index.note_faults();
-        let count = faults.notes() + broken;
-        let fixing = faults.listed().len();
+        let count = index.world_pages().len() + broken;
+        let fixing = index.note_faults().count();
         (
             (count > 0).then(|| design::count(count, "note", "notes")),
             (fixing > 0).then(|| design::count(fixing, "note needs fixing", "notes need fixing")),

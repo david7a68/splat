@@ -1544,7 +1544,7 @@ impl CampaignLinks {
     pub fn custom_types(&self) -> crate::matching::choices::ChoiceList<WorldType> {
         let index = self.index();
         index.map_or_else(Default::default, |index| {
-            index.world_lists.custom_types.clone()
+            index.world_lists.custom_types().clone()
         })
     }
 

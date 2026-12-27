@@ -1078,8 +1078,7 @@ pub(crate) fn template_name(kind: &WorldType) -> String {
 
 /// The new notes of a type that this campaign has of its own start from the template `name`.
 pub fn is_own_template(index: &ContentIndex, name: &str) -> bool {
-    let names = &index.world_lists.own_templates;
-    names.contains(&name.to_ascii_lowercase())
+    index.world_lists.own_template(name)
 }
 
 /// The campaign's own template for the type.
@@ -1212,47 +1211,54 @@ fn note_fault(at: usize, index: &ContentIndex) -> Option<String> {
     }
 }
 
-/// The notes with a fault, in the order of the list, and the row of each note in it.
+/// The fault belongs to the note. Only the open menu needs the order of its group.
 #[derive(Clone, Debug, Default)]
 pub struct NoteFaults {
-    listed: imbl::OrdMap<usize, (usize, String)>,
-    rows: Arc<HashMap<usize, usize>>,
+    faults: imbl::OrdMap<usize, String>,
+    listed: std::sync::OnceLock<Arc<[usize]>>,
 }
 
 impl NoteFaults {
     pub fn of(index: &ContentIndex) -> Self {
-        let groups = index.world_groups(index.world_pages().iter().copied());
-        let notes = groups.values().flatten().enumerate();
-        let rows: HashMap<_, _> = notes.map(|(row, &(at, _))| (at, row)).collect();
-        let faults = rows.iter();
-        let faults = faults.filter_map(|(&at, &row)| Some((row, (at, note_fault(at, index)?))));
+        let notes = index.world_pages().iter().copied();
+        let faults = notes.filter_map(|at| Some((at, note_fault(at, index)?)));
         Self {
-            listed: faults.collect(),
-            rows: Arc::new(rows),
+            faults: faults.collect(),
+            listed: Default::default(),
         }
     }
 
-    pub(crate) fn changed(&mut self, at: usize, index: &ContentIndex) {
-        let Some(&row) = self.rows.get(&at) else {
-            return;
-        };
-        match note_fault(at, index) {
-            Some(fault) => self.listed.insert(row, (at, fault)),
-            None => self.listed.remove(&row),
+    pub(crate) fn changed(&mut self, at: usize, index: &ContentIndex, reordered: bool) {
+        let fault = note_fault(at, index);
+        if reordered || fault.is_some() != self.faults.contains_key(&at) {
+            self.listed.take();
+        }
+        match fault {
+            Some(fault) => self.faults.insert(at, fault),
+            None => self.faults.remove(&at),
         };
     }
 
     pub fn of_note(&self, at: usize) -> Option<&str> {
-        let (_, fault) = self.listed.get(self.rows.get(&at)?)?;
-        Some(fault)
+        self.faults.get(&at).map(String::as_str)
     }
 
-    pub fn listed(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
-        self.listed.values().map(|(at, _)| *at)
+    pub fn count(&self) -> usize {
+        self.faults.len()
     }
+}
 
-    pub fn notes(&self) -> usize {
-        self.rows.len()
+impl ContentIndex {
+    pub fn notes_to_fix(&self) -> &[usize] {
+        let faults = self.note_faults();
+        faults.listed.get_or_init(|| {
+            let groups = self.world_groups(self.world_pages().iter().copied());
+            groups
+                .into_values()
+                .flatten()
+                .filter_map(|(at, _)| faults.faults.contains_key(&at).then_some(at))
+                .collect()
+        })
     }
 }
 
@@ -1315,27 +1321,60 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
 
 /// How many notes of each type each folder has.
 #[derive(Clone, Default)]
-pub(crate) struct TypeFolders(imbl::OrdMap<WorldType, imbl::OrdMap<String, usize>>);
+pub(crate) struct TypeFolders(imbl::OrdMap<WorldType, FolderCounts>);
+
+#[derive(Clone, Default)]
+struct FolderCounts {
+    by_name: imbl::OrdMap<String, usize>,
+    by_count: imbl::OrdSet<(std::cmp::Reverse<usize>, String)>,
+}
 
 impl TypeFolders {
     pub(crate) fn kinds(&self) -> impl Iterator<Item = &WorldType> {
         self.0.keys()
     }
 
+    /// Whether a type appeared or disappeared.
+    pub(crate) fn change(&mut self, path: &str, kind: WorldType, add: bool) -> bool {
+        if kind.is_none() {
+            return false;
+        }
+        use std::cmp::Reverse;
+        let folder = path
+            .rsplit_once('/')
+            .map_or("", |(folder, _)| folder)
+            .to_owned();
+        let folders = self.0.entry(kind.clone()).or_default();
+        let first = folders.by_name.is_empty();
+        let old = folders.by_name.get(&folder).copied().unwrap_or_default();
+        if old > 0 {
+            folders.by_count.remove(&(Reverse(old), folder.clone()));
+        }
+        let new = if add { old + 1 } else { old - 1 };
+        if new == 0 {
+            folders.by_name.remove(&folder);
+        } else {
+            folders.by_name.insert(folder.clone(), new);
+            folders.by_count.insert((Reverse(new), folder));
+        }
+        if folders.by_name.is_empty() {
+            self.0.remove(&kind);
+            return true;
+        }
+        first
+    }
+
     /// The folder with the most notes of a type, the first by name when two are equal.
     pub(crate) fn preferred(&self, kind: &WorldType) -> Option<String> {
-        let folders = self.0.get(kind)?.iter();
-        let most = folders.min_by_key(|(folder, count)| (std::cmp::Reverse(**count), *folder));
-        most.map(|(folder, _)| folder.clone())
+        let (_, folder) = self.0.get(kind)?.by_count.iter().next()?;
+        Some(folder.clone())
     }
 }
 
 pub(crate) fn type_folders<'a>(entries: impl Iterator<Item = (&'a str, WorldType)>) -> TypeFolders {
     let mut types = TypeFolders::default();
-    for (path, kind) in entries.filter(|(_, kind)| !kind.is_none()) {
-        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let folders = types.0.entry(kind).or_default();
-        *folders.entry(folder.to_owned()).or_default() += 1;
+    for (path, kind) in entries {
+        types.change(path, kind, true);
     }
     types
 }

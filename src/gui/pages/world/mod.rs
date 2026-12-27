@@ -323,7 +323,7 @@ fn header(
         let status = kit::Status::new(icons::WARN, fixing, c.result.warning);
         let mut menu = kit::MenuButton::status(id, kit::status_link(id, status));
         if kit::menu::is_open(&id.into(), window, cx) {
-            for at in index.note_faults().listed() {
+            for &at in index.notes_to_fix() {
                 let id = index.items[at].entry.id;
                 menu = menu.item(
                     kit::MenuItem::keyed(id.to_string(), index.shown_name(at))
