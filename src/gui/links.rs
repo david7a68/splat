@@ -705,48 +705,70 @@ impl Image {
 }
 
 /// The task owns the request. An editor or picture field can close before the task reports back.
-#[derive(Default)]
-pub(crate) struct ImageImport(std::rc::Weak<Waiting>);
+pub(crate) struct ImageImport<T>(std::rc::Weak<Waiting<T>>);
 
-pub(crate) struct Waiting {
+impl<T> Default for ImageImport<T> {
+    fn default() -> Self {
+        Self(std::rc::Weak::new())
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Skipped {
+    busy: usize,
+    changed: usize,
+}
+
+pub(crate) struct Waiting<T> {
     campaign: Uuid,
     note: PathBuf,
     count: usize,
-    skipped: Cell<usize>,
+    pub(crate) target: T,
+    /// A retry at a changed target takes the report. Only the last request can show it.
+    skipped: Cell<Option<Skipped>>,
 }
 
-impl ImageImport {
+impl<T: PartialEq> ImageImport<T> {
     pub(crate) fn start(
         &mut self,
         campaign: Uuid,
         note: &Path,
+        target: T,
         count: usize,
-    ) -> Result<Rc<Waiting>, String> {
+    ) -> Result<Rc<Waiting<T>>, String> {
+        let mut skipped = Skipped::default();
         if let Some(first) = self.0.upgrade()
             && first.campaign == campaign
             && first.note == note
+            && let Some(prior) = first.skipped.take()
         {
-            first.skipped.set(first.skipped.get() + count);
-            return Err(first.busy());
+            skipped = prior;
+            if first.target == target {
+                skipped.busy += count;
+                first.skipped.set(Some(skipped));
+                return Err(first.busy(skipped.busy));
+            }
+            skipped.changed += first.count;
         }
         let waiting = Rc::new(Waiting {
             campaign,
             note: note.to_owned(),
             count,
-            skipped: Cell::new(0),
+            target,
+            skipped: Cell::new(Some(skipped)),
         });
         self.0 = Rc::downgrade(&waiting);
         Ok(waiting)
     }
 
-    pub(crate) fn owns(&self, waiting: &Rc<Waiting>) -> bool {
+    pub(crate) fn owns(&self, waiting: &Rc<Waiting<T>>) -> bool {
         self.0.ptr_eq(&Rc::downgrade(waiting))
     }
 }
 
-impl Waiting {
-    fn busy(&self) -> String {
-        let count = crate::design::count(self.skipped.get(), "image", "images");
+impl<T> Waiting<T> {
+    fn busy(&self, busy: usize) -> String {
+        let count = crate::design::count(busy, "image", "images");
         let note = splat_content::file_fault::shown(&self.note);
         format!(
             "Splat skipped {count} for “{note}”. The previous import was still in progress. Try again."
@@ -756,36 +778,41 @@ impl Waiting {
     /// An editor can disappear. A completed edit can also replace the refusal of a later request
     /// in that pane. Keep the explanation with the window in both cases.
     pub(crate) fn finish(&self, root: &mut SplatRoot, delivered: bool) {
-        let mut words = String::new();
+        let Some(skipped) = self.skipped.take() else {
+            return;
+        };
+        let mut messages = Vec::new();
+        let note = splat_content::file_fault::shown(&self.note);
         if !delivered {
             let count = crate::design::count(self.count, "image", "images");
-            let note = splat_content::file_fault::shown(&self.note);
             let why = if root.app.campaigns.active_id() == Some(self.campaign) {
                 "The note is no longer open for this import."
             } else {
                 "The campaign changed."
             };
-            words = format!(
+            messages.push(format!(
                 "Splat did not add {count} to “{note}”. {why} Open the note and try again."
-            );
+            ));
         }
-        if self.skipped.get() > 0 {
-            if !words.is_empty() {
-                words.push(' ');
-            }
-            words.push_str(&self.busy());
+        if skipped.changed > 0 {
+            let count = crate::design::count(skipped.changed, "image", "images");
+            messages.push(format!(
+                "Splat skipped {count} for “{note}”. The note or selection changed before the next import."
+            ));
         }
-        if !words.is_empty() {
-            root.image_warning = Some(ImageWarning {
+        if skipped.busy > 0 {
+            messages.push(self.busy(skipped.busy));
+        }
+        root.image_warnings
+            .retain(|warning| warning.campaign != self.campaign || warning.note != self.note);
+        if !messages.is_empty() {
+            root.image_warnings.push(ImageWarning {
                 shown_in: root.app.campaigns.active_id(),
                 campaign: self.campaign,
                 note: self.note.clone(),
                 order: ResultOrder::issue(),
-                words,
+                words: messages.join(" "),
             });
-        } else {
-            root.image_warning
-                .take_if(|warning| warning.campaign == self.campaign && warning.note == self.note);
         }
     }
 }
@@ -1336,16 +1363,33 @@ impl CampaignLinks {
         self.owner.as_ref().map(|(host, _)| host)
     }
 
-    pub(crate) fn image_target(&self, cx: &App) -> Result<(Campaign, Page), String> {
+    /// A side panel can keep its editor when the page beside it changes.
+    /// A page or a tile can show the same note in a different editor.
+    pub(crate) fn image_target(
+        &self,
+        editor: &kit::NoteHandle,
+        cx: &App,
+    ) -> Result<(Campaign, Option<Page>), String> {
+        use super::pages::{lookup, sessions};
         let root = self.root.upgrade().ok_or(NO_CAMPAIGN)?;
-        let app = &root.read(cx).app;
-        Ok((
-            app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?,
-            app.page,
-        ))
+        let root = root.read(cx);
+        let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
+        let panel = if root.lookup_beside() {
+            lookup::reading(root).is_some_and(|id| {
+                let visit = root.app.lookup.here.seen.passage;
+                root.pages
+                    .lookup
+                    .jump
+                    .shows_editor(campaign.id, id, visit, editor)
+            })
+        } else {
+            root.notes_beside()
+                && sessions::note::handle(root, sessions::NoteView::Panel).as_ref() == Some(editor)
+        };
+        Ok((campaign, (!panel).then_some(root.app.page)))
     }
 
-    pub(crate) fn finish_images(&self, waiting: &Waiting, delivered: bool, cx: &mut App) {
+    pub(crate) fn finish_images<T>(&self, waiting: &Waiting<T>, delivered: bool, cx: &mut App) {
         let _ = self.in_root(cx, |root| {
             waiting.finish(root, delivered);
             Ok(())

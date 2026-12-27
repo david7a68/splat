@@ -102,6 +102,14 @@ fn accepts(root: &mut SplatRoot, host: Host) -> Result<(), String> {
     reader.refuses(InlineField::Image).map_or(Ok(()), Err)
 }
 
+#[derive(PartialEq)]
+pub(super) struct Target {
+    id: Uuid,
+    visit: u64,
+    before: String,
+    words: String,
+}
+
 /// Undo puts the old value back and leaves the file.
 fn set(
     root: &mut SplatRoot,
@@ -121,14 +129,6 @@ fn set(
     };
     let entry = &index.items[at].entry;
     let note = entry.path.clone();
-    let waiting = match host
-        .jump(root)
-        .picture
-        .start(campaign.id, Path::new(&note), 1)
-    {
-        Ok(waiting) => waiting,
-        Err(why) => return host.reader(root).acts.refuse(why),
-    };
     let field = InlineField::Image;
     let before = field.read(entry);
     let words = host
@@ -137,6 +137,20 @@ fn set(
         .unwrap_or(&before)
         .to_owned();
     let visit = host.jump(root).passage;
+    let target = Target {
+        id,
+        visit,
+        before,
+        words,
+    };
+    let waiting = match host
+        .jump(root)
+        .picture
+        .start(campaign.id, Path::new(&note), target, 1)
+    {
+        Ok(waiting) => waiting,
+        Err(why) => return host.reader(root).acts.refuse(why),
+    };
     let preparing = links::prepare_images(&campaign, Path::new(&note), vec![image], cx);
     cx.spawn(async move |this, cx| {
         let Some((_, image)) = preparing.await.pop() else {
@@ -155,12 +169,13 @@ fn set(
             };
             let entry = &index.items[at].entry;
             let ready = accepts(root, host).and_then(|()| {
-                if now.path != campaign.path || note != entry.path || before != field.read(entry) {
+                let Target { before, words, .. } = &waiting.target;
+                if now.path != campaign.path || note != entry.path || *before != field.read(entry) {
                     return Err(
                         splat_campaign::file_batch::Refusal::Changed.words(Path::new(&note))
                     );
                 }
-                if host.reader(root).field_words(field).unwrap_or(&before) != words {
+                if host.reader(root).field_words(field).unwrap_or(before) != words {
                     return Err(WAITS.into());
                 }
                 image.and_then(links::Image::publish)

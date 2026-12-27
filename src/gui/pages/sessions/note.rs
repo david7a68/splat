@@ -137,7 +137,7 @@ pub(crate) fn page_text(root: &SplatRoot, window: &Window) -> Option<kit::NoteHa
     (text.chosen && root.focus.is_focused(window)).then(|| text.note.clone())
 }
 
-pub(super) fn handle(root: &SplatRoot, view: NoteView) -> Option<kit::NoteHandle> {
+pub(crate) fn handle(root: &SplatRoot, view: NoteView) -> Option<kit::NoteHandle> {
     let session = root.app.sessions.gv_selected();
     root.pages
         .sessions
