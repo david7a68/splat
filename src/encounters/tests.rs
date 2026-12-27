@@ -3816,6 +3816,44 @@ fn settings_are_the_edited_fields_over_the_file() {
     let text = manifest(&desk);
     let (before, after) = text.split_once("| Campaign initiative %%").unwrap();
     let after = after.split_once('\n').unwrap().1;
+    // An unread choice can only be repaired with a rule the form can write and read.
+    let unread = format!("{before}| Nobody |\n{after}");
+    let owned = desk.text(rule);
+    let world = crate::library::note_text("Guests", "world", None);
+    for note in [
+        world,
+        owned.replace("splat_run_settings: true\n", ""),
+        owned.replace("parameters:", "notes:"),
+        owned.replace("tie: core_rule", "tie: [Ask Lia]"),
+        owned.replace("within_group: roster", "within_group: later"),
+    ] {
+        assert_ne!(note, owned);
+        Entry::parse(rule, &note).unwrap();
+        desk.write("Campaign.md", &unread);
+        desk.write(rule, &note);
+        desk.read();
+        let save = desk.page.run_save(&active).unwrap();
+        assert!(save.repair.is_none() && !save.can_save(), "{note}");
+        let warnings = desk.page.rule_warnings(&active);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].words.contains(rule) && !warnings[0].words.contains("Save replaces"));
+        desk.page.set_weigh_for(Some((4, 5)));
+        desk.page.save_run_settings(&active);
+        assert!(!desk.page.settings_unsaved());
+        let saved = unread.replace("splat_weigh_for_level: 9", "splat_weigh_for_level: 5");
+        assert_eq!(manifest(&desk), saved);
+        assert_eq!(desk.text(rule), note);
+        desk.read();
+        assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 5)));
+        desk.page.set_grouping(Grouping::BySide);
+        assert!(!desk.page.run_save(&active).unwrap().can_save());
+        desk.page.save_run_settings(&active);
+        assert!(desk.page.settings_unsaved());
+        assert_eq!(manifest(&desk), saved);
+        assert_eq!(desk.text(rule), note);
+        desk.page.discard_run_settings();
+    }
+    desk.write(rule, &owned);
     desk.write("Campaign.md", &format!("{before}| Nobody |\n{after}"));
     desk.write("Rules/Unrelated.md", &damaged);
     desk.read();

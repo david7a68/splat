@@ -2511,11 +2511,12 @@ disabled while the box is off, and keep the last size and level when the DM swit
 on, both numbers must be valid to save.
 
 Say once above the fields why the page is locked. Choices in `Campaign.md` that Splat could not read show above
-both columns, and Save replaces them when it can. If `Rules/Encounter Initiative.md` cannot be read or another
-note has the same ID, name the affected files. Save keeps the initiative choice and the files as they are.
-The DM can save other settings. An initiative edit keeps the whole draft pending until the DM fixes the rule.
-For an empty file or plain Markdown, ask the DM to restore the rule or move the file. For a damaged rule or
-duplicate ID, point to Library. Compare the draft with the rule once Splat can read it again. When the file
+both columns, and Save replaces them when it can. If `Rules/Encounter Initiative.md` holds another note,
+has a duplicate ID or cannot be read or repaired, name the affected files. Save keeps the initiative choice
+and the files as they are. The DM can save other settings. An initiative edit keeps the whole draft pending
+until the DM fixes the rule. For an empty file, plain Markdown or another note, ask the DM to restore the
+rule or move the file. For a damaged rule or duplicate ID, point to Library.
+Compare the draft with the rule once Splat can read it again. When the file
 changed the same rule after the DM's edit, Save waits for `Keep my changes` or Discard. The reason that a
 house rule note cannot be made stands beside its button.
 

@@ -818,6 +818,24 @@ fn fallback_party_numbers_survive_a_restart() {
     shell.click_through(&["Campaign", "Rules and runs"]);
     run_settings_read(&mut shell);
     assert!(shell.shows_text("Enter a whole number."));
+    shell.click("Discard");
+    let duplicate = saved.replacen(
+        "---\n",
+        "---\nsplat_payload:\n  splat_weigh_for_level: 8\n",
+        1,
+    );
+    std::fs::write(&path, &duplicate).unwrap();
+    shell = shell.reopen("fallback-party");
+    shell.click_through(&["Campaign", "Rules and runs"]);
+    run_settings_read(&mut shell);
+    shell.click(toggle);
+    shell.press("ctrl-s");
+    assert_eq!(text(), duplicate);
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    shell.expect_contains("Campaign.md");
+    shell.expect_contains("splat_weigh_for_level");
+    shell.expect_contains("twice");
+    shell.capture("fallback-party__02-duplicate-level__1200x800");
 }
 #[test]
 fn rules_and_runs_discard_and_undo() {
@@ -1034,6 +1052,32 @@ fn rules_and_runs_discard_and_undo() {
         std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap(),
         saved
     );
+    shell.click("Discard");
+    std::fs::remove_file(&copy).unwrap();
+    let guest = crate::library::note_text("Guest", "world", None);
+    std::fs::write(&rule, &guest).unwrap();
+    shell.update_and_notify(|root| {
+        root.app
+            .encounters
+            .refresh_now(&campaign, root.app.campaigns.modules())
+    });
+    shell.expect_contains("Rules/Encounter Initiative.md");
+    shell.expect_contains("another note");
+    assert!(!shell.has_text(|words| words.contains("Save replaces")));
+    shell.click("Use a fallback party");
+    shell.press("ctrl-s");
+    run_settings_read(&mut shell);
+    assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(std::fs::read_to_string(&rule).unwrap(), guest);
+    let kept: String = saved
+        .split_inclusive('\n')
+        .filter(|l| !l.starts_with("splat_weigh_for_"))
+        .collect();
+    assert_eq!(
+        std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap(),
+        kept
+    );
+    shell.capture("campaign-rules__09-other-note__960x640");
 }
 
 #[test]

@@ -405,6 +405,8 @@ fn bad_values_are_flagged_where_they_were_written() {
             assert_eq!(flag.line, 3, "{folder}");
             let saved = edit(&payload, folder, |v| *v = "Quay".into());
             assert_eq!(saved, payload.replacen("Home", "Quay", 1));
+            let why = formats::patch_model(&payload, &[(folder, None)]).unwrap_err();
+            assert!(why.contains(folder) && why.contains("twice"), "{why}");
             let fenced = fenced.replacen("---\n", &format!("---\n{folder}: Home\n"), 1);
             let line = fenced
                 .lines()
@@ -478,6 +480,8 @@ fn bad_values_are_flagged_where_they_were_written() {
                 text.replace(&format!("{key}: 4"), &format!("{key}: 6"))
             );
             assert!(formats::patch_model(&text, &[(key, None)]).is_err());
+            let why = formats::patch_model(&saved, &[(key, None)]).unwrap_err();
+            assert!(why.contains(key) && why.contains("twice"), "{why}");
         }
     }
 }

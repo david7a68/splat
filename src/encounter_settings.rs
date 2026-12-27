@@ -218,21 +218,23 @@ fn initiative_text(
     let Some(files) = &catalogue.campaign_files else {
         return Ok(None);
     };
+    let unread_line = if chosen(entry, MECHANIC).is_none() {
+        list_formats::rule_choice_line(entry, MECHANIC)
+    } else {
+        None
+    };
     let blocked = |reason, repair, tone| BlockedInitiative {
-        unread_line: if chosen(entry, MECHANIC).is_none() {
-            list_formats::rule_choice_line(entry, MECHANIC)
-        } else {
-            None
-        },
+        unread_line,
         reason,
         repair,
         tone,
     };
     let path = INITIATIVE_NOTE;
+    let restore = "Restore the rule or move the file before changing initiative.";
     if files.is_plain_note(path) {
         return Err(blocked(
             format!("Splat reads {path} as a plain note."),
-            "Restore the rule or move the file before changing initiative.",
+            restore,
             Tone::Error,
         ));
     }
@@ -244,13 +246,33 @@ fn initiative_text(
             Tone::Error,
         ));
     }
-    if let Some(rule) = files.note(path)
+    let note = files.note(path);
+    if let Some(rule) = note
         && let Some(fault) = catalogue.unreadable.get(&rule.id)
         && fault.duplicate
     {
         return Err(blocked(fault.word.clone(), repair, Tone::Warning));
     }
-    Ok(files.shared_text(path))
+    let Some(text) = files.shared_text(path) else {
+        return Ok(None);
+    };
+    if !note.is_some_and(|note| {
+        note.kind == "rule" && note.fields.get("splat_run_settings") == Some(&true.into())
+    }) {
+        return Err(blocked(
+            format!("{path} holds another note."),
+            restore,
+            Tone::Error,
+        ));
+    }
+    // Save replaces an unread choice even on a party-only edit. Try that repair
+    // in memory first, including the parameters the form leaves alone.
+    if unread_line.is_some() {
+        Options::default()
+            .initiative_note(Some(&text))
+            .map_err(|why| blocked(format!("{path}: {why}"), repair, Tone::Error))?;
+    }
+    Ok(Some(text))
 }
 
 impl Default for Options {
@@ -295,6 +317,47 @@ fn choice(id: Uuid, name: &str) -> Result<Value, String> {
         key: None,
         link: Some(name.into()),
     })
+}
+
+/// A proposed repair must pass the same checks as the selected rule.
+fn read_initiative(value: Option<&Value>) -> Result<Initiative, &'static str> {
+    let params = value
+        .and_then(|rule| rule.get("parameters"))
+        .ok_or("Selected initiative rule has no parameters.")?;
+    let word = |key: &str| params.get(key).and_then(Value::as_str);
+    let grouping = params.get("grouping").cloned().or_else(|| {
+        let shared = word("identical_monster_group") == Some("one_shared_roll");
+        shared.then(|| "identical".into())
+    });
+    let grouping = grouping
+        .and_then(|name| serde_yaml_ng::from_value(name).ok())
+        .ok_or("The selected initiative grouping is not supported by the DM runner.")?;
+    let roster_ties = match word("tie") {
+        None | Some("core_rule") => false,
+        Some("roster") => true,
+        _ => return Err("The selected initiative tie rule is not supported."),
+    };
+    let dead_keep_turns = match word("monsters_at_0_hp") {
+        None | Some("leave_order") => false,
+        Some("keep_turns") => true,
+        _ => return Err("The rule for monsters at 0 HP is not supported."),
+    };
+    if word("within_group").is_some_and(|value| !["roster", "controller"].contains(&value)) {
+        return Err("Unsupported initiative group order.");
+    }
+    Ok(Initiative {
+        grouping,
+        roster_ties,
+        dead_keep_turns,
+    })
+}
+
+fn patch_settings(
+    document: &CampaignDocument,
+    fields: &[(&str, Option<Value>)],
+) -> Result<String, String> {
+    splat::content::formats::patch_model(&document.text, fields)
+        .map_err(|why| format!("{}: {why}", document.path))
 }
 
 fn in_manifest(why: String) -> String {
@@ -381,32 +444,7 @@ impl Options {
             let reference: EntryRef =
                 serde_yaml_ng::from_value(reference.clone()).map_err(|e| e.to_string())?;
             let rule = &catalogue.entries[&catalogue.resolve_ref(&reference)?].entry;
-            let params = rule.fields.get("splat_rule");
-            let params = params
-                .and_then(|rule| rule.get("parameters"))
-                .ok_or("Selected initiative rule has no parameters.")?;
-            let word = |key: &str| params.get(key).and_then(Value::as_str);
-            let grouping = params.get("grouping").cloned().or_else(|| {
-                let shared = word("identical_monster_group") == Some("one_shared_roll");
-                shared.then(|| "identical".into())
-            });
-            result.rules.initiative.grouping = grouping
-                .and_then(|name| serde_yaml_ng::from_value(name).ok())
-                .ok_or("The selected initiative grouping is not supported by the DM runner.")?;
-            result.rules.initiative.roster_ties = match word("tie") {
-                None | Some("core_rule") => false,
-                Some("roster") => true,
-                _ => return Err("The selected initiative tie rule is not supported.".into()),
-            };
-            result.rules.initiative.dead_keep_turns = match word("monsters_at_0_hp") {
-                None | Some("leave_order") => false,
-                Some("keep_turns") => true,
-                _ => return Err("The rule for monsters at 0 HP is not supported.".into()),
-            };
-            if word("within_group").is_some_and(|value| !["roster", "controller"].contains(&value))
-            {
-                return Err("Unsupported initiative group order.".into());
-            }
+            result.rules.initiative = read_initiative(rule.fields.get("splat_rule"))?;
             result.selected_initiative = Some((rule.id, result.rules.initiative.clone()));
         }
         result.rules.inspiration_rules = inspiration_rules(campaign, catalogue, closure);
@@ -460,9 +498,6 @@ impl Options {
         };
         if let Some(text) = text {
             let rule = Entry::parse(INITIATIVE_NOTE, text)?;
-            if rule.kind != "rule" || rule.fields.get("splat_run_settings") != Some(&true.into()) {
-                return Err("This file already contains another note. Move it before saving initiative settings.".into());
-            }
             let mut value = rule.fields["splat_rule"].clone();
             let params = value
                 .get_mut("parameters")
@@ -489,6 +524,7 @@ impl Options {
             if was.is_none_or(|old| old.dead_keep_turns != dead_keep_turns) {
                 set("monsters_at_0_hp", at_zero.into())?;
             }
+            read_initiative(Some(&value))?;
             let text = splat::content::formats::patch_model(text, &[("splat_rule", Some(value))])?;
             return Ok((rule.id, text));
         }
@@ -581,8 +617,7 @@ impl Options {
                 fields.push((key, now.map(Value::from)));
             }
         }
-        let text = splat::content::formats::patch_model(&document.text, &fields);
-        let text = text.map_err(in_manifest)?;
+        let text = patch_settings(&document, &fields)?;
         let text = set_in_play(&text, &self.rules.in_play)?;
         changes.push(crate::file_batch::Change::text(
             note_path(&campaign.path, &document.path)?,
@@ -750,8 +785,7 @@ pub fn save_folder(
     }
     let change = (kind.key(), Some(folder.trim().into()));
     let document = document_at(campaign, baseline)?;
-    let text = splat::content::formats::patch_model(&document.text, &[change]);
-    let text = text.map_err(in_manifest)?;
+    let text = patch_settings(&document, &[change])?;
     let change = crate::file_batch::Change::text(
         note_path(&campaign.path, &document.path)?,
         document.baseline.as_deref(),
@@ -1431,6 +1465,25 @@ mod tests {
             payload.replace(numbers, "")
         );
         assert_eq!(reload().rules.weigh_for, None);
+        // Removing a number would activate its duplicate. Name the actual manifest.
+        let winter = dir.path().join("Winter.md");
+        fs::rename(&campaign_md, &winter).unwrap();
+        for key in [WEIGH_FOR_CHARACTERS, WEIGH_FOR_LEVEL] {
+            let duplicate =
+                saved.replacen("---\n", &format!("---\nsplat_payload:\n  {key}: 2\n"), 1);
+            fs::write(&winter, &duplicate).unwrap();
+            let mut next = reload();
+            assert_eq!(next.rules.weigh_for, stated(4, 3).rules.weigh_for);
+            next.rules.weigh_for = None;
+            let why = next.save(&campaign, &duplicate).unwrap_err();
+            assert!(
+                why.contains("Winter.md") && why.contains(key) && why.contains("twice"),
+                "{why}"
+            );
+            assert_eq!(fs::read_to_string(&winter).unwrap(), duplicate);
+            assert_eq!(reload().rules.weigh_for, stated(4, 3).rules.weigh_for);
+        }
+        fs::rename(&winter, &campaign_md).unwrap();
         let id = Uuid::new_v4();
         let with_rules = |second| {
             changed.replacen(
