@@ -1679,6 +1679,31 @@ fn the_library_watcher_keeps_a_draft_when_its_folder_changes_campaign() {
     shell.click_through(&["Save my draft to Elsewhere/Oath.md", "Replace file"]);
     assert_eq!(read(&moved), draft);
     assert_eq!(read(&file), changed);
+
+    // Move it once more. This time Save gets there before the watcher.
+    let next = shell.campaign().path.join("Shrine/Oath.md");
+    let version = format!("{draft}\nAnother edit.\n");
+    shell.click("Markdown editor");
+    shell.press("ctrl-end");
+    shell.insert_text(" Last vow.");
+    let draft = shell.library_draft();
+    assert!(draft.ends_with(" Last vow."));
+    outside::create(&next, &version).unwrap();
+    std::fs::write(&moved, &changed).unwrap();
+    std::fs::copy(
+        file.with_file_name("Campaign.md"),
+        moved.with_file_name("Campaign.md"),
+    )
+    .unwrap();
+    shell.press("ctrl-s");
+    shell.settle();
+    shell.expect_unclipped("Save my draft to Shrine/Oath.md");
+    let compared = shell.read_app(|app| app.library.disk.as_ref()?.text().cloned());
+    assert_eq!(compared.as_deref(), Some(version.as_str()));
+    assert_eq!(shell.library_draft(), draft);
+    assert_eq!(read(&moved), changed);
+    assert_eq!(read(&next), version);
+    shell.capture("library-other-campaign__save-moved__960x640");
 }
 
 #[test]

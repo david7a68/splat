@@ -683,24 +683,33 @@ impl Library {
         };
         let then = self.looking().unwrap_or(Then::Ask);
         let baseline = (!note.manifest_gone).then_some(note.text.as_str());
-        let single = self
-            .open
-            .zip(self.loaded.as_ref())
-            .is_some_and(|(at, loaded)| loaded.duplicates(at).is_empty());
         let disk = note
             .owner
             .checked_file(&note.path)
             .map(|file| match file.read() {
                 Err(fault) => Some(DiskChange::Unreadable(fault)),
                 Ok(text) if text.as_deref() == baseline => None,
-                Ok(None) if single => Some(DiskChange::Looking(then)),
                 Ok(text) => Some(DiskChange::at_path(text)),
             });
-        // A sync can move the note out before restoring another campaign
-        // in its old folder. Look up the ID without reading the old file.
-        let can_move = single && matches!(note.owner, Owner::Campaign(_)) && note.entry.is_some();
+        self.check_move(disk, then);
+    }
+
+    /// A sync can move a note, then restore another campaign in its old folder.
+    /// Keep the refusal visible while the next load looks for the note by ID.
+    fn check_move(&mut self, disk: Disk, then: Then) {
         self.set_disk(disk);
-        if can_move && let Some(Failure::Owner(_, pending)) = &mut self.failed {
+        let (Some(at), Some(loaded)) = (self.open, &self.loaded) else {
+            return;
+        };
+        let note = &loaded.notes[at];
+        let single = || loaded.duplicates(at).is_empty();
+        if matches!(self.disk, Some(DiskChange::Missing)) && single() {
+            self.disk = Some(DiskChange::Looking(then));
+        } else if let Some(Failure::Owner(_, pending)) = &mut self.failed
+            && matches!(note.owner, Owner::Campaign(_))
+            && note.entry.is_some()
+            && single()
+        {
             *pending = Some(then);
         }
     }
@@ -921,7 +930,7 @@ impl Library {
         }
         let file = match note.owner.checked_file(&note.path) {
             Ok(file) => file,
-            Err(why) => return self.set_disk(Err(why)),
+            Err(why) => return self.check_move(Err(why), Then::Save),
         };
         self.set_disk(Ok(None));
         let baseline = (!gone).then_some(note.text.as_str());

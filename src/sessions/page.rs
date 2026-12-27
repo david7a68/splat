@@ -1903,6 +1903,13 @@ mod tests {
             "the chosen folder needs a reason: {:?}",
             sessions.unlisted_folders()
         );
+        if let Some(folder) = outside {
+            let name = folder.file_name().unwrap().to_str().unwrap();
+            assert!(
+                sessions.unlisted_folders()[0].contains(name),
+                "name the separate folder"
+            );
+        }
         assert_eq!(
             sessions.draft.as_ref().unwrap().body.as_str(),
             "A note in progress.\n"
@@ -2366,10 +2373,19 @@ mod tests {
         };
         late.save();
         assert!(refused(&late));
+        assert!(late.discard(), "the first save also found no template");
+        assert_eq!(late.body.as_str(), "Mine Rain.");
+        late.undo_dropped();
+        assert!(late.state.is_missing() && late.body.ends_with(" Fog."));
+        assert!(!path.exists());
         assert!(returned.discard(), "the template is still missing");
         returned.undo_dropped();
         assert!(returned.state.is_missing() && returned.body.ends_with(" Fog."));
         fs::write(&path, "Another campaign's template.").unwrap();
+        late.follow_disk();
+        late.save_again();
+        assert!(refused(&late) && !late.state.is_missing() && !late.discard());
+        assert!(late.body.ends_with(" Fog.") && late.disk().is_none());
         assert!(!returned.discard());
         assert!(refused(&returned));
         assert!(returned.body.ends_with(" Fog.") && returned.disk().is_none());

@@ -278,7 +278,7 @@ fn draft_warning(
         }
         _ => return Vec::new(),
     };
-    let refused = draft.save_again_error();
+    let refused = draft.state.is_missing().then(|| draft.problem()).flatten();
     let refused = refused.map(|why| kit::Message::new(Tone::Error, format!("{subject}: {why}")));
     refused.into_iter().chain([message]).collect()
 }
