@@ -1494,6 +1494,41 @@ fn a_campaign_draft_stays_put_when_its_folder_changes_campaign() {
     bench.library.keep_draft();
     assert_eq!(fs::read_to_string(&moved).unwrap(), draft);
     assert!(!old.exists());
+
+    // Save first, with a foreign file still at the old path.
+    let (mut bench, path, _) = stale_campaign_entry();
+    let draft = bench.draft(path, "My draft.");
+    let old = bench.campaign.path.join(path);
+    let original = fs::read_to_string(&old).unwrap();
+    let moved = bench.campaign.path.join("Moved.md");
+    let copy = bench.campaign.path.join("Copy.md");
+    bench.write("Oath.md", &original);
+    fs::write(&old, NOT_TEXT).unwrap();
+    for ambiguous in [false, true] {
+        if ambiguous {
+            fs::write(&moved, &original).unwrap();
+            fs::write(&copy, &original).unwrap();
+        }
+        let before = bench.files();
+        bench.library.save();
+        bench.frame();
+        assert_eq!(bench.files(), before);
+        assert_eq!(bench.library.draft_text(), draft);
+        assert!(bench.library.failure().unwrap().contains(path));
+        assert_eq!(bench.disk(), "none");
+    }
+    fs::remove_file(&copy).unwrap();
+    bench.library.save();
+    bench.frame();
+    assert_eq!(
+        fs::read_to_string(&moved).unwrap(),
+        draft,
+        "save the unique move"
+    );
+    assert_eq!(bench.read("Oath.md"), original);
+    assert_eq!(fs::read(&old).unwrap(), NOT_TEXT);
+    assert!(!bench.library.dirty());
+    assert_eq!(bench.library.failure(), None);
 }
 
 #[test]

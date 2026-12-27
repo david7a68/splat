@@ -1778,12 +1778,15 @@ fn resume_the_chosen_session_form() {
 
 #[test]
 fn a_synced_campaign_claims_the_sessions_parent() {
+    let choose = |shell: &mut Shell, folder: &str| {
+        shell.update_app(|app| {
+            app.sessions.set_folder_text(folder);
+            app.sessions
+                .folder_act(&app.timeline, crate::sessions::page::FolderAct::Save);
+        });
+    };
     let mut shell = Shell::sized("session-folder-owner", Seed::Campaign, SMALL.0, SMALL.1);
-    shell.update_app(|app| {
-        app.sessions.set_folder_text("Archive/Evenings");
-        app.sessions
-            .folder_act(&app.timeline, crate::sessions::page::FolderAct::Save);
-    });
+    choose(&mut shell, "Archive/Evenings");
     new_session_on_page(&mut shell, TITLE);
     let note = shell.session_named(TITLE).unwrap();
     let campaign = shell.campaign();
@@ -1812,6 +1815,48 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     assert!(!shell.has_text(|words| words.contains(reason)));
     shell.press("ctrl-n");
     shell.expect_unclipped("Create session");
+
+    // A separate folder changes hands before the first save sees the missing note.
+    let mut shell = Shell::sized("session-external-owner", Seed::Campaign, SMALL.0, SMALL.1);
+    let outside = shell.campaign().path.with_file_name("North Coast");
+    choose(&mut shell, outside.to_str().unwrap());
+    new_session_on_page(&mut shell, TITLE);
+    let note = shell.session_named(TITLE).unwrap();
+    let manifest = outside.join("Campaign.md");
+    let theirs = crate::library::note_text("Other", "campaign", Some("other"));
+    shell.end_of_note();
+    std::fs::remove_file(&note.path).unwrap();
+    std::fs::write(&manifest, &theirs).unwrap();
+    shell.type_then_press_unsettled("Beyond the pass.", "ctrl-s");
+    shell.update_and_notify(|root| root.app.sessions.check_files());
+    shell.capture("session-external-owner__first-save__960x640");
+    let mine = note_words(&mut shell);
+    assert!(mine.ends_with("Beyond the pass."));
+    shell.expect_unclipped("Discard");
+    assert!(shell.has_text(
+        |words| words.contains("North Coast") && words.contains("belongs to another campaign")
+    ));
+    shell.click("Discard");
+    shell.click_starting("Undo discard of ");
+    shell.expect_note(&mine, "the first check saw the replacement");
+    assert!(!note.path.exists());
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), theirs);
+    std::fs::remove_file(&manifest).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.check_files());
+    // A poll clears a repaired folder warning, but cannot confirm a failed write.
+    shell.update_app(|app| app.sessions.gv_fail_note_writes(Some(28)));
+    shell.click("Save my draft as a new file");
+    shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
+    shell.update_and_notify(|root| root.app.sessions.check_files());
+    shell.expect_contains("Disk is full.");
+    assert!(!note.path.exists());
+    shell.click("Save my draft as a new file");
+    assert_ne!(shell.session_named(TITLE).unwrap().id, note.id);
+    assert!(
+        std::fs::read_to_string(&note.path)
+            .unwrap()
+            .ends_with(&mine)
+    );
 }
 
 #[test]
@@ -1855,6 +1900,16 @@ fn a_missing_session_keeps_discard_when_sync_replaces_its_folder() {
     shell.expect_note(&mine, "the new file was refused");
     shell.expect_unclipped("Discard");
     shell.capture("session-missing-discard__refused__1200x800");
+    shell.update_and_notify(|root| root.app.sessions.check_files());
+    shell.expect_contains("belongs to another campaign");
+    fs::remove_file(&manifest).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.check_files());
+    shell.capture("session-missing-discard__repaired__1200x800");
+    assert!(!shell.has_text(|words| words.contains("belongs to another campaign")));
+    shell.expect_note(&mine, "repair leaves the unsaved words in place");
+    shell.expect_unclipped("Discard");
+    assert!(!file.exists());
+    fs::write(&manifest, &theirs).unwrap();
     shell.click("Discard");
     shell.click_starting("Undo discard of ");
     shell.expect_note(&mine, "Undo gives back the whole draft");

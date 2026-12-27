@@ -190,12 +190,18 @@ impl SessionFolder {
         let scan = self.scans;
         let mut changed = fresh;
         let (mut paths, mut unlisted) = (Vec::new(), Vec::new());
-        let mut folders = CampaignFolders::new(campaign.map(|c| c.files_in(folder)));
+        let owner = campaign.map(|c| c.files_in(folder));
+        let at_root = owner.as_ref().is_some_and(|files| files.root == folder);
+        let mut folders = CampaignFolders::new(owner);
         let refused = each_note_path(folder, &mut folders, &mut |found| match found {
             Ok(path) => paths.push(path),
             Err((folder, error)) => unlisted.push(FileFault::read(&folder, &error).message()),
         });
-        unlisted.extend(refused);
+        // At the root the refusal names only the manifest.
+        unlisted.extend(refused.map(|why| match at_root {
+            true => format!("{}: {why}", splat_content::file_fault::shown(folder)),
+            false => why,
+        }));
         changed |= self.unlisted != unlisted;
         self.unlisted = unlisted;
         for path in paths {
