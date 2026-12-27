@@ -1,5 +1,5 @@
 //! The Lookup panel: its search and results, what it shows, its history and the NPC it made.
-use super::search::{Hit, Matches, Snapshot, WrittenNotes};
+use super::search::{Hit, Matches, RepeatedTitles, Snapshot, WrittenNotes};
 use super::*;
 use crate::history::{Step, Trail};
 use crate::npc_generator::{Card, Generated, OpenCard, Reroll, TableProblem, Tables};
@@ -259,6 +259,7 @@ pub struct Here {
     pub seen: Seen,
     pub highlight: Option<usize>,
     written: Arc<design::memo::Revised<WrittenNotes>>,
+    repeated: RepeatedTitles,
     open: Showing,
     /// The open entry after a rename that gave it a new id, until the index has it.
     moved: Option<EntryFile>,
@@ -1455,6 +1456,7 @@ impl Lookup {
             let source = Snapshot {
                 index: index.clone(),
                 written: self.here.written.clone(),
+                repeated: self.here.repeated.rows.clone(),
             };
             let words = query.clone();
             let inline = query.is_empty() || source.len() <= crate::body_search::INLINE_LIMIT;
@@ -1472,6 +1474,9 @@ impl Lookup {
     fn restart_search(&mut self) {
         let pending = self.search_pending();
         self.here.search = Search::Idle;
+        if let Some(index) = &self.index {
+            self.here.repeated.follow(index, &self.here.written);
+        }
         if pending {
             self.refresh_matches();
         }

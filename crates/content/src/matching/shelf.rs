@@ -9,8 +9,7 @@ use super::{
 use crate::content::creature_filter::{FactIndex, Filter};
 #[cfg(any(test, feature = "test-support"))]
 use crate::content::work::{EntryWork, entry_work};
-use roaring::MultiOps;
-pub use roaring::RoaringBitmap;
+pub use roaring::{MultiOps, RoaringBitmap};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One way that a text can have a part of a search.

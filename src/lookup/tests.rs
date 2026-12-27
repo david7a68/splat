@@ -1418,6 +1418,54 @@ fn each_kind_of_result_has_a_second_line() {
         .chain(facts)
         .collect::<Vec<_>>();
     assert_eq!(said.join(" · "), "Armor · AC 14 · Weight 3 lb");
+
+    // Either session title hides the same heading. An event title does not.
+    let same = written(3, "MOON LANDING", "");
+    let other = written(1, "Harbour", "");
+    let event = Written {
+        place: WrittenIn::Event("landing".into()),
+        ..written(4, "Moon Landing", "")
+    };
+    lookup.set_written(vec![written(1, "Moon Landing", ""), same, event]);
+    let headings = |lookup: &mut Lookup, query: &str| {
+        lookup.search_for(query);
+        let found = lookup.matches().unwrap();
+        (0..found.hits.len())
+            .filter_map(|row| match found.hit(row).unwrap() {
+                Hit::Heading(_, n) => Some(n),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(headings(&mut lookup, "moon landing"), [2]);
+    assert!(lookup.replace_written(vec![other]));
+    let one_left = headings(&mut lookup, "moon landing");
+    assert!(lookup.replace_written(vec![written(3, "Harbour", "")]));
+    assert_eq!(headings(&mut lookup, "moon landing"), [1, 2]);
+    let before = lookup.matches().unwrap().source.clone();
+
+    // A file edit moves the heading to another slot before its written title changes.
+    let path = "Sessions/Session 1.md";
+    let text = session(
+        Uuid::from_u128(1),
+        "Moon Landing",
+        "## Harbour\n\n## Moon Landing",
+    );
+    splat_campaign::file_batch::outside::write(campaign.path.join(path), &text).unwrap();
+    let next = lookup
+        .index()
+        .unwrap()
+        .followed(&[path.to_owned()].into())
+        .unwrap();
+    lookup.take_index(next);
+    assert!(headings(&mut lookup, "harbour").is_empty());
+    assert_eq!(headings(&mut lookup, "moon landing"), [2]);
+    assert!(lookup.replace_written(vec![written(1, "Moon Landing", "")]));
+    assert!(headings(&mut lookup, "moon landing").is_empty());
+    let earlier = before.find("moon landing".into());
+    let at = earlier.source.index.at_path(path).unwrap();
+    assert!(earlier.hits.row_of(Hit::Heading(at, 1)).is_some());
+    assert_eq!(one_left, [2], "one session still has this title");
 }
 
 /// Where a link leads, in words: a path with its heading, or what else it is.
@@ -2017,6 +2065,65 @@ fn places_groups_and_events_connect_from_both_ends() {
         lookup.set_query(words);
         assert_eq!(lookup.new_name().as_deref(), name, "{words}");
     }
+}
+
+#[test]
+fn common_session_headings_need_only_the_shown_rows() {
+    let costs = [150, 1_500].map(|size| {
+        let root = std::path::Path::new("Campaign");
+        let folder = root.join("Sessions");
+        let body = "## What happened\n\nWe arrived.\n\n## Next time\n";
+        let mut notes = Vec::new();
+        let items = (1..=size).map(|n| {
+            let id = Uuid::from_u128(n as u128);
+            let path = folder.join(format!("Session {n} - Landing.md"));
+            let title = format!("Session {n}: Landing");
+            let text = format!(
+                "---\nsession_id: {id}\nsession_title: Landing\nsession_number: {n}\n---\n\n# {title}\n\n{body}"
+            );
+            let note = world::plain_note(root, &folder, &path, None, || Some(text)).unwrap();
+            assert_eq!(note.role, Role::Session);
+            notes.push(written(n as u128, &title, body));
+            Arc::new(note_item(note, &Default::default(), &Default::default()))
+        });
+        let mut index = ContentIndex {
+            items: items.collect(),
+            ..Default::default()
+        };
+        assert_eq!(index.items[0].headings()[0].0, "Session 1: Landing");
+        index.tables = Arc::new(load::Tables::of(&index));
+        index.index_words();
+        let mut lookup = Lookup::default();
+        lookup.set_written(notes);
+        lookup.take_index(index);
+        lookup.set_query("dragon");
+        ["wha", "what", "sess"].map(|words| {
+            OUTLINES_READ.set(0);
+            if words == "what" {
+                let mut changed = lookup.written_at(1).unwrap().clone();
+                changed.text = format!("{body}We left.").into();
+                assert!(lookup.replace_written(vec![changed]));
+            }
+            lookup.set_query(words);
+            let found = lookup.matches().unwrap();
+            let title = words == "sess";
+            assert_eq!(found.hits.len(), if title { size } else { 2 * size });
+            for at in [0, size / 2, size - 1] {
+                if !title {
+                    assert_eq!(found.hit(at), Some(Hit::Heading(at, 1)));
+                }
+                let row = if title { at } else { size + at };
+                assert_eq!(found.hit(row), Some(Hit::Written(at)));
+            }
+            let reads = OUTLINES_READ.get();
+            eprintln!("{size} sessions, {words} read {reads} outlines");
+            reads
+        })
+    });
+    assert!(
+        costs.iter().flatten().all(|&read| read <= RESULTS_LISTED),
+        "outlines read at 150 and 1,500 sessions: {costs:?}"
+    );
 }
 
 #[test]
