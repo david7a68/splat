@@ -4588,6 +4588,9 @@ World type, keep the fields until Splat has read the campaign’s types. Offer *
 fails. The DM can still choose a numbered session template. An unreadable template names its
 file and offers **Try again**. It still takes the place of its built-in. If the Templates folder cannot be
 read, name it and wait for a successful read before creating a session or a typed World note.
+Show **Try again** in the list’s place, or above the editor or form when it stands alone. Keep the
+open template’s words, fields and type. Keep the name on **New template**. Creating or deleting a
+template waits for the list. Retrying never submits the form.
 If the chosen session folder is unavailable, keep its path and check it again on refresh. World
 must not use an older template under `Sessions`. A plain note does not need a template.
 If a campaign’s settings file disappears, wait for it to return before using a different folder.

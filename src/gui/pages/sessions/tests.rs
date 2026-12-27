@@ -1793,17 +1793,30 @@ fn resume_the_chosen_session_form() {
     assert_eq!(form(&mut shell).0, "Towers");
 }
 
+fn choose_session_folder(shell: &mut Shell, folder: &str) {
+    shell.update_app(|app| {
+        app.sessions.set_folder_text(folder);
+        app.sessions
+            .folder_act(&app.timeline, crate::sessions::page::FolderAct::Save);
+    });
+}
+
+fn expect_folder_warning(
+    shell: &mut Shell,
+    folder: &std::path::Path,
+) -> (String, gpui::Bounds<gpui::Pixels>) {
+    let warning = shell.target_starting("Splat cannot find the session folder ");
+    assert!(warning.contains(folder.to_str().unwrap()));
+    shell.expect_words(&warning);
+    let text = shell.expect_unclipped(&warning);
+    assert!(text.right() + crate::gui::theme::M <= shell.size().width);
+    (warning, text)
+}
+
 #[test]
 fn a_synced_campaign_claims_the_sessions_parent() {
-    let choose = |shell: &mut Shell, folder: &str| {
-        shell.update_app(|app| {
-            app.sessions.set_folder_text(folder);
-            app.sessions
-                .folder_act(&app.timeline, crate::sessions::page::FolderAct::Save);
-        });
-    };
     let mut shell = Shell::sized("session-folder-owner", Seed::Campaign, SMALL.0, SMALL.1);
-    choose(&mut shell, "Archive/Evenings");
+    choose_session_folder(&mut shell, "Archive/Evenings");
     new_session_on_page(&mut shell, TITLE);
     let note = shell.session_named(TITLE).unwrap();
     let campaign = shell.campaign();
@@ -1836,7 +1849,7 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     // A separate folder changes hands before the first save sees the missing note.
     let mut shell = Shell::sized("session-external-owner", Seed::Campaign, SMALL.0, SMALL.1);
     let outside = shell.campaign().path.with_file_name("North Coast");
-    choose(&mut shell, outside.to_str().unwrap());
+    choose_session_folder(&mut shell, outside.to_str().unwrap());
     new_session_on_page(&mut shell, TITLE);
     let note = shell.session_named(TITLE).unwrap();
     let manifest = outside.join("Campaign.md");
@@ -1858,8 +1871,17 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     shell.expect_note(&mine, "the first check saw the replacement");
     assert!(!note.path.exists());
     assert_eq!(std::fs::read_to_string(&manifest).unwrap(), theirs);
-    std::fs::remove_file(&manifest).unwrap();
-    shell.update_and_notify(|root| root.app.sessions.check_files());
+    let claim = |shell: &mut Shell| {
+        std::fs::write(&manifest, &theirs).unwrap();
+        shell.update_and_notify(|root| root.app.sessions.check_files());
+        shell.expect_contains("North Coast: Campaign.md belongs to another campaign.");
+    };
+    let repair = |shell: &mut Shell| {
+        std::fs::remove_file(&manifest).unwrap();
+        shell.update_and_notify(|root| root.app.sessions.check_files());
+        assert!(!shell.has_text(|words| words.contains("belongs to another campaign")));
+    };
+    repair(&mut shell);
     // The whole Session folder goes away while the note is missing.
     std::fs::remove_dir_all(&outside).unwrap();
     shell.click("Save my draft as a new file");
@@ -1868,6 +1890,8 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     shell.update_and_notify(|root| root.app.sessions.check_files());
     shell.expect_contains(gone);
     shell.capture("session-external-owner__gone__960x640");
+    expect_folder_warning(&mut shell, &outside);
+    shell.expect_unclipped("Edit session folder");
     assert!(!outside.exists());
     std::fs::create_dir(&outside).unwrap();
     shell.update_and_notify(|root| root.app.sessions.check_files());
@@ -1877,11 +1901,34 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     shell.expect_unclipped("Save my draft as a new file");
     shell.expect_unclipped("Discard");
     assert!(!note.path.exists());
+    // This time sync brings the folder back under another campaign.
+    std::fs::remove_dir(&outside).unwrap();
+    shell.click("Save my draft as a new file");
+    shell.expect_contains(gone);
+    std::fs::create_dir(&outside).unwrap();
+    claim(&mut shell);
+    shell.capture("session-external-owner__returned-claimed__960x640");
+    let file = note.path.file_name().unwrap().to_string_lossy();
+    shell.expect_contains(&format!("{file}: Campaign.md belongs to another campaign."));
+    assert!(!shell.has_text(|words| words.contains(gone)));
+    shell.expect_note(&mine, "the folder came back under another campaign");
+    shell.expect_unclipped("Save my draft as a new file");
+    shell.expect_unclipped("Discard");
+    assert!(!note.path.exists());
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), theirs);
+    repair(&mut shell);
+    assert!(!shell.has_text(|words| words.contains(gone)));
+    shell.expect_note(&mine, "the campaign folder was repaired");
+    assert!(!note.path.exists());
     // A poll clears a repaired folder warning, but cannot confirm a failed write.
     shell.update_app(|app| app.sessions.gv_fail_note_writes(Some(28)));
     shell.click("Save my draft as a new file");
     shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
     shell.update_and_notify(|root| root.app.sessions.check_files());
+    shell.expect_contains("Disk is full.");
+    claim(&mut shell);
+    shell.expect_contains("Disk is full.");
+    repair(&mut shell);
     shell.expect_contains("Disk is full.");
     assert!(!note.path.exists());
     shell.click("Save my draft as a new file");
@@ -1891,6 +1938,49 @@ fn a_synced_campaign_claims_the_sessions_parent() {
             .unwrap()
             .ends_with(&mine)
     );
+}
+
+#[test]
+fn session_folder_warning_layout() {
+    let views = crate::gui::harness::layouts("session-folder-warning", Seed::Campaign, |shell| {
+        // One folder name wider than a line, with no spaces to break at.
+        let name = "NorthCoast".repeat(19);
+        let outside = shell.campaign().path.with_file_name(name);
+        choose_session_folder(shell, outside.to_str().unwrap());
+        shell.click("Session");
+        fixture_session(shell, TITLE);
+        shell.end_of_note();
+        std::fs::remove_file(session_file(shell)).unwrap();
+        shell.type_then_press_unsettled("Beyond the pass.", "ctrl-s");
+        shell.update_and_notify(|root| root.app.sessions.check_files());
+        std::fs::remove_dir_all(&outside).unwrap();
+        shell.click("Save my draft as a new file");
+        shell.update_and_notify(|root| root.app.sessions.check_files());
+        shell.capture_layout("session-folder-warning");
+        let (warning, text) = expect_folder_warning(shell, &outside);
+        let edit = shell.expect_unclipped("Edit session folder");
+        let save = shell.expect_unclipped("Save my draft as a new file");
+        shell.expect_unclipped("Discard");
+        assert!(text.bottom() <= edit.top() && edit.bottom() < save.top());
+        shell.click("Edit session folder");
+        shell.expect_unclipped("Session folder");
+        // The form scrolls. Bring the last line into view too.
+        let middle = shell.scroll_into_view(&warning);
+        let (words, view) = Query::from(&warning).control();
+        if words.bottom() > view.bottom() {
+            let down = gpui::ScrollDelta::Lines(gpui::point(0., -6.));
+            shell.scroll(middle, down, Default::default());
+        }
+        shell.expect_unclipped(&warning);
+        shell.expect_words(&warning);
+        shell.capture_layout("session-folder-link");
+        (text.size, save.top() - edit.bottom())
+    });
+    let words = views.map(|(size, _)| *size);
+    assert!(words.desktop.width > words.narrow.width, "{views:?}");
+    assert!(words.desktop.height < words.narrow.height, "{views:?}");
+    let room = views.map(|(_, gap)| *gap);
+    assert!(room.tall > room.desktop, "{views:?}");
 }
 
 #[test]
@@ -4379,6 +4469,183 @@ fn a_folder_read_error_never_substitutes_default_templates() {
     assert!(make().unwrap().text().contains("## Secrets at the ford"));
     shell.click("Create session");
     shell.expect_in_note("Hold the ford", "the custom template after repair");
+
+    // A new World type keeps its name through a retry from the keyboard.
+    shell.click_through(&["id:session-actions-button", "Templates"]);
+    shell.choose_menu("New template", "For World notes…");
+    shell.type_text("guild");
+    let file = folder.join("Guild.md");
+    template_folder_mode(&folder, 0o300);
+    shell.focus_window_again();
+    shell.capture("template-retry__type__1200x800");
+    assert!(
+        shell.has_target("Try again"),
+        "retry beside the World template form"
+    );
+    tab_to(&mut shell, "Try again");
+    shell.expect_focus("Try again");
+    template_folder_mode(&folder, 0o700);
+    shell.press("enter");
+    shell.expect_unclipped("Type of note");
+    shell.expect_words("Will create Templates/Guild.md");
+    assert!(
+        !file.exists(),
+        "retry keeps the new type without creating it"
+    );
+    shell.click("Create template");
+    let source = std::fs::read_to_string(&file).unwrap();
+    assert!(source.contains("splat_type: guild"));
+    // A clean draft has no save error to explain the empty list.
+    template_folder_mode(&folder, 0o300);
+    shell.focus_window_again();
+    template_folder_mode(&folder, 0o700);
+    shell.capture("template-retry__created__1200x800");
+    assert!(!shell.read_app(|app| app.sessions.editor_draft(true).unwrap().unsaved()));
+    shell.expect_contains("no permission to read Templates.");
+    shell.expect_unclipped("Try again");
+    shell.click("Insert field");
+    shell.expect_no_target("Number", "this is still a World template");
+    shell.press("escape");
+    shell.click("Try again");
+    shell.expect_unclipped("id:template-row-Guild");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), source);
+}
+
+fn template_folder_mode(folder: &std::path::Path, mode: u32) {
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+    std::fs::set_permissions(folder, mode).unwrap();
+}
+
+/// The DM can still open a file when the folder permits traversal but not a listing.
+#[test]
+fn a_template_list_failure_keeps_the_editor_and_the_new_form() {
+    use std::fs;
+
+    let views = crate::gui::harness::layouts("template-retry", Seed::Campaign, |shell| {
+        let folder = shell.campaign().path.join("Sessions/Templates");
+        let file = folder.join("Guild.md");
+        let original = "---\nsplat_type: guild\n---\n# {{title}}\n\nThe river.";
+        outside::create(&file, original).unwrap();
+        shell.focus_window_again();
+        shell.click_through(&["Session", "id:session-actions-button", "Templates"]);
+        shell.click("id:template-row-Guild");
+        shell.click("Template text");
+        shell.press("ctrl-end");
+        shell.type_text(" The ford.");
+        let words = |app: &crate::Splat| app.sessions.editor_draft(true).unwrap().text();
+        let mine = shell.read_app(words);
+        assert_eq!(mine, format!("{original} The ford."));
+        let mode = |mode| template_folder_mode(&folder, mode);
+        let fault = |shell: &mut Shell| {
+            shell.expect_contains("no permission to read Templates.");
+            shell.expect_unclipped("Try again");
+        };
+        let fields = |shell: &mut Shell, number| {
+            shell.click("Insert field");
+            shell.expect_unclipped(Query::menu("Campaign"));
+            assert_eq!(
+                shell.has_target("Number"),
+                number,
+                "fields for this template"
+            );
+            shell.press("escape");
+        };
+        mode(0o300);
+        shell.focus_window_again();
+        shell.capture_layout("template-retry__editor");
+        assert!(shell.has_target("Try again"), "retry beside the open draft");
+        shell.expect_contains("Each new World note of this type starts from this template.");
+        let editor = shell.expect_unclipped("Template text").size;
+        shell.expect_unclipped("id:template-source");
+        let delete = shell.expect_unclipped("id:template-delete");
+        if shell.size().width == px(1200.) {
+            shell.hint_at(
+                delete.center(),
+                "Restore access to Templates, then choose Try again.",
+            );
+        }
+        fields(shell, false);
+        fault(shell);
+        shell.click("Try again");
+        fault(shell);
+        assert_eq!(shell.read_app(words), mine);
+        if shell.size().width == px(960.) {
+            shell.press("ctrl-k");
+            shell.capture_step("template-retry__narrow-editor");
+            fault(shell);
+            shell.expect_unclipped("Template text");
+            shell.click("All templates");
+            shell.capture_step("template-retry__narrow-list");
+            fault(shell);
+            shell.click("Return to editor");
+            shell.expect_unclipped("Template text");
+            shell.click("Close Lookup");
+        }
+        mode(0o700);
+        shell.click("Try again");
+        shell.expect_no_target("Try again", "the folder is readable again");
+        shell.expect_unclipped("id:template-row-Guild");
+        assert_eq!(shell.read_app(words), mine);
+        fields(shell, false);
+        shell.click("Template text");
+        shell.press("ctrl-z");
+        assert_eq!(shell.read_app(words), original);
+        shell.press("ctrl-shift-z ctrl-s");
+        assert_eq!(fs::read_to_string(&file).unwrap(), mine);
+
+        new_template(shell);
+        shell.type_text("Crossing");
+        let pending = folder.join("Crossing.md");
+        mode(0o300);
+        shell.focus_window_again();
+        shell.capture_layout("template-retry__new");
+        assert!(shell.has_target("Try again"), "retry beside the new form");
+        fault(shell);
+        let name = shell.expect_unclipped("Template name").size.width;
+        shell.expect_unclipped("Create template");
+        shell.expect_unclipped("Cancel");
+        shell.click("Template name");
+        shell.press("enter ctrl-s");
+        assert!(
+            !pending.exists(),
+            "creation waits until the list can be read"
+        );
+        if shell.size().width == px(960.) {
+            shell.press("ctrl-k");
+            shell.capture_step("template-retry__narrow-new");
+            fault(shell);
+            shell.expect_unclipped("Template name");
+            shell.click("All templates");
+            shell.capture_step("template-retry__narrow-new-list");
+            fault(shell);
+            shell.click("Return to new template");
+            shell.expect_focus("Template name");
+            shell.click("All templates");
+        }
+        mode(0o700);
+        shell.click("Try again");
+        shell.expect_no_target("Try again", "the list recovered");
+        shell.expect_unclipped("Template name");
+        shell.expect_words("Will create Templates/Crossing.md");
+        assert!(!pending.exists(), "retry did not submit the form");
+        shell.click("Create template");
+        shell.expect_unclipped("Template text");
+        assert!(fs::read_to_string(&pending).unwrap().contains("{{number}}"));
+        fields(shell, true);
+        assert_eq!(fs::read_to_string(&file).unwrap(), mine);
+        (editor, name)
+    });
+    let editor = views.map(|view| view.0);
+    assert!(
+        editor.narrow.width < editor.desktop.width && editor.desktop.width < editor.full_4k.width
+    );
+    assert!(
+        editor.compact.height < editor.desktop.height && editor.desktop.height < editor.tall.height
+    );
+    assert_eq!(
+        views.desktop.1, views.full_4k.1,
+        "the name field has a reading width"
+    );
 }
 
 #[test]

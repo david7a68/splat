@@ -96,6 +96,13 @@ pub enum FolderAct {
 /// The owner of a result that each session's page shows: the DM can be on any of them next.
 pub(super) const EACH_PAGE: Uuid = Uuid::nil();
 
+/// The open file can still be read when Splat cannot list its folder. Only its editor
+/// uses this information. No row, creation action or delete can draw on it.
+pub(super) struct TemplateFault {
+    pub(super) why: String,
+    editor: Option<Box<Template>>,
+}
+
 /// The form of a new template.
 #[derive(Clone, Debug, Default)]
 pub struct NewTemplate {
@@ -878,10 +885,27 @@ impl Sessions {
     }
 
     pub(super) fn read_templates(&mut self) {
-        self.templates = self
-            .folder
-            .as_deref()
-            .map(|folder| list_templates(folder, self.campaign.as_ref()));
+        let failed = self.template_error().is_some();
+        self.templates = self.folder.as_deref().map(|folder| {
+            list_templates(folder, self.campaign.as_ref()).map_err(|why| {
+                let open = self.template.as_ref().zip(self.template_draft.as_ref());
+                let editor = open.map(|(name, draft)| {
+                    let text = draft
+                        .file_text()
+                        .map_or_else(|| draft.text(), str::to_owned);
+                    Box::new(Template {
+                        name: name.clone(),
+                        path: Some(draft.path.clone()),
+                        body: Ok(crate::sessions::TemplateText::new(text)),
+                    })
+                });
+                TemplateFault { why, editor }
+            })
+        });
+        // On a narrow page the list hides the form. Choosing a row would cancel it.
+        if failed && self.template_error().is_none() && self.gv_new_template_open() {
+            self.templates_list_only = false;
+        }
     }
 
     pub fn templates(&self) -> &[Template] {
@@ -892,7 +916,29 @@ impl Sessions {
     }
 
     pub fn template_error(&self) -> Option<&str> {
-        self.templates.as_ref()?.as_ref().err().map(String::as_str)
+        self.templates
+            .as_ref()?
+            .as_ref()
+            .err()
+            .map(|fault| fault.why.as_str())
+    }
+
+    pub fn template_action_blocked(&self) -> Option<&'static str> {
+        self.template_error()
+            .map(|_| "Restore access to Templates, then choose Try again.")
+    }
+
+    pub fn editor_template(&self, name: &str) -> Option<&Template> {
+        match self.templates.as_ref()? {
+            Ok(_) => self.listed_template(name),
+            Err(fault) => {
+                let path = &self.template_draft.as_ref()?.path;
+                fault
+                    .editor
+                    .as_deref()
+                    .filter(|file| file.name == name && file.path.as_ref() == Some(path))
+            }
+        }
     }
 
     pub fn listed_template(&self, name: &str) -> Option<&Template> {
@@ -959,6 +1005,9 @@ impl Sessions {
         let Some(form) = &self.new_template else {
             return;
         };
+        if self.template_action_blocked().is_some() {
+            return;
+        }
         match form.file() {
             Ok((name, text)) if self.write_template(&name, &text) => self.new_template = None,
             Ok(_) => {}
