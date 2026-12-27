@@ -3041,12 +3041,17 @@ the decision and ticks the task. Each act has an Undo. Undoing an answer restore
 draft, including spaces. Redo saves the same answer only if the question and the restored draft still match.
 Name the answer in **Recent actions**. For identical questions under one heading, keep each draft with its
 question through a tick, a save, Undo and Redo. Undo the answers in reverse order. A press on an earlier
-Undo names the change to undo first.
+Undo names the change to undo first. Show the position when two answers have the same words.
+If an action has the same name as an earlier one, number the repeat in its result and Undo.
+
 Every write needs the line to be as it was read. If it is not, say `This question changed in <note>. Nothing was written.`
 
 A note shows its own questions in a closed section, **Answer questions (N)**, above its text. It shows the first
 eight, with **All questions** for the rest. The list and the note share one draft per question. When a question
-with a draft changed or went, show the answer above the list with **Move to another question** and **Discard**.
+with a draft changed or went, show the answer above the list with **Discard**. Offer **Move to another
+question** when a question in that note is free. If none is free, **Save answer** asks the DM to add
+or reopen one first.
+
 Undo of a discard restores the answer to its question when the place is free. If a tick or a saved answer
 still closes the question, or its place is unclear, keep the words under **Unfinished answer**. Only the
 DM can choose an open question for those words. Keep any newer draft in place.

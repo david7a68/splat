@@ -6287,6 +6287,62 @@ fn identical_questions_can_be_corrected_from_recent_actions() {
     );
 }
 
+#[test]
+fn repeated_ticks_and_unfinished_answers_give_the_next_step() {
+    let mut shell = world_over("world-repeat-tick", Seed::Campaign, small_size());
+    let id = shell.flat_note("Docks.md", "splat_type: location", "- [ ] Who sent Ira?\n");
+    let path = shell.campaign().path.join("Docks.md");
+    let open = read_note(&path);
+    let closed = open.replace("[ ]", "[x]");
+    shell.reload_index(Some(id));
+    shell.click_starting("Tasks and questions ·");
+    shell.type_in("Filter tasks and questions", "Who sent Ira");
+    shell.click("Answer Who sent Ira?");
+    shell.insert_text("The captain");
+    shell.press("escape");
+    shell.click("Discard answer to Who sent Ira?");
+    shell.click("Resolve: Who sent Ira?");
+    shell.reload_index(None);
+    shell.click_starting("Resolved ");
+    shell.click("Reopen: Who sent Ira?");
+    shell.reload_index(None);
+    shell.click_starting("Open ");
+    shell.click("Resolve: Who sent Ira?");
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(&path, &closed, "the second tick");
+    shell.click("Recent actions");
+    let first = "Undo tick “Who sent Ira?” in Docks";
+    let latest = "Undo tick “Who sent Ira?” in Docks (2nd time)";
+    shell.expect_unclipped(latest);
+    shell.expect_unclipped(first);
+    shell.capture("world-repeat-tick__01-actions__960x640");
+    shell.click(first);
+    shell.expect_contains("Undo the latest tick of “Who sent Ira?” first.");
+    assert!(!shell.has_text(|s| s.contains("These questions have the same words")));
+    expect_disk(&path, &closed, "the first tick must wait");
+    shell.click("Recent actions");
+    shell.click("Undo discard of Who sent Ira?");
+    shell.settle();
+    let move_to = "Move answer to Who sent Ira?";
+    shell.expect_no_target(move_to, "there is no free question in Docks");
+    shell.click("Save answer to Who sent Ira?");
+    shell.expect_contains("Add or reopen a question in Docks");
+    shell.capture("world-repeat-tick__02-closed__960x640");
+    expect_disk(&path, &closed, "a draft on its own cannot write");
+    shell.click("Recent actions");
+    shell.click(latest);
+    shell.reload_index(None);
+    shell.settle();
+    shell.expect_unclipped(move_to);
+    shell.click(move_to);
+    shell.press("enter");
+    shell.click("Your answer to Who sent Ira?");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("The captain"));
+    expect_disk(&path, &open, "moving the answer keeps it as a draft");
+}
+
 /// The message and its choices stay in view as the comparison opens.
 pub(crate) fn compare_stopped_save(shell: &mut Shell) -> Bounds<Pixels> {
     shell.click("Compare changes");
@@ -7311,6 +7367,47 @@ fn unfinished_answers_return_from_the_rail() {
         assert_eq!(shell.clipboard_text().as_deref(), Some(words));
     }
     expect_disk(&path, &outside, "recovery submits neither answer");
+
+    // Move the campaign while one answer has no question and the other is attached.
+    shell.click("Discard answer to When?");
+    shell.click("Resolve: When?");
+    shell.reload_index(None);
+    shell.settle();
+    shell.click("Recent actions");
+    shell.click("Undo discard of When?");
+    shell.settle();
+    let field = "Your answer to When?";
+    shell.expect_unclipped(field);
+    let closed = outside.replace("- [ ] When?", "- [x] When?");
+    expect_disk(&path, &closed, "the returned answer stays unfinished");
+    let campaign = shell.campaign();
+    let moved = campaign.path.with_file_name("Moved campaign");
+    std::fs::rename(&campaign.path, &moved).unwrap();
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    crate::hermetic::closed::next_folder(moved.clone());
+    shell.click("Choose the new folder…");
+    shell.settle();
+    assert_eq!(shell.campaign().id, campaign.id);
+    assert_eq!(shell.campaign().path, moved.canonicalize().unwrap());
+    shell.expect_index();
+    shell.open_draft("Unfinished answers · World");
+    shell.settle();
+    assert_eq!(
+        probe::find_all(field).len(),
+        1,
+        "the folder move added a copy"
+    );
+    shell.expect_unclipped(field);
+    shell.click(field);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("This morning"));
+    shell.capture("answer-rail__01-moved__1200x800");
+    expect_disk(
+        &moved.join("Ira.md"),
+        &closed,
+        "a folder move submits nothing",
+    );
 }
 
 /// The DM looks at what a long note links to, comes back to its place, and starts again there.

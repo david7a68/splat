@@ -271,7 +271,7 @@ impl NewForm {
 }
 
 /// A question to tick, answer or open again, by its name as the DM saw it.
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Tick {
     campaign: Uuid,
     note: Uuid,
@@ -329,9 +329,10 @@ impl Tick {
 
     fn place(&self, saved: Option<&Task>) -> String {
         let (mut at, mut count) = self.task.which;
-        if let Some(saved) = saved.filter(|_| self.answer.is_empty()) {
-            // Count both the open and the ticked lines above this one. The
-            // line itself occurs in both counts, once before and once after.
+        if let Some(saved) = saved {
+            // Count the lines that match before the edit and those that
+            // match afterwards, including an identical answer. Count the
+            // changed line only once.
             at += saved.which.0;
             count += saved.which.1 - 1;
         }
@@ -349,13 +350,12 @@ impl Tick {
             } else {
                 "tick"
             };
-            format!("{action} of “{}”{}", self.question, self.place(Some(saved)))
+            format!("latest {action} of “{}”", self.question)
         } else {
-            format!("answer “{}”", design::short_name(&self.answer, ""))
+            format!("later answer “{}”", design::short_name(&self.answer, ""))
         };
-        format!(
-            "Undo the later {change} first. These questions have the same words. Nothing was written."
-        )
+        let place = self.place(Some(saved));
+        format!("Undo the {change}{place} first. Nothing was written.")
     }
 
     /// Two lines can each be the only open question at different times.
@@ -623,9 +623,26 @@ impl WorldPage {
         claim.changes(drafts, form.is_some(), || form);
 
         let (claim, saved) = drafts.claim::<Vec<Tick>>(&self.draft_editor, Kind::WORLD_ANSWER);
-        for tick in saved.into_iter().flatten() {
-            if self.matching(&tick).is_none() {
-                self.keep_answer(tick);
+        if let Some(mut saved) = saved {
+            // A folder move offers the same file to the live page again.
+            // Match each unassigned answer once. Two can have identical words.
+            let mut open = HashMap::<_, usize>::new();
+            for draft in &self.answers {
+                if draft.tick.task.which == Tick::UNASSIGNED {
+                    *open.entry(&draft.tick).or_default() += 1;
+                }
+            }
+            saved.retain(|tick| match open.get_mut(tick) {
+                Some(left) if *left > 0 => {
+                    *left -= 1;
+                    false
+                }
+                _ => true,
+            });
+            for tick in saved {
+                if self.matching(&tick).is_none() {
+                    self.keep_answer(tick);
+                }
             }
         }
         let answers = self.answers.iter().map(|draft| &draft.tick);
@@ -1485,18 +1502,28 @@ impl WorldPage {
         })
     }
 
+    fn move_targets<'a>(
+        &'a self,
+        index: &'a ContentIndex,
+        draft: &Tick,
+    ) -> Option<impl Iterator<Item = Tick> + 'a> {
+        let questions = |at| index.world_checks.questions.on(at);
+        let on = index.position(draft.note).map_or(&[][..], questions);
+        let mut found = on.iter().filter_map(|found| self.tick(index, found));
+        if found.any(|tick| tick.asks_the_same(draft)) {
+            return None;
+        }
+        Some(
+            on.iter()
+                .filter_map(move |found| self.question(index, found)),
+        )
+    }
+
     /// The answers whose question is not open in its note now, each with the questions there
     /// that it can go to.
     pub fn lost_answers<'a>(&'a self, index: &ContentIndex) -> Vec<(&'a AnswerDraft, Vec<Tick>)> {
         let lost = |draft: &'a AnswerDraft| {
-            let questions = |at| index.world_checks.questions.on(at);
-            let on = index.position(draft.tick.note).map_or(&[][..], questions);
-            let mut found = on.iter().filter_map(|found| self.tick(index, found));
-            if found.any(|tick| tick.asks_the_same(&draft.tick)) {
-                return None;
-            }
-            let free = on.iter().filter_map(|found| self.question(index, found));
-            Some((draft, free.collect()))
+            Some((draft, self.move_targets(index, &draft.tick)?.collect()))
         };
         self.answers.iter().filter_map(lost).collect()
     }
@@ -1533,6 +1560,26 @@ impl WorldPage {
         }
     }
 
+    /// A tick can be repeated on the same line, even with no twin.
+    /// Keep each live action distinct in the result and on its Undo button.
+    fn action_name(&self, verb: &str, name: &str) -> String {
+        let prefix = format!("Undo {verb} ");
+        let labels = self
+            .acts
+            .newest_first()
+            .filter_map(|act| act.undo.as_deref());
+        let used: HashSet<_> = labels
+            .filter_map(|label| label.strip_prefix(&prefix))
+            .collect();
+        let mut next = name.to_owned();
+        let mut n = 1;
+        while used.contains(next.as_str()) {
+            n += 1;
+            next = format!("{name} ({} time)", design::ordinal(n));
+        }
+        next
+    }
+
     /// Takes an answer away. Written words leave an Undo.
     pub fn discard_answer(&mut self, id: Uuid) {
         let Some(at) = self.answers.iter().position(|draft| draft.id == id) else {
@@ -1552,6 +1599,7 @@ impl WorldPage {
             let answer = design::short_name(&tick.answer, "");
             name.push_str(&format!("{} · {answer}", tick.place(None)));
         }
+        let name = self.action_name("discard of", &name);
         let object = tick.object(id);
         let place = match tick.task.which {
             Tick::UNASSIGNED => AnswerPlace::Ambiguous,
@@ -1599,6 +1647,7 @@ impl WorldPage {
             what.push_str(&format!(" with “{answer}”"));
         }
         let what = format!("{what}{} in {}", tick.place(Some(&saved)), tick.note_name);
+        let what = self.action_name(verb, &what);
         let words = format!("{done} {what}.");
         let label = format!("Undo {verb} {what}");
         if tick.answer.is_empty() {
@@ -1639,11 +1688,6 @@ impl WorldPage {
         tick: &Tick,
         edit: TaskEdit<'_>,
     ) -> Result<Task, String> {
-        if tick.task.which == Tick::UNASSIGNED {
-            return Err(format!(
-                "Move this answer to a question in {TASKS_TITLE} first. Nothing was written."
-            ));
-        }
         let (Some(campaign), Some(index)) = (&self.reader.campaign, &self.reader.index) else {
             return Err("The campaign’s notes are still loading.".into());
         };
@@ -1659,6 +1703,20 @@ impl WorldPage {
             return Err(format!(
                 "Check the copies of {name} first. Nothing was written."
             ));
+        }
+        if tick.task.which == Tick::UNASSIGNED {
+            let free = self
+                .move_targets(index, tick)
+                .and_then(|mut targets| targets.next());
+            return Err(match free {
+                Some(_) => format!(
+                    "Move this answer to a question in {TASKS_TITLE} first. Nothing was written."
+                ),
+                None => format!(
+                    "Add or reopen a question in {} first. Nothing was written.",
+                    tick.note_name
+                ),
+            });
         }
         let group = tick.group();
         let from = match edit {
@@ -2337,6 +2395,12 @@ mod tests {
             let again = decide(&mut page, false, 0);
             assert_eq!(read(), both);
             refresh_questions(&mut page, &campaign);
+            let labels = page.acts.newest_first().filter_map(|a| a.undo.as_deref());
+            let ticks: Vec<_> = labels
+                .filter(|name| name.starts_with("Undo tick"))
+                .collect();
+            assert_eq!(ticks.len(), 3);
+            assert_ne!(ticks[0], ticks[2], "the same tick needs two names");
             assert_eq!(step(&mut page, again), None);
             assert_eq!(&read(), other);
 
@@ -2469,6 +2533,25 @@ mod tests {
             assert_eq!(read(), note(expected));
         }
         assert!(!page.has_answers());
+
+        // The answer alone does not identify the later action when both are the same.
+        assert_eq!(step(&mut page, second), None);
+        let index = refresh_questions(&mut page, &campaign);
+        let last = index.world_checks.questions.iter().next().unwrap();
+        let draft = page.answer_for(&index, last).unwrap().id;
+        page.edit_answer(draft, "The captain");
+        assert!(page.save_answer(draft));
+        let same = note(&both.replace("The ferryman", "The captain"));
+        assert_eq!(read(), same);
+        refresh_questions(&mut page, &campaign);
+        let why = step(&mut page, first).expect("the later answer still comes first");
+        assert!(why.contains("answer “The captain” (2 of 2) first"), "{why}");
+        let labels = page.acts.newest_first().filter_map(|a| a.undo.as_deref());
+        let labels: Vec<_> = labels.collect();
+        assert_eq!(labels.len(), 2);
+        assert!(labels[0].contains("“The captain” (2 of 2)"), "{labels:?}");
+        assert!(labels[1].contains("“The captain” (1 of 2)"), "{labels:?}");
+        assert_eq!(read(), same);
     }
 
     #[test]
@@ -2697,7 +2780,11 @@ mod tests {
             let lost = page.lost_answers(&index);
             assert_eq!(lost.len(), 1);
             assert_eq!(lost[0].0.tick.answer, EARLIER);
+            assert!(lost[0].1.is_empty());
             assert!(!page.save_answer(lost[0].0.id));
+            let why = page.acts.refusal().unwrap();
+            assert!(why.contains("Add or reopen a question in Docks"), "{why}");
+            assert!(!why.contains("Move"), "{why}");
             assert_eq!(read(), saved);
             step(&mut page, changed);
             let mut page = restart(page, &campaign);
@@ -2714,6 +2801,8 @@ mod tests {
                 );
             } else {
                 let (id, to) = (lost[0].0.id, lost[0].1[0].clone());
+                assert!(!page.save_answer(id));
+                assert!(page.acts.refusal().unwrap().contains("Move this answer"));
                 page.move_answer(id, &to);
                 assert_eq!(page.answer_for(&index, row).unwrap().tick.answer, EARLIER);
             }
@@ -2770,6 +2859,32 @@ mod tests {
         assert_eq!(
             texts.words(campaign.id, to.note).as_deref(),
             Some("My notes.")
+        );
+        // Two independent answers can have the same words and no question.
+        let other = page.lost_answers(&index)[1].0.id;
+        page.edit_answer(other, EARLIER);
+        let mut page = restart(page, &campaign);
+        let index = refresh_questions(&mut page, &campaign);
+        let lost = page.lost_answers(&index);
+        assert_eq!(lost.len(), 2);
+        assert_eq!(lost[0].0.tick.answer, EARLIER);
+        assert_eq!(lost[1].0.tick.answer, EARLIER);
+        assert_ne!(lost[0].0.id, lost[1].0.id);
+        let ids = |page: &WorldPage| page.answers.iter().map(|a| a.id).collect::<Vec<_>>();
+        let before = ids(&page);
+        // A folder move offers the file again to the same live page.
+        let mut drafts = Drafts::new(Some(campaign.id));
+        page.recover(&mut drafts, &campaign);
+        drafts.restart();
+        page.recover(&mut drafts, &campaign);
+        assert_eq!(ids(&page), before, "each live answer must be kept once");
+        let mut page = restart(page, &campaign);
+        let index = refresh_questions(&mut page, &campaign);
+        assert_eq!(page.lost_answers(&index).len(), 2);
+        let row = index.world_checks.questions.iter().next().unwrap();
+        assert_eq!(
+            page.answer_for(&index, row).unwrap().tick.answer,
+            "The captain"
         );
         assert_eq!(std::fs::read_to_string(path).unwrap(), outside);
     }
