@@ -99,7 +99,10 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
         assert_eq!(form.title, "Crossing the pass");
         assert_eq!(form.date, date);
         assert!(
-            shell.read_app(|app| app.sessions.form_ready().is_err()),
+            shell.read_app(|app| app
+                .sessions
+                .form_ready(app.lookup.index().as_deref())
+                .is_err()),
             "the invalid date still needs attention"
         );
         assert!(

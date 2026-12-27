@@ -1018,11 +1018,18 @@ pub fn uses_template(index: &ContentIndex, kind: &WorldType) -> bool {
 pub(crate) fn campaign_template<'a>(
     index: &'a ContentIndex,
     kind: &WorldType,
-) -> Option<&'a Result<String, String>> {
+) -> Option<Result<&'a String, &'a String>> {
     if kind.is_none() {
         return None;
     }
-    index.template_hints.previews.get(&template_name(kind))
+    if let Some(why) = &index.template_hints.folder_error {
+        return Some(Err(why));
+    }
+    index
+        .template_hints
+        .previews
+        .get(&template_name(kind))
+        .map(Result::as_ref)
 }
 
 /// A template may change after the preview. Its next read can resolve this
@@ -1083,7 +1090,7 @@ pub fn is_own_template(index: &ContentIndex, name: &str) -> bool {
 
 /// The campaign's own template for the type.
 pub fn template_hint(index: &ContentIndex, kind: &WorldType) -> Option<String> {
-    campaign_template(index, kind)?.as_ref().ok().cloned()
+    campaign_template(index, kind)?.ok().cloned()
 }
 
 fn entry_fields(
@@ -1123,19 +1130,15 @@ fn entry_fields(
 
 fn typed_text(
     campaign: &Campaign,
+    index: Option<&ContentIndex>,
     id: Uuid,
     name: &str,
     kind: &WorldType,
     has_details: bool,
 ) -> Result<String, CreateError> {
     use crate::note_template::{by_type, fill_world, note_from};
-    let folder =
-        sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
     let refused = |why| CreateError::Template(kind.clone(), why);
-    let template = by_type(&folder, campaign)
-        .remove(&template_name(kind))
-        .transpose()
-        .map_err(refused)?;
+    let template = by_type(campaign, index, kind).map_err(refused)?;
     let Some(template) = template else {
         return Ok(format!(
             "{}\n{}{}",
@@ -1648,8 +1651,7 @@ pub fn planned_entry(
     if note_path(&campaign.path, &relative)?.exists() {
         return Err(format!("{relative}{TAKEN_ENTRY_NAME}"));
     }
-    let index =
-        index.filter(|i| i.campaign.as_ref().map(Campaign::place) == Some(campaign.place()));
+    let index = index.filter(|i| i.belongs_to(campaign));
     if let Some(index) = index {
         index.other_campaigns.check_destination(&relative)?;
         // Check for a newly synced campaign in a subfolder. A failed read of
@@ -1782,7 +1784,7 @@ pub fn create_placed(
         Ok::<_, String>(("in", link.ok_or_else(why)?))
     });
     let id = crate::hermetic::new_uuid();
-    let text = new_text(campaign, id, field.transpose()?, name, kind, details)?;
+    let text = new_text(campaign, index, id, field.transpose()?, name, kind, details)?;
     create_at(campaign, id, relative, name, kind, text).map_err(Into::into)
 }
 
@@ -1796,13 +1798,14 @@ pub fn create_known(
     details: &str,
 ) -> Result<MadeNote, CreateError> {
     let relative = planned_entry(campaign, index, name, kind)?;
-    let text = new_text(campaign, id, None, name, kind, details)?;
+    let text = new_text(campaign, index, id, None, name, kind, details)?;
     create_at(campaign, id, relative, name, kind, text).map_err(Into::into)
 }
 
 /// The words of a new note, with those of the template of its type.
 fn new_text(
     campaign: &Campaign,
+    index: Option<&ContentIndex>,
     id: Uuid,
     field: Option<(&str, Value)>,
     name: &str,
@@ -1813,7 +1816,7 @@ fn new_text(
     let mut text = if kind.is_none() {
         plain_body(name, details)
     } else {
-        let text = typed_text(campaign, id, name, kind, !details.is_empty())?;
+        let text = typed_text(campaign, index, id, name, kind, !details.is_empty())?;
         match field {
             Some((key, value)) => fields::patch(&text, key, value)?,
             None => text,
@@ -2101,7 +2104,15 @@ pub fn make_npc_note(
     let relative = planned_entry(campaign, index, name, kind)?;
     let link = serde_yaml_ng::to_value(EntryRef::id(entry.id)).map_err(|e| e.to_string())?;
     let id = crate::hermetic::new_uuid();
-    let text = new_text(campaign, id, Some(("creature", link)), name, kind, "")?;
+    let text = new_text(
+        campaign,
+        index,
+        id,
+        Some(("creature", link)),
+        name,
+        kind,
+        "",
+    )?;
     create_at(campaign, id, relative, name, kind, text)
 }
 

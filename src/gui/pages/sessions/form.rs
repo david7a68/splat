@@ -1,6 +1,9 @@
 //! Create a note or edit its header in place. Enter submits the fields. Escape keeps a new session
 //! as a draft, and discards an edit of the header, with Undo.
+use super::templates::current_types;
 use crate::gui::{SplatRoot, kit, theme};
+use crate::lookup::IndexRead;
+use crate::sessions::TemplateUse;
 use crate::sessions::page::{FormField, FormFocus};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder};
 use splat_content_ui::note_template::Date;
@@ -42,9 +45,13 @@ fn input(
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             root.app.sessions.gv_form_set(field, words)
         }))
-        .on_enter(kit::on_act(cx, |root| {
-            root.app.sessions.gv_form_create(&root.app.timeline);
-        }))
+        .on_enter(kit::on_act(cx, submit))
+}
+
+pub(super) fn submit(root: &mut SplatRoot) {
+    let app = &mut root.app;
+    app.sessions
+        .gv_form_create(&app.timeline, current_types(&app.lookup).as_deref());
 }
 
 pub(super) fn controls(details: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
@@ -70,12 +77,10 @@ pub(super) fn controls(details: bool, cx: &mut Context<SplatRoot>) -> gpui::Div 
 
 pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let owns_save = owns_save(root);
-    let templates = root.app.sessions.templates.iter();
-    let of_world = templates.filter(|template| super::templates::of_world(root, template));
-    let of_world: Vec<_> = of_world.map(|template| template.name.clone()).collect();
+    let index = current_types(&root.app.lookup);
     let sessions = &mut root.app.sessions;
     let wanted = sessions.focus_form.take();
-    let ready = sessions.form_ready();
+    let ready = sessions.form_ready(index.as_deref());
     let details = sessions.gv_editing_details();
     let Some(form) = &sessions.form else {
         return div().into_any_element();
@@ -115,17 +120,26 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let commit = kit::Button::primary("session-create", word)
         .when(old, |button| button.compact())
         .key_when("Ctrl+S", owns_save)
-        .on_click(kit::clicked(cx, |root| {
-            root.app.sessions.gv_form_create(&root.app.timeline)
-        }));
+        .on_click(kit::clicked(cx, submit));
     let reason = ready.as_ref().err().copied();
+    let chosen = if old {
+        None
+    } else {
+        sessions.listed_template(&form.template)
+    };
     let buttons = if old {
         kit::button::inline_form_actions(cancel, commit.blocked(reason)).flex_none()
     } else {
         let no_folder = "Choose a session folder first.".to_owned();
         let place = ready.map_err(str::to_owned);
         let place = place.and_then(|place| place.ok_or(no_folder));
-        kit::button::create_actions(cancel, commit, place).flex_none()
+        let retry = matches!(root.app.lookup.index_read(), IndexRead::Failed(_))
+            && chosen.is_some_and(|t| t.purpose(index.as_deref()) == TemplateUse::NeedsTypes);
+        let retry = retry.then(|| {
+            kit::Button::quiet("session-retry-types", "Try again")
+                .on_click(kit::clicked(cx, |root| root.app.lookup.read_again()))
+        });
+        kit::button::create_or(cancel, commit, place, retry).flex_none()
     };
     let error = form.error.clone();
     let error = error.map(|words| {
@@ -159,19 +173,21 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let date = kit::field("Date", Some(day.into()), None, date)
         .w(L * 12.0)
         .pb(S);
-    let templates = &sessions.templates;
-    let chosen = templates
-        .iter()
-        .find(|template| template.name == form.template);
+    let templates = sessions.templates();
     let (preview, fault) = match chosen.map(|template| &template.body) {
         Some(Ok(text)) => (Some(text.preview.clone().into()), None),
         Some(Err(why)) => (None, Some(super::templates::read_fault(why.clone(), cx))),
-        None => (None, None),
+        None => (
+            None,
+            sessions
+                .template_error()
+                .map(|why| super::templates::read_fault(why.to_owned(), cx)),
+        ),
     };
     let template = (!templates.is_empty()).then(|| {
         let offered = templates.iter().filter(|template| {
             let kept = [&*form.template, form.opened_template()].contains(&&*template.name);
-            kept || !of_world.contains(&template.name)
+            kept || template.purpose(index.as_deref()).for_session().is_ok()
         });
         let names = offered.map(|t| (t.name.clone(), t.name.clone()));
         let chosen = Some(form.template.clone());

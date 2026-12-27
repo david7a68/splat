@@ -188,7 +188,7 @@ impl PlannedNote {
         let place = place.transpose()?.map(|place| ("in", place));
         let within = new.place.and_then(|id| SuggestedPlace::picked(index, id));
         let id = crate::hermetic::new_uuid();
-        let text = new_text(campaign, id, place, &new.name, &new.kind, "")?;
+        let text = new_text(campaign, Some(index), id, place, &new.name, &new.kind, "")?;
         // The template can give the note another name that the value has.
         let made = Entry::parse(&relative, &text).ok();
         let entry = index.position(note).map(|at| &index.items[at].entry);

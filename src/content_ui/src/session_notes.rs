@@ -1,5 +1,5 @@
 //! The campaign's session folder, its notes and their links.
-use crate::content_workspace::CampaignDocument;
+use crate::content_workspace::{CampaignDocument, CampaignReadError};
 use crate::note_editor::comments::Commented;
 use crate::persistence::Campaign;
 use serde_yaml_ng::Value;
@@ -48,12 +48,51 @@ pub fn folder_typed(campaign: &Campaign) -> Result<PathBuf, FolderFault> {
 }
 
 pub fn folder_of(document: &CampaignDocument) -> Result<PathBuf, FolderFault> {
-    let entry = Entry::parse(&document.path, &document.text)?;
-    let path = resolve(&document.campaign, &directory(&entry)?)?;
-    if entry.fields.contains_key(FOLDER_FIELD) && !path.is_dir() {
-        return Err(FolderFault::Missing(path));
+    FolderChoice::of(document)?.current(&document.campaign)
+}
+
+/// Keep the choice when a drive is offline. A later scan only needs to check that path.
+#[derive(Clone, Default)]
+pub(crate) enum FolderChoice {
+    #[default]
+    Default,
+    Selected(PathBuf),
+    Unreadable(String),
+}
+
+impl FolderChoice {
+    fn of(document: &CampaignDocument) -> Result<Self, String> {
+        let entry = Entry::parse(&document.path, &document.text)?;
+        if !entry.fields.contains_key(FOLDER_FIELD) {
+            return Ok(Self::Default);
+        }
+        resolve(&document.campaign, &directory(&entry)?).map(Self::Selected)
     }
-    Ok(path)
+
+    pub(crate) fn for_templates(
+        document: &Result<CampaignDocument, CampaignReadError>,
+        before: Option<&Self>,
+    ) -> Self {
+        match document {
+            // A missing settings file cannot cancel a folder that the DM chose.
+            Err(CampaignReadError::Absent) if matches!(before, None | Some(Self::Default)) => {
+                Self::Default
+            }
+            Ok(doc) => {
+                Self::of(doc).unwrap_or_else(|why| Self::Unreadable(format!("{}: {why}", doc.path)))
+            }
+            Err(why) => Self::Unreadable(why.message().to_owned()),
+        }
+    }
+
+    pub(crate) fn current(&self, campaign: &Campaign) -> Result<PathBuf, FolderFault> {
+        match self {
+            Self::Default => resolve(campaign, DEFAULT_FOLDER).map_err(Into::into),
+            Self::Selected(path) if path.is_dir() => Ok(path.clone()),
+            Self::Selected(path) => Err(FolderFault::Missing(path.clone())),
+            Self::Unreadable(why) => Err(FolderFault::CannotRead(why.clone())),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

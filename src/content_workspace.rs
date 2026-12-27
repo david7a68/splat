@@ -2213,6 +2213,30 @@ pub struct CampaignDocument {
     pub selections: Vec<PackageSelection>,
 }
 
+pub(crate) enum CampaignReadError {
+    Absent,
+    Replaced(String),
+    Unreadable(String),
+}
+
+impl From<String> for CampaignReadError {
+    fn from(why: String) -> Self {
+        Self::Unreadable(why)
+    }
+}
+
+impl CampaignReadError {
+    const MISSING: &str =
+        "Campaign.md is missing. Write Campaign.md again, or restore it from a backup.";
+
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::Absent => Self::MISSING,
+            Self::Replaced(why) | Self::Unreadable(why) => why,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct WholePackages {
     ids: HashSet<Uuid>,
@@ -2407,20 +2431,32 @@ impl CampaignDocument {
         campaign: &Campaign,
         folder: &content::Folder,
     ) -> Result<Self, String> {
-        let manifest = campaign_manifest_in(folder, Some(campaign.id))?.ok_or(
-            "Campaign.md is missing. Write Campaign.md again, or restore it from a backup.",
-        )?;
+        Self::read_in(campaign, folder).map_err(|why| why.message().to_owned())
+    }
+
+    /// A folder of ordinary notes can have no campaign settings. A failed read is different.
+    pub(crate) fn read_in(
+        campaign: &Campaign,
+        folder: &content::Folder,
+    ) -> Result<Self, CampaignReadError> {
+        let Some(manifest) = campaign_manifest_in(folder, Some(campaign.id))? else {
+            // Sync can leave the campaign file empty. That is not an unset preference.
+            if folder.is_plain_note("Campaign.md") || folder.note("Campaign.md").is_some() {
+                return Err(CampaignReadError::MISSING.to_owned().into());
+            }
+            return Err(CampaignReadError::Absent);
+        };
         if manifest.id != campaign.id {
-            return Err(format!(
+            return Err(CampaignReadError::Replaced(format!(
                 "Campaign “{}” does not match its folder. Settings has ID {}, but {} in {} has ID {}. Correct the ID or folder in settings.json, then reload.",
                 campaign.name,
                 campaign.id,
                 manifest.path,
                 campaign.path.display(),
                 manifest.id,
-            ));
+            )));
         }
-        Self::read(campaign, &manifest.path)
+        Self::read(campaign, &manifest.path).map_err(Into::into)
     }
 
     /// Read the file again, and no other file of the folder.

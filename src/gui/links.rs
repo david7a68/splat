@@ -203,7 +203,7 @@ impl Host {
             Self::Session(Some(id)) => app.sessions.gv_note_of(*id)?.label(),
             Self::Session(None) => return app.sessions.gv_selected().is_none().then(String::new),
             Self::Template(path) => {
-                let mut templates = app.sessions.templates.iter();
+                let mut templates = app.sessions.templates().iter();
                 templates.find(|template| template.path.as_deref() == Some(path.as_ref()))?;
                 path.file_stem()?.to_string_lossy().into_owned()
             }

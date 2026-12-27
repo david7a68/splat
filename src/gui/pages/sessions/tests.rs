@@ -149,7 +149,8 @@ fn create_session(shell: &mut Shell, title: &str, enter: fn(&mut Shell, &str)) {
 
 pub(crate) fn create_default_session(app: &mut crate::Splat) {
     app.sessions.gv_start_new_session().unwrap();
-    app.sessions.gv_form_create(&app.timeline);
+    app.sessions
+        .gv_form_create(&app.timeline, app.lookup.index().as_deref());
 }
 
 pub(crate) fn play_new_session(app: &mut crate::Splat) {
@@ -2535,7 +2536,48 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     std::fs::write(&secret, "# {{title}}\n").unwrap();
     shell.refresh_sessions();
     shell.press("ctrl-n");
+    shell.expect_contains("This template is now for World notes.");
+    shell.capture("session-template-choices__world-only__1200x800");
+    let count = shell.read_app(|app| app.sessions.gv_notes().len());
+    // Submit before the index arrives. The next frame reports the failed read.
+    shell.type_text("Night watch");
+    shell.update_and_notify(|root| {
+        root.app.lookup.stop_reading();
+        super::form::submit(root);
+    });
+    assert_eq!(
+        shell.read_app(|app| app.sessions.gv_notes().len()),
+        count,
+        "no session until the template’s use is known"
+    );
+    shell.expect_contains("Splat needs the World types");
+    shell.press("ctrl-s");
+    for (width, height) in [
+        SMALL,
+        (960., 1080.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+        crate::gui::WINDOW_SIZE,
+    ] {
+        shell.resize(width, height);
+        let retry = shell.expect_unclipped("Try again");
+        let create = shell.expect_unclipped("Create session");
+        assert!(retry.bottom() <= create.top(), "retry above the actions");
+        shell.capture_layout("session-template-choices__needs-types");
+    }
+    shell.click("Try again");
+    shell.expect_index();
+    shell.expect_contains("This template is now for World notes.");
+    assert_eq!(
+        shell.read_app(|app| app.sessions.form.as_ref().unwrap().title.clone()),
+        "Night watch"
+    );
+    shell.press("ctrl-s");
+    shell.settle();
+    assert_eq!(shell.read_app(|app| app.sessions.gv_notes().len()), count);
     shell.choose_menu("Session template", "Standard session");
+    assert!(!shell.has_text(|words| words.contains("now for World notes")));
     shell.click("Session template");
     shell.expect_unclipped(Query::menu("Secret order"));
     shell.press("escape escape");
@@ -4131,6 +4173,82 @@ fn the_notes_of_a_vault_become_sessions() {
 }
 
 #[test]
+fn a_template_named_for_a_world_type_explains_both_uses() {
+    let mut shell = Shell::new("template-shared", Seed::Campaign);
+    shell.click_through(&["Session", "id:session-actions-button", "Templates"]);
+    new_template(&mut shell);
+    shell.type_text("NPC");
+    shell.expect_contains("World also uses this template.");
+    shell.capture("template-shared__name__1200x800");
+    shell.press("enter");
+    shell.expect_contains("Only sessions fill the number.");
+    shell.expect_contains("Also for World notes");
+    shell.capture("template-shared__editor__1200x800");
+    let folder = shell.campaign().path;
+    let file = folder.join("Sessions/Templates/NPC.md");
+    let body = "# Session {{number}}: {{title}}\n\n## Plan {{number}}\n";
+    std::fs::write(&file, body).unwrap();
+    shell.focus_window_again();
+    shell.click_through(&["World", "New ▾", "NPC…"]);
+    shell.type_text("Fenn");
+    shell.expect_contains("World leaves {{number}} as written.");
+    shell.capture("template-shared__npc__1200x800");
+    shell.click("Create NPC");
+    let written = std::fs::read_to_string(folder.join("NPCs/Fenn.md")).unwrap();
+    assert!(
+        written.contains("# Fenn\n\n## Plan {{number}}"),
+        "{written}"
+    );
+    assert_eq!(std::fs::read_to_string(file).unwrap(), body);
+}
+
+#[test]
+fn a_folder_read_error_never_substitutes_default_templates() {
+    let mut shell = Shell::new("templates-folder-error", Seed::Campaign);
+    let campaign = shell.campaign();
+    let folder = campaign.path.join("Sessions/Templates");
+    outside::create(folder.join("Standard session.md"), "## Hold the ford\n").unwrap();
+    outside::create(folder.join("NPC.md"), "## Secrets at the ford\n").unwrap();
+    shell.focus_window_again();
+    shell.click_through(&["Session", "New session"]);
+    shell.type_text("The bridge");
+    shell.expect_contains("Hold the ford");
+    let parked = folder.with_file_name("Originals");
+    std::fs::rename(&folder, &parked).unwrap();
+    std::fs::write(&folder, "A file in the way").unwrap();
+    shell.press("enter");
+    shell.settle();
+    assert!(
+        shell.session_named("The bridge").is_none(),
+        "no built-in fallback"
+    );
+    shell.expect_contains("Templates");
+    shell.expect_unclipped("Try again");
+    shell.capture("session-template-choices__folder-error__1200x800");
+    let npc = &crate::world::WorldType::NPC;
+    let make = || crate::world::create_placed(&campaign, None, None, "Briar", npc, "");
+    assert!(make().unwrap_err().message().contains("Templates"));
+    assert!(!campaign.path.join("NPCs/Briar.md").exists());
+    shell.focus_window_again();
+    let check = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            crate::world::destination(&index, "Briar", npc)
+        })
+    };
+    assert!(check(&mut shell).unwrap_err().contains("Templates"));
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(&parked, &folder).unwrap();
+    shell.click("Try again");
+    shell.expect_contains("Hold the ford");
+    assert_eq!(shell.session_form().title, "The bridge");
+    assert_eq!(check(&mut shell).unwrap(), "NPCs/Briar.md");
+    assert!(make().unwrap().text().contains("## Secrets at the ford"));
+    shell.click("Create session");
+    shell.expect_in_note("Hold the ford", "the custom template after repair");
+}
+
+#[test]
 fn repairing_a_template_in_session_updates_world() {
     let mut shell = Shell::new("template-clash", Seed::Campaign);
     let folder = shell.campaign().path;
@@ -4375,7 +4493,7 @@ fn types_in_template(shell: &mut Shell) {
 fn expect_active_template(shell: &mut Shell, name: &str) {
     // Each template here is for sessions, so the list has one heading above them.
     let active = shell.read(|root| {
-        let items = &root.app.sessions.templates;
+        let items = root.app.sessions.templates();
         let keys = &root.pages.sessions.template_keys;
         let row = keys.active(items.len() + 1).unwrap();
         items[row - 1].name.clone()

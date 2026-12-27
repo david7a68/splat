@@ -346,6 +346,7 @@ pub struct ContentIndex {
     pub(crate) other_campaigns: Arc<splat::content::OtherCampaigns>,
     manifest: Option<Result<String, String>>,
     pub(crate) timeline_folder: Option<PathBuf>,
+    pub(crate) template_folder: crate::session_notes::FolderChoice,
     modules: Vec<Module>,
     pub items: imbl::Vector<Arc<Item>>,
     pub(crate) link_generation: u64,

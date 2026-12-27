@@ -249,7 +249,7 @@ pub struct Sessions {
     pub other_forms: Vec<Form>,
     pub focus_form: Option<FormFocus>,
 
-    pub templates: Vec<Template>,
+    templates: Option<Result<Vec<Template>, String>>,
     pub template: Option<String>,
     template_draft: Option<Draft>,
     template_copy: Checkpoint<(String, PathBuf, BackupRevision)>,
@@ -396,10 +396,13 @@ impl Sessions {
             if let (Some(campaign), Some(folder)) = (&self.campaign, &self.folder)
                 && matches!(self.folder_error, None | Some(FolderFault::NotSaved(_)))
                 && let Some(index) = ctx.get(LINK_INDEX)
+                && let Some(templates) = &self.templates
             {
-                let files = self.templates.iter().filter_map(|file| {
-                    let body = file.body.as_ref().map(|body| body.source.as_str());
-                    Some((file.path.as_deref()?, body))
+                let files = templates.as_ref().map(|files| {
+                    files.iter().filter_map(|file| {
+                        let body = file.body.as_ref().map(|body| body.source.as_str());
+                        Some((file.path.as_deref()?, body))
+                    })
                 });
                 if index.templates_changed(campaign, folder, files) {
                     self.index_change
@@ -528,7 +531,7 @@ impl Sessions {
             }
             self.days.clear();
             self.same_label.clear();
-            self.templates.clear();
+            self.templates = None;
             self.timeline_links = None;
             self.folder_read = super::folder_read::SessionFolder::default();
             return;
@@ -557,7 +560,7 @@ impl Sessions {
         if let Err(error) = self.folder_read.remember() {
             self.folder_error = Some(FolderFault::NotSaved(error));
         }
-        self.templates = list_templates(&folder, self.campaign.as_ref());
+        self.read_templates();
     }
 
     fn take_folder_read(&mut self) {
@@ -1273,9 +1276,9 @@ mod tests {
         sessions.gv_form_set(FormField::Title, "River");
         let file = path(&mut sessions, someday);
         let before = fs::read(&file).unwrap();
-        sessions.gv_form_create(&book);
+        sessions.gv_form_create(&book, None);
         assert_eq!(fs::read(&file).unwrap(), before);
-        assert!(sessions.form_ready().is_err());
+        assert!(sessions.form_ready(None).is_err());
         sessions.form = None;
         // The fight that the DM recorded goes to another session, and back.
         let fought = |sessions: &Sessions, book: &Book| {
@@ -3694,7 +3697,7 @@ mod tests {
         assert_eq!(line(&sessions), Some((second.id, "Cross the pass".into())));
         assert_eq!(sessions.form.as_ref().unwrap().date, "2026-");
         sessions.gv_form_set(FormField::Date, "2026-12-12");
-        sessions.gv_form_create(&book);
+        sessions.gv_form_create(&book, None);
         assert!(sessions.form.as_ref().unwrap().error.is_some());
         assert!(fs::read(&second.path).unwrap() == outside);
         sessions.gv_form_cancel();
@@ -3735,7 +3738,7 @@ mod tests {
         sessions.open(second.id);
         sessions.gv_edit_details();
         let before = fs::read_to_string(&moved).unwrap();
-        sessions.gv_form_create(&book);
+        sessions.gv_form_create(&book, None);
         assert!(!sessions.gv_editing_details());
         let after = fs::read_to_string(&moved).unwrap();
         assert!(after.contains("After the move"));
@@ -3807,18 +3810,26 @@ mod tests {
         sessions.discard_folder();
         fs::write(&mine, "Changed outside").unwrap();
         sessions.gv_form_set(FormField::Number, " 2 ");
-        let file = sessions.form_ready().unwrap().unwrap();
+        let index = crate::lookup::ContentIndex::load(&[], Some(&a)).unwrap();
+        let file = sessions.form_ready(Some(&index)).unwrap().unwrap();
         assert_eq!(file, "Session 2 - Unsent.md");
+        // Mine has no number. It could be a World type until the campaign finishes opening.
+        sessions.gv_form_create(&book, None);
+        assert!(
+            !folder.as_ref().unwrap().join(&file).exists(),
+            "wait for the campaign’s World types before writing"
+        );
+        assert_eq!(sessions.form.as_ref().unwrap().title, "Unsent");
         let manifest = folder.as_ref().unwrap().join("Campaign.md");
         fs::copy(b.path.join("Campaign.md"), &manifest).unwrap();
-        sessions.gv_form_create(&book);
+        sessions.gv_form_create(&book, Some(&index));
         assert!(
             !folder.as_ref().unwrap().join(&file).exists(),
             "foreign folder"
         );
         assert_eq!(sessions.form.as_ref().unwrap().title, "Unsent");
         fs::remove_file(&manifest).unwrap();
-        sessions.gv_form_create(&book);
+        sessions.gv_form_create(&book, Some(&index));
         sessions.recover(&mut drafts);
         assert!(sessions.form.is_none() && drafts.is_empty());
         let mut made = sessions.notes.iter().filter(|note| note.title == "Unsent");
@@ -3827,7 +3838,7 @@ mod tests {
         // The next form starts at the last template. That template is gone at the press.
         open(&mut sessions, "Second");
         fs::remove_file(&mine).unwrap();
-        sessions.gv_form_create(&book);
+        sessions.gv_form_create(&book, Some(&index));
         assert_eq!(sessions.notes.len(), 2);
         assert_eq!(sessions.form.as_ref().unwrap().title, "Second");
         // The other campaign has a template of that name. Its form starts at the standard one.
@@ -3838,6 +3849,7 @@ mod tests {
         sessions.gv_open_form();
         let standard = super::super::BUILT_IN_TEMPLATES[0].0;
         assert_eq!(sessions.form.as_ref().unwrap().template, standard);
+        assert!(sessions.form_ready(None).unwrap().is_some(), "built-in");
     }
 
     #[test]
