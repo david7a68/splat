@@ -421,7 +421,8 @@ One encounter, rest, travel interval, day or other major event on the timeline, 
 ID that a note can refer to. It can belong to a session.
 
 **Timeline reference**:
-A link to one timeline event, `[[Timeline#^id|words]]`. Splat and Obsidian both follow it.
+A link to one timeline event, `[[Timeline#^id|words]]`. Only Splat follows a link to a Day.
+Splat and Obsidian both follow links to other events.
 
 **Recording**:
 Audio of a session, captured by the host's recorder and kept beside the campaign's notes.

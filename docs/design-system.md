@@ -1794,10 +1794,11 @@ narrowest widths these ways too. `Delete entry` is always last in that menu, in 
 entry close the menu. `Markdown` is read only for a book. The line of the file says `Built-in · Read only`, with
 `Copy to edit…` beside it.
 
-**The menu of a row** in Library has the same acts as the tools of that entry, with the same words and
-reasons to wait, so the DM can act on an entry that is not open. Its order is that of each row menu. It adds
-`Copy link` and the ways to the file, and its `Edit` opens the entry in the editor. One function gives the acts of an entry to both
-places (`library/acts.rs`). `Rename…` (F2) is for an entry of the campaign whose file has its name. It uses
+**The menu of a row** in Library lets the DM act on an entry without opening it. Use the same words and
+reasons to wait as the tools of the open entry. Follow the usual row menu order. Include `Copy link` and
+the ways to the file. For a package note in a vault, open the entry first to get
+`Edit in Obsidian` in its row menu. `Edit` opens the entry in Splat. One function gives the acts of an
+entry to both places (`library/acts.rs`). `Rename…` (F2) is for an entry of the campaign whose file has its name. It uses
 the dialog, the link changes and the Undo of a World note, and the reader goes on with the entry. When the
 file has another name, `Rename…` goes to the name of the entry in `Edit`. When another program gives the file
 of the open entry another name, the list and the reader stay on that entry. `Delete entry` is for the campaign
@@ -4010,7 +4011,8 @@ after.
 | Changed on disk | `<file> changed on disk. Choose how to keep this fight.` | `Save as a new file` or `Replace the file with this fight`, then `Replace file` |
 | Changed again before confirmation | `<file> changed again. No file was replaced.` | Choose again. Splat keeps the fight open and the outside file intact |
 | Gone | `The run file is gone. Save it again, or close the fight without it.` | `Save it again`, or close |
-| Not writable | The cause and the folder | Dismiss. Splat tries an ordinary save again by itself. A replacement waits for a new confirmation |
+| Ordinary save failed | The cause and the folder | Fix the cause. Splat retries while the fight is open. After `Dismiss`, the message returns if the next save fails |
+| Copy or replacement failed after a change on disk | The error stays with the file choices, without `Dismiss` | Fix the cause and choose again. Splat never retries either action on its own. Each replacement needs confirmation |
 
 `Save as a new file` keeps the other file and goes on in the new one. It is a copy with a number (`Copy 2`), and
 the list marks the other file `Changed on disk`. Never make a run folder again that went away.
@@ -4245,10 +4247,10 @@ newest. When it is not the open note, a line says where events go, with a button
 
 **Messages and tools.** The draft's save state, the **Sections** menu (headed by the word count) and
 **Markdown** stand below the editor. The note, **Templates** and the form of a new session share
-the window's result line. A file conflict, a missing file and a
-failed save show a banner above the draft ([Keeping a draft](#keeping-a-draft)); **Compare changes** then puts
-the disk version above the local draft. When files share a session ID, the banner offers to make any one a
-separate session. Name the file that keeps the recordings, fights and Timeline events beside each choice
+the window's result line. For a file conflict, missing file or failed save, show a banner below the page
+([Keeping a draft](#keeping-a-draft)). **Compare changes** puts the disk version above the local draft.
+When files share a session ID, the banner offers to make any one a separate session.
+Name the file that keeps the recordings, fights and Timeline events beside each choice
 and in the result. Keep wrapped help closer to its choice (`XS`) than to the next choice (`S`).
 Use paths from the session folder in the choices, result, Undo and deletion question.
 If a Session link in Timeline.md would move an event to another session or lose its session, keep both
@@ -4839,9 +4841,10 @@ one session that every tile reads:
   section where play ended.
 - **Open note**, **Open Session** and the plan go to the session in the bar, in place of what the Session page
   showed. A form with words stays a draft. While another note waits for a choice, **Open note** says so and stays.
-  When the note and its draft are both missing, **Open Session** appears under the bar or in Notes
-  while that panel is open. Both go to the missing session. A single message names the session and folder,
-  offers **Open folder** and **Back to DM screen**, and says how to refresh.
+  When the note and its draft are both missing, **Open Session** appears under the bar.
+  During play it moves to Notes while that panel is open. While **Resume session** waits after a
+  restart, it stays under the bar. Both routes go to the missing session. A single message names
+  the session and folder, offers **Open folder** and **Back to DM screen**, and says how to refresh.
 - The Fights tile, the bar, `⋯` and **Start fight** in Lookup start a fight by one act (`screen::start_fight`)
   unless the [session choice](#preparing-a-session) comes first. Before
   play it takes the session of the bar in play, at the section on the screen, and the page of the fight says
@@ -5052,9 +5055,13 @@ write names its target and changes the newest valid layout; a target that is gon
   keeps only view state: scroll, caret, keyboard, caches, and a choice that ends when its data changes.
 - **Settings.** The active tab's menu in Play and the gear in Arrange use `Change section…` and
   `Change actions…`. The form has `Cancel` and `Save` (Ctrl+S), and its unsaved values survive a close or crash.
-  When the tile changed in the file under the open form, say
-  `This tile changed in DM screen.json since you opened it.` with `Keep editing` and `Discard`; a second Save
-  replaces that change. When the tile is gone, only `Discard` is left.
+  If the tile changes in the file while the form is open, say
+  `This tile changed in DM screen.json since you opened it.` Offer three choices.
+  - `Keep editing` leaves the draft open without writing. The next save checks the settings against the
+    version on disk at the time of this choice. If they have not changed again, the draft replaces them.
+  - `Overwrite with my draft` accepts the same version and saves now if the draft is ready.
+  - `Discard` closes the form and drops the draft. The file stays as it is. For a missing tile, offer
+    only `Discard`.
 
 Each kind has a least span, where a resize stops, and a default span for a new tile (`src/screen/kind.rs`):
 

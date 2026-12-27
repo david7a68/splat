@@ -15,9 +15,11 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   setup waits for **Start round 1**. Resuming a live fight or starting a recording also
   starts play. Reading History leaves play alone.
 - If the session file is missing, you can keep writing in an open draft.
-  If there is no draft, choose **Open Session** under the play bar or in
-  **Notes**. Use **Open folder** to see where to restore the note.
-  Press F5 to read the files again.
+  If there is no draft, choose **Open Session** under the play bar on the
+  **DM screen**. During play, the link moves into **Notes** when you open
+  that panel. If **Resume session** is waiting after a restart, use the link
+  under the play bar. Choose **Open folder** to see where to restore the
+  note. Press F5 to read the files again.
 - The **DM screen** shows the party, scene and notes together. Before play it
   shows the next session to read, and **Play session** in its bar lets you
   write in the same tiles. Splat keeps
@@ -442,9 +444,9 @@ To delete the open note, select **Delete session** from its menu in the page hea
 Splat moves the note and any copies with the same ID to the system Trash.
 If a file changed since Splat read it, Splat keeps it and tells you why.
 If several files share the session ID, Splat lists their paths from the session folder
-before deleting. To keep both, check which file should keep the recordings, fights
+before deleting. To keep the files, check which one should keep the recordings, fights
 and Timeline events. In the warning, select **Make `filename` a separate session**
-for the other file. The first choice keeps the history with the file you have open.
+for the file you want to separate. The first choice keeps the history with the open file.
 If that choice would move a Timeline event or leave it without a session, Splat
 keeps both files as they are. Give the file you want to separate a new name.
 Obsidian may update links when you rename a file. In Timeline.md, check that
@@ -553,6 +555,11 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   the selection and return to the words you typed. Press **Ctrl+Shift+Z** to redo it.
 - After you change **Kind** or **Session**, use **Undo change to Kind** or
   **Undo change to Session** below the event details.
+- If **Undo** asks you to restore a session, put the note back with its original
+  session ID and try **Undo** again. A new session with the same name has a different ID.
+  To recover a deleted event without that session, choose **Restore without missing links**.
+  If you redo an addition, Splat restores the event and tells you if it left out a
+  missing session link.
 - In **Notes** on either page, type `[[` to link to a note or event. Select a
   link to follow it. While you edit the link, press **Ctrl+Enter** to follow it.
   A link with a path, such as `[[./Ferry]]`, starts from the folder of the
@@ -590,6 +597,9 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   session for the journey. Then you can plan the encounter without rolling again.
   You can plan the same fight on different days. In **Events**, **Plan** keeps the
   journey open and moves the keyboard to the new row's main action.
+  If you plan the same fight for Day 1 and then Day 2, Day 2 comes first in the
+  note. If neither has a setup, starting from **Encounters** uses Day 2.
+  To play Day 1, choose **Start fight** on its row in **Events**.
 - Use **Add to** to file manual entries in another session or choose **No session**.
   A session filter sets **Add to** for as long as the filter is on. Clear it to return to your choice.
   This choice lasts until you leave Timeline or use the link beside it. Play stays in the same session.
@@ -606,14 +616,15 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   fight's Timeline event. **Started in** identifies the first session and
   **Continued in** links to later sessions. **Undo move** restores the previous sessions.
   You can still use it after editing another event’s location.
-- Use **Copy link** in the event menu, or press **Ctrl+C** on its row. Only Splat
-  can follow a Day link. Paste a reference such as
-  `[[Timeline#^t-1a2b3c4d5e|Rest at the mill]]` in any note. Splat lists the session notes
-  that link to the event. When the title, day number or kind changes,
-  **Update 3 links** changes links that still use the old label, with Undo. Splat checks the notes
-  before restoring them.
-- **Delete event** lists the session notes that still link to the event. You can
-  open each one. Its Undo restores that event, even after another deletion.
+- In the event menu, choose **Copy link** or, for a Day, **Copy day link for Splat**.
+  You can also press **Ctrl+C** on the row. Only Splat can follow a Day link.
+  Paste a reference such as `[[Timeline#^t-1a2b3c4d5e|Rest at the mill]]` in any note.
+  Splat lists the session notes that link to the event. When the title, day number or kind
+  changes, **Update 3 links** changes links that still use the old label, with Undo.
+  Splat checks the notes before restoring them.
+- Before you delete an event, use **Mentioned in** to open any session note that links to it.
+  After you choose **Delete event**, the result offers **Open** for the first three notes.
+  It lists the other names after **Also**. **Undo** restores the event, even after another deletion.
 - You can write your own text below an event in `Timeline.md`. Indent it by four spaces, also after
   an empty line. It moves with the event. **Delete event** deletes it too and tells you so, and
   Undo restores it. Text that is not indented stays where it is. If the last line above your text is
