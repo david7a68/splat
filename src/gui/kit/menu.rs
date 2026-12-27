@@ -284,16 +284,20 @@ pub fn takes_keyboard(window: &Window, cx: &mut App) -> bool {
 
 /// The focused element left the window. A visible layer keeps the keyboard.
 /// When the trigger disappears, a menu with a fallback first gives the keyboard
-/// back to a search that lent it. Other menus use the page's return target.
+/// back to the search or Find bar that lent it. Other menus use the page's return target.
 pub fn take_lost_focus(page: &FocusHandle, window: &mut Window, cx: &mut App) {
     let to = open(window, cx).and_then(|popup| {
         if popup.drawn {
             return popup.frame_focus.clone();
         }
         let fallback = popup.when_gone.as_ref()?;
-        let search = opener(window, cx)
-            .filter(|from| from.is_rendered(window) && super::find::is_search(from, window, cx));
-        search.or_else(|| fallback.is_rendered(window).then(|| fallback.clone()))
+        if let Some(from) = opener(window, cx).filter(|from| from.is_rendered(window))
+            && let Some(field) = super::find::roll_input(&from, window, cx)
+        {
+            field.roll_gone();
+            return Some(from);
+        }
+        fallback.is_rendered(window).then(|| fallback.clone())
     });
     window.focus(to.as_ref().unwrap_or(page), cx);
 }

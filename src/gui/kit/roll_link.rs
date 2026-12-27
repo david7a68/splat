@@ -339,6 +339,16 @@ pub(crate) fn modes<E: InteractiveElement + ParentElement>(
     if !matches!(ask.link, RollLink::D20 { .. }) {
         return element;
     }
+    // A compact attack has a button inside the menu trigger. On a right-click
+    // keep that button from taking the keyboard before the menu sees the field.
+    let element = element.capture_any_mouse_down(|down, window, cx| {
+        if down.button == gpui::MouseButton::Right
+            && let Some(from) = window.focused(cx)
+            && super::find::roll_input(&from, window, cx).is_some()
+        {
+            window.prevent_default();
+        }
+    });
     let id = ElementId::from((owner, "roll-modes"));
     let inspired = ask.roller.is_some() && inspired;
     let menu = id.clone();
