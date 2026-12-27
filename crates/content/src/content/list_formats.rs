@@ -1592,32 +1592,103 @@ struct PackageTask {
     name: String,
     id: String,
     lines: Vec<std::ops::Range<usize>>,
+    only_line: Option<usize>,
     enabled: bool,
     selection: Value,
     tick: usize,
 }
 
+/// A missing, repeated or mistyped list mark can leave a checked box
+/// outside the normal task position. Do not pick a box out of a sentence.
+fn misplaced_box(line: &str) -> Option<&str> {
+    let (at, _) = line
+        .match_indices('[')
+        .find(|&(at, _)| line[at + 1..].starts_with(['x', 'X']))?;
+    let (prefix, task) = line.split_at(at);
+    let end = &task[2..];
+    let name = end.strip_prefix('\\').unwrap_or(end).strip_prefix(']')?;
+    if !name.starts_with(char::is_whitespace) && !matches!(prefix, "-" | "+" | "*") {
+        return None;
+    }
+    let mark =
+        prefix.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '+' | '*' | '>'));
+    let numbered = mark
+        .strip_suffix(['.', ')'])
+        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
+    (numbered || mark.chars().count() <= 1).then_some(task)
+}
+
+/// In a list item without a tick, a link can be part of a sentence.
+/// A doubled tick or two adjacent links can still be a damaged choice.
+fn link_in_prose(label: &str) -> bool {
+    if !label.starts_with("[[") {
+        return label.contains('[');
+    }
+    let Some((link, _)) = super::uses::link_spans(label, "[[").next() else {
+        return false;
+    };
+    let (first, after) = label.split_at(link.end);
+    !first.eq_ignore_ascii_case("[[x]]")
+        && !after.is_empty()
+        && !after.trim_start().starts_with("[[")
+}
+
+/// Without a space, try the whole name before removing one stray character.
+/// Leave square brackets for the link check.
+fn after_tick(tail: &str, known: impl Fn(&str) -> bool) -> &str {
+    let stray = |c: char| !c.is_whitespace() && !matches!(c, '[' | ']');
+    if let Some(rest) = tail.strip_prefix(stray)
+        && !known(tail)
+        && (rest.starts_with(char::is_whitespace) || known(rest))
+    {
+        return rest.trim_start();
+    }
+    tail.trim_start()
+}
+
 /// A rejected task can still name its package. A clear box never chooses it.
-fn damaged_task(task: &str) -> Option<(&str, &str)> {
+fn damaged_task(task: &str, known: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
     let task = task.trim_start();
     if task.starts_with("[ ]") {
         return None;
     }
     let (label, id) = task_name(task);
+    let id = id.trim();
+    if Uuid::parse_str(id).is_ok() {
+        return Some((label, id));
+    }
+    if let Some(("(x)" | "(X)" | "{x}" | "{X}", name)) = label.split_once(char::is_whitespace) {
+        if known(label) {
+            return Some((label, id));
+        }
+        return Some((name.trim_start(), id));
+    }
+    let label = if !label.starts_with('[')
+        && let Some(task) = misplaced_box(label)
+    {
+        if known(label) {
+            return Some((label, id));
+        }
+        task
+    } else {
+        label
+    };
     // A space can be inside the tick. Do not borrow the closing bracket of a link.
     let mark = label.strip_prefix('[').unwrap_or(label);
     let name = if let Some((tick, name)) = mark.split_once(']')
         && !tick.contains('[')
     {
-        name.trim()
+        after_tick(name, known)
     } else if label.starts_with('[') && !mark.starts_with('[') {
         mark.trim_start()
             .split_once(char::is_whitespace)
             .map_or("", |(_, name)| name.trim())
+    } else if link_in_prose(label) && !known(label) {
+        return None;
     } else {
         label
     };
-    Some((name, id.trim()))
+    Some((name, id))
 }
 
 #[derive(Default)]
@@ -1627,46 +1698,89 @@ pub struct PackageFaults {
     pub ids: BTreeMap<Uuid, Option<String>>,
     /// A damaged name can be an alias. A missing name can mean any package.
     pub names: Vec<(Option<String>, String)>,
+    /// The active Only line by task ID or, for a named task, its exact label.
+    pub only_lines: BTreeMap<String, usize>,
+}
+
+/// A title can have an edition in brackets even if the book is not
+/// registered here. A broken link or a lone bracket is still uncertain.
+fn clear_label(name: &str, known: &impl Fn(&str) -> bool) -> bool {
+    let target = Inside::whole(name).map_or(name, |link| link.target).trim();
+    let plain = |s: &str| !s.trim().is_empty() && !s.contains(['[', ']']);
+    if plain(target) || !target.is_empty() && known(name) {
+        return true;
+    }
+    target
+        .strip_suffix(']')
+        .and_then(|s| s.split_once(" ["))
+        .is_some_and(|(title, edition)| plain(title) && plain(edition))
 }
 
 /// Hints for a return never choose a package, change its warnings or make a task editable.
 pub fn package_faults(text: &str, path: &str, known: impl Fn(&str) -> bool) -> PackageFaults {
     let mut result = PackageFaults::default();
-    let mut damaged = |flag: Flag, owner: Option<(&str, &str)>| {
-        let Some((name, id)) = owner else { return };
-        let why = format!(
-            "{path}, line {}. {}",
-            flag.line,
-            flag.words().unwrap_or(flag.message)
-        );
-        if let Ok(id) = Uuid::parse_str(id) {
+    let mut inspect = |line, message: Option<&str>, (name, id): (&str, &str)| {
+        // Without ^ or the space before it, the regular reader sees the whole name.
+        let (name, id, message) = if message.is_none()
+            && let Some((label, suffix)) = name.rsplit_once(char::is_whitespace)
+            && Uuid::parse_str(suffix).is_ok()
+            && !known(name)
+        {
+            (
+                label.trim_end(),
+                suffix,
+                Some("Add ^ before the package ID."),
+            )
+        } else if message.is_none()
+            && let Some((label, suffix)) = name.rsplit_once('^')
+            && !suffix.contains(['[', ']'])
+            && !known(name)
+        {
+            (
+                label.trim_end(),
+                suffix.trim(),
+                Some("Check the space before the package ID."),
+            )
+        } else {
+            (name, id, message)
+        };
+        let id = Uuid::parse_str(id).ok();
+        let clear = id.is_some() || clear_label(name, &known);
+        if clear && message.is_none() {
+            return;
+        }
+        let words = super::layout::cause_words(message.unwrap_or("Check the package link."));
+        let why = format!("{path}, line {line}. {words}");
+        if let Some(id) = id {
             result.ids.insert(id, Some(why));
         } else {
-            // A damaged tick can look like the opening of a link. Check the target,
-            // not its display text. A real package can have brackets in its name.
-            let target = Inside::whole(name).map_or(name, |link| link.target);
-            let clear = !target.trim().is_empty() && (!target.contains(['[', ']']) || known(name));
             let name = clear.then(|| name.to_owned());
             result.names.push((name, why));
         }
     };
-    let tasks = task_lines(text, TaskRead::Review(&mut damaged, &known));
-    for id in tasks
-        .iter()
-        .filter_map(|task| Uuid::parse_str(&task.id).ok())
-    {
-        result.ids.entry(id).or_default();
+    let tasks = task_lines(text, TaskRead::Review(&mut inspect, &known));
+    for task in tasks {
+        let id = Uuid::parse_str(&task.id).ok();
+        if let Some(id) = id {
+            result.ids.entry(id).or_default();
+        }
+        if task.enabled
+            && let Some(line) = task.only_line
+        {
+            let key = id.map_or(task.name, |id| id.to_string());
+            result.only_lines.insert(key, line);
+        }
     }
     result
 }
 
-/// Report each fault and the name and ID of the choice it can affect, if any.
-type TaskWarning<'a> = dyn FnMut(Flag, Option<(&str, &str)>) + 'a;
+/// A checked name or a damaged choice, with its line and any warning from the reader.
+type TaskReview<'a> = dyn FnMut(usize, Option<&str>, (&str, &str)) + 'a;
 
 enum TaskRead<'a> {
     Edit,
     Validate(&'a mut Vec<Flag>),
-    Review(&'a mut TaskWarning<'a>, &'a dyn Fn(&str) -> bool),
+    Review(&'a mut TaskReview<'a>, &'a dyn Fn(&str) -> bool),
 }
 
 fn task_lines(text: &str, mut read: TaskRead<'_>) -> Vec<PackageTask> {
@@ -1682,7 +1796,11 @@ fn task_lines(text: &str, mut read: TaskRead<'_>) -> Vec<PackageTask> {
         let mut warn = |message, owner: Option<(&str, &str)>| match &mut read {
             TaskRead::Edit => {}
             TaskRead::Validate(flags) => flags.push(Flag::new(cell.line, message)),
-            TaskRead::Review(add, _) => add(Flag::new(cell.line, message), owner),
+            TaskRead::Review(inspect, _) => {
+                if let Some(owner) = owner {
+                    inspect(cell.line, Some(&message), owner);
+                }
+            }
         };
         match package_line(&cell.value) {
             PackageLine::Only(only) => {
@@ -1692,6 +1810,7 @@ fn task_lines(text: &str, mut read: TaskRead<'_>) -> Vec<PackageTask> {
                 }
                 let task = tasks.last_mut().unwrap();
                 task.lines.push(cell.range);
+                task.only_line = Some(cell.line);
                 if strict {
                     let entries = only_references(only.trim()).unwrap_or_else(|message| {
                         let owner = task
@@ -1707,13 +1826,11 @@ fn task_lines(text: &str, mut read: TaskRead<'_>) -> Vec<PackageTask> {
             PackageLine::Blank => {}
             PackageLine::Prose => {
                 open = false;
-                if review.is_some()
-                    && let Some(mark) = cell.value.trim_start().strip_prefix(['-', '*', '+'])
-                    && matches!(mark.trim_start().get(..3), Some("[x]" | "[X]"))
-                {
+                let Some(known) = review else { continue };
+                if let Some(task) = misplaced_box(cell.value.trim()) {
                     warn(
-                        "Add a space before the package tick.".into(),
-                        damaged_task(mark),
+                        "Check the list mark and the space before the package tick.".into(),
+                        damaged_task(task, known),
                     );
                 }
             }
@@ -1726,18 +1843,11 @@ fn task_lines(text: &str, mut read: TaskRead<'_>) -> Vec<PackageTask> {
                 open = parsed.is_ok();
                 match parsed {
                     Ok(task) => {
-                        // Without a space before ^, the regular reader sees the whole name.
-                        if let Some(known) = review
+                        if let TaskRead::Review(inspect, _) = &mut read
                             && task.enabled
                             && task.id.is_empty()
-                            && let Some((name, id)) = task.name.rsplit_once('^')
-                            && !id.contains(['[', ']'])
-                            && !known(task.name)
                         {
-                            warn(
-                                "Check the space before the package ID.".into(),
-                                Some((name.trim_end(), id.trim())),
-                            );
+                            inspect(cell.line, None, (task.name, task.id));
                         }
                         let start = cell.range.start + cell.value.len() - item.len();
                         tasks.push(PackageTask {
@@ -1745,12 +1855,15 @@ fn task_lines(text: &str, mut read: TaskRead<'_>) -> Vec<PackageTask> {
                             id: task.id.into(),
                             enabled: task.enabled,
                             lines: vec![cell.range],
+                            only_line: None,
                             tick: start + 3,
                             selection: map([("mode", "all".into())]),
                         });
                     }
                     Err(message) => {
-                        warn(message, super::written::bullet(item).and_then(damaged_task))
+                        let owner = review
+                            .and_then(|known| damaged_task(super::written::bullet(item)?, known));
+                        warn(message, owner);
                     }
                 }
             }
