@@ -349,40 +349,74 @@ fn wavy(shell: &mut Shell) -> usize {
 
 /// Where `byte` is on the frame: its left edge, in the middle of its row.
 fn place(shell: &Shell, note: &NoteHandle, byte: usize) -> Option<Point<Pixels>> {
-    shell.inspect(|cx| match note.bounds_at(byte, cx) {
+    shell.inspect(|cx| place_in(note, byte, cx))
+}
+
+fn place_in(note: &NoteHandle, byte: usize, cx: &App) -> Option<Point<Pixels>> {
+    match note.bounds_at(byte, cx) {
         Some(open) => Some(point(open.left(), open.center().y)),
         None => {
             let drawn = note.drawn_point(byte, cx)?;
             let line = note.0.read(cx).size.line(Type::Prose);
             Some(point(drawn.x, drawn.y + line / 2.))
         }
-    })
+    }
 }
 
 impl Shell {
-    /// Drop a file into an unfocused panel. Change pages before the copy can finish.
-    pub(crate) fn drop_in_panel_before_world(&mut self, note: &NoteHandle, file: &std::path::Path) {
+    /// Drop at “ford”. Change pages and optionally drop again before the first copy finishes.
+    pub(crate) fn change_page_during_drop(
+        &mut self,
+        note: &NoteHandle,
+        file: &std::path::Path,
+        key: &str,
+        retry: Option<&std::path::Path>,
+    ) -> std::path::PathBuf {
+        use gpui::FileDropEvent::{Entered, Pending, Submit};
         let root = self.campaign().path;
         let source = root.parent().unwrap().join("Ford.png");
         let copy = file.with_file_name("Ford.png");
         image::RgbImage::from_pixel(24, 24, image::Rgb([40, 160, 80]))
             .save(&source)
             .unwrap();
-        let before = self.inspect(|cx| note.read(cx).words.to_string());
-        let at = before.find("ford").unwrap();
-        let position = place(self, note, at).unwrap() + point(px(1.), px(0.));
+        let before = self.inspect(|cx| note.read(cx));
+        let at = before.words.find("ford").unwrap();
+        let over = |cx: &App| place_in(note, at, cx).unwrap() + point(px(1.), px(0.));
+        let position = self.inspect(over);
         self.hold_files(position, &[source.to_str().unwrap()]);
         assert!(self.inspect(|cx| note.holds_drop(cx)));
         assert!(!self.read_window(|window, cx| note.focused(window, cx)));
         self.in_window(|window, cx| {
-            let drop = gpui::FileDropEvent::Submit { position };
+            let drop = Submit { position };
             window.dispatch_event(gpui::PlatformInput::FileDrop(drop), cx);
             assert!(!copy.exists(), "page switch before the image is saved");
-            let key = gpui::Keystroke::parse_with_os("ctrl-alt-5", cx.platform_info().os).unwrap();
+            let key = gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
             window.dispatch_keystroke(key, cx);
             window.refresh();
             window.draw(cx).clear(cx);
+            if let Some(other) = retry {
+                let position = over(cx);
+                let paths = gpui::ExternalPaths(vec![other.to_owned()].into());
+                for event in [Entered { position, paths }, Pending { position }] {
+                    window.dispatch_event(gpui::PlatformInput::FileDrop(event), cx);
+                }
+                window.refresh();
+                window.draw(cx).clear(cx);
+                assert!(note.holds_drop(cx), "the editor received the second drag");
+                assert_eq!(note.read(cx), before, "same words, revision and selection");
+                window.dispatch_event(gpui::PlatformInput::FileDrop(Submit { position }), cx);
+                assert!(!copy.exists(), "both drops precede publication");
+            }
         });
+        source
+    }
+
+    pub(crate) fn drop_in_panel_before_world(&mut self, note: &NoteHandle, file: &std::path::Path) {
+        let root = self.campaign().path;
+        let before = self.inspect(|cx| note.read(cx).words.to_string());
+        let at = before.find("ford").unwrap();
+        let source = self.change_page_during_drop(note, file, "ctrl-alt-5", None);
+        let copy = file.with_file_name("Ford.png");
         assert_eq!(self.page(), crate::Page::World);
         let inside = copy.strip_prefix(&root).unwrap().display();
         let mut expected = before;

@@ -1023,18 +1023,17 @@ impl Ed<'_, '_> {
         self.model
             .link_context_for(&place.range)
             .ok_or("No image can go here: it is code, a comment or the front matter.")?;
-        let (campaign, page) = links.image_target(&super::NoteHandle(self.cx.entity()), self.cx)?;
+        let editor = super::NoteHandle(self.cx.entity());
+        let (campaign, origin) = links.image_target(&editor, self.cx)?;
         let kept = (self.cache, target(&self.model));
-        let waiting = self
-            .picker
-            .importing
-            .start(campaign.id, &file, kept, images.len())?;
+        let importing = &mut self.picker.importing;
+        let waiting = importing.start(campaign.id, &file, origin, kept, images.len())?;
         let preparing = links::prepare_images(&campaign, &file, images, self.cx);
         let typing = self.owns_keys(self.window, self.cx);
         self.cx
             .spawn_in(self.window, async move |this, cx| {
                 let images = preparing.await;
-                let delivered = this.update_in(cx, |state, window, cx| {
+                let at = this.update_in(cx, |state, window, cx| {
                     let here = state.picker.source.as_ref()?;
                     let (now, shown) = here
                         .image_target(&super::NoteHandle(cx.entity()), cx)
@@ -1045,9 +1044,11 @@ impl Ed<'_, '_> {
                         || here.host() != links.host()
                         || now.id != campaign.id
                         || now.path != campaign.path
-                        || shown != page
                     {
                         return None;
+                    }
+                    if shown != waiting.place {
+                        return Some(shown);
                     }
                     state.event(window, cx, |ed| {
                         let why = if typing && !ed.owns_keys(ed.window, ed.cx) {
@@ -1070,10 +1071,9 @@ impl Ed<'_, '_> {
                         };
                         ed.cx.notify();
                     });
-                    Some(())
+                    Some(shown)
                 });
-                let delivered = matches!(delivered, Ok(Some(())));
-                let _ = cx.update(|_, cx| links.finish_images(&waiting, delivered, cx));
+                let _ = cx.update(|_, cx| links.finish_images(&waiting, at.ok().flatten(), cx));
             })
             .detach();
         Ok(())

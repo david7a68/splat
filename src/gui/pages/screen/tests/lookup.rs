@@ -129,6 +129,106 @@ fn lookup_follows_the_grid_and_the_page() {
 }
 
 #[test]
+fn image_import_in_lookup_can_restart_in_the_panel() {
+    image_import("lookup-image-to-panel", Place::Tile, Place::Panel);
+}
+
+#[test]
+fn image_import_in_lookup_can_restart_in_the_tile() {
+    image_import("lookup-image-to-tile", Place::Panel, Place::Tile);
+}
+
+#[test]
+fn image_import_in_lookup_keeps_the_first_drop_in_the_same_panel() {
+    image_import("lookup-image-stays", Place::Panel, Place::Panel);
+}
+
+fn image_import(name: &str, from: Place, to: Place) {
+    let mut shell = playing_screen(name, SIZES[1], LOOKUP_GRIDS);
+    let file = "Locations/Quay.md";
+    let body = "By the ford.\n";
+    let quay = shell.flat_note(file, "splat_type: location", body);
+    shell.reload_index(Some(quay));
+    let campaign = shell.campaign();
+    let path = campaign.path.join(file);
+    let before = fs::read(&path).unwrap();
+    let retry = campaign.path.parent().unwrap().join("Bridge.png");
+    image::RgbImage::from_pixel(24, 24, image::Rgb([120, 80, 10]))
+        .save(&retry)
+        .unwrap();
+    // Open the panel first so it returns when the DM leaves the tile.
+    shell.click("Timeline");
+    shell.press("ctrl-k");
+    shell.insert_text("Quay");
+    shell.press("enter");
+    shell.click(if from == Place::Tile {
+        "DM screen"
+    } else {
+        "Library"
+    });
+    shell.expect_lookup(from, "the first drop");
+    let editor = |root: &SplatRoot| root.pages.lookup.jump.editor(campaign.id, quay);
+    let note = shell.read(editor);
+    let visit = shell.read_app(|app| app.lookup.here.seen.passage);
+    let destination = |place| {
+        if place == Place::Tile {
+            ("ctrl-alt-1", Page::Screen)
+        } else {
+            ("ctrl-alt-5", Page::World)
+        }
+    };
+    let (key, page) = destination(to);
+    let first = shell.change_page_during_drop(&note, &path, key, Some(&retry));
+    assert_eq!(shell.page(), page);
+    shell.expect_lookup(to, "the retry");
+    assert!(shell.read(editor) == note);
+    assert_eq!(shell.read_app(|app| app.lookup.here.seen.passage), visit);
+    assert!(!shell.read_window(|window, cx| note.focused(window, cx)));
+    let moved = "Lookup moved between its tile and the side panel.";
+    let busy = "The previous import was still in progress. Try again.";
+    let (added, skipped, source, why) = if from == to {
+        ("Ford.png", "Bridge.png", first, busy)
+    } else {
+        ("Bridge.png", "Ford.png", retry, moved)
+    };
+    let expected = format!("By the ![[Locations/{added}]]ford.\n");
+    assert_eq!(
+        shell.inspect(|cx| note.read(cx).words.to_string()),
+        expected
+    );
+    let copy = path.with_file_name(added);
+    assert_eq!(fs::read(&copy).unwrap(), fs::read(source).unwrap());
+    assert!(!path.with_file_name(skipped).exists());
+    shell.expect_words(&format!("Splat skipped 1 image for “{file}”. {why}"));
+    shell.expect_absent(if from == to { moved } else { busy }, "the correct reason");
+    shell.expect_unclipped("Window results");
+    shell.capture_step(name);
+    shell.click("id:older-results");
+    shell.click(&format!("Undo add “{added}”"));
+    assert_eq!(shell.inspect(|cx| note.read(cx).words.to_string()), body);
+    assert!(!copy.exists());
+    shell.update(|_, window, cx| note.focus(window, cx));
+    shell.press("ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    if from != to {
+        // Go back without a retry. The first drop must stop even if no second drop displaces it.
+        shell.press("f6");
+        let (key, page) = destination(from);
+        shell.change_page_during_drop(&note, &path, key, None);
+        assert_eq!(shell.page(), page);
+        shell.expect_lookup(from, "back where the first drop started");
+        shell.expect_words(&format!(
+            "Splat skipped 1 image for “{file}”. {moved} Try again."
+        ));
+        shell.expect_unclipped("Window results");
+        shell.capture_step(&format!("{name}-return"));
+        assert!(!path.with_file_name("Ford.png").exists());
+        assert_eq!(shell.inspect(|cx| note.read(cx).words.to_string()), body);
+    }
+}
+
+#[test]
 fn a_second_lookup_tile_says_so_and_can_go() {
     const TWO: &str = r#"{ "version": 2, "grids": [ { "id": "t", "name": "Table", "tiles": [
         { "id": "look", "col": 0, "row": 0, "cols": 4, "rows": 6, "tabs": [{ "id": "view", "kind": "lookup" }] },
