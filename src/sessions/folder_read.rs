@@ -1,7 +1,7 @@
 //! The session folder as Splat last read it: the one owner of that read (`SessionFolder`).
 
 use super::page::{old_notes::OldNotes, plain_words};
-use crate::design::memo::{Changed, Revised};
+use crate::design::memo::{Changed, Revised, Revision};
 use crate::matching::{cut_from, find_ignoring_case};
 use crate::persistence::Campaign;
 use splat_campaign::file_batch::{Print, owned::Owned};
@@ -120,7 +120,8 @@ pub struct SessionFolder {
     words_revision: u64,
     /// The sessions with a folder of recordings. It stays when the DM deletes the audio: the
     /// session was played.
-    recorded: HashSet<Uuid>,
+    recorded: Revised<HashSet<Uuid>>,
+    recordings_without_notes: splat_content::content::FoldersWithoutNotes,
 }
 
 pub(super) fn body_term<'a>(note: &Note, query: &'a str) -> Option<&'a str> {
@@ -190,10 +191,11 @@ impl SessionFolder {
         let mut changed = fresh;
         let (mut paths, mut unlisted) = (Vec::new(), Vec::new());
         let mut folders = CampaignFolders::new(campaign.map(|c| c.files_in(folder)));
-        each_note_path(folder, &mut folders, &mut |found| match found {
+        let refused = each_note_path(folder, &mut folders, &mut |found| match found {
             Ok(path) => paths.push(path),
             Err((folder, error)) => unlisted.push(FileFault::read(&folder, &error).message()),
         });
+        unlisted.extend(refused);
         changed |= self.unlisted != unlisted;
         self.unlisted = unlisted;
         for path in paths {
@@ -217,15 +219,11 @@ impl SessionFolder {
             }
             kept.seen == scan
         });
-        let recorded = fs::read_dir(folder.join(super::RECORDINGS)).into_iter();
-        let recorded = recorded
-            .flatten()
-            .flatten()
-            .filter(|entry| folders.owns_folder(&entry.path()))
-            .map(|entry| entry.file_name());
-        self.recorded = recorded
-            .filter_map(|name| name.to_str()?.parse().ok())
-            .collect();
+        let recordings = folder.join(super::RECORDINGS);
+        let recorded = folders
+            .owned_children(&recordings, &mut self.recordings_without_notes, now)
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok());
+        self.recorded.set(recorded.collect());
         changed |= self.follow_known(folder, now);
         changed |= preferred.is_some();
         if changed {
@@ -482,8 +480,8 @@ impl SessionFolder {
     }
 
     /// They change when `was_played` can have another answer.
-    pub(super) fn play_facts(&self) -> (u64, usize) {
-        (self.words_revision, self.recorded.len())
+    pub(super) fn play_facts(&self) -> (u64, Revision) {
+        (self.words_revision, self.recorded.revision())
     }
 
     pub fn labels_of(&self, id: Uuid) -> &[(String, String)] {

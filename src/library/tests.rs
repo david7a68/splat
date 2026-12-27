@@ -455,6 +455,26 @@ fn a_draft_follows_its_file_to_one_place_only() {
         fs::rename(&moved, bench.file("Twin.md")).unwrap();
         bench.watch();
     }
+
+    // The sync moved the entry and restored another campaign in its old folder.
+    // Even a copy with the same ID there cannot stand in for the moved file.
+    let (mut bench, path, _) = stale_campaign_entry();
+    let draft = bench.draft(path, "My draft.");
+    let old = bench.campaign.path.join(path);
+    let moved = bench.campaign.path.join("Elsewhere/Oath.md");
+    let original = fs::read_to_string(&old).unwrap();
+    outside::create(&moved, &original).unwrap();
+    let other = format!("{original}\nOther campaign.\n");
+    fs::write(&old, &other).unwrap();
+    bench.library.refresh_destination(&bench.campaign.path);
+    bench.frame();
+    assert_eq!(bench.library.open_file().as_ref(), Some(&moved));
+    assert_eq!(bench.library.failure(), None);
+    assert_eq!(bench.library.draft_text(), draft);
+    assert_eq!(fs::read_to_string(&moved).unwrap(), original);
+    bench.library.save();
+    assert_eq!(fs::read_to_string(&moved).unwrap(), draft);
+    assert_eq!(fs::read_to_string(&old).unwrap(), other);
 }
 
 #[test]
@@ -511,28 +531,44 @@ fn a_choice_for_an_older_change_does_not_touch_the_newer_one() {
 
     // The comparison was correct when it opened. The folder changed campaign
     // while the DM was deciding. Even an exact copy cannot count as a save.
-    for choose in [Library::keep_draft, Library::lose_draft] {
-        let (mut bench, path, game) = stale_campaign_entry();
-        fs::remove_file(&game).unwrap();
+    let check = |path: &str, choose: fn(&mut Library)| {
+        let (mut bench, from, game) = stale_campaign_entry();
+        fs::remove_file(game).unwrap();
+        let old = bench.campaign.path.join(from);
+        let original = fs::read_to_string(&old).unwrap();
+        let draft = bench.draft(from, "My draft.");
         let file = bench.campaign.path.join(path);
-        let original = fs::read_to_string(&file).unwrap();
-        let draft = bench.draft(path, "My draft.");
-        fs::write(&file, &draft).unwrap();
+        if path != from {
+            fs::remove_file(old).unwrap();
+        }
+        outside::create(&file, &draft).unwrap();
         bench.library.refresh_destination(&bench.campaign.path);
-        assert_eq!(bench.disk(), "changed");
-        fs::write(&game, note_text("Other", "campaign", Some("other"))).unwrap();
+        if path == from {
+            assert_eq!(bench.disk(), "changed");
+        } else {
+            bench.frame();
+            assert_eq!(bench.disk(), "moved");
+        }
+        let game = file.with_file_name("Campaign.md");
+        fs::write(game, note_text("Other", "campaign", Some("other"))).unwrap();
         let files = bench.files();
         choose(&mut bench.library);
         assert!(bench.library.dirty(), "a refused choice lost the draft");
         assert_eq!(bench.library.draft_text(), draft);
         assert_eq!(&*bench.library.open_note().unwrap().text, original);
         assert_eq!(bench.files(), files);
+        assert!(bench.library.failure().unwrap().contains(path));
+        assert_eq!(bench.disk(), "none");
         let mut drafts = Drafts::new(Some(bench.campaign.id));
         bench.library.recover(&mut drafts, &bench.campaigns);
         assert!(
             !drafts.is_empty(),
             "the local copy still belongs to this campaign"
         );
+    };
+    for choose in [Library::keep_draft, Library::lose_draft] {
+        check("House/Oath.md", choose);
+        check("Elsewhere/Oath.md", choose);
     }
 }
 
@@ -1434,6 +1470,30 @@ fn a_campaign_draft_stays_put_when_its_folder_changes_campaign() {
     bench.library.keep_draft();
     assert_eq!(fs::read_to_string(&file).unwrap(), draft);
     assert_eq!(fs::read_to_string(&elsewhere).unwrap(), words);
+
+    // A later Save can find the note after a refusal. Only the new path matters now.
+    let (mut bench, path, _) = stale_campaign_entry();
+    let draft = bench.draft(path, "My draft.");
+    let old = bench.campaign.path.join(path);
+    let changed = fs::read_to_string(&old).unwrap() + "\nEdited elsewhere.\n";
+    // A package copy with the same ID is not a move within this campaign.
+    bench.write("Oath.md", &changed);
+    bench.library.refresh_destination(&bench.campaign.path);
+    bench.frame();
+    assert!(bench.library.failure().unwrap().contains(path));
+    assert_eq!(bench.disk(), "none");
+    fs::remove_file(bench.file("Oath.md")).unwrap();
+    let moved = bench.campaign.path.join("Elsewhere/Oath.md");
+    fs::remove_file(&old).unwrap();
+    outside::create(&moved, &changed).unwrap();
+    bench.library.save();
+    bench.frame();
+    assert_eq!(bench.disk(), "moved");
+    assert_eq!(bench.library.failure(), None, "the old refusal stayed");
+    assert_eq!(fs::read_to_string(&moved).unwrap(), changed);
+    bench.library.keep_draft();
+    assert_eq!(fs::read_to_string(&moved).unwrap(), draft);
+    assert!(!old.exists());
 }
 
 #[test]

@@ -1255,6 +1255,16 @@ mod tests {
         let one = sessions.notes.iter().find(|note| note.title == "One");
         let one = one.unwrap().id;
         assert_eq!(next(&mut sessions, &book), [one, today]);
+        // A sync moves the recording to the right session. The number of folders is the same.
+        let clips = |id| crate::sessions::clip::recordings_folder(&folder, id);
+        fs::rename(clips(recorded), clips(today)).unwrap();
+        sessions.refresh();
+        assert_eq!(sessions.stage(recorded, &book), None);
+        assert_eq!(sessions.stage(today, &book), Some(Played));
+        assert_eq!(next(&mut sessions, &book), [one, later]);
+        fs::rename(clips(today), clips(recorded)).unwrap();
+        sessions.refresh();
+        assert_eq!(next(&mut sessions, &book), [one, today]);
         // Splat guesses no year for a date that stands in the file.
         sessions.select(Some(someday));
         sessions.gv_edit_details();
@@ -1649,6 +1659,7 @@ mod tests {
     fn a_session_walk_checks_shared_parents_once_without_a_watch() {
         use splat_content::content::work::{EntryWork, entry_work_done};
         use std::os::unix::fs::PermissionsExt;
+        use std::time::SystemTime;
         let (_dirs, [campaign, _]) = two_campaigns();
         let (mut sessions, book) = opened(&campaign);
         let folder = sessions.folder.clone().unwrap();
@@ -1685,6 +1696,91 @@ mod tests {
             [listed - before, moved - listed, visits() - moved],
             [both, both + 1, 5 + ids.len()]
         );
+
+        // A read in the same clock tick cannot vouch for the directory listing.
+        let scan = &mut sessions.folder_read;
+        let mut poll = |now| {
+            let before = visits();
+            scan.scan_preferring(&folder, now, None, Some(&campaign));
+            assert!(ids.iter().all(|id| scan.was_played(*id) == Some(true)));
+            visits() - before
+        };
+        let settled = SystemTime::now() + Duration::from_secs(10);
+        assert_eq!(poll(SystemTime::UNIX_EPOCH), both);
+        assert_eq!(poll(settled), both);
+        assert_eq!(poll(settled), both - ids.len(), "quiet recording folders");
+    }
+
+    #[test]
+    fn a_recording_counts_only_while_its_folder_is_ours() {
+        use crate::sessions::clip::recordings_folder;
+        use std::os::unix::fs::PermissionsExt;
+        let outside = tempfile::tempdir().unwrap();
+        for external in [false, true] {
+            let (_dirs, [campaign, other]) = two_campaigns();
+            if external {
+                super::super::move_storage(&campaign, outside.path().to_str().unwrap()).unwrap();
+            }
+            let (mut sessions, _) = opened(&campaign);
+            let folder = sessions.folder.clone().unwrap();
+            let a = sessions.gv_selected_note().unwrap().id;
+            let b = note_in(&folder, 2, "Two", "").id;
+            let [one, two] = [a, b].map(|id| recordings_folder(&folder, id));
+            fs::create_dir_all(&one).unwrap();
+            fs::create_dir_all(&two).unwrap();
+            let owner = campaign.files_in(&folder);
+            let mode = fs::metadata(&one).unwrap().permissions();
+            fs::set_permissions(&one, fs::Permissions::from_mode(0o000)).unwrap();
+            splat_content::content::read_campaign(&owner.root, Some(owner.id)).unwrap();
+            fs::set_permissions(&one, mode).unwrap();
+            let now = std::time::SystemTime::now() + Duration::from_secs(10);
+            let mut check = |expected: [bool; 2]| {
+                let scan = &mut sessions.folder_read;
+                scan.scan_preferring(&folder, now, None, Some(&campaign));
+                assert_eq!([a, b].map(|id| scan.was_played(id)), expected.map(Some));
+            };
+            let both = [true, true];
+            check(both);
+            check(both);
+            let manifest = fs::read(other.path.join("Campaign.md")).unwrap();
+            let note = one.join("Map.MD");
+            fs::write(&note, "The old mill.").unwrap();
+            check(both);
+            check(both);
+            // Editing a file in place leaves its directory stamp alone.
+            fs::write(&note, &manifest).unwrap();
+            check([false, true]);
+            fs::write(&note, "").unwrap();
+            check([false, true]);
+            fs::remove_file(&note).unwrap();
+            check(both);
+            let parent = one.parent().unwrap().join("Guide.md");
+            fs::write(&parent, &manifest).unwrap();
+            check([false, false]);
+            fs::remove_file(&parent).unwrap();
+            check(both);
+            fs::remove_dir(&one).unwrap();
+            check([false, true]);
+            fs::create_dir(&one).unwrap();
+            check(both);
+            fs::remove_dir(&one).unwrap();
+            fs::create_dir(&one).unwrap();
+            fs::write(&note, &manifest).unwrap();
+            check([false, true]);
+            fs::remove_file(&note).unwrap();
+            check(both);
+            // A save cannot rely on the last successful poll.
+            fs::write(&note, &manifest).unwrap();
+            let audio = one.join("Evening.wav");
+            assert!(owner.check_note(&audio).is_err());
+            assert!(owner.check_files([audio.as_path()]).is_err());
+            check([false, true]);
+            let mode = fs::metadata(&two).unwrap().permissions();
+            fs::set_permissions(&two, fs::Permissions::from_mode(0o000)).unwrap();
+            check([false, false]);
+            fs::set_permissions(&two, mode).unwrap();
+            check([false, true]);
+        }
     }
 
     #[test]
@@ -1727,6 +1823,10 @@ mod tests {
         sessions.read_folder();
         assert!(sessions.gv_note_of(note.id).is_none());
         assert_eq!(sessions.gv_selected_note(), Some(&own));
+        assert!(
+            sessions.unlisted_folders().is_empty(),
+            "a separate campaign below"
+        );
         fs::remove_file(&manifest).unwrap();
         sessions.refresh();
         let trash = tempfile::tempdir().unwrap();
@@ -1758,12 +1858,16 @@ mod tests {
 
     #[test]
     fn a_synced_campaign_keeps_its_sessions_through_recovery() {
-        session_recovery(None);
-        let outside = tempfile::tempdir().unwrap();
-        session_recovery(Some(outside.path()));
+        session_recovery(None, false);
+        for unreadable in [false, true] {
+            let outside = tempfile::tempdir().unwrap();
+            session_recovery(Some(outside.path()), unreadable);
+        }
     }
 
-    fn session_recovery(outside: Option<&Path>) {
+    fn session_recovery(outside: Option<&Path>, unreadable: bool) {
+        use splat_content_ui::note_draft::Failure;
+        use std::os::unix::fs::PermissionsExt;
         let (_dirs, [campaign, other]) = two_campaigns();
         if let Some(folder) = outside {
             super::super::move_storage(&campaign, folder.to_str().unwrap()).unwrap();
@@ -1790,6 +1894,19 @@ mod tests {
                 .unwrap()
                 .contains(&note.link())
         );
+        sessions.read_folder();
+        assert!(sessions.gv_notes().is_empty());
+        assert!(
+            matches!(
+                sessions.unlisted_folders(), [why] if why.contains("belongs to another campaign")
+            ),
+            "the chosen folder needs a reason: {:?}",
+            sessions.unlisted_folders()
+        );
+        assert_eq!(
+            sessions.draft.as_ref().unwrap().body.as_str(),
+            "A note in progress.\n"
+        );
         let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
         sessions.recover(&mut drafts);
         drafts.restart();
@@ -1807,6 +1924,9 @@ mod tests {
             "Mine in progress."
         );
         fs::remove_file(&manifest).unwrap();
+        resumed.read_folder();
+        assert!(resumed.unlisted_folders().is_empty());
+        assert_eq!(resumed.gv_notes(), std::slice::from_ref(&note));
         resumed.flush();
         assert!(
             fs::read(&note.path)
@@ -1892,22 +2012,47 @@ mod tests {
             sessions.last_scan = None;
             sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
         };
-        fs::rename(&folder, &away).unwrap();
+        let mode = fs::metadata(&folder).unwrap().permissions();
+        if unreadable {
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+            assert!(folder.try_exists().unwrap());
+            assert_eq!(
+                fs::read(&note.path).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+        } else {
+            fs::rename(&folder, &away).unwrap();
+        }
         back.save_pending();
-        let missing = back.draft.as_ref().unwrap().state.is_missing();
+        let first = back.draft.as_ref().unwrap().state.clone();
         check(&mut back);
         check(&mut back);
         let mut changed = back.draft.as_ref().unwrap().clone();
-        assert!(!folder.exists());
 
         // The unchanged note resumes. The template needs a comparison.
-        fs::write(away.join("Templates/Mine.md"), "Their template.").unwrap();
-        fs::rename(&away, &folder).unwrap();
+        if unreadable {
+            let refused = changed.apply(note.id, |text| Ok(format!("{text}More.")));
+            fs::set_permissions(&folder, mode).unwrap();
+            assert!(refused.unwrap_err().words().contains(&note.link()));
+            fs::write(&template, "Their template.").unwrap();
+        } else {
+            assert!(!folder.exists());
+            fs::write(away.join("Templates/Mine.md"), "Their template.").unwrap();
+            fs::rename(&away, &folder).unwrap();
+        }
         check(&mut back);
         back.save_pending();
         assert_eq!(back.draft.as_ref().unwrap().state, DraftState::Saved);
         assert_eq!(fs::read_to_string(&note.path).unwrap(), mine);
-        assert!(missing && changed.state.is_missing());
+        if unreadable {
+            for state in [&first, &changed.state] {
+                assert!(
+                    matches!(state, DraftState::Failed(Failure::Read(why)) if why.contains(&note.link()))
+                );
+            }
+        } else {
+            assert!(first.is_missing() && changed.state.is_missing());
+        }
         let draft = back.template_draft.as_ref().unwrap();
         assert_eq!(draft.body.as_str(), "Mine in progress. More. Rain.");
         assert_eq!(draft.disk(), Some("Their template."));
@@ -1924,6 +2069,7 @@ mod tests {
         claimed.follow_disk();
         let why = claimed.problem().unwrap();
         assert!(why.contains(&note.link()) && why.contains("belongs to another campaign"));
+        assert!(!claimed.waits_for_file());
         assert!(claimed.save().is_none());
         assert_eq!(claimed.text(), mine);
         assert_eq!(fs::read_to_string(&note.path).unwrap(), copy);
@@ -2206,7 +2352,30 @@ mod tests {
         sessions.template_draft.as_mut().unwrap().follow_disk();
         act(&mut sessions, DraftAct::Overwrite);
         assert_eq!(read(), "Mine Rain.");
+        let mut late = sessions.editor_draft(true).unwrap().clone();
+        typed(&mut late, " Fog.");
         gone(&mut sessions, " Fog.");
+        // One idle save saw the gap in the restore. The other first sees the new folder.
+        let mut returned = sessions.editor_draft(true).unwrap().clone();
+        fs::copy(b.path.join("Campaign.md"), &manifest).unwrap();
+        let refused = |draft: &Draft| {
+            draft
+                .problem()
+                .unwrap()
+                .contains("belongs to another campaign")
+        };
+        late.save();
+        assert!(refused(&late));
+        assert!(returned.discard(), "the template is still missing");
+        returned.undo_dropped();
+        assert!(returned.state.is_missing() && returned.body.ends_with(" Fog."));
+        fs::write(&path, "Another campaign's template.").unwrap();
+        assert!(!returned.discard());
+        assert!(refused(&returned));
+        assert!(returned.body.ends_with(" Fog.") && returned.disk().is_none());
+        assert_eq!(read(), "Another campaign's template.");
+        fs::remove_file(&path).unwrap();
+        fs::remove_file(&manifest).unwrap();
         act(&mut sessions, DraftAct::Discard);
         assert_eq!(sessions.open_template().unwrap(), "Mine");
         assert_eq!(undo(&mut sessions, "Undo discard of Mine"), None);

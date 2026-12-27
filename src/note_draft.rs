@@ -10,7 +10,7 @@ use crate::file_batch::Print;
 pub use crate::file_batch::not_saved_because;
 use crate::note_editor::{floor_boundary, history::BodyRevision, normalise_line_endings};
 pub use body::NoteBody;
-use splat_campaign::campaign::CampaignFiles;
+use splat_campaign::campaign::{CampaignFiles, NoteAccessError};
 use splat_content::file_fault::FileFault;
 use std::{
     fs, io,
@@ -116,6 +116,7 @@ pub enum Refused {
     Missing(String),
     OtherNote,
     Unreadable(String),
+    FolderRead(String),
     NotSaved(String),
 }
 
@@ -130,7 +131,10 @@ impl Refused {
         match self {
             Self::Changed => crate::library::NOTE_CHANGED.into(),
             Self::OtherNote => OTHER_NOTE.into(),
-            Self::Missing(words) | Self::Unreadable(words) | Self::NotSaved(words) => words,
+            Self::Missing(words)
+            | Self::Unreadable(words)
+            | Self::FolderRead(words)
+            | Self::NotSaved(words) => words,
         }
     }
 }
@@ -439,17 +443,25 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     fn read_file(&mut self) -> Result<OnDisk, Refused> {
-        if let Err(why) = self.check_owner() {
-            // An absent root stops the ownership check before the idle save
-            // sees a missing file. Keep waiting through later disk checks.
-            if (self.autosaves() || self.state.is_missing())
-                && let Some(root) = self.root()
-                && self.path.starts_with(root)
-                && matches!(root.try_exists(), Ok(false))
-            {
-                return Err(Refused::Missing(why));
+        if let Some(campaign) = &self.campaign
+            && let Err(error) = campaign.note_access(&self.path)
+        {
+            // Keep Discard while the file is still missing, even under a new
+            // owner. A pending save can wait for the folder to be readable.
+            let check = match error {
+                _ if self.state.is_missing() => &self.path,
+                NoteAccessError::Read(_) if self.autosaves() || self.waits_for_file() => {
+                    &campaign.root
+                }
+                _ => return Err(Refused::NotSaved(error.words())),
+            };
+            if matches!(check.try_exists(), Ok(false)) {
+                return Err(Refused::Missing(error.words()));
             }
-            return Err(Refused::NotSaved(why));
+            return Err(match error {
+                NoteAccessError::Read(why) => Refused::FolderRead(why),
+                NoteAccessError::Refused(why) => Refused::NotSaved(why),
+            });
         }
         let read = OnDisk::read(&self.file, &self.path, self.owner);
         if matches!(read, Err(Refused::OtherNote)) && !self.base.displaced {
@@ -485,6 +497,7 @@ impl<F: NoteFile> FileDraft<F> {
             // A refused reload leaves the same comparison and both sets of words.
             Refused::NotSaved(_) if self.state.is_conflict() => {}
             Refused::NotSaved(why) => self.state = DraftState::Failed(Failure::Write(why)),
+            Refused::FolderRead(why) => self.state = DraftState::Failed(Failure::Read(why)),
             why => {
                 let mut words = why.words();
                 if !words.starts_with("Not saved. ") {

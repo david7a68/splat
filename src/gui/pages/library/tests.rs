@@ -1644,13 +1644,41 @@ fn the_library_watcher_keeps_a_draft_when_its_folder_changes_campaign() {
     );
     shell.press("escape");
 
-    std::fs::remove_file(game).unwrap();
+    std::fs::remove_file(&game).unwrap();
     shell.focus_window_again();
     shell.expect_unclipped("Library file comparison");
     shell.click_through(&["Overwrite with my draft", "Replace file"]);
     assert_eq!(read(&file), draft);
     shell.click("Show file");
     assert_eq!(shell.read(|root| root.opened_files.len()), 1);
+
+    // A sync can also move the note and restore another campaign at the old path.
+    let moved = shell.campaign().path.join("Elsewhere/Oath.md");
+    let new_version = format!("{draft}\nEdited elsewhere.\n");
+    shell.click("Markdown editor");
+    shell.press("ctrl-end");
+    shell.insert_text(" New vow.");
+    let draft = shell.library_draft();
+    assert!(draft.ends_with(" New vow."));
+    outside::create(&moved, &new_version).unwrap();
+    std::fs::write(&file, &changed).unwrap();
+    std::fs::write(game, other).unwrap();
+    shell.focus_window_again();
+    shell.expect_unclipped("Save my draft to Elsewhere/Oath.md");
+    shell.expect_unclipped("Library file comparison");
+    shell.expect_unclipped("Use disk version");
+    shell.expect_unclipped("Show file");
+    assert!(shell.read_app(|app| app.library.failure().is_none()));
+    assert_eq!(shell.library_draft(), draft);
+    let compared = shell.read_app(|app| app.library.disk.as_ref()?.text().cloned());
+    assert_eq!(compared.as_deref(), Some(new_version.as_str()));
+    shell.capture("library-other-campaign__moved__960x640");
+    shell.click("Show file");
+    let shown = shell.read(|root| root.opened_files.last().cloned());
+    assert!(shown.is_some_and(|url| url.ends_with("Elsewhere/Oath.md")));
+    shell.click_through(&["Save my draft to Elsewhere/Oath.md", "Replace file"]);
+    assert_eq!(read(&moved), draft);
+    assert_eq!(read(&file), changed);
 }
 
 #[test]

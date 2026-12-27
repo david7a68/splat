@@ -1,4 +1,5 @@
 use super::*;
+use crate::stamp::Stamp;
 
 // A discovered campaign has no checked stamp yet. Keep its path even if
 // sync has removed the file since the walk read it.
@@ -19,6 +20,59 @@ pub(super) struct CampaignPaths {
     pub(super) root: PathBuf,
     changes: Changes,
     pub(super) other: Arc<OtherCampaigns>,
+}
+
+/// One reader's settled subfolders with no Markdown. A directory stamp
+/// cannot detect an edit to an existing note, even one with an ordinary name.
+#[derive(Default)]
+pub struct FoldersWithoutNotes(HashMap<PathBuf, Stamp>);
+
+impl FoldersWithoutNotes {
+    /// The caller checked the common parent in this scan. Only the fallback
+    /// listing can give us proof that no note can claim the child folder.
+    pub fn owns_child(
+        &mut self,
+        previous: &Self,
+        root: &Path,
+        owner: Uuid,
+        path: PathBuf,
+        now: std::time::SystemTime,
+    ) -> bool {
+        let Ok(folder) = path.strip_prefix(root) else {
+            return false;
+        };
+        let stamp = std::cell::LazyCell::new(|| {
+            let meta = std::fs::symlink_metadata(&path).ok()?;
+            let stamp = Stamp::of(&meta);
+            (meta.is_dir() && stamp.settled(now)).then_some(stamp)
+        });
+        if let Some(&old) = previous.0.get(&path)
+            && *stamp == Some(old)
+        {
+            self.0.insert(path, old);
+            return true;
+        }
+        let mut empty = None;
+        let owned = with_paths(root, Some(owner), |current| {
+            // Take the stamp before listing. A working watch needs neither.
+            let before = match current.changes {
+                Changes::Compare(_) => *stamp,
+                _ => None,
+            };
+            let claims = current.refresh(Some(owner), std::iter::once(folder), false)?;
+            if let Changes::Compare(folders) = &current.changes
+                && folders.get(&path).is_some_and(HashMap::is_empty)
+            {
+                empty = before;
+            }
+            Ok(claims)
+        })
+        .is_ok_and(|other| other.check_destination(folder).is_ok());
+        if owned && let Some(stamp) = empty {
+            self.0.insert(path, stamp);
+        }
+        owned
+    }
 }
 
 impl CampaignPaths {
