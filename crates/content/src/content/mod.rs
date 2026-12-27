@@ -1620,18 +1620,21 @@ pub fn campaign_note_written(root: &Path, owner: Uuid, relative: &str) {
     }
 }
 
-fn folder_slot(root: &Path, owner: Option<Uuid>) -> Arc<FolderRead> {
-    type Slot = Arc<FolderRead>;
-    type Key = (PathBuf, Option<Uuid>);
-    static CACHE: Mutex<Vec<(Key, Slot)>> = Mutex::new(Vec::new());
+type FolderCache = Mutex<Vec<((PathBuf, Option<Uuid>), Arc<FolderRead>)>>;
 
+fn folder_slot(root: &Path, owner: Option<Uuid>) -> Arc<FolderRead> {
+    static CACHE: FolderCache = Mutex::new(Vec::new());
+    cached_slot(&CACHE, root, owner)
+}
+
+fn cached_slot(slots: &FolderCache, root: &Path, owner: Option<Uuid>) -> Arc<FolderRead> {
     // Readers of the same campaign share the parse. Discovery sees all files.
     let key = (
         root.canonicalize().unwrap_or_else(|_| root.to_owned()),
         owner,
     );
     {
-        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = slots.lock().unwrap_or_else(|e| e.into_inner());
         let slot = cache
             .iter()
             .position(|(path, _)| *path == key)

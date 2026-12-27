@@ -1484,7 +1484,17 @@ mod tests {
         still_open(&moved);
         assert!(old_folder.upgrade().is_none(), "the old path is closed");
         drop(campaigns);
-        let mut campaigns = Campaigns::at(settings);
+        let mut campaigns = Campaigns::at(settings.clone());
+        let before = still_open(&moved);
+        let saved = fs::read(&settings).unwrap();
+        fs::write(&settings, "{").unwrap();
+        campaigns.reload_from_disk();
+        assert_eq!(campaigns.active_id(), None);
+        packages();
+        assert!(before.upgrade().is_none(), "failed reload kept the reader");
+        fs::write(&settings, saved).unwrap();
+        campaigns.reload_from_disk();
+        assert_eq!(campaigns.active_id(), Some(moved.id));
         let last = still_open(&moved);
         campaigns.choose(None);
         assert_eq!(campaigns.active_id(), None);
