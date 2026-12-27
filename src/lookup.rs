@@ -43,6 +43,11 @@ pub use panel_view::*;
 
 pub const SEARCH_NAME: &str = "Search everything";
 
+#[cfg(test)]
+thread_local! {
+    static OUTLINES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum WrittenIn {
     Session(Uuid),
@@ -527,6 +532,8 @@ impl Item {
 
     /// The headings of a campaign note, without its title.
     fn headings(&self) -> &[(String, bool)] {
+        #[cfg(test)]
+        OUTLINES_READ.set(OUTLINES_READ.get() + 1);
         if !self.is_private() || (self.entry.kind != "world" && !self.is_note()) {
             return &[];
         }

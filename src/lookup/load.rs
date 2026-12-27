@@ -448,7 +448,7 @@ impl ContentIndex {
         };
         self.headings = Default::default();
         for (at, item) in items.iter().enumerate() {
-            self.headings.replace(at, &[], item.headings());
+            self.headings.replace(at, None, item);
         }
         self.texts = matching::SearchIndex::new(items.len(), |at, add| {
             text_words(&items[at], add);
@@ -1028,8 +1028,8 @@ impl ContentIndex {
         let (lines, new) = (&mut self.shelf.lines, facets.as_ref());
         lines.replace(at, |add| shelf_words(&item, new, add));
         self.texts.replace(at, |add| text_words(&item, add));
-        let old = self.items.get(at).map_or(&[][..], |item| item.headings());
-        self.headings.replace(at, old, item.headings());
+        self.headings
+            .replace(at, self.items.get(at).map(Arc::as_ref), &item);
         if at == self.facets.len() {
             self.facets.push_back(None);
         }

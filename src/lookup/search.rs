@@ -4,7 +4,7 @@ use super::*;
 use crate::matching::asked::Asked;
 use crate::matching::fts::Vocabulary;
 use crate::matching::order::{Order, Ordered};
-use crate::matching::shelf::{Answer, Form, RoaringBitmap, Texts};
+use crate::matching::shelf::{Answer, Form, MultiOps, RoaringBitmap, Texts};
 use creature_filter::{Facet, Filter};
 
 /// What the glossary adds to a name: `Prone [Condition]`.
@@ -28,6 +28,8 @@ pub(super) enum Hit {
 pub(super) struct WrittenNotes {
     pub notes: imbl::Vector<Written>,
     pub at: Arc<HashMap<WrittenIn, usize>>,
+    /// How many sessions have each title, in lower case.
+    titles: imbl::OrdMap<String, usize>,
     words: std::sync::OnceLock<WrittenWords>,
 }
 
@@ -35,8 +37,6 @@ pub(super) struct WrittenNotes {
 #[derive(Clone)]
 struct WrittenWords {
     shelf: Shelf,
-    /// The titles of the sessions, in lower case.
-    titles: HashSet<String>,
     texts: matching::SearchIndex,
     events: RoaringBitmap,
     sessions: RoaringBitmap,
@@ -61,9 +61,17 @@ impl WrittenWords {
 
 impl WrittenNotes {
     pub fn new(notes: Vec<Written>) -> Self {
-        let places = notes.iter().map(|note| note.place.clone());
+        let mut titles = imbl::OrdMap::new();
+        let mut places = HashMap::with_capacity(notes.len());
+        for (at, note) in notes.iter().enumerate() {
+            places.insert(note.place.clone(), at);
+            if matches!(note.place, WrittenIn::Session(_)) {
+                *titles.entry(note.title.to_lowercase()).or_default() += 1;
+            }
+        }
         Self {
-            at: Arc::new(places.zip(0..).collect()),
+            at: Arc::new(places),
+            titles,
             notes: notes.into(),
             words: Default::default(),
         }
@@ -72,14 +80,18 @@ impl WrittenNotes {
     pub fn replace(&mut self, at: usize, note: Written) -> bool {
         let changed = self.notes[at] != note;
         if changed {
+            if matches!(note.place, WrittenIn::Session(_)) && self.notes[at].title != note.title {
+                let old = self.notes[at].title.to_lowercase();
+                self.titles[&old] -= 1;
+                if self.titles[&old] == 0 {
+                    self.titles.remove(&old);
+                }
+                *self.titles.entry(note.title.to_lowercase()).or_default() += 1;
+            }
             if let Some(words) = self.words.get_mut() {
                 let lines = &mut words.shelf.lines;
                 let title = note.title.to_lowercase();
                 lines.replace(at, |add| add(&title));
-                if matches!(note.place, WrittenIn::Session(_)) {
-                    words.titles.remove(&self.notes[at].title.to_lowercase());
-                    words.titles.insert(title);
-                }
                 let text = note.visible_words().to_lowercase();
                 words.texts.replace(at, |add| add(&text));
             }
@@ -100,9 +112,7 @@ impl WrittenNotes {
             };
             let (events, sessions): (_, RoaringBitmap) =
                 (0..number(self.notes.len())).partition(is_event);
-            let title = |at| self.notes[at as usize].title.to_lowercase();
             WrittenWords {
-                titles: sessions.iter().map(title).collect(),
                 events,
                 sessions,
                 shelf: Shelf {
@@ -141,25 +151,123 @@ fn number(at: usize) -> u32 {
 pub(super) struct Snapshot {
     pub index: Arc<ContentIndex>,
     pub written: Arc<design::memo::Revised<WrittenNotes>>,
+    pub repeated: Arc<Slots>,
 }
 
 pub type Excerpt = (String, Option<world::Passage>);
 
+/// The notes with a given heading, grouped by its position inside the note.
+type Slots = HashMap<usize, RoaringBitmap>;
+type SessionHeadings = imbl::OrdMap<String, Arc<Slots>>;
+
+/// A session heading with a written session title already has a row.
+/// Either source can change first. Keep the intersection with this Lookup.
+#[derive(Default)]
+pub(super) struct RepeatedTitles {
+    headings: SessionHeadings,
+    titles: imbl::OrdMap<String, usize>,
+    pub rows: Arc<Slots>,
+}
+
+impl RepeatedTitles {
+    pub fn follow(&mut self, index: &ContentIndex, written: &WrittenNotes) {
+        use imbl::ordmap::DiffItem::{Add, Remove, Update};
+        // Only changed keys take part. Each slot has one heading, so losing
+        // one matching title and gaining another toggles the same bit twice.
+        let mut changed = Vec::<&Slots>::new();
+        let next = &index.headings.sessions;
+        // Follow file edits with the previous titles, then apply title changes
+        // to the new files. The first load needs only the second step.
+        if !self.titles.is_empty() {
+            for change in self.headings.diff(next) {
+                match change {
+                    Add(key, slots) | Remove(key, slots) if self.titles.contains_key(key) => {
+                        changed.push(slots)
+                    }
+                    Update {
+                        old: (key, old),
+                        new: (_, new),
+                    } if self.titles.contains_key(key) => {
+                        changed.push(old);
+                        changed.push(new);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for change in self.titles.diff(&written.titles) {
+            if let Add(key, _) | Remove(key, _) = change
+                && let Some(slots) = next.get(key)
+            {
+                changed.push(slots);
+            }
+        }
+        // Combine all changes to a slot at once. On load, adding each title
+        // separately would copy the growing set of notes for each addition.
+        let mut by_slot = HashMap::<_, Vec<_>>::new();
+        for (&n, notes) in changed.into_iter().flatten() {
+            by_slot.entry(n).or_default().push(notes);
+        }
+        for (n, masks) in by_slot {
+            let rows = Arc::make_mut(&mut self.rows);
+            let hidden = rows.get(&n).into_iter().chain(masks).symmetric_difference();
+            if hidden.is_empty() {
+                rows.remove(&n);
+            } else {
+                rows.insert(n, hidden);
+            }
+        }
+        self.headings = next.clone();
+        self.titles = written.titles.clone();
+    }
+}
+
 /// The first heading in each note, then the second in each note and so
 /// on. This keeps the same note numbers as the index of names and facts.
 #[derive(Default, Clone)]
-pub(super) struct Headings(imbl::Vector<matching::shelf::HeadingNames>);
+pub(super) struct Headings {
+    names: imbl::Vector<matching::shelf::HeadingNames>,
+    sessions: SessionHeadings,
+}
 
 impl Headings {
-    pub fn replace(&mut self, at: usize, old: &[(String, bool)], new: &[(String, bool)]) {
+    pub fn replace(&mut self, at: usize, old: Option<&Item>, new: &Item) {
+        let was_session = old.is_some_and(|item| item.note_role() == Some(Role::Session));
+        let session = new.note_role() == Some(Role::Session);
+        let old = old.map_or(&[][..], Item::headings);
+        let new = new.headings();
         for n in 0..old.len().max(new.len()) {
             let old = old.get(n).map_or("", |(s, _)| s.as_str());
             let new = new.get(n).map_or("", |(s, _)| s.as_str());
-            if n == self.0.len() {
-                self.0.push_back(Default::default());
+            if n == self.names.len() {
+                self.names.push_back(Default::default());
             }
             if old != new {
-                self.0[n].replace(at, old, new);
+                self.names[n].replace(at, old, new);
+            }
+            let old = if was_session { old } else { "" };
+            let new = if session { new } else { "" };
+            if old == new {
+                continue;
+            }
+            if !old.is_empty() {
+                let title = old.to_lowercase();
+                let slots = Arc::make_mut(&mut self.sessions[&title]);
+                let rows = slots.get_mut(&n).expect("indexed session heading");
+                rows.remove(number(at));
+                if rows.is_empty() {
+                    slots.remove(&n);
+                }
+                if slots.is_empty() {
+                    self.sessions.remove(&title);
+                }
+            }
+            if !new.is_empty() {
+                let slots = self.sessions.entry(new.to_lowercase()).or_default();
+                Arc::make_mut(slots)
+                    .entry(n)
+                    .or_default()
+                    .insert(number(at));
             }
         }
     }
@@ -168,19 +276,15 @@ impl Headings {
         &self,
         index: &ContentIndex,
         entries: &Answer,
-        words: &WrittenWords,
+        repeated: &Slots,
     ) -> BTreeMap<(Rank, Origin), HeadingRows> {
         let tables = &index.tables;
-        let sessions = &tables.linkable - &tables.searched;
         let mut result = BTreeMap::new();
-        for (n, names) in self.0.iter().enumerate() {
+        for (n, names) in self.names.iter().enumerate() {
             let title = |at: u32| index.items[at as usize].headings()[n].0.to_lowercase();
             for (rank, mut notes) in names.ranks(entries, title) {
-                // A session already has a row with its own title.
-                for at in &notes & &sessions {
-                    if words.titles.contains(&title(at)) {
-                        notes.remove(at);
-                    }
+                if let Some(titles) = repeated.get(&n) {
+                    notes -= titles;
                 }
                 for (&origin, places) in &tables.origins {
                     let found = &notes & places;
@@ -426,7 +530,8 @@ impl Snapshot {
             result.insert((rank, 1, Origin::Own), Group::Written(rows));
         }
         if of.is_none() {
-            for ((rank, origin), headings) in index.headings.ranked(index, &entries, words) {
+            for ((rank, origin), headings) in index.headings.ranked(index, &entries, &self.repeated)
+            {
                 result.insert((rank, 3, origin), Group::Headings(headings));
             }
         }
