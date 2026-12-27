@@ -1155,7 +1155,8 @@ pub fn read_directory(root: &Path) -> Result<(Vec<Entry>, Vec<Diagnostic>), Stri
 pub struct Folder {
     pub other_campaigns: Arc<OtherCampaigns>,
     texts: Vec<(String, Text, bool)>,
-    walked: Vec<Diagnostic>,
+    // If a save found different owners, reuse individual notes only.
+    walked: Option<Vec<Diagnostic>>,
     by_path: HashMap<String, usize>,
     pub entries: Vec<Entry>,
     pub errors: Vec<Diagnostic>,
@@ -1362,8 +1363,7 @@ impl Text {
     }
 }
 
-/// The campaign files seen by one Add form. The DM can choose a parent
-/// and then the copy itself. Keep only the absolute paths and claims.
+/// Absolute paths let a check of a parent folder protect a copy chosen later.
 #[derive(Default)]
 pub struct SeenCampaigns(BTreeMap<PathBuf, Manifest>);
 
@@ -1864,7 +1864,7 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
     if let Some(old) = previous
         && reused.iter().all(Option::is_some)
         && old.texts.len() == texts.len()
-        && old.walked == walked
+        && old.walked.as_ref() == Some(&walked)
         && let Some(start) = claims.as_ref()
         && start == &old.other_campaigns
         && paths.as_mut().is_none_or(|reader| {
@@ -1949,12 +1949,14 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
             ..OtherCampaigns::default()
         }
     });
+    let scanned = other_campaigns.clone();
     if let (Some(reader), Some(owner), Some(mut since)) = (paths.as_mut(), owner, claims) {
         while let Err(now) = reader.publish(&slot.paths, &since, &other_campaigns) {
-            other_campaigns = other_campaigns.after_saves(root, owner, &since, &now)?;
+            other_campaigns = other_campaigns.after_saves(reader, owner, &since, &now)?;
             since = now;
         }
     }
+    let walked = (other_campaigns == scanned).then_some(walked);
     let visible = entries
         .iter()
         .filter(|entry| !other_campaigns.contains(&entry.path));

@@ -29,6 +29,8 @@ thread_local! {
     static DONE: Cell<[usize; KINDS]> = const { Cell::new([0; KINDS]) };
     static FOLDERS: Cell<usize> = const { Cell::new(0) };
     #[cfg(test)]
+    pub(super) static COMPARE_FILES: Cell<bool> = const { Cell::new(false) };
+    #[cfg(test)]
     pub(super) static BEFORE_NOTE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
 }
 

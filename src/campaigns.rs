@@ -23,8 +23,6 @@ struct Fields {
     suggested: bool,
     /// Splat gave the name of the folder. Another folder gives another name.
     named_by_folder: bool,
-    /// Keep the files seen by this form through a refusal, a pause or Undo clear.
-    seen: SeenCampaigns,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
@@ -111,6 +109,8 @@ pub struct Campaigns {
     fields: Fields,
     /// The unfinished forms that are not on screen.
     held: HashMap<FormOwner, Fields>,
+    /// Campaign files found by any Add form in this window.
+    seen: SeenCampaigns,
     folder: Folder,
     /// The DM asked for this act before Splat knew the folder. Another answer needs another press.
     asked: Option<AddAction>,
@@ -456,7 +456,7 @@ impl Campaigns {
     }
 
     fn inspected(&mut self, (seen, found): FolderRead) {
-        self.fields.seen.extend(seen);
+        self.seen.extend(seen);
         self.folder_checked(found);
     }
 
@@ -607,7 +607,7 @@ impl Campaigns {
         let path = PathBuf::from(self.fields.path.trim())
             .canonicalize()
             .map_err(|_| "Choose an existing campaign folder.")?;
-        let found = inspect(&path, None, &mut self.fields.seen);
+        let found = inspect(&path, None, &mut self.seen);
         if found.as_ref().ok().map(Option::as_ref) != Some(self.folder.campaign()) {
             self.folder_checked(found);
             return Err(self.form_error.take().unwrap_or_else(|| {
@@ -753,8 +753,7 @@ impl Campaigns {
         self.data
             .check_folders(Some((path, FolderKind::Campaign)))?;
         self.check_settings(&self.data)?;
-        let copy =
-            PackageCopy::write_campaign(&chosen, source, &self.fields.name, &mut self.fields.seen)?;
+        let copy = PackageCopy::write_campaign(&chosen, source, &self.fields.name, &mut self.seen)?;
         let campaign = CampaignDocument::discover(path)?.ok_or("Campaign.md is missing.")?;
         let id = campaign.id;
         let mut data = self.data.clone();
@@ -1601,7 +1600,22 @@ mod tests {
         inspect(&mut campaigns);
         assert!(campaigns.error().unwrap().contains("Again/NPCs/Game.md"));
         fs::write(&game, "").unwrap();
+        // Only the local form saw Game.md. An import can offer the same copy.
+        let saved = fs::read(&settings).unwrap();
         campaigns.begin_import("1", "Elsewhere");
+        campaigns.set_form_path(&copy.to_string_lossy());
+        inspect(&mut campaigns);
+        assert_eq!(campaigns.add_action(), AddAction::Link);
+        campaigns.commit_form();
+        assert!(campaigns.copy_offer());
+        campaigns.register_copy();
+        assert_eq!(
+            fs::read_to_string(&note).unwrap(),
+            text,
+            "import changed Odo"
+        );
+        assert_eq!(fs::read(&settings).unwrap(), saved);
+        assert!(campaigns.error().unwrap().contains("NPCs/Game.md"));
         packages();
         campaigns.leave_form();
         inspect(&mut campaigns);

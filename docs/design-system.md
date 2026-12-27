@@ -5710,11 +5710,11 @@ apply](#how-settings-apply) for saving.
   then. A name in use gives a warning and no lock. A folder that copies a known campaign offers `Add as a new
   campaign`. Before changing any file, check that the copy holds only the campaign the DM chose and that
   the session and run folders stay inside the copy without symbolic links. If a check fails, name the file
-  or setting and keep the form open. If sync empties a second campaign file, keep protecting its folder
-  even when the DM chooses a different folder in the same form. Release it when the other campaign moves
-  out, the file holds an ordinary note again or the form ends. `Cancel` closes an empty
-  form. After `Discard`, `Undo clear` brings back the name and folder with the same protection. It starts
-  no copy.
+  or setting and keep the form open. If sync empties a second campaign file that Add has seen, protect its
+  folder until the other campaign moves out, an ordinary note replaces the file or the window closes.
+  Keep that protection when the DM chooses another folder, discards the form or starts a D&D Beyond
+  import. An empty file alone does not identify a campaign. `Cancel` closes an empty form. After
+  `Discard`, `Undo clear` brings back the name and folder. It starts no copy.
 - **The first campaign.** Before it, each page that needs a campaign shows one start page without a page header:
   `Welcome to Splat`, what Splat is for, and the form without `Cancel`. The form asks for a name only. `Folder`
   comes with the first letter of the name, or with a folder that the DM chose. Three other ways in stand below
