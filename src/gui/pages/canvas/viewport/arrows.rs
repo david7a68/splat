@@ -219,8 +219,8 @@ fn title_box(layout: &geometry::Layout, card: &Card) -> Rect {
     title
 }
 
-/// Index only the visible title strips. A dense canvas must not compare every arrow to every card.
-fn clear_titles(
+/// Index visible rectangles so a dense canvas never compares every arrow to every card.
+fn place_labels(
     lines: &mut [Line],
     board: &Board,
     layout: &geometry::Layout,
@@ -236,6 +236,7 @@ fn clear_titles(
         (cell(rect.top())..=cell(rect.bottom())).flat_map(move |y| xs.clone().map(move |x| (x, y)))
     };
     let mut taken = HashMap::new();
+    let mut bodies = HashMap::new();
     let reserve = |taken: &mut HashMap<_, Rect>, rect: Rect| {
         let rect = rect.intersect(&view);
         if !rect.is_empty() {
@@ -252,12 +253,16 @@ fn clear_titles(
     };
     for card in cards {
         reserve(&mut taken, title_box(layout, card));
+        if !card.is_group() {
+            reserve(&mut bodies, layout.rect(card));
+        }
     }
-    // Preserve the positions of parallel labels that already clear every title.
+    let free = |taken: &HashMap<_, Rect>, r| clear(taken, r) && clear(&bodies, r);
+    // Preserve parallel labels that already clear the cards.
     let (to_move, fixed): (Vec<_>, Vec<_>) = lines
         .iter_mut()
         .filter(|line| !line.edge(board).label.is_empty() && line.label.intersects(&view))
-        .partition(|line| !clear(&taken, line.label));
+        .partition(|line| !free(&taken, line.label));
     if to_move.is_empty() {
         return;
     }
@@ -268,19 +273,20 @@ fn clear_titles(
     for line in to_move {
         let size = line.label.size;
         let last = (room.bottom_right() - size.into()).max(&room.origin);
-        // Try the centre first, then nearby points on the curve. With a title along the
-        // whole curve, put the label just above or below.
+        // A gap can be near either end of the curve. If no gap can hold the words,
+        // keep them near the middle and clear of titles and other labels.
         let near = [8, 7, 9, 6, 10, 5, 11, 4, 12].map(|i| line.route.points[i]);
+        let ends = [3, 13, 2, 14, 1, 15].map(|i| line.route.points[i]);
         let by = [-1., 1., -2., 2.].map(|n| near[0] + point(px(0.), (size.height + XS) * n));
         let place = |point| {
             let at = Rect::centered_at(point, size).origin;
             Rect::new(at.clamp(&room.origin, &last), size)
         };
-        if let Some(at) = near
-            .into_iter()
-            .chain(by)
-            .map(place)
-            .find(|r| clear(&taken, *r))
+        let mut on_curve = near.into_iter().chain(ends).map(place);
+        let mut nearby = near.into_iter().chain(by).map(place);
+        if let Some(at) = on_curve
+            .find(|r| free(&taken, *r))
+            .or_else(|| nearby.find(|r| clear(&taken, *r)))
         {
             line.label = at;
             reserve(&mut taken, at);
@@ -296,7 +302,7 @@ pub(super) fn visible(
     cards: &[Card],
     mouse: P,
     window: &Window,
-) -> Rc<Vec<Line>> {
+) -> (Rc<Vec<Line>>, Option<usize>) {
     let tab = root.pages.canvas.tab().unwrap();
     let board = &tab.board;
     let tree = layout
@@ -352,21 +358,31 @@ pub(super) fn visible(
         lines.push(line);
     });
     lines.sort_unstable_by_key(|l| l.route.edge);
-    clear_titles(&mut lines, board, layout, cards, view);
+    place_labels(&mut lines, board, layout, cards, view);
+    let last = layout
+        .hovered_arrow
+        .take()
+        .and_then(|edge| lines.binary_search_by_key(&edge, |l| l.route.edge).ok());
+    let mut revealed = None;
     if view.contains(&mouse)
-        && let Some(i) = hit(&lines, mouse)
+        && let Some(i) = hover(&lines, mouse, last)
     {
         let line = &mut lines[i];
-        if (line.show && line.label.contains(&mouse))
+        if last == Some(i)
+            || (line.show && line.label.contains(&mouse))
             || !cards
                 .iter()
                 .any(|c| !c.is_group() && layout.rect(c).contains(&mouse))
         {
             line.tint = colors().accent;
             line.show = !line.edge(board).label.is_empty();
+            if line.show && !line.route.fits {
+                layout.hovered_arrow.set(Some(line.route.edge));
+                revealed = Some(i);
+            }
         }
     }
-    Rc::new(lines)
+    (Rc::new(lines), revealed)
 }
 
 fn stroke([a, p, q, b]: [P; 4], offset: P, tint: gpui::Hsla, head: bool, window: &mut Window) {
@@ -587,7 +603,11 @@ pub(super) fn handles(
     dots
 }
 
-pub(super) fn paint(lines: Rc<Vec<Line>>, drawing: bool) -> impl IntoElement {
+pub(super) fn paint(
+    lines: Rc<Vec<Line>>,
+    revealed: Option<usize>,
+    drawing: bool,
+) -> impl IntoElement {
     kit::on_paint(move |bounds, window, _| {
         for line in lines.iter() {
             let [p, q] = line.route.controls;
@@ -600,7 +620,7 @@ pub(super) fn paint(lines: Rc<Vec<Line>>, drawing: bool) -> impl IntoElement {
                 window,
             );
         }
-        let hover = move |mouse| hit(&lines, mouse - bounds.origin);
+        let hover = move |mouse| hover(&lines, mouse - bounds.origin, revealed);
         let was = hover(window.mouse_position());
         window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, _| {
             if phase.capture() && (drawing || hover(event.position) != was) {
@@ -752,6 +772,22 @@ impl Seen {
         cx.stop_propagation();
         cx.notify();
     }
+}
+
+/// A revealed label stays in front of the cards. Only hover crosses the gap to it.
+/// A real target in the gap takes priority, and presses still use `hit`.
+fn hover(lines: &[Line], at: P, revealed: Option<usize>) -> Option<usize> {
+    revealed
+        .filter(|&i| lines[i].label.contains(&at))
+        .or_else(|| hit(lines, at))
+        .or_else(|| {
+            revealed.filter(|&i| {
+                // The way to the end of the words can cross the edge of a card.
+                let line = &lines[i];
+                let middle = Rect::new(line.route.points[8], Default::default());
+                line.label.union(&middle).contains(&at)
+            })
+        })
 }
 
 pub(super) fn hit(lines: &[Line], at: P) -> Option<usize> {
