@@ -714,10 +714,7 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let Some(folder) = sessions.note_folder() else {
             return message;
         };
-        let words = format!(
-            "Restore the note in “{}”, then press F5.",
-            sessions.saved_folder()
-        );
+        let words = sessions.restore_note_advice();
         let open = kit::OpenFile::Folder(folder.to_owned()).link("restore-session-folder");
         let back = kit::Button::secondary("restore-session-back", "Back to DM screen")
             .icon(icons::HISTORY_BACK)

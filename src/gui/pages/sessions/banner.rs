@@ -8,7 +8,7 @@ use gpui::{
 };
 use theme::{Density, S, XS};
 
-use super::recordings::open_settings;
+use super::{note::Comparison, recordings::open_settings};
 
 fn id(at: usize, label: &str) -> ElementId {
     ElementId::Name(SharedString::from(format!("banner-{at}-{label}")))
@@ -172,7 +172,7 @@ fn files(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) 
 /// Shows or hides both versions over the editor.
 fn compare(root: &SplatRoot, template: bool, seen_at: u64, cx: &Context<SplatRoot>) -> kit::Button {
     let at = usize::from(template);
-    let shown = root.pages.sessions.note.compared[at] == Some(seen_at);
+    let shown = root.pages.sessions.note.compared[at].shows(seen_at);
     let words = match shown {
         true => "Hide comparison",
         false => "Compare changes",
@@ -180,7 +180,11 @@ fn compare(root: &SplatRoot, template: bool, seen_at: u64, cx: &Context<SplatRoo
     kit::Button::quiet("session-draft-compare", words)
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {
-            root.pages.sessions.note.compared[at] = (!shown).then_some(seen_at);
+            root.pages.sessions.note.compared[at] = if shown {
+                Comparison::Hidden
+            } else {
+                Comparison::open(seen_at, None)
+            };
             if template {
                 // The comparison is over the editor, which a narrow page can hide.
                 root.app.sessions.templates_list_only = false;
@@ -212,11 +216,16 @@ fn draft_warning(
         None => format!("Template “{}”", crate::sessions::file_stem(&draft.path)),
     };
     let revision = draft.revision();
+    let previous = match &draft.state {
+        DraftState::Conflict { seen_at, .. } => Some(*seen_at),
+        _ => None,
+    };
     let press = move |act| {
         move |root: &mut SplatRoot| {
             root.app.sessions.draft_act(template, revision, act);
             if let Some((seen, ..)) = root.app.sessions.gv_conflict_texts(template) {
-                root.pages.sessions.note.compared[usize::from(template)] = Some(seen);
+                root.pages.sessions.note.compared[usize::from(template)] =
+                    Comparison::open(seen, previous);
                 if !template {
                     show_note(root);
                 }
@@ -234,7 +243,13 @@ fn draft_warning(
     let message = match &draft.state {
         DraftState::Conflict { seen_at, .. } => {
             let undo = kit::message::undo_choice(RELOAD_DRAFT);
-            let words = format!("{subject} changed on disk. Your draft is safe until you choose. {undo}");
+            let compared = root.pages.sessions.note.compared[usize::from(template)];
+            let words = if compared == Comparison::ChangedAgain(*seen_at) {
+                let why = splat_content_ui::note_draft::CHANGED_AGAIN;
+                format!("{subject} has two versions. {why} {undo}")
+            } else {
+                format!("{subject} changed on disk. Your draft is safe until you choose. {undo}")
+            };
             let visible = template || root.app.sessions.note_visible();
             let compare = visible.then(|| compare(root, template, *seen_at, cx));
             compare

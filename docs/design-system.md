@@ -370,7 +370,7 @@ Read the part's doc comment and its callers. See
 | Filter a search in place | [`TextField::search_for`](../src/gui/kit/field.rs) keeps Clear, focus and Undo. An input method takes Escape before the search or its picker. [`FilterBar::search_actions`](../src/gui/kit/creature_filter.rs) adds search commands to the Filter menu and counts the typed filters. Use `with_shortcuts` to put frequent choices on the bar. Use `counts_help` to explain which entries the counts include | Which words to insert or remove and which entries count |
 | Choose a safe action for Enter | [`PickerSource::preselect`](../src/gui/kit/picker.rs) can select a match, select Create or wait for a choice. Use `suggests` when the rows are suggestions before a word is typed. Use `ranked` to refresh the suggestion after a sync. Use `Answer::Deferred` while the host handles a choice. Use `allow_create` and `create_detail` to control the creation row. Pair `Detail::Path` with `choices_width` to show the destination before Enter and explain when no existing note matches. Use `unusable` to say why a typed name is no choice | Which names are safe to accept, whether creation is available, where it writes, and what has a taken name |
 | Put the usual choices before the others | [`PickerSource::second_part`](../src/gui/kit/picker.rs) draws a heading over the second part when both parts have a match. The arrow keys pass over it | Where the second part starts and what its heading says |
-| Keep names readable in a narrow picker | [`Picker::stacked_rows`](../src/gui/kit/picker.rs) puts the facts below the name and fills the free height like `wide_rows` | Choose the row layout for the available width and supply the facts |
+| Keep names readable in a narrow picker | [`Picker::stacked_rows`](../src/gui/kit/picker.rs) keeps each name and its facts together. Like `wide_rows`, it fills the free height and shows a cut name in full on hover or with the arrow keys | Choose the row layout for the available width and supply the facts |
 | Show a file and template under a creation action | [`Hosted::stacked`](../src/gui/kit/picker.rs) puts the detail below the name | The path and template |
 | Complete a search value | [`Hosted`](../src/gui/kit/picker.rs) keeps typing in the field. Tab into the list to hear its active choice | Which values to suggest and how to insert them |
 | Give a row commands | [`Keys::commands`](../src/gui/kit/key_list.rs) opens the menu above or below the row and names its button from the row | Supply each object's commands. One press of Enter acts once, including from search. Use `RowCommand::rename` and `::copy` for file rows |
@@ -501,7 +501,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Menu that code opens (`menu`) | `menu::row_shortcuts(row, menu_id)` for right-click and the Menu key, `menu::name_menu(name, menu_id, make, window, cx)` for a name with no button for its menu, or `menu::open_popup(id, window, cx)`, then draw `LayerMenu::new(id).top(element).item(MenuItem)` or `menu::layer_for(&id, content, window, cx)` while `menu::is_open(&id, window, cx)`; `.at(point)` for a menu at the pointer; `menu::any_open`, `menu::close_open_popup` | A row's right-click menu, or a question after a roll. It has the kit's keys, outside press and Escape. `top` is a line over the choices |
 | Search suggestions (`layer`) | `layer::suggestions(focused, width, window, cx)`, then `attach(field, &id, fill)` when available | Fits a raised list above or below its field. A press in the list leaves the keyboard with the search. Keep the field in place when the list hides |
 | Raised layer (`menu`, `layer`) | `raised()`; `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::in_window(menu)`, `layer::column_menu(menu, columns)`, `layer::room_start(px)` / `room_end()` | `raised` is the surface of every layer over the page: the fill, the hairline, the corners and the large shadow. Use `menu::floating_bar()` for a toolbar that leaves F6 and Ctrl+Tab active. A layer stays between the sides of its pane; `in_window` lets it use the window. A part that owns a room other than `Pane` and `EdgeColumn` puts `room_start` and `room_end` around its children |
-| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).focus(bool).open_search(bool).title().on_value(shown, button).search_name(..).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).stacked_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. The list announces its active choice, including the fixed last row. A Create row with `Detail::Path` says `No existing note matches.` when the search finds nothing. With `choices_width`, a long path for the active Create row wraps under the search. `Detail::Suffix` keeps a folder or number beside a cut name. Cut a long suffix at its start. Use `stacked_rows` to put the facts under the name. Use `open_search(true)` as a form opens to show the choice and focus its search. Escape returns to the choice. See [Pickers](#pickers) |
+| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).focus(bool).open_search(bool).title().on_value(shown, button).search_name(..).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).stacked_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. The list announces its active choice, including the fixed last row. A Create row with `Detail::Path` says `No existing note matches.` when the search finds nothing. With `choices_width`, a long path for the active Create row wraps under the search. `Detail::Suffix` keeps a folder or number beside a cut name. Cut a long suffix at its start. Use `stacked_rows` to put the facts under the name with `S` before the next name. With `wide_rows` and `stacked_rows`, the active title has a keyboard hint when cut. Use `open_search(true)` as a form opens to show the choice and focus its search. Escape returns to the choice. See [Pickers](#pickers) |
 | Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_kind(label, action)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(cx)` | The list of a picker without its frame |
 | World type and place (`world_type`) | `world_type::menu_for(id, Action::{Field, Choose, Change, Create}, window, cx, pick)`, `world_type::place(id, Place, index, source, cx, pick)` | The same descriptions in World, Lookup and canvas. `Another type` searches the campaign types and takes a new one. Creation shows the folder and any campaign template. Keep an unavailable parent visible by name until the DM clears or replaces it |
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).keeps_room(bool).search_actions(element, count).counts_help(words).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, one row of challenge ratings), a chip for each chosen value, and Clear filters. `FilterBar::with_shortcuts(id, &filter, choices, &[..], window, cx)` moves selected facts from Filter to their own menus with the same choices. `counts_help` puts the scope of the counts above the choices in either menu. `fits(Some(rating))` starts the challenge ratings with `Fits the party`. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. `beside` puts the page's controls in the line of the button and gives the chips the next line; `below` keeps that line without a chip. `keeps_room(true)` gives the button the room of a count up to 9, so that a filter does not move the controls: ask `FilterBar::room_beside(room, window)` if they still fit. The caller keeps the filter |
@@ -710,7 +710,9 @@ layer. `Hosted` is the same list beside a field that the page owns.
   `wide_rows(width)` gives each object one line and the list the free height. There `PickerSource::sides` puts short facts at the right edge and
   names a group of rows in a column at the left, beside its first row. Use no heading line between rows: it
   would move them while the search changes. For a narrow list use `stacked_rows(width)` to put the facts and
-  any detail under the name. Give every row the same height, even when one of the facts is absent.
+  any detail under the name. Leave `S` between pairs. Give every row the same height, even when one of the
+  facts is absent. In either layout, show a cut name in full when the pointer rests over the name or
+  the keyboard moves to the row. Leave its facts in view during keyboard use.
 - **World type** lists the built-in types. `Another type` searches the campaign's own types and takes a
   new one. It says why a word cannot be a type. When a parent is not available, keep it visible by name until the DM clears or replaces it.
 
@@ -1648,7 +1650,9 @@ the first difference, with context above, and follows the draft as the DM types.
   stands between Previous and Next. `Copy change` copies one side of the change.
 - Notes use the prose face, up to `READER_MEASURE` for each side. Sources use `Mono` and the available width.
 - In a session note, a template and World text, `Compare changes` and `Hide comparison` open and close it, and
-  the editor keeps its place below. In the encounter editor, one line for each part that differs says it in the
+  the editor keeps its place below. If a session note or template changes again before the DM chooses,
+  use the same warning to explain why the comparison now shows a newer version of the file.
+  In the encounter editor, one line for each part that differs says it in the
   DM's words (`your draft says “…”; the file says “…”.`). Under `Compare source text`, show the file on the
   left and the original draft on the right (`file_first`).
 
@@ -4110,13 +4114,15 @@ that lost its access, a failed read or a conflict affects only its own row.
 
 A session folder can have notes that Splat did not make, for example in an Obsidian vault. While the campaign has
 no session, the Session page lists them all in a box that scrolls: number, date, title and the file with its
-folder. A long path keeps its end, so the name of the file stays in view. `Use them as sessions` stands under
+folder. The list uses the width of the page. A long path keeps its end, so the file name
+stays in view. `Use them as sessions` stands under
 it, before `New session…`. Splat writes only on the press.
 
 - The values come from the name of the file (`sessions/old_notes.rs`). A name gives a number when it is one, starts
   with `Session`, `Sitzung` or `S` and one, or starts with one and a separator (`12 - The Mill`). A date with the
   year first is a date, wherever it stands. In doubt, as in `12 March 2024`, `2024 Mill` or `100 NPC names`, there is
-  no number, and the row says `World note`. A number that two files give says `twice`.
+  no number, and the row says `World note`. When a number repeats, each row says `twice` for a pair
+  or gives the number of files for a larger group.
 - The list has no file of Splat's own, such as `Timeline.md`, and no copy that a sync tool made after a conflict.
 - When no name gives a number, the page says which names do.
 - The act adds `session_id`, `session_number`, `session_title` and `session_date`. A property that the note has
@@ -4128,6 +4134,8 @@ it, before `New session…`. Splat writes only on the press.
   words typed while the files change.
 - More than 100 files are written on another thread, and the page says so in the place of the buttons.
   While Undo removes session IDs, play, recording and new event links wait only for those sessions.
+  When the write ends, clear that wait from the recording shortcut and page messages. Keep any
+  newer message, result or Undo.
   The DM can stop a recording, add an event with no session or choose another session.
   Undo and Redo check each session link they would put back. If a session has gone, a change of
   session leaves the event where it is. To undo a deletion, the DM can restore the original session
@@ -4184,7 +4192,8 @@ there is room.
 
 - **Compare** shows another session, read-only (Ctrl+Shift+P chooses it; Alt+Page Up and Alt+Page Down step to
   an older or a newer one). It starts at the preceding session. Each draft keeps its comparison and each
-  reference its scroll position. In a narrow panel, each choice has the stage and date on a second line.
+  reference its scroll position. In a narrow panel, keep each stage and date close to the title above it.
+  Hover over a cut title or move to it with the arrows to read the full name before choosing.
   The picker is the title: a first heading that repeats its words does not show, and
   **Last time** leaves its line to **Carry over** while the panel shows that session. **Open** opens the reference for editing, at the current Find match. A change
   of the reference moves neither the draft nor the session in play.
@@ -4307,7 +4316,10 @@ and in the result. Keep wrapped help closer to its choice (`XS`) than to the nex
 Use paths from the session folder in the choices, result, Undo and deletion question.
 If a Session link in Timeline.md would move an event to another session or lose its session, keep both
 files as they are. Name the file to rename. Show which file each affected Session link must name
-before the DM tries again.
+before the DM tries again. When two sessions would have that link name, give both paths and ask
+for a unique name first. Keep links to the other session unchanged. If an Undo still holds the
+earlier draft, name the Undo. With duplicate files, move the other copies out of the session
+folder for now and press F5 before using the Undo.
 Before Undo removes a session ID, check the files and the open drafts. Keep the ID if play, a recording,
 a processing job, a scene draft, a tracker change or a Timeline event still needs it. A fight started from
 the plan needs that session’s ID until the fight ends, even if the DM pauses during setup. Apply the same
@@ -4912,6 +4924,7 @@ one session that every tile reads:
   During play it moves to Notes while that panel is open. While **Resume session** waits after a
   restart, it stays under the bar. Both routes go to the missing session. A single message names
   the session and folder, offers **Open folder** and **Back to DM screen**, and says how to refresh.
+  During play, the **Notes** hint and Ctrl+J on that page give the same repair.
 - The Fights tile, the bar, `⋯` and **Start fight** in Lookup start a fight by one act (`screen::start_fight`)
   unless the [session choice](#preparing-a-session) comes first. Before
   play it takes the session of the bar in play, at the section on the screen, and the page of the fight says
@@ -4920,6 +4933,8 @@ one session that every tile reads:
 - During play the bar offers only a paused fight that started or went on in that session. Older ones stay in Encounters. Before play it
   offers each one. `Resume fight · <name>` is for one. `Paused fights N` is a menu with the name, the round and
   the time of each, and `⋯` has a line for each. Resume runs the same checks as the plan and says why it refuses.
+  While Undo removes the session ID, the button and menu item give the same reason as the bar.
+  Check again on the press.
 - A file that Splat cannot read shows its fault under the bar, in the place of the grid.
 - **Play session** on the Session page opens the DM screen. A fight or a recording that starts on another page
   starts play too.

@@ -673,11 +673,16 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>, HashSet<String>) {
     (rows, flags, duplicates)
 }
 
+/// The file name, without its folder and extension, as Timeline compares it.
+pub fn session_link_key(stem: &str) -> String {
+    stem.to_ascii_lowercase()
+}
+
 fn resolve_links(rows: &mut [Row], sessions: &BTreeMap<Uuid, String>, flags: &mut Vec<Flag>) {
     let mut names = HashMap::new();
     for (&id, name) in sessions {
         names
-            .entry(name.to_ascii_lowercase())
+            .entry(session_link_key(name))
             .and_modify(|only| *only = None)
             .or_insert(Some(id));
     }
@@ -692,7 +697,7 @@ fn resolve_links(rows: &mut [Row], sessions: &BTreeMap<Uuid, String>, flags: &mu
             }
             let target = Inside::whole(value).unwrap_or(Inside::of(value)).target;
             let target = target.trim_end_matches(".md");
-            match names.get(&target.to_ascii_lowercase()) {
+            match names.get(&session_link_key(target)) {
                 Some(&Some(id)) if !gone => session = Some(id),
                 _ => flags.push(Flag::new(
                     line.line,

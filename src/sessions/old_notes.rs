@@ -22,8 +22,8 @@ pub struct OldNote {
     pub number: Option<u32>,
     pub date: Option<String>,
     pub title: String,
-    /// Another file gives the same number.
-    pub twice: bool,
+    /// How many files give this number. Zero for an unnumbered note.
+    pub uses: usize,
 }
 
 /// The first date with the year first, and the words without it. In another order the day and the
@@ -125,7 +125,7 @@ impl OldNotes {
                     number,
                     date,
                     title: title.unwrap_or(name).to_owned(),
-                    twice: false,
+                    uses: 0,
                     file: file.to_string_lossy().into_owned(),
                     path,
                     seen,
@@ -138,8 +138,8 @@ impl OldNotes {
         });
         let count = rows.partition_point(|row| row.number.is_some());
         for same in rows[..count].chunk_by_mut(|a, b| a.number == b.number) {
-            let twice = same.len() > 1;
-            same.iter_mut().for_each(|row| row.twice = twice);
+            let count = same.len();
+            same.iter_mut().for_each(|row| row.uses = count);
         }
         let rows = rows.into();
         Self { rows, count }
@@ -438,9 +438,10 @@ impl Sessions {
         for path in &paths {
             folders.check_note(path)?;
         }
-        if self.draft_affected(|path, _| ours(path)) {
-            return Err("Save or discard this draft to undo.".to_owned());
-        }
+        self.check_drafts(
+            |path, _| ours(path),
+            || "Save or discard this draft to undo.".to_owned(),
+        )?;
         if let Some(path) = files.saved_since() {
             let file = path.file_name().unwrap_or_default().to_string_lossy();
             return Err(format!("{file} has new words since then. No note changed."));
@@ -527,7 +528,7 @@ mod tests {
             "S1 (Mira's conflicted copy 2024-03-12)",
             "S1 (Conflicted copy laptop 202403121530)",
         ]);
-        let found: Vec<_> = rows.iter().map(|row| (row.number, row.twice)).collect();
+        let found: Vec<_> = rows.iter().map(|row| (row.number, row.uses > 1)).collect();
         let (one, two) = ((Some(1), false), (Some(2), true));
         assert_eq!(found, [one, two, two, (Some(10), false), (None, false)]);
         let arcs = self::rows(&["Arc 1/S1", "Arc 2/S1"]);

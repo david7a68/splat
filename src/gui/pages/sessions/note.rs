@@ -38,6 +38,29 @@ pub(crate) enum Was {
     Elsewhere,
 }
 
+/// A warning about a second edit belongs to exactly one version of the file.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Comparison {
+    #[default]
+    Hidden,
+    Viewing(u64),
+    ChangedAgain(u64),
+}
+
+impl Comparison {
+    pub(super) fn shows(self, file: u64) -> bool {
+        matches!(self, Self::Viewing(at) | Self::ChangedAgain(at) if at == file)
+    }
+
+    pub(super) fn open(file: u64, previous: Option<u64>) -> Self {
+        if previous.is_some_and(|was| was != file) {
+            Self::ChangedAgain(file)
+        } else {
+            Self::Viewing(file)
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     was: Was,
@@ -52,7 +75,7 @@ pub(crate) struct State {
     left_keys: LeftKeys,
     previews: Memo<Revision, PreviewRows>,
     /// The conflicts that show a comparison: the note's and the template's.
-    pub(super) compared: [Option<u64>; 2],
+    pub(super) compared: [Comparison; 2],
     page_text: Option<PageText>,
     #[cfg(test)]
     pub(crate) platform_text: Option<kit::NoteHandle>,
@@ -689,10 +712,10 @@ pub(super) fn with_comparison(
     let at = usize::from(template);
     let compared = &mut root.pages.sessions.note.compared[at];
     let Some((seen_at, draft, disk)) = root.app.sessions.gv_conflict_texts(template) else {
-        *compared = None;
+        *compared = Comparison::Hidden;
         return editor;
     };
-    if *compared != Some(seen_at) {
+    if !compared.shows(seen_at) {
         return editor;
     }
     let lines = draft.lines().count().max(disk.lines().count()) + 4;

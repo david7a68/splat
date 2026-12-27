@@ -48,10 +48,10 @@ pub struct SessionLink {
 pub struct RemovingSessions(HashSet<Uuid>);
 
 impl RemovingSessions {
+    pub const WAIT: &str = "Wait for Undo to finish with this session.";
+
     pub fn blocked(&self, session: Uuid) -> Option<&'static str> {
-        self.0
-            .contains(&session)
-            .then_some("Wait for Undo to finish with this session.")
+        self.0.contains(&session).then_some(Self::WAIT)
     }
 }
 

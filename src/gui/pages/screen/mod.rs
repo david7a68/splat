@@ -799,12 +799,13 @@ fn measure_page(root: &SplatRoot) -> impl IntoElement + use<> {
 /// The bar over the grid. Arrange takes its height, so no tile moves when it begins.
 fn play_bar(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let page = root.page_width(window, cx);
+    let on = root.app.sessions.on_screen();
     // During play the bar offers no new session, so Ctrl+N has no act.
-    if !matches!(root.app.sessions.on_screen(), OnScreen::Playing(_)) {
+    if !matches!(on, OnScreen::Playing(_)) {
         let press = kit::on_act(cx, planner::start_new_session);
         kit::new_key::claim("New session", press, window, cx);
     }
-    let bar = planner::play_bar(root, page, cx);
+    let bar = planner::play_bar(root, on, page, cx);
     let height = root.pages.screen.play_height.clone();
     let measure = kit::on_prepaint(move |bounds, _, _| height.set(bounds.size.height));
     let bar = div().relative().flex_none().child(bar);
@@ -863,9 +864,13 @@ pub(super) struct Paused {
 impl Paused {
     /// During play only the fights that started or went on in its session, as in the tile: an old
     /// one stays in Encounters.
-    pub(super) fn all(root: &SplatRoot) -> Vec<Self> {
+    pub(super) fn all(root: &SplatRoot, on: OnScreen) -> Vec<Self> {
         let app = &root.app;
-        let played = app.sessions.explicit_play();
+        let (played, wait) = match on {
+            OnScreen::Playing(id) => (Some(id), None),
+            OnScreen::Next(id) => (None, app.sessions.session_use_blocked(id)),
+            OnScreen::Nothing => (None, None),
+        };
         let of_play = |run: &&SavedRunInfo| {
             let of_session = |id| app.timeline.run_is_in(id, played);
             played.is_none() || run.id.is_some_and(of_session)
@@ -875,10 +880,11 @@ impl Paused {
             let target = run.target();
             let saved = run.saved_at.map(splat_party::party::calendar_time);
             let state = [run.state_words(false)].into_iter().chain(saved);
+            let blocked = app.encounters.fight_blocked(run.source, Some(&target));
             Self {
                 name: run.encounter.clone(),
                 state: state.collect::<Vec<_>>().join(" · "),
-                blocked: app.encounters.fight_blocked(run.source, Some(&target)),
+                blocked: blocked.or_else(|| wait.map(str::to_owned)),
                 target,
             }
         });
@@ -912,8 +918,12 @@ impl Paused {
 const FIGHT_WIDTH: Pixels = px(240.);
 
 /// One paused fight as a button, and more of them as a menu.
-pub(super) fn resume_part(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyElement> {
-    let mut paused = Paused::all(root);
+pub(super) fn resume_part(
+    root: &SplatRoot,
+    on: OnScreen,
+    cx: &Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let mut paused = Paused::all(root, on);
     if paused.len() < 2 {
         let button = paused.pop()?.button(cx).density(Density::Read);
         return Some(div().max_w(FIGHT_WIDTH).child(button).into_any_element());

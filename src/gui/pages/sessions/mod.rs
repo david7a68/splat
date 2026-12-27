@@ -72,16 +72,33 @@ fn id(words: impl std::fmt::Display) -> gpui::ElementId {
 }
 
 pub(crate) fn poll(root: &mut SplatRoot) {
+    // An unrelated refusal or shortcut may have taken the place of the wait.
+    fn end_wait<W>(acts: &mut Acts<W>, why: &str) {
+        if acts.refusal() == Some(why) {
+            acts.take_refusal();
+        }
+    }
+    if root.app.sessions.used_old_notes().is_some() {
+        let why = crate::timeline::RemovingSessions::WAIT;
+        let app = &mut root.app;
+        end_wait(&mut app.sessions.acts, why);
+        end_wait(&mut app.timeline.acts, why);
+        root.undo
+            .notice
+            .take_if(|words| *words == crate::gui::keys::nothing_recording(why));
+        // A late fight press can report the same wait on the page that sent it.
+        let fight = crate::sessions::page::play::fight_refusal(why);
+        end_wait(&mut app.sessions.acts, &fight);
+        end_wait(&mut app.screen.acts, &fight);
+        end_wait(&mut app.encounters.acts, &fight);
+        if let Some(run) = app.encounters.run_mut() {
+            run.notice.take_if(|words| *words == fight);
+        }
+    }
     planner::follow_play(root);
     let now = locked(root);
     let previous = std::mem::replace(&mut root.pages.sessions.waiting, now);
     if let Some(why) = previous.filter(|_| now.is_none()) {
-        // A different refusal can have taken its place on either page.
-        fn end_wait<W>(acts: &mut Acts<W>, why: &str) {
-            if acts.refusal() == Some(why) {
-                acts.take_refusal();
-            }
-        }
         end_wait(&mut root.app.sessions.acts, why);
         end_wait(&mut root.app.screen.acts, why);
     }
@@ -449,7 +466,7 @@ fn edit_folder(cx: &Context<SplatRoot>) -> kit::Button {
 fn old_note_line(row: gpui::Div, [number, date, title, file]: [gpui::Div; 4]) -> gpui::Div {
     row.w_full()
         .gap(theme::S)
-        .child(number.w(theme::L * 5.).flex_none())
+        .child(number.w(theme::L * 8.).flex_none())
         .child(date.w(theme::L * 5.).flex_none())
         .child(title.flex_1().min_w_0())
         .child(file.flex_1().flex_grow(2.).min_w_0())
@@ -482,8 +499,11 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         let cell = |words: String| kit::text::one_line(theme::Type::Small, c.muted, words);
         let number = match row.number {
             None => cell("World note".to_owned()),
-            Some(n) if row.twice => {
-                let words = format!("{n} · twice");
+            Some(n) if row.uses > 1 => {
+                let words = match row.uses {
+                    2 => format!("{n} · twice"),
+                    count => format!("{n} · {count} files"),
+                };
                 kit::text::one_line(theme::Type::Body, c.result.warning, words)
             }
             Some(n) => kit::text::one_line(theme::Type::Body, c.text, n.to_string()),
@@ -537,20 +557,16 @@ fn old_notes(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
             OLD_NOTES,
         ),
     };
-    let body = kit::v_flex()
-        .w_full()
+    let detail = crate::Page::Sessions.says(Some(then));
+    let intro = kit::empty_state(icons::SESSIONS, title, detail, None::<gpui::Div>);
+    kit::v_flex()
+        .size_full()
         .gap(theme::XS)
+        .child(intro.pb(theme::S))
         .child(heads)
         .child(list)
-        .child(acts.pt(theme::S).min_h(theme::Density::Read.control()));
-    super::page_empty(
-        crate::Page::Sessions,
-        icons::SESSIONS,
-        title,
-        Some(then),
-        body,
-    )
-    .into_any_element()
+        .child(acts.pt(theme::S).min_h(theme::Density::Read.control()))
+        .into_any_element()
 }
 
 const OLD_NOTES: &str = "Splat adds the number, the date and the title in this list to each note as \

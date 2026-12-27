@@ -122,6 +122,10 @@ pub(super) const PLAY: &str = "play";
 pub(super) const NOT_OPEN: &str = "Splat could not open this session.";
 pub(super) const NO_FILE: &str = "Splat cannot find this note.";
 
+pub fn fight_refusal(why: &str) -> String {
+    format!("The fight did not start. {why}")
+}
+
 /// The session that goes in play with a fight, checked by `play_with_fight`.
 pub struct FightPlays(Resume);
 
@@ -637,7 +641,7 @@ impl Sessions {
                 if self.form.is_none() {
                     self.follow_note_path();
                 }
-                return Err(format!("The fight did not start. {why}"));
+                return Err(fight_refusal(&why));
             }
         }
         Ok(())
@@ -649,7 +653,7 @@ impl Sessions {
             return Ok(None);
         }
         let label = self.can_play(id);
-        let label = label.map_err(|why| format!("The fight did not start. {why}"))?;
+        let label = label.map_err(|why| fight_refusal(&why))?;
         Ok(Some(FightPlays(self.start_of(id, label))))
     }
 

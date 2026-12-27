@@ -726,6 +726,34 @@ fn a_missing_session_has_one_way_to_repair_and_return() {
         assert_eq!(shell.selected_session(), Some(played), "the missing note");
         assert!(!shell.notes_open());
         shell.expect_contains("then press F5");
+
+        let repair = "Restore the note in “Sessions”, then press F5.";
+        let replies = |shell: &mut Shell| {
+            shell
+                .texts()
+                .iter()
+                .filter(|(words, _)| words.contains(repair))
+                .count()
+        };
+        assert_eq!(replies(shell), 1, "the page itself");
+        let notes = shell.expect_unclipped("id:nav-notes");
+        shell.hint_at(notes.center(), repair);
+        assert_eq!(replies(shell), 2, "the Notes hint agrees with the page");
+        shell.hint_at(
+            folder.center(),
+            &file.parent().unwrap().display().to_string(),
+        );
+        shell.press("ctrl-j");
+        assert_eq!(replies(shell), 2, "Ctrl+J names the same repair");
+        shell.expect_absent("Choose a session to play", "play is still in progress");
+        assert_eq!(shell.selected_session(), Some(played));
+        assert_eq!(
+            shell.read_app(|app| app.sessions.explicit_play()),
+            Some(played)
+        );
+        shell.expect_unclipped("Open folder");
+        shell.expect_unclipped("Back to DM screen");
+        shell.capture_layout("screen-session-notes-away");
         space
     });
     assert!(size.minimum.height < size.narrow.height && size.desktop.height < size.tall.height);

@@ -1419,6 +1419,7 @@ fn a_conflict_keeps_both_versions() {
         std::fs::write(&path, &later).unwrap();
         shell.click("Use disk version");
         shell.settle();
+        shell.expect_contains("The file changed again. Nothing was written.");
         shell.expect_note(&draft, "a second sync must not discard the draft");
         assert_eq!(std::fs::read(&path).unwrap(), later);
         shell.expect_unclipped("Session note comparison");
@@ -1433,6 +1434,7 @@ fn a_conflict_keeps_both_versions() {
         shell.expect_unclipped("Session note comparison");
         shell.click("Use disk version");
         assert!(note_words(&mut shell).contains("Written in Obsidian."));
+        assert!(!shell.has_text(|words| words.contains("The file changed again.")));
         assert!(
             note_has_keyboard(&mut shell, panel),
             "the DM goes on writing"
@@ -1459,6 +1461,7 @@ fn a_conflict_keeps_both_versions() {
             shell.settle();
             shell.expect_unclipped("Session note comparison");
             shell.expect_words("A different watch.");
+            shell.expect_contains("The file changed again. Nothing was written.");
             shell.expect_note(&draft, "the closed panel reopens on the same draft");
             assert_eq!(std::fs::read(&path).unwrap(), later);
             shell.capture("session-conflict__panel-reopened__960x640");
@@ -1469,6 +1472,7 @@ fn a_conflict_keeps_both_versions() {
         shell.click("Overwrite with my draft");
         shell.settle();
         assert_eq!(std::fs::read(&path).unwrap(), newer);
+        shell.expect_contains("The file changed again. Nothing was written.");
         shell.expect_note(&draft, "a refused overwrite keeps the draft");
         shell.expect_unclipped("Session note comparison");
         assert!(has_words(&mut shell, "New departure."));
@@ -1514,8 +1518,19 @@ fn a_template_conflict_is_its_own() {
     let draft = shell.clipboard_text().unwrap();
     let mut disk = std::fs::read_to_string(&file).unwrap();
     let words = |app: &crate::Splat| app.sessions.editor_draft(true).unwrap().body.to_string();
+    disk.push_str("\nMoor by the gate.");
+    std::fs::write(&file, &disk).unwrap();
+    shell.click("Use disk version");
+    shell.settle();
+    shell.expect_unclipped("Template comparison");
+    shell.expect_contains("The file changed again. Nothing was written.");
+    shell.expect_contains("Moor by the gate.");
+    assert_eq!(shell.read_app(words), draft);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), disk);
+    shell.capture("template-conflict__changed-again__1200x800");
     for narrow in [false, true] {
         shell.click("Use disk version");
+        assert!(!shell.has_text(|words| words.contains("The file changed again.")));
         if narrow {
             shell.click("Lookup");
             shell.resize(960., 640.);
@@ -1540,6 +1555,7 @@ fn a_template_conflict_is_its_own() {
             shell.settle();
             shell.expect_unclipped("Template comparison");
             shell.expect_contains("The river rises.");
+            shell.expect_contains("The file changed again. Nothing was written.");
             assert_eq!(shell.read_app(words), draft);
             assert_eq!(std::fs::read_to_string(&file).unwrap(), disk);
             shell.capture("template-conflict__overwrite-refused__960x640");
@@ -3096,6 +3112,91 @@ fn the_header_keeps_its_place_in_each_state() {
     }
 }
 
+/// Mouse and keyboard both identify each planned session before choosing it.
+#[test]
+fn the_comparison_picker_shows_the_end_of_long_titles() {
+    let views = crate::gui::harness::layouts("session-picker-end", Seed::Campaign, |shell| {
+        weekly_sessions(shell, 4);
+        let folder = crate::sessions::folder(&shell.campaign()).unwrap();
+        let end = |n| {
+            if n == 4 {
+                "the north gate"
+            } else {
+                "the east gate"
+            }
+        };
+        let title = |n| {
+            format!(
+                "The last meeting of the harbour council about the road to {}",
+                end(n)
+            )
+        };
+        let label = |n| format!("Session {n}: {}", title(n));
+        for n in [3, 4] {
+            let path = folder.join(format!("{n}.md"));
+            let words = std::fs::read_to_string(&path).unwrap();
+            let words = words
+                .replace(&format!("Night {n}"), &title(n))
+                .replace("2024-", "2030-");
+            std::fs::write(path, words).unwrap();
+        }
+        shell.refresh_sessions();
+        let open = Some(uuid::Uuid::from_u128(2));
+        shell.open_session(open);
+        shell.click("Session");
+        shell.press("ctrl-shift-p");
+        let list = shell.expect_unclipped("Comparison session choices");
+        let where_title = |shell: &mut Shell, n| {
+            let prefix = format!("Session {n}:");
+            let shown = shell.drawn_words();
+            shown
+                .into_iter()
+                .find(|(text, at)| text.starts_with(&prefix) && list.contains(&at.center()))
+                .unwrap()
+        };
+        // A cut label and a cut hint can both report the whole string. Read the painted words.
+        let says = |shell: &mut Shell, n| {
+            shell
+                .drawn_words()
+                .iter()
+                .any(|(words, _)| words == &label(n))
+        };
+        let keys = [3, 4].map(|n| {
+            shell.press("up");
+            shell.expect_focus("Find a session to compare");
+            if n == 4 {
+                shell.capture_layout("session-picker-end__keys");
+            }
+            says(shell, n)
+        });
+        let mouse = [4, 3].map(|n| {
+            let at = where_title(shell, n).1.center();
+            shell.hint_at(at, &label(n));
+            if n == 3 {
+                shell.capture_layout("session-picker-end__mouse");
+            }
+            says(shell, n)
+        });
+        let east = where_title(shell, 3).1.center();
+        shell.click_at(east);
+        shell.expect_words(&label(3));
+        shell.press("ctrl-shift-p up enter");
+        shell.expect_words(&label(4));
+        assert_eq!(shell.selected_session(), open);
+        (keys, mouse)
+    });
+    for view in [
+        views.minimum,
+        views.narrow,
+        views.compact,
+        views.desktop,
+        views.tall,
+        views.full_4k,
+    ] {
+        assert_eq!(view, ([true; 2], [true; 2]), "{views:?}");
+    }
+}
+
 /// The title picker gives each session one line and uses the free height. A search moves no row
 /// to the side and opens no gap for a month.
 #[test]
@@ -3183,9 +3284,14 @@ fn the_session_picker_fills_the_window_and_keeps_its_rows_in_place() {
                 .iter()
                 .filter(|(at, _)| at.bottom() <= list.bottom())
                 .count();
-            (complete, title.top() < date.top() - px(4.))
+            let stacked = title.top() < date.top() - px(4.);
+            let gap = stacked.then(|| {
+                let next = inside("Session 43: Night 43");
+                (next.top() - date.bottom()) - (date.top() - title.bottom())
+            });
+            (complete, stacked, gap)
         };
-        let (complete, stacked) = inspect(shell, "session-comparison-picker");
+        let (complete, stacked, gap) = inspect(shell, "session-comparison-picker");
         shell.expect_accessible_focus("Find a session to compare");
         shell.press("tab down");
         shell.expect_accessible_focus("Session 38: Night 38 · 2024-09-18");
@@ -3194,12 +3300,20 @@ fn the_session_picker_fills_the_window_and_keeps_its_rows_in_place() {
         assert_eq!(shell.selected_session(), Some(uuid::Uuid::from_u128(40)));
         // A new draft has no session to omit, but it has the same narrow reader.
         shell.press("ctrl-n ctrl-shift-p");
-        let (available, new_stacked) = inspect(shell, "session-new-comparison-picker");
+        let (available, new_stacked, new_gap) = inspect(shell, "session-new-comparison-picker");
         assert!(available >= complete);
         assert_eq!(new_stacked, stacked);
-        (header_rows, complete, stacked)
+        (header_rows, complete, stacked, gap, new_gap)
     });
-    let count = views.map(|m| m.1);
+    let count = views.map(|view| {
+        for gap in [view.3, view.4].into_iter().flatten() {
+            assert!(
+                gap >= crate::gui::theme::S,
+                "each date belongs to its own title, {views:?}"
+            );
+        }
+        view.1
+    });
     assert!(
         count.minimum < count.narrow && count.narrow < count.desktop,
         "{count:?}"
@@ -3953,12 +4067,14 @@ fn the_notes_of_a_vault_become_sessions() {
         files.map(|(name, _)| std::fs::read_to_string(folder.join(name)).unwrap())
     };
     let before = files.map(|(_, words)| words.to_owned());
-    let rows = crate::gui::harness::layouts("vault-sessions-page", Seed::Campaign, |shell| {
+    let views = crate::gui::harness::layouts("vault-sessions-page", Seed::Campaign, |shell| {
         let folder = vault(shell);
         (0..60).for_each(|n| std::fs::write(folder.join(format!("Place {n}.md")), "").unwrap());
         let arc = folder.join("Arc 1 - The long road to the gates of Kaun");
         std::fs::create_dir_all(&arc).unwrap();
         std::fs::write(arc.join("Oaths.md"), "").unwrap();
+        let treaty = "Treaty between the riverside cities of Kaun and the seven northern kingdoms over the tribute of the pearl divers at Low Quay";
+        std::fs::write(arc.join(format!("{treaty}.md")), "").unwrap();
         let long = "Barges on the road to Kaun.md";
         std::fs::write(folder.join(long), "").unwrap();
         shell.refresh_sessions();
@@ -3990,12 +4106,29 @@ fn the_notes_of_a_vault_become_sessions() {
         let drawn = shell.drawn_words();
         assert!(drawn.iter().any(|(words, _)| words.ends_with("Oaths.md")));
         assert!(drawn.iter().any(|(words, _)| words == long), "{drawn:?}");
+        let treaty = drawn
+            .iter()
+            .find(|(words, _)| words.starts_with("Treaty"))
+            .unwrap();
+        let full_title = drawn
+            .iter()
+            .any(|(words, _)| words == "Barges on the road to Kaun");
+        let full_path = drawn
+            .iter()
+            .any(|(words, _)| words.starts_with("Arc 1") && words.ends_with("Oaths.md"));
         let texts = shell.texts();
-        texts
+        let count = texts
             .iter()
             .filter(|(text, _)| text == "World note")
-            .count()
+            .count();
+        (count, treaty.0.chars().count(), full_title && full_path)
     });
+    assert!(views.compact.2, "the full title and path at 1200 × 800");
+    assert!(
+        views.compact.1 < views.desktop.1 && views.desktop.1 < views.full_4k.1,
+        "{views:?}"
+    );
+    let rows = views.map(|view| view.0);
     assert!(rows.minimum < rows.compact && rows.compact < rows.desktop);
     assert!(rows.desktop < rows.full_4k, "height shows more notes");
 
@@ -6950,6 +7083,31 @@ pub(crate) fn add_mill(shell: &mut Shell) -> (uuid::Uuid, std::path::PathBuf, St
 pub(crate) const WAIT_FOR_UNDO: &str = "Wait for Undo to finish with this session.";
 
 #[test]
+fn a_recording_shortcut_only_waits_while_undo_writes() {
+    for other in [false, true] {
+        let mut shell = converted_vault("vault-record-shortcut");
+        let mill = other.then(|| add_mill(&mut shell).0);
+        let finish = shell.hold_session_undo();
+        shell.press("ctrl-shift-r");
+        shell.expect_contains(&format!("Nothing is recording. {WAIT_FOR_UNDO}"));
+        let ready = "Nothing is recording. To start, choose Record on the Session page.";
+        if let Some(mill) = mill {
+            shell.open_session(Some(mill));
+            shell.press("ctrl-shift-r");
+            shell.expect_words(ready);
+        }
+        finish(&mut shell);
+        if other {
+            shell.expect_words(ready);
+        } else {
+            shell.capture("vault-record-shortcut__finished__1200x800");
+        }
+        assert!(!shell.has_text(|words| words.contains(WAIT_FOR_UNDO)));
+        assert!(!is_recording(&mut shell));
+    }
+}
+
+#[test]
 fn a_recording_choice_waits_until_a_refused_undo_finishes() {
     let mut shell = converted_vault("vault-choice");
     let ford = shell.selected_session().unwrap();
@@ -7103,6 +7261,22 @@ fn many_notes_of_a_vault_become_sessions() {
     shell.expect_words("201 notes in Sessions are not sessions yet");
     shell.expect_words("7 · twice");
     shell.capture("vault-many__02-list__1200x800");
+    let third = folder.join("7 - Ferry.md");
+    std::fs::write(&third, "A crossing.\n").unwrap();
+    shell.refresh_sessions();
+    let drawn = shell.drawn_words();
+    assert_eq!(
+        drawn
+            .iter()
+            .filter(|(text, _)| text == "7 · 3 files")
+            .count(),
+        3,
+        "{drawn:?}"
+    );
+    shell.capture("vault-many__three-files__1200x800");
+    std::fs::remove_file(&third).unwrap();
+    shell.refresh_sessions();
+    shell.expect_words("7 · twice");
     let sessions = |shell: &mut Shell| shell.read_app(|app| app.sessions.gv_notes().len());
     shell.update(|root, window, cx| {
         root.app.sessions.use_old_notes();
@@ -7113,6 +7287,7 @@ fn many_notes_of_a_vault_become_sessions() {
     assert_eq!(sessions(&mut shell), 201);
     assert!(note_has_keyboard(&mut shell, false));
     shell.screen_reader();
+    let late_press = crate::gui::pages::screen::tests::resume_shown(&mut shell);
     let finish = shell.hold_session_undo();
     for name in ["Record this session", "Play session"] {
         shell.expect_unclipped(name);
@@ -7138,7 +7313,22 @@ fn many_notes_of_a_vault_become_sessions() {
     shell.click("id:session-play");
     assert_eq!(shell.read_app(|app| app.sessions.in_play()), None);
     shell.capture("vault-many__play-waits__1200x800");
+    shell.resize(1920., 1080.);
+    shell.expect_unclipped("id:play-resume");
+    shell.capture("vault-many__resume-waits__1920x1080");
+    let resume = shell.accessible("Button", "Resume fight");
+    assert_eq!(resume["description"], WAIT_FOR_UNDO);
     shell.click("id:play-resume");
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    shell.resize(960., 640.);
+    shell.click("More actions for this session");
+    let resume = shell.target_starting("Resume fight · ");
+    shell.expect_unclipped(Query::menu(&resume));
+    shell.accessible("MenuItem", &format!("{resume}. {WAIT_FOR_UNDO}"));
+    shell.capture("vault-many__resume-menu__960x640");
+    shell.press("escape");
+    shell.resize(1200., 800.);
+    late_press(&mut shell);
     shell.expect_contains(&format!("The fight did not start. {WAIT_FOR_UNDO}"));
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     assert_eq!(shell.read_app(|app| app.sessions.in_play()), None);
@@ -7156,6 +7346,7 @@ fn many_notes_of_a_vault_become_sessions() {
     assert_eq!(sessions(&mut shell), 0);
     // The worker checks the files again for Redo. Its reply still belongs to this press.
     shell.show_page(Page::Screen);
+    assert!(!shell.has_text(|words| words.contains(WAIT_FOR_UNDO)));
     std::fs::write(file(2), "Outside words.\n").unwrap();
     shell.press("ctrl-shift-z");
     shell.expect_contains("201 notes are now sessions. Press again to redo.");

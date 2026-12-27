@@ -2501,15 +2501,17 @@ mod tests {
             "kept name",
             "missing link",
             "handwritten in a subfolder",
+            "the other session’s link",
         ] {
             let (_dirs, [campaign, _]) = two_campaigns();
             let (mut sessions, mut book) = opened(&campaign);
             let note = sessions.gv_selected_note().unwrap().clone();
+            let other_link = source == "the other session’s link";
             let copy = if source == "same name" {
                 let dir = note.path.with_file_name("Copies");
                 fs::create_dir(&dir).unwrap();
                 dir.join(note.path.file_name().unwrap())
-            } else if source == "handwritten in a subfolder" {
+            } else if other_link || source == "handwritten in a subfolder" {
                 let dir = note.path.with_file_name("Chronicle");
                 fs::create_dir(&dir).unwrap();
                 dir.join("Winter Ford.md")
@@ -2526,13 +2528,77 @@ mod tests {
                 assert_eq!(book.error, None);
             };
             match source {
-                "handwritten in a subfolder" => {
+                "handwritten in a subfolder" | "the other session’s link" => {
                     let event = "---\ntimeline_version: 3\n---\n- Travel ^a\n  - Session: ";
                     let path = book.path().unwrap().to_owned();
                     fs::write(&path, format!("{event}[[{}]]\n", note.link())).unwrap();
                     assert!(book.read_if_changed());
                     let recap = recorded_events(&book, note.id);
                     assert_eq!(recap.len(), 1);
+                    // The proposed name already belongs to an unrelated session in another folder.
+                    let south = note.path.with_file_name("South");
+                    fs::create_dir(&south).unwrap();
+                    let second = south.join("winter ford.md");
+                    let south_id = Uuid::new_v4();
+                    let other = String::from_utf8(before.clone())
+                        .unwrap()
+                        .replace(&note.id.to_string(), &south_id.to_string());
+                    fs::write(&second, &other).unwrap();
+                    sessions.refresh();
+                    sessions.separate_copy(&seen, &note.path, &mut book);
+                    let reason = &sessions.acts.newest_first().next().unwrap().words;
+                    assert!(reason.contains("Chronicle/Winter Ford.md"), "{reason}");
+                    assert!(reason.contains("South/winter ford.md"), "{reason}");
+                    assert!(reason.contains("unique name"), "{reason}");
+                    assert!(!reason.contains("[[Winter Ford]]"), "{reason}");
+                    assert_eq!(fs::read(&note.path).unwrap(), before);
+                    assert_eq!(fs::read(&copy).unwrap(), before);
+                    assert_eq!(fs::read_to_string(&second).unwrap(), other);
+                    assert_eq!(recorded_events(&book, note.id), recap);
+                    if other_link {
+                        // The bare link names South. Neither choice should move its event to Chronicle.
+                        let text = format!("{event}[[Winter Ford]]\n");
+                        fs::write(&path, &text).unwrap();
+                        assert!(book.read_if_changed());
+                        assert_eq!(book.events()[0].session, Some(south_id));
+                        sessions.acts.take_refusal();
+                        for choice in [&note.path, &copy] {
+                            sessions.separate_copy(&seen, choice, &mut book);
+                            let reason = sessions
+                                .acts
+                                .take_refusal()
+                                .expect("the link would lose its owner");
+                            assert!(
+                                reason.contains("Give Chronicle/Winter Ford.md a unique name"),
+                                "{reason}"
+                            );
+                            assert!(
+                                reason.contains("keep links to South/winter ford.md unchanged"),
+                                "{reason}"
+                            );
+                            assert_eq!(
+                                reason.contains("only for this session’s events"),
+                                choice == &note.path,
+                                "{reason}"
+                            );
+                            assert_eq!(fs::read(&note.path).unwrap(), before);
+                            assert_eq!(fs::read(&copy).unwrap(), before);
+                            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+                        }
+                        let unique = copy.with_file_name("Frozen Ford.md");
+                        fs::rename(&copy, &unique).unwrap();
+                        sessions.refresh();
+                        sessions.separate_copy(&sessions.copies().unwrap(), &note.path, &mut book);
+                        let (mut restarted, read) = opened(&campaign);
+                        assert_eq!(restarted.gv_notes().len(), 3);
+                        assert_eq!(restarted.gv_note_of(note.id).unwrap().path, unique);
+                        assert_eq!(read.events()[0].session, Some(south_id));
+                        assert_eq!(fs::read_to_string(path).unwrap(), text);
+                        assert_eq!(fs::read_to_string(second).unwrap(), other);
+                        continue;
+                    }
+                    fs::remove_file(second).unwrap();
+                    sessions.refresh();
                     sessions.separate_copy(&seen, &note.path, &mut book);
                     assert_eq!(fs::read(&note.path).unwrap(), before);
                     assert_eq!(fs::read(&copy).unwrap(), before);
@@ -3070,6 +3136,35 @@ mod tests {
             sessions.refresh();
             sessions.gv_note_of(note.id).unwrap().also[0].clone()
         };
+        // The last reload can still give back an earlier draft. No edit is pending.
+        typed(sessions.draft.as_mut().unwrap(), "Mine alone.\n");
+        let mine = sessions.draft.as_ref().unwrap().body.as_str().to_owned();
+        let theirs = format!("{before}Outside.\n");
+        fs::write(&note.path, &theirs).unwrap();
+        sessions.flush();
+        let shown = sessions.draft.as_ref().unwrap().revision();
+        sessions.draft_act(false, shown, DraftAct::Reload);
+        assert!(!sessions.draft.as_ref().unwrap().unsaved());
+        let reload = format!("Undo reload {}", note.label());
+        found(&mut sessions);
+        separate(&mut sessions, &mut book, &note.path);
+        let reason = &sessions.acts.newest_first().next().unwrap().words;
+        assert!(reason.contains(&reload), "{reason}");
+        assert!(
+            reason.contains("other copies") && reason.contains("F5"),
+            "{reason}"
+        );
+        assert_eq!(read(&note.path), theirs);
+        assert_eq!(read(&copy), before);
+        fs::remove_file(&copy).unwrap();
+        sessions.refresh();
+        assert_eq!(undo(&mut sessions, &reload), None);
+        assert_eq!(sessions.draft.as_ref().unwrap().body.as_str(), mine);
+        assert_eq!(read(&note.path), theirs);
+        sessions.draft.as_mut().unwrap().reload().unwrap();
+        fs::write(&note.path, &before).unwrap();
+        sessions.refresh();
+
         let also = found(&mut sessions);
         let other = before.replace(&note.id.to_string(), &Uuid::new_v4().to_string());
         fs::write(&also, &other).unwrap();

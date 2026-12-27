@@ -373,6 +373,10 @@ pub(super) fn step_pane(forward: bool, home: &FocusHandle, window: &mut Window, 
     window.refresh();
 }
 
+pub(super) fn nothing_recording(needs: &str) -> String {
+    format!("Nothing is recording. {needs}")
+}
+
 fn press(root: &mut SplatRoot, key: AppKey, window: &mut Window, cx: &mut Context<SplatRoot>) {
     match key {
         AppKey::Keys => toggle(root, window, cx),
@@ -400,7 +404,7 @@ fn press(root: &mut SplatRoot, key: AppKey, window: &mut Window, cx: &mut Contex
                 Some(_) => app.sessions.record_blocked(&app.processing),
             };
             let needs = needs.unwrap_or("To start, choose Record on the Session page.".into());
-            root.undo.notice = Some(format!("Nothing is recording. {needs}"));
+            root.undo.notice = Some(nothing_recording(&needs));
             cx.notify();
         }
         AppKey::NextPane => step_pane(true, &root.focus, window, cx),

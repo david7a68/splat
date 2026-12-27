@@ -448,11 +448,16 @@ before deleting. To keep the files, check which one should keep the recordings, 
 and Timeline events. In the warning, select **Make `filename` a separate session**
 for the file you want to separate. The first choice keeps the history with the open file.
 If that choice would move a Timeline event or leave it without a session, Splat
-keeps both files as they are. Give the file you want to separate a new name.
-Obsidian may update links when you rename a file. In Timeline.md, check that
-each affected Session link names the file that keeps the history. Leave out
-the folder and the extension. For `Chronicle/Winter Ford.md`, use `[[Winter Ford]]`.
-When the list updates, select the new name.
+keeps both files as they are. Rename the file Splat identifies. If two files have
+the same link name, give that file a unique name first. Obsidian may update links
+when you rename a file. In Timeline.md, keep links to other sessions unchanged.
+For this session’s events, use the name of the file that keeps its history. Leave
+out the folder and extension. For `Chronicle/Frozen Ford.md`, use `[[Frozen Ford]]`.
+When the list updates, select the file to separate.
+
+If **Undo reload** still holds an earlier draft for that file, move the other copies
+out of the session folder for now. Press **F5**. Open the file and use its named Undo
+before editing. Save the words you need, then move the copies back and press **F5**.
 
 **Undo separating `filename`** puts the files back as they were. Splat keeps
 the new session if removing it would leave work without a session. For example,
@@ -655,7 +660,9 @@ either side of the comparison.
   Select **Compare changes** to see both versions and **Hide comparison** to close them.
   You can still play and record. The DM screen shows your draft. The warning stays at the bottom of the window
   when you close the panel. Until you choose, Splat adds no rewards to this note and ticks no rest in it.
-  Resolve the conflict before opening another session.
+  Resolve the conflict before opening another session. If the file changes again before your
+  choice, Splat shows the latest version. Compare it with your draft and choose again.
+  The same applies to a session template.
   - **Copy my draft** copies the whole draft as Markdown to the clipboard.
     Both versions stay intact.
   - **Use disk version** opens the file. Before you edit the note again, you can undo the reload
