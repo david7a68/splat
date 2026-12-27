@@ -675,7 +675,9 @@ impl Splat {
             refresh.add(std::mem::take(changed));
         }
         let texts = &self.world_notes;
-        refresh.add(texts.poll(std::time::Instant::now()));
+        let saved = texts.poll(std::time::Instant::now());
+        self.library.follow_world(&self.campaigns, &saved);
+        refresh.add(saved);
         if texts.timer_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
@@ -1241,9 +1243,18 @@ impl Splat {
                 }
             }
             Ask::NpcMade(campaign, made) => {
-                let id = self.world_page.files.record(&campaign, made, None);
-                if self.campaigns.active_id() == Some(campaign.id) {
-                    self.show_in_world(id);
+                self.campaign_content.refresh_destination();
+                if active
+                    .as_ref()
+                    .is_some_and(|open| open.place() == campaign.place())
+                {
+                    self.world_page
+                        .open_from_library(&campaign, made, self.lookup.index_read());
+                    self.page = Page::World;
+                    // Check for outside changes after indexing the new note.
+                    self.lookup.check_files();
+                } else {
+                    self.world_page.files.record(&campaign, made, None);
                     self.lookup.refresh();
                 }
             }

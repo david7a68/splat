@@ -262,10 +262,11 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         return;
     };
     let page = &mut root.app.world_page;
+    let read = root.app.lookup.index_read();
     match page.pane(&index) {
         Pane::Repair => page.save_repair(&campaign, false),
-        Pane::Creation if page.new_form().is_some() => page.create(&campaign, &index),
-        Pane::Creation => page.card_act(CardAct::Save, &campaign, &index),
+        Pane::Creation if page.new_form().is_some() => page.create(&campaign, &index, read),
+        Pane::Creation => page.card_act(CardAct::Save, &campaign, &index, read),
         _ => {}
     }
     cx.notify();

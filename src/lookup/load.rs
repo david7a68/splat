@@ -717,9 +717,24 @@ impl ContentIndex {
                 let mut same = self.titled(&item.lower);
                 same.any(|at| self.items[at].is_builtin())
             };
+            // Make NPC note links one new note to a creature already in this campaign.
+            // The creature already shares the NPC's name with any built-in namesake.
+            let library_npc = if at.is_none() && !item.is_note() {
+                match requirements(&item.entry)?.as_slice() {
+                    [] => false,
+                    [Reference::Id(id)]
+                        if files.len() == 1 && self.library_npc(&item.entry, *id) =>
+                    {
+                        true
+                    }
+                    _ => return None,
+                }
+            } else {
+                false
+            };
             if !kept
                 && (!item.in_world()
-                    || builtin(&item)
+                    || (!library_npc && builtin(&item))
                     || item.property_fault().is_some()
                     || old.is_some_and(|old| {
                         old.note != item.note
@@ -805,6 +820,17 @@ impl ContentIndex {
         (!pages.iter().any(resolved)).then_some(pages)
     }
 
+    fn library_npc(&self, entry: &Entry, id: Uuid) -> bool {
+        let [at] = self.files_with_id(id) else {
+            return false;
+        };
+        let source = &self.items[*at];
+        source.is_private()
+            && source.entry.name == entry.name
+            && world::world_type(entry) == world::WorldType::NPC
+            && self.world_target(entry, "creature") == Some(*at)
+    }
+
     /// The place of a changed file, and its new item. A file that is gone has none.
     fn read_changed(
         &self,
@@ -885,8 +911,11 @@ impl ContentIndex {
                 || entry.fields.contains_key("splat_requires")
                 || old.is_some_and(|old| old.entry.fields.contains_key("splat_requires"))
                 || entry.fields.values().any(has_link_mapping)
-                || requirements(&entry)?
-                    != old.map_or(Some(Vec::new()), |o| requirements(&o.entry))?
+            {
+                return None;
+            }
+            if let Some(old) = old
+                && requirements(&entry)? != requirements(&old.entry)?
             {
                 return None;
             }

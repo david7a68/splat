@@ -126,6 +126,7 @@ pub enum Host {
 /// What the next index or search answer opens.
 enum WaitingFor {
     Id(Uuid),
+    New(world::TextFocus),
     Search { accept: bool },
     Link(card::PendingLink),
 }
@@ -775,6 +776,7 @@ impl Lookup {
 
     pub fn close(&mut self) {
         self.here.waiting_for = None;
+        self.reader.focus_text = None;
         self.finish_search();
         self.focus_search = SearchFocus::Keep;
         if self.place() != Place::Tile {
@@ -861,6 +863,7 @@ impl Lookup {
     }
 
     fn land(&mut self, to: Showing) {
+        self.reader.focus_text = None;
         let here = &mut self.here;
         here.seen = Seen {
             results_open: here.seen.results_open,
@@ -1243,15 +1246,20 @@ impl Lookup {
         self.here.waiting_for = Some(what);
     }
 
+    fn show_indexed(&mut self, id: Uuid, focus: Option<world::TextFocus>) {
+        let Some(at) = self.index.as_ref().and_then(|index| index.position(id)) else {
+            return;
+        };
+        if self.showing() != Showing::Entry(at) {
+            self.show_now(Showing::Entry(at), false);
+        }
+        self.reader.focus_text = focus;
+    }
+
     fn finish_waiting(&mut self) {
         match self.here.waiting_for.take() {
-            Some(WaitingFor::Id(id)) => {
-                if let Some(at) = self.index.as_ref().and_then(|index| index.position(id))
-                    && self.showing() != Showing::Entry(at)
-                {
-                    self.show_now(Showing::Entry(at), false);
-                }
-            }
+            Some(WaitingFor::Id(id)) => self.show_indexed(id, None),
+            Some(WaitingFor::New(focus)) => self.show_indexed(focus.id(), Some(focus)),
             Some(search @ WaitingFor::Search { .. }) if self.drawn() => {
                 self.here.waiting_for = Some(search);
                 self.refresh_matches();
@@ -1839,12 +1847,12 @@ impl Lookup {
                 let change = Changed::note(campaign.id, &made.relative);
                 let card = self.npc.take_if(|_| npc).map(OpenCard::into_current);
                 let card = card.map(world::files::SavedCard::Lookup);
-                let id = files.record(campaign, made, card);
+                let focus = world::TextFocus::after_create(campaign, &made, self.index_read());
+                files.record(campaign, made, card);
                 self.replace_query("");
                 self.here.seen.results_open = false;
                 self.files_written(change);
-                self.here.waiting_for = Some(WaitingFor::Id(id));
-                self.reader.focus_text = Some(id);
+                self.here.waiting_for = Some(WaitingFor::New(focus));
             }
             Err(error @ world::CreateError::Template(..)) => {
                 // The generated card has its own preview. A named note has no

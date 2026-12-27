@@ -162,13 +162,17 @@ fn new_form(
         .map(|at| index.items[at].entry.id);
     let enter = |cx: &mut Context<SplatRoot>| {
         on_key(cx, move |root, campaign, index, _, _| {
-            root.app.world_page.create(campaign, index);
+            root.app
+                .world_page
+                .create(campaign, index, root.app.lookup.index_read());
         })
     };
     let create = kit::Button::primary("world-create", label)
         .key_when("Ctrl+S", shortcut)
         .on_click(act(cx, move |root, campaign, index, _, _| {
-            root.app.world_page.create(campaign, index);
+            root.app
+                .world_page
+                .create(campaign, index, root.app.lookup.index_read());
         }));
     let cancel = if form.touched() { "Discard" } else { "Cancel" };
     let cancel = kit::Button::quiet("world-new-cancel", cancel)
@@ -262,7 +266,9 @@ fn card_view(
 ) -> AnyElement {
     let act_on = |cx: &mut Context<SplatRoot>, card_act: CardAct| {
         act::<gpui::ClickEvent>(cx, move |root, campaign, index, _, _| {
-            root.app.world_page.card_act(card_act, campaign, index);
+            root.app
+                .world_page
+                .card_act(card_act, campaign, index, root.app.lookup.index_read());
         })
     };
     let destination = crate::world::npc_destination(index, &card.npc.name);
@@ -285,7 +291,12 @@ fn card_view(
             page.edit_card(|card| words.clone_into(&mut card.npc.name));
         }),
         on_key(cx, |root, campaign, index, _, _| {
-            root.app.world_page.card_act(CardAct::Save, campaign, index);
+            root.app.world_page.card_act(
+                CardAct::Save,
+                campaign,
+                index,
+                root.app.lookup.index_read(),
+            );
         }),
         move |at| {
             let entity = entity.clone();
