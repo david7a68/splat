@@ -5496,6 +5496,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - Discard and `Delete character` give a result with Undo, one for each character. Delete removes the note only
   while it holds the bytes Splat read, and Undo writes them back only while no other note stands there.
 - Two notes with one id are both named as faults, and neither is a member until one is left.
+- A warning about one note offers `Show file`. If Splat cannot confirm that this campaign owns
+  `Characters`, Party leaves the folder alone and offers `Open folder`.
 - The portrait is the first image that the note embeds outside code (`![[ana.png]]`), found as Obsidian finds
   it; otherwise show the initial.
 

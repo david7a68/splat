@@ -451,6 +451,12 @@ pub struct Fault {
     copy_of: Option<Uuid>,
 }
 
+impl Fault {
+    pub fn is_folder(&self) -> bool {
+        self.path == FOLDER
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Read {
     members: Vec<Member>,
@@ -742,7 +748,7 @@ impl ByHand {
     fn folder_problem(&self) -> Option<&str> {
         self.faults()
             .iter()
-            .find(|fault| fault.path == FOLDER)
+            .find(|fault| fault.is_folder())
             .map(|fault| fault.reason.as_str())
     }
 

@@ -4,6 +4,7 @@ use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::pointer;
 use crate::gui::harness::{Query, Shell};
+use crate::gui::kit::file::file_url;
 use crate::gui::pages::lookup::tests::read;
 use crate::gui::pages::reader::entry::quiet_frame;
 use crate::gui::pages::run::tests::index_in;
@@ -1473,6 +1474,34 @@ fn a_party_made_by_hand() {
     shell.capture("party__18-lookup-by-hand__960x640");
     shell.press("escape");
     delete_by_hand(&mut shell, &file);
+
+    shell.expect_unclipped("Show file: Characters/Broken.md");
+    shell.click("Show file: Characters/Broken.md");
+    // A campaign synced into Characters stops the whole folder. The DM can still open it.
+    let folder = root.join("Characters");
+    let other = crate::persistence::Campaign::local(uuid::Uuid::from_u128(2), "Other", &folder);
+    let manifest = crate::content_workspace::CampaignDocument::new(&other).unwrap();
+    shell.synced_change_of("Characters/Game.md", manifest.text.as_bytes(), |root| {
+        root.app.party.by_hand.members().is_empty()
+    });
+    shell.expect_words(
+        "Characters: Characters belongs to another campaign. Check the campaign folder.",
+    );
+    shell.capture("party__23-foreign-folder__960x640");
+    shell.expect_unclipped("Open folder: Characters");
+    shell.click("Open folder: Characters");
+    assert_eq!(
+        shell.read(|root| root.opened_files.clone()),
+        [
+            file_url(&folder.join("Broken.md")).unwrap(),
+            file_url(&folder).unwrap()
+        ]
+    );
+    assert!(shell.read_app(|app| app.party.by_hand.members().is_empty()));
+    assert_eq!(
+        std::fs::read_to_string(folder.join("Broken.md")).unwrap(),
+        broken
+    );
 }
 
 /// Lookup finds the note without a return to the window.

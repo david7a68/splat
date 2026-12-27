@@ -524,7 +524,12 @@ pub(crate) fn render(
         if let Some(campaign) = &campaign {
             let path = campaign.path.join(&fault.path);
             let id = ElementId::Path(path.clone().into());
-            message = message.action(kit::OpenFile::Show(path).footer_link(id, &fault.path));
+            let open = if fault.is_folder() {
+                kit::OpenFile::Folder(path)
+            } else {
+                kit::OpenFile::Show(path)
+            };
+            message = message.action(open.footer_link(id, &fault.path));
         }
         message.into_any_element()
     });
