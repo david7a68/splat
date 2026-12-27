@@ -1718,18 +1718,23 @@ fn link_in_prose(label: &str) -> bool {
         && !after.trim_start().starts_with("[[")
 }
 
-/// A mark can belong to the package name. Try the literal name before
-/// looking past a repeated box, a second bullet or formatting marks.
+/// A pasted task can have its own tick, bullet and formatting.
+/// Try the literal name before removing each mark.
 fn marked_label<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a str> {
     let name = name.trim();
-    let label = misplaced_box(name, known)
+    let strip = |words: &'a str, rest: Option<&'a str>| {
+        rest.filter(|_| !known(words)).map_or(words, str::trim)
+    };
+    let tick = misplaced_box(name, known)
         .map(|(_, words)| words)
-        .or_else(|| super::written::bullet(name))
-        .filter(|_| !known(name))
-        .unwrap_or(name)
-        .trim();
-    let plain = unmarked(label).filter(|_| !known(label)).unwrap_or(label);
-    (plain != name).then_some(plain.trim())
+        .or_else(|| {
+            name.strip_prefix(['x', 'X'])
+                .filter(|rest| rest.starts_with(char::is_whitespace) || rest.starts_with('['))
+        });
+    let label = strip(name, tick);
+    let label = strip(label, super::written::bullet(label));
+    let plain = strip(label, unmarked(label));
+    (plain != name).then_some(plain)
 }
 
 /// Remove a stray character before stripping marks around the name.

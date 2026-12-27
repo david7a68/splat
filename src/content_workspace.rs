@@ -4899,6 +4899,9 @@ mod tests {
         let q = other.id;
         let both = [modules[0].clone(), other];
         for tasks in [
+            "- [x] x **P**".to_owned(),
+            "- [x]x[P](P.md)".to_owned(),
+            "- [x] [ ] - P".to_owned(),
             "- [x] [ ]P".to_owned(),
             "- [x] [ ] **P**".to_owned(),
             "- [x]x **P**".to_owned(),
@@ -5066,6 +5069,9 @@ mod tests {
             "- [x] [Homebrew] See [Tome](url)".to_owned(),
             "- [x] [Homebrew] Monsters (2014)".to_owned(),
             "- [x] [Homebrew] [DM] Monsters".to_owned(),
+            "- [x] x **[[Q|P]]**".to_owned(),
+            "- [x] [ ] - [[Q|P]]".to_owned(),
+            "- [ ] - [x] P".to_owned(),
             "- [x] [ ]Q".to_owned(),
             "- [x] [ ] **[[Q|P]]**".to_owned(),
             "- [x]X `[[Q|P]]`".to_owned(),
@@ -5173,6 +5179,8 @@ mod tests {
             ("title", "[Homebrew] P"),
             ("markdown", "[P](P.md)"),
             ("tagged", "[Homebrew] [P](P.md)"),
+            ("pasted", "x **P**"),
+            ("bulleted", "[ ] - P"),
             ("double", "[ ]P"),
             ("colon", "[Homebrew]: [P](P.md)"),
             ("space", "[P] (P.md)"),

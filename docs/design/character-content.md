@@ -220,8 +220,9 @@ anything by themselves. `campaign_package::apply` carries out the ticked changes
   starts a registered name and the box stays clear. Settings keeps that name
   even when Splat cannot read the package file. An ID identifies the package,
   but cannot say whether a stray `x` was meant as a tick. In `[x] [ ]Xanathar`
-  the two boxes put the choice in doubt. Inline code or unfinished formatting
-  can hide a name.
+  the two boxes put the choice in doubt. A pasted choice can have a tick
+  before a link or a second box before a bullet, as in `[x] [ ] - Guide`.
+  Inline code or unfinished formatting can hide a name.
   A name can include bracketed words, as in `[Homebrew] Monsters` or `Book [II]`.
   A Markdown link can start the name or follow a tag, as in
   `[Homebrew]: [Guide](Guide.md)`. Splat cannot rule out its target, even when
