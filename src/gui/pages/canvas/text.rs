@@ -313,6 +313,10 @@ impl State {
     }
 
     pub(super) fn poll_text(&mut self, ctx: &crate::state_context::StateContext) {
+        // The edit takes Undo now, before this visit enters the board's history.
+        if self.text_edited() {
+            self.leave_discard();
+        }
         if let Mode::Text(v) = &self.mode
             && let Save::Dirty(time) = v.save
         {
@@ -358,6 +362,12 @@ impl State {
             return false;
         };
         v.card.wrote.is_none() && matches!(v.save, Save::Clean)
+    }
+
+    /// The active editor has unsaved words or has written during this visit.
+    pub(super) fn text_edited(&self) -> bool {
+        matches!(&self.mode, Mode::Text(v)
+            if self.active.current.as_ref() == Some(&v.card.board) && v.status().is_some())
     }
 
     pub(crate) fn finish_text(&mut self) {

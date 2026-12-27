@@ -919,6 +919,26 @@ fn obsidian_canvas_layout() {
             shell.expect_unclipped(crate::design::RELOAD_DRAFT);
             shell.capture_step("world-canvas-text__compare");
             shell.click(crate::design::RELOAD_DRAFT);
+            // Opening another card keeps Undo until the first edit. A save leaves the visit open.
+            pick_card(shell, "South bank");
+            shell.press("enter");
+            shell.expect_unclipped("Undo discard text");
+            shell.expect_unclipped("id:canvas-toolbar-undo");
+            shell.insert_text(" today");
+            shell.settle();
+            shell.expect_unclipped("Text card · Edited");
+            shell.expect_no_target("id:canvas-toolbar-undo", "the DM is editing another card");
+            shell.expect_no_target("Window results", "the draft stays in Recent actions");
+            shell.capture_step("world-canvas-obsidian__edit-after-discard");
+            shell.press("ctrl-z ctrl-a ctrl-c");
+            shell.expect_clipboard("South bank", "Undo acts on the words in the editor");
+            shell.press("ctrl-shift-z ctrl-s");
+            shell.settle();
+            shell.expect_unclipped("Text card · Saved");
+            shell.expect_no_target("Undo discard text", "the same visit continues after Save");
+            assert!(read(shell, BOARD).contains("South bank today"));
+            shell.press("escape ctrl-z");
+            assert_eq!(read(shell, BOARD), original);
             shell.click("Undo discard text");
             shell.press("ctrl-shift-z");
             shell.expect_no_target("Review text", "Redo discards only this draft");
@@ -2306,6 +2326,22 @@ fn text_visits_finish_before_the_next_action() {
         shell.capture_step("session-canvas-text__saved");
         shell.click("Canvas item A ferry at dusk");
         shell.expect_accessible_focus("Canvas item A ferry at dusk");
+        let start = read(shell, BOARD);
+        shell.press("right enter");
+        shell.expect_unclipped("Undo move card");
+        let moved = read(shell, BOARD);
+        assert_ne!(moved, start);
+        shell.insert_text(" today");
+        shell.settle();
+        shell.expect_unclipped("Text card · Edited");
+        shell.expect_no_target("Undo move card", "the edit now owns Undo");
+        shell.expect_no_target("Window results", "the move was already shown");
+        shell.capture_step("session-canvas-text__edit-after-move");
+        shell.press("ctrl-z escape");
+        assert_eq!(read(shell, BOARD), moved);
+        shell.click("Undo move card");
+        assert_eq!(read(shell, BOARD), start);
+        shell.click("Canvas item A ferry at dusk");
         shell.press("shift-f10");
         shell.accessible("MenuItem", "Draw arrow. Add a second card first.");
         shell.expect_unclipped(Query::menu("Add linked note…"));
@@ -2569,6 +2605,12 @@ fn pasted_text_survives_sync_and_restart() {
     shell.press("enter");
     shell.click("Undo discard text");
     shell.expect_contains("already open");
+    shell.click("Text card editor");
+    shell.insert_text(" today");
+    shell.settle();
+    shell.expect_unclipped("Text card · Edited");
+    shell.expect_contains("already open");
+    shell.press("ctrl-z");
     // The draft comes back to its canvas, which has another name now.
     shell.press("escape");
     for name in ["Ebb", "Low water"] {
@@ -2606,6 +2648,45 @@ fn pasted_text_survives_sync_and_restart() {
 
     shell.click("Review text");
     shell.click(crate::design::RELOAD_DRAFT);
+    // The named step stays available before this new card enters the board's history.
+    let before_add = read(&mut shell, BOARD);
+    for autosave in [true, false] {
+        shell.expect_unclipped("Undo discard text");
+        pick_card(&mut shell, "From the river");
+        shell.press("escape");
+        shell.type_text("Outer bank");
+        shell.settle();
+        shell.expect_unclipped("Text card · Edited");
+        shell.expect_no_target("Undo discard text", "a new card owns Undo too");
+        assert_eq!(read(&mut shell, BOARD), before_add);
+        if autosave {
+            shell.advance_clock(SECOND * 2);
+            shell.settle();
+            shell.expect_unclipped("Text card · Saved");
+            shell.expect_no_target("Undo discard text", "the save left the editor open");
+        }
+        let written = read(&mut shell, BOARD);
+        assert_eq!(written.contains("Outer bank"), autosave);
+        shell.expect_no_target("Window results", "the discard was already shown");
+        shell.expect_unclipped("Recent actions");
+        shell.click("Recent actions");
+        shell.expect_unclipped("Undo discard text");
+        if autosave {
+            shell.capture("canvas-text-undo-while-saved");
+        }
+        shell.click("Undo discard text");
+        shell.expect_no_target("Text card editor", "the named Undo ended the visit");
+        let after = read(&mut shell, BOARD);
+        assert!(after.contains("Outer bank"));
+        if autosave {
+            assert_eq!(after, written);
+        }
+        shell.click_through(&["Review text", "Copy my draft"]);
+        shell.expect_clipboard("The other bank", "the draft belongs to the first card");
+        shell.click("Keep draft");
+        shell.press("ctrl-shift-z ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), before_add);
+    }
     // A later edit owns Undo. The discard stays in history after the edit result fades.
     let saved = read(&mut shell, BOARD);
     shell.expect_unclipped("Undo discard text");

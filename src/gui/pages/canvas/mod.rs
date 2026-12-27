@@ -756,8 +756,9 @@ impl State {
     }
 
     fn retire(&mut self, id: ResultOrder) {
-        if self.active.acts.current_mut().any(|act| act.id == id) {
-            self.active.acts.dismiss(id);
+        let acts = &mut self.active.acts;
+        if acts.current_mut().any(|act| act.id == id && !act.dismissed) {
+            acts.dismiss(id);
         }
     }
 
@@ -1175,11 +1176,14 @@ fn cancel(root: &mut SplatRoot) {
     state.error = keep;
 }
 
-/// Undo and Redo show their canvas, so they wait for a name that the DM types.
+/// Finish an edit, including one already saved. An open name can still block Undo and Redo.
 pub(crate) fn guard() -> kit::acts::Guard {
     kit::acts::Guard {
         blocked: None,
         allow: |root| {
+            if root.pages.canvas.text_edited() {
+                root.pages.canvas.finish_text();
+            }
             super::world::protect(root);
             let Mode::Form(form) = &mut root.pages.canvas.mode else {
                 return true;
