@@ -22,6 +22,8 @@ pub(super) struct Layout {
     pub room: Size<Pixels>,
     pub shift: Point<Pixels>,
     pub routes: Rc<std::cell::OnceCell<super::arrows::Tree>>,
+    /// Board edge whose short label the pointer revealed in this layout.
+    pub hovered_arrow: std::cell::Cell<Option<usize>>,
     grid: Rc<Grid>,
     #[cfg(test)]
     pub examined: std::cell::Cell<usize>,
@@ -112,6 +114,7 @@ impl Layout {
                 .unwrap_or_default(),
             grid,
             revision: board.revision(),
+            hovered_arrow: Default::default(),
             #[cfg(test)]
             examined: Default::default(),
             #[cfg(test)]

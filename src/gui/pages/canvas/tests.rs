@@ -1419,6 +1419,10 @@ fn note_actions_at_both_card_sizes() {
         views.compact < views.desktop && views.desktop < views.full_4k,
         "more cards fit beside the plan: {views:?}"
     );
+    assert!(
+        views.minimum < views.narrow && views.narrow < views.desktop && views.desktop < views.tall,
+        "a taller or wider canvas shows more whole cards {views:?}"
+    );
 }
 
 fn note_actions(shell: &mut Shell) {
@@ -1523,6 +1527,27 @@ fn note_actions(shell: &mut Shell) {
                         let moved = grips(shell);
                         assert!((moved - corner).magnitude() <= 1., "{moved:?} {corner:?}");
                         shell.capture_step("session-canvas__corner");
+                        let arrow = "Gone.md → Fallow Reach, Goes home?";
+                        let label = shell.expect_bounds(arrow, "the label on the curve");
+                        let quay = shell.expect_bounds("Canvas card Old quay", "the clue card");
+                        assert!(
+                            !label.intersects(&quay),
+                            "keep the clue on Old quay clear of the label {label:?} {quay:?}"
+                        );
+                        shell.expect_unclipped(arrow);
+                        if shell.size() == gpui::size(px(1200.), px(800.)) {
+                            let reach =
+                                shell.expect_bounds("Canvas card Fallow Reach", "above Old quay");
+                            assert!(
+                                label.top() >= reach.bottom() && label.bottom() <= quay.top(),
+                                "put the label between the cards {reach:?} {label:?} {quay:?}"
+                            );
+                            let words = shell.expect_text(Query::from("Goes home?"));
+                            assert!(label.contains(&words.center()));
+                            shell.click_at(words.center());
+                            shell.expect_unclipped("Edit label");
+                            shell.press("escape");
+                        }
                         if shell.size() == gpui::size(px(960.), px(640.)) {
                             let quay = shell.expect_bounds(
                                 "Card Old quay",
@@ -5615,6 +5640,96 @@ fn the_menus_of_an_arrow_and_a_text_card() {
         shell.press("ctrl-z");
         assert_eq!(read(&mut shell, BOARD), original);
     }
+
+    // A short arrow between two text cards moves its label below the line.
+    let mut short: serde_json::Value = serde_json::from_str(&original).unwrap();
+    short["nodes"][0]["height"] = json!(86);
+    short["nodes"][1]["height"] = json!(86);
+    short["nodes"][1]["x"] = json!(256);
+    short["edges"] = json!([{"id":"trip","fromNode":"a","toNode":"b","label":"Goes home?"}]);
+    write(&mut shell, BOARD, &short.to_string());
+    shell.focus_window_again();
+    let name = "Low tide → High tide, Goes home?";
+    for host in ["world", "session"] {
+        if host == "session" {
+            new_session_on_page(&mut shell, "The ferry");
+            shell.choose_menu("Left panel view", "Canvas");
+        }
+        let card = shell.expect_unclipped("Canvas item Low tide");
+        hover(&mut shell, card.center());
+        assert!(!shell.shows_text("Goes home?"));
+        let line = shell.expect_unclipped(name);
+        hover(&mut shell, line.center());
+        let label = shell.expect_unclipped(name);
+        assert!(line.bottom() < label.top(), "walk through a real gap");
+        let gap = point(line.center().x, (line.bottom() + label.top()) / 2.);
+        let end = point(label.left() + S, label.top() + XS);
+        assert!(card.contains(&end), "the label extends over the card");
+        for to in [label.center(), end] {
+            hover(&mut shell, line.center());
+            let by = to - line.center();
+            let steps = (by.magnitude() / 2.).ceil() as usize;
+            for n in 1..=steps {
+                let at = line.center() + by * (n as f32 / steps as f32);
+                shell.pointer_batch(vec![pointer::hover(at)]);
+                shell.wait(Duration::from_millis(80));
+                assert!(
+                    shell.shows_text("Goes home?"),
+                    "{host} lost the label at {at:?} on the way to {to:?}"
+                );
+            }
+        }
+        shell.expect_words("Goes home?");
+        shell.capture_step(&format!("{host}-canvas__short-arrow"));
+        hover(&mut shell, card.center());
+        assert!(!shell.shows_text("Goes home?"));
+        hover(&mut shell, label.center());
+        assert!(
+            !shell.shows_text("Goes home?"),
+            "hidden words have no target"
+        );
+        hover(&mut shell, line.center());
+        hover(&mut shell, gap);
+        shell.expect_words("Goes home?");
+        shell.button_at(gap, gpui::MouseButton::Right, Default::default());
+        shell.expect_unclipped(Query::menu("Add text"));
+        shell.press("escape");
+        hover(&mut shell, line.center());
+        hover(&mut shell, end);
+        shell.click_at(end);
+        shell.expect_focus(name);
+        shell.press("enter");
+        shell.expect_unclipped("Save label");
+        shell.press("ctrl-escape shift-escape");
+        let beside = point(end.x, gap.y);
+        hover(&mut shell, line.center());
+        hover(&mut shell, beside);
+        shell.expect_words("Goes home?");
+        shell.click_at(beside);
+        assert_eq!(selected(&mut shell).as_deref(), Some("a"));
+        shell.press("escape");
+        assert_eq!(read(&mut shell, BOARD), short.to_string());
+    }
+
+    // A second arrow with its midpoint in the gap takes the pointer.
+    short["nodes"].as_array_mut().unwrap().push(json!(
+        {"id":"c","type":"text","text":"Moon","x":256,"y":28,"width":220,"height":86}
+    ));
+    short["edges"].as_array_mut().unwrap().push(json!(
+        {"id":"next","fromNode":"a","toNode":"c"}
+    ));
+    write(&mut shell, BOARD, &short.to_string());
+    shell.focus_window_again();
+    let other = "Low tide → Moon";
+    let here = shell.expect_unclipped(other).center();
+    let start = shell.expect_unclipped(name);
+    hover(&mut shell, start.center());
+    shell.expect_words("Goes home?");
+    assert!(start.bottom() < here.y && here.y < shell.expect_unclipped(name).top());
+    hover(&mut shell, here);
+    assert!(!shell.shows_text("Goes home?"));
+    shell.click_at(here);
+    shell.expect_focus(other);
 }
 
 /// A long note and a copy of a large card are higher than the picker, and cover no other card.

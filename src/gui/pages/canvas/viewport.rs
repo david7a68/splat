@@ -2050,7 +2050,7 @@ pub(super) fn render(
         .as_ref()
         .and_then(|(drag, to)| Slide::new(root, drag, *to));
     let cards = Rc::new(layout.visible(board, view, front, slide));
-    let lines = arrows::visible(
+    let (lines, revealed) = arrows::visible(
         root,
         &layout,
         view,
@@ -2117,7 +2117,7 @@ pub(super) fn render(
     if room.width == Pixels::ZERO {
         state.reveal = request.clone();
     }
-    let mut arrows = Some(arrows::paint(lines.clone(), source.is_some()));
+    let mut arrows = Some(arrows::paint(lines.clone(), revealed, source.is_some()));
     let start = "Type or double-click to add text, or choose Add note.";
     let selection = match hand.get() {
         Some(Hand::Box(start)) => Some(state.box_at(start, window.mouse_position())),
