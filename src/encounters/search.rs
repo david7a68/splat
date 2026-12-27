@@ -439,7 +439,7 @@ impl Encounters {
         let party = snapshot.run_party();
         if party.is_empty() {
             return Some(Some(
-                "No saved party copies yet. Connect to D&D Beyond in Settings.",
+                "No party members yet. In Party, choose New character…",
             ));
         }
         let all = self.party_choices("").iter().all(|member| member.in_roster);

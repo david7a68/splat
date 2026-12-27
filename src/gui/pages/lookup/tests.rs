@@ -1377,6 +1377,7 @@ fn npc_in_lookup() {
     shell.click(Query::menu("Add to fight…"));
     assert!(!shell.read_app(|app| app.lookup.results_shown()));
     shell.expect_words("Add Tam Rook to the fight");
+    let mut named = Vec::new();
     let [small, _, desktop, _, _, default] = [
         (960., 640.),
         (960., 1080.),
@@ -1396,10 +1397,20 @@ fn npc_in_lookup() {
             assert!(search.top() > choice.bottom());
         }
         shell.capture_step("npc-in-lookup__06-form-from-the-row-menu");
+        named.push(shell.drawn_words().into_iter().any(|(text, at)| {
+            text == "Stat block for Tam Rook"
+                && at.bottom() <= search.top()
+                && at.top() >= gpui::px(0.)
+        }));
         search.size.width
     });
     assert!(small < default && default < desktop);
+    assert_eq!(
+        named, [true; 6],
+        "the picker names the person above the search"
+    );
     shell.type_text("Guard");
+    shell.expect_words("Stat block for Tam Rook");
     assert_eq!(shell.lookup_query(), "Rook");
     shell.expect_entry(
         "Tam Rook",
@@ -1543,6 +1554,7 @@ fn an_npc_joins_after_a_refused_save() {
     shell.update_app(|app| app.world_page.press_note(npc));
     shell.click("Add Mill Warden to the fight");
     shell.expect_focus("Find a stat block");
+    shell.expect_words("Stat block for Mill Warden");
     shell.type_text("Guard");
     shell.press("enter");
     shell.type_in("Initiative", "x");

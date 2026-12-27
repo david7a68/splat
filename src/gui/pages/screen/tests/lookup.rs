@@ -84,6 +84,32 @@ fn the_lookup_tile_is_the_windows_lookup() {
 }
 
 #[test]
+fn arranging_lookup_keeps_the_same_creatures_count_and_result() {
+    use crate::gui::pages::lookup::tests::read;
+    let mut shell = plain_session_screen("screen-lookup-count", SIZES[1]);
+    shell.expect_index();
+    read(&mut shell, "Aboleth");
+    shell.replace_in("How many to fight", "3");
+    shell.click("Add 3 × Aboleth to an encounter…");
+    shell.click("Add to Shrine of Cinders");
+    shell.expect_unclipped("Undo add Aboleth");
+    shell.click("Arrange");
+    shell.expect_lookup(Place::Arranged, "the preview still has the creature");
+    shell.click("Done");
+    shell.expect_entry("Aboleth", "back in the same tile");
+    shell.capture_step("screen-lookup-count__01-after-arrange");
+    shell.expect_unclipped("Start a fight with 3 × Aboleth");
+    // A return to the reader never replays a timed message.
+    shell.click("Recent actions");
+    shell.expect_unclipped("Undo add Aboleth");
+    shell.click("Undo add Aboleth");
+    shell.expect_no_target("Undo add Aboleth", "the addition was undone");
+    read(&mut shell, "Guard");
+    read(&mut shell, "Aboleth");
+    shell.expect_unclipped("Start a fight with Aboleth");
+}
+
+#[test]
 fn lookup_follows_the_grid_and_the_page() {
     let mut shell = playing_screen("screen-lookup-grids", SIZES[1], LOOKUP_GRIDS);
     shell.expect_index();

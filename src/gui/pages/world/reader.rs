@@ -1294,7 +1294,7 @@ fn reader_items(
         let (id, from) = (item.entry.id, host.adds());
         let ask = add_to::menu_label(root, from, id, add_to::LABEL);
         let choose = kit::MenuItem::new(ask)
-            .blocked(add_to::blocked(root, id))
+            .blocked(add_to::blocked(root, from, id))
             .on_click(super::act(cx, move |root, _, _, _, cx| {
                 add_to::ask(root, id, from, cx);
             }));
@@ -1340,7 +1340,7 @@ fn acts_of(
                 .blocked(
                     refused
                         .or_else(|| root.app.encounters.unplanned_blocked(fight))
-                        .or_else(|| add_to::count(root, from, id).err().map(str::to_owned)),
+                        .or_else(|| add_to::miscounted(root, from, id)),
                 )
         } else {
             let button = quiet("world-add-to-fight", "Add to fight")

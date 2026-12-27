@@ -864,6 +864,7 @@ fn join_form(
     let mut picker = kit::Picker::new(picker, "Stat block", creatures, cx)
         .open_search(form.open_search)
         .placeholder("Choose a stat block")
+        .search_heading(format!("Stat block for {}", item.entry.name))
         .search_name("Find a stat block");
     if let Some(at) = stat_block {
         let chosen = &index.items[at];

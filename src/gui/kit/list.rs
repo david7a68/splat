@@ -5,8 +5,8 @@ use super::{
 };
 use crate::gui::icons;
 use crate::gui::theme::{
-    Density, FOCUS_WIDTH, ICON_SLOT, L, M, MARK_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type,
-    TypeExt, XS, colors,
+    Density, FOCUS_WIDTH, ICON_SLOT, L, LIST_MEASURE, M, MARK_WIDTH, MIN_TARGET, RADIUS_CONTROL, S,
+    Type, TypeExt, XS, colors,
 };
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
@@ -368,6 +368,15 @@ pub fn title(words: impl Into<SharedString>, selected: bool, terms: &[String]) -
 
 pub fn two_lines(title: impl IntoElement, detail: impl IntoElement) -> gpui::Div {
     v_flex().min_w_0().flex_1().child(title).child(detail)
+}
+
+/// Keep the actions beside the words, even when the row spans a wider pane.
+pub fn with_actions(words: impl IntoElement, actions: impl IntoElement) -> gpui::Div {
+    super::h_flex()
+        .max_w(LIST_MEASURE)
+        .gap(S)
+        .child(div().min_w_0().child(words))
+        .child(div().flex_none().child(actions))
 }
 
 pub fn detail(words: &str, line: impl FnOnce(&str, gpui::Hsla) -> gpui::Div) -> gpui::Div {

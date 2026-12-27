@@ -4,7 +4,7 @@ use super::*;
 use crate::design::memo::{Revision, kept};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::screen::placement;
-use crate::gui::theme::{Density, READER_MEASURE, TypeExt, TypeFace as _};
+use crate::gui::theme::{Density, LIST_MEASURE, READER_MEASURE, TypeExt, TypeFace as _};
 use crate::state_context::Slot;
 use gpui::{StatefulInteractiveElement as _, px};
 use splat_content::content::creature_filter::{Facet, Filter, Filtered};
@@ -870,13 +870,6 @@ fn other_keys(
     )
 }
 
-fn nothing(field: &'static str, words: &str, none: &'static str, things: &str) -> AnyElement {
-    match words.trim() {
-        "" => kit::secondary_text(none).into_any_element(),
-        _ => kit::NoMatches::new(field, things, words).into_any_element(),
-    }
-}
-
 fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div {
     let words = root.pages.encounters.finder.words.clone();
     let rows = Arc::new(root.app.encounters.party_choices(&words));
@@ -912,8 +905,12 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
         .child(kit::help(splat_encounters_ui::encounters::PARTY_SOURCE))
         .child(all);
     if rows.is_empty() {
-        let none = "No party members yet. Add a character in Party.";
-        return panel.child(nothing(FIND_MEMBER, &words, none, "party members"));
+        // Add party already says how to make the first character.
+        return if words.trim().is_empty() {
+            panel
+        } else {
+            panel.child(kit::NoMatches::new(FIND_MEMBER, "party members", &words))
+        };
     }
     let draw = kit::virtual_list::visible_rows(cx, move |_, at, _, cx| {
         let row = rows.get(at)?;
@@ -937,17 +934,13 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
             kit::h_flex().child(add)
         };
         let detail = row.unavailable.as_ref().unwrap_or(&row.detail);
-        let words = kit::v_flex()
-            .flex_1()
-            .min_w_0()
-            .child(kit::body_text(name.clone()).truncate())
-            .child(kit::secondary_text(detail.clone()).truncate());
-        let line = kit::h_flex()
+        let words = kit::list::two_lines(
+            kit::body_text(name.clone()).truncate(),
+            kit::secondary_text(detail.clone()).truncate(),
+        );
+        let line = kit::list::with_actions(words, action)
             .id("party-choice")
-            .gap(S)
-            .py(XS)
-            .child(words)
-            .child(action.flex_none());
+            .py(XS);
         Some(kit::list::Item::custom(name.clone(), line))
     });
     let list = keys.fill(
@@ -991,7 +984,11 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
         .child(kit::help(help));
     if found.is_empty() {
         let none = "No shared groups yet. Make one in Encounters → Groups.";
-        return panel.child(nothing(FIND_GROUP, &words, none, "groups"));
+        return if words.trim().is_empty() {
+            panel.child(kit::secondary_text(none))
+        } else {
+            panel.child(kit::NoMatches::new(FIND_GROUP, "groups", &words))
+        };
     }
     let state = root
         .pages
@@ -1044,7 +1041,7 @@ fn saved(
         }));
     let title = kit::wrapping_row()
         .gap_x(S)
-        .justify_between()
+        .max_w(LIST_MEASURE)
         .child(kit::body_text(name.clone()).min_w_0().max_w_full())
         .child(kit::h_flex().gap(XS).child(add).child(later));
     let warnings = group.warnings.iter();
