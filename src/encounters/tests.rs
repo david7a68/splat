@@ -3715,11 +3715,84 @@ fn settings_are_the_edited_fields_over_the_file() {
     desk.page.save_run_settings(&active);
     assert_eq!(desk.text(rule), synced);
     assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 4)));
+    // A broken initiative note cannot be repaired on Save. It must not stop a party edit.
+    let damaged = synced.replace("splat_name: Campaign initiative", "splat_name: [");
+    assert_ne!(damaged, synced);
+    desk.write(rule, &damaged);
+    desk.read();
+    let before = manifest(&desk);
+    desk.page.set_weigh_for(Some((4, 6)));
+    desk.page.save_run_settings(&active);
+    let saved = manifest(&desk);
+    assert_eq!(
+        saved,
+        before.replace("splat_weigh_for_level: 4", "splat_weigh_for_level: 6")
+    );
+    assert_eq!(desk.text(rule), damaged);
+    assert!(!desk.page.settings_unsaved());
+    desk.read();
+    assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 6)));
+    let save = desk.page.run_save(&active).unwrap();
+    assert!(save.repair.is_none() && !save.can_save());
+    let warnings = desk.page.rule_warnings(&active);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].words.contains(rule) && !warnings[0].words.contains("Save replaces"));
+    // An independent inspiration choice can still be repaired.
+    let lost = format!(
+        "| splat:inspiration | Lost %% splat rule=splat:inspiration id={} %% |\n",
+        Uuid::new_v4()
+    );
+    let row = saved
+        .lines()
+        .find(|line| line.contains("| Campaign initiative %%"))
+        .unwrap();
+    desk.write("Campaign.md", &saved.replace(row, &format!("{lost}{row}")));
+    desk.read();
+    let save = desk.page.run_save(&active).unwrap();
+    assert!(save.repair.is_some() && save.can_save());
+    let warnings = desk.page.rule_warnings(&active);
+    assert_eq!(warnings.len(), 2);
+    assert!(
+        warnings
+            .iter()
+            .any(|note| note.words.contains("Lost") && note.words.contains("Save replaces"))
+    );
+    desk.page.save_run_settings(&active);
+    assert_eq!(manifest(&desk), saved);
+    // An initiative edit holds the whole draft until the note is repaired.
+    desk.page.set_roster_ties(true);
+    desk.page.set_weigh_for(Some((4, 7)));
+    assert!(!desk.page.run_save(&active).unwrap().can_save());
+    desk.page.save_run_settings(&active);
+    assert_eq!(desk.text(rule), damaged);
+    assert_eq!(manifest(&desk), saved);
+    let form = desk.page.run_form().unwrap();
+    assert!(form.roster_ties && form.weigh_for == Some((4, 7)));
+    desk.write(rule, &synced);
+    desk.read();
+    assert!(desk.page.run_save(&active).unwrap().can_save());
+    desk.page.save_run_settings(&active);
+    assert_eq!(
+        desk.text(rule),
+        synced.replace("tie: core_rule", "tie: roster")
+    );
+    assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 7)));
+    assert!(!desk.page.settings_unsaved());
+    // A fallback that happens to match a pending edit is not proof that it saved.
+    desk.page.set_roster_ties(false);
+    desk.write(rule, &damaged);
+    desk.read();
+    assert!(desk.page.settings_unsaved());
+    assert!(!desk.page.run_save(&active).unwrap().can_save());
+    desk.write(rule, &synced);
+    desk.read();
+    assert!(!desk.page.settings_unsaved());
     // A choice that Splat cannot read is no edit of the DM. Save replaces it.
     let text = manifest(&desk);
     let (before, after) = text.split_once("| Campaign initiative %%").unwrap();
     let after = after.split_once('\n').unwrap().1;
     desk.write("Campaign.md", &format!("{before}| Nobody |\n{after}"));
+    desk.write("Rules/Unrelated.md", &damaged);
     desk.read();
     let save = desk.page.run_save(&active).unwrap();
     assert_eq!(save.status().word, "Save replaces the unread choice");
@@ -3727,6 +3800,7 @@ fn settings_are_the_edited_fields_over_the_file() {
     desk.page.save_run_settings(&active);
     let save = desk.page.run_save(&active).unwrap();
     assert_eq!((save.status().word, save.can_save()), ("Saved", false));
+    desk.remove("Rules/Unrelated.md");
     // The chosen rule now lives in a note the DM maintains.
     let moved = "Rules/House order.md";
     desk.rename(rule, moved);

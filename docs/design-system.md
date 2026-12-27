@@ -2408,7 +2408,9 @@ With more than one `Campaign.md` that fits, or one in the chosen
 folder that Splat cannot read, Splat names them and changes nothing. For a missing `Campaign.md`, `Write Campaign.md again`
 writes the copy that Splat last read. With no copy, `Write a new Campaign.md` makes one with the default
 packages. Both have Undo. When `Campaign.md` cannot be read, offer `Repair Campaign.md in Library` and
-`Try again`.
+`Try again`. If Splat cannot identify a campaign in a subfolder, keep that folder’s notes separate.
+If the open campaign has no other manifest, name the file and ask the DM to check `splat_id`.
+Offer `Try again` and keep `Rename` blocked until Splat can identify the campaign.
 
 **The choices.** The page opens on the first package. A package row shows the box, the name and the count. The
 box includes the whole package, the name shows its entries. Only a whole package has a full tick and
@@ -2509,8 +2511,11 @@ disabled while the box is off, and keep the last size and level when the DM swit
 on, both numbers must be valid to save.
 
 Say once above the fields why the page is locked. Choices in `Campaign.md` that Splat could not read show above
-both columns, and Save replaces them. When the file changed the same rule after the DM's edit, Save waits for
-`Keep my changes` or Discard. The reason that a house rule note cannot be made stands beside its button.
+both columns, and Save replaces them when it can. If `Rules/Encounter Initiative.md` cannot be read or another
+note has the same ID, name the affected files. Save keeps the initiative choice and the files as they are.
+The DM can save other settings. An initiative edit keeps the whole draft pending until the DM fixes the rule
+in Library. When the file changed the same rule after the DM's edit, Save waits for `Keep my changes` or
+Discard. The reason that a house rule note cannot be made stands beside its button.
 
 ### Link and folder
 

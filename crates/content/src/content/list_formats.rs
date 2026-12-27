@@ -809,9 +809,14 @@ fn rule_row<'a>(rules: &'a super::layout::Table, slot: &str) -> Option<&'a [Cell
         .find(|row| row.len() == 2 && rule_slot(&row[0].value, &row[1].value) == slot)
 }
 
+fn rule_line(entry: &Entry, row: &[Cell]) -> usize {
+    row[1].line + entry.body_line.saturating_sub(1)
+}
+
 /// An unread choice has a row too, even when its name and id do not resolve.
-pub fn has_rule_choice(text: &str, slot: &str) -> bool {
-    table(text, "Rule choices", RULES).is_some_and(|rules| rule_row(&rules, slot).is_some())
+pub fn rule_choice_line(entry: &Entry, slot: &str) -> Option<usize> {
+    let rules = table(&entry.body, "Rule choices", RULES)?;
+    Some(rule_line(entry, rule_row(&rules, slot)?))
 }
 
 fn rule_value(slot: &str, choice: &Value) -> String {
@@ -1193,6 +1198,11 @@ pub(super) fn patch_parsed(
                     .collect::<Vec<_>>(),
             )?;
             after = patch_data(&after, &data)?;
+        } else if original.kind == "campaign"
+            && formats::campaign_folder_key(key) == Some(*key)
+            && original.fields.contains_key(*key)
+        {
+            formats::patch_folder(&mut after, key, value.as_ref())?;
         } else {
             after = patch_fields(&after, &[(*key, value.clone())])?;
         }
@@ -1398,7 +1408,7 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
                 if !super::resource_key(&slot) || !seen.insert(slot.clone()) {
                     continue;
                 }
-                let line = row[1].line + entry.body_line.saturating_sub(1);
+                let line = rule_line(entry, &row);
                 entry
                     .flags
                     .retain(|flag| flag.line != line || flag.kind != FlagKind::RuleChoiceId);

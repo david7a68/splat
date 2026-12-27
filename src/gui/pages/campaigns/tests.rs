@@ -117,6 +117,53 @@ fn link_and_folder() {
 }
 
 #[test]
+fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
+    use std::fs;
+
+    let mut shell = Shell::new("campaign-admin", Seed::Campaign);
+    let active = shell.campaign();
+    let file = active.path.join("Campaign.md");
+    let admin = active.path.join("Admin/Campaign.md");
+    let original = fs::read_to_string(&file).unwrap();
+    fs::create_dir(admin.parent().unwrap()).unwrap();
+    fs::write(
+        &admin,
+        original.replacen(&active.id.to_string(), "broken", 1),
+    )
+    .unwrap();
+    fs::remove_file(&file).unwrap();
+
+    let mut shell = shell.reopen("campaign-admin");
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    shell.capture("campaign-admin__01-packages__1200x800");
+    let write = shell.has_target("id:content-write-campaign");
+    shell.click("Link and folder");
+    shell.capture("campaign-admin__02-link__1200x800");
+    let missing = shell.shows_text("Campaign.md missing");
+    shell.click("Rename");
+    shell.expect_no_target(
+        &format!("id:campaign-name-{}", active.id),
+        "a rename needs a readable campaign ID",
+    );
+    shell.click("id:nav-settings");
+    shell.capture("campaign-admin__03-settings__1200x800");
+    assert!(!write, "Packages offered to write a second manifest");
+    assert!(!missing, "Link and folder called the file missing");
+    shell.expect_contains("Admin/Campaign.md");
+    assert!(!shell.shows_text("Campaign.md missing"));
+    shell.click_through(&["Campaign", "Packages"]);
+    shell.expect_campaign_content();
+    shell.expect_contains("Admin/Campaign.md");
+    shell.expect_unclipped("Try again");
+    fs::write(&admin, original).unwrap();
+    shell.click("Try again");
+    shell.expect_campaign_content();
+    shell.expect_no_target("Try again", "the repaired manifest now loads");
+    assert!(!file.exists());
+}
+
+#[test]
 fn a_linked_session_folder_needs_a_choice() {
     let mut shell = Shell::sized("session-folder-link", Seed::Campaign, 960., 640.);
     let campaign = shell.campaign();
@@ -934,6 +981,38 @@ fn rules_and_runs_discard_and_undo() {
     assert!(manifest.contains("splat_encounter_folder: Combat/Encounters"));
     assert!(manifest.contains("splat_group_folder: Combat/Groups"));
     assert!(campaign.path.join("Encounters/Bridge Ambush.md").is_file());
+    // A duplicate prevents an initiative edit, but the party can still be saved.
+    let copy = campaign.path.join("Rules/Initiative copy.md");
+    let original = std::fs::read(&rule).unwrap();
+    std::fs::write(&copy, &original).unwrap();
+    shell.update_and_notify(|root| {
+        root.app
+            .encounters
+            .refresh_now(&campaign, root.app.campaigns.modules())
+    });
+    shell.click("Rules and runs");
+    run_settings_read(&mut shell);
+    shell.click("Use a fallback party");
+    shell.click("Save run settings");
+    run_settings_read(&mut shell);
+    assert_eq!(std::fs::read(&rule).unwrap(), original);
+    assert_eq!(std::fs::read(&copy).unwrap(), original);
+    let saved = std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap();
+    assert!(saved.contains("splat_weigh_for_level: 1\n"));
+    shell.expect_contains("Rules/Encounter Initiative.md");
+    shell.expect_contains("Rules/Initiative copy.md");
+    shell.capture("campaign-rules__07-duplicate-initiative__1200x800");
+    shell.resize(960.0, 640.0);
+    shell.click(both[0]);
+    shell.press("ctrl-s");
+    shell.expect_unclipped("Save run settings");
+    shell.capture("campaign-rules__08-initiative-waits__960x640");
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(std::fs::read(&rule).unwrap(), original);
+    assert_eq!(
+        std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap(),
+        saved
+    );
 }
 
 #[test]

@@ -107,8 +107,9 @@ impl Edits {
         })
     }
 
-    fn settle(&mut self, file: impl Fn(&str) -> Value) {
-        self.0.retain(|field, edit| edit.now != file(field));
+    fn settle(&mut self, file: impl Fn(&str) -> Option<Value>) {
+        self.0
+            .retain(|field, edit| file(field).is_none_or(|value| edit.now != value));
     }
 
     fn keep(&mut self, file: impl Fn(&str) -> Value) {
@@ -123,6 +124,7 @@ const TIES: &str = "roster_ties";
 const DEAD: &str = "dead_keep_turns";
 const INSPIRATION: &str = "inspiration";
 const PARTY: &str = "party";
+const INITIATIVE_FIELDS: [&str; 3] = [GROUPING, TIES, DEAD];
 
 /// The value of a field in the file. A field with another name is a house rule in play.
 fn rule(rules: &Rules, field: &str) -> Value {
@@ -152,6 +154,12 @@ struct RulesDraft {
 }
 
 impl RulesDraft {
+    fn edits_initiative(&self) -> bool {
+        INITIATIVE_FIELDS
+            .iter()
+            .any(|&field| self.edits.0.contains_key(field))
+    }
+
     fn over(&self, file: &Rules) -> Rules {
         let mut rules = file.clone();
         for (field, edit) in &self.edits.0 {
@@ -196,8 +204,14 @@ const CHOOSE_MOVE: &str = "Choose below to move the fights or not.";
 impl Settings {
     /// Meet the file as it is after a read.
     pub fn read(&mut self, file: &crate::encounter_settings::Options) {
-        self.rules.edits.settle(|field| rule(&file.rules, field));
-        self.folders.settle(|label| folder_value(file, label));
+        // A default shown for an unread choice is not a saved edit.
+        let unread = file
+            .blocked_initiative()
+            .is_some_and(|fault| fault.unread_line.is_some());
+        self.rules.edits.settle(|field| {
+            (!unread || !INITIATIVE_FIELDS.contains(&field)).then(|| rule(&file.rules, field))
+        });
+        self.folders.settle(|label| Some(folder_value(file, label)));
     }
 
     /// The form was edited: what was said about it ends.
@@ -308,13 +322,14 @@ impl RunsLeft {
     }
 }
 
-fn unread_choices(snapshot: &Snapshot, campaign: Uuid) -> Vec<(usize, String)> {
+fn repairable_choices(snapshot: &Snapshot, campaign: Uuid) -> impl Iterator<Item = &str> {
     let note = snapshot.catalogue.entries.get(&campaign);
-    let flags = note.into_iter().flat_map(|note| &note.entry.flags);
-    flags
-        .filter(|flag| flag.kind == FlagKind::RuleChoice)
-        .map(|flag| (flag.line, flag.message.clone()))
-        .collect()
+    note.into_iter()
+        .flat_map(|note| &note.entry.flags)
+        .filter(move |flag| {
+            flag.kind == FlagKind::RuleChoice && snapshot.options.can_repair_choice(flag.line)
+        })
+        .map(|flag| flag.message.as_str())
 }
 
 impl Encounters {
@@ -498,14 +513,16 @@ impl Encounters {
         }
     }
 
-    /// Save also replaces choices that Splat could not read, with no other change.
+    /// Save can repair an unread choice with no other change.
     pub fn run_save(&self, active: &Campaign) -> Option<Save<'static>> {
         let snapshot = self.snapshot.as_ref()?;
         let draft = &self.settings.rules;
         let changed = self.settings_unsaved();
-        let repairs = !unread_choices(snapshot, active.id).is_empty();
+        let repairs = repairable_choices(snapshot, active.id).next().is_some();
         let waits = if let Some(wait) = self.settings_wait(true) {
             Some(wait)
+        } else if snapshot.options.blocked_initiative().is_some() && draft.edits_initiative() {
+            Some("Repair the initiative rule in Library first.")
         } else if draft
             .edits
             .clash(|field| rule(&snapshot.options.rules, field))
@@ -561,12 +578,11 @@ impl Encounters {
 
     /// What is wrong with the rules in `Campaign.md`.
     pub fn rule_warnings(&self, active: &Campaign) -> Vec<Note> {
-        let snapshot = self.snapshot.as_ref();
-        let mut notes: Vec<_> = snapshot
-            .map(|snapshot| unread_choices(snapshot, active.id))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(_, words)| Note {
+        let Some(snapshot) = &self.snapshot else {
+            return Vec::new();
+        };
+        let mut notes: Vec<_> = repairable_choices(snapshot, active.id)
+            .map(|words| Note {
                 tone: Tone::Warning,
                 ..problem(words)
             })
@@ -574,6 +590,22 @@ impl Encounters {
         if let Some(last) = notes.last_mut() {
             last.words += " Save replaces it with the settings here.";
             last.file = Some(active.path.join("Campaign.md"));
+        }
+        let edited = self.settings.rules.edits_initiative();
+        if let Some(fault) = snapshot.options.blocked_initiative()
+            && (fault.unread_line.is_some() || edited)
+        {
+            let mut words = fault.reason.clone();
+            if fault.unread_line.is_some() {
+                words += " Splat uses the default initiative.";
+            }
+            if !edited {
+                words += " Repair the rule in Library before changing initiative.";
+            }
+            notes.push(Note {
+                tone: fault.tone,
+                ..problem(words)
+            });
         }
         notes
     }

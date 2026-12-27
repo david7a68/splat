@@ -2,12 +2,13 @@
 
 use crate::{
     content_workspace::{CampaignDocument, Catalogue, Closure, EntryRef},
+    design::Tone,
     library::note_path,
     persistence::Campaign,
 };
 use serde_yaml_ng::Value;
-use splat::content::Entry;
 use splat::content::inspiration::{self, Inspiration};
+use splat::content::{Entry, list_formats};
 use splat_campaign::campaign::StorageFolder;
 use splat_content::file_fault::on_read;
 use std::{
@@ -196,8 +197,46 @@ pub struct Options {
     pub rules: Rules,
     // The selected rule may come from a package. Only the campaign note is writable.
     selected_initiative: Option<(Uuid, Initiative)>,
-    initiative_text: Option<Arc<str>>,
+    initiative_text: Result<Option<Arc<str>>, BlockedInitiative>,
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct BlockedInitiative {
+    pub unread_line: Option<usize>,
+    pub reason: String,
+    pub tone: Tone,
+}
+
+/// Save may create a missing rule. It cannot fix a duplicate ID or a damaged file.
+fn initiative_text(
+    catalogue: &Catalogue,
+    entry: &Entry,
+) -> Result<Option<Arc<str>>, BlockedInitiative> {
+    let Some(files) = &catalogue.campaign_files else {
+        return Ok(None);
+    };
+    let blocked = |reason, tone| BlockedInitiative {
+        unread_line: if chosen(entry, MECHANIC).is_none() {
+            list_formats::rule_choice_line(entry, MECHANIC)
+        } else {
+            None
+        },
+        reason,
+        tone,
+    };
+    let path = INITIATIVE_NOTE;
+    if files.errors.iter().any(|error| error.path == path) {
+        return Err(blocked(format!("{path} cannot be read."), Tone::Error));
+    }
+    if let Some(rule) = files.note(path)
+        && let Some(fault) = catalogue.unreadable.get(&rule.id)
+        && fault.duplicate
+    {
+        return Err(blocked(fault.word.clone(), Tone::Warning));
+    }
+    Ok(files.shared_text(path))
+}
+
 impl Default for Options {
     fn default() -> Self {
         Self {
@@ -206,7 +245,7 @@ impl Default for Options {
             group_folder: CombatFolder::Groups.default_name().into(),
             rules: Rules::default(),
             selected_initiative: None,
-            initiative_text: None,
+            initiative_text: Ok(None),
         }
     }
 }
@@ -307,7 +346,7 @@ impl Options {
         closure: &Closure,
     ) -> Result<Self, String> {
         let mut entry = Entry::parse(&document.path, &document.text)?;
-        splat::content::list_formats::resolve(&mut entry, catalogue.links(), &document.text);
+        list_formats::resolve(&mut entry, catalogue.links(), &document.text);
         Self::read(&entry, campaign, catalogue, closure)
     }
 
@@ -326,10 +365,7 @@ impl Options {
             folder,
             encounter_folder: CombatFolder::Encounters.read_note(entry, campaign),
             group_folder: CombatFolder::Groups.read_note(entry, campaign),
-            initiative_text: catalogue
-                .campaign_files
-                .as_ref()
-                .and_then(|folder| folder.shared_text(INITIATIVE_NOTE)),
+            initiative_text: initiative_text(catalogue, entry),
             ..Default::default()
         };
         if let Some(reference) = chosen(entry, MECHANIC) {
@@ -388,8 +424,17 @@ impl Options {
         run_directory(self.folder.as_str(), campaign)
     }
 
+    pub(crate) fn blocked_initiative(&self) -> Option<&BlockedInitiative> {
+        self.initiative_text.as_ref().err()
+    }
+
+    pub(crate) fn can_repair_choice(&self, line: usize) -> bool {
+        self.blocked_initiative()
+            .is_none_or(|fault| fault.unread_line != Some(line))
+    }
+
     /// Only the three fields on the form belong to a later edit of the rule.
-    fn initiative_note(&self) -> Result<(Uuid, String), String> {
+    fn initiative_note(&self, text: Option<&str>) -> Result<(Uuid, String), String> {
         let Initiative {
             grouping,
             roster_ties,
@@ -404,7 +449,7 @@ impl Options {
         } else {
             "leave_order"
         };
-        if let Some(text) = &self.initiative_text {
+        if let Some(text) = text {
             let rule = Entry::parse(INITIATIVE_NOTE, text)?;
             if rule.kind != "rule" || rule.fields.get("splat_run_settings") != Some(&true.into()) {
                 return Err("This file already contains another note. Move it before saving initiative settings.".into());
@@ -478,28 +523,30 @@ impl Options {
             .and_then(Value::as_mapping)
             .cloned()
             .unwrap_or_default();
-        // A missing choice means the default. Save repairs an unread choice.
+        // A missing choice means the default. Repair only an unread choice with a usable note.
         let selected = self.selected_initiative.as_ref();
         let write_rule = match selected {
             Some((_, old)) => old != &self.rules.initiative,
             None => {
                 self.rules.initiative != Initiative::default()
-                    || splat::content::list_formats::has_rule_choice(&document.text, MECHANIC)
+                    || list_formats::rule_choice_line(&entry, MECHANIC)
+                        .is_some_and(|line| self.can_repair_choice(line))
             }
         };
         if write_rule {
+            let text = self
+                .initiative_text
+                .as_ref()
+                .map_err(|blocked| blocked.reason.clone())?
+                .as_deref();
             let path = note_path(&campaign.path, INITIATIVE_NOTE)?;
             let (id, rule) = self
-                .initiative_note()
+                .initiative_note(text)
                 .map_err(|why| format!("{INITIATIVE_NOTE}: {why}"))?;
             if selected.is_none_or(|(old, _)| *old != id) {
                 choices.insert(MECHANIC.into(), choice(id, "Campaign initiative")?);
             }
-            changes.push(crate::file_batch::Change::text(
-                path,
-                self.initiative_text.as_deref(),
-                Some(&rule),
-            ));
+            changes.push(crate::file_batch::Change::text(path, text, Some(&rule)));
         }
         choices.remove(inspiration::CHOICE);
         let rules = &self.rules.inspiration_rules;
@@ -1252,6 +1299,34 @@ mod tests {
             Options::load(&campaign, &catalogue).unwrap()
         };
         assert_eq!(reload().rules.weigh_for, stated(4, 3).rules.weigh_for);
+        // Sync left two rules with one ID. Changing the party picks neither of them.
+        let copy = dir.path().join("Rules/Initiative copy.md");
+        fs::write(&copy, &source).unwrap();
+        let mut next = reload();
+        next.rules.weigh_for = stated(4, 4).rules.weigh_for;
+        next.save(&campaign, &saved).unwrap();
+        assert_eq!(fs::read_to_string(&rule_path).unwrap(), annotated);
+        assert_eq!(fs::read_to_string(&copy).unwrap(), source);
+        let changed = fs::read_to_string(&campaign_md).unwrap();
+        assert_eq!(
+            changed,
+            saved.replace("splat_weigh_for_level: 3", "splat_weigh_for_level: 4")
+        );
+        let mut next = reload();
+        next.rules.initiative.grouping = Grouping::Individual;
+        let why = next.save(&campaign, &changed).unwrap_err();
+        assert!(
+            why.contains("Encounter Initiative.md") && why.contains("Initiative copy.md"),
+            "{why}"
+        );
+        assert_eq!(fs::read_to_string(&rule_path).unwrap(), annotated);
+        assert_eq!(fs::read_to_string(&copy).unwrap(), source);
+        assert_eq!(fs::read_to_string(&campaign_md).unwrap(), changed);
+        fs::remove_file(copy).unwrap();
+        let mut next = reload();
+        assert_eq!(next.rules.initiative, options.rules.initiative);
+        next.rules.weigh_for = stated(4, 3).rules.weigh_for;
+        next.save(&campaign, &changed).unwrap();
         // Only grouping changes. The independent order, extra fields and comment stay.
         let custom = annotated
             .replace("within_group: roster", "within_group: controller")

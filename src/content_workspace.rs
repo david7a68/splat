@@ -1686,7 +1686,11 @@ impl Catalogue {
             private: true,
         });
         for path in &folder.other_campaigns.files {
-            self.foreign_file(campaign, path, "another campaign");
+            if folder.other_campaigns.unidentified(path) {
+                self.file_problem(campaign, path, check_campaign_id(path));
+            } else {
+                self.foreign_file(campaign, path, "another campaign");
+            }
         }
         for entry in folder.entries.iter().cloned() {
             if entry.kind == "package" && !campaign_package::is_manifest(&entry) {
@@ -1726,6 +1730,10 @@ impl Catalogue {
         let beside = beside || campaign_package::in_folder(path);
         let it = if beside { "it" } else { "its folder" };
         let words = format!("{path} is the file of {what}. Move {it} out of this campaign folder.");
+        self.file_problem(campaign, path, words);
+    }
+
+    fn file_problem(&mut self, campaign: &Campaign, path: &str, words: String) {
         self.error_files
             .insert(words.clone(), vec![campaign.path.join(path)]);
         self.errors.push(words);
@@ -2018,6 +2026,10 @@ impl Closure {
     }
 }
 
+fn check_campaign_id(path: &str) -> String {
+    format!("Check splat_id in {path}. Splat cannot identify the campaign.")
+}
+
 fn campaign_manifest(root: &Path, expected: Option<Uuid>) -> Result<Option<Entry>, String> {
     campaign_manifest_in(&*content::read_campaign(root, expected)?, expected)
 }
@@ -2032,6 +2044,11 @@ fn campaign_manifest_in(
         return Err(errors.collect::<Vec<_>>().join("\n"));
     }
     let manifests: Vec<_> = entries.iter().filter(|e| e.kind == "campaign").collect();
+    if manifests.is_empty()
+        && let Some(file) = folder.other_campaigns.unidentified_file()
+    {
+        return Err(check_campaign_id(file));
+    }
     // A campaign can contain another package by mistake. A package outside the
     // campaign's own folder is evidence the chosen parent is not that campaign.
     if expected.is_none() && manifests.len() <= 1 {

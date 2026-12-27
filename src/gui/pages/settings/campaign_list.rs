@@ -256,7 +256,12 @@ pub(crate) fn start_rename(root: &mut SplatRoot, campaign: &Campaign) {
 pub(crate) fn rename_lock(root: &SplatRoot, campaign: &Campaign) -> Option<&'static str> {
     let missing = folder_problem(root, campaign)
         .map(|_| "Choose the new folder or restore Campaign.md first.");
-    name_lock(root).or(missing)
+    let unidentified = root
+        .app
+        .campaigns
+        .unidentified_manifest(campaign.id)
+        .map(|_| "Check the campaign ID before renaming.");
+    name_lock(root).or(missing).or(unidentified)
 }
 
 /// A campaign's name, or the field for another one: Enter or a press outside saves it, and Escape
