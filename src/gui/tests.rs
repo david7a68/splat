@@ -1308,6 +1308,7 @@ fn a_side_panel_moves_no_list() {
         filter.toggle(facet, value);
         filter
     };
+    let cut = std::cell::RefCell::new(Vec::new());
     let rows = super::harness::layouts("gpui-list", Seed::Campaign, |shell| {
         let hill = shell.world_entry("Locations/Bell Hill.md", "location", "");
         for name in ["Aldith", "Borin", "Corvane"] {
@@ -1326,6 +1327,16 @@ fn a_side_panel_moves_no_list() {
             assert!(shell.lookup_open());
             let beside = first(shell, id);
             shell.capture_layout(&format!("gpui-list-{slug}-beside"));
+            let notice = match state {
+                "World search" => Some("Not in results"),
+                "Library close names" => Some("Close matches only."),
+                _ => None,
+            };
+            if let Some(words) = notice
+                && !shell.drawn_words().iter().any(|(line, _)| line == words)
+            {
+                cut.borrow_mut().push((shell.size(), words));
+            }
             shell.press("escape");
             assert!(!shell.lookup_open());
             let after = first(shell, id);
@@ -1413,6 +1424,7 @@ fn a_side_panel_moves_no_list() {
         shell.whole_rows("library-row-")
     });
     assert!(rows.narrow > rows.minimum && rows.tall > rows.desktop);
+    assert_eq!(cut.into_inner(), [], "the notice fits beside Lookup");
 }
 
 /// One line, at one place and of one height, on each page and beside a side panel.

@@ -1,9 +1,9 @@
 //! The full-size view of an image, over the whole window.
 use crate::gui::icons;
-use crate::gui::kit::{self, Button, OnAct, flex_row, v_flex};
+use crate::gui::kit::{self, Button, OnAct, WithTooltip, flex_row, v_flex};
 use crate::gui::theme::{Density, RADIUS_CONTROL, S, Type, TypeFace, XXL, colors};
 use gpui::{
-    App, ClickEvent, Div, ElementId, FocusHandle, Img, IntoElement, MouseButton, ObjectFit,
+    App, ClickEvent, ElementId, FocusHandle, Img, IntoElement, MouseButton, ObjectFit,
     ParentElement, Pixels, Point, RenderOnce, SharedString, Size, Styled, StyledImage, Window,
     anchored, deferred, div, point, prelude::*, px, size,
 };
@@ -17,7 +17,6 @@ use std::sync::Arc;
 pub(super) struct Viewing {
     pub path: PathBuf,
     name: String,
-    size: Option<Size<Pixels>>,
     pub opener: FocusHandle,
     lens: Rc<Cell<Lens>>,
     frame: FocusHandle,
@@ -32,14 +31,11 @@ impl Viewing {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let read = size_of(&path).filter(|(width, height)| *width > 0 && *height > 0);
-        let size = read.map(|(width, height)| size(px(width as f32), px(height as f32)));
         let (frame, close) = (cx.focus_handle(), cx.focus_handle().tab_stop(true));
         window.focus(&close, cx);
         Self {
             path,
             name,
-            size,
             opener,
             lens: Rc::default(),
             frame,
@@ -51,18 +47,6 @@ impl Viewing {
         // The frame does not hold Close before its first layout.
         self.close.is_focused(window) || self.frame.contains_focused(window, cx)
     }
-}
-
-/// The size of the picture as it stands: a phone stores an upright photo on its side.
-fn size_of(path: &Path) -> Option<(u32, u32)> {
-    use image::ImageDecoder as _;
-    use image::metadata::Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
-    let (decoder, turned) = kit::portrait::decoder(path).ok()?;
-    let (width, height) = decoder.dimensions();
-    Some(match turned {
-        Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => (height, width),
-        _ => (width, height),
-    })
 }
 
 #[derive(Clone, Copy, Default)]
@@ -125,17 +109,37 @@ impl Lens {
 
 pub(crate) const FULL_SIZE: &str = "Full-size image";
 
-fn unreadable() -> Div {
-    kit::secondary_text("Cannot read image.")
+const CANNOT_READ: &str = "Cannot read image";
+
+fn unreadable(path: &Path, retry: &str) -> String {
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    format!("{CANNOT_READ} “{file}”. {retry}")
+}
+
+pub(crate) fn image_error(path: &Path) -> String {
+    unreadable(path, "Repair the file, then press F5 to try again.")
+}
+
+/// A thumbnail or background cannot grow to hold the file name and retry instructions.
+pub(crate) fn framed_error(path: &Path) -> impl IntoElement + use<> {
+    kit::secondary_text(CANNOT_READ)
+        .id("image-error")
+        .size_full()
+        .overflow_hidden()
+        .with_tooltip(image_error(path))
 }
 
 /// The whole picture, or words that say why there is none.
 pub(super) fn whole(path: PathBuf) -> Img {
-    kit::portrait::image(path, |_| None).with_fallback(|| unreadable().into_any_element())
+    kit::portrait::image(path.clone(), |_| None)
+        .with_fallback(move || kit::secondary_text(image_error(&path)).into_any_element())
 }
 
 pub(crate) fn picture(path: PathBuf, fit: ObjectFit) -> Img {
-    whole(path).size_full().object_fit(fit)
+    kit::portrait::image(path.clone(), |_| None)
+        .size_full()
+        .object_fit(fit)
+        .with_fallback(move || framed_error(&path).into_any_element())
 }
 
 pub(super) fn viewer(
@@ -162,8 +166,9 @@ pub(super) fn viewer(
         .w(room.width)
         .h(room.height)
         .overflow_hidden();
-    let mut hint = "Wheel to zoom";
-    let pane = if let Some(image) = viewing.size {
+    let mut hint = None;
+    let loaded = kit::portrait::size(&viewing.path, window, cx);
+    let pane = if let Some(Ok(image)) = loaded {
         let lens = viewing.lens.clone();
         let apply = Rc::new({
             let lens = lens.clone();
@@ -175,9 +180,11 @@ pub(super) fn viewer(
         let (scale, pan) = lens.get().position(image, room);
         let shown = image.map(|side| side * scale);
         let fit = fit(image, room);
-        if scale > fit {
-            hint = "Wheel to zoom · Drag or use arrows to pan";
-        }
+        hint = Some(if scale > fit {
+            "Wheel to zoom · Drag or use arrows to pan"
+        } else {
+            "Wheel to zoom"
+        });
         let button = |name, words, key, act| {
             let apply = apply.clone();
             Button::quiet(child(name), words)
@@ -248,8 +255,13 @@ pub(super) fn viewer(
                 }
             })
             .on_mouse_up(MouseButton::Left, move |_, _, _| up(None))
+    } else if loaded.is_none() {
+        pane.child(kit::secondary_text("Loading image…"))
     } else {
-        pane.child(unreadable())
+        pane.child(kit::secondary_text(unreadable(
+            &viewing.path,
+            "Press Esc, repair the file, then press F5 to try again.",
+        )))
     };
     let close = Button::quiet(child("close"), "Close")
         .focus_handle(&viewing.close)
@@ -259,11 +271,12 @@ pub(super) fn viewer(
     let name = kit::text(Type::Small, c.text, viewing.name.clone())
         .min_w_0()
         .truncate();
-    let hint = kit::secondary_text(hint).flex_none();
+    let hint = hint.map(|words| kit::secondary_text(words).flex_none());
+    let footer = flex_row().gap(S).justify_between().child(name);
     let frame = frame
         .child(flex_row().justify_between().child(controls).child(close))
         .child(pane)
-        .child(flex_row().gap(S).justify_between().child(name).child(hint))
+        .child(footer.children(hint))
         .id(child("frame"))
         .track_focus(&viewing.frame)
         .focus_trap(child("trap"), &viewing.frame);

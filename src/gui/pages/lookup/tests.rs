@@ -396,6 +396,43 @@ fn a_search_by_keys_and_the_way_back() {
     assert!(!shell.read_app(|app| app.lookup.results_shown()));
     shell.press("down");
     assert!(shell.read_app(|app| app.lookup.results_shown()), "Down");
+
+    // Recent must tell the two places apart even after a third visit.
+    shell.screen_reader();
+    let places = ["North", "South"].map(|folder| {
+        let file = format!("{folder}/Reed Ford.md");
+        (folder, shell.flat_note(&file, "splat_type: location", ""))
+    });
+    shell.reload_index(None);
+    for keys in ["down enter", "down down enter"] {
+        shell.press("ctrl-k backspace");
+        shell.type_text("Reed Ford");
+        shell.press(keys);
+        shell.expect_entry("Reed Ford", "the chosen location");
+    }
+    shell.press("ctrl-k");
+    shell.type_text("Moonbeam");
+    shell.press("enter ctrl-k backspace down");
+    shell.expect_unclipped("Hide recent");
+    shell.capture_step("run-lookup__09-distinct-places");
+    let rows = places.map(|(folder, _)| {
+        let row = shell.target_starting(&format!("Reed Ford · {folder} · "));
+        shell.accessible("ListBoxOption", &row);
+        let bounds = shell.expect_unclipped(&row);
+        assert!(
+            shell
+                .drawn_words()
+                .iter()
+                .any(|(words, at)| { bounds.contains(&at.center()) && words.starts_with(folder) }),
+            "the row shows {folder}"
+        );
+        row
+    });
+    shell.click(&rows[0]);
+    assert_eq!(
+        shell.read_app(|app| app.lookup.current_id()),
+        Some(places[0].1)
+    );
 }
 
 /// Each way to an entry, and what the DM then sees: the words in the search, the open entry, its

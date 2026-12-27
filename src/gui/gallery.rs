@@ -765,6 +765,8 @@ fn controls<V: Host>(
             .child(controls.flex_1().min_w_0()),
     );
     let find = gallery.find.clone();
+    let note = "See **[[Guide.pdf|Fireball]]**, the ==silver key== and the [brass key](splat-missing:Vault.canvas).";
+    let table = "| Level | Bonus |\n|---|---|\n| 1–2 | +2 |\n| 3–4 | +3 |";
     let example = v_flex()
         .child(kit::button::line([kit::Button::quiet(
             "g-find-key",
@@ -775,13 +777,16 @@ fn controls<V: Host>(
         })]))
         .child(kit::FindBar::new("g-find-bar", &gallery.find))
         .child(
-            kit::Markdown::new(
-                "g-find-note",
-                "See **[[Guide.pdf|Fireball]]**, the ==silver key== and the [brass key](splat-missing:Vault.canvas).",
-            )
-            .find(&gallery.find),
+            kit::Markdown::new("g-find-note", format!("{note}\n\n{table}"))
+                .passage(Some(0..note.len()))
+                .find(&gallery.find),
         );
-    page = page.child(example);
+    let map = "Keep.png".as_ref();
+    let thumbnail = div()
+        .size(theme::XXL * 2.0)
+        .child(kit::markdown::framed_error(map));
+    let error = kit::secondary_text(kit::markdown::image_error(map));
+    page = page.child(example.child(kit::h_flex().gap(S).child(thumbnail).child(error)));
     if gallery.dialog {
         let close = |word: &'static str| {
             kit::clicked(cx, move |root| {

@@ -425,11 +425,6 @@ impl SplatRoot {
         pages::poll(self, window, cx);
         let Self { app, ctx, .. } = self;
         ctx.tick_clock();
-        if app.notes_gave_way && !app.lookup.open {
-            app.notes_gave_way = false;
-            // Restore the panel. The kit keeps the opener or the control the DM moved to.
-            app.sessions.notes_come_back(false);
-        }
         if let Some(ticket) = app.add_tracker_act_to_timeline() {
             let show = kit::acts::control("tracker-events", "Show event", ticket);
             kit::pane_step::request(show.into(), window, cx);
@@ -642,7 +637,10 @@ impl SplatRoot {
         if self.modal_open(window, cx) {
             return;
         }
-        // Lookup can be open. Escape there comes back to where the DM is now.
+        // Going into an open panel is a deliberate move, just like F6.
+        if self.lookup_beside() {
+            kit::pane_step::walks(window, cx);
+        }
         kit::pane_step::returns_here(window, cx);
         if !pages::screen::lookup_take_keyboard(self, window, cx) {
             self.place_lookup();
@@ -665,10 +663,9 @@ impl SplatRoot {
     fn place_lookup(&mut self) {
         let host = pages::screen::lookup_host(self);
         self.app.lookup.host = host;
-        // A link can open Lookup directly. Only the side panel takes the place of Notes.
-        if self.lookup_beside() && self.app.sessions.notes_open {
-            self.app.notes_give_way();
-        }
+        // A link can open Lookup directly. Its tile leaves room for the Notes panel.
+        self.app
+            .cover_notes(crate::NotesCover::Lookup, self.lookup_beside());
     }
 
     fn notes_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -688,7 +685,7 @@ impl SplatRoot {
         let on_screen = self.app.page == Page::Screen;
         let was = self.app.sessions.notes_open;
         if on_screen
-            && !(was || self.app.notes_gave_way)
+            && !(was || self.app.notes_waiting())
             && pages::screen::notes_key(self, window, cx)
         {
             cx.notify();
@@ -960,8 +957,7 @@ impl SplatRoot {
             if !add {
                 return kit::menu::open_popup("active-campaign", window, cx);
             }
-            root.app.lookup.close();
-            root.app.sessions.notes_open = false;
+            root.app.close_panels();
             root.app.campaigns.focus_add();
             if root.app.content_page().is_some() {
                 root.show_page(Page::Encounters, cx);

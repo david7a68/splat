@@ -1035,18 +1035,16 @@ impl Draw {
         };
         // It takes the room of the pane, also past the measure of the words.
         const TALLEST: Pixels = px(520.0);
-        const FIRST_FRAME: usize = 0;
         let row = rows::row_of(&self.rows, at);
         let room = self.room(at).unwrap_or(READER_MEASURE);
         let mut column = v_flex().items_start().gap(S).pb(S);
         for parse::Figure { path, control } in figures {
             // A row keeps no height until its image is there.
-            let image = kit::portrait::load(path, None, window, cx);
+            let image = kit::portrait::size(path, window, cx);
             if image.is_none() {
                 self.kept.read(cx).heights.borrow_mut().loading(row);
             }
-            let shown = image.and_then(Result::ok).map(|image| {
-                let size = image.size(FIRST_FRAME).map(|side| px(side.0 as f32));
+            let shown = image.and_then(Result::ok).map(|size| {
                 size.map(|side| side * (room / size.width).min(TALLEST / size.height).min(1.0))
             });
             let focus = self.focus("figure", *control, path, window, cx);

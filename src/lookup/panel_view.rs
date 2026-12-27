@@ -1005,6 +1005,7 @@ impl Lookup {
     pub fn recent(&self) -> Vec<(Shown, String, String)> {
         let here = self.place_of(self.showing());
         let mut found: Vec<(Shown, String, String)> = Vec::new();
+        let mut entries = Vec::new();
         let kept = self.kept_here().iter().filter_map(|kept| self.shown(kept));
         for place in self.here.recent.iter().cloned().chain(kept) {
             if Some(&place) == here.as_ref() || found.iter().any(|(other, ..)| *other == place) {
@@ -1013,6 +1014,7 @@ impl Lookup {
             let (title, detail) = match (self.find(&place), &self.index) {
                 (Some(Showing::Entry(at)), Some(index)) => {
                     let title = index.name_of(&index.items[at]).to_owned();
+                    entries.push((found.len(), at));
                     (title, index.result_detail(at))
                 }
                 (Some(Showing::Written(at)), _) => {
@@ -1024,6 +1026,18 @@ impl Lookup {
             found.push((place, title, detail));
             if found.len() == RECENT_SHOWN {
                 break;
+            }
+        }
+        // Only compare the entries in Recent. A large campaign can have many more of one name.
+        if let Some(index) = &self.index {
+            for &(row, at) in &entries {
+                let named = entries
+                    .iter()
+                    .filter(|(other, _)| found[*other].1 == found[row].1);
+                if let Some(folder) = index.shared_folder_among(at, named.map(|(_, at)| *at)) {
+                    let detail = &mut found[row].2;
+                    *detail = format!("{folder} · {detail}");
+                }
             }
         }
         found

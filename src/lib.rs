@@ -89,6 +89,13 @@ pub fn run() {
     }
 }
 
+/// One place at a time can take the Notes panel's space or its words.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NotesCover {
+    Lookup,
+    Log,
+}
+
 struct Splat {
     page: Page,
     campaign_tabs: std::collections::HashMap<Uuid, CampaignTab>,
@@ -104,8 +111,7 @@ struct Splat {
     /// The page of an open form, and the page where the DM asked for it.
     form_from: Option<(Page, Page)>,
     rolled: Option<(Option<Uuid>, Arc<rolls::NumberPreview>)>,
-    /// Notes closed for Lookup. They come back when it closes.
-    notes_gave_way: bool,
+    notes_cover: Option<NotesCover>,
     close_state: CloseState,
     file_writes: splat_campaign::changes::FileWrites,
     library: library::Library,
@@ -179,7 +185,7 @@ impl Default for Splat {
             shown_page: Default::default(),
             form_from: None,
             rolled: None,
-            notes_gave_way: false,
+            notes_cover: None,
             close_state: CloseState::Open,
             file_writes: Default::default(),
             library: library::Library::with_world_notes(&world_notes),
@@ -878,13 +884,42 @@ impl Splat {
         Ok(())
     }
 
+    fn notes_waiting(&self) -> bool {
+        self.notes_cover == Some(NotesCover::Lookup)
+    }
+
     fn notes_give_way(&mut self) {
-        self.notes_gave_way |= self.sessions.notes_open;
+        self.cover_notes(NotesCover::Lookup, true);
+    }
+
+    fn cover_notes(&mut self, by: NotesCover, present: bool) {
+        // A live log can take over from Lookup. Lookup cannot take the words from the log.
+        if present && (self.sessions.notes_open || self.notes_waiting()) {
+            self.sessions.notes_open = false;
+            self.notes_cover = Some(by);
+        } else if !present && self.notes_cover == Some(by) {
+            self.notes_cover = None;
+            match by {
+                NotesCover::Lookup => self.sessions.notes_come_back(false),
+                NotesCover::Log => {
+                    self.sessions.notes_open = self.sessions.explicit_play().is_some()
+                }
+            }
+        }
+    }
+
+    fn close_notes(&mut self) {
         self.sessions.notes_open = false;
+        self.notes_cover = None;
+    }
+
+    fn close_panels(&mut self) {
+        self.lookup.close();
+        self.close_notes();
     }
 
     fn toggle_notes(&mut self) {
-        let waiting = std::mem::take(&mut self.notes_gave_way);
+        let waiting = self.notes_cover.take() == Some(NotesCover::Lookup);
         let on_page = self.page == Page::Sessions;
         if !on_page {
             self.lookup.close();
@@ -937,7 +972,8 @@ impl Splat {
             self.sessions.words_for_note(words);
         }
         if run.page.focus == Some(encounter_run::FocusTarget::Side) {
-            self.sessions.after_a_step_back_to_note(self.notes_gave_way);
+            self.sessions
+                .after_a_step_back_to_note(self.notes_waiting());
         }
     }
 

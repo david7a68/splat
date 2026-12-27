@@ -1458,11 +1458,14 @@ impl ContentIndex {
 
     /// For a note that shares its name, the end of the folder that tells it apart.
     pub fn shared_folder(&self, at: usize) -> Option<&str> {
+        self.shared_folder_among(at, self.titled(&self.items[at].lower))
+    }
+
+    fn shared_folder_among(&self, at: usize, named: impl Iterator<Item = usize>) -> Option<&str> {
         let own = |at: &usize| self.items[*at].is_private() && self.items[*at].in_world();
         let path = |at: usize| self.items[at].entry.path.as_str();
         let folder = |at: usize| path(at).rsplit_once('/').map_or("", |(folder, _)| folder);
-        let named = self.titled(&self.items[at].lower).filter(own);
-        let folders: Vec<&str> = named.map(folder).collect();
+        let folders: Vec<&str> = named.filter(own).map(folder).collect();
         if !own(&at) || folders.len() < 2 {
             return None;
         }

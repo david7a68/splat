@@ -5824,7 +5824,7 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
             "## Quay\n\nA vesperbell rings.\n\n{}## Quay\n\nA vesperbell rings.\n\n{}",
             "Beside the wall.\n\n".repeat(70),
             "After the crossing.\n\n".repeat(60)
-        ) + "A lanternfish.\n\n"
+        ) + "A lanternfish. A bonbon.\n\n"
             + &"Past the ford.\n\n".repeat(40);
         let expected = body.rfind("vesperbell").unwrap();
         let id = shell.flat_note("Road.md", "splat_type: location", &body);
@@ -5873,6 +5873,25 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
             assert_eq!(marked(&mut shell), far, "the caret can move");
             find(&mut shell, "Road");
             assert_eq!(marked(&mut shell), None, "the name matches, not the text");
+            // Both halves of a marked passage need their own Find mark.
+            find(&mut shell, "bonbon");
+            shell.press("enter ctrl-f ctrl-a");
+            shell.type_text("bon");
+            shell.settle();
+            shell.expect_words("1 of 2");
+            assert_eq!(marked(&mut shell), body.find("bonbon"));
+            let picture = shell.capture_pixels("world-search-passage__two-matches__1200x800");
+            let first = shell.current_match().expect("the first half of bonbon");
+            let edge = crate::gui::theme::colors().result.warning;
+            let x = first.center().x;
+            let next = x + first.size.width;
+            assert!(shell.has_ink(&picture, gpui::point(x, first.top()), edge));
+            assert!(!shell.has_ink(&picture, gpui::point(next, first.top()), edge));
+            assert!(
+                shell.has_ink(&picture, gpui::point(next, first.bottom() - px(2.)), edge),
+                "the second bon needs its own edge in the marked passage at {first:?}"
+            );
+            shell.press("escape");
             // The controls of the fields are far above the passage. They come into view.
             find(&mut shell, "lanternfish");
             shell.edit_fields();
@@ -7471,6 +7490,22 @@ fn unfinished_answers_return_from_the_rail() {
         shell.insert_text(words);
         shell.press("escape");
     }
+    // Opening the answer needs the whole page, even when Lookup covers Notes.
+    shell.update_app(crate::gui::pages::sessions::tests::play_new_session);
+    shell.click("Encounters");
+    shell.press("ctrl-j");
+    shell.expect_unclipped("Close Notes");
+    shell.press("ctrl-k");
+    shell.expect_unclipped("Notes (waiting)");
+    shell.open_draft("Unfinished answers · World");
+    shell.settle();
+    shell.expect_unclipped("Your answer to When?");
+    shell.expect_no_target("Close Lookup", "the draft has the page");
+    shell.capture("answer-rail__00-uncovered__1200x800");
+    shell.expect_no_target("Close Notes", "the draft cancels the return to Notes");
+    shell.click("Your answer to When?");
+    shell.press("ctrl-a ctrl-c escape");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Yesterday"));
     // The form of a new note waits in the rail too, also when it is still open on its page.
     shell.press("ctrl-n");
     shell.type_text("The ford");

@@ -147,8 +147,6 @@ pub struct State {
     section: Option<String>,
     /// The grid that the window showed in the last frame.
     came_up: Option<String>,
-    /// The Notes panel waits while the log of the grid takes the words.
-    notes_wait: bool,
     pub(crate) composing: Option<tiles::Composing>,
 }
 
@@ -415,25 +413,15 @@ pub(crate) fn notes_give_way(
     }
     root.pages.screen.came_up = grid;
     let writes = root.app.sessions.notes_open;
-    if !writes && !root.app.notes_gave_way && !root.pages.screen.notes_wait {
+    if !writes && root.app.notes_cover.is_none() {
         return;
     }
-    if here && tiles::section::log_takes_words(root, cx) {
-        root.app.sessions.notes_open = false;
-        root.app.notes_gave_way = false;
-        root.pages.screen.notes_wait = true;
-        if writes {
-            let tile = last_tile(root).unwrap_or_else(|| root.focus.clone());
-            window.focus(&tile, cx);
-            notes_key(root, window, cx);
-        }
-    } else if std::mem::take(&mut root.pages.screen.notes_wait)
-        && root.app.sessions.explicit_play().is_some()
-    {
-        match root.app.lookup.place() {
-            crate::lookup::Place::Panel => root.app.notes_gave_way = true,
-            _ => root.app.sessions.notes_open = true,
-        }
+    let takes = here && tiles::section::log_takes_words(root, cx);
+    root.app.cover_notes(crate::NotesCover::Log, takes);
+    if takes && writes {
+        let tile = last_tile(root).unwrap_or_else(|| root.focus.clone());
+        window.focus(&tile, cx);
+        notes_key(root, window, cx);
     }
 }
 

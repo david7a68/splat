@@ -159,8 +159,7 @@ fn show_run(root: &mut SplatRoot, of: Option<&str>) {
     if of.is_some() {
         pages::run::review_conflict(root, of);
     }
-    root.app.lookup.open = false;
-    root.app.sessions.notes_open = false;
+    root.app.close_panels();
     root.app.page = Page::Run;
 }
 

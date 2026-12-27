@@ -797,6 +797,20 @@ impl Loaded {
         Arc::clone(known.entry(name).or_insert(Arc::new(same)))
     }
 
+    /// Tell an open entry apart from another one of the same name, even across scopes.
+    pub fn name_with_source(&self, at: usize) -> String {
+        let note = &self.notes[at];
+        let same = self.same_name(note.name());
+        if same.count < 2 {
+            return note.name().to_owned();
+        }
+        let source = note.owner.source();
+        match same.ends.get(&at) {
+            Some(folder) => format!("{source} · {folder} · {}", note.name()),
+            None => format!("{source} · {}", note.name()),
+        }
+    }
+
     /// The nearest heading before the note's, under the same parent, whose name is there once.
     /// A note with the name of its parent has the one after it.
     fn near_heading(&self, at: usize) -> Option<String> {

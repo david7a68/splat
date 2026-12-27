@@ -3,7 +3,7 @@
 use super::jump::Target;
 use super::parse::Mode;
 use super::rows::{self, Row};
-use super::source::Placement;
+use super::source::{Placement, Tint};
 use super::{Draw, Marks, ProseSize};
 use crate::gui::kit::{find, refresh_next_frame, reveal, v_flex};
 use crate::gui::theme::{S, Type};
@@ -362,11 +362,12 @@ impl PlacedRows {
         built
     }
 
-    /// The boxes of the matches that are drawn, and if each is of the current one.
-    fn found(&self, clip: Bounds<Pixels>, cx: &App) -> Vec<(Bounds<Pixels>, bool)> {
+    /// The visible boxes and their marks.
+    fn found(&self, clip: Bounds<Pixels>, cx: &App) -> Vec<(Bounds<Pixels>, find::Mark)> {
         let mut boxes = Vec::new();
         if let Some((presses, marks)) = self.draw.presses.as_ref().zip(self.marks.as_ref()) {
-            let mut mark = |at, bounds| boxes.push((bounds, marks.current == Some(at)));
+            let passage = self.draw.doc.passage.as_ref();
+            let mut mark = |at, bounds| boxes.push((bounds, marks.mark(at, passage)));
             presses.tint_found(&marks.found, clip, &mut mark);
             if let Some(input) = &self.draw.doc.find_input {
                 input.tint(&marks.found, clip, cx, mark);
@@ -382,9 +383,7 @@ impl PlacedRows {
         let Some(found) = marks.and_then(|marks| marks.found.get(marks.current?)) else {
             return;
         };
-        let whole = self.found(bounds, cx).into_iter();
-        let whole = whole.filter_map(|(part, current)| current.then_some(part));
-        let whole = whole.reduce(|all, part| all.union(&part));
+        let whole = find::current(&self.found(bounds, cx));
         if let Some(line) = &self.line {
             return line.shows(whole, window, cx);
         }
@@ -635,20 +634,20 @@ impl Element for PlacedRows {
             let in_cell = input.is_some_and(|input| input.has_in_cell(bytes));
             let mut marks = match in_cell {
                 true => Vec::new(),
-                false => presses.tint(&doc.source, bytes, window),
+                false => presses.tint(&doc.source, bytes, Tint::Passage, window),
             };
             if let Some(input) = input {
                 input.passage(bytes, clip, cx, |part| marks.push(part));
             }
             for bounds in marks {
-                find::mark(bounds, false, window);
+                find::mark(bounds, find::Mark::Passage, window);
             }
         }
         let found = self.found(window.content_mask().bounds, cx);
-        find::tint(found.into_iter(), window);
+        find::tint(&found, window);
         if let Some(presses) = presses {
             for (range, ends) in &doc.selection {
-                let parts = presses.tint(&doc.source, range, window);
+                let parts = presses.tint(&doc.source, range, Tint::Selection, window);
                 super::select::tint(parts.into_iter(), *ends, window);
             }
         }

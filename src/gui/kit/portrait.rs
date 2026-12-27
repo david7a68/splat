@@ -2,7 +2,7 @@ use crate::gui::theme::{Type, TypeExt, colors};
 use crate::world::Stamp;
 use gpui::{
     App, Div, ImageCacheError, Img, ImgResourceLoader, IntoElement, ObjectFit, ParentElement,
-    Pixels, RenderImage, Styled, StyledImage, Window, div, img,
+    Pixels, RenderImage, Size, Styled, StyledImage, Window, div, img, px,
 };
 use image::ImageDecoder;
 use image::metadata::Orientation;
@@ -42,12 +42,7 @@ impl gpui::Global for Stamps {}
 
 /// The one way to load a picture file, whole or cut to a square. A new index with another stamp of
 /// the file loads it again.
-pub(super) fn load(
-    path: &Path,
-    side: Option<u32>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<Loaded> {
+fn load(path: &Path, side: Option<u32>, window: &mut Window, cx: &mut App) -> Option<Loaded> {
     let key = (path.to_path_buf(), side);
     let now = super::markdown::link_index_of(cx).and_then(|index| index.stamp_of(path));
     let before = cx.try_global::<Stamps>().and_then(|kept| kept.0.get(&key));
@@ -62,6 +57,18 @@ pub(super) fn load(
     window.use_asset::<Picture>(&key, cx)
 }
 
+/// The size of the first frame as drawn, including the turn of a phone photo.
+/// A file header alone can survive a failed sync.
+pub(super) fn size(
+    path: &Path,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Result<Size<Pixels>, ImageCacheError>> {
+    const FIRST_FRAME: usize = 0;
+    let loaded = load(path, None, window, cx)?;
+    Some(loaded.map(|picture| picture.size(FIRST_FRAME).map(|side| px(side.0 as f32))))
+}
+
 /// The element of a picture file. `side` gives the square to cut it to.
 #[expect(clippy::disallowed_methods, reason = "it loads with `load`")]
 pub(super) fn image(path: PathBuf, side: impl Fn(&Window) -> Option<u32> + 'static) -> Img {
@@ -70,7 +77,7 @@ pub(super) fn image(path: PathBuf, side: impl Fn(&Window) -> Option<u32> + 'stat
 
 /// Reads the format from the bytes, because a file can have the extension of another one. Gives the
 /// turn of a photo too.
-pub(super) fn decoder(path: &Path) -> image::ImageResult<(impl ImageDecoder, Orientation)> {
+fn decoder(path: &Path) -> image::ImageResult<(impl ImageDecoder, Orientation)> {
     let reader = image::ImageReader::open(path)?.with_guessed_format()?;
     let mut decoder = reader.into_decoder()?;
     let turned = decoder.orientation()?;

@@ -427,6 +427,8 @@ window to clear the samples. You can leave Splat running.
   Under **The campaign folder is missing**, compare the left edge of **Choose the new folder…**
   with the first letter of **Create campaign folder** on the next line.
   Hover over the task below Ash or use Tab to see why it waits.
+  Below **Find “key”**, check that the Level table has no roll button. The image warning
+  names `Keep.png` and says how to try again.
   Open **Change next fight**. Tab to the list and press Up twice. Down goes from the last fight to
   **Clear value**. A screen reader names both choices.
 - **List and editor** lets you search, choose a session with the arrows and Enter, edit its

@@ -994,6 +994,13 @@ fn undo_waits_while_lookup_covers_notes() {
         shell.expect_unclipped("Note text");
         shell.expect_focus(link);
     }
+    // Ctrl+K goes into the panel just as F6 does. Closing it returns to the same link.
+    shell.click("Note text");
+    shell.click(link);
+    shell.press("ctrl-k");
+    shell.expect_focus(crate::lookup::SEARCH_NAME);
+    shell.press("ctrl-w");
+    shell.expect_focus(link);
     // A deliberate move to the search survives the close.
     shell.press("enter");
     shell.expect_unclipped("Close Lookup");

@@ -78,7 +78,7 @@ pub struct Place {
     pub file: FileId,
     /// An explicit jump can leave and enter the same file.
     #[serde(skip)]
-    pub passage: u64,
+    pub passage: Visit,
     /// The entry in the file, if it could be read.
     pub id: Option<Uuid>,
     pub view: View,
@@ -98,7 +98,7 @@ impl Place {
         let (scope, section) = (self.view.scope, self.view.section);
         Self {
             file: self.file.clone(),
-            passage: 0,
+            passage: Visit::default(),
             id: self.id,
             view: View {
                 scope,
@@ -393,6 +393,11 @@ impl Library {
         let note = self.open_note().filter(|note| !note.is_manifest())?;
         let outside = self.opened_by == OpenedBy::Link && self.selected_row().is_none();
         outside.then(|| note.name())
+    }
+
+    pub fn outside_label(&self) -> Option<String> {
+        self.outside()?;
+        Some(self.loaded.as_ref()?.name_with_source(self.open?))
     }
 
     pub fn count(&self, section: Section) -> usize {
