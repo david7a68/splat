@@ -4815,6 +4815,26 @@ mod tests {
             format!("- [x]] Old name ^{package}"),
             "- [x ] P ^bad".to_owned(),
             "- x] P".to_owned(),
+            format!("- [x] **Q ^{package}**"),
+            "- x[] P".to_owned(),
+            "-[ x] P".to_owned(),
+            r"\- \[x\] P".to_owned(),
+            "- [x] - P".to_owned(),
+            "- **[x] P**".to_owned(),
+            "- **[x]** P".to_owned(),
+            "- [x] **P**".to_owned(),
+            "- [x] [P](P.md)".to_owned(),
+            "- [x] [Guide](splat:p)".to_owned(),
+            "- **[x] P**  ".to_owned(),
+            "**- [x] P**".to_owned(),
+            "- [x] **_P_**".to_owned(),
+            "- *[x]* *P*".to_owned(),
+            "- [x] ==Guide==".to_owned(),
+            "- [x] [x] P".to_owned(),
+            format!("- [x] ^{package}"),
+            "- ~~[x] P~~".to_owned(),
+            "- __[X] [[Guide|Shown]]__".to_owned(),
+            format!("- **[x] Q ^{package}**"),
             "- [x [[Guide]]".to_owned(),
             "- [ x [[Guide]]".to_owned(),
             "- [x]P".to_owned(),
@@ -4913,6 +4933,22 @@ mod tests {
             "- [[Notes]] today".to_owned(),
             "- **See** [Notes](P)".to_owned(),
             "- See [x](P)".to_owned(),
+            "- See [x] P".to_owned(),
+            "- [x] [Homebrew] Monsters".to_owned(),
+            "- [x] Import [Tome](url)".to_owned(),
+            "- [ ] [P](P.md)".to_owned(),
+            format!("- [x] [P](P.md) ^{q}"),
+            "- [x] **_[[Q|P]]_**".to_owned(),
+            "- ==[x] Q==  ".to_owned(),
+            "- **[x] [[Q|P]]**".to_owned(),
+            "- [x] **[[Q|P]]**".to_owned(),
+            "- [x] [x] Q".to_owned(),
+            format!("- [x] ^{q}"),
+            "- [x] - [[Q|P]]".to_owned(),
+            format!("- ~~[x] P ^{q}~~"),
+            format!("- [x] **P ^{q}**"),
+            format!("- - [ ] P ^{package}"),
+            format!("- [ ] P ^{package}\n- **[x] Guide**"),
             "- See [[x]] today".to_owned(),
             "- - [ ] P".to_owned(),
             "- - [x] Q".to_owned(),
@@ -4976,6 +5012,24 @@ mod tests {
         for task in ["- (x) P", "- [x] (x) P"] {
             choose(task);
             assert_eq!(review(&routes(&books)).as_ref(), Some(&back), "{task}");
+        }
+
+        // An exact name takes priority over a possible marker or emphasis.
+        for (folder, name) in [
+            ("bold", "**[x] P**"),
+            ("name", "**P**"),
+            ("dash", "- P"),
+            ("title", "[Homebrew] P"),
+            ("markdown", "[P](P.md)"),
+            ("highlight", "==Guide=="),
+        ] {
+            let literal =
+                crate::library::create_module(&root.path().join(folder), name, folder).unwrap();
+            let books = [both[0].clone(), literal];
+            for task in [format!("- {name}"), format!("- [x] {name}")] {
+                choose(&task);
+                assert_eq!(review(&routes(&books)).as_ref(), Some(&back), "{task}");
+            }
         }
 
         // The unavailable entry does not undo a valid direct choice or its requirements.

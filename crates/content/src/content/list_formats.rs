@@ -1617,24 +1617,60 @@ struct PackageTask {
     tick: usize,
 }
 
-/// A missing, repeated or mistyped list mark can leave a checked box
-/// outside the normal task position. Do not pick a box out of a sentence.
-fn misplaced_box(line: &str) -> Option<&str> {
-    let (at, _) = line
-        .match_indices('[')
-        .find(|&(at, _)| line[at + 1..].starts_with(['x', 'X']))?;
+const EMPHASIS: [char; 4] = ['*', '_', '~', '='];
+
+/// Nested marks close in reverse order, as in `**_Guide_**`.
+fn strip_closing<'a>(words: &'a str, marks: &str) -> Option<&'a str> {
+    marks
+        .chars()
+        .try_fold(words, |text, ch| text.strip_suffix(ch))
+}
+
+fn unemphasized(words: &str) -> Option<&str> {
+    let rest = words.trim_start_matches(EMPHASIS);
+    let marks = &words[..words.len() - rest.len()];
+    if marks.is_empty() {
+        return None;
+    }
+    strip_closing(rest, marks)
+}
+
+/// A box can follow a list mark, a Markdown escape or a stray character,
+/// but not the words of a sentence. Emphasis can end at the box or the name.
+fn misplaced_box(line: &str) -> Option<(&str, &str)> {
+    // Only peel the outer marks here if they include the list mark.
+    // The tick and name can each have their own pair of marks.
+    let line = unemphasized(line)
+        .and_then(super::written::bullet)
+        .unwrap_or(line);
+    let (at, _) = line.match_indices('[').find(|&(at, _)| {
+        line[at + 1..]
+            .trim_start()
+            .starts_with(['x', 'X', ']', '\\'])
+    })?;
     let (prefix, task) = line.split_at(at);
-    let end = &task[2..];
-    let name = end.strip_prefix('\\').unwrap_or(end).strip_prefix(']')?;
+    let (tick, name) = task[1..].split_once(']')?;
+    let tick = tick.strip_suffix('\\').unwrap_or(tick);
+    if !matches!(tick.trim(), "" | "x" | "X") {
+        return None;
+    }
+    let emphasis = &prefix[prefix.trim_end_matches(EMPHASIS).len()..];
+    let name = emphasis
+        .chars()
+        .rev()
+        .try_fold(name, |text, ch| text.strip_prefix(ch))
+        .or_else(|| strip_closing(name, emphasis))
+        .unwrap_or(name);
     if !name.starts_with(char::is_whitespace) && !matches!(prefix, "-" | "+" | "*") {
         return None;
     }
-    let mark =
-        prefix.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '+' | '*' | '>'));
+    let mark = prefix.trim_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '-' | '+' | '>' | '\\') || EMPHASIS.contains(&c)
+    });
     let numbered = mark
         .strip_suffix(['.', ')'])
         .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
-    (numbered || mark.chars().count() <= 1).then_some(task)
+    (numbered || mark.chars().count() <= 1).then_some((tick, name))
 }
 
 /// In a list item without a tick, a link can be part of a sentence.
@@ -1652,57 +1688,73 @@ fn link_in_prose(label: &str) -> bool {
         && !after.trim_start().starts_with("[[")
 }
 
+/// A mark can belong to the package name. Try the literal name before
+/// looking past a repeated box, a second bullet or paired emphasis.
+fn marked_label<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a str> {
+    let name = name.trim();
+    let label = if let Some((_, label)) = misplaced_box(name) {
+        label
+    } else if let Some(label) = super::written::bullet(name) {
+        label
+    } else {
+        unemphasized(name)?
+    };
+    (!known(name)).then_some(label.trim())
+}
+
 /// Without a space, try the whole name before removing one stray character.
 /// Leave square brackets for the link check.
 fn after_tick(tail: &str, known: impl Fn(&str) -> bool) -> &str {
+    if let Some(label) = marked_label(tail, &known) {
+        return label;
+    }
     let stray = |c: char| !c.is_whitespace() && !matches!(c, '[' | ']');
     if let Some(rest) = tail.strip_prefix(stray)
         && !known(tail)
         && (rest.starts_with(char::is_whitespace) || known(rest))
     {
-        return rest.trim_start();
+        return rest;
     }
-    tail.trim_start()
+    // Keep the space before ^ until task_name has read a possible ID.
+    tail
 }
 
 /// A rejected task can still name its package. A clear box never chooses it.
-fn damaged_task(task: &str, known: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
-    let task = task.trim_start();
-    if task.starts_with("[ ]") {
-        return None;
-    }
+fn damaged_task(line: &str, known: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
+    let listed = super::written::bullet(line);
+    let task = listed.unwrap_or(line).trim();
     let (label, id) = task_name(task);
     let id = id.trim();
-    if Uuid::parse_str(id).is_ok() {
+    if let Some((tick, name)) = misplaced_box(task) {
+        if tick == " " {
+            return None;
+        }
+        if !task.starts_with('[') && known(label) {
+            return Some((label, id));
+        }
+        let (name, id) = task_name(after_tick(name, known));
+        return Some((name, id.trim()));
+    }
+    if listed.is_none() || task.starts_with("[ ]") {
+        return None;
+    }
+    if Uuid::parse_str(id).is_ok() || known(label) {
         return Some((label, id));
     }
     if let Some(("(x)" | "(X)" | "{x}" | "{X}", name)) = label.split_once(char::is_whitespace) {
-        if known(label) {
-            return Some((label, id));
-        }
         return Some((name.trim_start(), id));
     }
-    let label = if !label.starts_with('[')
-        && let Some(task) = misplaced_box(label)
-    {
-        if known(label) {
-            return Some((label, id));
-        }
-        task
-    } else {
-        label
-    };
     // A space can be inside the tick. Do not borrow the closing bracket of a link.
     let mark = label.strip_prefix('[').unwrap_or(label);
     let name = if let Some((tick, name)) = mark.split_once(']')
         && !tick.contains('[')
     {
-        after_tick(name, known)
+        after_tick(name, known).trim_start()
     } else if label.starts_with('[') && !mark.starts_with('[') {
         mark.trim_start()
             .split_once(char::is_whitespace)
             .map_or("", |(_, name)| name.trim())
-    } else if link_in_prose(label) && !known(label) {
+    } else if link_in_prose(label) {
         return None;
     } else {
         label
@@ -1721,25 +1773,36 @@ pub struct PackageFaults {
     pub only_lines: BTreeMap<String, usize>,
 }
 
-/// A title can have an edition in brackets even if the book is not
-/// registered here. A broken link or a lone bracket is still uncertain.
+/// A title can include bracketed words anywhere. A bare pair of brackets,
+/// nesting or an unmatched bracket can still be a damaged package link.
 fn clear_label(name: &str, known: &impl Fn(&str) -> bool) -> bool {
     let target = Inside::whole(name).map_or(name, |link| link.target).trim();
-    let plain = |s: &str| !s.trim().is_empty() && !s.contains(['[', ']']);
-    if plain(target) || !target.is_empty() && known(name) {
-        return true;
+    if !target.contains(['[', ']']) || known(name) {
+        return !target.is_empty();
     }
-    target
-        .strip_suffix(']')
-        .and_then(|s| s.split_once(" ["))
-        .is_some_and(|(title, edition)| plain(title) && plain(edition))
+    // A Markdown link can point to a package that the name reader cannot resolve.
+    if super::links::shown(target).is_some() {
+        return false;
+    }
+    let mut group = false;
+    let mut title = false;
+    for c in target.chars() {
+        match c {
+            '[' if !group => group = true,
+            ']' if group => group = false,
+            '[' | ']' => return false,
+            _ if !group && !c.is_whitespace() => title = true,
+            _ => {}
+        }
+    }
+    title && !group
 }
 
 /// Hints for a return never choose a package, change its warnings or make a task editable.
 pub fn package_faults(text: &str, path: &str, known: impl Fn(&str) -> bool) -> PackageFaults {
     let mut result = PackageFaults::default();
     let mut inspect = |line, message: Option<&str>, (name, id): (&str, &str)| {
-        // Without ^ or the space before it, the regular reader sees the whole name.
+        // An extra mark or an ID without its separator becomes part of the name.
         let (name, id, message) = if message.is_none()
             && let Some((label, suffix)) = name.rsplit_once(char::is_whitespace)
             && Uuid::parse_str(suffix).is_ok()
@@ -1760,6 +1823,10 @@ pub fn package_faults(text: &str, path: &str, known: impl Fn(&str) -> bool) -> P
                 suffix.trim(),
                 Some("Check the space before the package ID."),
             )
+        } else if message.is_none()
+            && let Some(label) = marked_label(name, &known)
+        {
+            (label, id, Some("Check the marks around the package name."))
         } else {
             (name, id, message)
         };
@@ -1846,10 +1913,10 @@ fn task_lines(text: &str, mut read: TaskRead<'_>) -> Vec<PackageTask> {
             PackageLine::Prose => {
                 open = false;
                 let Some(known) = review else { continue };
-                if let Some(task) = misplaced_box(cell.value.trim()) {
+                if let Some(owner) = damaged_task(cell.value.trim(), known) {
                     warn(
                         "Check the list mark and the space before the package tick.".into(),
-                        damaged_task(task, known),
+                        Some(owner),
                     );
                 }
             }
@@ -1880,8 +1947,7 @@ fn task_lines(text: &str, mut read: TaskRead<'_>) -> Vec<PackageTask> {
                         });
                     }
                     Err(message) => {
-                        let owner = review
-                            .and_then(|known| damaged_task(super::written::bullet(item)?, known));
+                        let owner = review.and_then(|known| damaged_task(item, known));
                         warn(message, owner);
                     }
                 }
