@@ -11,6 +11,7 @@ use petgraph::graphmap::DiGraphMap;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use splat::character::campaign_package;
+use splat::content::formats::{DNDBEYOND_CAMPAIGN_ID, DNDBEYOND_CAMPAIGN_NAME};
 use splat::content::list_formats::{Take, Taken, package_words, swap_package_row, take_package};
 use splat::content::package_names::{PackageNames, Registered, known_names};
 pub use splat::content::patch_fields;
@@ -483,15 +484,15 @@ impl PackageCopy {
             }
             fields.push(("splat_name", Some(name.into())));
             fields.push(("splat_namespace", Some(namespace.clone().into())));
-            if kind == "campaign" {
-                fields.push(("splat_dndbeyond_campaign_id", Some(Value::Null)));
-                fields.push(("splat_dndbeyond_campaign_name", Some(Value::Null)));
-            }
-            let mut after = patch_fields(seen, &fields)?;
-            if kind == "campaign" {
+            let after = if kind == "campaign" {
+                fields.push((DNDBEYOND_CAMPAIGN_ID, Some(Value::Null)));
+                fields.push((DNDBEYOND_CAMPAIGN_NAME, Some(Value::Null)));
+                let after = content::formats::patch_model(seen, &fields)?;
                 let old = old_names_after(old_names(entry), &entry.name, name);
-                after = with_old_names(&after, &old)?;
-            }
+                with_old_names(&after, &old)?
+            } else {
+                patch_fields(seen, &fields)?
+            };
             Ok(rename_first_heading(after, &entry.name, name))
         })?;
         Ok(Self {
@@ -2185,8 +2186,8 @@ pub(crate) fn campaign_metadata(entry: &Entry, root: &Path) -> Result<Campaign, 
         }
         None => Ok(None),
     };
-    campaign.dndbeyond_campaign_id = read("splat_dndbeyond_campaign_id")?;
-    campaign.dndbeyond_campaign_name = read("splat_dndbeyond_campaign_name")?;
+    campaign.dndbeyond_campaign_id = read(DNDBEYOND_CAMPAIGN_ID)?;
+    campaign.dndbeyond_campaign_name = read(DNDBEYOND_CAMPAIGN_NAME)?;
     if let Some(id) = &mut campaign.dndbeyond_campaign_id {
         *id = id
             .parse::<u64>()
@@ -2359,11 +2360,11 @@ impl CampaignDocument {
         let fields = [
             ("splat_name", Some(campaign.name.clone().into())),
             (
-                "splat_dndbeyond_campaign_id",
+                DNDBEYOND_CAMPAIGN_ID,
                 optional(&campaign.dndbeyond_campaign_id),
             ),
             (
-                "splat_dndbeyond_campaign_name",
+                DNDBEYOND_CAMPAIGN_NAME,
                 optional(&campaign.dndbeyond_campaign_name),
             ),
         ];
@@ -4255,6 +4256,50 @@ mod tests {
         ] {
             assert!(error.contains(&detail), "{detail} missing from: {error}");
         }
+    }
+
+    #[test]
+    fn a_copied_campaign_clears_the_link_in_its_payload() {
+        let (temp, campaign) = temp_campaign(campaign);
+        let file = temp.path().join("Campaign.md");
+        let original = fs::read_to_string(&file).unwrap();
+        let linked = "  splat_dndbeyond_campaign_id: '42'\n  splat_dndbeyond_campaign_name: Winter # guests\n";
+        let clear = linked.replace("'42'", "null").replace("Winter", "null");
+        let text = original
+            .replace("splat_dndbeyond_campaign_id: null\n", "")
+            .replace(
+                "splat_dndbeyond_campaign_name: null\n",
+                &format!("splat_payload:\n{linked}  note: Friday\n"),
+            );
+        fs::write(&file, &text).unwrap();
+        let copy = tempfile::tempdir().unwrap();
+        let other = copy.path().join("Campaign.md");
+        fs::copy(&file, &other).unwrap();
+        let source = CampaignDocument::discover(copy.path()).unwrap().unwrap();
+        assert_eq!(source.dndbeyond_campaign_id.as_deref(), Some("42"));
+        let copy =
+            PackageCopy::write_campaign(&source.path, &source, "Copy", &mut Default::default())
+                .unwrap();
+        let saved = fs::read_to_string(&other).unwrap();
+        assert!(
+            saved.contains(&format!("splat_payload:\n{clear}  note: Friday\n")),
+            "{saved}"
+        );
+        assert!(
+            Entry::parse("Campaign.md", &saved)
+                .unwrap()
+                .flags
+                .is_empty()
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        copy.notes.edits.undo().unwrap();
+        assert_eq!(fs::read_to_string(&other).unwrap(), text);
+        let before = CampaignDocument::load(&campaign).unwrap().campaign;
+        CampaignDocument::save_metadata(&campaign, Some(&before)).unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            text.replace(linked, &clear)
+        );
     }
 
     #[test]

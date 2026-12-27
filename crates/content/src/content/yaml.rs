@@ -168,7 +168,9 @@ type Step = Result<(), Stop>;
 /// write all of it. A new value of null leaves only the comments. `what` names the block when a
 /// comment has no place, and then nothing is written.
 pub fn edit(what: &str, old: &str, new: &Value) -> Result<Option<Vec<Line>>, String> {
-    if !old.contains('#') {
+    // A payload holds independent properties. Keep their lines even without comments.
+    let payload = what == super::formats::PAYLOAD;
+    if !payload && !old.contains('#') {
         return Ok(None);
     }
     let value = read(old);
@@ -187,7 +189,7 @@ pub fn edit(what: &str, old: &str, new: &Value) -> Result<Option<Vec<Line>>, Str
         let hash = hash.lines().next().unwrap_or_default();
         return Err(refused(what, hash.trim_end(), BY_HAND));
     };
-    if comments.is_empty() {
+    if !payload && comments.is_empty() {
         return Ok(None);
     }
     let mut starts = Vec::with_capacity(lines.len());
@@ -214,6 +216,9 @@ pub fn edit(what: &str, old: &str, new: &Value) -> Result<Option<Vec<Line>>, Str
     let step = merged.root(&value, new);
     if step.is_ok() && whole(&merged.out) {
         return Ok(Some(merged.out));
+    }
+    if comments.is_empty() {
+        return Ok(None);
     }
     // The whole block again, with the comments that have a line of their own below it.
     let mut again = block();

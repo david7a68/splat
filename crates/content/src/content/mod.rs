@@ -981,8 +981,16 @@ pub fn validate_contents<'a>(
             .collect()
     });
     for entry in entries {
+        if entry.kind == "campaign"
+            && let Err(message) = formats::fallback_party(&entry.fields)
+        {
+            report.warnings.push(Diagnostic {
+                path: entry.path.clone(),
+                message,
+            });
+        }
         for key in entry.fields.keys().filter_map(Value::as_str) {
-            if entry.kind == "campaign" && formats::campaign_folder_key(key) == Some(key) {
+            if entry.kind == "campaign" && formats::campaign_setting_key(key) == Some(key) {
                 continue;
             }
             if let Some(field) = key.strip_prefix("splat_")
@@ -1516,6 +1524,11 @@ impl Folder {
 
     pub fn text(&self, path: &str) -> Option<&str> {
         self.visible_text(path)?.as_str()
+    }
+
+    /// A plain note occupies its path even though `shared_text` has no text for it.
+    pub fn is_plain_note(&self, path: &str) -> bool {
+        matches!(self.visible_text(path), Some(Text::Plain(..)))
     }
 
     pub fn shared_text(&self, path: &str) -> Option<Arc<str>> {

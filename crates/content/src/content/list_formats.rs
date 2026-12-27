@@ -1199,10 +1199,10 @@ pub(super) fn patch_parsed(
             )?;
             after = patch_data(&after, &data)?;
         } else if original.kind == "campaign"
-            && formats::campaign_folder_key(key) == Some(*key)
+            && formats::campaign_setting_key(key) == Some(*key)
             && original.fields.contains_key(*key)
         {
-            formats::patch_folder(&mut after, key, value.as_ref())?;
+            formats::patch_campaign_setting(&mut after, key, value.as_ref())?;
         } else {
             after = patch_fields(&after, &[(*key, value.clone())])?;
         }

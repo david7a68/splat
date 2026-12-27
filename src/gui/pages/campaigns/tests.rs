@@ -981,6 +981,27 @@ fn rules_and_runs_discard_and_undo() {
     assert!(manifest.contains("splat_encounter_folder: Combat/Encounters"));
     assert!(manifest.contains("splat_group_folder: Combat/Groups"));
     assert!(campaign.path.join("Encounters/Bridge Ambush.md").is_file());
+    // Sync damaged the opening line while the DM was changing the grouping.
+    shell.click_through(&["Rules and runs", "Roll NPC initiative", "Individually"]);
+    let right = std::fs::read_to_string(&rule).unwrap();
+    let plain = format!("x{right}");
+    std::fs::write(&rule, &plain).unwrap();
+    shell.update_and_notify(|root| {
+        root.app
+            .encounters
+            .refresh_now(&campaign, root.app.campaigns.modules())
+    });
+    shell.capture("campaign-rules__06b-plain-initiative__1200x800");
+    shell.expect_contains("Rules/Encounter Initiative.md");
+    shell.expect_no_target("Keep my changes", "the rule cannot be compared yet");
+    shell.expect_contains("Restore the rule or move the file");
+    shell.press("ctrl-s");
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(std::fs::read_to_string(&rule).unwrap(), plain);
+    shell.click("Discard");
+    assert!(!shell.has_text(|words| words.contains("Save replaces")));
+    shell.click("Link and folder");
+    std::fs::write(&rule, &right).unwrap();
     // A duplicate prevents an initiative edit, but the party can still be saved.
     let copy = campaign.path.join("Rules/Initiative copy.md");
     let original = std::fs::read(&rule).unwrap();

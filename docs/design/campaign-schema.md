@@ -63,6 +63,18 @@ not recursively follow arbitrary directory symlinks out of the owner.
 
 ## Campaign party and external identity
 
+The fallback party for encounter difficulty uses two whole numbers in `Campaign.md`.
+`splat_weigh_for_characters` is the party size from 1 to 10. `splat_weigh_for_level`
+is the level from 1 to 20. Turning off the fallback removes both numbers.
+If only one number is present or either is invalid, Splat ignores the pair
+and reports which number needs correction.
+
+Write these numbers and the D&D Beyond campaign ID and name at the same level as
+`splat_name`. Splat also reads them directly inside `splat_payload` in the properties
+or a marked YAML block. It changes each setting where it read it. A top-level
+property takes precedence and Splat reports the line of the duplicate. Splat
+stops a removal that would make the duplicate take effect.
+
 `splat_party` is `{members: [PartyMember,...]}`. A member requires stable `id`
 (UUID) and local `key`, plus exactly one source:
 

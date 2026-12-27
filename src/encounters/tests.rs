@@ -3787,6 +3787,31 @@ fn settings_are_the_edited_fields_over_the_file() {
     desk.write(rule, &synced);
     desk.read();
     assert!(!desk.page.settings_unsaved());
+    // The default cannot contradict an edit either. Only the party conflict can be kept.
+    desk.page.set_grouping(Grouping::BySide);
+    desk.page.set_weigh_for(Some((4, 8)));
+    desk.write(rule, &damaged);
+    desk.read();
+    assert!(desk.page.run_settings_notes().is_empty());
+    let other = manifest(&desk).replace("splat_weigh_for_level: 7", "splat_weigh_for_level: 9");
+    desk.write("Campaign.md", &other);
+    desk.read();
+    assert_eq!(desk.page.run_settings_notes().len(), 1);
+    desk.page.note_act(NoteAct::KeepMine(None));
+    assert!(desk.page.run_settings_notes().is_empty());
+    assert!(!desk.page.run_save(&active).unwrap().can_save());
+    // The repaired rule really did change to the default. Ask before replacing it.
+    let repaired = synced.replace("grouping: individual", "grouping: identical");
+    desk.write(rule, &repaired);
+    desk.read();
+    assert_eq!(desk.page.run_form().unwrap().grouping, Grouping::BySide);
+    assert_eq!(desk.page.run_settings_notes().len(), 1);
+    desk.page.save_run_settings(&active);
+    assert_eq!(desk.text(rule), repaired);
+    assert_eq!(manifest(&desk), other);
+    desk.page.note_act(NoteAct::KeepMine(None));
+    assert!(desk.page.run_save(&active).unwrap().can_save());
+    desk.page.discard_run_settings();
     // A choice that Splat cannot read is no edit of the DM. Save replaces it.
     let text = manifest(&desk);
     let (before, after) = text.split_once("| Campaign initiative %%").unwrap();
@@ -3814,6 +3839,14 @@ fn settings_are_the_edited_fields_over_the_file() {
     assert!(!desk.holds(rule));
     assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 5)));
     assert!(!desk.page.settings_unsaved());
+    // When both notes are gone, Save can repair the choice by creating a new one.
+    desk.remove(moved);
+    desk.read();
+    let save = desk.page.run_save(&active).unwrap();
+    assert!(save.repair.is_some() && save.can_save());
+    desk.page.save_run_settings(&active);
+    assert!(desk.holds(rule));
+    assert!(desk.page.rule_warnings(&active).is_empty());
     // A value that both sides changed waits for the DM, also when the file’s is not valid.
     for theirs in ["Theirs", "12", "13"] {
         desk.page.set_folder(CombatFolder::Groups, "Mine");

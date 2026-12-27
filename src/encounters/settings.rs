@@ -100,10 +100,9 @@ impl Edits {
         }
     }
 
-    fn clash(&self, file: impl Fn(&str) -> Value) -> bool {
+    fn clash(&self, file: impl Fn(&str) -> Option<Value>) -> bool {
         self.0.iter().any(|(field, edit)| {
-            let file = file(field);
-            edit.was != file && edit.now != file
+            file(field).is_some_and(|value| edit.was != value && edit.now != value)
         })
     }
 
@@ -112,9 +111,11 @@ impl Edits {
             .retain(|field, edit| file(field).is_none_or(|value| edit.now != value));
     }
 
-    fn keep(&mut self, file: impl Fn(&str) -> Value) {
+    fn keep(&mut self, file: impl Fn(&str) -> Option<Value>) {
         for (field, edit) in &mut self.0 {
-            edit.was = file(field);
+            if let Some(value) = file(field) {
+                edit.was = value;
+            }
         }
     }
 }
@@ -126,7 +127,15 @@ const INSPIRATION: &str = "inspiration";
 const PARTY: &str = "party";
 const INITIATIVE_FIELDS: [&str; 3] = [GROUPING, TIES, DEAD];
 
-/// The value of a field in the file. A field with another name is a house rule in play.
+/// A displayed default for an unread choice cannot settle or conflict with an edit.
+fn saved_rules(file: &crate::encounter_settings::Options) -> impl Fn(&str) -> Option<Value> {
+    let unread = file
+        .blocked_initiative()
+        .is_some_and(|fault| fault.unread_line.is_some());
+    move |field| (!unread || !INITIATIVE_FIELDS.contains(&field)).then(|| rule(&file.rules, field))
+}
+
+/// The value before edits. A field with another name is a house rule in play.
 fn rule(rules: &Rules, field: &str) -> Value {
     let value = match field {
         GROUPING => serde_yaml_ng::to_value(rules.initiative.grouping),
@@ -204,13 +213,7 @@ const CHOOSE_MOVE: &str = "Choose below to move the fights or not.";
 impl Settings {
     /// Meet the file as it is after a read.
     pub fn read(&mut self, file: &crate::encounter_settings::Options) {
-        // A default shown for an unread choice is not a saved edit.
-        let unread = file
-            .blocked_initiative()
-            .is_some_and(|fault| fault.unread_line.is_some());
-        self.rules.edits.settle(|field| {
-            (!unread || !INITIATIVE_FIELDS.contains(&field)).then(|| rule(&file.rules, field))
-        });
+        self.rules.edits.settle(saved_rules(file));
         self.folders.settle(|label| Some(folder_value(file, label)));
     }
 
@@ -521,12 +524,11 @@ impl Encounters {
         let repairs = repairable_choices(snapshot, active.id).next().is_some();
         let waits = if let Some(wait) = self.settings_wait(true) {
             Some(wait)
-        } else if snapshot.options.blocked_initiative().is_some() && draft.edits_initiative() {
-            Some("Repair the initiative rule in Library first.")
-        } else if draft
-            .edits
-            .clash(|field| rule(&snapshot.options.rules, field))
+        } else if let Some(fault) = snapshot.options.blocked_initiative()
+            && draft.edits_initiative()
         {
+            Some(fault.repair)
+        } else if draft.edits.clash(saved_rules(&snapshot.options)) {
             Some(CHOOSE_CONFLICT)
         } else {
             (!draft.typed.is_empty()).then_some("Correct the fallback party numbers first.")
@@ -600,7 +602,8 @@ impl Encounters {
                 words += " Splat uses the default initiative.";
             }
             if !edited {
-                words += " Repair the rule in Library before changing initiative.";
+                words.push(' ');
+                words += fault.repair;
             }
             notes.push(Note {
                 tone: fault.tone,
@@ -612,11 +615,10 @@ impl Encounters {
 
     pub fn run_settings_notes(&self) -> Vec<Note> {
         let mut notes = Vec::new();
-        let clash = |snapshot: &Snapshot| {
-            let edits = &self.settings.rules.edits;
-            edits.clash(|field| rule(&snapshot.options.rules, field))
-        };
-        if self.snapshot.as_ref().is_some_and(clash) {
+        let edits = &self.settings.rules.edits;
+        if let Some(snapshot) = &self.snapshot
+            && edits.clash(saved_rules(&snapshot.options))
+        {
             notes.push(Note {
                 tone: Tone::Warning,
                 choices: vec![("Keep my changes", NoteAct::KeepMine(None))],
@@ -907,12 +909,7 @@ impl Encounters {
         match act {
             NoteAct::MoveRuns => self.commit_folder(CombatFolder::Runs, &active, Some(true)),
             NoteAct::LeaveRuns => self.commit_folder(CombatFolder::Runs, &active, Some(false)),
-            NoteAct::KeepMine(None) => {
-                self.settings
-                    .rules
-                    .edits
-                    .keep(|field| rule(&options.rules, field));
-            }
+            NoteAct::KeepMine(None) => self.settings.rules.edits.keep(saved_rules(options)),
             NoteAct::KeepMine(Some(kind)) => {
                 if let Some(edit) = self.settings.folders.0.get_mut(kind.label()) {
                     edit.was = folder_value(options, kind.label());
