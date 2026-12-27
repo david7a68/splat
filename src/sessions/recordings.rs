@@ -249,7 +249,7 @@ impl Sessions {
     pub fn refresh_recordings(&mut self) {
         (self.recordings, self.recordings_error) = match (&self.folder, self.selected) {
             (Some(folder), Some(session)) => {
-                crate::sessions::clip::read_recordings(folder, session)
+                crate::sessions::clip::read_recordings(folder, session, self.campaign.as_ref())
             }
             _ => Default::default(),
         };
@@ -632,6 +632,9 @@ impl Sessions {
         }
         let folder = self.folder.as_ref().filter(|folder| folder.is_dir());
         let path = new_recording_path(folder.ok_or(NO_FOLDER)?, session);
+        if let Some(campaign) = &self.campaign {
+            campaign.check_note(&path)?;
+        }
         let label = self.recording_session_label(session);
         let recorder = Recorder::start(tool, input, path)?;
         self.play_for_activity(session, label.clone());
@@ -731,6 +734,9 @@ impl Sessions {
         let Some(session) = self.selected else {
             return;
         };
+        if let Err(why) = self.check_owners([shown.path.as_path()]) {
+            return self.acts.refuse(why);
+        }
         let recording = Recording::read(&shown.path, session);
         if let Some((why, _)) = self.processing_blocked(&recording, settings) {
             return self.acts.refuse(why);
@@ -754,6 +760,7 @@ impl Sessions {
         let job = processing::start(
             ctx,
             Request {
+                campaign: self.campaign.clone(),
                 recording: path.clone(),
                 config: settings.in_use().clone(),
                 context,
@@ -807,11 +814,17 @@ impl Sessions {
                 (Clip::Failed, status, words)
             }
         };
-        let state = Owned::RecordingState { recording: &path };
-        match status {
-            Some(status) => owned::write(state, status.as_bytes()).ok(),
-            None => owned::remove(state).ok(),
-        };
+        if job
+            .campaign
+            .as_ref()
+            .is_none_or(|campaign| campaign.check_note(&path).is_ok())
+        {
+            let state = Owned::RecordingState { recording: &path };
+            match status {
+                Some(status) => owned::write(state, status.as_bytes()).ok(),
+                None => owned::remove(state).ok(),
+            };
+        }
         self.raise(clip, session, words, &path);
         if self.selected == Some(session) {
             self.refresh_recordings();
@@ -982,6 +995,9 @@ impl Sessions {
         };
         if let Some(reason) = self.recording_in_use(&shown.path) {
             return self.acts.refuse(reason);
+        }
+        if let Err(why) = self.check_owners([shown.path.as_path()]) {
+            return self.acts.refuse(why);
         }
         self.reading = None;
         let told = crate::sessions::delete_recording(&shown);

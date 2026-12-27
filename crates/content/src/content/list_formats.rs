@@ -1598,6 +1598,26 @@ struct PackageTask {
     tick: usize,
 }
 
+/// A missing, repeated or mistyped list mark can leave a checked box
+/// outside the normal task position. Do not pick a box out of a sentence.
+fn misplaced_box(line: &str) -> Option<&str> {
+    let (at, _) = line
+        .match_indices('[')
+        .find(|&(at, _)| line[at + 1..].starts_with(['x', 'X']))?;
+    let (prefix, task) = line.split_at(at);
+    let end = &task[2..];
+    let name = end.strip_prefix('\\').unwrap_or(end).strip_prefix(']')?;
+    if !name.starts_with(char::is_whitespace) && !matches!(prefix, "-" | "+" | "*") {
+        return None;
+    }
+    let mark =
+        prefix.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '+' | '*' | '>'));
+    let numbered = mark
+        .strip_suffix(['.', ')'])
+        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
+    (numbered || mark.chars().count() <= 1).then_some(task)
+}
+
 /// In a list item without a tick, a link can be part of a sentence.
 /// A doubled tick or two adjacent links can still be a damaged choice.
 fn link_in_prose(label: &str) -> bool {
@@ -1643,6 +1663,16 @@ fn damaged_task(task: &str, known: impl Fn(&str) -> bool) -> Option<(&str, &str)
         }
         return Some((name.trim_start(), id));
     }
+    let label = if !label.starts_with('[')
+        && let Some(task) = misplaced_box(label)
+    {
+        if known(label) {
+            return Some((label, id));
+        }
+        task
+    } else {
+        label
+    };
     // A space can be inside the tick. Do not borrow the closing bracket of a link.
     let mark = label.strip_prefix('[').unwrap_or(label);
     let name = if let Some((tick, name)) = mark.split_once(']')
@@ -1670,6 +1700,20 @@ pub struct PackageFaults {
     pub names: Vec<(Option<String>, String)>,
     /// The active Only line by task ID or, for a named task, its exact label.
     pub only_lines: BTreeMap<String, usize>,
+}
+
+/// A title can have an edition in brackets even if the book is not
+/// registered here. A broken link or a lone bracket is still uncertain.
+fn clear_label(name: &str, known: &impl Fn(&str) -> bool) -> bool {
+    let target = Inside::whole(name).map_or(name, |link| link.target).trim();
+    let plain = |s: &str| !s.trim().is_empty() && !s.contains(['[', ']']);
+    if plain(target) || !target.is_empty() && known(name) {
+        return true;
+    }
+    target
+        .strip_suffix(']')
+        .and_then(|s| s.split_once(" ["))
+        .is_some_and(|(title, edition)| plain(title) && plain(edition))
 }
 
 /// Hints for a return never choose a package, change its warnings or make a task editable.
@@ -1700,12 +1744,8 @@ pub fn package_faults(text: &str, path: &str, known: impl Fn(&str) -> bool) -> P
         } else {
             (name, id, message)
         };
-        // A damaged tick can look like the opening of a link. Check the target,
-        // not its display text. A real package can have brackets in its name.
         let id = Uuid::parse_str(id).ok();
-        let target = Inside::whole(name).map_or(name, |link| link.target);
-        let clear = id.is_some()
-            || !target.trim().is_empty() && (!target.contains(['[', ']']) || known(name));
+        let clear = id.is_some() || clear_label(name, &known);
         if clear && message.is_none() {
             return;
         }
@@ -1787,18 +1827,10 @@ fn task_lines(text: &str, mut read: TaskRead<'_>) -> Vec<PackageTask> {
             PackageLine::Prose => {
                 open = false;
                 let Some(known) = review else { continue };
-                let line = cell.value.trim();
-                if let Some(mark) = line.strip_prefix(['-', '*', '+'])
-                    && matches!(mark.trim_start().get(..3), Some("[x]" | "[X]"))
-                {
+                if let Some(task) = misplaced_box(cell.value.trim()) {
                     warn(
-                        "Add a space before the package tick.".into(),
-                        damaged_task(mark, known),
-                    );
-                } else if let Some(("[x]" | "[X]", _)) = line.split_once(char::is_whitespace) {
-                    warn(
-                        "Add a dash and a space before the package tick.".into(),
-                        damaged_task(line, known),
+                        "Check the list mark and the space before the package tick.".into(),
+                        damaged_task(task, known),
                     );
                 }
             }

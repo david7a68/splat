@@ -234,7 +234,7 @@ type Reading = (Option<Uuid>, Uuid, u64);
 #[derive(Default)]
 pub(crate) struct Jump {
     pub(crate) resume_text: Option<Uuid>,
-    picture: crate::gui::links::ImageImport,
+    picture: crate::gui::links::ImageImport<images::Target>,
     comparing: bool,
     connections: Option<connections::Connections>,
     campaign: Option<Uuid>,
@@ -295,6 +295,18 @@ impl Jump {
 
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
         self.visit(id).scroll.clone()
+    }
+
+    pub(crate) fn shows_editor(
+        &self,
+        campaign: Uuid,
+        note: Uuid,
+        visit: u64,
+        editor: &kit::NoteHandle,
+    ) -> bool {
+        self.editors
+            .current()
+            .is_some_and(|(key, shown)| *key == (campaign, note, visit) && shown == editor)
     }
 
     #[cfg(test)]

@@ -780,7 +780,7 @@ fn session_names<'a>(
         *stems.entry(stem).or_default() += 1;
     }
     let mut names = HashMap::new();
-    for note in crate::session_notes::list_notes(folder) {
+    for note in crate::session_notes::notes_in(folder, Some(campaign)) {
         if let Ok(path) = note.path.strip_prefix(&campaign.path) {
             let [_, path] = file_keys(&path.to_string_lossy().replace('\\', "/"));
             names.insert(path, note.label());

@@ -244,7 +244,7 @@ impl Sessions {
         let source = self.carry_source(note, plan, book);
         let processed = || match &source {
             Some(Ok(source)) if source.id == note.id => source.processed.clone(),
-            _ => carry::processed_recap(self.folder.as_deref()?, note.id),
+            _ => carry::processed_recap(self.folder.as_deref()?, note.id, self.campaign.as_ref()),
         };
         let processed = || {
             processed().or_else(|| {

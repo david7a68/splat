@@ -466,12 +466,16 @@ impl PackageCopy {
         })
     }
 
-    pub fn undo(&self) -> Result<(), String> {
-        self.notes.edits.undo()
+    pub(crate) fn undo_campaign(&self, campaigns: &Campaigns) -> Result<(), String> {
+        campaigns.still_open(&Some((self.module.id, self.module.path.clone())))?;
+        let edits = &self.notes.edits;
+        let paths = edits.files.iter().map(|(_, path)| Path::new(path));
+        content::check_campaign_files(&self.module.path, self.module.id, paths)?;
+        edits.undo()
     }
 
     pub fn roll_back(&self, error: String) -> String {
-        match self.undo() {
+        match self.notes.edits.undo() {
             Ok(()) => error,
             Err(words) => format!("{error} {words}"),
         }
@@ -4757,6 +4761,21 @@ mod tests {
             "* [X]é Guide".to_owned(),
             "- [x]$ [[Guide]]".to_owned(),
             "- [x]~P".to_owned(),
+            // A second mark or an escaped box is still a damaged choice.
+            "- - [x] P".to_owned(),
+            "[- [x] P".to_owned(),
+            "-[ [x] [[Guide]]".to_owned(),
+            "- .[x] P".to_owned(),
+            r"- \[x] P".to_owned(),
+            r"- \[x\] [[Guide]]".to_owned(),
+            "- a[X] [[P]]".to_owned(),
+            "- – [X] Guide".to_owned(),
+            ". [x] P".to_owned(),
+            "1. [x] [[Guide]]".to_owned(),
+            "> - [x] P".to_owned(),
+            format!("> - [x] Old label ^{package}"),
+            format!("1) [X] Q ^{package}"),
+            format!(". [x] Q ^{package}"),
             "-[x] P".to_owned(),
             "*\t[X] Guide".to_owned(),
             "[x] P".to_owned(),
@@ -4824,6 +4843,19 @@ mod tests {
             "- See [[P]]".to_owned(),
             "- [[Notes]] today".to_owned(),
             "- **See** [Notes](P)".to_owned(),
+            "- See [x](P)".to_owned(),
+            "- See [[x]] today".to_owned(),
+            "- - [ ] P".to_owned(),
+            "- - [x] Q".to_owned(),
+            r"- \[x\] [[Q|P]]".to_owned(),
+            r"- \[ \] P".to_owned(),
+            ". [x] Q".to_owned(),
+            "2. [x] Q".to_owned(),
+            "1. [x](P)".to_owned(),
+            "> - [ ] P".to_owned(),
+            format!("- .[x] P ^{q}"),
+            format!("> - [x] P ^{q}"),
+            format!("- [ ] P ^{package}\n- - [x] P"),
             format!("- [x]] P ^{q}"),
             format!("- [ ] P ^{package}\n- [[x] P"),
             "-[x] Q".to_owned(),
@@ -4932,6 +4964,8 @@ mod tests {
         ] {
             choose(task);
             assert_eq!(review(&routes(&books)).as_ref(), Some(&back), "{task}");
+            // P is still unrelated if this campaign's other book is not registered here.
+            assert_eq!(review(&routes(&modules)).as_ref(), Some(&back), "{task}");
         }
 
         // A real package name can end in another package’s ID.

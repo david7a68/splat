@@ -1,5 +1,7 @@
 //! The templates in the session folder's `Templates`, and the names filled in them: `{{title}}`,
 //! `{{date}}`, `{{date:<format>}}`, `{{time}}` and the caller's own. Other names stay as written.
+use crate::persistence::Campaign;
+use crate::session_notes::CampaignFolders;
 use crate::world::properties::Properties;
 use jiff::{civil, fmt::strtime::BrokenDownTime};
 use serde_yaml_ng::{Mapping, Value};
@@ -19,8 +21,12 @@ pub struct Stored {
     pub body: Result<String, String>,
 }
 
-pub fn stored(sessions: &Path) -> Vec<Stored> {
-    std::fs::read_dir(folder(sessions))
+pub fn stored(sessions: &Path, campaign: Option<&Campaign>) -> Vec<Stored> {
+    let templates = folder(sessions);
+    if !CampaignFolders::new(campaign).owns_folder(&templates) {
+        return Vec::new();
+    }
+    std::fs::read_dir(templates)
         .into_iter()
         .flatten()
         .flatten()
@@ -73,8 +79,8 @@ fn unique<T>(mut files: Vec<T>, path: impl Fn(&T) -> &Path) -> BTreeMap<String, 
     types
 }
 
-pub fn by_type(sessions: &Path) -> BTreeMap<String, Result<Stored, String>> {
-    unique(stored(sessions), |file| &file.path)
+pub fn by_type(sessions: &Path, campaign: &Campaign) -> BTreeMap<String, Result<Stored, String>> {
+    unique(stored(sessions, Some(campaign)), |file| &file.path)
 }
 
 #[derive(Clone, Default, PartialEq)]

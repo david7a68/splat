@@ -597,8 +597,8 @@ impl State {
         let mut fault = None;
         if let Some(tab) = self.active.open.get_mut(&name) {
             fault = tab.refresh(true);
-        } else if let Some((_, folder)) = &self.owner {
-            match Board::open(folder, &name) {
+        } else if let Some((id, folder)) = &self.owner {
+            match Board::open((*id, folder), &name) {
                 Ok(board) => {
                     self.active.open.insert(name.clone(), Tab::new(board));
                 }
@@ -888,10 +888,10 @@ impl State {
         }
         match (field, self.tab_mut()) {
             (Field::Name(note), _) => {
-                let Some((_, folder)) = &self.owner else {
+                let Some((id, folder)) = &self.owner else {
                     return Ok(None);
                 };
-                let board = Board::create(folder, &words)?;
+                let board = Board::create((*id, folder), &words)?;
                 self.put_tab(Tab::new(board));
                 self.viewport().focus_board();
                 self.wrote(None);
@@ -1418,7 +1418,13 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, w
             from: None,
         },
     };
-    match put(root, &entry.path, typed, placement, (&entry.name, height)) {
+    match put(
+        root,
+        canvas::FileCard::Path(&entry.path),
+        typed,
+        placement,
+        (&entry.name, height),
+    ) {
         Ok((id, _)) => {
             root.pages.canvas.search().placed();
             choose_card(root, &id);
@@ -1444,19 +1450,20 @@ fn covered(board: &Board, at: (i32, i32), height: i32) -> impl Iterator<Item = &
 
 fn put(
     root: &mut SplatRoot,
-    file: &str,
+    card: canvas::FileCard<'_>,
     note: Option<Uuid>,
     placement: Placement,
     (name, height): (&str, i32),
 ) -> Result<(String, Option<canvas::Placement>), String> {
     let state = &mut root.pages.canvas;
     let tab = state.tab_mut().ok_or("Open a canvas first.")?;
+    let file = card.file();
     let done = match placement {
         Placement::Reconnect(id) => tab.board.reconnect(&id, file, note).map(|()| id),
         Placement::Add { site, from } => {
             let size = (viewport::CARD_WIDTH, height);
             let from = from.as_ref().map(viewport::Pull::start);
-            let result = tab.board.place(file, note, site.at, size, from);
+            let result = tab.board.place(card, note, site.at, size, from);
             if from.is_none()
                 && let Some(wrote) = &mut tab.board.wrote
             {

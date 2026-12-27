@@ -4208,7 +4208,7 @@ fn plain_note_properties(shell: &mut Shell) {
     let path = shell.campaign().path.join("Harbor Log.md");
     let before = std::fs::read(&path).unwrap();
     let undo_type = "Undo change to Type";
-    let mut board = crate::canvas::Board::create(&shell.campaign().path, "Harbor").unwrap();
+    let mut board = crate::canvas::Board::create(shell.campaign().place(), "Harbor").unwrap();
     board.add("Harbor Log.md", None, 20, 40, 240, 280).unwrap();
     shell.choose_menu("Give this note a type", "NPC");
     shell.reload_index(None);
@@ -4522,6 +4522,34 @@ fn the_world_draft_link_opens_its_reader() {
             |app| app.lookup.reader.unsaved(watch) && app.world_page.reader.unsaved(ferry)
         )
     );
+}
+
+#[test]
+fn an_image_drop_follows_the_open_lookup_panel_across_pages() {
+    let mut shell = world_over("lookup-image-panel", Seed::Campaign, default_size());
+    let body = "By the ford.\n";
+    let file = "Locations/Quay.md";
+    let quay = shell.flat_note(file, "splat_type: location", body);
+    shell.reload_index(Some(quay));
+    let campaign = shell.campaign();
+    shell.click("Timeline");
+    look_up(&mut shell, "Quay");
+    let panel = shell.read(|root| root.pages.lookup.jump.editor(campaign.id, quay));
+    let path = campaign.path.join(file);
+    let before = read_note(&path);
+    shell.drop_in_panel_before_world(&panel, &path);
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Quay"));
+    shell.capture("lookup-image-panel__1200x800");
+    shell.click("Undo add “Ford.png”");
+    assert!(
+        !path.with_file_name("Ford.png").exists(),
+        "Undo kept the copy. {:?}",
+        shell.visible_words().collect::<Vec<_>>()
+    );
+    assert_eq!(shell.inspect(|cx| panel.read(cx).words.to_string()), body);
+    shell.update(|_, window, cx| panel.focus(window, cx));
+    shell.press("ctrl-s");
+    expect_disk(&path, &before, "Undo keeps the Lookup note");
 }
 
 #[test]
@@ -7756,17 +7784,28 @@ fn a_relationship_and_a_portrait_are_chosen() {
     shell.click("Search the world");
     shell.type_text("Varra");
     let root = shell.update(|_, _, cx| cx.entity());
-    let drop_on_title = |shell: &mut Shell, picture: &Path, then_open: Option<Uuid>| {
-        let title = shell.unique_text(|words, at| words == "Varra" && at.left() > px(400.));
+    let drop_on_title = |shell: &mut Shell, name: &str, pictures: &[&Path], then_open| {
+        let title = shell.unique_text(|words, at| words == name && at.left() > px(400.));
         let title = title.expect("the title").1.center();
         // No move of the pointer comes between the last key and the drop.
-        let before = read_note(&file);
-        shell.hold_files(title, &[picture.to_str().unwrap()]);
+        let note = file.with_file_name(format!("{name}.md"));
+        let before = read_note(&note);
+        shell.hold_files(title, &[pictures[0].to_str().unwrap()]);
         shell.in_window(|window, cx| {
-            let drop = gpui::FileDropEvent::Submit { position: title };
-            window.dispatch_event(gpui::PlatformInput::FileDrop(drop), cx);
+            use gpui::FileDropEvent::{Entered, Pending, Submit};
+            let mut send = |event| window.dispatch_event(gpui::PlatformInput::FileDrop(event), cx);
+            send(Submit { position: title });
+            for picture in &pictures[1..] {
+                let paths = gpui::ExternalPaths(vec![picture.to_path_buf()].into());
+                send(Entered {
+                    position: title,
+                    paths,
+                });
+                send(Pending { position: title });
+                send(Submit { position: title });
+            }
             assert_eq!(
-                read_note(&file),
+                read_note(&note),
                 before,
                 "the drop must return before setting the portrait"
             );
@@ -7778,7 +7817,7 @@ fn a_relationship_and_a_portrait_are_chosen() {
             }
         });
     };
-    drop_on_title(&mut shell, &copy, None);
+    drop_on_title(&mut shell, "Varra", &[&copy], None);
     assert_eq!(read_note(&file), with, "a drop on the title takes it too");
     shell.press("ctrl-z");
     assert_eq!(read_note(&file), saved, "the drop came after the letters");
@@ -7791,10 +7830,18 @@ fn a_relationship_and_a_portrait_are_chosen() {
         std::fs::read_dir(notes).unwrap().count()
     };
     let before = files(&mut shell);
+    drop_on_title(&mut shell, "Varra", &[&copy, &from], None);
+    shell.expect_contains("The previous import was still in progress.");
+    shell.expect_unclipped("Window results");
+    assert_eq!(read_note(&file), with, "the first portrait wins");
+    assert_eq!(files(&mut shell), before, "no second copy");
+    shell.capture("world-portrait-busy__1200x800");
+    shell.press("ctrl-z");
+    expect_disk(&file, &saved, "Undo of the first portrait");
     // The old portrait must not follow the DM to a new note.
     let other = file.with_file_name("Pell.md");
     let unchanged = read_note(&other);
-    drop_on_title(&mut shell, &from, Some(pell));
+    drop_on_title(&mut shell, "Varra", &[&from], Some(pell));
     shell.expect_world_note(pell, "the new note stays open");
     shell.expect_contains("The note is no longer open for this import.");
     shell.expect_unclipped("Window results");
@@ -7802,7 +7849,25 @@ fn a_relationship_and_a_portrait_are_chosen() {
     assert_eq!(read_note(&file), saved);
     assert_eq!(read_note(&other), unchanged);
     assert_eq!(files(&mut shell), before);
-    shell.show_note(varra);
+    drop_on_title(&mut shell, "Pell", &[&from], Some(varra));
+    shell.expect_world_note(varra, "back on Varra");
+    shell.expect_contains("Splat did not add 1 image to “NPCs/Pell.md”");
+    shell.click("Recent actions");
+    shell.expect_contains("Splat did not add 1 image to “NPCs/Varra.md”");
+    shell.expect_contains("Splat did not add 1 image to “NPCs/Pell.md”");
+    shell.capture("world-portrait-warnings__1200x800");
+    shell.press("escape");
+    expect_disk(&file, &saved, "both interrupted portraits stay out");
+    expect_disk(&other, &unchanged, "Pell keeps the original picture");
+    assert_eq!(files(&mut shell), before);
+    drop_on_title(&mut shell, "Varra", &[&copy], None);
+    expect_disk(&file, &with, "a retry replaces only Varra’s warning");
+    shell.click("Recent actions");
+    shell.expect_contains("Splat did not add 1 image to “NPCs/Pell.md”");
+    assert!(!shell.has_text(|s| s.contains("NPCs/Varra.md")));
+    shell.press("escape ctrl-z");
+    expect_disk(&file, &saved, "Undo of the retry");
+
     let line = with.lines().find(|line| line.starts_with("splat_image: "));
     let line = line.expect("the value of the picture");
     for (theirs, reload, why) in [
@@ -7820,7 +7885,7 @@ fn a_relationship_and_a_portrait_are_chosen() {
         if reload {
             shell.reload_index(None);
         }
-        drop_on_title(&mut shell, &from, None);
+        drop_on_title(&mut shell, "Varra", &[&from], None);
         shell.expect_contains(why);
         assert_eq!(read_note(&file), theirs);
         assert_eq!(files(&mut shell), before, "no copy stays");

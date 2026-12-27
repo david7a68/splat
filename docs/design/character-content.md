@@ -204,8 +204,10 @@ anything by themselves. `campaign_package::apply` carries out the ticked changes
   The review checks the campaign ID before using the choices in `Campaign.md`.
   If this campaign’s file is missing or a checked name has no single match, the review
   holds the moves that depend on that choice. Only a readable package file can rule out
-  an alias. A missing bullet or a damaged tick, package link, ID or entry list can
-  put a return in doubt. If a checked name ends in a package ID without its
+  an alias. A missing, repeated or mistyped list mark can leave a checked box
+  in doubt. The same applies to an escaped box, a damaged tick, a damaged
+  package link or ID and an entry list with a fault. A name can include an
+  edition in brackets, as in `Book [II]`. If a checked name ends in a package ID without its
   `^`, the review holds a return from that package unless the full name matches
   a real package. A link in ordinary list text does not affect the choice.
   When a selected entry is missing, ambiguous or belongs to another package,

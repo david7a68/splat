@@ -758,7 +758,7 @@ impl Campaigns {
                     data.active_campaign_id = before.filter(|id| page.campaign(*id).is_some());
                 }
                 page.check_settings(&data)?;
-                copy.undo()?;
+                copy.undo_campaign(page)?;
                 page.save_settings(data)
             },
         );

@@ -134,7 +134,7 @@ impl Picker {
 #[derive(Default)]
 pub(super) struct Links {
     pub source: Option<NoteLinks>,
-    importing: links::ImageImport,
+    importing: links::ImageImport<(Option<BodyRevision>, super::state::Target)>,
     pub open: Option<Open>,
     just_written: Option<Stamped<(NoteByte, bool)>>,
     pub added: Vec<super::results::Added>,
@@ -1023,20 +1023,22 @@ impl Ed<'_, '_> {
         self.model
             .link_context_for(&place.range)
             .ok_or("No image can go here: it is code, a comment or the front matter.")?;
-        let (campaign, page) = links.image_target(self.cx)?;
+        let (campaign, page) = links.image_target(&super::NoteHandle(self.cx.entity()), self.cx)?;
+        let kept = (self.cache, target(&self.model));
         let waiting = self
             .picker
             .importing
-            .start(campaign.id, &file, images.len())?;
+            .start(campaign.id, &file, kept, images.len())?;
         let preparing = links::prepare_images(&campaign, &file, images, self.cx);
-        let kept = (self.cache, target(&self.model));
         let typing = self.owns_keys(self.window, self.cx);
         self.cx
             .spawn_in(self.window, async move |this, cx| {
                 let images = preparing.await;
                 let delivered = this.update_in(cx, |state, window, cx| {
                     let here = state.picker.source.as_ref()?;
-                    let (now, shown) = here.image_target(cx).ok()?;
+                    let (now, shown) = here
+                        .image_target(&super::NoteHandle(cx.entity()), cx)
+                        .ok()?;
                     if !state.focus.is_rendered(window)
                         || !state.picker.importing.owns(&waiting)
                         || state.host.file.as_ref() != Some(&file)
@@ -1056,7 +1058,7 @@ impl Ed<'_, '_> {
                             Some("The input method was still composing text.")
                         } else {
                             ed.commit();
-                            ((ed.cache, target(&ed.model)) != kept)
+                            ((ed.cache, target(&ed.model)) != waiting.target)
                                 .then_some("The note or the selection changed.")
                         };
                         ed.picker.refused = if let Some(why) = why {

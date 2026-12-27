@@ -485,7 +485,7 @@ impl ContentIndex {
         };
         let default = campaign.path.join(crate::session_notes::DEFAULT_FOLDER);
         let folder = self.timeline_folder.as_ref().unwrap_or(&default);
-        let files = crate::note_template::stored(folder);
+        let files = crate::note_template::stored(folder, Some(campaign));
         crate::note_template::hints(
             &campaign.path,
             folder,

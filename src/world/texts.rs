@@ -4,7 +4,7 @@ use super::Change;
 use crate::file_act::WriteUndo;
 use crate::library::ReadOnly;
 use crate::lookup::{Changed, ContentIndex, Item, NoteFile as IndexedFile};
-use crate::note_draft::{DraftState, Failure, FileDraft, NoteFile, ReloadUndo};
+use crate::note_draft::{DraftState, FileDraft, NoteFile, ReloadUndo};
 use crate::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
 use crate::persistence::Campaign;
 use splat::content::{campaign_note_written, check_campaign_note};
@@ -212,7 +212,7 @@ impl Text {
         place: Place,
         mut draft: FileDraft<WorldFile>,
     ) -> Self {
-        draft.root = Some(campaign.path.clone());
+        draft.campaign = Some(campaign.clone());
         Self {
             read_only: ReadOnly::of(&campaign.path, &draft.path),
             draft,
@@ -282,17 +282,8 @@ impl Text {
     }
 
     fn save(&mut self) -> bool {
-        if !self.draft.can_save() {
-            return false;
-        }
-        if let Err(why) = check_campaign_note(&self.draft.file.root, self.campaign, &self.relative)
-        {
-            self.draft.state = DraftState::Failed(Failure::Write(why));
-            return false;
-        }
         let saved = self.draft.save().is_some();
         if saved {
-            campaign_note_written(&self.draft.file.root, self.campaign, &self.relative);
             self.read_only = None;
             self.stale = true;
         }
@@ -743,14 +734,7 @@ impl Texts {
     pub fn overwrite(&self, campaign: &Campaign, id: Uuid) -> Result<Change, String> {
         let mut store = self.store.borrow_mut();
         let text = store.find(campaign.id, id).ok_or(NOT_OPEN)?;
-        if !text.draft.state.is_conflict() {
-            return Err("Look at the file’s words first.".into());
-        }
-        check_campaign_note(&text.draft.file.root, text.campaign, &text.relative)?;
-        let Some(undo) = text.draft.overwrite() else {
-            return Err(text.draft.problem().unwrap_or(CHANGED_AGAIN.into()));
-        };
-        campaign_note_written(&text.draft.file.root, text.campaign, &text.relative);
+        let undo = text.draft.overwrite()?;
         text.stale = true;
         let (name, path) = (text.draft.file.name.clone(), text.relative.clone());
         store.writes += 1;
