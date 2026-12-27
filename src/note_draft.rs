@@ -439,7 +439,18 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     fn read_file(&mut self) -> Result<OnDisk, Refused> {
-        self.check_owner().map_err(Refused::NotSaved)?;
+        if let Err(why) = self.check_owner() {
+            // An absent root stops the ownership check before the idle save
+            // sees a missing file. Keep waiting through later disk checks.
+            if (self.autosaves() || self.state.is_missing())
+                && let Some(root) = self.root()
+                && self.path.starts_with(root)
+                && matches!(root.try_exists(), Ok(false))
+            {
+                return Err(Refused::Missing(why));
+            }
+            return Err(Refused::NotSaved(why));
+        }
         let read = OnDisk::read(&self.file, &self.path, self.owner);
         if matches!(read, Err(Refused::OtherNote)) && !self.base.displaced {
             self.base.displaced = true;

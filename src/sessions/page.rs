@@ -1880,6 +1880,53 @@ mod tests {
             fs::read_to_string(&template).unwrap(),
             "Mine in progress. More."
         );
+
+        // An idle save and two disk checks see the whole folder offline.
+        back.gv_note_set("Across the bridge.\n");
+        let mine = back.draft.as_ref().unwrap().text();
+        typed(back.template_draft.as_mut().unwrap(), " Rain.");
+        let elsewhere = tempfile::tempdir().unwrap();
+        let away = elsewhere.path().join("Offline");
+        let mut check = |sessions: &mut Sessions| {
+            sessions.last_check = None;
+            sessions.last_scan = None;
+            sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        };
+        fs::rename(&folder, &away).unwrap();
+        back.save_pending();
+        let missing = back.draft.as_ref().unwrap().state.is_missing();
+        check(&mut back);
+        check(&mut back);
+        let mut changed = back.draft.as_ref().unwrap().clone();
+        assert!(!folder.exists());
+
+        // The unchanged note resumes. The template needs a comparison.
+        fs::write(away.join("Templates/Mine.md"), "Their template.").unwrap();
+        fs::rename(&away, &folder).unwrap();
+        check(&mut back);
+        back.save_pending();
+        assert_eq!(back.draft.as_ref().unwrap().state, DraftState::Saved);
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), mine);
+        assert!(missing && changed.state.is_missing());
+        let draft = back.template_draft.as_ref().unwrap();
+        assert_eq!(draft.body.as_str(), "Mine in progress. More. Rain.");
+        assert_eq!(draft.disk(), Some("Their template."));
+        assert_eq!(fs::read_to_string(&template).unwrap(), "Their template.");
+
+        // The same waiting note can come back changed, or under another owner.
+        let mut claimed = changed.clone();
+        fs::write(&note.path, &theirs).unwrap();
+        changed.follow_disk();
+        assert_eq!(changed.disk(), Some(theirs.as_str()));
+        assert_eq!(changed.text(), mine);
+        fs::write(&note.path, &copy).unwrap();
+        fs::copy(other.path.join("Campaign.md"), folder.join("Campaign.md")).unwrap();
+        claimed.follow_disk();
+        let why = claimed.problem().unwrap();
+        assert!(why.contains(&note.link()) && why.contains("belongs to another campaign"));
+        assert!(claimed.save().is_none());
+        assert_eq!(claimed.text(), mine);
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), copy);
     }
 
     #[test]

@@ -860,6 +860,12 @@ struct ReadKey {
     embeds: EmbedKey,
 }
 
+// An external session can embed another session or a note inside the campaign.
+struct EmbedFolders {
+    sessions: CampaignFolders,
+    campaign: CampaignFolders,
+}
+
 impl Sessions {
     pub fn note_previews(
         &mut self,
@@ -894,7 +900,10 @@ impl Sessions {
         if let Some(index) = index
             && body.contains("![[")
         {
-            let mut folders = CampaignFolders::new(self.file_owner());
+            let mut folders = EmbedFolders {
+                sessions: CampaignFolders::new(self.file_owner()),
+                campaign: CampaignFolders::new(self.campaign.as_ref().map(|c| c.files())),
+            };
             let comments = Commented::of(body);
             for block in found.blocks(start..body.len()) {
                 if let Kind::Words(line) = block.kind
@@ -942,7 +951,7 @@ impl Sessions {
         open: Option<&Note>,
         name: &str,
         heading: Option<&str>,
-        folders: &mut CampaignFolders,
+        folders: &mut EmbedFolders,
     ) -> Option<PreviewContent> {
         use crate::{lookup::NoteFile, world::Go};
         let gone = |heading: &str| {
@@ -951,7 +960,7 @@ impl Sessions {
             ))
         };
         let fault = |fault: EmbedFault| PreviewContent::Warning(fault.words(name));
-        let mut part = |path: &Path| {
+        let part = |folders: &mut CampaignFolders, path: &Path| {
             folders.check_note(path).ok()?;
             let text = fs::read_to_string(path).ok()?;
             Some(crate::lookup::embed::part(body_of(&text), heading))
@@ -962,7 +971,11 @@ impl Sessions {
             Go::Missing(_) => match (self.sessions_named(name).as_slice(), heading) {
                 ([], Some(heading)) => gone(heading),
                 ([], None) => fault(EmbedFault::Missing),
-                ([note], Some(heading)) if part(&note.path).flatten().is_none() => gone(heading),
+                ([note], Some(heading))
+                    if part(&mut folders.sessions, &note.path).flatten().is_none() =>
+                {
+                    gone(heading)
+                }
                 _ => return None,
             },
             Go::Item(at, _) => {
@@ -973,15 +986,13 @@ impl Sessions {
                 } else if !item.is_private() {
                     return None;
                 }
-                let is_session = item.note_role() == Some(crate::world::Role::Session);
-                let session = self
-                    .notes
-                    .iter()
-                    .find(|note| is_session && note.path == path);
-                if is_session && session.is_none() {
-                    return None;
-                }
-                let words = match (part(&path), session) {
+                let (owner, session) = if item.note_role() == Some(crate::world::Role::Session) {
+                    let note = self.notes.iter().find(|note| note.path == path)?;
+                    (&mut folders.sessions, Some(note))
+                } else {
+                    (&mut folders.campaign, None)
+                };
+                let words = match (part(owner, &path), session) {
                     (Some(Some(words)), _) => words,
                     (_, Some(_)) => return Some(gone(heading.unwrap_or_default())),
                     (None, _) => return Some(fault(EmbedFault::Unreadable)),
@@ -1244,6 +1255,75 @@ mod tests {
         let shown = read(&mut page, &index);
         assert!(shown.contains("Gate cannot be read now, so its embed shows nothing."));
         assert_eq!(fs::read_to_string(&tonight.path).unwrap(), text);
+
+        // An external session can quote notes from both folders in one read.
+        // A new campaign also has the spell Gate, so use a distinct note name.
+        let root = tempfile::tempdir().unwrap();
+        let campaign = crate::persistence::Campaign::local(Uuid::new_v4(), "Sample", root.path());
+        let outside = tempfile::tempdir().unwrap();
+        crate::content_workspace::CampaignDocument::new(&campaign)
+            .unwrap()
+            .save()
+            .unwrap();
+        let dir =
+            crate::sessions::save_folder(&campaign, outside.path().to_str().unwrap()).unwrap();
+        let east = dir.join("East");
+        fs::create_dir_all(&east).unwrap();
+        let road = note(&east, 7, "On the road", LAST);
+        fs::write(root.path().join("Harbor Gate.md"), gate).unwrap();
+        splat_campaign::file_batch::outside::create(
+            root.path().join("North/Inn.md"),
+            "The inn is warm.\n",
+        )
+        .unwrap();
+        let body = format!(
+            "![[Harbor Gate]]\n\n![[{}#What happened]]\n\n![[Harbor Gate#Guards]]\n\n![[Inn]]\n",
+            road.link()
+        );
+        let night = note(&dir, 8, "At the inn", &body);
+        let mut page = Sessions {
+            folder: Some(crate::sessions::open_folder(&campaign).unwrap()),
+            campaign: Some(campaign.clone()),
+            ..Sessions::default()
+        };
+        page.refresh();
+        page.select(Some(night.id));
+        let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let shown = read(&mut page, &index);
+        assert!(shown.contains("Harbor Gate\nThe gate is iron."), "{shown}");
+        assert_eq!(
+            shown.matches("Two guards stand watch.").count(),
+            2,
+            "{shown}"
+        );
+        assert!(shown.contains("Wolves at the ford."), "{shown}");
+        assert!(shown.contains("The inn is warm."), "{shown}");
+
+        // Sync claims one branch in each tree after the last scan.
+        page.refresh();
+        for folder in [east, root.path().join("North")] {
+            let other = crate::persistence::Campaign::local(Uuid::new_v4(), "Other", folder);
+            crate::content_workspace::CampaignDocument::new(&other)
+                .unwrap()
+                .save()
+                .unwrap();
+        }
+        let shown = read(&mut page, &index);
+        assert!(!shown.contains("Wolves at the ford."), "{shown}");
+        assert!(
+            shown.contains(&format!("source is gone: {} ›", road.link())),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("Inn cannot be read now, so its embed shows nothing."),
+            "{shown}"
+        );
+        assert!(!shown.contains("The inn is warm."), "{shown}");
+        assert_eq!(
+            shown.matches("Two guards stand watch.").count(),
+            2,
+            "{shown}"
+        );
     }
 
     #[test]
