@@ -2267,7 +2267,7 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
     desk.page.new_encounter();
     let scout = desk.scout;
     desk.page.add_creature(Roster::Encounter, scout, true);
-    let group = desk.page.find_groups("Patrol").remove(0);
+    let group = desk.page.find_groups("Patrol").get(0).unwrap().clone();
     let sides = desk.draft().more.sides.clone();
     for changed in [false, true] {
         desk.page.add_saved_group(&group);
@@ -2700,7 +2700,7 @@ fn mixed_group_cost_follows_the_encounter_without_losing_allies() {
     assert_ne!(text, missing);
     desk.write("Guard.md", &missing);
     desk.read();
-    let group = desk.page.find_groups("Patrol").remove(0);
+    let group = desk.page.find_groups("Patrol").get(0).unwrap().clone();
     assert_eq!(group.joinable_count(), 3);
     assert!(group.summary().contains("XP 100 ·"), "{}", group.summary());
     assert_eq!(desk.page.members_heading(id), "XP 100");
@@ -2783,7 +2783,7 @@ fn a_group_with_unread_members_says_so_and_keeps_the_others() {
     );
     desk.write("Broken row.md", &text);
     desk.read();
-    let group = desk.page.find_groups("Broken row").remove(0);
+    let group = desk.page.find_groups("Broken row").get(0).unwrap().clone();
     assert!(group.problem.is_none() && group.summary().contains("2 of 10 can join"));
     let warnings: Vec<_> = group.warnings.iter().map(|w| w.text.as_str()).collect();
     assert_eq!(
@@ -3984,6 +3984,45 @@ fn what_belonged_to_a_deleted_encounter_stays_usable_and_never_takes_another() {
     let id = desk.alone().id;
     desk.page.set_owner(id, None);
     assert!(desk.page.save(), "{:?}", desk.page.fault());
+}
+
+#[test]
+fn a_group_search_reads_only_the_requested_places() {
+    use splat_content::matching::{NAMES_TESTED, POSTINGS_READ};
+
+    let mut desk = Desk::new();
+    let reads = [2_500, 10_000].map(|size| {
+        let groups = (0..size).map(|at| {
+            let name = format!("Night Watch {at}");
+            let mut group = RunGroup::empty(Uuid::new_v4(), format!("{name}.md"), name);
+            if at == 1 {
+                group.encounter = Some(Uuid::new_v4());
+            }
+            Arc::new(group)
+        });
+        let snapshot = desk.page.snapshot.as_mut().unwrap();
+        snapshot.groups = GroupList::new(groups.collect(), &snapshot.catalogue);
+        snapshot.revision = Revised::new(()).revision();
+        assert_eq!(desk.page.find_groups("").len(), size - 1);
+        ["w", "wa", "Watch"].map(|words| {
+            NAMES_TESTED.set(0);
+            POSTINGS_READ.set(0);
+            let found = desk.page.find_groups(words);
+            assert_eq!(found.len(), size - 1);
+            assert_eq!(found.get(1).unwrap().name, "Night Watch 2");
+            let last = found.get(size - 2).unwrap();
+            assert_eq!(last.name, format!("Night Watch {}", size - 1));
+            assert_eq!(found.position(last.id), Some(size - 2));
+            (POSTINGS_READ.get(), NAMES_TESTED.get())
+        })
+    });
+    assert!(
+        reads
+            .iter()
+            .flatten()
+            .all(|&(places, names)| (2..=8).contains(&places) && names == 0),
+        "places and names for two group rows at both sizes: {reads:?}"
+    );
 }
 
 #[test]

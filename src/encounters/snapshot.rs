@@ -241,7 +241,7 @@ pub(super) struct Snapshot {
     pub options: crate::encounter_settings::Options,
     pub campaign_text: String,
     pub runs: Runs,
-    pub groups: GroupList,
+    pub groups: Arc<GroupList>,
     pub group_names: NameIndex,
     pub group_links: content::formats::Readable,
     pub plan_groups: Vec<Arc<RunGroup>>,
@@ -364,7 +364,7 @@ impl Snapshot {
             options,
             campaign_text: document.text,
             runs: Runs::default(),
-            groups: GroupList::default(),
+            groups: Arc::default(),
             group_names: NameIndex::default(),
             group_links: content::formats::Readable::new(
                 catalogue

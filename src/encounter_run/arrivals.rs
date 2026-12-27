@@ -8,7 +8,7 @@ use crate::design::{self, memo::Revision};
 use crate::difficulty::{Unknown, creature_xp};
 use splat::content::overrides::Base;
 use splat::content::sides::Role;
-use splat_content::matching::choices::ChoiceList;
+use splat_content::matching::choices::{ChoiceGroup, ChoiceList, Found};
 use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -25,18 +25,82 @@ pub enum Arrival {
 
 /// What the search found: the groups near this fight, the creatures, then the other groups. With no
 /// words, the creatures are those that fight now.
-pub struct FoundArrivals {
-    pub rows: Vec<Arrival>,
-    /// How many groups stand before the creatures.
-    pub near: usize,
-    pub again: bool,
+pub enum FoundArrivals {
+    Again { near: usize, fighting: Vec<Uuid> },
+    Named { groups: Found, creatures: Found },
+}
+
+impl FoundArrivals {
+    pub fn again(&self) -> bool {
+        matches!(self, Self::Again { .. })
+    }
+
+    pub fn count(&self) -> usize {
+        match self {
+            Self::Again { near, fighting } => near + fighting.len(),
+            Self::Named { groups, creatures } => groups.len() + creatures.len(),
+        }
+    }
+
+    /// The groups before the first creature. No heading without both kinds.
+    pub fn divider(&self) -> Option<usize> {
+        let (near, creatures) = match self {
+            Self::Again { near, fighting } => (*near, fighting.len()),
+            Self::Named { groups, creatures } => (groups.first_len(), creatures.len()),
+        };
+        (near > 0 && creatures > 0).then_some(near)
+    }
+
+    pub fn key(&self, run: &Run, row: usize) -> Option<Arrival> {
+        let offer = &run.arrival_offer;
+        match self {
+            Self::Again { near, fighting } => match row.checked_sub(*near) {
+                None => offer.near_at(row).map(Arrival::Group),
+                Some(at) => fighting.get(at).copied().map(Arrival::Creature),
+            },
+            Self::Named { groups, creatures } => {
+                let near = groups.first_len();
+                let row = match row.checked_sub(near) {
+                    None => row,
+                    Some(at) if at < creatures.len() => {
+                        let place = creatures.place(at)?;
+                        return Some(Arrival::Creature(run.creatures.rows().get(place)?.entry.id));
+                    }
+                    Some(_) => row - creatures.len(),
+                };
+                Some(Arrival::Group(*offer.choices.key_at(groups.place(row)?)?))
+            }
+        }
+    }
+
+    pub fn position(&self, run: &Run, key: Arrival) -> Option<usize> {
+        let offer = &run.arrival_offer;
+        match (self, key) {
+            (Self::Again { .. }, Arrival::Group(id)) => Some(offer.near.get(&id)?.0),
+            (Self::Again { near, fighting }, Arrival::Creature(id)) => {
+                Some(near + fighting.iter().position(|&here| here == id)?)
+            }
+            (Self::Named { groups, creatures }, Arrival::Creature(id)) => {
+                Some(groups.first_len() + run.creatures.position(creatures, id)?)
+            }
+            (Self::Named { groups, creatures }, Arrival::Group(id)) => {
+                let row = offer.choices.position(groups, &id)?;
+                Some(if row < groups.first_len() {
+                    row
+                } else {
+                    row + creatures.len()
+                })
+            }
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct ArrivalOffer {
     made: Option<(Option<Revision>, Uuid, Revision)>,
     pub picks: Vec<Uuid>,
-    pub choices: Arc<ChoiceList<Uuid>>,
+    choices: ChoiceList<Uuid>,
+    near: HashMap<Uuid, (usize, &'static str)>,
     by_id: HashMap<Uuid, Arc<RunGroup>>,
     sections: Vec<(&'static str, Vec<Arc<RunGroup>>)>,
     pub serial: u64,
@@ -68,35 +132,60 @@ impl ArrivalOffer {
         self.by_id.get(id)
     }
 
-    /// The groups of this encounter and of tonight's plan, each with where it is from.
-    pub fn first(&self) -> impl Iterator<Item = (&Arc<RunGroup>, &'static str)> {
-        let near = self.sections.iter().filter(|(from, _)| *from != SEARCHED);
-        near.flat_map(|(from, groups)| groups.iter().map(|group| (group, *from)))
+    pub fn source(&self, id: Uuid) -> &'static str {
+        self.near.get(&id).map_or("Group", |(_, source)| source)
+    }
+
+    fn near_at(&self, mut row: usize) -> Option<Uuid> {
+        for (_, groups) in &self.sections {
+            if let Some(group) = groups.get(row) {
+                return Some(group.id);
+            }
+            row -= groups.len();
+        }
+        None
     }
 
     pub fn is_empty(&self) -> bool {
         self.by_id.is_empty()
     }
 
-    fn sort(&mut self, source: Uuid, planned: &PlannedGroups) {
-        let of = |wanted: &dyn Fn(&RunGroup) -> bool| {
-            let shown = self.by_id.values().filter(|group| wanted(group));
-            let mut groups: Vec<_> = shown.cloned().collect();
-            groups.sort_by_key(|group| self.choices.place(&group.id));
-            groups
-        };
-        let own = of(&|group| group.encounter == Some(source));
-        let plan = of(&|group| group.encounter.is_none() && planned.contains(&group.id));
-        let shown = |id: &Uuid| own.iter().chain(&plan).any(|group| group.id == *id);
-        self.picks
-            .retain(|id| self.by_id.contains_key(id) && !shown(id));
-        let picks = self.picks.iter().map(|id| self.by_id[id].clone()).collect();
-        self.sections = vec![
-            ("For this encounter", own),
-            ("In tonight’s plan", plan),
-            (SEARCHED, picks),
-        ];
+    /// Blank searches keep the two sections separate. A search with words
+    /// keeps both before creatures, in name order across the two sections.
+    fn read(&mut self, all: Vec<&Arc<RunGroup>>, planned: &PlannedGroups) {
+        let row = |group: &&Arc<RunGroup>| (group.id, group.name.clone(), Some(group.path.clone()));
+        self.choices = ChoiceList::new(all.iter().map(row));
+        let (mut own, mut plan) = (Vec::new(), Vec::new());
+        self.by_id.clear();
+        for group in all {
+            self.by_id.insert(group.id, group.clone());
+            if group.encounter.is_some() {
+                own.push(group.clone());
+            } else if planned.contains(&group.id) {
+                plan.push(group.clone());
+            } else {
+                self.choices.set_group(&group.id, ChoiceGroup::Other);
+            }
+        }
+        self.sections = vec![("For this encounter", own), ("In tonight’s plan", plan)];
         self.sections.retain(|(_, groups)| !groups.is_empty());
+        self.near.clear();
+        for (source, groups) in &self.sections {
+            for group in groups {
+                self.near.insert(group.id, (self.near.len(), source));
+            }
+        }
+        self.show_picks();
+    }
+
+    fn show_picks(&mut self) {
+        self.picks
+            .retain(|id| self.by_id.contains_key(id) && !self.near.contains_key(id));
+        self.sections.retain(|(source, _)| *source != SEARCHED);
+        if !self.picks.is_empty() {
+            let picks = self.picks.iter().map(|id| self.by_id[id].clone()).collect();
+            self.sections.push((SEARCHED, picks));
+        }
         self.serial += 1;
     }
 }
@@ -146,15 +235,7 @@ impl Run {
             let groups = self.groups.iter().flat_map(|groups| groups.iter());
             let offered =
                 |group: &&Arc<RunGroup>| group.encounter.is_none_or(|owner| owner == self.source);
-            let all: Vec<_> = groups.filter(offered).collect();
-            let row =
-                |group: &&Arc<RunGroup>| (group.id, group.name.clone(), Some(group.path.clone()));
-            offer.choices = Arc::new(ChoiceList::new(all.iter().map(row)));
-            offer.by_id = all
-                .into_iter()
-                .map(|group| (group.id, group.clone()))
-                .collect();
-            offer.sort(self.source, &self.planned);
+            offer.read(groups.filter(offered).collect(), &self.planned);
         }
         if self.groups.is_some()
             && let Some(id) = self.arrival_offer.requested.take()
@@ -166,27 +247,15 @@ impl Run {
 
     pub fn find_arrivals(&self, words: &str) -> FoundArrivals {
         let offer = &self.arrival_offer;
-        let again = words.trim().is_empty();
-        let near = offer.first().map(|(group, _)| group.id);
-        if again {
-            let mut rows = Vec::from_iter(near.map(Arrival::Group));
-            let near = rows.len();
-            rows.extend(self.fighting().into_iter().map(Arrival::Creature));
-            return FoundArrivals { rows, near, again };
+        if words.trim().is_empty() {
+            return FoundArrivals::Again {
+                near: offer.near.len(),
+                fighting: self.fighting(),
+            };
         }
-        let found = offer.choices.find(words, &[]);
-        let found: Vec<Uuid> = found
-            .places()
-            .filter_map(|at| offer.choices.key_at(at).copied())
-            .collect();
-        let near: std::collections::HashSet<_> = near.collect();
-        let (first, others): (Vec<_>, Vec<_>) = found.into_iter().partition(|id| near.contains(id));
-        let near = first.len();
+        let groups = offer.choices.find(words, &[]);
         let creatures = self.creatures.find(&words.trim().to_lowercase());
-        let rows = first.into_iter().map(Arrival::Group);
-        let rows = rows.chain(creatures.map(|creature| Arrival::Creature(creature.entry.id)));
-        let rows = rows.chain(others.into_iter().map(Arrival::Group)).collect();
-        FoundArrivals { rows, near, again }
+        FoundArrivals::Named { groups, creatures }
     }
 
     /// The creatures of the campaign that fight here, in the order of the rows.
@@ -208,7 +277,7 @@ impl Run {
         }
         offer.picks.retain(|pick| *pick != id);
         offer.picks.insert(0, id);
-        offer.sort(self.source, &self.planned);
+        offer.show_picks();
         self.page.focus = Some(FocusTarget::Arrival(ArrivalFocus::Group(id)));
         true
     }

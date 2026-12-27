@@ -7,7 +7,6 @@ use crate::matching::shelf::Shelf;
 use crate::matching::{Rank, SearchIndex, asked};
 use crate::world::IdentityNoun;
 use splat::content::creature_filter::FactIndex;
-use splat_content::matching::NameList;
 use splat_content_ui::requests::Ask;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,7 +108,6 @@ pub(super) struct Finder {
     found: Arc<Found>,
     replacing: Kept<(Revision, String), Creatures>,
     repairs: Kept<(u64, String), Arc<Vec<DuplicateRepair>>>,
-    groups: Memo<Revision, NameList>,
 }
 
 fn starting_words(after: crate::difficulty::Difficulty) -> String {
@@ -503,20 +501,6 @@ impl Encounters {
     }
 
     // Saved groups.
-
-    pub fn find_groups(&mut self, words: &str) -> Vec<Arc<RunGroup>> {
-        let Some(snapshot) = &self.snapshot else {
-            return Vec::new();
-        };
-        let names = self.finder.groups.get_or(snapshot.revision, || {
-            NameList::new(snapshot.groups.of(None).map(|group| group.name.as_str()))
-        });
-        let shown = names.holding(&words.trim().to_lowercase());
-        shown
-            .places()
-            .filter_map(|at| snapshot.groups.shared_at(at).cloned())
-            .collect()
-    }
 
     /// What the encounter becomes with this group, and the sides that turn.
     pub fn group_after(&self, group: &RunGroup) -> String {

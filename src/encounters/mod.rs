@@ -67,6 +67,7 @@ mod view;
 
 use check::{NameIndex, member_problem, unread_member_name};
 use doc::{GroupSetup, Setup, changed_name, is_roll, notes_and_loot};
+pub use plan::FoundGroups;
 use plan::{GroupList, PlanKept, claimed_groups, group_list, plan_offer};
 use reading::{Basis, Reading};
 use snapshot::Snapshot;
