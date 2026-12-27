@@ -186,7 +186,7 @@ pub(super) struct Lines {
 }
 
 impl Lines {
-    fn names(text: &str) -> String {
+    pub(super) fn names(text: &str) -> String {
         let names = text.split('\n').next().unwrap_or_default();
         if names.is_empty() {
             return String::new();
@@ -218,15 +218,15 @@ impl Lines {
         self.line.replace(at, &Self::line(old), &Self::line(new));
     }
 
-    pub fn word_in_name(&self, word: &str, whole: bool) -> RoaringBitmap {
+    pub fn word_in_name(names: &Columns, word: &str, whole: bool) -> RoaringBitmap {
         let mut matches = RoaringBitmap::new();
         for start in [" ", "\n"] {
             if whole {
                 for end in [" ", "\n"] {
-                    matches |= self.names.holding(&format!("{start}{word}{end}"));
+                    matches |= names.holding(&format!("{start}{word}{end}"));
                 }
             } else {
-                matches |= self.names.holding(&format!("{start}{word}"));
+                matches |= names.holding(&format!("{start}{word}"));
             }
         }
         matches
@@ -273,7 +273,7 @@ impl SearchIndex {
             && let Form::Start(word) = form
             && word.chars().all(char::is_alphanumeric)
         {
-            let mut rows = lines.word_in_name(word, false);
+            let mut rows = Lines::word_in_name(&lines.names, word, false);
             if let Some(of) = of {
                 rows &= of;
             }

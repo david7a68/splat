@@ -19,6 +19,10 @@ impl Order {
         Self(runs.into())
     }
 
+    pub fn runs(&self) -> &[Range<u32>] {
+        &self.0
+    }
+
     pub fn select(&self, found: RoaringBitmap) -> Ordered {
         let mut spans = Vec::new();
         if self.0.len() > 1 {

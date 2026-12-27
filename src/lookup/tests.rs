@@ -1085,7 +1085,9 @@ fn found_alone(index: &ContentIndex, texts: &[(usize, [String; 2])], query: &str
             let rank = |_| shelf.rank(&answer, 0, item.entry.kind == "creature");
             Some((answer.found().next().map(rank)?, item.origin, at))
         });
-    index.first(found.collect(), usize::MAX)
+    let mut found: Vec<_> = found.collect();
+    found.sort_unstable_by_key(|&(rank, origin, at)| (rank, origin, index.place_in_order(at)));
+    found.into_iter().map(|(.., at)| at).collect()
 }
 
 /// The word index never changes what is found, or its order. Each query is read against every entry
@@ -2015,6 +2017,97 @@ fn places_groups_and_events_connect_from_both_ends() {
         lookup.set_query(words);
         assert_eq!(lookup.new_name().as_deref(), name, "{words}");
     }
+}
+
+#[test]
+fn a_common_name_needs_only_the_shown_rows_in_lookup() {
+    use crate::content::work::{EntryWork, entry_work_done};
+    use crate::matching::POSTINGS_READ;
+    let costs = [5_000, 20_000].map(|size| {
+        let items = (0..size).map(|at| {
+            let name = format!("Mimic {at}");
+            let body = format!("## Moon {at}\n\n## Mooring\n");
+            let entry = world::note_entry(&format!("{name}.md"), &name, body.clone());
+            Arc::new(Item {
+                note: Some((Role::World, None)),
+                ..Item::plain(entry, String::new(), body.to_lowercase())
+            })
+        });
+        let mut index = ContentIndex {
+            items: items.collect(),
+            ..Default::default()
+        };
+        index.tables = Arc::new(load::Tables::of(&index));
+        index.index_words();
+        let written =
+            (0..size / 10).map(|at| written(at as u128, &format!("Mimic meeting {at}"), ""));
+        let mut lookup = Lookup {
+            open: true,
+            index: Some(Arc::new(index)),
+            ..Default::default()
+        };
+        lookup.set_written(written.collect());
+        lookup.set_query("dragon");
+        ["m", "mi", "mimic"].map(|words| {
+            POSTINGS_READ.set(0);
+            let before = entry_work_done();
+            let started = std::time::Instant::now();
+            lookup.set_query(words);
+            let notes = size + size / 10;
+            let headings = if words == "m" { 2 * size } else { 0 };
+            assert_eq!(lookup.match_count(), notes + headings);
+            if headings > 0 {
+                for row in [0, 1, size, headings - 1] {
+                    let opens = lookup.result_opens(notes + row).unwrap().0;
+                    assert_eq!(opens, Showing::Entry(row / 2));
+                }
+            }
+            assert!(
+                lookup
+                    .kinds()
+                    .contains(&(filters::Kind::Session, size / 10))
+            );
+            assert!(
+                lookup
+                    .kinds()
+                    .contains(&(filters::Kind::Entry(presentation::Section::World), size))
+            );
+            for row in (0..8).chain(size - 8..size) {
+                assert_eq!(lookup.result_opens(row).unwrap().0, Showing::Entry(row));
+            }
+            assert_eq!(lookup.result_opens(size).unwrap().0, Showing::Written(0));
+            assert_eq!(lookup.result_row(0).unwrap().title, "Mimic 0");
+            let selected = entry_work_done()[EntryWork::SearchRow as usize];
+            assert_eq!(lookup.result_row(0).unwrap().title, "Mimic 0");
+            assert_eq!(lookup.result_opens(size).unwrap().0, Showing::Written(0));
+            if headings > 0 {
+                assert_eq!(lookup.result_opens(notes + 1).unwrap().0, Showing::Entry(0));
+            }
+            assert_eq!(
+                entry_work_done()[EntryWork::SearchRow as usize],
+                selected,
+                "drawing the same results again must reuse the selected hits"
+            );
+            let index = lookup.index.as_ref().unwrap();
+            assert_eq!(index.search_best(words, 4), [0, 1, 2, 3]);
+            let elapsed = started.elapsed();
+            let work = |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+            let cost = (
+                work(EntryWork::Rank),
+                work(EntryWork::SearchRow),
+                POSTINGS_READ.get(),
+            );
+            eprintln!("Lookup {size} {words}: {cost:?} in {elapsed:?}");
+            cost
+        })
+    });
+    assert!(
+        costs
+            .iter()
+            .flatten()
+            .all(|&(ranks, rows, places)| ranks <= 32 && (1..=32).contains(&rows) && places <= 64),
+        "ranks, rows and visits at 5,000 and 20,000 notes: {costs:?}"
+    );
 }
 
 fn written(at: u128, title: &str, text: &str) -> Written {

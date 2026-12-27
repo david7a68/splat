@@ -14,6 +14,13 @@ type NameOrder = (Vec<(String, u64)>, String, Uuid);
 pub(super) struct Tables {
     /// The name-order rank of each position. A followed file can break the order of the list.
     pub order: Vec<u32>,
+    pub by_name: matching::order::Order,
+    pub origins: BTreeMap<Origin, RoaringBitmap>,
+    pub searched: RoaringBitmap,
+    pub private: RoaringBitmap,
+    pub creature_set: RoaringBitmap,
+    pub unused_creatures: RoaringBitmap,
+    pub linkable: RoaringBitmap,
     pub key_files: HashMap<String, Vec<usize>>,
     pub id_files: HashMap<Uuid, Vec<usize>>,
     pub spells: Vec<usize>,
@@ -34,10 +41,24 @@ impl Tables {
             let entry = &item.entry;
             match entry.kind.as_str() {
                 "spell" => t.spells.push(at),
-                "creature" => t.creatures.push(at),
+                "creature" => {
+                    t.creatures.push(at);
+                    t.creature_set.insert(at as u32);
+                    if !index.usable_in_play(item) {
+                        t.unused_creatures.insert(at as u32);
+                    }
+                }
                 _ => {}
             }
+            t.origins.entry(item.origin).or_default().insert(at as u32);
+            if item.is_private() {
+                t.private.insert(at as u32);
+            }
+            if item.note_role() != Some(Role::Transcript) {
+                t.linkable.insert(at as u32);
+            }
             if item.searched() {
+                t.searched.insert(at as u32);
                 t.sections
                     .entry(item.section)
                     .or_default()
@@ -65,6 +86,7 @@ impl Tables {
         }
         let mut order: Vec<usize> = (0..items.len()).collect();
         order.sort_by_cached_key(|&at| items[at].name_order());
+        t.by_name = matching::order::Order::of(order.iter().map(|&at| at as u32));
         t.order = vec![0; order.len()];
         for (rank, at) in order.into_iter().enumerate() {
             t.order[at] = rank as u32;
@@ -140,6 +162,9 @@ fn same_identity(a: &Item, b: &Item) -> bool {
             .all(|key| fields(a, key) == fields(b, key))
         && a.section.label() == b.section.label()
         && a.origin == b.origin
+        && a.is_private() == b.is_private()
+        && a.note_role() == b.note_role()
+        && (x.kind == "creature") == (y.kind == "creature")
 }
 
 /// With unchanged links, only items and marked tables can change the loot choices.
@@ -414,13 +439,17 @@ impl ContentIndex {
         let facets = &self.facets;
         let known = facets.iter().enumerate();
         self.shelf = Shelf {
-            lines: matching::SearchIndex::new(items.len(), |at, add| {
+            lines: matching::SearchIndex::for_lines(items.len(), |at, add| {
                 shelf_words(&items[at], facets[at].as_ref(), add);
             }),
             facts: creature_filter::FactIndex::new(
                 known.filter_map(|(at, facets)| Some((at as u32, facets.as_ref()?))),
             ),
         };
+        self.headings = Default::default();
+        for (at, item) in items.iter().enumerate() {
+            self.headings.replace(at, &[], item.headings());
+        }
         self.texts = matching::SearchIndex::new(items.len(), |at, add| {
             text_words(&items[at], add);
         });
@@ -999,6 +1028,8 @@ impl ContentIndex {
         let (lines, new) = (&mut self.shelf.lines, facets.as_ref());
         lines.replace(at, |add| shelf_words(&item, new, add));
         self.texts.replace(at, |add| text_words(&item, add));
+        let old = self.items.get(at).map_or(&[][..], |item| item.headings());
+        self.headings.replace(at, old, item.headings());
         if at == self.facets.len() {
             self.facets.push_back(None);
         }
