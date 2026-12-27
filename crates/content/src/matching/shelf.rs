@@ -234,7 +234,7 @@ pub struct Answer {
     /// `dire wolves`.
     other_forms: Vec<(usize, String)>,
     parts: Vec<Had>,
-    /// Their text has the words as typed.
+    /// The words as typed occur in the text and can affect the answer.
     phrase: RoaringBitmap,
     pub typed: RoaringBitmap,
     /// Only a word close to a typed one brings them in.
@@ -278,7 +278,19 @@ impl Shelf {
         let parts: Vec<_> = parts.map(|part| self.had(part, text, of)).collect();
         let phrases = asked.phrases.iter().filter(|phrase| !one_letter(phrase));
         let phrases: Vec<_> = phrases.cloned().map(Form::Text).collect();
-        let phrase = text.holding(&phrases, of);
+        // For a single spelling, a hit in the line already gives the
+        // best available rank and the exact words to mark. A World note
+        // often repeats its name in the first heading of its text.
+        let rest = match (parts.as_slice(), phrases.as_slice()) {
+            ([part], [Form::Text(phrase)])
+                if part.words.len() == 1
+                    && matches!(&part.part, Part::Word(word) if word == phrase && !ends_in_number(word)) =>
+            {
+                self.missing(of, &part.line)
+            }
+            _ => None,
+        };
+        let phrase = text.holding(&phrases, rest.as_ref().or(of));
         let mut typed = all(parts.iter().map(|part| &part.line | &part.text));
         typed |= &phrase | self.lines.holding(&phrases, of);
         if asked.phrases.is_empty() {
@@ -336,6 +348,21 @@ impl Shelf {
         Some(found.iter().map(|&at| (Rank::typed(0), at)).collect())
     }
 
+    /// Only the text of remaining entries can add matches. A small set
+    /// costs less to check in place than to subtract from the full index.
+    fn missing(&self, of: Option<&RoaringBitmap>, line: &RoaringBitmap) -> Option<RoaringBitmap> {
+        if line.len() <= 32 {
+            return None;
+        }
+        if let Some(of) = of {
+            return Some(of - line);
+        }
+        let mut rest = RoaringBitmap::new();
+        rest.insert_range(0..self.lines.len() as u32);
+        rest -= line;
+        Some(rest)
+    }
+
     fn had(&self, part: Part, text: &impl Texts, of: Option<&RoaringBitmap>) -> Had {
         let (word, words) = match &part {
             Part::Word(word) => {
@@ -390,10 +417,11 @@ impl Shelf {
             _ => {}
         }
         let words = [words.clone()].into_iter().chain(forms);
+        let rest = self.missing(of, &line);
         Had {
             words: words.collect(),
             line,
-            text: text.holding(&own, of),
+            text: text.holding(&own, rest.as_ref().or(of)),
             number: own_number,
             close,
             near: RoaringBitmap::new(),

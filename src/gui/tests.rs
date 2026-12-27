@@ -3129,7 +3129,10 @@ fn a_list_keeps_its_place_after_a_visit() {
         let index = root.app.lookup.index().expect("the index").clone();
         let groups = root.app.world_page.groups(&index);
         let rows = groups.values().next().expect("a note");
-        let row = root.app.world_page.list_row(&index, rows[0].0);
+        let row = root
+            .app
+            .world_page
+            .list_row(&index, rows.get(0).expect("the first note").0);
         format!("{} · {}", row.name, row.detail)
     });
     for (page, row) in [("Session", &session), ("World", &world)] {
