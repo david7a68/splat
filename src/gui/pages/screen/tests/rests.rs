@@ -139,6 +139,9 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     assert_eq!(rests(&mut shell), 1);
 
     // The reason of a sheet stays through the rest of another member, and ends when it takes one.
+    load_note(&mut shell, "## Plan for tonight\n\n- [ ] Long rest\n");
+    let file = session_file(&mut shell);
+    let earlier = long_rests(&mut shell);
     shell.click_through(&[LONG, "Take long rest"]);
     answer(&mut shell, &[&last]);
     for (at, left) in [(0, 1), (sheets - 1, 0)] {
@@ -153,6 +156,62 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
         shell.wait(std::time::Duration::from_millis(50));
         assert_eq!(said(&mut shell, &fault), left, "after the rest of {name}");
     }
+    // The plan that kept a tick needs the reason, even after a different player's rest.
+    let receipt = |shell: &mut Shell| {
+        shell.read_app(|app| app.rest_said(&crate::rests::AskedIn::Party).words.unwrap())
+    };
+    let individual = receipt(&mut shell);
+    assert!(individual.1.contains(&name));
+    let original = shell.explicit_play().unwrap();
+    shell.click("End play");
+    assert_eq!(shell.explicit_play(), None);
+    let ticked = fs::read_to_string(&file).unwrap();
+    assert!(ticked.contains("- [x] Long rest"));
+    let mine = ticked.replace("- [x] Long rest", "- [x] Long rest in the mill");
+    fs::write(&file, &mine).unwrap();
+    shell.click_through(&["Timeline", "Recent actions", "Undo add Long rest"]);
+    assert_eq!(long_rests(&mut shell), earlier);
+    assert_eq!(fs::read_to_string(&file).unwrap(), mine);
+    assert_eq!(receipt(&mut shell), individual);
+    shell.click("Session");
+    let kept = "The plan keeps “Long rest” as it is.";
+    let dismiss_plan = || Query::under("session-rests", "Dismiss this message");
+    assert_eq!(shell.selected_session(), Some(original));
+    shell.expect_painted(kept, "the plan explains Undo after End play");
+    shell.expect_unclipped(dismiss_plan());
+    shell.capture("screen-rests__06-ended-plan__1920x1080");
+    shell.click("Resume play");
+    assert_eq!(shell.explicit_play(), Some(original));
+    shell.expect_painted(kept, "the warning belongs to this plan");
+    shell.expect_unclipped(dismiss_plan());
+    shell.capture("screen-rests__05-earlier-plan__1920x1080");
+    shell.click_through(&["DM screen", "End play"]);
+    new_session(&mut shell);
+    let other = shell.explicit_play().unwrap();
+    assert_ne!(other, original);
+    shell.click("Session");
+    assert_eq!(shell.selected_session(), Some(other));
+    shell.expect_absent(kept, "the other plan did not keep a tick");
+    shell.update_and_notify(move |root| root.app.sessions.open(original));
+    assert_eq!(shell.selected_session(), Some(original));
+    assert_eq!(shell.explicit_play(), Some(other));
+    shell.expect_painted(kept, "the warning stays while another session is in play");
+    shell.expect_unclipped(dismiss_plan());
+    shell.click("id:plan-add-rest-button");
+    shell.click_starting("Rest party (long");
+    shell.expect_no_target("Take long rest", "this plan is not in play");
+    let plan = crate::rests::AskedIn::Plan(original);
+    assert!(shell.read_app(|app| app.rests.asked(&plan).is_none()));
+    shell.press("escape");
+    assert_eq!(long_rests(&mut shell), earlier);
+    assert_eq!(receipt(&mut shell), individual);
+    shell.click(dismiss_plan());
+    shell.expect_absent(kept, "the DM dismissed the plan warning");
+    shell.click("DM screen");
+    assert_eq!(receipt(&mut shell), individual);
+    shell.expect_absent(kept, "the warning ended on both pages");
+    assert_eq!(fs::read_to_string(&file).unwrap(), mine);
+
     // Two sheets refuse: each has its reason, also in the smallest window.
     shell.click_through(&[LONG, "Take long rest"]);
     answer(&mut shell, &[&party[0].0, &party[1].0]);

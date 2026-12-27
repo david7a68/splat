@@ -53,14 +53,16 @@ pub(super) fn button(
 }
 
 pub(crate) fn lines(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     asked_in: &AskedIn,
     scope: &kit::PaneStop,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let id = |part: &str| SharedString::from(format!("{}-rest-{part}", scope.name()));
     let mut lines = Vec::new();
-    if let Some(ask) = root.app.rests.asked(asked_in) {
+    let sync = root.app.party.combat_sync();
+    let (ask, said, refusals) = root.app.rest_messages(asked_in);
+    if let Some(ask) = ask {
         let cancel = kit::Button::secondary(id("cancel"), "Cancel")
             .on_click(kit::clicked(cx, |root| root.app.rests.cancel()));
         let words = ask.refused.clone().unwrap_or_else(|| ask.words());
@@ -70,7 +72,7 @@ pub(crate) fn lines(
         } else {
             let mut message = message(Tone::Info);
             if ask.rest == Rest::Short && ask.who != Who::Party {
-                let off = (!root.app.party.combat_sync()).then_some(DICE_NEED_SYNC);
+                let off = (!sync).then_some(DICE_NEED_SYNC);
                 message = message.action(
                     kit::Button::secondary(id("dice"), "Choose Hit Dice…")
                         .blocked(off)
@@ -85,7 +87,6 @@ pub(crate) fn lines(
         };
         lines.push(message.into_any_element());
     }
-    let said = root.app.rest_said(asked_in);
     if let Some((_, why)) = said.undo_refused {
         lines.push(kit::Message::new(Tone::Warning, why).into_any_element());
     }
@@ -126,9 +127,9 @@ pub(crate) fn lines(
             "Dismiss the plan message".into(),
         ));
     }
-    for refusal in root.app.rest_refusals(asked_in) {
+    for refusal in refusals {
         let part = id(&format!("dismiss-{}", refusal.id.number()));
-        let hint = format!("Dismiss the rest message for {}", refusal.name);
+        let hint = refusal.dismiss_hint();
         lines.push(fault(part, refusal.id, refusal.words.clone(), hint));
     }
     lines
