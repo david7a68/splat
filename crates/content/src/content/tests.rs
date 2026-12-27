@@ -167,6 +167,41 @@ fn the_folder_cache_shrinks_after_a_burst_of_readers() {
 }
 
 #[test]
+fn a_package_rechecks_a_campaign_that_changed_during_discovery() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let game = root.join("Old/Game.md");
+    fs::create_dir(root.join("Old")).unwrap();
+    fs::write(&game, note("old", "campaign", "splat_namespace: old", "")).unwrap();
+    let snapshot = read_folder(root).unwrap();
+    let claim = Manifest::at_path(snapshot.note("Old/Game.md").unwrap()).unwrap();
+    // Discovery can finish well after the walk read the campaign.
+    for (replacement, blocked) in [
+        (Some(""), true),
+        (Some("At the inn."), false),
+        (None, false),
+    ] {
+        if let Some(words) = replacement {
+            fs::write(&game, words).unwrap();
+        } else {
+            fs::remove_file(&game).unwrap();
+        }
+        let mut writer = CampaignPaths::cold(root);
+        writer.discovered(BTreeMap::from([claim.clone()]));
+        let owners = writer
+            .refresh(None, [Path::new("Old")].into_iter(), false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            owners.contains("Old/One.md"),
+            blocked,
+            "after {replacement:?}"
+        );
+    }
+}
+
+#[test]
 fn a_save_follows_the_campaigns_on_its_path() {
     for compare in [false, true] {
         check_campaign_saves(compare);

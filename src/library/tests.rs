@@ -121,6 +121,33 @@ impl Bench {
         fs::remove_file(game).unwrap();
     }
 
+    fn sync_campaign_into_package(&self, path: impl AsRef<Path>) -> PathBuf {
+        let game = self.module.path.join(path);
+        outside::create(&game, note_text("Other", "campaign", Some("other"))).unwrap();
+        game
+    }
+
+    fn undo_package_after_sync(&mut self, label: &str, path: &str) {
+        let game = self.sync_campaign_into_package(Path::new(path).with_file_name("Game.md"));
+        let before = self.files();
+        let why = self.undo(label);
+        assert!(self.files() == before, "{label} changed the other campaign");
+        assert!(why.is_some_and(|reason| reason.contains(path)));
+        fs::remove_file(game).unwrap();
+        self.campaigns.unregister_module(&self.module).unwrap();
+        self.frame();
+        let before = self.files();
+        let why = self.undo(label);
+        assert!(self.files() == before, "{label} changed a removed package");
+        assert!(
+            why.is_some_and(|reason| reason.contains(path)),
+            "{label} must name {path}"
+        );
+        self.campaigns.register_module(self.module.clone()).unwrap();
+        self.frame();
+        assert_eq!(self.undo(label), None);
+    }
+
     fn at(&self, path: &str) -> usize {
         let notes = &self.library.loaded.as_ref().unwrap().notes;
         let at = notes.iter().position(|note| note.path == path);
@@ -163,13 +190,10 @@ impl Bench {
 
     /// Copy the entry into the open campaign, as the dialog does.
     fn copy(&mut self, source: CopySource, name: &str) {
-        self.copy_to(source, name, self.campaign.id);
+        self.copy_to(source, name, (true, self.campaign.id));
     }
 
-    fn copy_to(&mut self, source: CopySource, name: &str, destination: Uuid) {
-        let mut dialog = CopyDialog::new(source, &self.campaigns, &self.ctx);
-        name.clone_into(&mut dialog.name);
-        dialog.destination = Some((true, destination));
+    fn prepare_copy(&self, dialog: &mut CopyDialog) {
         let places = destinations(&self.campaigns);
         while dialog
             .prepare(&places, &self.campaigns, &self.ctx)
@@ -177,6 +201,13 @@ impl Bench {
         {
             std::thread::yield_now();
         }
+    }
+
+    fn copy_to(&mut self, source: CopySource, name: &str, destination: (bool, Uuid)) {
+        let mut dialog = CopyDialog::new(source, &self.campaigns, &self.ctx);
+        name.clone_into(&mut dialog.name);
+        dialog.destination = Some(destination);
+        self.prepare_copy(&mut dialog);
         let copied = dialog.create(&self.campaigns).expect("the copy");
         let root = copied.root.clone();
         let campaign = self.campaigns.active_id();
@@ -497,6 +528,96 @@ fn a_save_that_the_system_or_the_library_refuses_keeps_the_draft() {
     }
     bench.library.save();
     assert_eq!(bench.read("Wolf.md"), draft);
+
+    let path = "Den/Elk.md";
+    bench.write(path, rule("Elk"));
+    bench.write("Hills/Ram.md", rule("Ram"));
+    bench.watch();
+    let draft = bench.draft(path, "My words.");
+    let game = bench.sync_campaign_into_package("Den/Game.md");
+    let before = bench.files();
+    let walks = content::work::folders_walked();
+    bench.library.save();
+    assert!(bench.files() == before, "Save crossed into a campaign");
+    let reads = || content::work::entry_work_done()[content::work::EntryWork::FolderNote as usize];
+    let read = reads();
+    bench.library.save();
+    assert_eq!(reads(), read, "a retry reread unchanged notes");
+    assert_eq!(content::work::folders_walked(), walks);
+    assert!(bench.library.dirty());
+    assert_eq!(bench.library.draft_text(), draft);
+    assert!(
+        bench
+            .library
+            .failure()
+            .is_some_and(|why| why.contains(path))
+    );
+    let ram = bench.draft("Hills/Ram.md", "Still mine.");
+    bench.library.save();
+    assert_eq!(bench.read("Hills/Ram.md"), ram);
+    fs::remove_file(game).unwrap();
+    bench.open(path);
+    bench.library.save();
+    assert_eq!(bench.read(path), draft);
+    assert_eq!(bench.read("Hills/Ram.md"), ram);
+}
+
+#[test]
+fn a_campaign_first_seen_on_reload_still_owns_its_package_notes() {
+    let mut bench = Bench::new(&[]);
+    let path = "Den/Elk.md";
+    let sibling = "Hills/Ram.md";
+    bench.write(path, rule("Elk"));
+    bench.write(sibling, rule("Ram"));
+    let game = bench.sync_campaign_into_package("Den/Game.md");
+    let gone = bench.sync_campaign_into_package("Hills/Home.md");
+    bench.watch();
+    let draft = bench.draft(path, "My words.");
+    fs::write(&game, "").unwrap();
+    fs::remove_file(gone).unwrap();
+    let before = bench.files();
+    bench.library.save();
+    assert!(
+        bench.files() == before,
+        "Save forgot the campaign that Library loaded"
+    );
+    assert!(
+        bench
+            .library
+            .failure()
+            .is_some_and(|why| why.contains(path))
+    );
+    assert_eq!(bench.library.draft_text(), draft);
+    let ram = bench.draft(sibling, "A free folder.");
+    bench.library.save();
+    assert_eq!(bench.read(sibling), ram);
+    fs::remove_file(game).unwrap();
+    bench.open(path);
+    bench.library.save();
+    assert_eq!(bench.read(path), draft);
+    assert_eq!(bench.read(sibling), ram);
+}
+
+#[test]
+fn a_failed_folder_check_keeps_the_last_known_owner() {
+    let bench = Bench::new(&[]);
+    let owner = Owner::Package(bench.module.clone());
+    let path = "Den/Elk.md";
+    let game = bench.sync_campaign_into_package("Den/Game.md");
+    let blocked = || {
+        owner
+            .checked_file(path)
+            .is_err_and(|why| why.contains(path))
+    };
+    assert!(blocked());
+    let offline = bench.dir.path().join("Offline");
+    fs::rename(&bench.module.path, &offline).unwrap();
+    assert!(owner.checked_file(path).is_err());
+    fs::rename(offline, &bench.module.path).unwrap();
+    fs::write(&game, "").unwrap();
+    assert!(blocked(), "an offline folder released Den");
+    fs::remove_file(game).unwrap();
+    owner.checked_file(path).unwrap();
 }
 
 #[test]
@@ -955,18 +1076,12 @@ fn a_campaign_file_and_a_package_file_with_one_path_and_id_stay_apart() {
 
 #[test]
 fn a_copy_stays_out_of_another_campaign() {
-    let bench = Bench::new(&["Ash"]);
+    let mut bench = Bench::new(&["Ash"]);
     let mut dialog = CopyDialog::new(bench.source("Ash.md"), &bench.campaigns, &bench.ctx);
     dialog.destination = Some((true, bench.campaign.id));
     dialog.name = "Birch".into();
     dialog.folder = "Old".into();
-    let places = destinations(&bench.campaigns);
-    while dialog
-        .prepare(&places, &bench.campaigns, &bench.ctx)
-        .is_some()
-    {
-        std::thread::yield_now();
-    }
+    bench.prepare_copy(&mut dialog);
     assert_eq!(dialog.plan().unwrap().relative, "Old/Birch.md");
     let old = bench.campaign.path.join("Old");
     fs::create_dir(&old).unwrap();
@@ -986,6 +1101,56 @@ fn a_copy_stays_out_of_another_campaign() {
     );
     assert!(!old.join("Birch.md").exists());
 
+    fs::remove_file(old.join("Game.md")).unwrap();
+    dialog.retry(&bench.campaigns, &bench.ctx);
+    bench.prepare_copy(&mut dialog);
+    assert!(dialog.plan().is_some());
+    let game = bench.sync_campaign_into_package("Game.md");
+    assert!(
+        dialog.create(&bench.campaigns).is_none(),
+        "copied from a campaign in the package"
+    );
+    assert!(dialog.error().is_some_and(|why| why.contains("Ash.md")));
+    assert!(!old.join("Birch.md").exists());
+    fs::remove_file(game).unwrap();
+
+    // A paused copy keeps the DM's inputs while the package is gone.
+    let mut drafts = splat_content_ui::copy_dialog::CopyDrafts::default();
+    drafts.pause(&dialog);
+    let key = drafts.paused(&bench.campaigns).pop().unwrap().0;
+    bench.campaigns.unregister_module(&bench.module).unwrap();
+    bench.campaigns.reload_from_disk();
+    let original = bench.read("Ash.md");
+    bench.write("Ash.md", original.clone() + "Different words.\n");
+    let mut dialog = drafts.resume(&key, &bench.campaigns, &bench.ctx).unwrap();
+    assert_eq!(dialog.name, "Birch");
+    assert_eq!(
+        dialog.source.text, original,
+        "a paused copy read a removed package"
+    );
+    bench.prepare_copy(&mut dialog);
+    assert!(dialog.plan().is_some());
+    assert!(
+        dialog.create(&bench.campaigns).is_none(),
+        "a removed package supplied different words"
+    );
+    assert!(!old.join("Birch.md").exists());
+    bench.write("Ash.md", &original);
+    let game = bench.sync_campaign_into_package("Game.md");
+    dialog.retry(&bench.campaigns, &bench.ctx);
+    bench.prepare_copy(&mut dialog);
+    assert!(dialog.create(&bench.campaigns).is_none());
+    assert!(dialog.error().is_some_and(|why| why.contains("Ash.md")));
+    assert!(!old.join("Birch.md").exists());
+    fs::remove_file(game).unwrap();
+    dialog.retry(&bench.campaigns, &bench.ctx);
+    bench.prepare_copy(&mut dialog);
+    let made = dialog
+        .create(&bench.campaigns)
+        .expect("an unchanged source can still be copied after removal");
+    assert!(made.original.is_none());
+    assert!(old.join("Birch.md").exists());
+
     // A resumed copy must not take the words of the new campaign, even
     // when a sync has kept the entry ID.
     let (bench, path, game) = stale_campaign_entry();
@@ -998,13 +1163,7 @@ fn a_copy_stays_out_of_another_campaign() {
     };
     let mut dialog = CopyDialog::new(source, &bench.campaigns, &bench.ctx);
     dialog.destination = Some((false, bench.module.id));
-    let places = destinations(&bench.campaigns);
-    while dialog
-        .prepare(&places, &bench.campaigns, &bench.ctx)
-        .is_some()
-    {
-        std::thread::yield_now();
-    }
+    bench.prepare_copy(&mut dialog);
     assert!(dialog.plan().is_some());
     assert!(dialog.create(&bench.campaigns).is_none());
     assert!(dialog.error().is_some_and(|why| why.contains(path)));
@@ -1025,7 +1184,7 @@ fn undo_checks_the_campaign_that_received_the_copy() {
     CampaignDocument::save_metadata(&other, None).unwrap();
     bench.campaigns.open_for_test(&other);
     bench.campaigns.open_for_test(&bench.campaign);
-    bench.copy_to(bench.source("Ash.md"), "Birch", other.id);
+    bench.copy_to(bench.source("Ash.md"), "Birch", (true, other.id));
     let birch = other.path.join("Rules/Birch.md");
     assert!(birch.exists());
     let game = birch.with_file_name("Game.md");
@@ -1039,6 +1198,65 @@ fn undo_checks_the_campaign_that_received_the_copy() {
     fs::remove_file(&game).unwrap();
     assert_eq!(bench.undo(undo), None);
     assert!(!birch.exists());
+
+    bench.copy_to(bench.source("Ash.md"), "Elm", (false, bench.module.id));
+    let copied = "Rules/Elm.md";
+    assert!(bench.file(copied).exists());
+    let undo = "Undo copy Elm to Test/Rules";
+    bench.undo_package_after_sync(undo, copied);
+    assert!(!bench.file(copied).exists());
+}
+
+#[test]
+fn a_campaign_inside_a_package_keeps_its_own_package() {
+    let bench = Bench::new(&["Ash"]);
+    let module = &bench.module;
+    let mut dialog = CopyDialog::new(bench.source("Ash.md"), &bench.campaigns, &bench.ctx);
+    dialog.destination = Some((false, module.id));
+    dialog.name = "Elm".into();
+    dialog.not_used = true;
+    bench.prepare_copy(&mut dialog);
+    let copied = "Rules/Elm.md";
+    assert_eq!(dialog.plan().unwrap().relative, copied);
+
+    let game = bench.sync_campaign_into_package("Old/Game.md");
+    let folder = "Old/Campaign Package/Package.md";
+    let manifest = note_text("Old package", "package", Some("old"));
+    bench.write(folder, &manifest);
+    let result = dialog.create(&bench.campaigns);
+    assert!(
+        result.is_some(),
+        "a different campaign’s own package blocked the copy: {:?}",
+        dialog.error()
+    );
+    assert!(bench.file(copied).exists());
+    assert_eq!(bench.read(folder), manifest);
+
+    let destination =
+        |path| crate::content_workspace::check_destination(&module.path, module.id, false, path);
+    let foreign = "Old/Elm.md";
+    assert!(destination(foreign).is_err_and(|why| why.contains(foreign)));
+    destination(copied).unwrap();
+    fs::remove_file(bench.file(folder)).unwrap();
+    fs::write(&game, "").unwrap();
+    assert!(
+        destination(foreign).is_err_and(|why| why.contains(foreign)),
+        "an empty campaign file released the copy destination"
+    );
+    bench.write(folder, &manifest);
+    destination(copied).expect("an empty campaign file exposed its private package");
+    fs::remove_file(game).unwrap();
+    assert!(
+        destination(copied).is_err(),
+        "the second package now belongs to this folder"
+    );
+    fs::remove_file(bench.file(folder)).unwrap();
+    destination(copied).unwrap();
+    bench.write("Package copy.md", bench.read("Package.md"));
+    assert!(
+        destination(copied).is_err(),
+        "the registered package has two copies"
+    );
 }
 
 fn stale_campaign_entry() -> (Bench, &'static str, PathBuf) {
@@ -1254,6 +1472,69 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
 }
 
 #[test]
+fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
+    let mut bench = Bench::new(&[]);
+    let wolf = rule("Wolf");
+    let id = note_id(&wolf).unwrap();
+    let source = "Woods/Wolf.md";
+    outside::create(bench.campaign.path.join(source), wolf).unwrap();
+    let path = "Den/Pack.md";
+    bench.write(path, rule("Pack") + &format!("See [[{id}]].\n"));
+    bench.watch();
+    bench.open(path);
+    let index = ContentIndex::load(&[], Some(&bench.campaign)).unwrap();
+    assert!(
+        bench
+            .library
+            .campaign_links(&index)
+            .iter()
+            .any(|link| link.0 == id)
+    );
+    let before = bench.files();
+    let game = bench.sync_campaign_into_package("Den/Game.md");
+    let synced = bench.files();
+    bench.library.copy_linked(id, &bench.campaigns);
+    assert!(
+        bench.files() == synced,
+        "a linked copy changed the other campaign"
+    );
+    assert!(bench.refusal().is_some_and(|why| why.contains(path)));
+    fs::remove_file(game).unwrap();
+    bench.refuses_after_sync(source, |b| b.library.copy_linked(id, &b.campaigns));
+    bench.library.copy_linked(id, &bench.campaigns);
+    let copied = note_id(&bench.read("Wolf.md")).unwrap();
+    assert_ne!(copied, id);
+    assert!(bench.read(path).contains(&copied.to_string()));
+    bench.undo_package_after_sync("Undo copy Wolf", path);
+    assert_eq!(bench.files(), before);
+}
+
+#[test]
+fn a_package_entry_and_its_undo_stay_out_of_a_synced_campaign() {
+    let mut bench = Bench::new(&[]);
+    let destination = OwnerKey::Package(bench.module.id);
+    bench.library.open_new_entry();
+    bench.library.edit_new_entry(|form| {
+        form.set_kind("rule");
+        form.set_folder("House/Rules");
+        form.name = "Oath".into();
+        form.destination = Some(destination);
+    });
+    let path = "House/Rules/Oath.md";
+    let game = bench.sync_campaign_into_package("House/Game.md");
+    let before = bench.files();
+    bench.library.create_entry(&bench.campaigns);
+    assert!(bench.files() == before, "a new entry went into a campaign");
+    assert!(bench.refusal().is_some_and(|why| why.contains(path)));
+    assert_eq!(bench.library.new_entry.name, "Oath");
+    fs::remove_file(game).unwrap();
+    bench.library.create_entry(&bench.campaigns);
+    assert!(bench.file(path).exists());
+    bench.undo_package_after_sync("Undo create Oath", path);
+    assert!(!bench.file(path).exists());
+}
+
+#[test]
 fn an_entry_of_a_package_is_deleted_and_comes_back() {
     let mut bench = Bench::new(&["Ash", "Birch"]);
     bench.write("Birch.md", rule("Birch") + "See [[Ash]].\n");
@@ -1268,6 +1549,17 @@ fn an_entry_of_a_package_is_deleted_and_comes_back() {
     bench.library.choose(ash, &bench.campaigns);
     bench.frame();
     let before = bench.files();
+    let game = bench.sync_campaign_into_package("Game.md");
+    let synced = bench.files();
+    let walks = content::work::folders_walked();
+    let refused = bench.library.delete(bench.at("Ash.md"));
+    assert!(
+        bench.files() == synced,
+        "Delete removed another campaign’s entry"
+    );
+    assert!(refused.is_err_and(|why| why.contains("Ash.md")));
+    assert_eq!(content::work::folders_walked(), walks);
+    fs::remove_file(game).unwrap();
     assert_eq!(bench.library.delete(bench.at("Ash.md")), Ok(()));
     let words = "Deleted “Ash”. Bridge and Shrine now need a missing entry. \
         Links to it in Birch now lead nowhere. Marches chose it.";
@@ -1283,7 +1575,7 @@ fn an_entry_of_a_package_is_deleted_and_comes_back() {
     assert!(!bench.file("Ash.md").exists());
     bench.campaigns.register_module(module).unwrap();
     bench.frame();
-    assert_eq!(bench.undo("Undo delete Ash"), None);
+    bench.undo_package_after_sync("Undo delete Ash", "Ash.md");
     assert_eq!(bench.files(), before);
     assert_eq!(bench.library.open_name(), Some("Ash"));
 
@@ -2060,6 +2352,18 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     fs::remove_file(bench.file("Package.md")).unwrap();
     bench.watch();
     bench.open("Package.md");
+    let game = bench.sync_campaign_into_package("Game.md");
+    bench.library.write_manifest();
+    assert!(
+        !bench.file("Package.md").exists(),
+        "manifest repair wrote into a campaign"
+    );
+    assert!(
+        bench
+            .refusal()
+            .is_some_and(|why| why.contains("Package.md"))
+    );
+    fs::remove_file(game).unwrap();
     bench.write("Package.md", BROKEN);
     bench.library.write_manifest();
     assert_eq!(bench.read("Package.md"), BROKEN, "the place was free");

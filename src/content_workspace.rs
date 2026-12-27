@@ -140,6 +140,25 @@ pub struct RepairKey {
 }
 
 impl RepairKey {
+    /// The current Library can omit an owner the Undo still has to check.
+    pub fn check_undo<'a>(
+        &self,
+        campaigns: &Campaigns,
+        files: impl Iterator<Item = &'a Path>,
+    ) -> Result<(), String> {
+        let mut files = files.peekable();
+        if let Some(path) = files.peek()
+            && matches!(self.owner, OwnerKey::Package(_))
+            && !self.current(campaigns)
+        {
+            return Err(format!(
+                "Add the package with {} to Splat again, then undo.",
+                path.display()
+            ));
+        }
+        content::check_file_owners(&self.root, self.owner.campaign_id(), files)
+    }
+
     pub fn current(&self, campaigns: &Campaigns) -> bool {
         match self.owner {
             OwnerKey::Campaign(id) => campaigns.open_at() == Some((id, self.root.clone())),
@@ -626,6 +645,7 @@ impl ManifestRepair {
         if !body.trim().is_empty() {
             after = format!("---\n{}---\n{body}", Self::parts(&after).0);
         }
+        content::check_package_note(&module.path, path)?;
         ManifestWrite::save(&module.path, path, seen, &after)
     }
 }
@@ -2593,7 +2613,13 @@ pub fn check_destination(
     relative: &str,
 ) -> Result<(), String> {
     let folder = content::read_campaign(root, private.then_some(id))?;
-    folder.other_campaigns.check_destination(relative)?;
+    let other = if private {
+        folder.other_campaigns.clone()
+    } else {
+        // An empty manifest can still belong to a campaign the writer saw.
+        folder.campaigns_in_package(root, Some(Path::new(relative)))?
+    };
+    other.check_destination(relative)?;
     let (kind, file) = if private {
         ("campaign", "Campaign.md")
     } else {
@@ -2606,6 +2632,9 @@ pub fn check_destination(
                 && !campaign_package::is_manifest(entry))
     };
     for error in &folder.errors {
+        if other.contains(&error.path) {
+            continue;
+        }
         if error.path == file
             || folder.known(&error.path).is_some_and(owner)
             || folder.text(&error.path).and_then(note_id) == Some(id)
@@ -2613,7 +2642,10 @@ pub fn check_destination(
             return Err(format!("{}: {}", error.path, error.message));
         }
     }
-    let mut claims = folder.entries.iter().filter(|entry| owner(entry));
+    let mut claims = folder
+        .entries
+        .iter()
+        .filter(|entry| owner(entry) && !other.contains(&entry.path));
     let Some(manifest) = claims.next() else {
         return Err(format!(
             "Cannot find {file}. Check the destination folder and try again."
@@ -3218,7 +3250,12 @@ impl CopyPlan {
     }
 
     /// Save the copy, and point the note at `path` at it.
-    pub fn save_linked(&self, source: &Entry, path: &str, before: &str) -> Result<Made, String> {
+    pub fn save_linked(
+        &self,
+        source: &Entry,
+        path: &str,
+        before: &str,
+    ) -> Result<LinkedCopy, String> {
         let copy = Entry::parse(&self.relative, &self.text)?;
         let after = redirect_reference(before, source, copy.id)?;
         Entry::parse(path, &after)?;
@@ -3230,13 +3267,7 @@ impl CopyPlan {
             after,
         };
         let (_, act) = self.save_together(Some(link))?;
-        Ok(Made {
-            act,
-            root: self.root.clone(),
-            destination: None,
-            campaign: None,
-            choice: None,
-        })
+        Ok(LinkedCopy { act })
     }
 
     fn save_together(
@@ -3263,12 +3294,27 @@ impl CopyPlan {
     }
 }
 
+/// A copy and the note that now links to it. The Library checks both owners.
+pub struct LinkedCopy {
+    act: FileAct<Option<String>, String>,
+}
+
+impl LinkedCopy {
+    pub fn undo(&self, root: &Path, path: &str) -> Result<(), String> {
+        let link = note_path(root, path)?;
+        writable(Some(root), &link).map_err(|e| e.note_words(path))?;
+        match self.act.changed_file() {
+            Some(file) if file != link => Err(COPY_CHANGED.into()),
+            _ => self.act.undo(),
+        }
+    }
+}
+
 /// Notes that an act created in one campaign, or without one, and the campaign's choice of them.
 pub struct Made {
     act: FileAct<Option<String>, String>,
-    root: PathBuf,
     /// A copy may go to a different campaign than the one that is open.
-    destination: Option<Uuid>,
+    destination: RepairKey,
     campaign: OpenAt,
     choice: Option<ChoiceWrite>,
 }
@@ -3286,22 +3332,12 @@ impl Made {
     ) -> Self {
         Self {
             act,
-            root: root.to_owned(),
-            destination: match owner {
-                OwnerKey::Campaign(id) => Some(id),
-                _ => None,
+            destination: RepairKey {
+                owner,
+                root: root.to_owned(),
             },
             campaign: campaigns.open_at(),
             choice: None,
-        }
-    }
-
-    pub fn undo_linked(&self, root: &Path, path: &str) -> Result<(), String> {
-        let link = note_path(root, path)?;
-        writable(Some(root), &link).map_err(|e| e.note_words(path))?;
-        match self.act.changed_file() {
-            Some(file) if file != link => Err(COPY_CHANGED.into()),
-            _ => self.act.undo(),
         }
     }
 
@@ -3312,16 +3348,15 @@ impl Made {
 
     pub fn undo(&self, campaigns: &Campaigns) -> Result<(), String> {
         campaigns.still_open(&self.campaign)?;
+        let root = &self.destination.root;
         let mut paths = Vec::new();
         for file in self.act.files() {
-            let relative = file.path.strip_prefix(&self.root).ok();
+            let relative = file.path.strip_prefix(root).ok();
             let relative = relative.and_then(Path::to_str).unwrap_or_default();
-            note_path(&self.root, relative)?;
+            note_path(root, relative)?;
             paths.push(Path::new(relative));
         }
-        if let Some(id) = self.destination {
-            content::check_campaign_files(&self.root, id, paths.into_iter())?;
-        }
+        self.destination.check_undo(campaigns, paths.into_iter())?;
         let Some(choice) = &self.choice else {
             return self.act.undo();
         };

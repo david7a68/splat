@@ -256,8 +256,8 @@ impl Library {
         undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
     ) {
         self.leave(&object);
-        self.acts
-            .done(object, words, label, Self::undoes(files, undo));
+        let undo = self.undoes(files, undo);
+        self.acts.done(object, words, label, undo);
     }
 
     /// Keep the result of a delete. A later act on its path does not end this Undo, because it holds
@@ -271,18 +271,38 @@ impl Library {
     ) {
         let object = entry::file_object(&path);
         self.leave(&object);
-        self.acts
-            .checked(object, words, label, Self::undoes(vec![path], undo));
+        let undo = self.undoes(vec![path], undo);
+        self.acts.checked(object, words, label, undo);
     }
 
     fn undoes(
+        &self,
         files: Vec<PathBuf>,
         undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
     ) -> impl Fn(&mut World) -> Result<(), String> + 'static {
+        // Capture only the affected roots. Removing a package ends its reader,
+        // but its named Undo can still be on screen.
+        let owners = self.loaded.iter().flat_map(|loaded| &loaded.owners);
+        let owners: Vec<_> = owners
+            .filter_map(|owner| {
+                let root = owner.root()?;
+                files.iter().any(|file| file.starts_with(root)).then(|| {
+                    crate::content_workspace::RepairKey {
+                        owner: owner.key(),
+                        root: root.to_owned(),
+                    }
+                })
+            })
+            .collect();
         move |desk| {
             let (library, campaigns) = desk.library();
             library.may_undo(&files)?;
-            library.check_campaign_files(&files)?;
+            for owner in &owners {
+                let paths = files
+                    .iter()
+                    .filter_map(|file| file.strip_prefix(&owner.root).ok());
+                owner.check_undo(campaigns, paths)?;
+            }
             undo(library, campaigns)
         }
     }
@@ -293,18 +313,15 @@ impl Library {
     }
 
     /// A link update or a repair can touch both package and campaign files. Check
-    /// all the private paths with one reading, before the first change.
-    fn check_campaign_files(&self, files: &[PathBuf]) -> Result<(), String> {
+    /// every affected folder once before the first change.
+    fn check_file_owners(&self, files: &[PathBuf]) -> Result<(), String> {
         let Some(loaded) = &self.loaded else {
             return Ok(());
         };
-        for owner in &loaded.owners {
-            let Owner::Campaign(campaign) = owner else {
-                continue;
-            };
-            campaign.check_files(files.iter().map(PathBuf::as_path))?;
-        }
-        Ok(())
+        loaded
+            .owners
+            .iter()
+            .try_for_each(|owner| owner.check_files(files))
     }
 
     /// An Undo that changes these files waits for the open draft and for the drafts of the files.

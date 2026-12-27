@@ -319,14 +319,27 @@ pub struct CheckedFile<'a> {
     relative: &'a str,
 }
 
+impl OwnerKey {
+    pub(crate) fn campaign_id(self) -> Option<Uuid> {
+        match self {
+            Self::Campaign(id) => Some(id),
+            Self::Package(_) | Self::Builtin => None,
+        }
+    }
+}
+
 impl Owner {
     pub fn checked_file<'a>(&'a self, relative: &'a str) -> Result<CheckedFile<'a>, String> {
         let root = self.root().ok_or("Built-in entries have no file.")?;
-        let campaign = match self {
-            Self::Campaign(campaign) => Some(campaign.id),
-            _ => None,
+        CheckedFile::new(root, self.key().campaign_id(), relative)
+    }
+
+    pub fn check_files(&self, files: &[PathBuf]) -> Result<(), String> {
+        let Some(root) = self.root() else {
+            return Ok(());
         };
-        CheckedFile::new(root, campaign, relative)
+        let paths = files.iter().filter_map(|path| path.strip_prefix(root).ok());
+        content::check_file_owners(root, self.key().campaign_id(), paths)
     }
 }
 
@@ -336,8 +349,13 @@ impl<'a> CheckedFile<'a> {
         campaign: Option<Uuid>,
         relative: &'a str,
     ) -> Result<Self, String> {
-        if let Some(id) = campaign {
-            content::check_campaign_note(root, id, relative)?;
+        // A folder typed in New entry must stay inside its owner before we list it.
+        if let Some(rule) = note_path_rule(relative) {
+            return Err(rule.into());
+        }
+        match campaign {
+            Some(id) => content::check_campaign_note(root, id, relative)?,
+            None => content::check_package_note(root, relative)?,
         }
         Ok(Self { root, relative })
     }

@@ -1182,6 +1182,10 @@ impl Manifest {
         (entry.kind == "campaign").then_some(Self::Owner(entry.id))
     }
 
+    fn at_path(entry: &Entry) -> Option<(PathBuf, Self)> {
+        Self::of(entry).map(|claim| (PathBuf::from(&entry.path), claim))
+    }
+
     fn read(path: &str, text: &str, last: Option<Self>) -> Option<Self> {
         if last.is_none() && !text.contains("campaign") {
             return None;
@@ -1243,8 +1247,8 @@ impl Manifest {
     }
 }
 
-/// A second campaign keeps its own notes. A second manifest at the root or a copy
-/// with the same ID does not make the rest of the folder another campaign.
+/// A second campaign keeps its own notes. In a campaign, another manifest at
+/// the root or a copy with the same ID does not take over the rest of the folder.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct OtherCampaigns {
     pub files: BTreeSet<String>,
@@ -1254,7 +1258,9 @@ pub struct OtherCampaigns {
 }
 
 impl OtherCampaigns {
-    fn from_manifests(manifests: BTreeMap<PathBuf, Manifest>, id: Uuid) -> Self {
+    fn from_manifests(manifests: BTreeMap<PathBuf, Manifest>, id: Option<Uuid>) -> Self {
+        // A registered package has no campaign of its own, even at its root.
+        let allowed = id.map(Manifest::Owner);
         let mut other = Self {
             manifests,
             ..Self::default()
@@ -1263,15 +1269,15 @@ impl OtherCampaigns {
         let own = other
             .manifests
             .iter()
-            .filter(|(_, owner)| **owner == Manifest::Owner(id))
+            .filter(|(_, owner)| Some(**owner) == allowed)
             .filter_map(|(path, _)| path.parent())
             .min_by_key(|folder| folder.components().count());
         for (path, &owner) in &other.manifests {
-            if owner == Manifest::Owner(id) {
+            if Some(owner) == allowed {
                 continue;
             }
             let parent = path.parent().unwrap_or(Path::new(""));
-            if !parent.as_os_str().is_empty() {
+            if id.is_none() || !parent.as_os_str().is_empty() {
                 if own != Some(parent) {
                     other.folders.insert(parent.to_owned(), path.clone());
                 }
@@ -1345,6 +1351,27 @@ impl Text {
 }
 
 impl Folder {
+    /// Discovery includes every note. When checking a package's identity, a nested
+    /// campaign and its private package belong together.
+    pub fn campaigns_in_package(
+        &self,
+        root: &Path,
+        target: Option<&Path>,
+    ) -> Result<Arc<OtherCampaigns>, String> {
+        let slot = folder_slot(root, None);
+        let mut paths = slot.paths.lock().unwrap_or_else(|e| e.into_inner());
+        let writer = paths.get_or_insert_with(|| CampaignPaths::cold(root));
+        // A cached read may predate this writer. Keep both the campaigns in
+        // that read and those it can no longer parse. Check for real removals.
+        writer.discovered(self.entries.iter().filter_map(Manifest::at_path).collect());
+        let known = writer.other.clone();
+        let owners = known.manifests.keys().filter_map(|path| path.parent());
+        let target = target.into_iter().flat_map(|path| path.ancestors().skip(1));
+        writer
+            .refresh(None, owners.chain(target), false)
+            .map(|owners| owners.expect("a package uses file stamps without a watch"))
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -1530,17 +1557,21 @@ struct FolderRead {
     paths: Mutex<Option<CampaignPaths>>,
 }
 
-/// The open campaign keeps its ownership history across package reads.
+/// Registered packages and the open campaign keep their ownership history.
 /// The first read still decides when to scan and start a watch.
 #[must_use]
 pub struct CampaignReader {
     _slot: Arc<FolderRead>,
 }
 
-pub fn keep_campaign_reader(root: &Path, owner: Uuid) -> CampaignReader {
-    CampaignReader {
-        _slot: folder_slot(root, Some(owner)),
+pub fn keep_campaign_reader(root: &Path, owner: Option<Uuid>) -> CampaignReader {
+    let slot = folder_slot(root, owner);
+    if owner.is_none() {
+        // A package load can see a campaign before the first write.
+        let mut paths = slot.paths.lock().unwrap_or_else(|e| e.into_inner());
+        paths.get_or_insert_with(|| CampaignPaths::cold(root));
     }
+    CampaignReader { _slot: slot }
 }
 
 /// A save checks the files that changed, including a note that became a
@@ -1561,18 +1592,29 @@ pub fn campaign_ancestors<'a>(
     owner: Uuid,
     folders: impl Iterator<Item = &'a Path>,
 ) -> Result<Arc<OtherCampaigns>, String> {
-    paths_for(root, owner, folders, false)
+    paths_for(root, Some(owner), folders, false)
 }
 
 fn paths_for<'a>(
     root: &Path,
-    owner: Uuid,
+    owner: Option<Uuid>,
     parents: impl Iterator<Item = &'a Path>,
     fresh: bool,
 ) -> Result<Arc<OtherCampaigns>, String> {
-    let slot = folder_slot(root, Some(owner));
+    let slot = folder_slot(root, owner);
     {
         let mut paths = slot.paths.lock().unwrap_or_else(|e| e.into_inner());
+        if owner.is_none() {
+            // Package discovery sees all entries. Keep the writer's claims even
+            // if a folder is temporarily offline.
+            let mut current = paths
+                .take()
+                .filter(|p| p.root == root)
+                .unwrap_or_else(|| CampaignPaths::cold(root));
+            let other = current.refresh(None, parents, fresh);
+            *paths = Some(current);
+            return other.map(|o| o.expect("a package uses file stamps without a watch"));
+        }
         if let Some(current) = paths.as_mut().filter(|p| p.root == root) {
             let result = current.refresh(owner, parents, fresh);
             if let Ok(Some(other)) = result {
@@ -1583,7 +1625,7 @@ fn paths_for<'a>(
             result?;
         }
     }
-    let folder = read_campaign(root, Some(owner))?;
+    let folder = read_campaign(root, owner)?;
     Ok(folder.other_campaigns.clone())
 }
 
@@ -1591,10 +1633,25 @@ pub fn check_campaign_note(root: &Path, owner: Uuid, relative: &str) -> Result<(
     campaign_paths(root, owner, relative)?.check_destination(relative)
 }
 
-/// Refresh the ancestors of all targets before the first destructive change.
+/// A campaign added by sync can take over one part of a registered package.
+pub fn check_package_note(root: &Path, relative: &str) -> Result<(), String> {
+    paths_for(root, None, Path::new(relative).ancestors().skip(1), false)?
+        .check_destination(relative)
+}
+
 pub fn check_campaign_files<'a>(
     root: &Path,
     owner: Uuid,
+    files: impl Iterator<Item = &'a Path>,
+) -> Result<(), String> {
+    check_file_owners(root, Some(owner), files)
+}
+
+/// Refresh the ancestors of all targets before the first destructive change.
+/// A campaign allows its own ID. A package allows no campaign.
+pub fn check_file_owners<'a>(
+    root: &Path,
+    campaign: Option<Uuid>,
     files: impl Iterator<Item = &'a Path>,
 ) -> Result<(), String> {
     let files: Vec<_> = files.collect();
@@ -1602,7 +1659,7 @@ pub fn check_campaign_files<'a>(
         return Ok(());
     }
     let parents = files.iter().flat_map(|file| file.ancestors().skip(1));
-    let other = paths_for(root, owner, parents, true)?;
+    let other = paths_for(root, campaign, parents, true)?;
     for file in files {
         other.check_destination(file)?;
     }
@@ -1664,7 +1721,8 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
     let slot = folder_slot(root, owner);
     let mut cache = slot.parsed.lock().unwrap_or_else(|e| e.into_inner());
     let previous = cache.as_deref();
-    let old_paths = slot.paths.lock().unwrap_or_else(|e| e.into_inner()).take();
+    // Discovery shares the package's parse slot, but never its writer's claims.
+    let old_paths = owner.and_then(|_| slot.paths.lock().unwrap_or_else(|e| e.into_inner()).take());
     let claims = old_paths
         .as_ref()
         .map(|p| p.other.clone())
@@ -1786,6 +1844,9 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
         by_path.insert(path.clone(), i);
         match result {
             Some(Ok(entry)) => {
+                if let Some((path, claim)) = Manifest::at_path(&entry) {
+                    manifests.insert(path, claim);
+                }
                 entry_at.insert(path.clone(), entries.len());
                 entries.push(entry);
             }
@@ -1802,9 +1863,6 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
         }
     }
     let other_campaigns = Arc::new(if let Some(id) = owner {
-        manifests.extend(entries.iter().filter_map(|entry| {
-            Manifest::of(entry).map(|claim| (PathBuf::from(&entry.path), claim))
-        }));
         for error in &errors {
             let path = Path::new(&error.path);
             let last = claims.as_ref().and_then(|p| p.manifests.get(path)).copied();
@@ -1816,8 +1874,18 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
                 manifests.insert(path.to_owned(), claim);
             }
         }
-        OtherCampaigns::from_manifests(manifests, id)
+        OtherCampaigns::from_manifests(manifests, Some(id))
     } else {
+        // The package catalogue still needs every note to diagnose a mixed folder.
+        if !manifests.is_empty()
+            && let Some(writer) = slot
+                .paths
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+        {
+            writer.discovered(manifests);
+        }
         OtherCampaigns::default()
     });
     let visible = entries
