@@ -421,6 +421,8 @@ window to clear the samples. You can leave Splat running.
   Use Left and Right to scroll. Home and End go to the ends. Tab again to hide it.
   Compare the completed action for Ash with the refused Undo for Rook. The second message labels the
   earlier result. Try the Undo buttons. Each button identifies its own action.
+  Under **The campaign folder is missing**, compare the left edge of **Choose the new folder…**
+  with the first letter of **Create campaign folder** on the next line.
   Hover over the task below Ash or use Tab to see why it waits.
   Open **Change next fight**. Tab to the list and press Up twice. Down goes from the last fight to
   **Clear value**. A screen reader names both choices.

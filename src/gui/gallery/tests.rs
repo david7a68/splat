@@ -119,6 +119,27 @@ fn gallery_layouts() {
         shell.expect_target("Close find", "the Find field had a composition");
         shell.press("escape");
         shell.expect_no_target("Close find", "the next press closes Find");
+        shell.click("id:g-create-folder");
+        shell.expect_focus(harness::Query::menu("Cancel"));
+        shell.press("escape");
+        shell.expect_focus("id:g-create-folder");
+        shell.capture_layout("gallery-message-choices");
+        let choose = shell.expect_unclipped("id:g-choose-folder");
+        let create = shell.expect_unclipped("id:g-create-folder");
+        assert!(create.top() >= choose.bottom());
+        let message = shell
+            .text_bounds(|s| s == "The campaign folder is missing.")
+            .unwrap();
+        let (_, label) = shell
+            .drawn_words()
+            .into_iter()
+            .find(|(s, at)| s == "Create campaign folder" && create.contains(&at.center()))
+            .expect("the menu trigger");
+        assert_eq!(
+            label.left(),
+            message.left(),
+            "wrapped menu at the text edge"
+        );
         (editor.size, rows, list.size.height)
     });
     assert!(views.minimum.0.width < views.compact.0.width);
