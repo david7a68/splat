@@ -636,6 +636,13 @@ impl<W: ?Sized> Acts<W> {
             .filter(|a| a.applied() && a.waiting.is_none() && (a.refused.is_some() || !a.replaced))
     }
 
+    /// Refresh the live parts of a result without reopening it or changing an Undo refusal.
+    pub fn current_mut(&mut self) -> impl Iterator<Item = &mut Act<W>> {
+        self.here.iter_mut().filter(|act| {
+            act.applied() && act.stands() && act.refused.is_none() && act.waiting.is_none()
+        })
+    }
+
     /// False after an Undo of this act, until Redo. None when the history no longer has it.
     pub fn applied(&self, id: ResultOrder) -> Option<bool> {
         self.here.iter().find(|a| a.id == id).map(Step::applied)

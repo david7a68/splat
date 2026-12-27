@@ -2232,7 +2232,8 @@ entered and whether closing Trackers will try to save it. `Try again` reads the 
 write still needs Enter in the field.
 When the ledger contains invalid UTF-8, ask the DM to save it as UTF-8. Leave the whole file unchanged.
 If a tracker repeats a mark value, name the note, tracker and value. Use the first mark only.
-If a value or day mark repeats a table key, stop that tracker or day mark and explain how to combine the names.
+If a value or day mark repeats a table key, stop that tracker or day mark and ask the DM to keep one entry.
+Explain how to combine the names only when an entry for that table has names.
 
 **Due notices.** A notice is due when its value reaches its mark. Keep the count with the notices.
 Name the first notice whose first line is out of view, including one hidden by a search.
@@ -2272,6 +2273,7 @@ for each name, `XS` under its heading. Fit its actions between the name and the 
 Reserve a sign and three digits, or more for a longer goal or value, so the actions stay in place.
 Omit the Enter hint in this shorter field.
 A tracker with one value has its name, actions and value on one line in the same way, with History and its menu at the end.
+Keep the value beside the name when there are no actions. Leave no gap for absent buttons.
 When a button would lose its label beside the value, put the value with the name and give the actions
 the full width below. Include the tracker in the spoken names of repeated actions in the panel and tiles.
 An action that asks for an amount ends with
@@ -2288,16 +2290,20 @@ name the value, tracker and reason in the results. Never retry on close.
 When a press on a value or an action in Trackers, or its Undo, changes the notices above the list, the list
 keeps its place under a still pointer. Where the scroll cannot do this, leave blank room above the notices or
 below the list. The room ends as the DM scrolls, searches or presses Ctrl+T.
+When there is room above them, keep the result clear of the focused tile’s tab strip and of the tracker
+line that holds the focused action. This applies after a resize or a change of tile width too.
 
 Ctrl+Z takes back one tracker press. Ctrl+Shift+Z restores the same entries, rolls and result.
 An event made with `Add to Timeline` has its own Undo. Taking back the press leaves that event in place.
 An act's result says what changed (`Bell for Party changed to 1. First bell is due.`) and has its Undo.
-A reminder without words of its own is one sentence: `Hunger reached 2.` It
-offers `Show notice` when it raised one, and `Add to Timeline`, then `Show event` and `Undo add` while the
-event is there. An act records nothing when the rule note, `Trackers.md` or the campaign day changed since
+Use one sentence for a reminder without words of its own, such as `Hunger reached 2.`
+Keep the original values in the result. Say which notices are due and offer `Show notice` only while
+the Due list has them. If a rule repair brings one back, restore its link.
+Offer `Add to Timeline`, then `Show event` and `Undo add` while the event is there. The event keeps
+the original result. An act records nothing when the rule note, `Trackers.md` or the campaign day changed since
 the DM saw it, and says so (`Nothing was recorded for <action>.`). A failed save records nothing and nothing
 waits: the DM presses again. When a later change needs the act, Undo is refused, and the result offers
-`Review delete…`.
+`Review delete…`. If the entry itself changed on disk, explain why Undo stopped and name its history.
 
 **A tracker's history.** The clock icon, `History of <tracker>`, opens the house rule note in Lookup at that
 history. Back or Escape returns to the button in the panel or Lookup tile, even with Notes open.

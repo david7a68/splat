@@ -53,9 +53,3 @@ screen-results__01-four__1920x1080 result Long rest
 screen-results__01-four__1920x1080 result Rest party (long, full HP)
 screen-results__01-four__1920x1080 result Rest party (short, no Hit Dice)
 screen-results__01-four__1920x1080 result Short rest
-
-# The result stands above the button that the DM pressed. The grid can scroll, and the result goes
-# after eight seconds.
-screen-result-clear__960x640 result Add tab
-screen-result-clear__960x640 result Tab actions for Quick actions
-screen-result-clear__960x640 result tab Quick actions

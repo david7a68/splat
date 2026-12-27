@@ -1,5 +1,5 @@
 //! The history of each tracker and day mark, and the problems of the house rule notes.
-use super::view::{result_words, roll_words};
+use super::view::{outcome, roll_words};
 use super::{
     ChangeLookup, Definition, Rules, Start, State, Trackers, checked_op, depends_on, ids, label,
     ledger, place_name, removal, touched_later, with_dependents,
@@ -38,15 +38,28 @@ fn amount(delta: Delta) -> String {
     }
 }
 
+fn history_key<'a>(entry: &'a Entry, changes: &'a Changes<'_>) -> Option<&'a str> {
+    match &entry.action {
+        Action::Change(change) => Some(&change.tracker),
+        Action::Notice { notice, .. } => match notice {
+            NoticeRef::Value { change, .. } => Some(&changes.change(change)?.change()?.tracker),
+            NoticeRef::Day { mark, .. } => Some(mark),
+        },
+    }
+}
+
 pub(super) fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<String, Vec<Row>> {
     let mut rows: HashMap<String, Vec<Row>> = HashMap::new();
     let changes = Changes::of(ledger);
     for entry in &ledger.changes {
         let one = from_ref(entry);
-        let (key, words) = match &entry.action {
+        let Some(key) = history_key(entry, &changes) else {
+            continue;
+        };
+        let words = match &entry.action {
             Action::Change(change) => {
                 let line = change.instance.as_ref();
-                let words = if change.why.is_none()
+                if change.why.is_none()
                     && let Delta::Set { set, .. } = change.amount
                 {
                     let line = line.map_or(String::new(), |name| format!("{name}: "));
@@ -55,20 +68,11 @@ pub(super) fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<Str
                     let line = line.map_or(String::new(), |name| format!("{name} "));
                     let label = label(rules, &changes, one);
                     format!("{label}: {line}{}", amount(change.amount))
-                };
-                (&change.tracker, words)
+                }
             }
-            Action::Notice { notice, .. } => {
-                let raised = |id| Some(&changes.change(id)?.change()?.tracker);
-                let key = match notice {
-                    NoticeRef::Value { change, .. } => raised(change),
-                    NoticeRef::Day { mark, .. } => Some(mark),
-                };
-                let Some(key) = key else { continue };
-                (key, result_words(rules, &changes, state, one))
-            }
+            Action::Notice { .. } => outcome(rules, &changes, state, one).words(),
         };
-        rows.entry(key.clone()).or_default().push(Row {
+        rows.entry(key.to_owned()).or_default().push(Row {
             entry: entry.clone(),
             words,
             value: state.effects.get(&entry.id).map(|effect| effect.value),
@@ -210,7 +214,7 @@ impl super::Made {
             }
         }
         let state = super::replay(rules, next, today);
-        if result_words(rules, next, &state, &self.entries) != self.words {
+        if outcome(rules, next, &state, &self.entries).words() != self.words() {
             return Err(super::LEDGER_CHANGED.into());
         }
         Ok(())
@@ -218,6 +222,36 @@ impl super::Made {
 }
 
 impl Trackers {
+    /// Commit read the ledger again before reporting a mismatch. A moved file can come back.
+    pub(super) fn changed_press(&mut self, press: &super::Made) -> String {
+        if !matches!(self.baseline, Some(Some(_))) || self.unreadable.is_some() {
+            return super::LEDGER_CHANGED.into();
+        }
+        let current = Changes::of(&self.ledger);
+        let mut edited = None;
+        for old in &press.entries {
+            let Some(now) = current.change(&old.id) else {
+                self.acts.forget(press.id);
+                let why = "Trackers.md changed. An entry is missing. Check the tracker’s history.";
+                return crate::design::acts::refused_undo(why, &press.words());
+            };
+            if now != old {
+                edited = Some(now);
+            }
+        }
+        let Some(edited) = edited else {
+            return super::LEDGER_CHANGED.into();
+        };
+        let history = history_key(edited, &current).and_then(|key| {
+            self.rules
+                .def(key)
+                .map(|def| def.name.as_str())
+                .or_else(|| self.rules.day_mark(key).map(super::DayMark::title))
+        });
+        let history = history.unwrap_or("the tracker’s");
+        format!("Trackers.md changed. Undo would remove an edited entry. Check {history} history.")
+    }
+
     pub fn deletion(&self, place: Place, entry: &Entry) -> Deletion {
         let entries = with_dependents(&self.ledger, entry);
         let (press, others): (Vec<Entry>, Vec<Entry>) = entries
@@ -251,7 +285,7 @@ impl Trackers {
                 }
                 words
             } else {
-                result_words(&self.rules, &lookup, &self.state, from_ref(entry))
+                outcome(&self.rules, &lookup, &self.state, from_ref(entry)).words()
             };
             (entry.session, words)
         };

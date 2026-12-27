@@ -422,6 +422,9 @@ pub(super) fn render(
         .gap(if tight { px(0.0) } else { S })
         .h(TITLE_LINE)
         .flex_none()
+        .when(focused, |line| {
+            line.relative().child(kit::results::keep_clear())
+        })
         .pr(if close {
             px(0.)
         } else {
