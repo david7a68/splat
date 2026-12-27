@@ -1221,9 +1221,26 @@ impl Sessions {
         Ok(rows)
     }
 
-    /// A file can change between drawing a planned fight and pressing its button.
-    /// Use the same reader as the screen, even when this note is open.
-    pub fn check_planned_fight(&mut self, session: Uuid) -> Result<(), String> {
+    /// Keep the rows the DM acted on, even if a disk check replaces them while the
+    /// session question is open. Recheck the file when the fight would actually open.
+    pub fn planned_fight_check(
+        &self,
+        session: Uuid,
+    ) -> impl FnOnce(&mut Sessions) -> Result<(), String> + use<> {
+        let rows = self.reads.rows.get(&session).map(|(_, rows)| rows.clone());
+        move |sessions| {
+            let shown = rows
+                .as_ref()
+                .and_then(|rows| rows.carried.as_ref()?.as_ref().ok());
+            sessions.check_planned_fight(session, shown)
+        }
+    }
+
+    fn check_planned_fight(
+        &mut self,
+        session: Uuid,
+        shown: Option<&Carried>,
+    ) -> Result<(), String> {
         let root = self.campaign_root();
         let note = self
             .gv_note_of(session)
@@ -1232,11 +1249,6 @@ impl Sessions {
         let links = Watched::look(session, &note.path, &note.also, root.as_deref())
             .map_err(|fault| fault.words)
             .and_then(|(_, links)| links);
-        let shown = self
-            .reads
-            .rows
-            .get(&session)
-            .and_then(|(_, rows)| rows.carried.as_ref()?.as_ref().ok());
         if links.as_ref().is_ok_and(|now| Some(now) == shown) {
             return Ok(());
         }

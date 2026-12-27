@@ -383,7 +383,7 @@ impl Encounters {
 
     // Starting.
 
-    fn open_run_is(&self, row: &SavedRunInfo) -> bool {
+    pub fn open_run_is(&self, row: &SavedRunInfo) -> bool {
         let open = self.run.as_ref().and_then(Run::live_info);
         open.is_some_and(|open| open.covers(row))
     }

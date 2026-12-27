@@ -3427,6 +3427,7 @@ two large rosters and the widest panel (2,080 px), so AC, PP and HP stay near th
 The way out has the name of the page where the fight began (`View encounters`, `View session`,
 `View DM screen`) and keeps the fight open. It is in the `Fight` menu in each phase. The fight's name has its
 session beside it (`Bridge Ambush · Session 12`, `header::fight_name`), in the second row of the header.
+While the fight runs, show where new notes go, even when the fight began in an earlier session.
 Ordinary saving is silent.
 
 ### Roster and setup
@@ -3562,6 +3563,11 @@ when several present rows have one roll. Keep every slot when it is empty, so no
   step (`Run::heal_in_setup`).
 - `Start round 1` and the ready line use one check (`Run::setup_blocked`). An unread roster line blocks the
   start with `Fix the unread row first.` and shows its file above the list.
+- Setup shows the session for new notes and events, or `No session`, beside the title or on the ready line.
+  Hover for the full name. Preview HP for that session. A different session on another page
+  cannot change the hidden setup’s preview.
+  Opening setup from Encounters or a plan that matches the default leaves play alone. **Start round 1**
+  checks the destination again, even after a restart. Starting HP uses the rests of the chosen session.
 - When party HP comes from an earlier fight or a long rest, a message gives the values and offers
   `Use the starting HP` or `Use the saved HP`. It acts on each row that still has the carried HP.
 
@@ -4182,6 +4188,12 @@ When the open note waits for a choice, that note stays.
 **Play again**; a session without a readable date asks nothing), or the play of another session waits
 (**Resume session** or **Play this session**).
 
+Starting, resuming or continuing a fight uses the same checks. A start from the DM screen or an explicit
+choice puts the named session in play as soon as setup opens. When the plan and the destination differ,
+name both and ask which takes new notes and events. Show the paths from the session folder when both
+sessions have the same number. Ask before opening the fight. Cancel and Escape
+leave play, both notes and the Timeline as they were. Setup adds no event.
+
 The campaign keeps the last session and live section. After a restart that session opens, still **In play**,
 on the Session page, the DM screen and in the Notes panel. It comes before a form that the last run left open:
 the form stays a draft, and a line at the foot of the page leads back to it. When no play waits, the three
@@ -4797,7 +4809,8 @@ one session that every tile reads:
   When the note and its draft are both missing, **Open Session** appears under the bar or in Notes
   while that panel is open. Both go to the missing session. A single message names the session and folder,
   offers **Open folder** and **Back to DM screen**, and says how to refresh.
-- The Fights tile, the bar, `⋯` and **Start fight** in Lookup start a fight by one act (`screen::start_fight`). Before
+- The Fights tile, the bar, `⋯` and **Start fight** in Lookup start a fight by one act (`screen::start_fight`)
+  unless the [session choice](#preparing-a-session) comes first. Before
   play it takes the session of the bar in play, at the section on the screen, and the page of the fight says
   `Play of “…” started.` Splat reads the folder again at the press, and **Continue fight** asks the Timeline.
   When play or the fight cannot start, or the fight stays ended, nothing changes, and the result says why.
@@ -5475,8 +5488,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   their place, and its Undo gives them back. They stay when the DM deletes the fight or takes back the
   rest that they came after. The next fight is still newer: `Book::next_order` starts above each order that a
   number remembers. A counted rest waits while its session is still to come (`Sessions::is_to_come`), and then takes
-  its order (`Book::play`). Party and the setup of a fight count the rests that the play of the session on the page
-  would order (`Sessions::ordered_with`), so both show the number that Play gives. When the sheet can change again, the
+  its order (`Book::play`). Party counts the rests that playing the current session would order
+  (`Sessions::ordered_by`). Setup uses the same rule for the session in its header. When the sheet can change again, the
   layer shows both numbers with `Send Splat’s value` and `Use D&D Beyond’s value`.
 - `Story::start` in `crates/campaign/src/party_hp.rs` gives each player’s
   [starting HP](sessions-and-timeline.md#starting-hp-and-rests). The story has the fights and the rests

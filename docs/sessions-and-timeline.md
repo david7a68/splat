@@ -4,12 +4,16 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 ## Play at the table
 
-- Choose **Play session** on the Session page. Check the session named
-  on the **DM screen** before you choose **Start fight** there. It starts
-  play in that session as soon as the fight opens, even in setup.
-  From **Encounters**, setup waits for **Start round 1**. Resuming a live
-  fight or starting a recording also starts play. Reading History leaves
-  play alone.
+- Choose **Play session** on the Session page. **Start fight** from the
+  plan or the **DM screen** can also start play in the session shown there.
+  If another session would take the new notes and events, choose which
+  session to use. If their numbers match, check the file paths.
+  Press Escape to cancel. For a past session you already
+  played, choose **Play again** or **New session**.
+- Check the session in the setup header. **No session** means the fight can
+  start without one. From **Encounters** or a plan for the suggested session,
+  setup waits for **Start round 1**. Resuming a live fight or starting a recording also
+  starts play. Reading History leaves play alone.
 - If the session file is missing, you can keep writing in an open draft.
   If there is no draft, choose **Open Session** under the play bar or in
   **Notes**. Use **Open folder** to see where to restore the note.
@@ -252,7 +256,9 @@ For the whole party it gives the age of the oldest sheet.
   It lasts until a later fight or counted rest gives that player HP.
   A change to HP leaves a separate correction to temporary HP intact.
 
-Setup follows Party, even after you switch sessions or reopen setup.
+Setup uses the same rules as Party for the session in the setup header.
+If you choose another session at **Start round 1**, Splat checks HP again
+using that session’s rests.
 A value you set there stays until a newer fight, rest or change to that
 value on Party.
 A sheet change counts when Party uses the sheet for that value. With

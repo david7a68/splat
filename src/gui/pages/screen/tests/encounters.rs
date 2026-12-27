@@ -5,6 +5,7 @@ use crate::encounters::Reveal;
 use crate::fixtures::{GROUP_GOBLINS, GROUP_RIVALS, RUN};
 use crate::gui::pages::sessions::tests::bad_fight_links;
 use crate::gui::pages::sessions::with_plan;
+use crate::gui::pages::timeline::tests::events as timeline_events;
 
 const SHRINE: &str = "Shrine of Cinders";
 const TILE: &str = "fights-and-groups";
@@ -611,6 +612,11 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
                 let run = shell.read_run(|run| run.id());
                 let owner = shell.read_app(|app| app.timeline.run_session(run));
                 assert_eq!(owner, session, "it started in the first session");
+                assert!(shell.read_app(|app| app.timeline.run_is_in(run, second)));
+                shell.click("Fight menu");
+                shell.expect_contains("The ford");
+                shell.capture_step("screen-fight-plays__08-later-session");
+                shell.press("escape");
                 pause(&mut shell);
                 assert_eq!(rows(&mut shell)[0], format!("Read fight: {RUN}"));
                 shell.expect_unclipped(&format!("Resume fight for {RUN}"));
@@ -724,6 +730,83 @@ fn a_missing_session_has_one_way_to_repair_and_return() {
     });
     assert!(size.minimum.height < size.narrow.height && size.desktop.height < size.tall.height);
     assert!(size.compact.width < size.desktop.width && size.desktop.width < size.full_4k.width);
+}
+
+#[test]
+fn a_fight_asks_before_reopening_a_past_session() {
+    for way in WAYS {
+        let name = format!("screen-fight-past-{way}");
+        let size = if way == "bar" {
+            SIZES[1]
+        } else {
+            crate::gui::WINDOW_MIN_SIZE
+        };
+        let mut shell = tonight(&name, size);
+        one_paused(&mut shell);
+        shell.click("End play");
+        let session = shell.selected_session();
+        let path = session_file(&mut shell);
+        change_note_outside(&mut shell, |_, file| {
+            let date = file
+                .lines()
+                .find(|s| s.starts_with("session_date:"))
+                .unwrap();
+            file.replacen(date, "session_date: 2025-12-24", 1)
+        });
+        let before = fs::read(&path).unwrap();
+        shell.click("DM screen");
+        let events = timeline_events(&mut shell);
+        fight_by(&mut shell, way);
+        assert_eq!(shell.page(), Page::Screen, "{way} must wait before opening");
+        shell.expect_contains("2025-12-24");
+        shell.expect_unclipped("Play again");
+        shell.expect_unclipped("id:fight-session-new");
+        shell.expect_focus("id:fight-session-cancel");
+        if way == "Start" {
+            shell.capture_step("screen-fight-past__01-ask");
+        }
+        shell.press("escape");
+        assert_eq!(play_places(&mut shell), [None, None]);
+        assert!(!shell.read_app(|app| app.encounters.has_run()));
+        assert_eq!(timeline_events(&mut shell), events, "{way} adds no event");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        if way == "Start" {
+            fight_by(&mut shell, way);
+            shell.click("id:fight-session-new");
+            shell.expect_focus("Session title");
+            assert_eq!(play_places(&mut shell), [None, None]);
+            assert_eq!(timeline_events(&mut shell), events);
+            assert_eq!(fs::read(&path).unwrap(), before);
+            shell.press("escape");
+            shell.click("DM screen");
+
+            // The planned fight can change while the question is open.
+            fight_by(&mut shell, way);
+            shell.expect_focus("id:fight-session-cancel");
+            let bad = bad_fight_links(std::str::from_utf8(&before).unwrap());
+            fs::write(&path, &bad).unwrap();
+            shell.click("Play again");
+            assert_eq!(
+                shell.page(),
+                Page::Screen,
+                "check the plan after the answer"
+            );
+            assert_eq!(play_places(&mut shell), [None, None]);
+            assert!(!shell.read_app(|app| app.encounters.has_run()));
+            shell.expect_contains("carried_fights");
+            assert_eq!(timeline_events(&mut shell), events);
+            assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+            fs::write(&path, &before).unwrap();
+            shell.update_and_notify(|root| root.app.sessions.check_files());
+        }
+        fight_by(&mut shell, way);
+        shell.click("Play again");
+        assert_eq!(
+            (shell.page(), shell.explicit_play()),
+            (Page::Run, session),
+            "{way}"
+        );
+    }
 }
 
 /// Continue fight asks the Timeline. While the Timeline cannot answer, the fight stays ended and

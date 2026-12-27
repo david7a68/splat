@@ -1351,6 +1351,9 @@ fn correct_makes_one_step_of_one_typed_value() {
 fn setup_starts_round_one_and_undo_brings_it_back() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     start(&mut shell, SHRINE);
+    shell.expect_unclipped(Query::under("run-setup-session", "No session"));
+    shell.expect_contains("No session");
+    assert_eq!(shell.explicit_play(), None);
     shell.capture("encounter-run__12-run-setup__1200x800");
     let blocked = |shell: &mut Shell| shell.read_run(Run::setup_blocked);
     assert!(blocked(&mut shell).unwrap().contains("need initiative"));

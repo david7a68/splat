@@ -1187,6 +1187,7 @@ impl SplatRoot {
             pages::trackers::history::dialog(self, window, cx),
             pages::screen::placement::dialog(self, window, cx),
             pages::encounters::add_to::dialog(self, window, cx),
+            pages::sessions::fight::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
             self.review_dialog(window, cx),
             pages::library::copy_dialog(self, window, cx),
