@@ -8,7 +8,7 @@ use crate::gui::theme::{
 };
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{row_words, short_session};
-use crate::timeline::{Event, Kind, Moment, Shape, kind_icon, time_warning};
+use crate::timeline::{Event, Kind, Moment, Shape, kind_icon};
 use crate::trackers::ledger::NoticeRef;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ListState, ParentElement, Pixels, Point,
@@ -256,14 +256,24 @@ pub(crate) fn render(
     let typing = drawn && kit::field::in_context(super::detail::LENGTH, window);
     let holds = typing || root.ctx.get(crate::gui::PRESSED).is_some();
     let warned = &mut root.pages.timeline.warned;
-    let had = warned.take_if(|(id, _)| Some(&*id) == open.as_ref());
-    let at = open.as_ref().and_then(|id| Some((id, book.position(id)?)));
-    let now = at.map(|(id, at)| (id.clone(), time_warning(&book.events()[at]).is_some()));
-    // The line comes, and a row that the DM sees whole stays whole.
-    let grows = !holds && matches!((&had, &now), (Some((_, false)), Some((_, true))));
-    *warned = if holds { had.or(now) } else { now };
-    let grown = at.filter(|_| grows);
-    let grown = grown.and_then(|(_, at)| rows.binary_search(&at).ok());
+    // On release another event can already be open. It is the row we left that can grow.
+    let mut grown = None;
+    if !holds || warned.is_none() {
+        let warning = |id: &str| {
+            book.position(id)
+                .filter(|&at| book.events()[at].time_not_read())
+        };
+        let now = open.as_deref().and_then(warning);
+        if let Some((id, false)) = warned {
+            grown = if Some(&*id) == open.as_ref() {
+                now
+            } else {
+                warning(id)
+            };
+        }
+        *warned = open.as_ref().map(|id| (id.clone(), now.is_some()));
+    }
+    let grown = grown.and_then(|at| rows.binary_search(&at).ok());
     let target = target.or(grown.filter(|&row| shows_whole(&scroll, row) == Some(true)));
     let keys = keys(root);
     if keys.active(root).is_none() && open_row(root).is_none() {
@@ -844,7 +854,7 @@ fn row_element(
         }
     }
     // The rows below stay in place while the DM types.
-    let warned = time_warning(event).is_some();
+    let warned = event.time_not_read();
     match &root.pages.timeline.warned {
         Some((open, false)) if open == id && warned => drop(wrong.remove(0)),
         Some((open, true)) if open == id && !warned => {
@@ -911,9 +921,7 @@ fn row_element(
         .relative()
         .pl(MIN_TARGET + XS)
         .child(spine)
-        .when(event.time_not_read(), |row| {
-            row.with_tooltip(crate::timeline::TIME_REPAIR)
-        });
+        .when(warned, |row| row.with_tooltip(crate::timeline::TIME_REPAIR));
     let order = book.shape();
     let place = kit::drag::in_place(
         place,

@@ -211,6 +211,12 @@ pub(crate) fn session_file(shell: &mut Shell) -> std::path::PathBuf {
     shell.read_app(|app| app.sessions.gv_selected_note().unwrap().path.clone())
 }
 
+/// Valid properties, but text where the map of carried fight links belongs.
+pub(crate) fn bad_fight_links(text: &str) -> String {
+    crate::content_workspace::patch_fields(text, &[("carried_fights", Some("my notes".into()))])
+        .unwrap()
+}
+
 /// A sync tool has moved a run file or its folder outside Splat.
 pub(crate) fn move_run_outside(from: &std::path::Path, to: &std::path::Path) {
     std::fs::rename(from, to).expect("an outside move of a run fixture");
@@ -5435,6 +5441,198 @@ fn a_pasted_image_has_its_own_undo() {
     shell.expect_note(&left, "a changed image keeps its embed");
     assert_eq!(std::fs::read(folder.join(&second)).unwrap(), edited);
     shell.expect_contains(&format!("{second} changed on disk."));
+
+    // The first paste still owns its place until the copy is ready.
+    shell.focus_note_at(5);
+    shell.in_window(|window, cx| {
+        for bytes in bytes {
+            let image = gpui::Image::from_bytes(gpui::ImageFormat::Webp, bytes.to_vec());
+            cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+            let key = gpui::Keystroke::parse_with_os("ctrl-v", cx.platform_info().os).unwrap();
+            window.dispatch_keystroke(key, cx);
+        }
+    });
+    shell.expect_contains("The previous import was still in progress.");
+    shell.expect_unclipped("Window results");
+    shell.expect_note(&both, "only the first request was accepted");
+    assert_eq!(std::fs::read(folder.join(&first)).unwrap(), bytes[0]);
+    assert_eq!(std::fs::read(folder.join(&second)).unwrap(), edited);
+    assert!(!folder.join(format!("Pasted image {stamp} 2.webp")).exists());
+    shell.capture("session-image-busy__1200x800");
+    shell.click("id:older-results");
+    shell.click(&format!("Undo add “{first}”"));
+    shell.expect_note(&left, "Undo the first of the quick pastes");
+    assert!(!folder.join(&first).exists());
+
+    // The vault's attachment folder can change campaigns between Paste and Undo.
+    outside::create(
+        campaign.join(".obsidian/app.json"),
+        r#"{"attachmentFolderPath":"Old"}"#,
+    )
+    .unwrap();
+    let old = campaign.join("Old");
+    let owner = old.join("Game.md");
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Webp, bytes[0].to_vec());
+    shell.clip(gpui::ClipboardItem::new_image(&image));
+    shell.end_of_note();
+    shell.press("ctrl-v");
+    let with_map = format!("{left}![[Old/{first}]]");
+    shell.expect_note(&with_map, "the chosen folder is available");
+    std::fs::write(
+        &owner,
+        crate::library::note_text("Other", "campaign", Some("other")),
+    )
+    .unwrap();
+    let undo = format!("Undo add “{first}”");
+    shell.click(&undo);
+    shell.expect_note(
+        &with_map,
+        "Undo must keep the other campaign’s image and its embed",
+    );
+    assert_eq!(std::fs::read(old.join(&first)).unwrap(), bytes[0]);
+    shell.expect_contains(&format!("Old/{first} belongs to another campaign"));
+    shell.capture("session-image__other-campaign__1200x800");
+    let address = url::Url::from_file_path(old.join(&first)).unwrap();
+    shell.end_of_note();
+    shell.clip(gpui::ClipboardItem::new_string(address.to_string()));
+    shell.press("ctrl-v");
+    shell.expect_note(&with_map, "no broken link to a hidden image");
+    shell.clip(gpui::ClipboardItem::new_image(&image));
+    shell.press("ctrl-v");
+    shell.expect_note(
+        &format!("{with_map}![[{inside}/{first}]]"),
+        "paste beside the note instead",
+    );
+    assert_eq!(std::fs::read(folder.join(&first)).unwrap(), bytes[0]);
+    assert!(!old.join(&second).exists());
+}
+
+#[test]
+fn a_paste_at_a_new_caret_can_start_before_the_old_copy_finishes() {
+    let mut shell = Shell::new("note-paste-retry", Seed::Campaign);
+    new_session_on_page(&mut shell, TITLE);
+    load_note(&mut shell, "Map: here");
+    let file = session_file(&mut shell);
+    let folder = file.parent().unwrap();
+    let campaign = shell.campaign().path;
+    let inside = folder.strip_prefix(&campaign).unwrap().display();
+    let stamp = crate::hermetic::image_stamp();
+    let name = format!("Pasted image {stamp}.png");
+    let copy = folder.join(&name);
+    let second = b"\x89PNG\r\n\x1a\n second";
+    for (key, left, right) in [("left", "Map: ", "here"), ("f", "Map: f", "")] {
+        let note = shell.focus_note_at(5);
+        shell.update(|_, window, cx| note.select(5..9, window, cx));
+        shell.in_window(|window, cx| {
+            let parse = |key| gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+            let paste = parse("ctrl-v");
+            let mut change = parse(key);
+            if key == "f" {
+                change.key_char = Some(key.into());
+            }
+            let clip = |bytes: &[u8]| {
+                let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes.to_vec());
+                gpui::ClipboardItem::new_image(&image)
+            };
+            cx.write_to_clipboard(clip(b"\x89PNG\r\n\x1a\n first"));
+            window.dispatch_keystroke(paste.clone(), cx);
+            assert!(!copy.exists());
+            window.dispatch_keystroke(change, cx);
+            cx.write_to_clipboard(clip(second));
+            window.dispatch_keystroke(paste, cx);
+        });
+        let expected = format!("{left}![[{inside}/{name}]]{right}");
+        shell.expect_note(&expected, "only the second paste reaches the new place");
+        assert_eq!(std::fs::read(&copy).unwrap(), second);
+        assert!(!folder.join(format!("Pasted image {stamp} 1.png")).exists());
+        shell.expect_contains("The note or selection changed before the next import.");
+        shell.click("id:older-results");
+        assert!(!shell.has_text(|s| s.contains("The previous import was still in progress.")));
+        assert!(!shell.has_text(|s| s.contains("The note is no longer open")));
+        if key == "left" {
+            shell.capture("session-image-retry__1200x800");
+        }
+        shell.click(&format!("Undo add “{name}”"));
+        shell.expect_note(&format!("{left}{right}"), "Undo keeps the typed text");
+        assert!(!copy.exists());
+    }
+}
+
+#[test]
+fn leaving_the_session_during_an_image_paste_explains_the_missing_picture() {
+    let mut shell = Shell::new("session-image-away", Seed::Campaign);
+    new_session_on_page(&mut shell, TITLE);
+    load_note(&mut shell, "Map:\n");
+    shell.focus_note_at(5);
+    let file = session_file(&mut shell);
+    let name = format!("Pasted image {}.webp", crate::hermetic::image_stamp());
+    let map = gpui::Image::from_bytes(gpui::ImageFormat::Webp, b"RIFF\x04\0\0\0WEBPmap".to_vec());
+    shell.clip(gpui::ClipboardItem::new_image(&map));
+    shell.in_window(|window, cx| {
+        for key in ["ctrl-v", "ctrl-alt-5"] {
+            let key = gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+            window.dispatch_keystroke(key, cx);
+        }
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(shell.page(), Page::World);
+    shell.expect_contains("The note is no longer open for this import.");
+    shell.expect_unclipped("Window results");
+    shell.capture("session-image-away__1200x800");
+    shell.show_page(Page::Sessions);
+    shell.expect_note("Map:\n", "the original words stay");
+    let copy = file.parent().unwrap().join(name);
+    assert!(!copy.exists());
+
+    // Leaving the keyboard is a different interruption from closing the editor.
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    assert!(note_has_keyboard(&mut shell, true));
+    shell.type_then_press_unsettled("", "ctrl-v ctrl-alt-5");
+    assert_eq!(shell.page(), Page::World);
+    assert!(shell.notes_open());
+    shell.expect_contains("The keyboard moved away from the note.");
+    assert!(!note_has_keyboard(&mut shell, true));
+    shell.expect_note("Map:\n", "the keyboard left the panel");
+    assert!(!copy.exists());
+
+    // Closing the campaign is different from leaving the note in that campaign.
+    shell.show_page(Page::Sessions);
+    shell.focus_note_at(5);
+    let root = shell.update(|_, _, cx| cx.entity());
+    shell.in_window(|window, cx| {
+        let key = gpui::Keystroke::parse_with_os("ctrl-v", cx.platform_info().os).unwrap();
+        window.dispatch_keystroke(key, cx);
+        root.update(cx, |root, cx| {
+            root.app.campaigns.choose(None);
+            cx.notify();
+        });
+    });
+    assert!(shell.read_app(|app| app.campaigns.active_id().is_none()));
+    shell.expect_contains("The campaign changed.");
+    assert!(!copy.exists());
+}
+
+#[test]
+fn an_image_drop_follows_the_open_notes_panel_across_pages() {
+    let mut shell = Shell::new("session-image-panel", Seed::Campaign);
+    new_session_on_page(&mut shell, TITLE);
+    let body = "The plan.\n\n## What happened\n\nBy the ford.\n";
+    load_note(&mut shell, body);
+    let path = session_file(&mut shell);
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    let panel = shell.read(panel_note_handle);
+    shell.click("Library");
+    assert!(shell.notes_open());
+    shell.drop_in_panel_before_world(&panel, &path);
+    assert!(shell.notes_open());
+    shell.expect_in_note("Ford.png]]ford.", "the draft received the drop");
+    shell.capture("session-image-panel__1200x800");
+    shell.click("Undo add “Ford.png”");
+    shell.expect_note(body, "Undo keeps the plan above the panel");
+    assert!(!path.with_file_name("Ford.png").exists());
 }
 
 /// The NPC card belongs to its session. It comes back after a crash, and only Save writes.
@@ -6653,6 +6851,14 @@ fn many_notes_of_a_vault_become_sessions() {
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     assert_eq!(shell.read_app(|app| app.sessions.in_play()), None);
     shell.capture("vault-many__fight-waits__1200x800");
+    shell.click_through(&["Encounters", "Resume fight for Bridge Ambush"]);
+    assert_eq!(shell.read_app(|app| app.sessions.in_play()), None);
+    assert!(
+        !shell.read_app(|app| app.encounters.has_run()),
+        "the ledger must wait too"
+    );
+    shell.expect_contains(WAIT_FOR_UNDO);
+    shell.capture_step("vault-many__ledger-waits");
     shell.show_page(Page::Sessions);
     finish(&mut shell);
     assert_eq!(sessions(&mut shell), 0);
@@ -6749,7 +6955,7 @@ fn undo_use(shell: &mut Shell, then: impl FnOnce(&mut Sessions)) -> Option<Strin
             .id;
         let why = crate::design::acts::undo(sessions, |sessions| &mut sessions.acts, id);
         // Start the write before the next keystroke, as the app does after dispatch.
-        sessions.answer_identity_undo(&mut root.app.timeline);
+        sessions.answer_identity_undo(&mut root.app.timeline, || root.app.encounters.saved_runs());
         let why = why.or_else(|| {
             sessions
                 .acts

@@ -93,7 +93,7 @@ pub(super) struct Started {
     note: Option<Print>,
     events: Vec<Event>,
     /// The rests that waited for their order. An order can change HP.
-    rests: Vec<String>,
+    rests: crate::timeline::WaitingRests,
     /// The changes of trackers that the session had. The first look after the start fills it.
     amounts: Option<Vec<String>>,
     /// The book and the trackers as last compared.
@@ -125,6 +125,12 @@ pub(super) const NO_FILE: &str = "Splat cannot find this note.";
 /// The session that goes in play with a fight, checked by `play_with_fight`.
 pub struct FightPlays(Resume);
 
+/// A question can stay open while sync removes a session from the list.
+pub struct FightFile {
+    id: Uuid,
+    path: std::path::PathBuf,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
     pub session: Uuid,
@@ -148,7 +154,12 @@ impl Sessions {
         self.play.interrupted = None;
         let target = match &choice {
             None => EventTarget::Latest,
-            Some(place) => EventTarget::Playing(place.session),
+            Some(place) => {
+                if self.in_play() != Some(place.session) {
+                    self.play.started = Some(place.session);
+                }
+                EventTarget::Playing(place.session)
+            }
         };
         self.remember(choice);
         self.target(target);
@@ -177,10 +188,8 @@ impl Sessions {
         };
         let last = last.map(|place| place.resume.session);
         let ended = Arc::make_mut(self.play.ended.entry(campaign.id).or_default());
-        // Play that ended goes on: its first start already ended the wait of the older sessions.
-        let goes_on = next.is_some_and(|next| ended.remove(&next));
-        if next.is_some() && next != last && !goes_on {
-            self.play.started = next;
+        if let Some(next) = next {
+            ended.remove(&next);
         }
         if let Some(last) = last.filter(|last| Some(*last) != next) {
             ended.insert(last);
@@ -349,12 +358,19 @@ impl Sessions {
         if playing.contains(&Some(id)) {
             return Some(Stage::InPlay);
         }
-        let written = self.folder_read.was_played(id);
-        if self.play_ended(id) || written == Some(true) || book.shape().fought(id) {
+        if self.record_of_play(id, book)? {
             return Some(Stage::Played);
         }
-        let at = self.place_of(id).filter(|_| written.is_some())?;
+        let at = self.place_of(id)?;
         (at == 0 || self.past_date(at) == Some(false)).then_some(Stage::Planned)
+    }
+
+    fn record_of_play(&self, id: Uuid, book: &Book) -> Option<bool> {
+        if self.play_ended(id) || book.shape().fought(id) {
+            Some(true)
+        } else {
+            self.folder_read.was_played(id)
+        }
     }
 
     /// Splat has a record of its play, or the DM plays it now.
@@ -366,7 +382,14 @@ impl Sessions {
     /// come, also after its date, until a newer session has one. A note that Splat did not read yet
     /// is to come too.
     pub fn is_to_come(&self, session: Option<Uuid>, book: &Book) -> bool {
-        session.is_some_and(|id| self.to_come_while(id, &[self.in_play()], book))
+        session.is_some_and(self.to_come_while(&[self.in_play()], book))
+    }
+
+    /// Of the sessions with a waiting rest, those that are already over.
+    pub fn sessions_over(&self, waiting: &[Uuid], book: &Book) -> HashSet<Uuid> {
+        let playing = [self.in_play()];
+        let waits = self.to_come_while(&playing, book);
+        waiting.iter().copied().filter(|&id| !waits(id)).collect()
     }
 
     /// Whether a long rest counts for the starting HP of its session, as the DM says now.
@@ -388,32 +411,32 @@ impl Sessions {
         let place = self.in_play();
         let before = place.filter(|id| *id != plays);
         let goes_on = place == Some(plays) && self.play.started != place;
-        let ends = |id: &Uuid| {
-            !goes_on
-                && self.to_come_while(*id, &[before], book)
-                && !self.to_come_while(*id, &[before, Some(plays)], book)
-        };
+        let playing = [before, Some(plays)];
+        let was = self.to_come_while(&playing[..1], book);
+        let now = self.to_come_while(&playing, book);
         let past = self.place_of(plays).and_then(|at| self.past_date(at));
         let own = [place, self.play.started].contains(&Some(plays))
             || past == Some(false) && !self.play_ended(plays);
-        let ends = |id: &Uuid| own && *id == plays || ends(id);
+        let ends = |id: &Uuid| own && *id == plays || !goes_on && was(*id) && !now(*id);
         let mut ordered: Vec<_> = waiting.iter().copied().filter(ends).collect();
         ordered.sort_by_key(|id| std::cmp::Reverse(self.place_of(*id)));
         ordered.dedup();
         ordered
     }
 
-    /// `is_to_come`, when these sessions are in play.
-    fn to_come_while(&self, id: Uuid, playing: &[Option<Uuid>], book: &Book) -> bool {
-        let stage = |id| self.stage_while(id, playing, book);
-        let played = |id| matches!(stage(id), Some(Stage::InPlay | Stage::Played));
-        match stage(id) {
+    /// The notes are newest first. Find the newest play once for all the rests that wait.
+    fn to_come_while(&self, playing: &[Option<Uuid>], book: &Book) -> impl Fn(Uuid) -> bool {
+        let newest = std::cell::LazyCell::new(move || {
+            self.notes.iter().position(|note| {
+                playing.contains(&Some(note.id)) || self.record_of_play(note.id, book) == Some(true)
+            })
+        });
+        move |id| match self.stage_while(id, playing, book) {
             Some(stage) => stage == Stage::Planned,
             None if self.folder_read.was_played(id).is_none() => true,
-            None => self.place_of(id).is_none_or(|at| {
-                let mut newer = self.notes[..at].iter();
-                !newer.any(|note| played(note.id))
-            }),
+            None => self
+                .place_of(id)
+                .is_none_or(|at| newest.is_none_or(|played| at <= played)),
         }
     }
 
@@ -495,13 +518,12 @@ impl Sessions {
         if goes_on {
             return Ok(());
         }
-        let waits = book.waiting_rests().map(|rest| rest.id.clone());
         self.undo_play = Some(Started {
             session,
             before,
             note: self.print_of(session),
             events: events_of(session, book),
-            rests: waits.collect(),
+            rests: book.before_play(),
             amounts: None,
             seen: None,
             recorded: false,
@@ -534,13 +556,9 @@ impl Sessions {
             return;
         };
         start.seen = now;
-        let counts = |id: &String| {
-            let at = book.position(id);
-            at.is_some_and(|at| book.events()[at].hp_order > 0)
-        };
         let amounts = amounts(start.session);
         let more = *start.amounts.get_or_insert_with(|| amounts.clone()) != amounts;
-        start.written = if start.rests.iter().any(counts) {
+        start.written = if start.rests.counted(book) {
             Some(RESTED)
         } else {
             (more || events_of(start.session, book) != start.events).then_some(CHANGED)
@@ -582,19 +600,54 @@ impl Sessions {
             return Err(why.to_owned());
         }
         if let Some(start) = self.undo_play.take() {
+            start.rests.undo_start();
             (self.play, self.notes_open) = start.before;
         }
         Ok(())
     }
 
-    /// A fight on the DM screen takes the session of the screen in play with it. This only asks:
-    /// the error says why neither starts, and `None` that no play starts.
-    pub fn play_with_fight(&mut self) -> Result<Option<FightPlays>, String> {
-        let OnScreen::Next(id) = self.on_screen() else {
-            return Ok(None);
-        };
-        // A sync can change the folder at any time.
+    /// The same session for the setup header, starting HP and the question before play.
+    pub fn fight_destination(&self, chosen: Option<Uuid>) -> Option<Uuid> {
+        chosen.or_else(|| self.current()).or_else(|| self.in_play())
+    }
+
+    pub fn fight_file(&mut self, session: Option<Uuid>) -> Option<FightFile> {
+        let note = self.gv_note_of(session?)?;
+        Some(FightFile {
+            id: note.id,
+            path: note.path.clone(),
+        })
+    }
+
+    /// A refresh drops notes claimed by another campaign. Keep the paths of the
+    /// original plan and the chosen destination so the refusal names the file.
+    pub fn refresh_for_fight(
+        &mut self,
+        source: Option<&FightFile>,
+        chosen: Option<Uuid>,
+    ) -> Result<(), String> {
+        let other = chosen.filter(|id| source.is_none_or(|file| file.id != *id));
+        let target = self.fight_file(other);
         self.refresh();
+        for file in source.into_iter().chain(target.as_ref()) {
+            if self.gv_note_of(file.id).is_none()
+                && let Some(campaign) = &self.campaign
+                && let Err(why) = campaign.check_note(&file.path)
+            {
+                if self.form.is_none() {
+                    self.follow_note_path();
+                }
+                return Err(format!("The fight did not start. {why}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check the chosen session before opening a fight. Keep the old play until it opens.
+    pub fn play_with_fight(&mut self, id: Uuid) -> Result<Option<FightPlays>, String> {
+        if self.explicit_play() == Some(id) {
+            return Ok(None);
+        }
         let label = self.can_play(id);
         let label = label.map_err(|why| format!("The fight did not start. {why}"))?;
         Ok(Some(FightPlays(self.start_of(id, label))))
@@ -656,7 +709,10 @@ impl Sessions {
             let words = format!("Play of “{label}” ended.");
             let before = self.play.before.clone();
             let undo = move |sessions: &mut Self| {
+                // Taking End play back continues that play. Only a new start orders older rests.
+                let started = sessions.play.started;
                 sessions.play_at(&place)?;
+                sessions.play.started = started;
                 sessions.play.before.clone_from(&before);
                 Ok(())
             };

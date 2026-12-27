@@ -1,4 +1,7 @@
-use std::path::{Component, Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Component, Path, PathBuf},
+};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +19,46 @@ pub struct Campaign {
 pub enum StorageFolder {
     Sessions,
     Runs,
+}
+
+/// One read of a tree or list of notes. Without a watch, checking a folder
+/// lists every sibling in it. Visit the common parents only once per read.
+/// Writes still use the campaign's own fresh checks.
+pub struct CampaignFolders<'a> {
+    campaign: Option<&'a Campaign>,
+    seen: HashSet<PathBuf>,
+}
+
+impl<'a> CampaignFolders<'a> {
+    pub fn new(campaign: Option<&'a Campaign>) -> Self {
+        Self {
+            campaign,
+            seen: HashSet::new(),
+        }
+    }
+
+    pub fn owns_folder(&mut self, folder: &Path) -> bool {
+        self.check(folder, false).is_ok()
+    }
+
+    pub fn check_note(&mut self, note: &Path) -> Result<(), String> {
+        self.check(note, true)
+    }
+
+    fn check(&mut self, path: &Path, file: bool) -> Result<(), String> {
+        let Some(campaign) = self.campaign else {
+            return Ok(());
+        };
+        let Ok(relative) = path.strip_prefix(&campaign.path) else {
+            return Ok(());
+        };
+        let folders = relative
+            .ancestors()
+            .skip(usize::from(file))
+            .take_while(|dir| self.seen.insert(dir.to_path_buf()));
+        crate::content::campaign_ancestors(&campaign.path, campaign.id, folders)?
+            .check_destination(relative)
+    }
 }
 
 /// The old names of a campaign that has the name `to` now in place of `from`.
@@ -47,6 +90,29 @@ impl Campaign {
     /// The notes of this campaign, even if another campaign was put in its folder.
     pub fn read_folder(&self) -> Result<std::sync::Arc<crate::content::Folder>, String> {
         crate::content::read_campaign(&self.path, Some(self.id))
+    }
+
+    /// A session folder may be outside the campaign. Inside, only this campaign's
+    /// files can take a save, even when the note's own bytes have not changed.
+    pub fn check_note(&self, path: &Path) -> Result<(), String> {
+        if let Ok(relative) = path.strip_prefix(&self.path) {
+            crate::content::check_campaign_note(&self.path, self.id, &relative.to_string_lossy())?;
+        }
+        Ok(())
+    }
+
+    pub fn note_written(&self, path: &Path) {
+        if let Ok(relative) = path.strip_prefix(&self.path) {
+            crate::content::campaign_note_written(&self.path, self.id, &relative.to_string_lossy());
+        }
+    }
+
+    /// Check every path of an action against one fresh read before changing any file.
+    pub fn check_files<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) -> Result<(), String> {
+        let files = paths
+            .into_iter()
+            .filter_map(|path| path.strip_prefix(&self.path).ok());
+        crate::content::check_campaign_files(&self.path, self.id, files)
     }
 
     pub fn same_metadata(&self, other: &Self) -> bool {

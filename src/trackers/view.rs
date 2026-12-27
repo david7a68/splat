@@ -204,9 +204,17 @@ pub(super) fn result_words(
     words.join(" ")
 }
 
-/// A proposed change's own identity: its tracker, its line, what it does, and which of the equal
-/// changes it is.
-pub type ChangeKey = (String, Option<String>, String, usize);
+/// The tracker, line and effect shared by identical proposals.
+pub type Proposal = (String, Option<String>, String);
+
+/// Only the number and order of identical copies matter to a choice or its keyboard focus.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ChangeKey {
+    pub proposal: Proposal,
+    pub occurrence: usize,
+    pub copies: usize,
+}
+
 pub type Tick = (NoticeRef, ChangeKey);
 /// The next roll of a notice on a table: the notice, the table, the rolls made before it, and the
 /// name it is for.
@@ -214,7 +222,8 @@ pub type RollKey = (NoticeRef, String, usize, Option<String>);
 
 fn ticks(notice: &Notice, mark: Says<'_>) -> Vec<Tick> {
     let mut seen = HashMap::new();
-    mark.changes
+    let changes: Vec<_> = mark
+        .changes
         .iter()
         .map(|change| {
             let tracker = change.tracker.clone().unwrap_or_else(|| notice.key.clone());
@@ -223,7 +232,18 @@ fn ticks(notice: &Notice, mark: Says<'_>) -> Vec<Tick> {
             let count = seen.entry(same.clone()).or_insert(0);
             let nth = *count;
             *count += 1;
-            (notice.id.clone(), (same.0, same.1, same.2, nth))
+            (same, nth)
+        })
+        .collect();
+    changes
+        .into_iter()
+        .map(|(proposal, occurrence)| {
+            let key = ChangeKey {
+                copies: seen[&proposal],
+                proposal,
+                occurrence,
+            };
+            (notice.id.clone(), key)
         })
         .collect()
 }
@@ -331,6 +351,22 @@ pub struct DueRoll {
 }
 
 impl DueRow {
+    /// The question comes first so it is also visible on a short Due tile.
+    pub(super) fn ask_again(&mut self, ask: bool) {
+        if self.asking == ask {
+            return;
+        }
+        const AGAIN: &str = "Choose the changes again. ";
+        self.asking = ask;
+        for words in std::iter::once(&mut self.words).chain(&mut self.under_heading) {
+            if ask {
+                words.insert_str(0, AGAIN);
+            } else {
+                words.drain(..AGAIN.len());
+            }
+        }
+    }
+
     /// The notice as one sentence. A reminder without words of its own is one already.
     pub fn is_due(&self) -> String {
         let due = || format!("{} is due", self.short);
@@ -354,6 +390,7 @@ impl DueRoll {
 #[derive(Clone)]
 pub struct DueRow {
     pub notice: Notice,
+    asking: bool,
     pub words: String,
     /// The words under a day mark's own heading.
     pub under_heading: Option<String>,
@@ -446,6 +483,7 @@ fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
     let checks = mark.changes.iter().map(words);
     let days = notice.days.len();
     let mut row = DueRow {
+        asking: false,
         words: mark.say.to_owned(),
         under_heading: None,
         rolls,

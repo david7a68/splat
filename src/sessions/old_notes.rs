@@ -228,8 +228,11 @@ pub(super) enum OldWrite {
     Ended(bool),
 }
 
-fn swap(files: &Files) -> Result<(), String> {
+fn swap(files: &Files, campaign: Option<&Campaign>) -> Result<(), String> {
     let mut files = files.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(campaign) = campaign {
+        campaign.check_files(files.files().iter().map(|file| file.path.as_path()))?;
+    }
     files
         .swap()
         .map_err(|why| format!("{why} No note changed."))
@@ -308,11 +311,12 @@ impl Sessions {
     fn write_old(&mut self, step: Step, removing: Rc<RemovingSessions>) -> Result<(), String> {
         let count = step.files.lock().map_or(0, |files| files.files().len());
         if count <= AT_ONCE {
-            let wrote = swap(&step.files);
+            let wrote = swap(&step.files, self.campaign.as_ref());
             return self.wrote_old(step, wrote, true);
         }
         let (sender, receiver) = mpsc::channel();
         let files = Arc::clone(&step.files);
+        let campaign = self.campaign.clone();
         self.old_write = OldWrite::Writing {
             step,
             removing,
@@ -327,7 +331,7 @@ impl Sessions {
             {
                 return Ok(());
             }
-            sender.send(swap(&files))
+            sender.send(swap(&files, campaign.as_ref()))
         });
         Ok(())
     }
@@ -399,8 +403,8 @@ impl Sessions {
             self.acts
                 .swap_at(id, page, words, "Undo use as sessions", move |sessions| {
                     let step = undo.clone();
-                    sessions.with_timeline(id, move |sessions, book| {
-                        let ids = sessions.may_swap(&step, book)?;
+                    sessions.with_timeline(id, move |sessions, book, runs| {
+                        let ids = sessions.may_swap(&step, book, runs)?;
                         let removing = book.removing_sessions(ids);
                         sessions.write_old(step, removing)
                     })
@@ -417,7 +421,12 @@ impl Sessions {
     }
 
     /// Check the files and keep the IDs that this write will remove.
-    fn may_swap(&mut self, step: &Step, book: &Book) -> Result<BTreeSet<Uuid>, String> {
+    fn may_swap(
+        &mut self,
+        step: &Step,
+        book: &Book,
+        runs: &SavedRuns,
+    ) -> Result<BTreeSet<Uuid>, String> {
         let files = step.files.lock().unwrap_or_else(PoisonError::into_inner);
         let paths: BTreeSet<_> = files
             .files()
@@ -425,6 +434,10 @@ impl Sessions {
             .map(|file| file.path.as_path())
             .collect();
         let ours = |path: &Path| paths.contains(path);
+        let mut folders = crate::sessions::CampaignFolders::new(self.campaign.as_ref());
+        for path in &paths {
+            folders.check_note(path)?;
+        }
         if self.draft_affected(|path, _| ours(path)) {
             return Err("Save or discard this draft to undo.".to_owned());
         }
@@ -450,7 +463,7 @@ impl Sessions {
             if ids.len() != paths.len() {
                 return Err("The session files changed. Check the files and try again.".into());
             }
-            self.may_remove_sessions(book, &ids, None)?;
+            self.may_remove_sessions(book, runs, &ids, None)?;
         }
         Ok(ids)
     }

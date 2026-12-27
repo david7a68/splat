@@ -7,7 +7,7 @@ use super::{
     patch_fields,
 };
 use super::{Yaml, map};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -480,7 +480,7 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
 }
 
 fn read_packages(text: &str, flags: &mut Vec<Flag>) -> Vec<Value> {
-    let tasks = task_lines(text, Some(flags));
+    let tasks = task_lines(text, TaskRead::Validate(flags));
     // Also a task without a tick keeps its package: a name beside it does not choose it again.
     let own = tasks.iter().filter(|task| !task.id.is_empty());
     let own: Vec<Value> = own.map(|task| task.id.clone().into()).collect();
@@ -1554,6 +1554,11 @@ pub struct TaskParts<'a> {
     pub id: &'a str,
 }
 
+fn task_name(tail: &str) -> (&str, &str) {
+    let (name, id) = tail.rsplit_once(" ^").unwrap_or((tail, ""));
+    (name.trim(), id)
+}
+
 pub fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
     let enabled = match item.get(2..5) {
         Some("[x]" | "[X]") => true,
@@ -1564,8 +1569,7 @@ pub fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
         .get(5..)
         .filter(|s| s.starts_with(char::is_whitespace))
         .ok_or("Package name not found")?;
-    let (name, id) = tail.rsplit_once(" ^").unwrap_or((tail, ""));
-    let name = name.trim();
+    let (name, id) = task_name(tail);
     if name.is_empty() {
         return Err("Package name not found".into());
     }
@@ -1588,33 +1592,231 @@ struct PackageTask {
     name: String,
     id: String,
     lines: Vec<std::ops::Range<usize>>,
+    only_line: Option<usize>,
     enabled: bool,
     selection: Value,
     tick: usize,
 }
 
-fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask> {
+/// A missing, repeated or mistyped list mark can leave a checked box
+/// outside the normal task position. Do not pick a box out of a sentence.
+fn misplaced_box(line: &str) -> Option<&str> {
+    let (at, _) = line
+        .match_indices('[')
+        .find(|&(at, _)| line[at + 1..].starts_with(['x', 'X']))?;
+    let (prefix, task) = line.split_at(at);
+    let end = &task[2..];
+    let name = end.strip_prefix('\\').unwrap_or(end).strip_prefix(']')?;
+    if !name.starts_with(char::is_whitespace) && !matches!(prefix, "-" | "+" | "*") {
+        return None;
+    }
+    let mark =
+        prefix.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '+' | '*' | '>'));
+    let numbered = mark
+        .strip_suffix(['.', ')'])
+        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
+    (numbered || mark.chars().count() <= 1).then_some(task)
+}
+
+/// In a list item without a tick, a link can be part of a sentence.
+/// A doubled tick or two adjacent links can still be a damaged choice.
+fn link_in_prose(label: &str) -> bool {
+    if !label.starts_with("[[") {
+        return label.contains('[');
+    }
+    let Some((link, _)) = super::uses::link_spans(label, "[[").next() else {
+        return false;
+    };
+    let (first, after) = label.split_at(link.end);
+    !first.eq_ignore_ascii_case("[[x]]")
+        && !after.is_empty()
+        && !after.trim_start().starts_with("[[")
+}
+
+/// Without a space, try the whole name before removing one stray character.
+/// Leave square brackets for the link check.
+fn after_tick(tail: &str, known: impl Fn(&str) -> bool) -> &str {
+    let stray = |c: char| !c.is_whitespace() && !matches!(c, '[' | ']');
+    if let Some(rest) = tail.strip_prefix(stray)
+        && !known(tail)
+        && (rest.starts_with(char::is_whitespace) || known(rest))
+    {
+        return rest.trim_start();
+    }
+    tail.trim_start()
+}
+
+/// A rejected task can still name its package. A clear box never chooses it.
+fn damaged_task(task: &str, known: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
+    let task = task.trim_start();
+    if task.starts_with("[ ]") {
+        return None;
+    }
+    let (label, id) = task_name(task);
+    let id = id.trim();
+    if Uuid::parse_str(id).is_ok() {
+        return Some((label, id));
+    }
+    if let Some(("(x)" | "(X)" | "{x}" | "{X}", name)) = label.split_once(char::is_whitespace) {
+        if known(label) {
+            return Some((label, id));
+        }
+        return Some((name.trim_start(), id));
+    }
+    let label = if !label.starts_with('[')
+        && let Some(task) = misplaced_box(label)
+    {
+        if known(label) {
+            return Some((label, id));
+        }
+        task
+    } else {
+        label
+    };
+    // A space can be inside the tick. Do not borrow the closing bracket of a link.
+    let mark = label.strip_prefix('[').unwrap_or(label);
+    let name = if let Some((tick, name)) = mark.split_once(']')
+        && !tick.contains('[')
+    {
+        after_tick(name, known)
+    } else if label.starts_with('[') && !mark.starts_with('[') {
+        mark.trim_start()
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, name)| name.trim())
+    } else if link_in_prose(label) && !known(label) {
+        return None;
+    } else {
+        label
+    };
+    Some((name, id))
+}
+
+#[derive(Default)]
+pub struct PackageFaults {
+    /// An accepted task with an ID decides the choice even when unticked. A damaged task
+    /// with the same ID puts that choice in doubt.
+    pub ids: BTreeMap<Uuid, Option<String>>,
+    /// A damaged name can be an alias. A missing name can mean any package.
+    pub names: Vec<(Option<String>, String)>,
+    /// The active Only line by task ID or, for a named task, its exact label.
+    pub only_lines: BTreeMap<String, usize>,
+}
+
+/// A title can have an edition in brackets even if the book is not
+/// registered here. A broken link or a lone bracket is still uncertain.
+fn clear_label(name: &str, known: &impl Fn(&str) -> bool) -> bool {
+    let target = Inside::whole(name).map_or(name, |link| link.target).trim();
+    let plain = |s: &str| !s.trim().is_empty() && !s.contains(['[', ']']);
+    if plain(target) || !target.is_empty() && known(name) {
+        return true;
+    }
+    target
+        .strip_suffix(']')
+        .and_then(|s| s.split_once(" ["))
+        .is_some_and(|(title, edition)| plain(title) && plain(edition))
+}
+
+/// Hints for a return never choose a package, change its warnings or make a task editable.
+pub fn package_faults(text: &str, path: &str, known: impl Fn(&str) -> bool) -> PackageFaults {
+    let mut result = PackageFaults::default();
+    let mut inspect = |line, message: Option<&str>, (name, id): (&str, &str)| {
+        // Without ^ or the space before it, the regular reader sees the whole name.
+        let (name, id, message) = if message.is_none()
+            && let Some((label, suffix)) = name.rsplit_once(char::is_whitespace)
+            && Uuid::parse_str(suffix).is_ok()
+            && !known(name)
+        {
+            (
+                label.trim_end(),
+                suffix,
+                Some("Add ^ before the package ID."),
+            )
+        } else if message.is_none()
+            && let Some((label, suffix)) = name.rsplit_once('^')
+            && !suffix.contains(['[', ']'])
+            && !known(name)
+        {
+            (
+                label.trim_end(),
+                suffix.trim(),
+                Some("Check the space before the package ID."),
+            )
+        } else {
+            (name, id, message)
+        };
+        let id = Uuid::parse_str(id).ok();
+        let clear = id.is_some() || clear_label(name, &known);
+        if clear && message.is_none() {
+            return;
+        }
+        let words = super::layout::cause_words(message.unwrap_or("Check the package link."));
+        let why = format!("{path}, line {line}. {words}");
+        if let Some(id) = id {
+            result.ids.insert(id, Some(why));
+        } else {
+            let name = clear.then(|| name.to_owned());
+            result.names.push((name, why));
+        }
+    };
+    let tasks = task_lines(text, TaskRead::Review(&mut inspect, &known));
+    for task in tasks {
+        let id = Uuid::parse_str(&task.id).ok();
+        if let Some(id) = id {
+            result.ids.entry(id).or_default();
+        }
+        if task.enabled
+            && let Some(line) = task.only_line
+        {
+            let key = id.map_or(task.name, |id| id.to_string());
+            result.only_lines.insert(key, line);
+        }
+    }
+    result
+}
+
+/// A checked name or a damaged choice, with its line and any warning from the reader.
+type TaskReview<'a> = dyn FnMut(usize, Option<&str>, (&str, &str)) + 'a;
+
+enum TaskRead<'a> {
+    Edit,
+    Validate(&'a mut Vec<Flag>),
+    Review(&'a mut TaskReview<'a>, &'a dyn Fn(&str) -> bool),
+}
+
+fn task_lines(text: &str, mut read: TaskRead<'_>) -> Vec<PackageTask> {
     let mut tasks: Vec<PackageTask> = Vec::new();
-    let strict = flags.is_some();
+    let strict = !matches!(read, TaskRead::Edit);
+    let review = match &read {
+        TaskRead::Review(_, known) => Some(*known),
+        _ => None,
+    };
     let mut seen = BTreeSet::new();
     let mut open = false;
     for cell in package_section_lines(text) {
-        let mut warn = |message| {
-            if let Some(flags) = flags.as_deref_mut() {
-                flags.push(Flag::new(cell.line, message));
+        let mut warn = |message, owner: Option<(&str, &str)>| match &mut read {
+            TaskRead::Edit => {}
+            TaskRead::Validate(flags) => flags.push(Flag::new(cell.line, message)),
+            TaskRead::Review(inspect, _) => {
+                if let Some(owner) = owner {
+                    inspect(cell.line, Some(&message), owner);
+                }
             }
         };
         match package_line(&cell.value) {
             PackageLine::Only(only) => {
                 if !open {
-                    warn("Only: needs a package task first.".into());
+                    warn("Only: needs a package task first.".into(), None);
                     continue;
                 }
                 let task = tasks.last_mut().unwrap();
                 task.lines.push(cell.range);
+                task.only_line = Some(cell.line);
                 if strict {
                     let entries = only_references(only.trim()).unwrap_or_else(|message| {
-                        warn(message);
+                        let owner = task
+                            .enabled
+                            .then_some((task.name.as_str(), task.id.as_str()));
+                        warn(message, owner);
                         Vec::new()
                     });
                     task.selection =
@@ -1622,7 +1824,16 @@ fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask>
                 }
             }
             PackageLine::Blank => {}
-            PackageLine::Prose => open = false,
+            PackageLine::Prose => {
+                open = false;
+                let Some(known) = review else { continue };
+                if let Some(task) = misplaced_box(cell.value.trim()) {
+                    warn(
+                        "Check the list mark and the space before the package tick.".into(),
+                        damaged_task(task, known),
+                    );
+                }
+            }
             PackageLine::Item(item) => {
                 let parsed = if strict {
                     listed_task(item, &mut seen)
@@ -1632,17 +1843,28 @@ fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask>
                 open = parsed.is_ok();
                 match parsed {
                     Ok(task) => {
+                        if let TaskRead::Review(inspect, _) = &mut read
+                            && task.enabled
+                            && task.id.is_empty()
+                        {
+                            inspect(cell.line, None, (task.name, task.id));
+                        }
                         let start = cell.range.start + cell.value.len() - item.len();
                         tasks.push(PackageTask {
                             name: task.name.into(),
                             id: task.id.into(),
                             enabled: task.enabled,
                             lines: vec![cell.range],
+                            only_line: None,
                             tick: start + 3,
                             selection: map([("mode", "all".into())]),
                         });
                     }
-                    Err(message) => warn(message),
+                    Err(message) => {
+                        let owner = review
+                            .and_then(|known| damaged_task(super::written::bullet(item)?, known));
+                        warn(message, owner);
+                    }
                 }
             }
         }
@@ -1695,7 +1917,7 @@ fn tasks_of(
     (id, name): (Option<Uuid>, &str),
     entries: &formats::Readable,
 ) -> Vec<PackageTask> {
-    let mut tasks = task_lines(text, None);
+    let mut tasks = task_lines(text, TaskRead::Edit);
     tasks.retain(|task| match (task.id.as_str(), id) {
         ("", Some(id)) => entries.can_mean(&task.name, id),
         ("", None) => task.name == name,
@@ -1717,7 +1939,7 @@ fn task_of(
 ) -> Result<Option<PackageTask>, String> {
     let mut tasks = tasks_of(text, package, &names.known);
     let named = |task: &PackageTask| task.id.is_empty();
-    let mut unknown = task_lines(text, None);
+    let mut unknown = task_lines(text, TaskRead::Edit);
     unknown.retain(|task| tasks.is_empty() && !names.known.is_package(&task.name));
     for unusable in &names.unusable {
         let own = package.0 == Some(unusable.id);

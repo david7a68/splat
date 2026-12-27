@@ -149,6 +149,14 @@ impl Owner {
     }
 }
 
+/// The first Enter when a roll returns the keyboard may still be for the roll.
+#[derive(Default)]
+enum ReplaceEnter {
+    #[default]
+    Replace,
+    ForRoll,
+}
+
 #[derive(Default)]
 struct State {
     open: bool,
@@ -157,6 +165,7 @@ struct State {
     query: Option<Query>,
     /// The words of the Replace row, from Ctrl+H until the bar closes.
     with: Option<String>,
+    enter: ReplaceEnter,
     /// The reader drew a text that takes a change.
     editable: bool,
     told: Option<Told>,
@@ -417,6 +426,7 @@ impl FindHandle {
     pub fn leave(&self) {
         let mut state = self.state();
         (state.open, state.query, state.source) = (false, None, None);
+        state.enter = ReplaceEnter::Replace;
         state.last.clear();
         state.shown.clear();
         state.forget_lines();
@@ -1186,6 +1196,8 @@ impl RenderOnce for FindBar {
                     window.refresh();
                 }
             });
+        let fields = super::v_flex().gap(XS).flex_1().min_w(FIELD_WIDTH);
+        let fields = field.in_find_bar(fields, Target::Query, window, cx);
         let count = handle
             .count_words()
             .map(|count| target(super::secondary_text(count).max_w_full(), "Find count"));
@@ -1198,12 +1210,15 @@ impl RenderOnce for FindBar {
         });
         let replace = with.filter(|_| editable).map(|with| {
             let find = handle.clone();
+            let left = handle.clone();
             let field = TextField::new(self.child("with"), with)
                 .placeholder("Replace with")
                 .name("Replace with")
+                .on_blur(move |_, _| left.state().enter = ReplaceEnter::Replace)
                 .on_change(move |now, window, _| {
                     let mut state = find.state();
                     if state.with.as_deref().is_some_and(|with| with != now) {
+                        state.enter = ReplaceEnter::Replace;
                         (state.with, state.told) = (Some(now.to_owned()), None);
                         window.refresh();
                     }
@@ -1216,7 +1231,9 @@ impl RenderOnce for FindBar {
                     .hint("Replace every editable match (Ctrl+Alt+Enter)")
                     .on_click(on(handle, |f, window, cx| f.replace(true, window, cx))),
             ];
-            (div().key_context(REPLACE).child(field), buttons)
+            let row = div().key_context(REPLACE);
+            let target = |input| Target::Replace(input, handle.clone());
+            (field.in_find_bar(row, target, window, cx), buttons)
         });
         let button = |id, icon, name: &'static str, key: &str| {
             IconButton::new(self.child(id), icon, name).hint(format!("{name} ({key})"))
@@ -1245,13 +1262,17 @@ impl RenderOnce for FindBar {
                     Press::Bar(BarKey::Edit) => _ = pressed.edit_match(window, cx),
                     Press::Bar(BarKey::Close) => pressed.close(window, cx),
                     Press::Bar(BarKey::ReplaceAll) => pressed.replace(true, window, cx),
-                    Press::ReplaceOne => pressed.replace(false, window, cx),
+                    Press::ReplaceOne => {
+                        let enter = std::mem::take(&mut pressed.state().enter);
+                        if matches!(enter, ReplaceEnter::Replace) {
+                            pressed.replace(false, window, cx);
+                        }
+                    }
                 }
             })
             .w_full()
             .when(self.editable, |bar| bar.max_w(LIST_MEASURE));
         let (with, buttons) = replace.unzip();
-        let fields = super::v_flex().gap(XS).flex_1().min_w(FIELD_WIDTH);
         let controls = super::wrapping_row()
             .gap(XS)
             .ml_auto()
@@ -1265,7 +1286,7 @@ impl RenderOnce for FindBar {
             // The editor's bar grows upward, so its navigation stays at the bottom.
             .when(!self.editable, |bar| bar.items_start())
             .when(self.editable, |bar| bar.items_end())
-            .child(fields.child(field).children(with))
+            .child(fields.children(with))
             .child(controls)
             .into_any_element()
     }
@@ -1274,6 +1295,9 @@ impl RenderOnce for FindBar {
 #[derive(Clone)]
 pub(super) enum Target {
     Search(gpui::ElementId, Entity<InputState>),
+    /// The Find bar's fields can take the keyboard back. Their reader still handles Ctrl+F.
+    Query(Entity<InputState>),
+    Replace(Entity<InputState>, FindHandle),
     Text(FindHandle),
 }
 
@@ -1322,6 +1346,31 @@ pub(super) fn register(target: Target) -> impl IntoElement {
         }
         drawn(window, cx).targets.push((target, bounds));
     })
+}
+
+/// Only the field lends the keyboard. Its buttons have separate handles.
+pub(super) fn roll_input<'a>(
+    field: &FocusHandle,
+    window: &Window,
+    cx: &'a App,
+) -> Option<&'a Target> {
+    let layer = super::layer::get(window, cx)?;
+    layer.find.targets.iter().find_map(|(target, _)| {
+        let input = match target {
+            Target::Search(_, input) | Target::Query(input) | Target::Replace(input, _) => input,
+            Target::Text(_) => return None,
+        };
+        let input = input.read(cx);
+        (input.is_editable() && input.focus_handle(cx) == *field).then_some(target)
+    })
+}
+
+impl Target {
+    pub(super) fn protect_enter(&self) {
+        if let Self::Replace(_, handle) = self {
+            handle.state().enter = ReplaceEnter::ForRoll;
+        }
+    }
 }
 
 /// Empties the search on screen that has this id, and gives it the keyboard.
@@ -1379,7 +1428,7 @@ pub fn fallback(
             window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
         }
         Some((Target::Text(handle), _)) => handle.open(window, cx),
-        None => return layer.is_some(),
+        None | Some((Target::Query(_) | Target::Replace(..), _)) => return layer.is_some(),
     }
     true
 }

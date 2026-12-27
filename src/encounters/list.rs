@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::encounter_run::{
-    DeletedRun, FightSummary, RunTarget, SavedRunInfo, Standing, UnreadRunFile, WordsClock,
-    grouped_number, saved_time,
+    DeletedRun, FightSummary, PlanPlace, RunTarget, SavedRunInfo, Standing, UnreadRunFile,
+    WordsClock, grouped_number, saved_time,
 };
 use crate::file_batch::{FileAct, Print, Refusal};
 use crate::timeline::{Book, SessionLink};
@@ -43,6 +43,7 @@ pub enum ListAction {
     Edit(String),
     KeepReady(Uuid),
     Run(String),
+    StartPlanned(String, PlanPlace),
     OpenGroup(String),
     Remove(Shown),
     Duplicate(Shown),
@@ -942,6 +943,7 @@ impl Encounters {
             ListAction::OpenGroup(path) => self.edit_file(&path, true, active),
             ListAction::Edit(path) => self.edit_file(&path, false, active),
             ListAction::Run(path) => self.run_path(&path, active),
+            ListAction::StartPlanned(path, place) => self.run_from(&path, active, Some(place)),
             ListAction::Resume(target) => self.go_on(&target, active, Self::open_saved_run),
             ListAction::ContinueFight(target) => {
                 self.go_on(&target, active, Self::continue_saved_run)
@@ -952,8 +954,8 @@ impl Encounters {
             }
             ListAction::Delete(target) => self.delete_run(&target, active),
             ListAction::KeepReady(id) => self.keep_ready(id, active),
-            ListAction::Remove(shown) => self.remove_note(shown, active),
-            ListAction::Duplicate(shown) => self.duplicate(&shown, active),
+            ListAction::Remove(shown) => self.remove_note(shown),
+            ListAction::Duplicate(shown) => self.duplicate(&shown),
             ListAction::Rename(_) | ListAction::Plan(_) => Ok(()),
         };
         if let Err(error) = done {
@@ -984,7 +986,15 @@ impl Encounters {
         Ok(())
     }
 
-    fn remove_note(&mut self, shown: Shown, active: &Campaign) -> Result<(), String> {
+    fn read_shown(&mut self, shown: &Shown) -> Result<(Campaign, &Snapshot), String> {
+        let (active, _) = self.read_now()?;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        snapshot.check_destination(&shown.path)?;
+        Ok((active, snapshot))
+    }
+
+    fn remove_note(&mut self, shown: Shown) -> Result<(), String> {
+        let (active, _) = self.read_shown(&shown)?;
         let path = note_path(&active.path, &shown.path)?;
         let refused = || Refusal::Changed.words(&path);
         let print = shown.print.ok_or_else(refused)?;
@@ -996,7 +1006,9 @@ impl Encounters {
         self.acts
             .done(format!("note:{}", shown.id), words, undo, move |world| {
                 let back = |why: String| format!("The {noun} did not come back: {why}");
-                world.can_come_back(shown.id, &shown.path).map_err(back)?;
+                world
+                    .can_come_back(shown.id, &shown.path, &act)
+                    .map_err(back)?;
                 act.undo().map_err(back)?;
                 world.read_after_write();
                 world.reveal = Some(Reveal::Row(format!("{noun}:{}", shown.path)));
@@ -1007,22 +1019,23 @@ impl Encounters {
     }
 
     /// Reads the campaign, and names the file that has the id or the path of a deleted note now.
-    fn can_come_back(&mut self, id: Uuid, path: &str) -> Result<(), String> {
-        let (campaign, catalogue) = self.read_now()?;
+    fn can_come_back(&mut self, id: Uuid, path: &str, act: &FileAct) -> Result<(), String> {
+        let campaign = self.read_for_undo(act)?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         let files = disk::Files::new(&campaign.path, snapshot)?;
         if let Some(file) = files.claiming(id).first() {
             return Err(format!("{file} has its id now."));
         }
-        let mut notes = catalogue.entries.values().filter(|e| e.private);
+        let mut notes = snapshot.catalogue.entries.values().filter(|e| e.private);
         if notes.any(|e| e.entry.path == path) {
             return Err(format!("{path} is another note now."));
         }
         Ok(())
     }
 
-    fn duplicate(&mut self, shown: &Shown, active: &Campaign) -> Result<(), String> {
-        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+    fn duplicate(&mut self, shown: &Shown) -> Result<(), String> {
+        let (campaign, snapshot) = self.read_shown(shown)?;
+        let active = &campaign;
         let text = disk::read(&active.path, &shown.path)?.unwrap_or_default();
         if shown.print != Some(Print::of(text.as_bytes())) {
             return Err("The note changed on disk. Nothing was copied.".into());
@@ -1034,7 +1047,7 @@ impl Encounters {
         } else {
             crate::encounter_settings::CombatFolder::Encounters
         };
-        let folder = folder.new_note_directory(active)?;
+        let folder = folder.note_directory(active, folder.value(&snapshot.options).as_str())?;
         let stem = |name: &str| save::note_stem(name).unwrap_or_default();
         let path_of = |name: &str| format!("{folder}/{}.md", stem(name));
         let groups = snapshot.groups.shared();
@@ -1046,6 +1059,7 @@ impl Encounters {
         });
         let left = snapshot.groups.of(Some(source.id)).count();
         let path = path_of(&name);
+        snapshot.check_destination(&path)?;
         let (id, copy) = crate::content_workspace::fresh_copy(&text, &source, &name)?;
         #[allow(clippy::disallowed_methods, reason = "creates a note in a free file")]
         let wrote = splat_content_ui::file_act::save_entry(&active.path, &path, None, &copy)?.1;
@@ -1063,6 +1077,7 @@ impl Encounters {
         self.refocus_draft();
         self.acts
             .done(format!("note:{id}"), words, undo, move |world| {
+                world.read_for_undo(&act)?;
                 world.unmake(id, &name, || act.undo())
             });
         Ok(())
@@ -1125,7 +1140,7 @@ impl Encounters {
         let mut names = [name.to_owned(), shown.name.clone()];
         self.acts
             .swap(format!("note:{id}"), words, undo, move |world| {
-                let (campaign, _) = world.read_now()?;
+                let campaign = world.read_for_undo(&act)?;
                 let links = world.links_to_move(&campaign, (id, &path), &names[0], &names[1])?;
                 act.swap()?;
                 world.asks.extend(links);
@@ -1171,7 +1186,9 @@ impl Encounters {
                 let mut files = act.files().iter();
                 if files.any(|file| file.path.ends_with(&path) && file.after.is_none()) {
                     let back = |why| format!("The encounter did not come back: {why}");
-                    world.can_come_back(id, &path).map_err(back)?;
+                    world.can_come_back(id, &path, &act).map_err(back)?;
+                } else {
+                    world.read_for_undo(&act)?;
                 }
                 world.unmake(id, &name, || act.swap())
             },
@@ -1205,6 +1222,7 @@ impl Encounters {
         let undo = format!("Undo change to Ready status for {name}");
         self.acts
             .done(format!("note:{id}"), words, undo, move |world| {
+                world.read_for_undo(&act)?;
                 act.undo()?;
                 world.read_after_write();
                 Ok(())

@@ -485,7 +485,12 @@ impl Sessions {
             .folder
             .clone()
             .ok_or("The session folder is missing.")?;
-        if self.folder_read.scan(&folder, std::time::SystemTime::now()) {
+        if self.folder_read.scan_preferring(
+            &folder,
+            std::time::SystemTime::now(),
+            None,
+            self.campaign.as_ref(),
+        ) {
             self.take_folder_read();
         }
         let Some(file) = self.folder_read.unique(note).cloned() else {
@@ -502,9 +507,8 @@ impl Sessions {
             }
             return act(draft).map_err(why);
         }
-        let root = self.campaign_root();
         let draft = self.rewards.open(&file)?;
-        let mut draft = draft.in_campaign(root.as_deref());
+        let mut draft = draft.in_campaign(self.campaign.as_ref());
         let keeps = draft.rewards_now().is_some() || draft.dropped.is_some();
         let before = keeps.then(|| draft.clone());
         let done = act(&mut draft).map_err(why);

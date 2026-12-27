@@ -4,7 +4,7 @@ use crate::roll_table::Table;
 use crate::state_context::{Slot, StateContext};
 use splat::content::links::Inside;
 use splat::content::loot::{Loot, MAX_ROLLS};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 pub use splat_campaign::loot::{Item, Sources};
 
@@ -47,11 +47,11 @@ pub struct Catalogue {
 }
 
 pub fn catalogue(ctx: &StateContext) -> Option<Arc<Catalogue>> {
-    const INDEX: Slot<(u64, Arc<Catalogue>)> = Slot::new("loot_catalogue");
+    const INDEX: Slot<(u64, Weak<Sources>, Arc<Catalogue>)> = Slot::new("loot_catalogue");
     let content = ctx.get(crate::requests::LINK_INDEX)?;
     let generation = content.generation();
     let cached = ctx.get(INDEX);
-    if let Some((seen, index)) = &cached
+    if let Some((seen, _, index)) = &cached
         && *seen == generation
     {
         return Some(index.clone());
@@ -59,11 +59,14 @@ pub fn catalogue(ctx: &StateContext) -> Option<Arc<Catalogue>> {
     // Saving an encounter refreshes the campaign. Keep the search and the marked
     // item when the files that supply loot still give the same choices.
     let sources = content.loot_sources();
+    // A reload may give equal choices in a new allocation. Remember the latest one
+    // so its next edit need not compare every item again.
+    let read = Arc::downgrade(&sources);
     let index = cached
-        .map(|(_, index)| index)
-        .filter(|index| index.sources == sources)
+        .filter(|(_, previous, index)| previous.ptr_eq(&read) || index.sources == sources)
+        .map(|(_, _, index)| index)
         .unwrap_or_else(|| Arc::new(Catalogue::new(sources, generation)));
-    ctx.set(INDEX, (generation, index.clone()));
+    ctx.set(INDEX, (generation, read, index.clone()));
     Some(index)
 }
 

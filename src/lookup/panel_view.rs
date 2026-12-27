@@ -387,7 +387,7 @@ impl Lookup {
             Disk::Ready(watches) => std::mem::take(watches),
             Disk::Checking(answer) => match answer.try_recv() {
                 Ok((watches, changed)) => {
-                    self.files_changed |= changed != Changed::Nothing;
+                    self.files_changed |= changed.affects_other_readers();
                     self.load.next.add(changed);
                     watches
                 }
@@ -465,6 +465,16 @@ impl Lookup {
         }
         self.reader.many = None;
         if index.last_full_read == index.generation {
+            // A Session scan can consume an outside change before focus returns.
+            // Even readable templates can add or clear a duplicate ID.
+            if let Some(old) = &self.index
+                && old.campaign.as_ref().map(Campaign::place)
+                    == index.campaign.as_ref().map(Campaign::place)
+                && (old.broken_world != index.broken_world
+                    || old.template_hints.catalogue != index.template_hints.catalogue)
+            {
+                self.files_changed = true;
+            }
             self.error = None;
         }
         self.index = Some(Arc::new(index));

@@ -632,7 +632,7 @@ impl Reader {
         let draft = |id, words: &str| texts::DraftUse::of(self.index.as_deref(), Some(id), words);
         fields
             .map(|d| texts::DraftUse {
-                field: Some(d.field),
+                part: texts::DraftPart::Field(d.field),
                 ..draft(d.note, &d.words)
             })
             .chain(logs.map(|log| draft(log.note, &log.words)))
@@ -812,6 +812,7 @@ impl Reader {
                 no_loop_back(index, note, &change.path, &change.undo)?;
                 if !change.created.is_empty() {
                     let fresh = files::fresh(&reader.texts, index)?;
+                    fresh.other_campaigns.check_destination(&change.path)?;
                     for made in &change.created {
                         Target::made(made, &fresh)?.unused(
                             &campaign,
@@ -1583,7 +1584,7 @@ impl Reader {
         let (campaign, index, at) = self.shown().ok_or(NOT_SHOWN)?;
         let entry = &index.items[at].entry;
         let path = &entry.path;
-        let text = file_fault::read_note(&campaign.path, path)?;
+        let text = file_fault::read_campaign_note(&campaign, path)?;
         texts::check_owner(path, &text, entry.id)?;
         let now = Entry::parse(path, &text).map_err(|why| format!("{path}: {why}"))?;
         if let Some(why) = details::unread(&now, field.key()) {

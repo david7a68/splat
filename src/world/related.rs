@@ -19,7 +19,7 @@ enum Relation {
 pub(super) fn each_relationship(
     entry: &splat::content::Entry,
     index: &ContentIndex,
-    mut visit: impl FnMut(&'static str, Option<&str>, Option<usize>),
+    mut visit: impl FnMut(&'static str, Option<&str>, Result<usize, &serde_yaml_ng::Value>),
 ) {
     let usable = |&target: &usize| {
         let note = &index.items[target];
@@ -34,19 +34,25 @@ pub(super) fn each_relationship(
             .map_or(std::slice::from_ref(value), Vec::as_slice);
         for value in values {
             if !super::empty_optional(value) {
-                visit(key, None, index.world_value_target(value).filter(usable));
+                visit(
+                    key,
+                    None,
+                    index.world_value_target(value).filter(usable).ok_or(value),
+                );
             }
         }
     }
     for value in super::link_values(entry, "relationships") {
         if let Some(words) = value.as_str().filter(|words| !words.trim().is_empty()) {
             match super::named_relationship(words) {
-                Some((label, link)) => visit(
-                    "relationships",
-                    Some(label),
-                    index.named_relationship_target(link).filter(usable),
-                ),
-                None => visit("relationships", None, None),
+                Some((label, link)) => {
+                    let target = index.named_relationship_target(link).filter(usable);
+                    match target {
+                        Some(at) => visit("relationships", Some(label), Ok(at)),
+                        None => visit("relationships", Some(label), Err(&link.into())),
+                    }
+                }
+                None => visit("relationships", None, Err(value)),
             }
         }
     }
@@ -73,7 +79,9 @@ impl Relationships {
         let mut next = Targets::new();
         if item.entry.kind == "world" && !index.duplicate_world.contains_key(&item.entry.path) {
             each_relationship(&item.entry, index, |key, label, target| {
-                if let Some(target) = target.filter(|&target| target != at) {
+                if let Ok(target) = target
+                    && target != at
+                {
                     let role = match label {
                         Some(label) => Relation::Named(label.to_owned()),
                         None => Relation::Inverse(super::inverse_label(key)),

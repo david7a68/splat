@@ -42,7 +42,7 @@ pub struct Repair {
 
 impl Repair {
     pub fn open(campaign: &Campaign, path: &str) -> Result<Self, String> {
-        let text = super::file_fault::read_note(&campaign.path, path)?;
+        let text = super::file_fault::read_campaign_note(campaign, path)?;
         Ok(Self::from_draft(path.into(), (text.clone(), text)))
     }
 
@@ -72,9 +72,7 @@ impl Repair {
 
     /// Reads the file again: a clean draft takes its words, and unsaved words wait for a choice.
     pub fn follow_disk(&mut self, campaign: &Campaign) {
-        if let Ok(path) = crate::library::note_path(&campaign.path, &self.path)
-            && let Ok(text) = std::fs::read_to_string(path)
-        {
+        if let Ok(text) = super::file_fault::read_campaign_note(campaign, &self.path) {
             if text == self.baseline || self.draft.as_str() == text {
                 self.baseline = text;
                 self.disk = None;
@@ -150,8 +148,7 @@ mod tests {
         Campaign::local(Uuid::new_v4(), "Repair checks", root)
     }
 
-    fn note(kind: &str, body: &str) -> String {
-        let id = Uuid::new_v4();
+    fn note(id: Uuid, kind: &str, body: &str) -> String {
         format!(
             "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: {kind}\nsplat_name: Kept\n---\n{body}"
         )
@@ -185,7 +182,8 @@ mod tests {
                 "---\nsplat_schema: 2\nsplat_id: not-an-id\n---\n".into(),
                 "",
             ),
-            (note("campaign", "splat_namespace: other"), ""),
+            // A damaged manifest still identifies its campaign.
+            (note(campaign.id, "campaign", "splat_namespace: other"), ""),
         ];
         for (text, why) in cases {
             std::fs::write(&path, &text).unwrap();
@@ -208,7 +206,12 @@ mod tests {
         let mut outside =
             Repair::from_draft("../Outside.md".into(), (BROKEN.into(), BROKEN.into()));
         let rule = "Use a relative note path within the package.";
-        refused(&mut outside, &campaign, &note("world", ""), rule);
+        refused(
+            &mut outside,
+            &campaign,
+            &note(Uuid::new_v4(), "world", ""),
+            rule,
+        );
 
         std::fs::write(&path, [0xff]).unwrap();
         match Repair::open(&campaign, "Broken.md") {
@@ -216,6 +219,14 @@ mod tests {
             Ok(_) => panic!("the file is not text"),
         }
         assert_eq!(std::fs::read(&path).unwrap(), [0xff]);
+
+        let foreign = note(Uuid::new_v4(), "campaign", "splat_namespace: other");
+        std::fs::write(&path, &foreign).unwrap();
+        assert!(
+            Repair::open(&campaign, "Broken.md")
+                .is_err_and(|why| why.contains("Broken.md belongs to another campaign"))
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), foreign);
     }
 
     #[test]
@@ -226,7 +237,7 @@ mod tests {
         let path = temp.path().join("Broken.md");
         std::fs::write(&path, BROKEN).unwrap();
         let mut repair = Repair::open(&campaign, "Broken.md").unwrap();
-        let words = note("world", "\nMy unsent text.\n");
+        let words = note(Uuid::new_v4(), "world", "\nMy unsent text.\n");
         repair.set_text(&words);
 
         std::fs::remove_file(&path).unwrap();
@@ -260,5 +271,30 @@ mod tests {
         assert!(repair.save(&texts, &campaign, false));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), words);
         assert!(!repair.dirty() && repair.snapshot().is_none());
+
+        let folder = temp.path().join("Other");
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("Broken.md");
+        std::fs::write(&file, BROKEN).unwrap();
+        let open = || Repair::open(&campaign, "Other/Broken.md");
+        let mut repair = open().unwrap();
+        let manifest = folder.join("Campaign.md");
+        let other = crate::library::note_text("Other", "campaign", Some("other"));
+        std::fs::write(&manifest, other).unwrap();
+        std::fs::write(&file, &outside).unwrap();
+        repair.follow_disk(&campaign);
+        assert_eq!(repair.draft.as_str(), BROKEN);
+        assert!(open().is_err_and(|why| why.contains("Other/Broken.md")));
+        repair.set_text(&words);
+        std::fs::write(&file, &words).unwrap();
+        repair.follow_disk(&campaign);
+        assert!(
+            repair.dirty(),
+            "another campaign cannot confirm this repair"
+        );
+        assert!(repair.disk.is_none());
+        std::fs::remove_file(manifest).unwrap();
+        repair.follow_disk(&campaign);
+        assert!(!repair.dirty());
     }
 }

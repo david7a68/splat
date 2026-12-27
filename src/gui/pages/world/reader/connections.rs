@@ -175,6 +175,7 @@ pub(crate) fn connections(
     root: &mut SplatRoot,
     item: &Item,
     index: &ContentIndex,
+    window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     kit::v_flex()
@@ -182,7 +183,7 @@ pub(crate) fn connections(
         .max_w(theme::READER_MEASURE)
         .child(heading(root, true, true, cx))
         .child(kit::rule())
-        .child(related(root, Host::World, item, index, cx))
+        .child(related(root, Host::World, item, index, window, cx))
         .into_any_element()
 }
 
@@ -216,8 +217,20 @@ impl Rows<'_> {
     ) -> gpui::Div {
         let detail = (!page.detail.is_empty()).then(|| page.detail.clone());
         kit::v_flex()
-            .child(self.link((group, page.position), page.name.clone(), page.position, cx))
+            .child(self.name((group, page.position), &page.name, page.position, "", cx))
             .children(detail.map(kit::secondary_text))
+    }
+
+    fn name(
+        &self,
+        key: impl Into<gpui::ElementId>,
+        name: &str,
+        at: usize,
+        end: &'static str,
+        cx: &mut Context<SplatRoot>,
+    ) -> AnyElement {
+        let link = self.link(key, name.to_owned(), at, cx);
+        super::values::named_link(link, &self.index.items[at], end)
     }
 }
 
@@ -252,6 +265,7 @@ pub(super) fn related(
     host: Host,
     item: &Item,
     index: &ContentIndex,
+    window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
@@ -295,7 +309,9 @@ pub(super) fn related(
         }
     }
     if item.entry.kind == "world" || item.is_world_note() {
-        column = column.children(super::super::threads::render(root, host, item, index, cx));
+        column = column.children(super::super::threads::render(
+            root, host, item, index, window, cx,
+        ));
     }
     if !facts.recent.is_empty() {
         column = column.child(title(match root.app.lookup.updating_index() {
@@ -336,8 +352,9 @@ pub(super) fn related(
             let line = line.child(kit::secondary_text(label));
             let list = (label.to_owned(), SHOWN, sources.len());
             column = column.child(add_rows(line, root, rows, list, cx, |_, at, cx| {
+                let end = if at + 1 == sources.len() { "" } else { "," };
                 let (at, name) = &sources[at];
-                rows.link(("world-also", *at), name.clone(), *at, cx)
+                rows.name(("world-also", *at), name, *at, end, cx)
             }));
         }
     }
@@ -376,7 +393,7 @@ fn from_group(
         let name_key = format!("world-from-page-{kind}-{source}");
         let can_link = mentions && edit::editable_text(&index.items[source], index);
         let list = (format!("lines-{kind}-{to}"), EXCERPTS, lines.len());
-        let page = kit::v_flex().child(rows.link(name_key, name.clone(), source, cx));
+        let page = kit::v_flex().child(rows.name(name_key, name, source, "", cx));
         add_rows(page, root, rows, list, cx, |_, at, cx| {
             let (words, origin) = (lines[at].0.clone(), lines[at].1);
             let key = format!("world-from-line-{kind}-{source}-{}", origin.number);

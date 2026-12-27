@@ -386,8 +386,9 @@ _Avoid_: Plan item, task, to-do.
 
 **Carry-over**:
 The act that adds the last session's recap link, plan lines that were not played and open threads to a
-session's note. The note's `carried_from` and `carried_parts` say what it carried. It carries no HP: carried
-state stays inside one session.
+session's note. The note's `carried_from` and `carried_parts` say what it carried. When a paused fight
+comes over, `carried_fights` links its run to the new line. Carry-over copies no HP to another session.
+Carried state stays inside one session.
 
 **Carried state**:
 Each player’s HP and temporary HP from their last fight in the session since a counted long rest.

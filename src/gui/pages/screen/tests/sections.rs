@@ -43,7 +43,7 @@ fn read(shell: &mut Shell, id: &str) -> (Range<usize>, Range<usize>) {
 }
 
 /// All that tile `id` shows: its painted words and its open text area.
-fn shows(shell: &mut Shell, id: &str) -> String {
+pub(super) fn shows(shell: &mut Shell, id: &str) -> String {
     let painted = words_in(shell, id);
     let Some(note) = editor(shell, id) else {
         return painted;

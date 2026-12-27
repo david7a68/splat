@@ -347,7 +347,7 @@ impl Sessions {
         if form.editing.is_none()
             && let Some(folder) = &self.folder
         {
-            self.templates = list_templates(folder);
+            self.templates = list_templates(folder, self.campaign.as_ref());
         }
         let ready = self.check_form(&form).ok();
         let Some((number, day)) = ready.zip(self.form_day(&form, book)) else {
@@ -450,7 +450,7 @@ impl Sessions {
             campaign: self.campaign_name(),
             template,
         };
-        let note = create_note(folder, &new)?;
+        let note = crate::sessions::create_note_in(folder, &new, self.campaign.as_ref())?;
         if self.notes.is_empty()
             && self.running.is_some()
             && self.run_destination().is_none()
@@ -546,7 +546,7 @@ impl Sessions {
         if before != (self.selected, self.form.is_some()) {
             self.show_play_that_waits();
         }
-        let form = self.form.as_ref().filter(|form| form.changed());
+        let form = self.unsent_form();
         let any = form.is_some() || !self.other_forms.is_empty();
         session.changes(drafts, any, || (form, &self.other_forms));
         let lines = self.scene_drafts.backup();
@@ -576,6 +576,16 @@ impl Sessions {
         self.select(Some(waits));
     }
 
+    fn recovered_draft(&self, path: &Path, owner: Option<Uuid>, backup: Backup) -> Draft {
+        Draft::from_core(FileDraft::recover(
+            self.campaign.as_ref(),
+            path,
+            crate::sessions::SessionNote,
+            owner,
+            backup,
+        ))
+    }
+
     fn recover_note(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
         let (copy, work) =
             drafts.claim::<(Uuid, PathBuf, Backup)>(&self.draft_editor, DraftKind::SESSION_NOTE);
@@ -585,9 +595,8 @@ impl Sessions {
             if !path.starts_with(folder) || self.has_unsaved_words() {
                 return;
             }
-            let file = FileDraft::recover(&path, crate::sessions::SessionNote, Some(id), backup);
+            let draft = self.recovered_draft(&path, Some(id), backup);
             self.select(Some(id));
-            let draft = Draft::from_core(file).in_campaign(self.campaign_root().as_deref());
             if draft.needs_attention() {
                 self.gv_cancel_note_jump();
             }
@@ -605,9 +614,8 @@ impl Sessions {
             if path.parent() != Some(folder) || self.template_unsaved() {
                 return;
             }
-            let file = FileDraft::recover(&path, crate::sessions::SessionNote, None, backup);
             self.template = Some(name);
-            self.template_draft = Some(Draft::from_core(file));
+            self.template_draft = Some(self.recovered_draft(&path, None, backup));
         }
         let open = self.template.clone().zip(self.template_draft.as_ref());
         capture(&mut self.template_copy, copy, drafts, open, folder);
@@ -623,12 +631,19 @@ impl Sessions {
         self.form.as_ref().filter(|form| form.changed())
     }
 
+    pub(super) fn unsent_forms(&self) -> impl Iterator<Item = &Form> {
+        self.unsent_form().into_iter().chain(&self.other_forms)
+    }
+
     fn named_forms(&self) -> impl Iterator<Item = (&Form, String)> {
-        let forms = || self.unsent_form().into_iter().chain(&self.other_forms);
-        forms().map(move |form| {
+        let mut counts = HashMap::new();
+        for form in self.unsent_forms() {
+            *counts.entry(form.label()).or_insert(0) += 1;
+        }
+        self.unsent_forms().map(move |form| {
             let mut label = form.label();
             if let Some(note) = &form.editing
-                && forms().filter(|other| other.label() == label).count() > 1
+                && counts[&label] > 1
             {
                 label.push_str(&format!(" · {}", note.link()));
             }

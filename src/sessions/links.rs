@@ -2,9 +2,13 @@
 //! notes name, the names that changed, and the words that a search reads.
 use super::*;
 use crate::lookup::{ContentIndex, NoteFile, Written, WrittenIn};
-use crate::sessions::{NewName, NoteUndo};
+use crate::sessions::{CampaignFolders, NewName, NoteUndo};
 use crate::timeline::page::SessionLink;
-use crate::world::{Go, files::note_by_path, texts::DraftUse};
+use crate::world::{
+    Go,
+    files::note_by_path,
+    texts::{DraftPart, DraftUse},
+};
 use splat::content::links::{Inside, fold, with_edits};
 use splat::content::written::keep_leads;
 use splat_content_ui::library::{LISTED_NAMES, name_list};
@@ -246,7 +250,18 @@ impl Sessions {
         session: Uuid,
         act: impl FnOnce(&mut Draft) -> Result<R, ActFault>,
     ) -> Result<R, ActFault> {
+        let campaign = self.campaign.clone();
+        self.with_note_in(session, &mut CampaignFolders::new(campaign.as_ref()), act)
+    }
+
+    fn with_note_in<R>(
+        &mut self,
+        session: Uuid,
+        folders: &mut CampaignFolders<'_>,
+        act: impl FnOnce(&mut Draft) -> Result<R, ActFault>,
+    ) -> Result<R, ActFault> {
         let path = self.single_note(session)?.path.clone();
+        folders.check_note(&path).map_err(ActFault::Why)?;
         if let Some(draft) = self.session_draft(session) {
             return match draft.path == path {
                 true => act(draft),
@@ -255,7 +270,7 @@ impl Sessions {
         }
         let mut draft = Draft::open_for(&path, Some(session))
             .map_err(ActFault::from)?
-            .in_campaign(self.campaign_root().as_deref());
+            .in_campaign(self.campaign.as_ref());
         let result = act(&mut draft);
         self.read_note_again(session, &path);
         match draft.unsaved() {
@@ -276,8 +291,10 @@ impl Sessions {
             true => Err(ActFault::Changed),
             false => Ok(()),
         };
+        let campaign = self.campaign.clone();
+        let mut folders = CampaignFolders::new(campaign.as_ref());
         for id in &linked {
-            if self.with_note(*id, ready).is_err() {
+            if self.with_note_in(*id, &mut folders, ready).is_err() {
                 waits = Some(self.file_name_of(*id));
             }
         }
@@ -298,7 +315,7 @@ impl Sessions {
         let (mut written, mut failed) = (Vec::<(Uuid, String, NoteUndo)>::new(), None);
         for id in linked {
             let (file, mut count) = (self.file_name_of(id), 0);
-            let result = self.with_note(id, |draft| {
+            let result = self.with_note_in(id, &mut folders, |draft| {
                 draft.apply(id, |body| {
                     let (body, found) = links_for_event(body, book, at, &title);
                     count = found;
@@ -333,9 +350,14 @@ impl Sessions {
             words,
             "Undo link update",
             move |sessions| {
+                sessions.check_owners(left.borrow().iter().map(|(_, _, act)| act.path.as_ref()))?;
+                let campaign = sessions.campaign.clone();
+                let mut folders = CampaignFolders::new(campaign.as_ref());
                 let mut refused = None;
                 left.borrow_mut().retain(|(id, file, act)| {
-                    let Err(fault) = sessions.with_note(*id, |draft| act.undo(draft)) else {
+                    let Err(fault) =
+                        sessions.with_note_in(*id, &mut folders, |draft| act.undo(draft))
+                    else {
                         return false;
                     };
                     refused.get_or_insert(format!("Its links stay in {file}. {}", fault.words()));
@@ -352,16 +374,31 @@ impl Sessions {
         note.map_or_else(String::new, |note| crate::sessions::path_name(&note.path))
     }
 
-    /// The unsaved words of the session notes and of the Timeline's events.
-    pub fn draft_uses(&self, root: &Path, book: &Book) -> Vec<DraftUse> {
+    /// Unsent notes, forms, scenes and Timeline events that a file action must leave alone.
+    pub fn draft_uses(&mut self, root: &Path, book: &Book) -> Vec<DraftUse> {
         let of = |path: &Path, words: String| {
             DraftUse::in_file(crate::world::indexed_path(root, path), words)
         };
-        let drafts = self.draft.iter().chain(&self.template_draft);
-        let drafts = drafts.filter(|draft| draft.unsaved());
+        let drafts = self.edited_files().filter(|(_, draft)| draft.unsaved());
         let mut uses: Vec<_> = drafts
-            .map(|draft| of(&draft.path, draft.body.as_str().to_owned()))
+            .map(|(_, draft)| of(&draft.path, draft.body.as_str().to_owned()))
             .collect();
+        // A parked form can outlive a move. Resolve each owner in the current folder.
+        self.note_places();
+        let session = |id: Option<Uuid>, words: String| {
+            let at = id.and_then(|id| self.place_of(id));
+            let path = at.map_or(Path::new(""), |at| &self.notes[at].path);
+            of(path, words)
+        };
+        let scenes = self.scene_drafts.texts();
+        uses.extend(scenes.map(|(id, words)| DraftUse {
+            part: DraftPart::Scene(id),
+            ..session(Some(id), words.to_owned())
+        }));
+        uses.extend(self.unsent_forms().map(|form| {
+            let words = format!("{}\n{}\n{}", form.title, form.date, form.number);
+            session(form.owner(), words)
+        }));
         let path = book.path().unwrap_or(Path::new(timeline::FILE));
         for event in book.events() {
             if book.event_unsaved(&event.id) {
@@ -373,30 +410,40 @@ impl Sessions {
     }
 
     pub fn rename_links(&mut self, old: &str, new: &str) {
-        if let Some(campaign) = &self.campaign {
-            let entries = campaign.read_folder();
-            let folder = self.folder.as_deref().unwrap_or(&campaign.path);
-            let others = entries
-                .as_ref()
-                .map(|found| found.other_campaigns.clone())
-                .unwrap_or_default();
-            let notes = crate::world::scan_after(&campaign.path, folder, &others, None).notes;
-            if entries.is_ok_and(|all| all.entries.iter().any(|entry| same_name(&entry.name, old)))
-                || notes.iter().any(|note| same_name(&note.name, old))
-            {
-                return self.acts.refuse(format!(
-                    "More than one note can answer to {old}. Links were kept. Choose the group in each note before renaming its link."
-                ));
-            }
-        }
         if let Err(why) = self.move_links(old, NewName::Name(new)) {
             self.acts.refuse(why);
         }
     }
 
-    /// Each link to `old` in the session notes goes to its new place.
+    /// Only this campaign's sessions follow a group or encounter rename.
     pub fn move_links(&mut self, old: &str, new: NewName<'_>) -> Result<(), String> {
-        if let Some(draft) = &mut self.draft {
+        let Some(campaign) = &self.campaign else {
+            return Ok(());
+        };
+        let files = campaign.read_folder()?;
+        let others = &files.other_campaigns;
+        others.check_destination("")?;
+        if matches!(new, NewName::Name(_)) {
+            let folder = self.folder.as_deref().unwrap_or(&campaign.path);
+            let notes = crate::world::scan_after(&campaign.path, folder, others, None).notes;
+            if files
+                .entries
+                .iter()
+                .any(|entry| same_name(&entry.name, old))
+                || notes.iter().any(|note| same_name(&note.name, old))
+            {
+                return Err(format!(
+                    "More than one note can answer to {old}. Links were kept. Choose the group in each note before renaming its link."
+                ));
+            }
+        }
+        // A configured session folder can also be outside the campaign.
+        let ours = |path: &Path| {
+            !path
+                .strip_prefix(&campaign.path)
+                .is_ok_and(|file| others.contains(file))
+        };
+        if let Some(draft) = self.draft.as_mut().filter(|draft| ours(&draft.path)) {
             // An edit made outside Splat a moment ago can hold the link.
             draft.follow_disk();
             let typed = draft.unsaved();
@@ -413,7 +460,7 @@ impl Sessions {
         let others = self
             .notes
             .iter()
-            .filter(|note| Some(note.id) != self.selected);
+            .filter(|note| Some(note.id) != self.selected && ours(&note.path));
         let rename = |note: &&Note| crate::sessions::rename_links_in_file(&note.path, old, new);
         let kept: Vec<_> = others
             .filter(|note| rename(note).is_err())
@@ -445,7 +492,9 @@ impl Sessions {
             at.is_some_and(|at| index.items[at].entry.path.trim_end_matches(".md") == file)
         };
         let says = |words: &str| same_name(words.trim(), old);
+        let mut folders = CampaignFolders::new(self.campaign.as_ref());
         let shown = self.notes.iter().filter_map(|note| {
+            folders.check_note(&note.path).ok()?;
             let open = self.open_draft(note.id).map(|draft| draft.body.to_string());
             let text = open.or_else(|| std::fs::read_to_string(&note.path).ok())?;
             // Most notes do not hold the name, and the parser is slow for all of them.

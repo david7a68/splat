@@ -38,6 +38,56 @@ fn arena(root: &Path) -> Campaign {
     with_document(Campaign::local(Uuid::new_v4(), "Table", root))
 }
 
+#[test]
+fn world_words_and_facts_keep_the_encounter_catalogue() {
+    let (dir, campaign) = temp_campaign(arena);
+    let id = Uuid::new_v4();
+    let mut text = format!(
+        "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Rook\nsplat_type: npc\nsplat_status: alive\ntags: [coast]\n---\n\nKeeps watch.\n"
+    );
+    let mut before = None;
+    let mut save = |what: &str, text: String, keep| {
+        let basis = Basis::begin(&campaign, &[]);
+        let entry =
+            write_note_fixture(dir.path(), "NPCs/Rook.md", before.as_deref(), &text).unwrap();
+        assert!(entry.flags.is_empty(), "{what}: {:?}", entry.flags);
+        assert_eq!(basis.holds(&campaign, &[]), keep, "{what}");
+        before = Some(text);
+    };
+    save("new NPC", text.clone(), false);
+    for (what, from, to, keep) in [
+        ("words", "Keeps watch.", "Left town.", true),
+        ("status", "alive", "missing", true),
+        ("tags", "coast", "port", true),
+        (
+            "add a stat block",
+            "tags:",
+            "splat_stat_block: '[[Scout]]'\ntags:",
+            false,
+        ),
+        ("words with a stat block", "Left town.", "Returned.", true),
+        ("stat block", "Scout", "Guard", false),
+        ("aliases", "tags:", "aliases: [Crow]\ntags:", false),
+        ("name", "Rook", "Raven", false),
+        ("type", "npc", "location", false),
+        ("other note with a stat block", "port", "shore", true),
+        (
+            "remove the block",
+            "splat_stat_block: '[[Guard]]'\n",
+            "",
+            false,
+        ),
+        ("type with no stat block", "location", "npc", true),
+        ("date", "tags:", "splat_when: 3 days ago\ntags:", true),
+        ("NPC name without a stat block", "Raven", "Jackdaw", false),
+    ] {
+        let next = text.replace(from, to);
+        assert_ne!(next, text, "{what}");
+        text = next;
+        save(what, text.clone(), keep);
+    }
+}
+
 impl Desk {
     /// The link for the session's plan, and the new name of a group in it.
     fn plan_asks(&mut self) -> (Option<String>, Option<(String, String)>) {
@@ -236,6 +286,50 @@ fn a_side_key_takes_precedence_over_another_sides_label() {
     );
     assert_eq!(desk.page.hostility(Table::Roster, &row.side), Some(false));
     assert_eq!(desk.page.row(&other).unwrap().side, "cultists of Varra");
+}
+
+#[test]
+fn a_new_encounter_and_its_group_stay_in_the_open_campaign() {
+    let mut desk = Desk::new();
+    desk.page.new_encounter();
+    desk.draft().name = "Arena".into();
+    desk.page.add_creature(Roster::Encounter, desk.scout, true);
+    desk.page.start_owned_group(None);
+    desk.group().name = "Rivals".into();
+    desk.page.add_creature(Roster::Encounter, desk.guard, true);
+    for file in [ARENA, RIVALS] {
+        let folder = desk.active.path.join(file).parent().unwrap().to_owned();
+        fs::create_dir_all(&folder).unwrap();
+        let other = folder.join("Game.md");
+        fs::write(
+            &other,
+            splat_content_ui::library::note_text("Old", "campaign", Some("old")),
+        )
+        .unwrap();
+        desk.refuses();
+        let why = desk.page.save_error().unwrap();
+        assert!(
+            why.contains(file) && why.contains("another campaign"),
+            "{why}"
+        );
+        assert!(!desk.holds(ARENA) && !desk.holds(RIVALS));
+        fs::remove_file(other).unwrap();
+    }
+    desk.saves();
+    assert!(desk.holds(ARENA) && desk.holds(RIVALS));
+    let other = "Encounter Groups/Game.md";
+    desk.write(
+        other,
+        &splat_content_ui::library::note_text("Old", "campaign", Some("old")),
+    );
+    let why = desk.undo("Undo create Arena").unwrap();
+    assert!(
+        why.contains(RIVALS) && desk.holds(ARENA) && desk.holds(RIVALS),
+        "{why}"
+    );
+    desk.remove(other);
+    assert_eq!(desk.undo("Undo create Arena"), None);
+    assert!(!desk.holds(ARENA) && !desk.holds(RIVALS));
 }
 
 #[test]
@@ -2831,6 +2925,27 @@ fn a_removed_note_comes_back_and_never_over_another() {
         }
     };
     let old = shown(&mut desk);
+    let other = "Encounter Groups/Game.md";
+    let game = splat_content_ui::library::note_text("Old", "campaign", Some("old"));
+    desk.write(other, &game);
+    for action in [
+        ListAction::Remove(old.clone()),
+        ListAction::Duplicate(old.clone()),
+    ] {
+        desk.page.list_act(action, &active);
+        assert!(
+            desk.holds(path),
+            "the displayed row belongs to a different campaign now"
+        );
+        assert_eq!(desk.text(path), text);
+        assert!(!desk.holds("Encounter Groups/Patrol copy.md"));
+        assert!(
+            desk.page
+                .take_refusal()
+                .is_some_and(|why| why.contains(path))
+        );
+    }
+    desk.remove(other);
     // The file changed after the list was drawn.
     let synced = text.clone() + "\nFrom a sync.\n";
     desk.write(path, &synced);
@@ -2854,6 +2969,10 @@ fn a_removed_note_comes_back_and_never_over_another() {
         assert_eq!(desk.text(other), words);
         desk.remove(other);
     }
+    desk.write(other, &game);
+    let why = desk.undo("Undo delete group Patrol").unwrap();
+    assert!(why.contains(path) && !desk.holds(path), "{why}");
+    desk.remove(other);
     assert_eq!(desk.undo("Undo delete group Patrol"), None);
     assert_eq!(desk.text(path), synced);
 
@@ -3079,17 +3198,37 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
     assert_eq!(form.fields.name, "Elk");
     form.fields.name.clear();
     assert_eq!(desk.undo("Undo discard of Owl"), None);
-    let make = |desk: &mut Desk| {
+    let fill = |desk: &mut Desk| {
         let form = desk.page.creature_mut().unwrap();
         form.fields.name = "Owl".into();
         form.fields.hp = "5".into();
         form.fields.armor_class = "12".into();
         desk.page.save_creature();
+    };
+    let make = |desk: &mut Desk| {
+        fill(desk);
         let left = desk.page.creature_form().map(|form| form.error.clone());
         assert_eq!(left, None);
         assert_eq!(desk.group().rows.len(), 2);
         desk.group().rows[1].key.clone()
     };
+    let elsewhere = desk.active.path.join("Creatures");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let other = elsewhere.join("Game.md");
+    fs::write(
+        &other,
+        splat_content_ui::library::note_text("Old", "campaign", Some("old")),
+    )
+    .unwrap();
+    fill(&mut desk);
+    assert!(
+        !desk.holds("Creatures/Owl.md"),
+        "Owl would go into another campaign"
+    );
+    let why = desk.page.creature_form().unwrap().error.as_deref().unwrap();
+    assert!(why.contains("Creatures/Owl.md"), "{why}");
+    fs::remove_file(other).unwrap();
+
     // Undo of a new creature takes its row too, here in a group.
     make(&mut desk);
     assert_eq!(desk.undo("Undo make creature Owl"), None);
@@ -3802,6 +3941,32 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         ["Zorvath Whelp", "Zorvath Shade"]
     );
     assert_eq!(found("zorvath", (Some(20.), Some(20.))), ["Zorvath King"]);
+
+    // The roster asks for repairs with each new index, even when no note has a copy.
+    let ctx = StateContext::new();
+    let repairs = |desk: &mut Desk| {
+        let index = crate::lookup::ContentIndex::load(&[], Some(&desk.active)).unwrap();
+        let copies = index.duplicate_world.len();
+        ctx.set(crate::requests::LINK_INDEX, Arc::new(index));
+        desk.page.search = "scout".into();
+        search::REPAIR_VISITS.set(0);
+        let rows = desk.page.duplicate_repairs(&ctx);
+        assert_eq!(
+            search::REPAIR_VISITS.get(),
+            copies,
+            "check only duplicate files"
+        );
+        rows
+    };
+    assert!(repairs(&mut desk).is_empty());
+    desk.write("Twin.md", &desk.text("Scout.md"));
+    let offered = repairs(&mut desk);
+    assert_eq!(offered.len(), 1);
+    let files = offered[0].files.iter().map(|(copy, ..)| copy.path());
+    assert_eq!(
+        files.collect::<BTreeSet<_>>(),
+        ["Scout.md", "Twin.md"].into()
+    );
 }
 
 /// The first search after a read, an outside edit or a save finds the new words, and only the

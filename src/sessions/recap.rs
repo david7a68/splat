@@ -225,7 +225,9 @@ impl Sessions {
         if !holds {
             let at = self.place_of(selected);
             let previous = at.and_then(|at| self.notes.get(at + 1));
-            let found = previous.map(|note| self.read_last_time(note, with, book, plan));
+            let found = previous
+                .filter(|note| self.owns_note(&note.path))
+                .map(|note| self.read_last_time(note, with, book, plan));
             self.last_time = Some((selected, found));
         }
         Some(selected)
@@ -240,15 +242,11 @@ impl Sessions {
     ) -> LastTime {
         let text = fs::read_to_string(&note.path).unwrap_or_default();
         let body = body_of(&text);
-        let mut label = note.label();
-        let mut notes = self.notes.iter();
-        if notes.any(|other| other.id != note.id && other.label() == label) {
-            label = format!("{label} ({})", self.relative_file(&note.path));
-        }
+        let label = self.distinct_label(note);
         let source = self.carry_source(note, plan, book);
         let processed = || match &source {
             Some(Ok(source)) if source.id == note.id => source.processed.clone(),
-            _ => carry::processed_recap(self.folder.as_deref()?, note.id),
+            _ => carry::processed_recap(self.folder.as_deref()?, note.id, self.campaign.as_ref()),
         };
         let processed = || {
             processed().or_else(|| {

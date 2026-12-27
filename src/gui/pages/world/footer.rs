@@ -26,10 +26,11 @@ pub(crate) fn protect(root: &mut SplatRoot) {
     drafts.extend(app.encounters.draft_uses());
     drafts.extend(root.pages.canvas.protect_text(campaign.id));
     drafts.extend(root.pages.canvas.label_uses());
-    let library = app.library.draft_words();
+    let recovery = app.recovery.campaign.as_ref().map(|file| &file.drafts);
+    let library = app.library.protected_words(&app.campaigns, recovery);
     drafts.extend(library.map(|(file, words)| {
         let path = crate::world::indexed_path(&campaign.path, &file);
-        DraftUse::in_file(path, words.to_owned())
+        DraftUse::in_file(path, words)
     }));
     let character = app.party.by_hand.unsaved_note();
     drafts.extend(character.map(|(id, path, text)| DraftUse {

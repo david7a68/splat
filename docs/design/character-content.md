@@ -197,16 +197,27 @@ note by its words: the source text of an item or spell must end with them, and a
 must be in the character's species note, or in exactly one other note. Words never move
 anything by themselves. `campaign_package::apply` carries out the ticked changes.
 
-- **To a package.** Splat adds all the IDs to the destination note, changes the routes,
-  and saves each affected sheet. One move covers all campaign notes that hold those IDs.
+- **To a package.** Splat checks that each source still belongs to this campaign. If another
+  campaign owns a source, Splat names the file and blocks that move. Otherwise Splat adds
+  all the IDs to the destination note, changes the routes, and saves each affected sheet.
+  One move covers all campaign notes that hold those IDs.
   The old campaign notes stay in place until the DM approves their removal.
 - **Back to the campaign package.** Splat writes the campaign definition before it changes
   the route and saves the sheets. It keeps the shared note and its IDs for other campaigns.
   The review checks the campaign ID before using the choices in `Campaign.md`.
   If this campaign’s file is missing or a checked name has no single match, the review
   holds the moves that depend on that choice. Only a readable package file can rule out
-  an alias. The review names the missing file or the name to check. A task with an ID
-  still decides the choice for that package.
+  an alias. A missing, repeated or mistyped list mark can leave a checked box
+  in doubt. The same applies to an escaped box, a damaged tick, a damaged
+  package link or ID and an entry list with a fault. A name can include an
+  edition in brackets, as in `Book [II]`. If a checked name ends in a package ID without its
+  `^`, the review holds a return from that package unless the full name matches
+  a real package. A link in ordinary list text does not affect the choice.
+  When a selected entry is missing, ambiguous or belongs to another package,
+  the review holds returns from the package that lists it under `Only:`. It keeps
+  direct choices and the entries they require. The review names the file and line
+  to fix. A task with an ID takes priority over a name, but a second ticked task
+  with the same ID can put that choice in doubt.
   A different package that lists the ID stays a choice for the next review.
 - **Update a sheet.** Splat compares the approved routes for the sheet's saved D&D Beyond
   data with the references in its file. A sheet that still needs an approved definition can

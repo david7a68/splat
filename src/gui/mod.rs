@@ -174,6 +174,7 @@ pub struct SplatRoot {
     /// The address that the press shows scrolls into view once.
     reveal_report: std::cell::Cell<bool>,
     file_warning: Option<file::Warning>,
+    image_warnings: Vec<links::ImageWarning>,
     #[cfg(test)]
     opened_files: Vec<String>,
     _poll: Task<()>,
@@ -208,6 +209,7 @@ impl SplatRoot {
             reported: None,
             reveal_report: Default::default(),
             file_warning: None,
+            image_warnings: Vec::new(),
             #[cfg(test)]
             opened_files: Vec::new(),
             #[cfg(test)]
@@ -438,7 +440,10 @@ impl SplatRoot {
             ctx,
             rolled,
             run.and_then(|run| run.card_roll()),
-            run.map(|run| run.roll_owner()),
+            run.map(|run| kit::roll_link::Fight {
+                owner: run.roll_owner(),
+                running: pages::run::is_running(run),
+            }),
             window,
             cx,
         );
@@ -1184,6 +1189,7 @@ impl SplatRoot {
             pages::trackers::history::dialog(self, window, cx),
             pages::screen::placement::dialog(self, window, cx),
             pages::encounters::add_to::dialog(self, window, cx),
+            pages::sessions::fight::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
             self.review_dialog(window, cx),
             pages::library::copy_dialog(self, window, cx),
@@ -1234,6 +1240,11 @@ impl Render for SplatRoot {
             self.ctx.request_repaint();
         }
         self.frame_logic(window, cx);
+        self.image_warnings
+            .retain(|warning| warning.shown_in == self.app.campaigns.active_id());
+        for warning in &self.image_warnings {
+            warning.show(cx);
+        }
         kit::spelling::poll(self, window, cx);
         if let Some(notice) = self.app.trackers.wants_notice.take() {
             pages::trackers::show(self, Some(notice));

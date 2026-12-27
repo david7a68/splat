@@ -9,6 +9,7 @@ use crate::file_act::{self, Refusal, WriteUndo, Wrote, write_guarded};
 use crate::file_batch::Print;
 pub use crate::file_batch::not_saved_because;
 use crate::note_editor::{floor_boundary, history::BodyRevision, normalise_line_endings};
+use crate::persistence::Campaign;
 pub use body::NoteBody;
 use splat_content::file_fault::FileFault;
 use std::{
@@ -217,7 +218,7 @@ pub struct FileDraft<F: NoteFile> {
     pub state: DraftState,
     timer: Option<SaveDeadline<Instant>>,
     owner: Option<Uuid>,
-    pub root: Option<PathBuf>,
+    pub campaign: Option<Campaign>,
     pub revision: u64,
     pub file: F,
     writes: u64,
@@ -258,7 +259,13 @@ impl<F: NoteFile> FileDraft<F> {
 
     /// The draft of a backup, checked against the file as a save checks it. A crash just after
     /// the write leaves words that the file holds: they are saved.
-    pub fn recover(path: &Path, file: F, owner: Option<Uuid>, backup: Backup) -> Self {
+    pub fn recover(
+        campaign: Option<&Campaign>,
+        path: &Path,
+        file: F,
+        owner: Option<Uuid>,
+        backup: Backup,
+    ) -> Self {
         let bytes = backup.source;
         let disk = OnDisk {
             head: floor_boundary(&bytes, backup.head_end),
@@ -266,16 +273,18 @@ impl<F: NoteFile> FileDraft<F> {
             displaced: backup.displaced,
         };
         let mut draft = Self::of_disk(path.to_owned(), file, owner, disk);
+        // An identical copy in another campaign cannot confirm this save.
+        draft.campaign = campaign.cloned();
         if let Some(head) = backup.proposed_header {
             draft.head = head;
         }
         draft.body.loaded(&backup.words);
         draft.edited();
         draft.meet_file();
-        if draft.disk() == Some(&draft.text())
-            && let DraftState::Conflict { disk, .. } = draft.state
+        if let DraftState::Conflict { disk, .. } = &draft.state
+            && disk.as_str() == draft.text()
         {
-            return Self::of_disk(draft.path, draft.file, owner, disk);
+            draft.load(disk.clone());
         }
         draft
     }
@@ -304,7 +313,7 @@ impl<F: NoteFile> FileDraft<F> {
             state: DraftState::Clean,
             timer: None,
             owner,
-            root: None,
+            campaign: None,
             revision: next_revision(),
             file,
             writes: 0,
@@ -396,6 +405,7 @@ impl<F: NoteFile> FileDraft<F> {
             _ if !same || self.needs_attention() => return Err(UnmakeError::host_changed()),
             _ => {}
         }
+        self.check_owner().map_err(Retry)?;
         let unchanged = self.check_file();
         let unchanged =
             unchanged.map_err(|error| Retry(FileFault::read(&self.path, &error).message()))?;
@@ -429,6 +439,7 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     fn read_file(&mut self) -> Result<OnDisk, Refused> {
+        self.check_owner().map_err(Refused::NotSaved)?;
         let read = OnDisk::read(&self.file, &self.path, self.owner);
         if matches!(read, Err(Refused::OtherNote)) && !self.base.displaced {
             self.base.displaced = true;
@@ -460,6 +471,9 @@ impl<F: NoteFile> FileDraft<F> {
     fn read_failed(&mut self, why: Refused) {
         match why {
             Refused::Missing(_) | Refused::OtherNote => self.gone(),
+            // A refused reload leaves the same comparison and both sets of words.
+            Refused::NotSaved(_) if self.state.is_conflict() => {}
+            Refused::NotSaved(why) => self.state = DraftState::Failed(Failure::Write(why)),
             why => {
                 let mut words = why.words();
                 if !words.starts_with("Not saved. ") {
@@ -492,6 +506,19 @@ impl<F: NoteFile> FileDraft<F> {
         }
     }
 
+    fn root(&self) -> Option<&Path> {
+        self.campaign
+            .as_ref()
+            .map(|campaign| campaign.path.as_path())
+    }
+
+    pub fn check_owner(&self) -> Result<(), String> {
+        if let Some(campaign) = &self.campaign {
+            campaign.check_note(&self.path)?;
+        }
+        Ok(())
+    }
+
     pub fn save(&mut self) -> Option<Wrote> {
         if !self.can_save() || !self.meet_file() {
             return None;
@@ -510,7 +537,7 @@ impl<F: NoteFile> FileDraft<F> {
             reason = "save the open draft against its own baseline"
         )]
         let wrote = write_guarded(
-            self.root.as_deref(),
+            self.root(),
             &self.path,
             Some(expected.as_str()),
             next.as_str(),
@@ -528,20 +555,31 @@ impl<F: NoteFile> FileDraft<F> {
         None
     }
 
-    fn published(&mut self, disk: OnDisk) {
-        self.state = DraftState::Saved;
+    fn wrote_file(&mut self) {
+        if let Some(campaign) = &self.campaign {
+            campaign.note_written(&self.path);
+        }
         self.writes += 1;
+    }
+
+    fn published(&mut self, disk: OnDisk) {
+        self.wrote_file();
+        self.state = DraftState::Saved;
         self.timer = None;
         self.head = disk.head().to_owned();
         self.base = disk;
     }
 
-    pub fn overwrite(&mut self) -> Option<WriteUndo> {
+    pub fn overwrite(&mut self) -> Result<WriteUndo, String> {
         let DraftState::Conflict { disk, .. } = &self.state else {
-            return None;
+            return Err("Look at the file’s words first.".into());
         };
+        self.check_owner()?;
         let text = self.encode(disk.head());
-        WriteUndo::of(&self.write(disk.clone(), text)?)
+        self.write(disk.clone(), text)
+            .as_ref()
+            .and_then(WriteUndo::of)
+            .ok_or_else(|| self.problem().unwrap_or(CHANGED_AGAIN.into()))
     }
 
     /// Whether the file still has the words that this overwrite left, and the draft no others. The
@@ -558,9 +596,12 @@ impl<F: NoteFile> FileDraft<F> {
         let bytes = undo.replaced().to_owned();
         let disk =
             OnDisk::of(&self.file, &self.path, self.owner, bytes, None).map_err(Refused::words)?;
-        file_act::restore(undo, self.root.as_deref(), &self.path)
+        if let Some(campaign) = &self.campaign {
+            campaign.check_files([self.path.as_path()])?;
+        }
+        file_act::restore(undo, self.root(), &self.path)
             .map_err(|error| error.words(&self.path))?;
-        self.writes += 1;
+        self.wrote_file();
         self.edited();
         self.conflict(disk);
         Ok(())
@@ -708,6 +749,7 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     pub fn recreate(&mut self, owner: Option<Uuid>, head: &str) -> Result<(), Refusal> {
+        self.check_owner().map_err(Refusal::Reason)?;
         let words = Some(self.body.as_str());
         let disk = OnDisk::of(&self.file, &self.path, owner, self.encode(head), words)
             .map_err(|why| Refusal::Reason(why.words()))?;
@@ -715,7 +757,7 @@ impl<F: NoteFile> FileDraft<F> {
             clippy::disallowed_methods,
             reason = "save a missing draft in a free file"
         )]
-        write_guarded(self.root.as_deref(), &self.path, None, disk.as_str())?;
+        write_guarded(self.root(), &self.path, None, disk.as_str())?;
         self.revision = next_revision();
         self.owner = owner;
         self.published(disk);
@@ -786,7 +828,7 @@ mod tests {
 
     /// The draft that a crash now would bring back.
     fn after_a_crash(draft: &Draft) -> Draft {
-        Draft::recover(&draft.path, Plain, None, draft.backup())
+        Draft::recover(None, &draft.path, Plain, None, draft.backup())
     }
 
     #[test]
@@ -857,7 +899,7 @@ mod tests {
         assert!(reload.state.is_missing());
         assert_eq!(reload.body.as_str(), "Mine.\n");
         fs::write(&path, &newer).unwrap();
-        assert!(draft.overwrite().is_none());
+        assert!(draft.overwrite().is_err());
         assert!(draft.disk() == Some(&*newer) && on_disk() == newer);
         let undo = draft.overwrite().unwrap();
         fs::write(&path, &theirs).unwrap();

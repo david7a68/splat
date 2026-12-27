@@ -142,6 +142,13 @@ fn same_identity(a: &Item, b: &Item) -> bool {
         && a.origin == b.origin
 }
 
+/// With unchanged links, only items and marked tables can change the loot choices.
+fn changes_loot(old: &Item, new: &Item) -> bool {
+    let marked = |item: &Item| item.entry.body.contains(splat::content::ROLLS_MARKER);
+    new.entry.kind == "item"
+        || (new.is_private() && old.entry.body != new.entry.body && (marked(old) || marked(new)))
+}
+
 pub(super) fn roots<'a>(
     modules: &'a [Module],
     campaign: Option<&'a Campaign>,
@@ -362,13 +369,12 @@ impl ContentIndex {
         });
         #[cfg(not(feature = "test-support"))]
         self.link_words();
-        let mut counts = creature_filter::Counts::default();
-        let world = self.tables.world.iter();
-        for facets in world.filter_map(|&at| self.facets[at].as_ref()) {
-            counts.add(facets, true);
-        }
-        self.world_choices = Arc::new(counts.choices());
-        self.world_counts = Arc::new(counts);
+        let world = self
+            .tables
+            .world
+            .iter()
+            .filter_map(|&at| facets[at].as_ref());
+        self.world_choices = Arc::new(creature_filter::choices(world));
     }
 
     /// Everything one note says about another. After a move, only the words of `pages` can
@@ -464,21 +470,24 @@ impl ContentIndex {
         item.lower = name.to_lowercase();
         let mut next = self.clone();
         next.items[at] = Arc::new(item);
+        next.loot = Default::default();
         next.tables = Arc::new(Tables::of(&next));
         next
     }
 
-    fn read_templates(&self) -> imbl::OrdMap<String, Result<String, String>> {
+    fn read_templates(&self) -> crate::note_template::Hints {
         let Some(campaign) = &self.campaign else {
             return Default::default();
         };
         let default = campaign.path.join(crate::session_notes::DEFAULT_FOLDER);
         let folder = self.timeline_folder.as_ref().unwrap_or(&default);
-        let files = crate::note_template::stored(folder);
+        let files = crate::note_template::stored(folder, Some(campaign));
         crate::note_template::hints(
+            &campaign.path,
+            folder,
             files
                 .iter()
-                .map(|file| (file.path.as_path(), file.body.as_ref().err())),
+                .map(|file| (file.path.as_path(), file.body.as_deref())),
         )
     }
 
@@ -488,11 +497,11 @@ impl ContentIndex {
         &self,
         campaign: &Campaign,
         folder: &std::path::Path,
-        files: impl Iterator<Item = (&'a std::path::Path, Option<&'a String>)>,
+        files: impl Iterator<Item = (&'a std::path::Path, Result<&'a str, &'a String>)>,
     ) -> bool {
         self.campaign.as_ref().map(Campaign::place) == Some(campaign.place())
             && self.timeline_folder.as_deref() == Some(folder)
-            && self.template_hints != crate::note_template::hints(files)
+            && self.template_hints != crate::note_template::hints(&campaign.path, folder, files)
     }
 
     fn moved_files(&self, mut watches: Option<&mut watch::Watches>) -> Vec<PathBuf> {
@@ -576,7 +585,6 @@ impl ContentIndex {
         let mut next = Self {
             generation: next_made(),
             spell_cache: Default::default(),
-            loot: Default::default(),
             ..self.clone()
         };
         let (mut gone, mut notes) = (None, Vec::new());
@@ -591,6 +599,9 @@ impl ContentIndex {
                 && path == crate::session_notes::TEMPLATES
             {
                 next.template_hints = self.read_templates();
+                if self.template_hints.catalogue != next.template_hints.catalogue {
+                    return None;
+                }
                 continue;
             }
             if let Some(campaign) = &self.campaign
@@ -663,6 +674,15 @@ impl ContentIndex {
                 }
             }
             next.put(at, item);
+        }
+        // A new name or alias can change the link that selects an item.
+        if !in_place
+            || canvases
+            || read
+                .iter()
+                .any(|&at| changes_loot(&self.items[at], &next.items[at]))
+        {
+            next.loot = Default::default();
         }
         if in_place {
             read.retain(|&at| next.items[at].in_world());
@@ -862,13 +882,11 @@ impl ContentIndex {
         if old.as_ref() != new {
             self.shelf.facts.apply(at as u32, old.as_ref(), new);
             if item.in_world() {
-                let counts = Arc::make_mut(&mut self.world_counts);
-                for (facets, add) in [(old.as_ref(), false), (new, true)] {
-                    facets
-                        .into_iter()
-                        .for_each(|facets| counts.add(facets, add));
-                }
-                self.world_choices = Arc::new(counts.choices());
+                creature_filter::change_choices(
+                    Arc::make_mut(&mut self.world_choices),
+                    old.as_ref(),
+                    new,
+                );
             }
         }
         if let Some(entry) = item.indexed_body() {

@@ -1,5 +1,7 @@
 //! The templates in the session folder's `Templates`, and the names filled in them: `{{title}}`,
 //! `{{date}}`, `{{date:<format>}}`, `{{time}}` and the caller's own. Other names stay as written.
+use crate::persistence::Campaign;
+use crate::session_notes::CampaignFolders;
 use crate::world::properties::Properties;
 use jiff::{civil, fmt::strtime::BrokenDownTime};
 use serde_yaml_ng::{Mapping, Value};
@@ -19,8 +21,12 @@ pub struct Stored {
     pub body: Result<String, String>,
 }
 
-pub fn stored(sessions: &Path) -> Vec<Stored> {
-    std::fs::read_dir(folder(sessions))
+pub fn stored(sessions: &Path, campaign: Option<&Campaign>) -> Vec<Stored> {
+    let templates = folder(sessions);
+    if !CampaignFolders::new(campaign).owns_folder(&templates) {
+        return Vec::new();
+    }
+    std::fs::read_dir(templates)
         .into_iter()
         .flatten()
         .flatten()
@@ -73,25 +79,57 @@ fn unique<T>(mut files: Vec<T>, path: impl Fn(&T) -> &Path) -> BTreeMap<String, 
     types
 }
 
-pub fn by_type(sessions: &Path) -> BTreeMap<String, Result<Stored, String>> {
-    unique(stored(sessions), |file| &file.path)
+pub fn by_type(sessions: &Path, campaign: &Campaign) -> BTreeMap<String, Result<Stored, String>> {
+    unique(stored(sessions, Some(campaign)), |file| &file.path)
 }
 
-/// A change to a readable template's words alone does not change the preview.
-/// Create reads those words again at the press.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Hints {
+    pub previews: imbl::OrdMap<String, Result<String, String>>,
+    /// Unreadable files and Splat entries belong to the campaign catalogue as well.
+    /// Keep their identity by file, even when two files give the same preview.
+    pub catalogue: imbl::OrdMap<PathBuf, Result<u64, String>>,
+}
+
+/// A template’s ordinary text does not change its preview. Create reads it at the press.
 pub(crate) fn hints<'a>(
-    files: impl Iterator<Item = (&'a Path, Option<&'a String>)>,
-) -> imbl::OrdMap<String, Result<String, String>> {
-    unique(files.collect(), |file| file.0)
+    root: &Path,
+    sessions: &Path,
+    files: impl Iterator<Item = (&'a Path, Result<&'a str, &'a String>)>,
+) -> Hints {
+    let files: Vec<_> = files.collect();
+    let mut catalogue = imbl::OrdMap::new();
+    if crate::world::scan_reaches(root, &folder(sessions)) {
+        for &(path, body) in &files {
+            let name = file_name(path);
+            if let Ok(text) = body {
+                let (entry, faults) = splat::content::file_reading(&name, text);
+                if !entry && faults.is_empty() {
+                    continue;
+                }
+            }
+            if !name.starts_with('.')
+                && !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink() || m.is_dir())
+            {
+                let revision = body.map(crate::lookup::text_hash).map_err(Clone::clone);
+                catalogue.insert(path.to_owned(), revision);
+            }
+        }
+    }
+    let previews = unique(files, |file| file.0)
         .into_iter()
         .map(|(name, file)| {
-            let hint = file.and_then(|(path, error)| match error {
-                Some(why) => Err(why.clone()),
-                None => Ok(format!("Template · {}", file_name(path))),
+            let hint = file.and_then(|(path, body)| match body {
+                Err(why) => Err(why.clone()),
+                Ok(_) => Ok(format!("Template · {}", file_name(path))),
             });
             (name, hint)
         })
-        .collect()
+        .collect();
+    Hints {
+        previews,
+        catalogue,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

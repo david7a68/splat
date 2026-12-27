@@ -184,15 +184,6 @@ impl CombatFolder {
         }
         Ok(folder)
     }
-
-    pub(crate) fn new_note_directory(self, campaign: &Campaign) -> Result<String, String> {
-        let document = CampaignDocument::load(campaign)?;
-        let entry = Entry::parse(&document.path, &document.text)?;
-        self.note_directory(
-            campaign,
-            self.note_value(&entry).as_str().unwrap_or_default(),
-        )
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

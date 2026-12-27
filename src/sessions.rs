@@ -67,6 +67,7 @@ pub(crate) fn open_folder_typed(
 
 pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let path = resolve(campaign, name)?;
+    campaign.check_note(&path.join(splat_campaign::timeline::FILE))?;
     fs::create_dir_all(&path).map_err(not_created)?;
     let document = CampaignDocument::load(campaign)?;
     let text = splat::content::formats::patch_model(
@@ -197,20 +198,39 @@ struct StorageFiles {
     links: Vec<PathBuf>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StorageCount {
+    files: usize,
+    links: usize,
+}
+
 impl StorageFiles {
-    fn count(&self) -> usize {
+    fn count(&self) -> StorageCount {
         let visible = self.paths.iter().filter(|path| !path.ends_with(NOTE_PATHS));
-        visible.count() + self.links.len()
+        StorageCount {
+            files: visible.count(),
+            links: self.links.len(),
+        }
     }
 }
 
-fn storage_files(folder: &Path) -> Result<StorageFiles, String> {
-    fn files(folder: &Path, root: &Path, all: bool, out: &mut StorageFiles) -> Result<(), String> {
+fn storage_files(folder: &Path, campaign: Option<&Campaign>) -> Result<StorageFiles, String> {
+    fn files(
+        folder: &Path,
+        root: &Path,
+        folders: &mut CampaignFolders<'_>,
+        all: bool,
+        out: &mut StorageFiles,
+    ) -> Result<(), String> {
         use splat_campaign::timeline::FILE as TIMELINE;
         use splat_content::file_fault::on_read;
         let relative = root.strip_prefix(folder).unwrap_or(root);
         let shown = if root == folder { root } else { relative };
-        for item in fs::read_dir(root).map_err(on_read(shown))? {
+        let entries = fs::read_dir(root).map_err(on_read(shown))?;
+        if !folders.owns_folder(root) {
+            return Ok(());
+        }
+        for item in entries {
             let item = item.map_err(on_read(shown))?;
             let name = item.file_name();
             let own = all
@@ -232,7 +252,7 @@ fn storage_files(folder: &Path) -> Result<StorageFiles, String> {
                     out.links.push(relative.to_owned());
                 }
             } else if kind.is_dir() {
-                files(folder, &path, own, out)?;
+                files(folder, &path, folders, own, out)?;
             } else if own {
                 out.paths.push(path);
             } else if kind.is_file() && note {
@@ -248,16 +268,23 @@ fn storage_files(folder: &Path) -> Result<StorageFiles, String> {
         Ok(())
     }
     let mut out = StorageFiles::default();
-    files(folder, folder, false, &mut out)?;
+    let mut folders = CampaignFolders::new(campaign);
+    files(folder, folder, &mut folders, false, &mut out)?;
     Ok(out)
 }
 
 pub(crate) fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let old = folder(campaign)?;
     let new = resolve(campaign, name)?;
-    let files = storage_files(&old).map_err(|why| format!("Not moved. {why}"))?;
-    if let Some(link) = files.links.first() {
+    let files = storage_files(&old, Some(campaign)).map_err(|why| format!("Not moved. {why}"))?;
+    if let Some(link) = files.links.iter().min() {
         let name = link.display();
+        if files.links.len() > 1 {
+            let links = crate::design::grouped_number(files.links.len());
+            return Err(format!(
+                "Not moved. Move {links} symbolic links by hand first. Start with {name}."
+            ));
+        }
         return Err(format!(
             "Not moved. {name} is a link to another file or folder. Move it by hand first."
         ));
@@ -273,6 +300,11 @@ pub(crate) fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, S
         }
         pairs.push((source, target));
     }
+    campaign.check_files(
+        pairs
+            .iter()
+            .flat_map(|(source, target)| [source.as_path(), target.as_path()]),
+    )?;
     let mut moved = 0;
     let result = pairs.iter().try_for_each(|(source, target)| {
         transfer_file(source, target)?;
@@ -326,10 +358,22 @@ fn require_folder(folder: &Path) -> Result<(), String> {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn create_note(folder: &Path, new: &NewNote<'_>) -> Result<Note, String> {
+    create_note_in(folder, new, None)
+}
+
+fn create_note_in(
+    folder: &Path,
+    new: &NewNote<'_>,
+    campaign: Option<&Campaign>,
+) -> Result<Note, String> {
     require_folder(folder)?;
     let id = crate::hermetic::new_uuid();
     let path = note_path(folder, new.number, new.title);
+    if let Some(campaign) = campaign {
+        campaign.check_note(&path)?;
+    }
     let mut front = serde_yaml_ng::Mapping::new();
     front.insert("session_id".into(), id.to_string().into());
     front.insert("session_number".into(), u64::from(new.number).into());
@@ -339,6 +383,9 @@ pub fn create_note(folder: &Path, new: &NewNote<'_>) -> Result<Note, String> {
     front.insert("session_date".into(), new.date.to_owned().into());
     let text = splat_content_ui::note_template::note_from(&fill_template(new), &front, "")?;
     write_new_io(&path, &text).map_err(not_created)?;
+    if let Some(campaign) = campaign {
+        campaign.note_written(&path);
+    }
     parse_note(&path, &text).ok_or_else(|| "The new note could not be read back.".to_owned())
 }
 
@@ -483,8 +530,8 @@ pub fn world_template(name: &str) -> bool {
         .any(|kind| kind.label.eq_ignore_ascii_case(name.trim()))
 }
 
-pub fn list_templates(folder: &Path) -> Vec<Template> {
-    let mut own: Vec<Template> = splat_content_ui::note_template::stored(folder)
+pub fn list_templates(folder: &Path, campaign: Option<&Campaign>) -> Vec<Template> {
+    let mut own: Vec<Template> = splat_content_ui::note_template::stored(folder, campaign)
         .into_iter()
         .map(|stored| Template {
             name: stored.name,
@@ -505,23 +552,39 @@ pub fn list_templates(folder: &Path) -> Vec<Template> {
     own
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template, String> {
+    create_template_in(folder, name, body, None)
+}
+
+fn create_template_in(
+    folder: &Path,
+    name: &str,
+    body: &str,
+    campaign: Option<&Campaign>,
+) -> Result<Template, String> {
     require_folder(folder)?;
     let name = file_safe(name);
     if name.is_empty() {
         return Err("Enter a name for the template.".into());
     }
     let templates = folder.join(TEMPLATES);
+    let path = templates.join(format!("{name}.md"));
+    if let Some(campaign) = campaign {
+        campaign.check_note(&path)?;
+    }
     match fs::create_dir(&templates) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(not_created(error)),
     }
-    let path = templates.join(format!("{name}.md"));
     if path.exists() {
         return Err(file_batch::Refusal::Exists.words(&path));
     }
     write_new_io(&path, body).map_err(not_created)?;
+    if let Some(campaign) = campaign {
+        campaign.note_written(&path);
+    }
     Ok(Template {
         name,
         path: Some(path),
@@ -980,18 +1043,23 @@ impl StoryTask {
     }
 }
 
-fn story_owners(body: &str) -> std::collections::HashMap<String, Option<usize>> {
+fn block_id(line: &str) -> Option<&str> {
     use splat_content_ui::note_draft::headings::block_id_start;
-    use std::collections::HashMap;
 
-    fn block_id(line: &str) -> Option<&str> {
-        block_id_start(line).map(|i| &line[i..])
-    }
-    let mut counts = HashMap::new();
+    block_id_start(line).map(|i| &line[i..])
+}
+
+fn block_counts(body: &str) -> std::collections::HashMap<&str, usize> {
+    let mut counts = std::collections::HashMap::new();
     for id in body.lines().map(str::trim_end).filter_map(block_id) {
         *counts.entry(id).or_insert(0) += 1;
     }
-    let mut owners = HashMap::new();
+    counts
+}
+
+fn story_owners(body: &str) -> std::collections::HashMap<String, Option<usize>> {
+    let counts = block_counts(body);
+    let mut owners = std::collections::HashMap::new();
     let lines: Vec<_> = body.split('\n').collect();
     let mut start = 0;
     for (at, line) in lines.iter().enumerate() {
@@ -1057,12 +1125,21 @@ pub fn plan_lines(body: &str) -> Vec<Option<TaskLine>> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanLink {
     pub name: String,
+    /// The link within its line. The parent and headings matter without a block ID or road mark.
+    key: String,
+    copies: usize,
+    single: bool,
+    mark: Option<crate::timeline::checks::RoadMark>,
     pub line: Range<usize>,
     pub words: String,
     pub link: Range<usize>,
 }
 
 impl PlanLink {
+    fn holds(&self, copies: Option<usize>, single: bool) -> bool {
+        self.single && single || copies.is_some_and(|copies| self.copies >= copies)
+    }
+
     pub fn stands_in(&self, body: &str) -> bool {
         body.get(self.line.clone())
             .is_some_and(|line| line.trim_end_matches(['\n', '\r']) == self.words)
@@ -1096,13 +1173,104 @@ impl PlanEntry {
     }
 }
 
+fn plan_items(body: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    use pulldown_cmark::{Event, Options, Tag};
+    let options = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS;
+    splat_content::markdown_events::offset_events(body, options)
+        .filter_map(|(event, span)| matches!(event, Event::Start(Tag::Item)).then_some(span))
+}
+
+/// Read the plan in file order. A road mark or a unique block ID survives an edit to the
+/// directions. Otherwise use the scene, item and directions. Compare list items
+/// by the same words as Carry over, regardless of bullets, ticks or outer spaces.
+fn plan_keys(headings: &Headings<'_>, start: usize, entries: &mut [PlanEntry]) {
+    use sha2::{Digest, Sha256};
+    let mut lines = entries
+        .iter_mut()
+        .filter(|entry| !entry.links.is_empty())
+        .peekable();
+    if lines.peek().is_none() {
+        return;
+    }
+    let body = headings.body();
+    let counts = block_counts(body);
+    let mut sections = headings
+        .iter()
+        .skip_while(|h| h.lines.start < start)
+        .peekable();
+    let mut levels = Vec::<(u8, Sha256)>::new();
+    let mut items = plan_items(body)
+        .filter(|item| item.start >= start)
+        .peekable();
+    let mut parents = Vec::<(Range<usize>, Sha256)>::new();
+    let extend = |scope: Sha256, line: &str| scope.chain_update(bare(line)).chain_update([0]);
+    let section = |levels: &[(u8, Sha256)]| {
+        levels
+            .last()
+            .map(|(_, key)| key.clone())
+            .unwrap_or_default()
+    };
+    while let Some(entry) = lines.next() {
+        let first = &entry.links[0];
+        let line = &first.words;
+        let at = first.link.start;
+        while let Some(heading) = sections.next_if(|h| h.lines.start <= at) {
+            while levels
+                .last()
+                .is_some_and(|(level, _)| *level >= heading.level)
+            {
+                levels.pop();
+            }
+            let key = section(&levels)
+                .chain_update(heading.words.trim_end())
+                .chain_update([0]);
+            levels.push((heading.level, key));
+        }
+        while parents.last().is_some_and(|(span, _)| !span.contains(&at)) {
+            parents.pop();
+        }
+        while let Some(span) = items.next_if(|span| span.start <= at) {
+            if !span.contains(&at) {
+                continue;
+            }
+            let above = parents
+                .last()
+                .map_or_else(|| section(&levels), |(_, key)| key.clone());
+            let text = body[span.clone()].lines().next().unwrap_or_default();
+            parents.push((span, extend(above, text)));
+        }
+        let key = if let Some(mark) = &first.mark {
+            Sha256::new().chain_update(mark.comment())
+        } else if let Some(id) = block_id(line.trim_end()).filter(|id| counts[id] == 1) {
+            Sha256::new().chain_update(id)
+        } else if let Some((item, key)) = parents.last() {
+            // Stop at the next linked line. Each direction is read once, including in nested lists.
+            let end = lines
+                .peek()
+                .map_or(item.end, |next| next.links[0].line.start.min(item.end));
+            let mut key = extend(key.clone(), line);
+            for part in body[first.line.start..end].trim_end().lines().skip(1) {
+                key = extend(key, part);
+            }
+            key
+        } else {
+            extend(section(&levels), line)
+        };
+        let owner = format!("{:x}", key.finalize());
+        for (nth, link) in entry.links.iter_mut().enumerate() {
+            link.key = format!("{owner}-{nth}");
+        }
+    }
+}
+
 pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
     let body = headings.body();
     let Some(plan) = plan_section(headings) else {
         return Vec::new();
     };
+    let start = plan.words.start;
     let comments = crate::note_editor::comments::Commented::of(body);
-    headings
+    let mut entries: Vec<_> = headings
         .blocks(plan.words)
         .filter_map(|block| {
             let start = block.lines.start;
@@ -1119,10 +1287,18 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
             }
             let end = body[start..].find('\n');
             let span = start..end.map_or(body.len(), |at| start + at + 1);
-            let links = each_link(line)
+            let links = each_link(line);
+            let mark = links
+                .first()
+                .and_then(|_| crate::timeline::checks::marked(line).1);
+            let links = links
                 .into_iter()
                 .map(|(name, link)| PlanLink {
                     name,
+                    key: String::new(),
+                    copies: 1,
+                    single: false,
+                    mark: mark.clone(),
                     line: span.clone(),
                     words: line.to_owned(),
                     link: span.start + link.start..span.start + link.end,
@@ -1143,7 +1319,24 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
                 links,
             })
         })
-        .collect()
+        .collect();
+    plan_keys(headings, start, &mut entries);
+    // Appending another identical line keeps every earlier choice in place. A smaller
+    // set leaves the old choices unassigned because we cannot tell which one went.
+    let mut copies = std::collections::HashMap::<String, Vec<&mut PlanLink>>::new();
+    for link in entries.iter_mut().flat_map(|entry| &mut entry.links) {
+        copies.entry(link.key.clone()).or_default().push(link);
+    }
+    for (key, links) in copies.into_iter().filter(|(_, links)| links.len() > 1) {
+        let total = links.len();
+        for (n, link) in links.into_iter().enumerate() {
+            link.copies = total;
+            if n > 0 {
+                link.key = format!("{key}-{n}");
+            }
+        }
+    }
+    entries
 }
 
 pub fn add_scene(body: &mut String, words: &str) -> Result<Range<usize>, NotShown> {
@@ -1255,8 +1448,8 @@ impl Draft {
         Self::open_for(path, None).map_err(|error| error.words())
     }
 
-    pub fn in_campaign(mut self, root: Option<&Path>) -> Self {
-        self.core.root = root.map(Path::to_owned);
+    pub fn in_campaign(mut self, campaign: Option<&Campaign>) -> Self {
+        self.core.campaign = campaign.cloned();
         self
     }
 
@@ -1320,7 +1513,7 @@ impl Draft {
         let DraftState::Missing { moved_to, .. } = &mut self.core.state else {
             return false;
         };
-        let mut found = list_notes(&self.search_folder);
+        let mut found = notes_in(&self.search_folder, self.core.campaign.as_ref());
         found.retain(|found| found.id == note);
         let path = match found.as_slice() {
             [found] if found.also.is_empty() && found.path != self.core.path => Some(&found.path),
@@ -1420,7 +1613,7 @@ impl Draft {
         let note = self.core.owner();
         let followed = self.take_moved_to().and_then(|path| {
             let moved = Self::open(&path, note?).ok()?;
-            Some(moved.in_campaign(self.core.root.as_deref()))
+            Some(moved.in_campaign(self.core.campaign.as_ref()))
         });
         if let Some(moved) = followed {
             *self = moved;
@@ -1670,8 +1863,11 @@ impl NoteUndo {
         let waits = draft.unsaved();
         if !waits {
             draft.core.check_for_act(self.note)?;
-        } else if draft.state.is_conflict() || !draft.file_unchanged() {
-            return Err(ActFault::Changed);
+        } else {
+            draft.check_owner().map_err(ActFault::Why)?;
+            if draft.state.is_conflict() || !draft.file_unchanged() {
+                return Err(ActFault::Changed);
+            }
         }
         let act = draft.core.undo_act(&self.act).map_err(ActFault::Why)?;
         draft.dropped = None;
@@ -2473,7 +2669,7 @@ mod tests {
             assert_eq!(draft.unsaved(), tick < 20, "half-second {tick}");
         }
         assert!(draft.state == DraftState::Saved && draft.deadline().is_none());
-        let recovered = FileDraft::recover(&note.path, SessionNote, Some(note.id), backup);
+        let recovered = FileDraft::recover(None, &note.path, SessionNote, Some(note.id), backup);
         assert!(!recovered.unsaved(), "the write already reached disk");
         let text = fs::read_to_string(&note.path).unwrap();
         assert!(text.starts_with("---\nsession_id:") && text.ends_with("\nStart\nMore\n"));
@@ -2521,11 +2717,11 @@ mod tests {
         // The file changes again, or goes back, before the press: Overwrite shows it first.
         for unseen in [format!("{outside}Second edit.\n"), original.clone()] {
             write(&unseen);
-            assert!(draft.overwrite().is_none());
+            assert!(draft.overwrite().is_err());
             assert_eq!(read(), unseen);
             assert_eq!(draft.disk(), Some(unseen.as_str()));
         }
-        assert!(draft.overwrite().is_some());
+        assert!(draft.overwrite().is_ok());
         assert_eq!(read(), original.replace("Start\n", "Mine\nAnd more\n"));
 
         write(&outside);
@@ -2538,7 +2734,8 @@ mod tests {
         draft.save();
         assert_eq!(draft.disk(), Some(&*outside), "Undo gives back the choice");
         let backup = draft.backup();
-        let mut recovered = FileDraft::recover(&note.path, SessionNote, Some(note.id), backup);
+        let mut recovered =
+            FileDraft::recover(None, &note.path, SessionNote, Some(note.id), backup);
         drop(recovered.save());
         assert_eq!(recovered.disk(), Some(&*outside), "also after a crash");
         assert_eq!(read(), outside);
@@ -2559,7 +2756,7 @@ mod tests {
         replace_draft(&mut draft, "Mine again\n");
         draft.save();
         assert_eq!(draft.state, DraftState::MISSING);
-        assert!(draft.overwrite().is_none() && draft.reload().is_err());
+        assert!(draft.overwrite().is_err() && draft.reload().is_err());
         assert!(draft.body.as_str() == "Mine again\n" && read() == theirs);
 
         // Overwrite takes the words of a template's draft and the properties of its file, also
@@ -2571,7 +2768,7 @@ mod tests {
             replace_draft(&mut template, words);
             fs::write(&path, "From Obsidian\n").unwrap();
             template.save();
-            template.overwrite();
+            template.overwrite().unwrap();
             assert_eq!(Draft::without_id(&path).unwrap().body.as_str(), words);
             assert!(!fs::read_to_string(&path).unwrap().contains("coast"));
         }
@@ -3074,10 +3271,13 @@ mod tests {
     #[test]
     fn templates_list_the_campaigns_own_first_and_replace_a_built_in_of_the_same_name() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(list_templates(dir.path()).len(), BUILT_IN_TEMPLATES.len());
+        assert_eq!(
+            list_templates(dir.path(), None).len(),
+            BUILT_IN_TEMPLATES.len()
+        );
         create_template(dir.path(), "Downtime", "Between adventures").unwrap();
         create_template(dir.path(), "Short notes", "My version").unwrap();
-        let templates = list_templates(dir.path());
+        let templates = list_templates(dir.path(), None);
         let names: Vec<&str> = templates.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["Downtime", "Short notes", "Standard session"]);
         assert_eq!(templates[1].body.as_ref().unwrap().source, "My version");
@@ -3134,6 +3334,16 @@ mod tests {
         assert!(why.contains("Archive/Older is a link"), "{why}");
         assert!(all_in(&old) && !dir.path().join("Nights").exists());
         assert!(link.is_symlink() && unreadable.exists());
+        let other = old.join("One.md");
+        std::os::unix::fs::symlink(&note.path, &other).unwrap();
+        let why = move_storage(&campaign, "Nights").unwrap_err();
+        assert_eq!(
+            why,
+            "Not moved. Move 2 symbolic links by hand first. Start with Archive/Older."
+        );
+        assert!(all_in(&old) && !dir.path().join("Nights").exists());
+        assert!(link.is_symlink() && other.is_symlink());
+        fs::remove_file(other).unwrap();
         fs::remove_file(link).unwrap();
 
         let new = dir.path().join("Evenings");
@@ -3274,11 +3484,11 @@ mod tests {
         dropped.save();
         assert!(dropped.state.is_conflict());
         let backup = dropped.backup();
-        let mut recovered = FileDraft::recover(&moved, SessionNote, Some(note.id), backup);
+        let mut recovered = FileDraft::recover(None, &moved, SessionNote, Some(note.id), backup);
         drop(recovered.save());
         assert_eq!(recovered.disk(), Some(later.as_str()), "also after a crash");
         assert_eq!(read(&moved), later);
-        assert!(dropped.overwrite().is_some() && read(&moved).contains("My words"));
+        assert!(dropped.overwrite().is_ok() && read(&moved).contains("My words"));
         // The file at the new place is another note: Discard does not follow it.
         let theirs = later.replace(&note.id.to_string(), &Uuid::new_v4().to_string());
         fs::write(&moved, theirs).unwrap();

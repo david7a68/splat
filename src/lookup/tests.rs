@@ -192,6 +192,83 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
 }
 
 #[test]
+fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
+    use creature_filter::{FACT_NOTES, FACT_VISITS, Facet, Filter};
+    use splat::content::work::folders_walked;
+
+    let work = [128, 20_000].map(|count| {
+        let (dir, campaign) = campaign_with(&[]);
+        let middle = count / 2;
+        let note = |n: usize, status: &str, tag: &str| {
+            let fields = format!("type: npc\nstatus: {status}\ntags: [coast, {tag}]");
+            world_file(
+                Uuid::from_u128(n as u128 + 1),
+                &format!("Keeper {n}"),
+                &fields,
+                "",
+            )
+            .replace("splat_tags:", "tags:")
+        };
+        for n in 0..count {
+            let text = note(n, "Missing", &format!("quay{n}"));
+            put(dir.path(), &format!("Keeper {n}.md"), &text);
+        }
+        let before = load(&campaign);
+        let path = format!("Keeper {middle}.md");
+        let at = before.at_path(&path).unwrap();
+        put(dir.path(), &path, &note(middle, "Found", "bridge"));
+        let walks = folders_walked();
+        let notes = FACT_NOTES.get();
+        let visits = FACT_VISITS.get();
+        let after = before.followed(&[path].into()).unwrap();
+        let visits = FACT_VISITS.get() - visits;
+        assert_eq!(folders_walked(), walks);
+        assert_eq!(after.last_full_read, before.last_full_read);
+        assert_eq!(FACT_NOTES.get() - notes, 1);
+        assert_eq!(
+            after.changed_since(before.generation()),
+            Some([at].as_slice())
+        );
+
+        let check = |index: &ContentIndex, facet, value: &str, expected, includes| {
+            let choices = &index.world_choices[&facet];
+            let counted = choices.iter().find(|(word, _)| word == value);
+            assert_eq!(
+                counted.map(|(_, n)| *n),
+                (expected > 0).then_some(expected),
+                "{value}"
+            );
+            let mut filter = Filter::default();
+            filter.toggle(facet, value);
+            let (found, _) = index.world_found("", &filter);
+            assert_eq!(found.len(), expected, "{value}");
+            assert_eq!(found.contains(&at), includes, "{value}");
+        };
+        for (index, changed) in [(&before, false), (&after, true)] {
+            let n = usize::from(changed);
+            check(index, Facet::WorldType, "NPC", count, true);
+            check(index, Facet::WorldStatus, "Missing", count - n, !changed);
+            check(index, Facet::WorldStatus, "Found", n, changed);
+            check(index, Facet::WorldTag, "Coast", count, true);
+            check(
+                index,
+                Facet::WorldTag,
+                &format!("Quay{middle}"),
+                1 - n,
+                !changed,
+            );
+            check(index, Facet::WorldTag, "Bridge", n, changed);
+        }
+        visits
+    });
+    eprintln!("fact visits at 128 and 20,000: {work:?}");
+    assert!(
+        work.iter().all(|&n| (1..128).contains(&n)),
+        "fact rows visited: {work:?}"
+    );
+}
+
+#[test]
 fn a_followed_change_gives_the_index_that_a_load_gives() {
     let [mill, ferry, rook, raid, played, pier] = std::array::from_fn(|_| Uuid::new_v4());
     let (shelf, modules) = package();
@@ -213,6 +290,22 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let pier = |name: &str| world_file(pier, name, "  type: location\n  aliases: [Quay]", "Wet.\n");
     let harbour = |front: &str, body: &str| format!("---\n{front}---\n# Harbour\n\n{body}");
     let docks = "Boats. Rook drinks here.\n\n## Docks\n\nWet.\n";
+    fn sunstone_in(loot: &splat_campaign::loot::Sources) -> &splat_campaign::loot::Item {
+        loot.items
+            .iter()
+            .find(|item| item.name == "Sunstone")
+            .unwrap()
+    }
+    let stone = "Items/Sunstone.md";
+    let id = Uuid::new_v4();
+    let sunstone = |rarity: &str| {
+        let fields = format!(
+            "splat_id: {id}\nsplat_kind: item\nsplat_name: Sunstone\nsplat_item: {{category: wondrous_item, rarity: {rarity}}}\n"
+        );
+        splat::content::formats::fixture(stone, &fields, "").unwrap()
+    };
+    let good = "<!-- splat:rolls key=gems dice=1d2 -->\n\n| d2 | Gem |\n|---|---|\n| 1 | Ruby |\n| 2 | Opal |\n";
+    let bad = good.replace("| 2 | Opal |\n", "");
     let storm = "  type: event\n  when: 5 years ago\n  in: '[[Drowned Road]]'";
     let (dir, campaign) = campaign_with(&[
         (
@@ -225,6 +318,7 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             "NPCs/Rook.md",
             &rook("Rook", "  status: Missing\n  in: '[[Old Mill]]'"),
         ),
+        (stone, &sunstone("rare")),
         ("Events/Raid.md", &raid("  when: 3 years ago")),
         (
             "Events/Storm.md",
@@ -288,6 +382,13 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         ("a date", raids, raid(ago)),
         ("a loose date", raids, raid("  when: long ago")),
         ("a tag", port, harbour(many, docks)),
+        ("a table", port, harbour(one, good)),
+        ("a duplicate", old, mill(&bad)),
+        ("the first table goes", old, mill("Barrels.\n")),
+        ("the last table goes", port, harbour(one, docks)),
+        ("an item", stone, sunstone("uncommon")),
+        ("an item alias", at, rook("Rook", "aliases: [Sunstone]")),
+        ("the alias goes", at, rook("Rook", found)),
         ("a plain heading", port, harbour(one, boats)),
         ("a plain alias", port, harbour("aliases: [Port]\n", docks)),
         ("wrong properties", port, harbour("tags: [harbour\n", docks)),
@@ -350,6 +451,7 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         index.link_words();
         let changed = files.iter().map(|file| file.1.to_owned()).collect();
         let before = facts(&index, &words);
+        let loot = index.loot_sources();
         let next = index.followed(&changed).unwrap();
         assert_eq!(before, facts(&index, &words), "{what}: the old index stays");
         let fresh = ContentIndex::load(&modules, Some(&campaign)).unwrap();
@@ -357,6 +459,34 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             next.files_seen == fresh.files_seen,
             "{what}: the stamps follow"
         );
+        let sources = next.loot_sources();
+        assert_eq!(
+            sources,
+            fresh.loot_sources(),
+            "{what}: loot follows the file"
+        );
+        match what {
+            "words" | "a question" | "a status" | "a tag" => {
+                assert!(
+                    Arc::ptr_eq(&sources, &loot),
+                    "{what}: keep the loot sources"
+                );
+            }
+            "a table" | "the first table goes" => {
+                assert_eq!(sources.table("gems").unwrap().path, port);
+                assert!(sources.roll("gems").is_ok());
+            }
+            "a duplicate" => {
+                assert_eq!(sources.table("gems").unwrap().path, old);
+                assert!(sources.roll("gems").is_err());
+            }
+            "the last table goes" => assert!(sources.table("gems").is_none()),
+            "an item" => assert_ne!(sunstone_in(&sources).facts, sunstone_in(&loot).facts),
+            "an item alias" | "the alias goes" => {
+                assert_ne!(sunstone_in(&sources).link, sunstone_in(&loot).link)
+            }
+            _ => {}
+        }
         let (followed, loaded) = (facts(&next, &words), facts(&fresh, &words));
         for (key, expected) in &loaded {
             assert_eq!(followed.get(key), Some(expected), "{what}: {key}");
@@ -414,6 +544,69 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         let fresh = ContentIndex::load(&modules, Some(&campaign)).unwrap();
         assert_eq!(facts(&next, &words), facts(&fresh, &words));
     }
+    // A template repair while Splat keeps focus also clears that file from Lookup's faults.
+    let template = "Sessions/Templates/NPC.md";
+    let other = "Places/Quay.md";
+    for path in [template, other] {
+        splat_campaign::file_batch::outside::create(dir.path().join(path), [0xff]).unwrap();
+    }
+    let broken = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    let faults = |index: &ContentIndex| {
+        [template, other].map(|path| {
+            (
+                index.broken_world.iter().any(|(p, _)| p == path),
+                index.errors.iter().any(|message| message.contains(path)),
+            )
+        })
+    };
+    assert_eq!(faults(&broken), [(true, true); 2], "both unreadable files");
+    std::fs::write(dir.path().join(template), "## Their secret\n").unwrap();
+    let templates = [crate::session_notes::TEMPLATES.into()].into();
+    let repaired = broken.followed(&templates).unwrap();
+    assert_eq!(
+        faults(&repaired),
+        [(false, false), (true, true)],
+        "only Quay is unreadable"
+    );
+    assert!(repaired.template_hints.previews["npc"].is_ok());
+    std::fs::write(dir.path().join(template), [0xff]).unwrap();
+    let again = repaired.followed(&templates).unwrap();
+    assert_eq!(faults(&again), [(true, true); 2]);
+    assert_eq!(again.errors, broken.errors);
+    // Malformed properties affect the catalogue even with a readable template preview.
+    let bad = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
+    std::fs::write(dir.path().join(template), bad).unwrap();
+    let malformed = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    assert!(malformed.template_hints.previews["npc"].is_ok());
+    assert_eq!(faults(&malformed), [(true, true); 2]);
+    std::fs::write(dir.path().join(template), "## Their secret\n").unwrap();
+    let fixed = malformed.followed(&templates).unwrap();
+    assert_eq!(
+        faults(&fixed),
+        [(false, false), (true, true)],
+        "repaired properties"
+    );
+    std::fs::write(dir.path().join(template), bad).unwrap();
+    let broken = fixed.followed(&templates).unwrap();
+    assert_eq!(faults(&broken), [(true, true); 2]);
+    // The same repair outside the campaign never needs another catalogue read.
+    let away = tempfile::tempdir().unwrap();
+    let file = away.path().join("Templates/NPC.md");
+    splat_campaign::file_batch::outside::create(&file, [0xff]).unwrap();
+    let field = crate::session_notes::FOLDER_FIELD;
+    let text = splat::content::formats::patch_model(
+        &saved,
+        &[(field, Some(away.path().to_str().unwrap().into()))],
+    )
+    .unwrap();
+    put(dir.path(), "Campaign.md", &text);
+    let external = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    assert!(external.template_hints.previews["npc"].is_err());
+    std::fs::write(file, "## The quay\n").unwrap();
+    let followed = external.followed(&templates).unwrap();
+    assert!(followed.template_hints.previews["npc"].is_ok());
+    assert_eq!(followed.last_full_read, external.last_full_read);
+    assert_eq!(followed.errors, external.errors);
 }
 
 #[test]

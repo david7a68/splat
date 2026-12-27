@@ -56,8 +56,7 @@ impl Dialog {
 
     pub fn present(self, window: &Window, cx: &mut App) -> AnyElement {
         // The buttons of the page behind are not primary.
-        let mut safe = self.choices.safe.iter().rev();
-        let action = safe.find(|action| action.is_primary());
+        let action = self.choices.safe().rev().find(|action| action.is_primary());
         let owner = action.map_or(&self.id, |action| action.element_id());
         super::layer::of(window, cx).primary = Some(owner.clone());
         self.into_any_element()
@@ -96,10 +95,9 @@ impl RenderOnce for Dialog {
         let opened = window.use_keyed_state(child("opened"), cx, |_, _| false);
         // Give the keyboard to the first safe action.
         let mut choices = self.choices;
-        let safe_at = choices.safe.iter().position(|action| !action.is_primary());
+        let safe_at = choices.safe().position(|action| !action.is_primary());
         if let Some(at) = safe_at {
-            let action = choices.safe.remove(at).focus_handle(&safe);
-            choices.safe.insert(at, action);
+            choices.map_safe(at, |action| action.focus_handle(&safe));
         }
         if !*opened.read(cx) {
             opened.update(cx, |opened, _| *opened = true);

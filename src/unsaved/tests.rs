@@ -231,10 +231,12 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 mark: "Ice".into(),
                 day: 2,
             };
-            shell.update_app(|app| {
-                app.trackers
-                    .set_ticked(&(notice, ("Ice".into(), None, "Thaw".into(), 0)), false)
-            });
+            let change = crate::trackers::view::ChangeKey {
+                proposal: ("Ice".into(), None, "Thaw".into()),
+                occurrence: 0,
+                copies: 1,
+            };
+            shell.update_app(|app| app.trackers.set_ticked(&(notice, change), false));
             local("tracker-choices")
         }
     }
@@ -595,7 +597,11 @@ fn each_row_opens_its_own_work() {
                 "Your answer to When?",
                 "At dawn",
             ),
-            ("Thread · Ira · World", "Thread", "Ira owes a chart."),
+            (
+                "Thread · Ira · Session 2: Beta · World",
+                "Thread",
+                "Ira owes a chart.",
+            ),
             ("Taryn · Party", "Name", "Taryn"),
             ("Ira · Lookup", "Relationships", "Waits for"),
             ("Maren · Lookup", "NPC name", "Maren"),

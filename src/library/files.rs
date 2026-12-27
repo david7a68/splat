@@ -2,15 +2,24 @@
 use super::*;
 use splat_content::file_fault;
 
+/// Add folder and later acts on the copy must agree that this is a package folder.
+pub fn package_without_campaign(path: &Path) -> Result<Arc<content::Folder>, String> {
+    let folder = content::read_folder(path)?;
+    if folder.entries.iter().any(|entry| entry.kind == "campaign") {
+        return Err("This folder has a campaign. Choose the folder of one package.".into());
+    }
+    Ok(folder)
+}
+
 pub fn local_module(path: &Path) -> Result<Module, String> {
     let path = path.canonicalize().map_err(file_fault::on_read(path))?;
-    let folder = content::read_folder(&path)?;
-    let of_kind = |kind: &'static str| folder.entries.iter().filter(move |e| e.kind == kind);
-    let manifests: Vec<_> = of_kind("package").collect();
+    let folder = package_without_campaign(&path)?;
+    let manifests: Vec<_> = folder
+        .entries
+        .iter()
+        .filter(|e| e.kind == "package")
+        .collect();
     let manifest = match &manifests[..] {
-        _ if of_kind("campaign").next().is_some() => {
-            Err("This folder has a campaign. Choose the folder of one package.".into())
-        }
         [] => {
             let unread = crate::content_workspace::unread_manifest(&folder, &path);
             let mut faults = crate::content_workspace::folder_faults(&folder);

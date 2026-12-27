@@ -57,7 +57,8 @@ use serde_yaml_ng::{Mapping, Value};
 use splat::character::stable_id;
 use splat::content::links::with_edits;
 use splat::content::{
-    Entry, Reference, art::FORMATS, overrides::Overrides, resource_key, written::Written as Read,
+    Entry, Reference, art::FORMATS, hidden, overrides::Overrides, resource_key,
+    written::Written as Read,
 };
 use splat_campaign::file_batch as batch;
 use splat_campaign::timeline;
@@ -197,11 +198,6 @@ pub fn image_words(found: &ImageFound, target: &str, name: impl Fn(&str) -> Stri
             format!("(Image not found: {})", name(target))
         }
     }
-}
-
-pub(crate) fn hidden(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
 }
 
 pub fn scan_reaches(root: &Path, folder: &Path) -> bool {
@@ -697,6 +693,15 @@ pub fn status_words(entry: &Entry) -> String {
     crate::design::reader::human_label(status(entry).trim())
 }
 
+/// A name in a list or a link needs only the status that is unusual.
+pub fn status_beside_name(entry: &Entry) -> String {
+    let status = status_words(entry);
+    if status == "Alive" && world_type(entry) == WorldType::NPC {
+        return String::new();
+    }
+    status
+}
+
 pub fn status(entry: &Entry) -> &str {
     world_field(entry, "status")
         .and_then(Value::as_str)
@@ -1008,7 +1013,7 @@ pub(crate) fn campaign_template<'a>(
     if kind.is_none() {
         return None;
     }
-    index.template_hints.get(&template_name(kind))
+    index.template_hints.previews.get(&template_name(kind))
 }
 
 /// A template may change after the preview. Its next read can resolve this
@@ -1119,7 +1124,7 @@ fn typed_text(
     let folder =
         sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
     let refused = |why| CreateError::Template(kind.clone(), why);
-    let template = by_type(&folder)
+    let template = by_type(&folder, campaign)
         .remove(&template_name(kind))
         .transpose()
         .map_err(refused)?;
@@ -1247,22 +1252,30 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
     let entry = &item.entry;
     let mut problems = Vec::new();
     let mut add = |words: String| problems.push(words);
-    let lost = |key| reader_field(entry, key).is_some() && index.world_target(entry, key).is_none();
+    // Keep the count in view even when the list must cut a long field name.
+    let matches = |label: &str, count: usize| format!("{count} matches · {label}");
+    let ambiguous = |label: &str, value: &Value| match index.name_choice(value) {
+        Some(crate::lookup::card::Destination::Several { files, .. }) => {
+            Some(matches(label, files.len()))
+        }
+        _ => None,
+    };
     if reader_field(entry, "in").is_some() && index.place_of(entry.id).is_none() {
         match index.place_choices(entry.id).len() {
             0 if only_text(entry, "in", index) => {}
             0 => add("Place not found".into()),
-            count => add(format!("Place has {count} matches")),
+            count => add(matches("Place", count)),
         }
     }
-    if lost("home") {
-        add("Home base not found".into());
+    for (key, label) in [("home", "Home base"), ("creature", "Stat block")] {
+        if let Some(value) = reader_field(entry, key)
+            && index.world_target(entry, key).is_none()
+        {
+            add(ambiguous(label, value).unwrap_or_else(|| format!("{label} not found")));
+        }
     }
     if index.in_place_loop(entry.id) {
         add("Place loop".into());
-    }
-    if lost("creature") {
-        add("Stat block not found".into());
     }
     let (kind, found) = (world_type(entry), index.groups_of(entry));
     for (at, value) in link_values(entry, "part_of").iter().enumerate() {
@@ -1271,12 +1284,13 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
             _ => index.world_value_target(value),
         };
         if target.is_none() && !empty_optional(value) {
-            add("Group not found".into());
+            add(ambiguous("Group", value).unwrap_or_else(|| "Group not found".into()));
         }
     }
     related::each_relationship(entry, index, |key, _, target| {
-        if target.is_none() {
-            add(format!("{} link not found", link_label(key, &kind)));
+        if let Err(value) = target {
+            let label = link_label(key, &kind);
+            add(ambiguous(label, value).unwrap_or_else(|| format!("{label} link not found")));
         }
     });
     let count = problems.len();
@@ -1484,6 +1498,10 @@ fn removed_creation(path: &Path, removed: batch::Written<Vec<u8>>) -> Result<(),
 
 /// Removes a note that a link made, while it is as Splat wrote it.
 pub fn unmake(campaign: &Campaign, made: &MadeNote) -> Result<(), UnmakeError> {
+    campaign
+        .read_folder()
+        .and_then(|folder| folder.other_campaigns.check_destination(&made.relative))
+        .map_err(UnmakeError::Retry)?;
     let boards = crate::canvas::stamps(&campaign.path).map_err(UnmakeError::Retry)?;
     let entry = Entry::parse(&made.relative, made.text())
         .unwrap_or_else(|_| note_entry(&made.relative, &made.name, String::new()));
@@ -1521,6 +1539,9 @@ pub fn entry_path_problem(index: &ContentIndex, relative: &str) -> Option<String
         return Some(problem);
     }
     let unread = index.broken_world.iter().any(|(path, _)| path == relative);
+    if let Err(why) = index.other_campaigns.check_destination(relative) {
+        return Some(why);
+    }
     (unread || index.campaign_file(campaign.id, relative).is_some())
         .then(|| format!("{relative}{TAKEN_ENTRY_NAME}"))
 }
@@ -1547,6 +1568,16 @@ pub fn destination(index: &ContentIndex, name: &str, kind: &WorldType) -> Result
     Ok(relative)
 }
 
+/// A failed root read still permits explicit Create at a free path and
+/// the placement of that note. Neither file may be in a nested campaign.
+pub fn check_explicit_create((id, root): (Uuid, &Path), file: &str) -> Result<(), String> {
+    let owners = splat::content::campaign_paths(root, id, file)?;
+    if owners.contains(file) {
+        owners.check_destination(file)?;
+    }
+    Ok(())
+}
+
 pub fn planned_entry(
     campaign: &Campaign,
     index: Option<&ContentIndex>,
@@ -1568,6 +1599,36 @@ pub fn planned_entry(
     }
     if note_path(&campaign.path, &relative)?.exists() {
         return Err(format!("{relative}{TAKEN_ENTRY_NAME}"));
+    }
+    let index =
+        index.filter(|i| i.campaign.as_ref().map(Campaign::place) == Some(campaign.place()));
+    if let Some(index) = index {
+        index.other_campaigns.check_destination(&relative)?;
+        // Check for a newly synced campaign in a subfolder. A failed read of
+        // the open root still allows an explicit Create at a free path.
+        for folder in Path::new(&relative).ancestors().skip(1) {
+            if folder.as_os_str().is_empty() {
+                break;
+            }
+            let file = campaign.path.join(folder).join("Campaign.md");
+            if Stamp::at(&file).is_none_or(|now| index.stamp_of(&file) == Some(now)) {
+                continue;
+            }
+            let name = indexed_path(&campaign.path, &file);
+            let text = file_fault::read_note(&campaign.path, &name)?;
+            if splat::content::another_campaign(campaign.id, &name, &text) {
+                return Err(format!(
+                    "{name} changed. Check the campaign folder before creating {relative}."
+                ));
+            }
+        }
+        check_explicit_create(campaign.place(), &relative)?;
+    } else {
+        // The link picker can open before the campaign's index is ready.
+        campaign
+            .read_folder()?
+            .other_campaigns
+            .check_destination(&relative)?;
     }
     Ok(relative)
 }
@@ -1749,6 +1810,7 @@ fn create_at(
             .1
             .into_act()
     };
+    splat::content::campaign_note_written(&campaign.path, campaign.id, &relative);
     let id = if kind.is_none() {
         note_id(&relative)
     } else {

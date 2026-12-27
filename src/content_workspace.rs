@@ -4,7 +4,7 @@ use crate::{
     campaigns::Campaigns,
     file_act::{Wrote, save_entry, writable},
     file_batch::{Change, FileAct, held},
-    library::{OwnerKey, note_path, note_path_rule, note_text},
+    library::{OwnerKey, note_path, note_path_rule, note_text, package_without_campaign},
     persistence::{Campaign, Module, old_names_after},
 };
 use petgraph::graphmap::DiGraphMap;
@@ -302,7 +302,7 @@ impl NewIdentities {
         campaign: &Campaign,
         may_change: impl FnOnce(&[PathBuf]) -> Result<(), String>,
     ) -> Result<(ContentEdits, Vec<String>, Vec<String>), String> {
-        let copy = content::read_folder(copy)?;
+        let copy = package_without_campaign(copy)?;
         let there: BTreeSet<_> = copy.entries.iter().map(|entry| entry.id).collect();
         let made = self.edits.files.iter().zip(&self.redirects.replacements);
         let gone = made.filter(|(_, id)| !there.contains(id));
@@ -326,8 +326,12 @@ impl NewIdentities {
             }
         }
         let unread = folder.errors.iter().map(|error| error.path.clone());
-        let paths = files.iter().map(|(root, path, ..)| root.join(path));
-        may_change(&paths.collect::<Vec<_>>())?;
+        let paths: Vec<_> = files
+            .iter()
+            .map(|(root, path, ..)| root.join(path))
+            .collect();
+        may_change(&paths)?;
+        campaign.check_files(paths.iter().map(PathBuf::as_path))?;
         Ok((ContentEdits::write(files)?, names, unread.collect()))
     }
 }
@@ -393,7 +397,11 @@ impl PackageCopy {
         let root = root
             .canonicalize()
             .map_err(splat_content::file_fault::on_read(root))?;
-        let folder = content::read_folder(&root)?;
+        let folder = if kind == "package" {
+            package_without_campaign(&root)?
+        } else {
+            content::read_folder(&root)?
+        };
         let entries = &folder.entries;
         if let Some(error) = folder.errors.first() {
             return Err(format!(
@@ -458,12 +466,16 @@ impl PackageCopy {
         })
     }
 
-    pub fn undo(&self) -> Result<(), String> {
-        self.notes.edits.undo()
+    pub(crate) fn undo_campaign(&self, campaigns: &Campaigns) -> Result<(), String> {
+        campaigns.still_open(&Some((self.module.id, self.module.path.clone())))?;
+        let edits = &self.notes.edits;
+        let paths = edits.files.iter().map(|(_, path)| Path::new(path));
+        content::check_campaign_files(&self.module.path, self.module.id, paths)?;
+        edits.undo()
     }
 
     pub fn roll_back(&self, error: String) -> String {
-        match self.undo() {
+        match self.notes.edits.undo() {
             Ok(()) => error,
             Err(words) => format!("{error} {words}"),
         }
@@ -627,6 +639,12 @@ pub struct ManifestWrite {
 
 impl ManifestWrite {
     pub fn restore_campaign(campaign: &Campaign, path: &str, text: &str) -> Result<Self, String> {
+        let folder = campaign.read_folder()?;
+        folder.other_campaigns.check_destination(path)?;
+        if campaign_manifest_in(&folder, None)?.is_some() {
+            let reload = crate::design::RELOAD;
+            return Err(format!("The campaign already has a Campaign.md. {reload}."));
+        }
         Self::save(&campaign.path, path, None, text)
     }
 
@@ -755,22 +773,48 @@ pub fn destinations(
     let Some(entry) = found.filter(|entry| entry.id == campaign) else {
         let to = campaign_package::Destinations::new(campaign, Vec::new());
         return Ok(to.hold_returns(
-            "Campaign.md is missing. Restore it to check the package choices.".into(),
-            BTreeSet::new(),
+            Some("Splat cannot find a Campaign.md with this campaign’s ID. Check the file or restore it.".into()),
+            BTreeMap::new(),
         ));
     };
     let document = CampaignDocument::load(&campaign_metadata(&entry, root)?)?;
     let whole = |choice: &PackageSelection| {
         choice.selection == Selection::All && choice.package.id.is_some()
     };
-    let catalogue = (!document.selections.iter().all(whole))
-        .then(|| Catalogue::load(modules, None).ok())
+    let load = std::cell::LazyCell::new(|| Catalogue::load(modules, None).ok());
+    let faults = content::list_formats::package_faults(&document.text, &document.path, |name| {
+        load.as_deref()
+            .is_some_and(|all| all.packages().is_package(name))
+    });
+    let catalogue = (!faults.names.is_empty() || !document.selections.iter().all(whole))
+        .then(|| load.as_deref())
         .flatten();
     let empty = content::formats::Readable::default();
-    let names = catalogue.as_deref().map_or(&empty, Catalogue::packages);
+    let names = catalogue.map_or(&empty, Catalogue::packages);
     let (selections, missing) = resolve_packages(&document.selections, names);
-    let enabled: Option<Vec<Reference>> = catalogue.as_ref().map(|catalogue| {
+    let mut answers = faults.ids;
+    // CampaignDocument rejects duplicate task IDs and duplicate name-only labels.
+    let mut uncertain = |id: Uuid, name: &str, why: String| {
+        let line = faults
+            .only_lines
+            .get(&id.to_string())
+            .or_else(|| faults.only_lines.get(name));
+        let file = &document.path;
+        let at = line.map_or_else(|| file.clone(), |line| format!("{file}, line {line}"));
+        answers
+            .entry(id)
+            .or_default()
+            .get_or_insert_with(|| format!("{at}. {why}"));
+    };
+    let enabled: Option<Vec<Reference>> = catalogue.map(|catalogue| {
         let closure = catalogue.closure(&selections, document.campaign.id);
+        for (id, (name, entry)) in closure.unresolved {
+            uncertain(
+                id,
+                &name,
+                format!("Check “{entry}” under Only for “{name}”."),
+            );
+        }
         closure
             .direct
             .iter()
@@ -788,6 +832,14 @@ pub fn destinations(
             let only = match &selection.selection {
                 Selection::All => None,
                 Selection::Selected { entries } => Some(enabled.clone().unwrap_or_else(|| {
+                    if !entries.is_empty() {
+                        uncertain(
+                            module.id,
+                            selection.display_name(),
+                            "Splat could not check the entries under Only. Reload the packages."
+                                .into(),
+                        );
+                    }
                     entries
                         .iter()
                         .filter_map(|entry| entry.reference().ok())
@@ -808,34 +860,40 @@ pub fn destinations(
         .iter()
         .filter_map(|choice| choice.package.words().2)
         .collect();
-    if named.is_empty() {
-        return Ok(to);
-    }
-    // A task with an ID takes precedence even if unticked. Only a real manifest
-    // can rule out an alias, even if another package has that name too.
-    let explicit = document
-        .selections
-        .iter()
-        .flat_map(|choice| choice.not.iter().copied());
-    let other = modules.iter().filter(|module| {
-        catalogue
-            .as_ref()
-            .is_some_and(|all| all.files.contains_key(&module.id))
-            && missing.iter().all(|name| !names.can_mean(name, module.id))
-    });
-    let known = explicit.chain(other.map(|module| module.id)).collect();
-    let why = if missing.is_empty() {
+    let why = if named.is_empty() {
+        None
+    } else if missing.is_empty() {
         let names = named.join("”, “");
-        format!(
-            "Splat cannot read this definition’s package. Restore it to check “{names}” in Campaign.md."
-        )
+        Some(format!(
+            "Restore this definition’s package or add package IDs in Campaign.md for “{names}”."
+        ))
     } else {
         let missing = missing.join("”, “");
-        format!(
+        Some(format!(
             "Splat cannot match “{missing}” in Campaign.md to one package. Check the name or add the package."
-        )
+        ))
     };
-    Ok(to.hold_returns(why, known))
+    // An ID takes precedence even if unticked. Only a real manifest can rule out
+    // an alias, even if another package has that name too.
+    for id in document.selections.iter().flat_map(|choice| &choice.not) {
+        answers.entry(*id).or_default();
+    }
+    let readable = |id: &Uuid| catalogue.is_some_and(|all| all.files.contains_key(id));
+    for id in modules.iter().map(|module| module.id).filter(readable) {
+        answers.entry(id).or_insert_with(|| {
+            let matches = |name: &str| names.can_mean(name, id);
+            for (name, why) in &faults.names {
+                if name.as_deref().is_none_or(matches) {
+                    return Some(why.clone());
+                }
+            }
+            why.as_ref()
+                .filter(|_| missing.iter().any(|name| matches(name)))
+                .cloned()
+        });
+    }
+    let other = faults.names.first().map(|(_, why)| why.clone()).or(why);
+    Ok(to.hold_returns(other, answers))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1680,11 +1738,16 @@ impl Catalogue {
                             Ok(id) if self.entries[&id].owner == module.id => {
                                 result.direct.insert(id);
                             }
-                            _ => result.errors.push(format!(
-                                "Selected entry unavailable in {}: {}",
-                                module.name,
-                                reference.label()
-                            )),
+                            _ => {
+                                let label = reference.label();
+                                result.errors.push(format!(
+                                    "Selected entry unavailable in {}: {label}",
+                                    module.name,
+                                ));
+                                result.unresolved.entry(module.id).or_insert_with(|| {
+                                    (selection.display_name().to_owned(), label)
+                                });
+                            }
                         }
                     }
                 }
@@ -1852,6 +1915,8 @@ impl Edges {
 #[derive(Default)]
 pub struct Closure {
     selection_errors: usize,
+    /// The first unresolved choice in each package, as named in the campaign.
+    unresolved: BTreeMap<Uuid, (String, String)>,
     faults: BTreeMap<Uuid, Vec<LinkFault>>,
     broken: HashMap<Uuid, BTreeSet<String>>,
     pub missing_dependencies: Vec<MissingDependency>,
@@ -2517,8 +2582,14 @@ fn selections_of(entry: &Entry) -> Result<Vec<PackageSelection>, String> {
     }
 }
 
-pub fn check_destination(root: &Path, id: Uuid, private: bool) -> Result<(), String> {
+pub fn check_destination(
+    root: &Path,
+    id: Uuid,
+    private: bool,
+    relative: &str,
+) -> Result<(), String> {
     let folder = content::read_campaign(root, private.then_some(id))?;
+    folder.other_campaigns.check_destination(relative)?;
     let (kind, file) = if private {
         ("campaign", "Campaign.md")
     } else {
@@ -3158,6 +3229,7 @@ impl CopyPlan {
         Ok(Made {
             act,
             root: self.root.clone(),
+            destination: None,
             campaign: None,
             choice: None,
         })
@@ -3191,6 +3263,8 @@ impl CopyPlan {
 pub struct Made {
     act: FileAct<Option<String>, String>,
     root: PathBuf,
+    /// A copy may go to a different campaign than the one that is open.
+    destination: Option<Uuid>,
     campaign: OpenAt,
     choice: Option<ChoiceWrite>,
 }
@@ -3200,10 +3274,19 @@ impl Made {
         &self.act
     }
 
-    pub fn new(act: FileAct<Option<String>, String>, root: &Path, campaigns: &Campaigns) -> Self {
+    pub fn new(
+        act: FileAct<Option<String>, String>,
+        root: &Path,
+        owner: OwnerKey,
+        campaigns: &Campaigns,
+    ) -> Self {
         Self {
             act,
             root: root.to_owned(),
+            destination: match owner {
+                OwnerKey::Campaign(id) => Some(id),
+                _ => None,
+            },
             campaign: campaigns.open_at(),
             choice: None,
         }
@@ -3225,10 +3308,15 @@ impl Made {
 
     pub fn undo(&self, campaigns: &Campaigns) -> Result<(), String> {
         campaigns.still_open(&self.campaign)?;
+        let mut paths = Vec::new();
         for file in self.act.files() {
             let relative = file.path.strip_prefix(&self.root).ok();
-            let relative = relative.and_then(Path::to_str);
-            note_path(&self.root, relative.unwrap_or_default())?;
+            let relative = relative.and_then(Path::to_str).unwrap_or_default();
+            note_path(&self.root, relative)?;
+            paths.push(Path::new(relative));
+        }
+        if let Some(id) = self.destination {
+            content::check_campaign_files(&self.root, id, paths.into_iter())?;
         }
         let Some(choice) = &self.choice else {
             return self.act.undo();
@@ -3388,6 +3476,17 @@ mod tests {
         assert!(copy.is_err_and(|why| why.contains("Broken.md")));
         let kept = fs::read_to_string(temp.path().join("Package.md")).unwrap();
         assert_eq!(kept, manifest);
+
+        // A campaign can arrive after Add folder and before Add package.
+        let other = note_text("Other", "campaign", Some("other"));
+        fs::write(&path, &other).unwrap();
+        let copy = PackageCopy::write_owner(temp.path(), "Copy", "package");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            other,
+            "the copy changed a campaign ID"
+        );
+        assert!(copy.is_err_and(|why| why.contains("campaign")));
     }
 
     fn test_module(path: &Path) -> (Module, String) {
@@ -4543,6 +4642,7 @@ mod tests {
         let file = campaign_root.join("Campaign Package/Package.md");
         let before = fs::read(&file).unwrap();
         let held = |modules: &[Module], why: &str| {
+            let words = fs::read(&manifest).ok();
             let to = routes(modules);
             let row = review(&to).unwrap();
             assert_eq!(
@@ -4560,6 +4660,7 @@ mod tests {
             assert_eq!(applied.done(), 0);
             assert_eq!(applied.lines()[0].outcome, campaign_package::Outcome::Stale);
             assert_eq!(fs::read(&file).unwrap(), before);
+            assert_eq!(fs::read(&manifest).ok(), words);
         };
         choose("- [x] P");
         held(&[], "“P”");
@@ -4579,7 +4680,7 @@ mod tests {
             note_text("Old", "campaign", Some("old")),
         )
         .unwrap();
-        held(&modules, "Campaign.md");
+        held(&modules, "Campaign.md with this campaign’s ID");
         choose("- [x] P");
         assert!(review(&routes(&modules)).is_none());
 
@@ -4594,7 +4695,10 @@ mod tests {
         // Another registered match does not rule out the absent package.
         let guide =
             crate::library::create_module(&root.path().join("guide"), "Guide", "guide").unwrap();
-        held(&[modules[0].clone(), guide], "“Guide”");
+        held(
+            &[modules[0].clone(), guide],
+            "add package IDs in Campaign.md for “Guide”",
+        );
         choose("- [x] P");
         held(&modules, "“P”");
         choose(&format!("- [x] Guide\n- [x] P ^{package}"));
@@ -4609,6 +4713,269 @@ mod tests {
         held(&modules, "“Guide”");
         fs::write(&path, readable).unwrap();
         assert!(review(&routes(&modules)).is_none());
+
+        // A bad task is not a decision to give up its package.
+        let other = crate::library::create_module(&root.path().join("other"), "Q", "q").unwrap();
+        let q = other.id;
+        let both = [modules[0].clone(), other];
+        for tasks in [
+            "- [x] P ^not-a-uuid".to_owned(),
+            "- [?] P".to_owned(),
+            "- [x ] P".to_owned(),
+            "- [ x] P".to_owned(),
+            "- [x]] P".to_owned(),
+            "- [x]] [[P]]".to_owned(),
+            "- [[x] P".to_owned(),
+            "- [[x] [[P]]".to_owned(),
+            "- [[x] [[Guide]]".to_owned(),
+            "- [[x] [[P]] ^bad".to_owned(),
+            "- [[x] [[Guide|Shown]]".to_owned(),
+            "- [[x]] P".to_owned(),
+            "- [[x]] [[Guide]]".to_owned(),
+            "- [x]] Old name ^bad".to_owned(),
+            format!("- [x]] Old name ^{package}"),
+            "- [x ] P ^bad".to_owned(),
+            "- x] P".to_owned(),
+            "- [x [[Guide]]".to_owned(),
+            "- [ x [[Guide]]".to_owned(),
+            "- [x]P".to_owned(),
+            // A checked box can still have a broken link or a damaged separator.
+            "- [x] [[P]".to_owned(),
+            "- [x] [Guide]]".to_owned(),
+            "- [x] ] P".to_owned(),
+            "- [x] [[Guide|Shown]".to_owned(),
+            "- [x] [[P]]]".to_owned(),
+            "- [x] [[P]]~".to_owned(),
+            r"- [x]\ P".to_owned(),
+            "- [x]x P".to_owned(),
+            "* [X]é Guide".to_owned(),
+            "- [x]$ [[Guide]]".to_owned(),
+            "- [x]~P".to_owned(),
+            // A second mark or an escaped box is still a damaged choice.
+            "- - [x] P".to_owned(),
+            "[- [x] P".to_owned(),
+            "-[ [x] [[Guide]]".to_owned(),
+            "- .[x] P".to_owned(),
+            r"- \[x] P".to_owned(),
+            r"- \[x\] [[Guide]]".to_owned(),
+            "- a[X] [[P]]".to_owned(),
+            "- – [X] Guide".to_owned(),
+            ". [x] P".to_owned(),
+            "1. [x] [[Guide]]".to_owned(),
+            "> - [x] P".to_owned(),
+            format!("> - [x] Old label ^{package}"),
+            format!("1) [X] Q ^{package}"),
+            format!(". [x] Q ^{package}"),
+            "-[x] P".to_owned(),
+            "*\t[X] Guide".to_owned(),
+            "[x] P".to_owned(),
+            "[X] [[Guide]]".to_owned(),
+            format!("[x] Old name ^{package}"),
+            "- (x) P".to_owned(),
+            "- {x} P".to_owned(),
+            "* (X) [[Guide]]".to_owned(),
+            "+ {X} Guide".to_owned(),
+            "- [x] P^bad".to_owned(),
+            format!("- [x] P {package}"),
+            format!("- [x] Old name {package}"),
+            format!("- [x] [[Guide]] {package}"),
+            format!("- [x] P^{package}"),
+            format!("- [x] Old name^{package}"),
+            "- [x P".to_owned(),
+            "- [[Guide]]".to_owned(),
+            "- [?] Q\n- [?] P".to_owned(),
+            "- [x]".to_owned(),
+            format!("- [ ] P ^{package}\n- [x] P ^{package}"),
+            format!("- [?] Old name ^{package}"),
+            format!("- [x] Q ^{q}\n- [?] Guide"),
+            format!("- [x] P ^{package}\n  - Only: [[unclosed"),
+            // A valid link can still be missing or in another package.
+            format!("- [x] P ^{package}\n  - Only: [[Neded]]"),
+            "- [x] Guide\n  - Only: [[Other]], [[Neded]]".to_owned(),
+            format!("- [x] P ^{package}\n  - Only: [[{q}]]"),
+            format!("- [x] P ^{package}\n  - Only: [[{}]]", Uuid::new_v4()),
+            "- [x] P\n  - Only: [No such item](splat:p:items/lost)".to_owned(),
+        ] {
+            choose(&tasks);
+            let line = head.lines().count() + 2 + tasks.lines().count();
+            held(&both, &format!("Campaign.md, line {line}."));
+        }
+        choose("- [x] Guide ^damaged");
+        held(&[], "Campaign.md, line");
+        choose(&format!("- [ ] P ^{package}\n- [?] Guide"));
+        assert_eq!(review(&routes(&[])).as_ref(), Some(&back));
+        for tasks in [
+            "- [ ] P ^damaged".to_owned(),
+            format!("- [ ] P ^{package}\n  - Only: [[unclosed"),
+            format!("- [ ] P ^{package}\n  - Only: [[Neded]]"),
+            format!("- [x] P ^{package}\n  - Only: [[Other]]"),
+            format!("- [x] P ^{package}\n  - Only:"),
+            format!("- [x] P ^{package}\n  - Only: [[Other]]\n- [x] Q ^{q}\n  - Only: [[Neded]]"),
+            format!("- [x] Guide\n  - Only: [[Neded]]\n- [ ] P ^{package}"),
+            "- [?] Q".to_owned(),
+            "- [x] Unrelated ^bad".to_owned(),
+            "- [x ] Q".to_owned(),
+            "- x] Q".to_owned(),
+            "- [x [[Q]]".to_owned(),
+            "- [?] [[Q|P]]".to_owned(),
+            "- [?] [[Q|[P] guide]]".to_owned(),
+            format!("- [[x] [[P]] ^{q}"),
+            "- [?] [[Unrelated]]".to_owned(),
+            "- [x] [[Unrelated]]".to_owned(),
+            "- [x] [[Q|[P] guide]]".to_owned(),
+            "- [ ] [[P]".to_owned(),
+            r"- [x]\ Q".to_owned(),
+            "- [x]$ [[Q]]".to_owned(),
+            format!("- [x] [[P] ^{q}"),
+            format!(r"- [x]\ P ^{q}"),
+            format!("- [ ] P ^{package}\n- [x] [[Guide]"),
+            "- See [[Notes]]".to_owned(),
+            "- See [[P]]".to_owned(),
+            "- [[Notes]] today".to_owned(),
+            "- **See** [Notes](P)".to_owned(),
+            "- See [x](P)".to_owned(),
+            "- See [[x]] today".to_owned(),
+            "- - [ ] P".to_owned(),
+            "- - [x] Q".to_owned(),
+            r"- \[x\] [[Q|P]]".to_owned(),
+            r"- \[ \] P".to_owned(),
+            ". [x] Q".to_owned(),
+            "2. [x] Q".to_owned(),
+            "1. [x](P)".to_owned(),
+            "> - [ ] P".to_owned(),
+            format!("- .[x] P ^{q}"),
+            format!("> - [x] P ^{q}"),
+            format!("- [ ] P ^{package}\n- - [x] P"),
+            format!("- [x]] P ^{q}"),
+            format!("- [ ] P ^{package}\n- [[x] P"),
+            "-[x] Q".to_owned(),
+            "-[ ] P".to_owned(),
+            "See -[x] P".to_owned(),
+            "[x] Q".to_owned(),
+            "- (x) Q".to_owned(),
+            "- {x} [[Q]]".to_owned(),
+            "- (one) P".to_owned(),
+            "[ ] P".to_owned(),
+            "See [x] P".to_owned(),
+            "[x](P)".to_owned(),
+            "## Notes\n[x] P".to_owned(),
+            format!("- [ ] P ^{package}\n[x] Guide"),
+            format!("- (x) P ^{q}"),
+            "- [ ] P^bad".to_owned(),
+            format!("- [x] P {q}"),
+            format!("- [ ] P {package}"),
+            format!("- [x] P^{q}"),
+            format!("- [x] Q^{q}"),
+            format!("- [ ] P ^{package}\n- [x ] Guide"),
+            format!("- [ ] Q ^{q}\n- [x] Q ^{q}"),
+            format!("- [?] P ^{q}\n- [ ] P ^{package}"),
+        ] {
+            choose(&tasks);
+            assert_eq!(review(&routes(&both)).as_ref(), Some(&back), "{tasks}");
+        }
+        choose(&format!("- [x] P ^{package}\n- [x] Q ^damaged"));
+        let active = routes(&both);
+        assert!(active.lists("item:needed"));
+        assert!(review(&active).is_none());
+        choose(&format!("- [x] [[Old name] ^{package}"));
+        assert!(review(&routes(&both)).is_none());
+
+        // Q has the same label on a separate task with its own ID.
+        choose(&format!(
+            "- [x] Absent\n- [x] Guide\n  - Only: [[Neded]]\n- [x] Guide ^{q}\n  - Only: [[Other]]"
+        ));
+        let line = head.lines().count() + 5;
+        held(
+            &both,
+            &format!("Campaign.md, line {line}. Check “[[Neded]]” under Only for “Guide”."),
+        );
+
+        // A real name can begin with a round tick.
+        let book =
+            crate::library::create_module(&root.path().join("round"), "(x) P", "round").unwrap();
+        let books = [both[0].clone(), book];
+        for task in ["- (x) P", "- [x] (x) P"] {
+            choose(task);
+            assert_eq!(review(&routes(&books)).as_ref(), Some(&back), "{task}");
+        }
+
+        // The unavailable entry does not undo a valid direct choice or its requirements.
+        for entry in ["Needed", "Chosen"] {
+            choose(&format!(
+                "- [x] P ^{package}\n  - Only: [[{entry}]], [[Neded]]"
+            ));
+            let to = routes(&both);
+            assert!(to.lists("item:needed"));
+            assert!(review(&to).is_none());
+        }
+
+        // A replaced folder can stop the catalogue from checking Chosen's requirements.
+        #[cfg(unix)]
+        {
+            let path = root.path().join("linked");
+            std::os::unix::fs::symlink(folder, &path).unwrap();
+            let linked = [Module {
+                path,
+                ..modules[0].clone()
+            }];
+            choose(&format!("- [x] P ^{package}\n  - Only: [[{chosen}]]"));
+            held(&linked, "could not check the entries under Only");
+            choose(&format!("- [x] P ^{package}\n  - Only: [[{needed}]]"));
+            assert!(routes(&linked).lists("item:needed"));
+            choose(&format!("- [x] P ^{package}\n  - Only:"));
+            assert_eq!(review(&routes(&linked)).as_ref(), Some(&back));
+        }
+
+        // A second match for the same name puts the route in doubt until the DM clarifies it.
+        let copy = both[1].path.join("Needed.md");
+        let duplicate = Uuid::new_v4();
+        fs::write(
+            copy,
+            fixture(&format!(
+                "splat_id: {duplicate}\nsplat_kind: item\nsplat_name: Needed\nsplat_item:\n  category: gear\n"
+            )),
+        )
+        .unwrap();
+        choose(&format!("- [x] P ^{package}\n  - Only: [[Needed]]"));
+        held(&both, "Campaign.md, line");
+        choose(&format!("- [x] P ^{package}\n  - Only: [[{needed}]]"));
+        assert!(review(&routes(&both)).is_none());
+
+        // Brackets can be part of a real name, even after a damaged tick.
+        let book = crate::library::create_module(&root.path().join("folio"), "Book [II]", "folio")
+            .unwrap();
+        let books = [both[0].clone(), book];
+        for task in [
+            "- [?] Book [II]",
+            "- [?] [[Book [II]]]",
+            "- [x] Book [II]",
+            "- [x] [[Book [II]]]",
+            "- [x]Book [II]",
+        ] {
+            choose(task);
+            assert_eq!(review(&routes(&books)).as_ref(), Some(&back), "{task}");
+            // P is still unrelated if this campaign's other book is not registered here.
+            assert_eq!(review(&routes(&modules)).as_ref(), Some(&back), "{task}");
+        }
+
+        // A real package name can end in another package’s ID.
+        let name = format!("Book {package}");
+        let edition =
+            crate::library::create_module(&root.path().join("edition"), &name, "edition").unwrap();
+        choose(&format!("- [x] {name}"));
+        assert_eq!(
+            review(&routes(&[both[0].clone(), edition])).as_ref(),
+            Some(&back)
+        );
+
+        // A caret can be part of a real package name.
+        let literal =
+            crate::library::create_module(&root.path().join("book"), "P^bad", "book").unwrap();
+        choose("- [x] P^bad");
+        assert_eq!(
+            review(&routes(&[both[0].clone(), literal])).as_ref(),
+            Some(&back)
+        );
     }
 
     #[test]
@@ -4727,7 +5094,10 @@ mod tests {
                 "Shared/Package.md is the file of a package. Move its folder out of this campaign folder.",
             ]
         );
-        assert_eq!(check_destination(temp.path(), campaign.id, true), Ok(()));
+        assert_eq!(
+            check_destination(temp.path(), campaign.id, true, "Older/Guard.md"),
+            Ok(())
+        );
         let check_library = || {
             let library = crate::library::load_all(&[], Some(&campaign)).unwrap();
             let mut paths = library.notes.iter().map(|note| note.path.as_str());

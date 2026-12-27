@@ -639,10 +639,23 @@ impl Encounters {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static REPAIR_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn duplicate_repairs(index: &ContentIndex, words: &str) -> Vec<DuplicateRepair> {
     let mut seen = BTreeSet::new();
     let mut repairs = Vec::new();
-    for item in &index.items {
+    let files = index.duplicate_world.keys();
+    let mut copies: Vec<_> = files
+        .filter_map(|path| index.at_location(Folder::Campaign, path))
+        .collect();
+    copies.sort_unstable();
+    for at in copies {
+        #[cfg(test)]
+        REPAIR_VISITS.set(REPAIR_VISITS.get() + 1);
+        let item = &index.items[at];
         let entry = &item.entry;
         let fights = || entry.kind == "world" && crate::world::fights(entry);
         if !entry.name.to_lowercase().contains(words) || !(entry.kind == "creature" || fights()) {

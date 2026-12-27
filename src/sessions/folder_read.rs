@@ -3,11 +3,13 @@
 use super::page::{old_notes::OldNotes, plain_words};
 use crate::design::memo::{Changed, Revised};
 use crate::matching::{cut_from, find_ignoring_case};
+use crate::persistence::Campaign;
 use splat_campaign::file_batch::{Print, owned::Owned};
 use splat_content::file_fault::FileFault;
 use splat_content_ui::content_workspace::repair_problem;
 use splat_content_ui::session_notes::{
-    NOTE_PATHS, Note, each_note_path, known_notes, order_notes, parse_note, unreadable_note,
+    CampaignFolders, NOTE_PATHS, Note, each_note_path, known_notes, order_notes, parse_note,
+    unreadable_note,
 };
 use splat_session_records::encounters::{PlanForm, PlannedIn};
 use splat_session_records::stamp::Stamp;
@@ -95,6 +97,7 @@ impl Known {
 
 #[derive(Default)]
 pub struct SessionFolder {
+    campaign: Option<Campaign>,
     folder: Option<PathBuf>,
     files: HashMap<PathBuf, Kept>,
     changed_notes: HashSet<PathBuf>,
@@ -161,7 +164,7 @@ impl SessionFolder {
     }
 
     pub fn scan(&mut self, folder: &Path, now: SystemTime) -> bool {
-        self.scan_preferring(folder, now, None)
+        self.scan_preferring(folder, now, None, None)
     }
 
     /// Undo of a separation restores which of the copies the DM was editing.
@@ -170,10 +173,13 @@ impl SessionFolder {
         folder: &Path,
         now: SystemTime,
         preferred: Option<(Uuid, &Path)>,
+        campaign: Option<&Campaign>,
     ) -> bool {
-        let fresh = self.folder.as_deref() != Some(folder);
+        let fresh = self.folder.as_deref() != Some(folder)
+            || self.campaign.as_ref().map(Campaign::place) != campaign.map(Campaign::place);
         if fresh {
             *self = Self {
+                campaign: campaign.cloned(),
                 folder: Some(folder.to_owned()),
                 ..Self::default()
             };
@@ -183,7 +189,8 @@ impl SessionFolder {
         let scan = self.scans;
         let mut changed = fresh;
         let (mut paths, mut unlisted) = (Vec::new(), Vec::new());
-        each_note_path(folder, &mut |found| match found {
+        let mut folders = CampaignFolders::new(campaign);
+        each_note_path(folder, &mut folders, &mut |found| match found {
             Ok(path) => paths.push(path),
             Err((folder, error)) => unlisted.push(FileFault::read(&folder, &error).message()),
         });
@@ -211,7 +218,11 @@ impl SessionFolder {
             kept.seen == scan
         });
         let recorded = fs::read_dir(folder.join(super::RECORDINGS)).into_iter();
-        let recorded = recorded.flatten().flatten().map(|entry| entry.file_name());
+        let recorded = recorded
+            .flatten()
+            .flatten()
+            .filter(|entry| folders.owns_folder(&entry.path()))
+            .map(|entry| entry.file_name());
         self.recorded = recorded
             .filter_map(|name| name.to_str()?.parse().ok())
             .collect();
@@ -287,20 +298,13 @@ impl SessionFolder {
         kept.found.whole().and(kept.print)
     }
 
-    pub fn read_again<'a>(
-        &mut self,
-        paths: impl IntoIterator<Item = &'a Path>,
-        now: SystemTime,
-    ) -> bool {
-        let mut changed = false;
-        for path in paths {
-            let (Some(stamp), Some(kept)) = (Stamp::at(path), self.files.get(path)) else {
-                continue;
-            };
-            if kept.stamp != stamp || !kept.settled {
-                changed |= self.take(path.to_owned(), stamp, now);
-            }
-        }
+    /// A single file after its editor, link update or reward has checked the campaign.
+    pub(super) fn read_checked(&mut self, path: &Path, now: SystemTime) -> bool {
+        let (Some(stamp), Some(kept)) = (Stamp::at(path), self.files.get(path)) else {
+            return false;
+        };
+        let changed =
+            (kept.stamp != stamp || !kept.settled) && self.take(path.to_owned(), stamp, now);
         if changed && let Some(folder) = self.folder.clone() {
             self.list(&folder, None);
         }
@@ -510,13 +514,20 @@ impl SessionFolder {
         if paths == self.known.paths {
             return Ok(());
         }
+        let path = folder.join(NOTE_PATHS);
+        if let Some(campaign) = &self.campaign {
+            campaign.check_note(&path)?;
+        }
         let text = serde_json::to_string_pretty(&paths).map_err(|error| error.to_string())?;
         let written = super::replace_owned_io(Owned::NotePaths { sessions: &folder }, &text);
         if let Err(error) = written {
             self.remember_due = true;
             return Err(super::not_saved(&error));
         }
-        self.known = Known::new(Stamp::at(&folder.join(NOTE_PATHS)), now, paths);
+        if let Some(campaign) = &self.campaign {
+            campaign.note_written(&path);
+        }
+        self.known = Known::new(Stamp::at(&path), now, paths);
         Ok(())
     }
 }

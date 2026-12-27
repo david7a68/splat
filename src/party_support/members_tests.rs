@@ -323,7 +323,7 @@ fn a_wrong_note_stops_only_itself() {
     let huge = huge.replace("value: 21", "value: 1000000000000");
     std::fs::write(folder.join("Dee.md"), huge).unwrap();
     std::fs::write(folder.join("Notes.md"), "Not a character.\n").unwrap();
-    let read = read(root.path());
+    let read = read(root.path(), Uuid::from_u128(1));
     assert_eq!(
         read.members
             .iter()
@@ -349,6 +349,14 @@ fn a_wrong_note_stops_only_itself() {
         Some("Maximum HP must be a whole number from 1 to 9,999."),
         "the reader names the value the form would refuse"
     );
+}
+
+fn campaign(id: u128) -> String {
+    let id = Uuid::from_u128(id);
+    let fields = format!(
+        "splat_id: {id}\nsplat_kind: campaign\nsplat_name: Sample\nsplat_namespace: sample\n"
+    );
+    formats::fixture("Campaign.md", &fields, "").unwrap()
 }
 
 fn open(root: &Path) -> ByHand {
@@ -424,10 +432,53 @@ fn a_discard_keeps_its_values_for_undo() {
 fn an_outside_change_stays_until_the_dm_chooses() {
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("Characters/Ana.md");
+    let manifest = root.path().join("Campaign.md");
+    std::fs::write(&manifest, campaign(1)).unwrap();
     let mut party = open(root.path());
     let ana = add(&mut party, "Ana");
+    let bex = add(&mut party, "Bex");
+    let second = file.with_file_name("Bex.md");
+    let kept = std::fs::read(&second).unwrap();
+    party.open(ana);
     party.edit(Field::Level, "5");
     let text = std::fs::read_to_string(&file).unwrap();
+
+    // The root can change owner while the form is open. Another reader
+    // can also see a nested campaign before sync leaves that file empty.
+    let nested = file.with_file_name("Game.md");
+    for changed in [&manifest, &nested] {
+        std::fs::write(changed, campaign(2)).unwrap();
+        if changed == &nested {
+            let owner = Uuid::from_u128(1);
+            let read = crate::content::read_campaign(root.path(), Some(owner)).unwrap();
+            assert!(read.other_campaigns.contains("Characters/Ana.md"));
+            std::fs::write(changed, "").unwrap();
+        }
+        party.delete(bex);
+        party.save();
+        assert_eq!(
+            (
+                std::fs::read_to_string(&file).unwrap() == text,
+                second.exists()
+            ),
+            (true, true),
+            "Save and Delete must leave another campaign’s members alone"
+        );
+        assert_eq!(std::fs::read(&second).unwrap(), kept);
+        assert!(party.members().is_empty());
+        assert!(
+            party
+                .faults()
+                .iter()
+                .any(|f| f.path == FOLDER && f.reason.contains("another campaign"))
+        );
+        assert!(party.dirty() && typed(&party, Field::Level) == "5");
+        std::fs::remove_file(changed).unwrap();
+        std::fs::write(&manifest, campaign(1)).unwrap();
+        party.reload();
+        assert!(party.member(ana).is_some() && party.member(bex).is_some());
+    }
+
     // The form cannot show the first change. Save still leaves it alone.
     let unseen = format!("{text}\nA promise to Bex.\n");
     let outside = unseen.replace("value: 15", "value: 17");
@@ -586,7 +637,73 @@ fn a_delete_waits_for_a_change_and_its_undo_writes_the_same_bytes() {
     assert!(undo(&mut party, ana).is_some());
     assert_eq!(std::fs::read(&file).unwrap(), b"Other words.\n");
     std::fs::remove_file(&file).unwrap();
+    let game = file.with_file_name("Game.md");
+    let other = splat_content_ui::library::note_text("Old", "campaign", Some("old"));
+    let walks = crate::content::work::folders_walked();
+    let (_, foreign) = new_note(&form("Cal", "3")).unwrap();
+    std::fs::write(file.with_file_name("Cal.md"), &foreign).unwrap();
+    // A sync can leave this known campaign file empty.
+    for words in [other.as_str(), ""] {
+        std::fs::write(&game, words).unwrap();
+        party.reload();
+        assert!(
+            party.members().is_empty(),
+            "Cal plays in the other campaign"
+        );
+        assert!(undo(&mut party, ana).is_some_and(|why| why.contains(FOLDER)));
+        assert!(!file.exists());
+        party.add();
+        party.form.as_mut().unwrap().form = form("Dia", "3");
+        party.save();
+        assert!(!file.with_file_name("Dia.md").exists() && party.dirty());
+        party.discard();
+    }
+    std::fs::remove_file(&game).unwrap();
+    std::fs::remove_file(file.with_file_name("Cal.md")).unwrap();
     assert_eq!(undo(&mut party, ana), None);
     assert_eq!(std::fs::read(&file).unwrap(), outside);
     assert_eq!(party.members().len(), 1, "Bex stays deleted");
+    assert_eq!(
+        crate::content::work::folders_walked(),
+        walks,
+        "Party reread the campaign"
+    );
+}
+
+#[test]
+fn undo_follows_the_open_campaign_when_its_folder_moves() {
+    use crate::content::work::{EntryWork, entry_work_done};
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Here");
+    let moved = dir.path().join("Moved");
+    fs::create_dir_all(root.join("Archive")).unwrap();
+    fs::write(root.join("Campaign.md"), campaign(1)).unwrap();
+    fs::write(root.join("Archive/Game.md"), campaign(2)).unwrap();
+    let reads = || entry_work_done()[EntryWork::FolderNote as usize];
+    let before = reads();
+    let mut party = open(&root);
+    let opening = reads() - before;
+    let ana = add(&mut party, "Ana");
+    let path = "Characters/Ana.md";
+    let seen = fs::read(root.join(path)).unwrap();
+    party.delete(ana);
+    assert!(!root.join(path).exists());
+
+    // A different campaign now uses the old location.
+    fs::rename(&root, &moved).unwrap();
+    fs::create_dir_all(root.join(FOLDER)).unwrap();
+    fs::write(root.join("Campaign.md"), campaign(3)).unwrap();
+    party.sync(Some((Uuid::from_u128(1), moved.clone())));
+    assert_eq!(undo(&mut party, ana), None);
+    assert!(
+        !root.join(path).exists(),
+        "Undo wrote into the previous folder"
+    );
+    assert_eq!(fs::read(moved.join(path)).unwrap(), seen);
+    assert!(party.member(ana).is_some());
+    assert_eq!(
+        opening, 1,
+        "opening checked the root file and skipped Archive"
+    );
 }

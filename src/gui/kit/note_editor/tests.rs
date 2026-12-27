@@ -359,6 +359,45 @@ fn place(shell: &Shell, note: &NoteHandle, byte: usize) -> Option<Point<Pixels>>
     })
 }
 
+impl Shell {
+    /// Drop a file into an unfocused panel. Change pages before the copy can finish.
+    pub(crate) fn drop_in_panel_before_world(&mut self, note: &NoteHandle, file: &std::path::Path) {
+        let root = self.campaign().path;
+        let source = root.parent().unwrap().join("Ford.png");
+        let copy = file.with_file_name("Ford.png");
+        image::RgbImage::from_pixel(24, 24, image::Rgb([40, 160, 80]))
+            .save(&source)
+            .unwrap();
+        let before = self.inspect(|cx| note.read(cx).words.to_string());
+        let at = before.find("ford").unwrap();
+        let position = place(self, note, at).unwrap() + point(px(1.), px(0.));
+        self.hold_files(position, &[source.to_str().unwrap()]);
+        assert!(self.inspect(|cx| note.holds_drop(cx)));
+        assert!(!self.read_window(|window, cx| note.focused(window, cx)));
+        self.in_window(|window, cx| {
+            let drop = gpui::FileDropEvent::Submit { position };
+            window.dispatch_event(gpui::PlatformInput::FileDrop(drop), cx);
+            assert!(!copy.exists(), "page switch before the image is saved");
+            let key = gpui::Keystroke::parse_with_os("ctrl-alt-5", cx.platform_info().os).unwrap();
+            window.dispatch_keystroke(key, cx);
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        assert_eq!(self.page(), crate::Page::World);
+        let inside = copy.strip_prefix(&root).unwrap().display();
+        let mut expected = before;
+        expected.insert_str(at, &format!("![[{inside}]]"));
+        let words = self.inspect(|cx| note.read(cx).words.to_string());
+        assert_eq!(words, expected, "the same panel still owns the drop");
+        assert_eq!(
+            std::fs::read(&copy).unwrap(),
+            std::fs::read(source).unwrap()
+        );
+        assert!(!self.read_window(|window, cx| note.focused(window, cx)));
+        self.expect_unclipped("Undo add “Ford.png”");
+    }
+}
+
 fn sheet() -> gpui::Image {
     gpui::Image::from_bytes(gpui::ImageFormat::Png, b"\x89PNG\r\n\x1a\n image".to_vec())
 }
@@ -3085,6 +3124,41 @@ fn pictures_and_entries_go_where_they_are_dropped() {
     // A move before the save finishes must not replace either the old or the new selection.
     bench.type_then_press_unsettled("", "ctrl-v left");
     bench.expect("Map: ‸here");
+    bench.expect_contains("The note or the selection changed.");
+    bench.click(Query::child("note-editor", "attach-dismiss", "Dismiss"));
+    bench.select(5..5, false);
+    assert!(!bench.has_text(|s| s.contains("The note or the selection changed.")));
+    // The next words and the keyboard both belong to the DM.
+    let paste = |window: &mut Window, cx: &mut App| {
+        let key = gpui::Keystroke::parse_with_os("ctrl-v", cx.platform_info().os).unwrap();
+        window.dispatch_keystroke(key, cx);
+    };
+    bench.in_window(|window, cx| {
+        paste(window, cx);
+        let caption = gpui::Keystroke {
+            modifiers: Modifiers::default(),
+            key: "ford".into(),
+            key_char: Some("Ford ".into()),
+        };
+        window.dispatch_keystroke(caption, cx);
+    });
+    bench.expect("Map: Ford ‸here");
+    bench.expect_contains("The note or the selection changed.");
+    bench.set("Map: ‸here");
+    let next = bench.expect_unclipped("Next control").center();
+    bench.in_window(|window, cx| {
+        paste(window, cx);
+        for input in pointer::click(next, MouseButton::Left, Modifiers::default(), 1) {
+            window.dispatch_event(input, cx);
+        }
+    });
+    bench.expect_words("Map: here");
+    bench.expect_contains("The keyboard moved away from the note.");
+    assert!(
+        !bench.focused(),
+        "the paste must not take the keyboard back"
+    );
+    bench.capture("note-image-focus__1200x800");
     assert!(!notes.join("Mill 1.png").exists(), "no stray copy");
     assert_eq!(std::fs::read(notes.join("Mill.png")).unwrap(), png);
     bench.select(5..9, false);

@@ -76,8 +76,21 @@ fn write(shell: &mut Shell, file: &str, words: &str) {
     outside::create(path, words).unwrap();
 }
 
+/// Sync another campaign into the folder, then remove just that file.
+fn take_folder(shell: &mut Shell, folder: &str) -> impl FnOnce() + use<> {
+    let campaign = shell.campaign();
+    let file = format!("{folder}/Game.md");
+    let manifest =
+        read(shell, "Campaign.md").replace(&campaign.id.to_string(), &stable_id(&file).to_string());
+    write(shell, &file, &manifest);
+    move || {
+        splat_campaign::file_batch::remove_read(&campaign.path.join(file), manifest.as_bytes())
+            .unwrap();
+    }
+}
+
 fn board(shell: &mut Shell) -> Board {
-    Board::open(&shell.campaign().path, "Low water").unwrap()
+    Board::open(shell.campaign().place(), "Low water").unwrap()
 }
 
 /// The file, the position and the note of the card added last.
@@ -298,7 +311,7 @@ fn canvas_layout() {
             shell.expect_unclipped("Add note");
             shell.capture_step("world-canvas-27__empty");
             for title in ["Docks", "Boats", "Guilds", "Harbour", "Tides", "Rumours"] {
-                Board::create(&shell.campaign().path, title).unwrap();
+                Board::create(shell.campaign().place(), title).unwrap();
             }
             shell.choose_menu("More actions for The crossing", "Reload canvases");
             shell.expect_unclipped("New canvas");
@@ -309,7 +322,7 @@ fn canvas_layout() {
             shell.capture_step("world-canvas-28__switch");
             for i in 1..=24 {
                 Board::create(
-                    &shell.campaign().path,
+                    shell.campaign().place(),
                     &format!("Night watch on the harbour {i}"),
                 )
                 .unwrap();
@@ -2197,6 +2210,15 @@ fn a_text_card_and_its_world_note_change_together() {
     shell.expect_contains("Mara Venn.md already exists");
     assert_eq!(read(&mut shell, BOARD), outside);
     shell.replace_in("World note name", "Notes/The ferry");
+    let restore = take_folder(&mut shell, "Notes");
+    shell.press("enter");
+    assert!(
+        !path.exists(),
+        "a conversion must not write a note in another campaign"
+    );
+    assert_eq!(read(&mut shell, BOARD), outside);
+    shell.expect_contains(file);
+    restore();
     shell.press("enter");
     let made = read(&mut shell, BOARD);
     assert!(made.contains("plugin"));
@@ -2223,6 +2245,12 @@ fn a_text_card_and_its_world_note_change_together() {
         session,
         &properties.replace("The ferry", "Old quay"),
     );
+    let restore = take_folder(&mut shell, "Canvases");
+    shell.click_starting("Undo create");
+    assert_eq!(read(&mut shell, BOARD), made);
+    assert_eq!(read(&mut shell, file), note);
+    shell.expect_contains(BOARD);
+    restore();
     shell.click_starting("Undo create");
     assert_eq!(read(&mut shell, BOARD), outside);
     assert!(!path.exists());
@@ -3257,6 +3285,31 @@ fn selected_cards_move_and_leave_together() {
 }
 
 #[test]
+fn creating_a_note_waits_if_the_board_changes_campaign() {
+    let mut shell = world("canvas-folder-changed", 1200., 800.);
+    let campaign = shell.campaign();
+    let original = read(&mut shell, BOARD);
+    shell.type_in("Add note", "Beacon");
+    let restore = take_folder(&mut shell, "Canvases");
+    shell.click("Create note");
+    assert!(
+        !campaign.path.join("Notes/Beacon.md").exists(),
+        "check the board before making a separate note"
+    );
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.expect_contains(BOARD);
+    restore();
+    let restore = take_folder(&mut shell, "Notes");
+    shell.click("Create note");
+    assert!(!campaign.path.join("Notes/Beacon.md").exists());
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.expect_contains("Notes/Beacon.md");
+    restore();
+    shell.click("Create note");
+    assert_eq!(last_card(&mut shell).0, "Notes/Beacon.md");
+}
+
+#[test]
 fn a_failed_canvas_search_needs_an_explicit_create() {
     let mut shell = world("canvas-failed-read", 1200., 800.);
     shell.type_in("Add note", "Beacon");
@@ -3312,6 +3365,32 @@ fn a_failed_canvas_search_needs_an_explicit_create() {
     shell.click("Create note");
     assert!(campaign.path.join("Notes/Beacon.md").is_file());
     assert_eq!(last_card(&mut shell).0, "Notes/Beacon.md");
+    assert_eq!(read(&mut shell, other), note);
+
+    // Only the card of that new note had permission to use the last good read.
+    let saved = read(&mut shell, BOARD);
+    let mut open = board(&mut shell);
+    let mut card = crate::canvas::TextCard::new(&open, (0, 0), "Keep this draft".into());
+    let refused = card.save(&mut open, (276, 100));
+    assert_eq!(
+        read(&mut shell, BOARD),
+        saved,
+        "autosave must not use the explicit Create exception"
+    );
+    assert!(refused.is_err_and(|why| why.contains("Campaign.md")));
+    assert_eq!(card.words, "Keep this draft");
+    assert!(open.move_card("mara", 16, 24).is_err());
+    assert_eq!(read(&mut shell, BOARD), saved);
+
+    // The editor can keep words locally. Creating the note did not permit a second write.
+    let beacon = "Notes/Beacon.md";
+    let initial = read(&mut shell, beacon);
+    shell.insert_text("The lantern is green.");
+    shell.update_app(|app| app.world_notes.save_pending());
+    let id = crate::world::note_id(beacon);
+    let kept = shell.read_app(|app| app.world_notes.words(campaign.id, id));
+    assert_eq!(kept.as_deref(), Some("The lantern is green."));
+    assert_eq!(read(&mut shell, beacon), initial);
     assert_eq!(read(&mut shell, other), note);
 }
 
@@ -3737,7 +3816,7 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
                 }
                 "only" | "two" => {
                     if act == "two" {
-                        Board::create(&shell.campaign().path, "Low tide").unwrap();
+                        Board::create(shell.campaign().place(), "Low tide").unwrap();
                         shell.choose_menu("More actions for Low water", "Reload canvases");
                     }
                     shell.choose_menu("More actions for Low water", "Remove canvas");
@@ -3961,7 +4040,7 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
         "a selection keeps a narrow board still"
     );
     for i in 1..=16 {
-        Board::create(&shell.campaign().path, &format!("Night {i}")).unwrap();
+        Board::create(shell.campaign().place(), &format!("Night {i}")).unwrap();
     }
     shell.choose_menu("More actions for Low water", "Reload canvases");
     shell.expect_unclipped("Choose canvas");
@@ -3989,7 +4068,7 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     shell.expect_unclipped("More actions for Night 1");
     shell.press("ctrl-shift-tab");
     shell.expect_unclipped("More actions for Low water");
-    Board::open(&shell.campaign().path, "Night 10")
+    Board::open(shell.campaign().place(), "Night 10")
         .unwrap()
         .remove()
         .unwrap();
@@ -4038,8 +4117,8 @@ fn a_note_joins_a_canvas_from_world_and_by_filter() {
             "id:world-view-Notes",
         ]);
     }
-    let dir = shell.campaign().path;
-    let cards = |name: &str| Board::open(&dir, name).unwrap().cards().len();
+    let campaign = shell.campaign();
+    let cards = |name: &str| Board::open(campaign.place(), name).unwrap().cards().len();
     assert_eq!(cards("The ferry"), 1, "a note has one card on a canvas");
     shell.click_through(&["More actions for Mara Venn", "Choose canvas…"]);
     shell.capture("world-canvas__destination__1200x800");
@@ -4225,6 +4304,19 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.press("enter");
     shell.expect_contains("? cannot be in a name.");
     shell.replace_in("Canvas name", "High water");
+    let restore = take_folder(&mut shell, "Canvases");
+    shell.press("enter");
+    assert!(
+        !shell
+            .campaign()
+            .path
+            .join("Canvases/High water.canvas")
+            .exists(),
+        "a rename must keep another campaign’s board in place"
+    );
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.expect_contains(BOARD);
+    restore();
     shell.press("enter");
     assert_eq!(read(&mut shell, "Canvases/High water.canvas"), original);
     assert_eq!(selected(&mut shell).as_deref(), Some("mara"));
@@ -4302,7 +4394,7 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.capture("world-canvas__undo-name-in-use__1200x800");
     shell.choose_menu("More actions for Low water", "Remove canvas");
     shell.click("Party");
-    Board::create(&shell.campaign().path, "Outer harbour").unwrap();
+    Board::create(shell.campaign().place(), "Outer harbour").unwrap();
     shell.click("World");
     shell.expect_unclipped("More actions for Outer harbour");
     shell.choose_menu("More actions for Outer harbour", "Remove canvas");
@@ -4613,7 +4705,7 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
         }
         shell.expect_no_target("Resume label", "the removed copy left no label");
     }
-    Board::create(&shell.campaign().path, "Boats").unwrap();
+    Board::create(shell.campaign().place(), "Boats").unwrap();
     shell.choose_menu("More actions for Low water", "Reload canvases");
     // Leave a resumed label by each route. Only explicit Cancel discards it.
     let ends: [fn(&mut Shell); 5] = [

@@ -234,7 +234,7 @@ type Reading = (Option<Uuid>, Uuid, u64);
 #[derive(Default)]
 pub(crate) struct Jump {
     pub(crate) resume_text: Option<Uuid>,
-    picture: Option<gpui::Task<()>>,
+    picture: crate::gui::links::ImageImport<images::Target>,
     comparing: bool,
     connections: Option<connections::Connections>,
     campaign: Option<Uuid>,
@@ -295,6 +295,18 @@ impl Jump {
 
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
         self.visit(id).scroll.clone()
+    }
+
+    pub(crate) fn shows_editor(
+        &self,
+        campaign: Uuid,
+        note: Uuid,
+        visit: u64,
+        editor: &kit::NoteHandle,
+    ) -> bool {
+        self.editors
+            .current()
+            .is_some_and(|(key, shown)| *key == (campaign, note, visit) && shown == editor)
     }
 
     #[cfg(test)]
@@ -638,7 +650,7 @@ pub(crate) fn render_reader(
     }
     let history = (!plain)
         .then(|| super::super::trackers::history::render(root, host, &item.entry, window, cx));
-    let related = inline.then(|| connections::related(root, host, item, index, cx));
+    let related = inline.then(|| connections::related(root, host, item, index, window, cx));
     let shared = Arc::clone(index);
     column = if plain {
         let text = plain_text(root, host, (shared, at), text, cx);

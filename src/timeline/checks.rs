@@ -22,9 +22,10 @@ pub enum Act {
 pub struct Planned {
     pub name: String,
     pub check: Check,
+    pub session: Option<uuid::Uuid>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RoadMark {
     journey: String,
     at: u64,
@@ -251,8 +252,8 @@ pub struct View<'a> {
     pub event: &'a Event,
     pub start: Option<Moment>,
     pub tables: &'a [Table],
-    /// Whether the plan has an encounter; `None` for a name that is no encounter.
-    pub planned: &'a dyn Fn(&str) -> Option<bool>,
+    /// Whether the plan has this result. Only a name that resolves to one file has an offer.
+    pub planned: &'a dyn Fn(&str, &RoadMark) -> Option<bool>,
 }
 
 /// The numbers typed for the checks of one journey, and why the last act did nothing.
@@ -396,8 +397,12 @@ pub fn table_words(view: &View<'_>) -> (String, Option<String>) {
 
 /// The encounters that a result names, and whether the plan has each.
 pub fn offers(check: &Check, view: &View<'_>) -> Vec<(String, bool)> {
+    let Some(mark) = RoadMark::new(&view.event.id, check) else {
+        return Vec::new();
+    };
     let names = crate::sessions::linked_names(&check.words).into_iter();
-    let known = names.filter_map(|name| (view.planned)(&name).map(|planned| (name, planned)));
+    let known =
+        names.filter_map(|name| (view.planned)(&name, &mark).map(|planned| (name, planned)));
     known.take(MOST_OFFERS).collect()
 }
 
@@ -589,7 +594,7 @@ mod tests {
         book.reload();
         assert_eq!(book.events()[0].checks.len(), 2, "results stay");
         assert!(act(&mut book, third).is_err(), "outside the journey now");
-        let planned = |name: &str| (name == "Wolf Pack").then_some(false);
+        let planned = |name: &str, _: &RoadMark| (name == "Wolf Pack").then_some(false);
         let view = View {
             event: &book.events()[0],
             start: Some(Moment::Day(1)),

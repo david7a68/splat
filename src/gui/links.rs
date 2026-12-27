@@ -21,7 +21,7 @@ use splat_content_ui::note_draft::headings::{self, LinkHeading, link_heading_wor
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use splat_content_ui::npc_generator::{Generated, Tables};
 use splat_note_editor::LinkContext;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -704,6 +704,134 @@ impl Image {
     }
 }
 
+/// The task owns the request. An editor or picture field can close before the task reports back.
+pub(crate) struct ImageImport<T>(std::rc::Weak<Waiting<T>>);
+
+impl<T> Default for ImageImport<T> {
+    fn default() -> Self {
+        Self(std::rc::Weak::new())
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Skipped {
+    busy: usize,
+    changed: usize,
+}
+
+pub(crate) struct Waiting<T> {
+    campaign: Uuid,
+    note: PathBuf,
+    count: usize,
+    pub(crate) target: T,
+    /// A retry at a changed target takes the report. Only the last request can show it.
+    skipped: Cell<Option<Skipped>>,
+}
+
+impl<T: PartialEq> ImageImport<T> {
+    pub(crate) fn start(
+        &mut self,
+        campaign: Uuid,
+        note: &Path,
+        target: T,
+        count: usize,
+    ) -> Result<Rc<Waiting<T>>, String> {
+        let mut skipped = Skipped::default();
+        if let Some(first) = self.0.upgrade()
+            && first.campaign == campaign
+            && first.note == note
+            && let Some(prior) = first.skipped.take()
+        {
+            skipped = prior;
+            if first.target == target {
+                skipped.busy += count;
+                first.skipped.set(Some(skipped));
+                return Err(first.busy(skipped.busy));
+            }
+            skipped.changed += first.count;
+        }
+        let waiting = Rc::new(Waiting {
+            campaign,
+            note: note.to_owned(),
+            count,
+            target,
+            skipped: Cell::new(Some(skipped)),
+        });
+        self.0 = Rc::downgrade(&waiting);
+        Ok(waiting)
+    }
+
+    pub(crate) fn owns(&self, waiting: &Rc<Waiting<T>>) -> bool {
+        self.0.ptr_eq(&Rc::downgrade(waiting))
+    }
+}
+
+impl<T> Waiting<T> {
+    fn busy(&self, busy: usize) -> String {
+        let count = crate::design::count(busy, "image", "images");
+        let note = splat_content::file_fault::shown(&self.note);
+        format!(
+            "Splat skipped {count} for “{note}”. The previous import was still in progress. Try again."
+        )
+    }
+
+    /// An editor can disappear. A completed edit can also replace the refusal of a later request
+    /// in that pane. Keep the explanation with the window in both cases.
+    pub(crate) fn finish(&self, root: &mut SplatRoot, delivered: bool) {
+        let Some(skipped) = self.skipped.take() else {
+            return;
+        };
+        let mut messages = Vec::new();
+        let note = splat_content::file_fault::shown(&self.note);
+        if !delivered {
+            let count = crate::design::count(self.count, "image", "images");
+            let why = if root.app.campaigns.active_id() == Some(self.campaign) {
+                "The note is no longer open for this import."
+            } else {
+                "The campaign changed."
+            };
+            messages.push(format!(
+                "Splat did not add {count} to “{note}”. {why} Open the note and try again."
+            ));
+        }
+        if skipped.changed > 0 {
+            let count = crate::design::count(skipped.changed, "image", "images");
+            messages.push(format!(
+                "Splat skipped {count} for “{note}”. The note or selection changed before the next import."
+            ));
+        }
+        if skipped.busy > 0 {
+            messages.push(self.busy(skipped.busy));
+        }
+        root.image_warnings
+            .retain(|warning| warning.campaign != self.campaign || warning.note != self.note);
+        if !messages.is_empty() {
+            root.image_warnings.push(ImageWarning {
+                shown_in: root.app.campaigns.active_id(),
+                campaign: self.campaign,
+                note: self.note.clone(),
+                order: ResultOrder::issue(),
+                words: messages.join(" "),
+            });
+        }
+    }
+}
+
+pub(super) struct ImageWarning {
+    pub(super) shown_in: Option<Uuid>,
+    campaign: Uuid,
+    note: PathBuf,
+    order: ResultOrder,
+    words: String,
+}
+
+impl ImageWarning {
+    pub(super) fn show(&self, cx: &Context<SplatRoot>) {
+        let warning = || kit::Message::new(kit::Tone::Warning, self.words.clone());
+        kit::results::report(cx, self.order, warning, false);
+    }
+}
+
 pub(crate) type Prepared = (Option<String>, Result<Image, String>);
 
 /// Read and stage a whole drop in order. The worker owns the bytes, including a clipboard image.
@@ -713,9 +841,18 @@ pub(crate) fn prepare_images(
     images: Vec<kit::NewImage>,
     cx: &App,
 ) -> gpui::Task<Vec<Prepared>> {
-    let campaign = campaign.path.clone();
-    let note = campaign.join(note);
+    let campaign = campaign.clone();
+    let note = campaign.path.join(note);
     cx.background_executor().spawn(async move {
+        let folder = match campaign.read_folder() {
+            Ok(folder) => folder,
+            Err(why) => return vec![(None, Err(why))],
+        };
+        let owners = &folder.other_campaigns;
+        let campaign = &campaign.path;
+        if let Err(why) = owners.check_destination(indexed_path(campaign, &note)) {
+            return vec![(None, Err(why))];
+        }
         let mut taken = HashSet::new();
         images
             .into_iter()
@@ -725,7 +862,7 @@ pub(crate) fn prepare_images(
                     kit::NewImage::Pasted { .. } => None,
                 };
                 let name = name.map(|name| name.to_string_lossy().into_owned());
-                (name, prepare(&campaign, &note, image, &mut taken))
+                (name, prepare(campaign, &note, owners, image, &mut taken))
             })
             .collect()
     })
@@ -734,6 +871,7 @@ pub(crate) fn prepare_images(
 fn prepare(
     campaign: &Path,
     note: &Path,
+    owners: &splat::content::OtherCampaigns,
     image: kit::NewImage,
     taken: &mut HashSet<PathBuf>,
 ) -> Result<Image, String> {
@@ -757,7 +895,8 @@ fn prepare(
                 .read_to_end(&mut bytes)
                 .map_err(fault)?;
             attach::dropped(&name, &bytes)?;
-            if path.starts_with(campaign) {
+            if let Ok(relative) = path.strip_prefix(campaign) {
+                owners.check_destination(relative)?;
                 let mut folder = path.parent().into_iter();
                 if folder.any(|folder| crate::world::scan_reaches(campaign, folder)) {
                     return attach::embed_for(campaign, &path).map(Image::Existing);
@@ -771,7 +910,7 @@ fn prepare(
             (bytes, words(path.file_stem()), extension)
         }
     };
-    let folder = attach::folder_for(campaign, note);
+    let folder = attach::folder_for(campaign, note, owners);
     let copy = attach::prepare(campaign, &folder, &stem, &extension, &bytes, taken)?;
     let words = if Some(folder.as_path()) == note.parent() {
         "the note’s folder".to_owned()
@@ -1224,11 +1363,37 @@ impl CampaignLinks {
         self.owner.as_ref().map(|(host, _)| host)
     }
 
-    pub(crate) fn campaign(&self, cx: &App) -> Result<Campaign, String> {
-        self.root
-            .upgrade()
-            .and_then(|root| root.read(cx).app.campaigns.active_campaign())
-            .ok_or_else(|| NO_CAMPAIGN.to_owned())
+    /// A side panel can keep its editor when the page beside it changes.
+    /// A page or a tile can show the same note in a different editor.
+    pub(crate) fn image_target(
+        &self,
+        editor: &kit::NoteHandle,
+        cx: &App,
+    ) -> Result<(Campaign, Option<Page>), String> {
+        use super::pages::{lookup, sessions};
+        let root = self.root.upgrade().ok_or(NO_CAMPAIGN)?;
+        let root = root.read(cx);
+        let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
+        let panel = if root.lookup_beside() {
+            lookup::reading(root).is_some_and(|id| {
+                let visit = root.app.lookup.here.seen.passage;
+                root.pages
+                    .lookup
+                    .jump
+                    .shows_editor(campaign.id, id, visit, editor)
+            })
+        } else {
+            root.notes_beside()
+                && sessions::note::handle(root, sessions::NoteView::Panel).as_ref() == Some(editor)
+        };
+        Ok((campaign, (!panel).then_some(root.app.page)))
+    }
+
+    pub(crate) fn finish_images<T>(&self, waiting: &Waiting<T>, delivered: bool, cx: &mut App) {
+        let _ = self.in_root(cx, |root| {
+            waiting.finish(root, delivered);
+            Ok(())
+        });
     }
 
     pub(crate) fn added_image(
@@ -1245,7 +1410,11 @@ impl CampaignLinks {
         });
         let root = self.root.clone();
         let (name, path) = (made.name.clone(), made.path.clone());
+        let campaign = campaign.clone();
         let unmake = move |cx: &mut App| {
+            campaign
+                .check_files([made.path.as_path()])
+                .map_err(UnmakeError::Retry)?;
             attach::unmake(&made)?;
             let _ = root.update(cx, |root, cx| {
                 root.app.lookup.files_written(written.clone());
@@ -1457,23 +1626,41 @@ impl kit::PickerSource<SplatRoot> for Notes {
     }
 }
 
-/// The link for a pick of `Notes`. A pick of Create makes the note, with a result that names it.
-pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<String, String> {
+/// Append the pick to the scene. A new note keeps the scene with its Undo.
+pub(crate) fn picked_scene(
+    root: &mut SplatRoot,
+    pick: kit::Pick<NoteKey>,
+    session: Uuid,
+    before: String,
+) -> Result<String, String> {
+    use crate::world::files::{SavedCard, SceneLink};
+    let append = |link: &str| {
+        format!("{} {link}", before.trim_end())
+            .trim_start()
+            .to_owned()
+    };
     match pick {
         kit::Pick::Row(NoteKey::File { id, path }) => {
             let index = root.app.lookup.index().ok_or(GONE)?;
             let at = index.at_file(id, &path).ok_or(GONE)?;
             let link = written_link(&index, at, None, LinkContext::Prose)?;
-            Ok(link.text().to_owned())
+            Ok(append(link.text()))
         }
         kit::Pick::Row(NoteKey::Event { .. } | NoteKey::Canvas { .. }) => Err(GONE.to_owned()),
         kit::Pick::Create(name) => {
             let new = plan(root, Made::Note { name, shown: None }, LinkContext::Prose)?;
             let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
             let made = make(root, &new, None, &campaign)?;
-            let id = root.app.world_page.files.record(&campaign, made, None);
-            root.pages.sessions.made_note = Some(id);
-            Ok(new.link)
+            let words = append(&new.link);
+            let scene = SceneLink {
+                session,
+                before,
+                after: words.clone(),
+            };
+            let source = SavedCard::Scene(Arc::new(scene));
+            let files = &mut root.app.world_page.files;
+            root.pages.sessions.made_note = Some(files.record(&campaign, made, Some(source)));
+            Ok(words)
         }
         kit::Pick::Clear => Err(String::new()),
     }

@@ -162,6 +162,9 @@ impl Sessions {
     /// what is played has no note. A fight that goes on after a restart has its session: the DM
     /// writes there before the answer to the offer.
     pub(super) fn notes_session(&self) -> Option<Uuid> {
+        if self.explicit_play().is_some() {
+            return self.play_note();
+        }
         self.takes_notes().filter(|id| match self.destination() {
             Some(play) => play == Some(*id),
             None => self.place().is_none(),
@@ -182,7 +185,10 @@ impl Sessions {
         let note = self.gv_selected_note();
         let date = note.map(|note| note.date.clone());
         NotesPanel::Note {
-            title: note.map_or_else(|| "Notes".to_owned(), Note::label),
+            title: self
+                .selected
+                .and_then(|id| self.gv_name_of(id))
+                .unwrap_or_else(|| "Notes".to_owned()),
             date: date.filter(|date| !date.is_empty()),
         }
     }

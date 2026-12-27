@@ -5,7 +5,7 @@ use serde_yaml_ng::{Mapping, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 pub const IDENTITY_FIELDS: [&str; 7] = [
@@ -40,6 +40,8 @@ pub mod dm_words;
 pub mod encounter_group;
 pub mod inspiration;
 pub mod overrides;
+mod ownership;
+use ownership::CampaignPaths;
 mod reading;
 pub mod row_count;
 pub mod sides;
@@ -979,6 +981,9 @@ pub fn validate_contents<'a>(
     });
     for entry in entries {
         for key in entry.fields.keys().filter_map(Value::as_str) {
+            if entry.kind == "campaign" && formats::campaign_folder_key(key) == Some(key) {
+                continue;
+            }
             if let Some(field) = key.strip_prefix("splat_")
                 && !IDENTITY_FIELDS.contains(&key)
                 && !EXTRA.contains(field)
@@ -1161,44 +1166,142 @@ pub struct Folder {
     entry_at: HashMap<String, usize>,
 }
 
+/// A file that can change who owns its folder before the next campaign read.
+pub fn another_campaign(owner: Uuid, path: &str, text: &str) -> bool {
+    Manifest::read(path, text, None).is_some_and(|claim| claim != Manifest::Owner(owner))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Manifest {
+    Owner(Uuid),
+    Unknown,
+}
+
+impl Manifest {
+    fn of(entry: &Entry) -> Option<Self> {
+        (entry.kind == "campaign").then_some(Self::Owner(entry.id))
+    }
+
+    fn read(path: &str, text: &str, last: Option<Self>) -> Option<Self> {
+        if last.is_none() && !text.contains("campaign") {
+            return None;
+        }
+        match splat_fields(text) {
+            Ok(false) => Self::plain(text, last),
+            Ok(true) => match Entry::parse(path, text) {
+                Ok(entry) => Self::of(&entry),
+                Err(_) => Self::damaged(text, last),
+            },
+            Err(_) => Self::damaged(text, last),
+        }
+    }
+
+    // A damaged opening line can make a manifest look like plain Markdown.
+    // White space still lets us read its ID on a first load. For other
+    // damage, keep a known claim until the identifying lines are gone.
+    fn plain(text: &str, last: Option<Self>) -> Option<Self> {
+        let text = text.trim_start_matches('\u{feff}').trim_start();
+        if text.starts_with("---") && text.contains("splat_kind:") {
+            return Self::damaged(text, last);
+        }
+        last.filter(|_| {
+            text.is_empty()
+                || (text.starts_with("---") && !text.contains("\n---"))
+                || text
+                    .lines()
+                    .any(|line| line.starts_with("splat_id:") || line.starts_with("splat_kind:"))
+        })
+    }
+
+    // The file can still identify a campaign even when another field is broken.
+    fn damaged(text: &str, last: Option<Self>) -> Option<Self> {
+        let campaign = match front(text) {
+            Ok(front) => front.fields.field("splat_kind").as_str() == Some("campaign"),
+            Err(_) => {
+                let mut lines = text.trim_start_matches('\u{feff}').lines();
+                if lines.next().map(str::trim) != Some("---") {
+                    return last;
+                }
+                lines.take_while(|line| line.trim() != "---").any(|line| {
+                    line.strip_prefix("splat_kind:").is_some_and(|value| {
+                        serde_yaml_ng::from_str::<String>(value)
+                            .is_ok_and(|kind| kind == "campaign")
+                    })
+                })
+            }
+        };
+        if !campaign {
+            return last;
+        }
+        Some(
+            file_id(text)
+                .named()
+                .map(Self::Owner)
+                .or(last)
+                .unwrap_or(Self::Unknown),
+        )
+    }
+}
+
 /// A second campaign keeps its own notes. A second manifest at the root or a copy
 /// with the same ID does not make the rest of the folder another campaign.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct OtherCampaigns {
     pub files: BTreeSet<String>,
-    folders: BTreeSet<PathBuf>,
+    folders: BTreeMap<PathBuf, PathBuf>,
     wrong_root: Option<String>,
+    manifests: BTreeMap<PathBuf, Manifest>,
 }
 
 impl OtherCampaigns {
-    fn of(entries: &[Entry], own: Option<Uuid>) -> Self {
-        let mut other = Self::default();
-        let Some(id) = own else { return other };
-        let campaigns = || entries.iter().filter(|entry| entry.kind == "campaign");
-        let own = campaigns().find(|entry| entry.id == id);
-        for entry in campaigns().filter(|entry| entry.id != id) {
-            let parent = Path::new(&entry.path)
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty());
-            if let Some(parent) = parent {
-                if own.is_none_or(|own| !Path::new(&own.path).starts_with(parent)) {
-                    other.folders.insert(parent.to_owned());
-                }
-            } else if own.is_none() {
-                // Keep the mismatch visible to the reader. This folder is unsafe for writes.
-                other.wrong_root = Some(entry.path.clone());
+    fn from_manifests(manifests: BTreeMap<PathBuf, Manifest>, id: Uuid) -> Self {
+        let mut other = Self {
+            manifests,
+            ..Self::default()
+        };
+        // A backup farther down the tree cannot speak for the root or its parents.
+        let own = other
+            .manifests
+            .iter()
+            .filter(|(_, owner)| **owner == Manifest::Owner(id))
+            .filter_map(|(path, _)| path.parent())
+            .min_by_key(|folder| folder.components().count());
+        for (path, &owner) in &other.manifests {
+            if owner == Manifest::Owner(id) {
                 continue;
             }
-            other.files.insert(entry.path.clone());
+            let parent = path.parent().unwrap_or(Path::new(""));
+            if !parent.as_os_str().is_empty() {
+                if own != Some(parent) {
+                    other.folders.insert(parent.to_owned(), path.clone());
+                }
+            } else if owner == Manifest::Unknown {
+                // The open campaign's own broken manifest can still be repaired.
+                continue;
+            } else if own != Some(parent) {
+                other.wrong_root = Some(path.display().to_string());
+                continue;
+            }
+            other.files.insert(path.display().to_string());
         }
         other
     }
 
     /// Check the actual destination, including a default path when no note was found.
     pub fn check_destination(&self, relative: impl AsRef<Path>) -> Result<(), String> {
+        let path = relative.as_ref();
+        if let Some(file) = path.ancestors().find_map(|p| self.folders.get(p))
+            && self.manifests.get(file) == Some(&Manifest::Unknown)
+        {
+            return Err(format!(
+                "Check the campaign ID in {} before changing {}.",
+                file.display(),
+                path.display()
+            ));
+        }
         let path = match &self.wrong_root {
             Some(file) => Path::new(file),
-            None if self.contains(&relative) => relative.as_ref(),
+            None if self.contains(path) => path,
             None => return Ok(()),
         };
         Err(format!(
@@ -1212,7 +1315,7 @@ impl OtherCampaigns {
             return false;
         }
         let path = path.as_ref();
-        path.ancestors().any(|p| self.folders.contains(p))
+        path.ancestors().any(|p| self.folders.contains_key(p))
             || path.to_str().is_some_and(|file| self.files.contains(file))
     }
 }
@@ -1338,6 +1441,11 @@ pub struct WalkFault<'a> {
 
 type WalkItem<'a> = Result<PathBuf, WalkFault<'a>>;
 
+pub fn hidden(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+}
+
 pub fn walk_files(root: &Path, visit: &mut impl FnMut(WalkItem<'_>)) -> io::Result<()> {
     let mut paths = Vec::new();
     for entry in std::fs::read_dir(root)? {
@@ -1351,10 +1459,7 @@ pub fn walk_files(root: &Path, visit: &mut impl FnMut(WalkItem<'_>)) -> io::Resu
     }
     paths.sort();
     for path in paths {
-        if path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with('.'))
-        {
+        if hidden(&path) {
             continue;
         }
         match unless_vanished(std::fs::symlink_metadata(&path)) {
@@ -1420,40 +1525,152 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     read_campaign(root, None)
 }
 
-/// Without an owner, discovery and folder checks see every campaign. With an owner,
-/// a second campaign is named but its notes cannot supply links or take an identity.
-pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, String> {
-    #[cfg(any(test, feature = "test-support"))]
-    work::walk_folder();
-    use std::sync::Mutex;
-    type Slot = Arc<Mutex<Option<Arc<Folder>>>>;
-    type Key = (PathBuf, Option<Uuid>);
-    static CACHE: Mutex<Vec<(Key, Slot)>> = Mutex::new(Vec::new());
+struct FolderRead {
+    parsed: Mutex<Option<Arc<Folder>>>,
+    paths: Mutex<Option<CampaignPaths>>,
+}
 
+/// The open campaign keeps its ownership history across package reads.
+/// The first read still decides when to scan and start a watch.
+#[must_use]
+pub struct CampaignReader {
+    _slot: Arc<FolderRead>,
+}
+
+pub fn keep_campaign_reader(root: &Path, owner: Uuid) -> CampaignReader {
+    CampaignReader {
+        _slot: folder_slot(root, Some(owner)),
+    }
+}
+
+/// A save checks the files that changed, including a note that became a
+/// campaign in place. Without a reliable watch, compare all direct siblings
+/// at each level. Destructive actions always read those files afresh.
+pub fn campaign_paths(
+    root: &Path,
+    owner: Uuid,
+    relative: &str,
+) -> Result<Arc<OtherCampaigns>, String> {
+    campaign_ancestors(root, owner, Path::new(relative).ancestors().skip(1))
+}
+
+/// Check the relative folders on a note's path. A recursive scan can pass
+/// each folder once. A subsequent write always checks all its ancestors.
+pub fn campaign_ancestors<'a>(
+    root: &Path,
+    owner: Uuid,
+    folders: impl Iterator<Item = &'a Path>,
+) -> Result<Arc<OtherCampaigns>, String> {
+    paths_for(root, owner, folders, false)
+}
+
+fn paths_for<'a>(
+    root: &Path,
+    owner: Uuid,
+    parents: impl Iterator<Item = &'a Path>,
+    fresh: bool,
+) -> Result<Arc<OtherCampaigns>, String> {
+    let slot = folder_slot(root, Some(owner));
+    {
+        let mut paths = slot.paths.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(current) = paths.as_mut().filter(|p| p.root == root) {
+            let result = current.refresh(owner, parents, fresh);
+            if let Ok(Some(other)) = result {
+                return Ok(other);
+            }
+            // Respect the latest ownership even if the next full read finds a broken file.
+            current.require_read();
+            result?;
+        }
+    }
+    let folder = read_campaign(root, Some(owner))?;
+    Ok(folder.other_campaigns.clone())
+}
+
+pub fn check_campaign_note(root: &Path, owner: Uuid, relative: &str) -> Result<(), String> {
+    campaign_paths(root, owner, relative)?.check_destination(relative)
+}
+
+/// Refresh the ancestors of all targets before the first destructive change.
+pub fn check_campaign_files<'a>(
+    root: &Path,
+    owner: Uuid,
+    files: impl Iterator<Item = &'a Path>,
+) -> Result<(), String> {
+    let files: Vec<_> = files.collect();
+    if files.is_empty() {
+        return Ok(());
+    }
+    let parents = files.iter().flat_map(|file| file.ancestors().skip(1));
+    let other = paths_for(root, owner, parents, true)?;
+    for file in files {
+        other.check_destination(file)?;
+    }
+    Ok(())
+}
+
+/// A whole-file write replaces its directory entry. Remember that change
+/// only after the checked write succeeds, and only along that note's path.
+pub fn campaign_note_written(root: &Path, owner: Uuid, relative: &str) {
+    let slot = folder_slot(root, Some(owner));
+    let mut paths = slot.paths.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(paths) = paths.as_mut().filter(|p| p.root == root) {
+        paths.remember(&root.join(relative));
+    }
+}
+
+type FolderCache = Mutex<Vec<((PathBuf, Option<Uuid>), Arc<FolderRead>)>>;
+
+fn folder_slot(root: &Path, owner: Option<Uuid>) -> Arc<FolderRead> {
+    static CACHE: FolderCache = Mutex::new(Vec::new());
+    cached_slot(&CACHE, root, owner)
+}
+
+fn cached_slot(slots: &FolderCache, root: &Path, owner: Option<Uuid>) -> Arc<FolderRead> {
     // Readers of the same campaign share the parse. Discovery sees all files.
     let key = (
         root.canonicalize().unwrap_or_else(|_| root.to_owned()),
         owner,
     );
-    let slot = {
-        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        let mut cache = slots.lock().unwrap_or_else(|e| e.into_inner());
         let slot = cache
             .iter()
             .position(|(path, _)| *path == key)
             .map(|i| cache.remove(i).1)
-            .unwrap_or_default();
-        if cache.len() >= 64
-            && let Some(i) = cache
-                .iter()
-                .position(|(_, slot)| Arc::strong_count(slot) == 1)
-        {
-            cache.remove(i);
-        }
+            .unwrap_or_else(|| {
+                Arc::new(FolderRead {
+                    parsed: Mutex::default(),
+                    paths: Mutex::new(owner.map(|_| CampaignPaths::cold(root))),
+                })
+            });
+        // An operation or an open campaign holds its slot. Once they
+        // finish, trim the oldest unused slots in one pass.
+        let excess = (cache.len() + 1).saturating_sub(64);
+        cache
+            .extract_if(.., |(_, slot)| Arc::strong_count(slot) == 1)
+            .take(excess)
+            .for_each(drop);
         cache.push((key, slot.clone()));
         slot
-    };
-    let mut cache = slot.lock().unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+/// Without an owner, discovery and folder checks see every campaign. With an owner,
+/// a second campaign is named but its notes cannot supply links or take an identity.
+pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    work::walk_folder();
+    let slot = folder_slot(root, owner);
+    let mut cache = slot.parsed.lock().unwrap_or_else(|e| e.into_inner());
     let previous = cache.as_deref();
+    let old_paths = slot.paths.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let claims = old_paths
+        .as_ref()
+        .map(|p| p.other.clone())
+        .or_else(|| previous.map(|p| p.other_campaigns.clone()));
+    let mut paths = owner.map(|_| CampaignPaths::start(root, old_paths));
+    let mut manifests = BTreeMap::new();
     let mut texts = Vec::new();
     let mut walked = Vec::new();
     let mut reused = Vec::new();
@@ -1478,6 +1695,9 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
         };
         #[cfg(any(test, feature = "test-support"))]
         work::entry_work(work::EntryWork::FolderNote);
+        if let Some(paths) = paths.as_mut() {
+            paths.observe(&path);
+        }
         let text = match unless_vanished(std::fs::read_to_string(&path)) {
             Ok(Some(text)) => text,
             Ok(None) => return,
@@ -1494,6 +1714,15 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
         walked.extend(errors);
         let old = previous.and_then(|p| p.by_path.get(&name).map(|&i| (&p.texts[i].1, &p.uses[i])));
         let stored = if plain {
+            if owner.is_some() {
+                let last = claims
+                    .as_ref()
+                    .and_then(|p| p.manifests.get(Path::new(&name)))
+                    .copied();
+                if let Some(claim) = Manifest::plain(&text, last) {
+                    manifests.insert(PathBuf::from(&name), claim);
+                }
+            }
             Text::plain(&text)
         } else {
             Text::Kept(Arc::from(text.as_str()))
@@ -1511,11 +1740,19 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
         }
     })
     .map_err(crate::file_fault::on_read(root))?;
+    let remember = |folder: &Folder| {
+        if let Some(mut paths) = paths {
+            paths.other = folder.other_campaigns.clone();
+            *slot.paths.lock().unwrap_or_else(|e| e.into_inner()) = Some(paths);
+        }
+    };
     if let Some(old) = previous
         && reused.iter().all(Option::is_some)
         && old.texts.len() == texts.len()
         && old.walked == walked
+        && claims.as_ref() == Some(&old.other_campaigns)
     {
+        remember(old);
         return Ok(cache.as_ref().unwrap().clone());
     }
     let parse = |(i, (path, text, note)): (usize, &(String, Text, bool))| {
@@ -1562,7 +1799,25 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
             None => {}
         }
     }
-    let other_campaigns = Arc::new(OtherCampaigns::of(&entries, owner));
+    let other_campaigns = Arc::new(if let Some(id) = owner {
+        manifests.extend(entries.iter().filter_map(|entry| {
+            Manifest::of(entry).map(|claim| (PathBuf::from(&entry.path), claim))
+        }));
+        for error in &errors {
+            let path = Path::new(&error.path);
+            let last = claims.as_ref().and_then(|p| p.manifests.get(path)).copied();
+            let claim = match by_path.get(&error.path).and_then(|&i| texts[i].1.as_str()) {
+                Some(text) => Manifest::damaged(text, last),
+                None => last,
+            };
+            if let Some(claim) = claim {
+                manifests.insert(path.to_owned(), claim);
+            }
+        }
+        OtherCampaigns::from_manifests(manifests, id)
+    } else {
+        OtherCampaigns::default()
+    });
     let visible = entries
         .iter()
         .filter(|entry| !other_campaigns.contains(&entry.path));
@@ -1622,6 +1877,7 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
         folder.errors.retain(|error| !others.contains(&error.path));
     }
     let folder = Arc::new(folder);
+    remember(&folder);
     *cache = Some(folder.clone());
     Ok(folder)
 }

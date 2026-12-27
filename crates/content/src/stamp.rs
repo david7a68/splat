@@ -1,6 +1,6 @@
 //! One test for a file that changed.
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(feature = "test-support", target_os = "linux"))]
 use std::{collections::BTreeSet, path::PathBuf, sync::Mutex};
 use std::{
     fs,
@@ -13,8 +13,8 @@ use std::{
 const TICK: Duration = Duration::from_secs(2);
 
 /// The background reads of one test campaign.
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) static VISITED: Mutex<Option<(PathBuf, BTreeSet<PathBuf>)>> = Mutex::new(None);
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub static VISITED: Mutex<Option<(PathBuf, BTreeSet<PathBuf>)>> = Mutex::new(None);
 
 /// What a stat of a file says. A sync tool can set the modification time back, but not the time
 /// its inode changed.
@@ -29,7 +29,7 @@ pub struct Stamp {
 
 impl Stamp {
     pub fn at(path: &Path) -> Option<Self> {
-        #[cfg(all(test, target_os = "linux"))]
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
         if let Some((root, paths)) = VISITED.lock().unwrap().as_mut()
             && let Ok(relative) = path.strip_prefix(root)
         {
