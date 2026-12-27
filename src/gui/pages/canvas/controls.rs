@@ -1,5 +1,5 @@
 //! The controls above a canvas, its short forms and its results.
-use super::{Field, Form, Mode, Subject, board, properties, selected, title};
+use super::{Field, Form, Mode, SavedWords, Subject, board, properties, selected, title};
 use crate::canvas::{Card, Content};
 use crate::design::memo::Revision;
 use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
@@ -283,6 +283,7 @@ fn zoom(scale: f32, cx: &Context<SplatRoot>) -> impl IntoElement {
 
 fn submit(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     crate::gui::pages::world::protect(root);
+    *root.pages.canvas.form_error() = None;
     match root.pages.canvas.submit(&mut root.app.world_page.files) {
         Ok(Some(note)) => super::from_world(root, &note, window),
         Ok(None) => {}
@@ -292,16 +293,24 @@ fn submit(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>
 }
 
 fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let Form {
-        field,
-        words,
-        was,
-        focus,
-        ..
-    } = root.pages.canvas.form_mut()?;
-    let (field, words, focus) = (field.clone(), words.clone(), std::mem::take(focus));
+    let form = root.pages.canvas.form_mut()?;
+    let (field, words, focus) = (
+        form.field.clone(),
+        form.words.clone(),
+        std::mem::take(&mut form.focus),
+    );
     // Words that the DM typed stay when the keyboard comes back.
-    let select = focus && words == *was;
+    let select = focus && !form.unfinished();
+    let replacement = match (&field, &form.was) {
+        (Field::Group(_), SavedWords::Changed(now)) => Some((
+            "Replace name",
+            format!("The name changed to “{now}”. Save again to use your words."),
+        )),
+        (Field::Arrow { .. }, SavedWords::Changed(now)) => {
+            Some(("Replace label", format!("The label changed to “{now}”.")))
+        }
+        _ => None,
+    };
     let (heading, commit) = match &field {
         Field::Name(None) => ("New canvas".to_owned(), "Create canvas"),
         Field::Name(Some(note)) => (format!("New canvas for {}", note.name), "Create canvas"),
@@ -326,9 +335,17 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         Field::Group(_) => "Group name",
         _ => "Canvas name",
     };
+    let (ok, warning) = match replacement {
+        Some((replace, why)) => (
+            kit::Button::destructive("canvas-submit", replace),
+            Some(gpui::SharedString::from(why)),
+        ),
+        None => (kit::Button::primary("canvas-submit", commit), None),
+    };
     let input = kit::TextField::new("canvas-input", words)
         .name(label)
         .placeholder(label)
+        .warning(warning.clone())
         .focus(focus)
         .focus_selected(select)
         .on_change(kit::on_edit(cx, |root: &mut SplatRoot, words: &str| {
@@ -340,8 +357,9 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         }))
         .on_enter(kit::on_window_act(cx, submit));
     let back = cancel("canvas-cancel", cx);
-    let ok = kit::Button::primary("canvas-submit", commit).compact();
-    let ok = ok.on_click(cx.listener(|root, _, window, cx| submit(root, window, cx)));
+    let ok = ok
+        .compact()
+        .on_click(cx.listener(|root, _, window, cx| submit(root, window, cx)));
     let form = kit::pane_step::form(Default::default(), kit::on_act(cx, super::cancel))
         .gap(XS)
         .flex_none();
@@ -354,7 +372,10 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         form.child(kit::secondary_text(heading).truncate())
             .child(input)
     };
-    let form = form.child(kit::button::inline_form_actions(back, ok).flex_none());
+    let warning = warning.map(|why| kit::Message::new(kit::Tone::Warning, why).small());
+    let form = form
+        .children(warning)
+        .child(kit::button::inline_form_actions(back, ok).flex_none());
     Some(form.into_any_element())
 }
 

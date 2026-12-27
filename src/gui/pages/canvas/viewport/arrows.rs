@@ -196,17 +196,95 @@ impl Line {
     pub(super) fn edge<'a>(&self, board: &'a Board) -> &'a Edge {
         &board.edges()[self.route.edge]
     }
-    fn label_box(&self, view: Rect, show: bool) -> Rect {
-        let width = if show {
-            self.route.width.min(view.size.width - S * 2.)
-        } else {
-            px(0.)
-        }
-        .max(theme::MIN_TARGET);
-        Rect::new(
-            self.route.points[8] - point(width, theme::MIN_TARGET) * 0.5,
-            size(width, theme::MIN_TARGET),
+    /// The curve stays clickable when hovering reveals a label away from it.
+    fn curve_target(&self) -> Rect {
+        Rect::centered_at(
+            self.route.points[8],
+            size(theme::MIN_TARGET, theme::MIN_TARGET),
         )
+    }
+
+    fn target(&self) -> Rect {
+        if self.show {
+            self.label
+        } else {
+            self.curve_target()
+        }
+    }
+}
+
+fn title_box(layout: &geometry::Layout, card: &Card) -> Rect {
+    let mut title = layout.rect(card);
+    title.size.height = title.size.height.min(Density::Read.control() + XS * 2.);
+    title
+}
+
+/// Index only the visible title strips. A dense canvas must not compare every arrow to every card.
+fn clear_titles(
+    lines: &mut [Line],
+    board: &Board,
+    layout: &geometry::Layout,
+    cards: &[Card],
+    view: Rect,
+) {
+    if lines.iter().all(|line| line.edge(board).label.is_empty()) {
+        return;
+    }
+    let cells = |rect: Rect| {
+        let cell = |p: Pixels| (p / theme::MIN_TARGET).floor() as i32;
+        let xs = cell(rect.left())..=cell(rect.right());
+        (cell(rect.top())..=cell(rect.bottom())).flat_map(move |y| xs.clone().map(move |x| (x, y)))
+    };
+    let mut taken = HashMap::new();
+    let reserve = |taken: &mut HashMap<_, Rect>, rect: Rect| {
+        let rect = rect.intersect(&view);
+        if !rect.is_empty() {
+            for cell in cells(rect) {
+                taken
+                    .entry(cell)
+                    .and_modify(|r| *r = r.union(&rect))
+                    .or_insert(rect);
+            }
+        }
+    };
+    let clear = |taken: &HashMap<_, Rect>, r: Rect| {
+        !cells(r).any(|cell| taken.get(&cell).is_some_and(|used| used.intersects(&r)))
+    };
+    for card in cards {
+        reserve(&mut taken, title_box(layout, card));
+    }
+    // Preserve the positions of parallel labels that already clear every title.
+    let (to_move, fixed): (Vec<_>, Vec<_>) = lines
+        .iter_mut()
+        .filter(|line| !line.edge(board).label.is_empty() && line.label.intersects(&view))
+        .partition(|line| !clear(&taken, line.label));
+    if to_move.is_empty() {
+        return;
+    }
+    for line in fixed {
+        reserve(&mut taken, line.label);
+    }
+    let room = view.inset(theme::FOCUS_WIDTH);
+    for line in to_move {
+        let size = line.label.size;
+        let last = (room.bottom_right() - size.into()).max(&room.origin);
+        // Try the centre first, then nearby points on the curve. With a title along the
+        // whole curve, put the label just above or below.
+        let near = [8, 7, 9, 6, 10, 5, 11, 4, 12].map(|i| line.route.points[i]);
+        let by = [-1., 1., -2., 2.].map(|n| near[0] + point(px(0.), (size.height + XS) * n));
+        let place = |point| {
+            let at = Rect::centered_at(point, size).origin;
+            Rect::new(at.clamp(&room.origin, &last), size)
+        };
+        if let Some(at) = near
+            .into_iter()
+            .chain(by)
+            .map(place)
+            .find(|r| clear(&taken, *r))
+        {
+            line.label = at;
+            reserve(&mut taken, at);
+        }
     }
 }
 
@@ -259,17 +337,22 @@ pub(super) fn visible(
             edge.color().map(theme::color).unwrap_or(colors().muted)
         };
         let show = !edge.label.is_empty() && (active || route.fits);
-        let mut line = Line {
+        let width = route
+            .width
+            .min(view.size.width - S * 2.)
+            .max(theme::MIN_TARGET);
+        let label = Rect::centered_at(route.points[8], size(width, theme::MIN_TARGET));
+        let line = Line {
             route,
-            label: Rect::default(),
+            label,
             show,
             tint,
             head: edge.to_end.as_deref() != Some("none"),
         };
-        line.label = line.label_box(view, line.show);
         lines.push(line);
     });
     lines.sort_unstable_by_key(|l| l.route.edge);
+    clear_titles(&mut lines, board, layout, cards, view);
     if view.contains(&mouse)
         && let Some(i) = hit(&lines, mouse)
     {
@@ -281,7 +364,6 @@ pub(super) fn visible(
         {
             line.tint = colors().accent;
             line.show = !line.edge(board).label.is_empty();
-            line.label = line.label_box(view, line.show);
         }
     }
     Rc::new(lines)
@@ -437,7 +519,7 @@ pub(super) fn handles(
                     })
                     // Reserve the full label even before the line lights up.
                     && !lines.iter().any(|line| {
-                        line.label_box(view, true).intersects(hit)
+                        line.label.intersects(hit)
                             || line.route.distance(hit.center()) <= half.magnitude() + f64::from(f32::from(target / 2.))
                     })
             };
@@ -681,7 +763,7 @@ pub(super) fn hit(lines: &[Line], at: P) -> Option<usize> {
         .enumerate()
         .filter_map(|(i, line)| {
             let distance = line.route.distance(at);
-            (distance <= 6. || line.label.contains(&at)).then_some((i, distance))
+            (distance <= 6. || line.curve_target().contains(&at)).then_some((i, distance))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
@@ -708,6 +790,7 @@ pub(super) fn target(
         name.push_str(&format!(", {}", edge.label));
     }
     let key = named("arrow", id);
+    let rect = line.target();
     let focus = kit::focus::own_stop(&key, window, cx);
     let selected = root.pages.canvas.tab().unwrap().arrow() == Some(id);
     let words = edge.label.clone();
@@ -722,7 +805,7 @@ pub(super) fn target(
         if let Focus::ArrowMenu(_, at) = request {
             let anchor = at.map(|p| state.point(p)).unwrap_or_else(|| {
                 let room = view.inset(S);
-                let middle = line.label.center();
+                let middle = rect.center();
                 line.route
                     .points
                     .iter()
@@ -731,7 +814,7 @@ pub(super) fn target(
                     .min_by_key(|p| (*p - middle).magnitude() as u32)
                     .unwrap_or_else(|| middle.clamp(&room.origin, &room.bottom_right()))
             });
-            state.menu_at = anchor - line.label.origin;
+            state.menu_at = anchor - rect.origin;
             kit::menu::open_popup(menu.clone(), window, cx);
         }
     }
@@ -763,7 +846,6 @@ pub(super) fn target(
     let right = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
         arrow.act(root, Action::Menu(Some(event.position)), cx);
     });
-    let rect = line.label;
     // Keep the Tab stop at the source. Draw the label after all the cards so
     // a short gap at Fit cannot hide half the words under the next card.
     let at = || kit::placed(kit::h_flex(), rect).rounded(theme::RADIUS_CONTROL);
@@ -791,6 +873,11 @@ pub(super) fn target(
     )
 }
 
+pub(super) enum Bar {
+    Floating(AnyElement, Rect),
+    Below(AnyElement),
+}
+
 pub(super) fn bar(
     root: &SplatRoot,
     lines: &[Line],
@@ -799,7 +886,7 @@ pub(super) fn bar(
     view: Rect,
     window: &Window,
     cx: &Context<SplatRoot>,
-) -> Option<(AnyElement, Rect)> {
+) -> Option<Bar> {
     let tab = root.pages.canvas.tab()?;
     if !matches!(root.pages.canvas.mode, Mode::Browse | Mode::Target)
         || tab.view.motion.is_some()
@@ -818,7 +905,7 @@ pub(super) fn bar(
             kit::IconButton::new(label, icon, label)
                 .on_click(cx.listener(move |root, _, _, cx| arrow.act(root, action, cx)))
         });
-        (line.label, (None, Vec::from(buttons)))
+        (line.target(), (None, Vec::from(buttons)))
     } else {
         let id = tab.selected()?;
         let card = tab.board.card(id).filter(|c| c.editable())?;
@@ -842,6 +929,14 @@ pub(super) fn bar(
             .map_or(px(0.), |_| page::controls::CARDS_WIDTH + XS)
         + theme::HAIRLINE_WIDTH * 2.;
     let size = size(width, kit::IconButton::SIZE + theme::HAIRLINE_WIDTH * 2.);
+    let bar = kit::menu::floating_bar().w(width).occlude().child(
+        kit::h_flex()
+            .gap(XS)
+            .children(slot)
+            .children(picker)
+            .children(buttons),
+    );
+    let bar = kit::target(bar, "Canvas actions");
     let last = (room.bottom_right() - size.into()).max(&room.origin);
     // The reveal button extends to the left. The other actions stay under the pointer.
     let centre = at.center() - point(size.width + reserve, size.height) * 0.5;
@@ -863,11 +958,7 @@ pub(super) fn bar(
                 })
             })
     };
-    let covers = |r: &Rect, card: &Card| {
-        let mut title = layout.rect(card);
-        title.size.height = title.size.height.min(Density::Read.control() + XS * 2.);
-        r.intersects(&title)
-    };
+    let covers = |r: &Rect, card: &Card| r.intersects(&title_box(layout, card));
     let covers_title = |r: &Rect| cards.iter().any(|card| covers(r, card));
     let covers_group = |r: &Rect| {
         let mut groups = cards.iter().filter(|card| card.is_group());
@@ -878,6 +969,13 @@ pub(super) fn bar(
     // Two neighbouring cards can have exactly one bar height between them.
     let flush = options(px(0.));
     let options = options(gap);
+    // With one card filling the view, no side leaves room for the actions. Keep all its
+    // words in the scroll area and give the bar its own line under it.
+    if page::selection(root).is_some_and(page::Selection::single)
+        && flush.iter().all(|r| r.intersects(&at))
+    {
+        return Some(Bar::Below(bar.flex_none().into_any_element()));
+    }
     // A label can fill the space just under a compact card. Look beyond it
     // before accepting a position on top of the card or its focus ring.
     let rows = || {
@@ -909,18 +1007,6 @@ pub(super) fn bar(
         .or_else(|| places().find(|r| !r.intersects(&at) && clear(r)))
         .or_else(|| places().find(clear))?;
     let origin = best.origin - view.origin;
-    let bar = kit::menu::floating_bar()
-        .absolute()
-        .left(origin.x)
-        .top(origin.y)
-        .w(width)
-        .occlude()
-        .child(
-            kit::h_flex()
-                .gap(XS)
-                .children(slot)
-                .children(picker)
-                .children(buttons),
-        );
-    Some((kit::target(bar, "Canvas actions").into_any_element(), best))
+    let bar = bar.absolute().left(origin.x).top(origin.y);
+    Some(Bar::Floating(bar.into_any_element(), best))
 }

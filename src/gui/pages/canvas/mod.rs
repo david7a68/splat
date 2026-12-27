@@ -89,9 +89,13 @@ impl Selection {
         self.id == id || matches!(&self.mode, Selected::Cards(ids) if ids.contains(id))
     }
 
+    fn single(&self) -> bool {
+        !matches!(&self.mode, Selected::Cards(ids) if !ids.is_empty())
+    }
+
     /// The card is selected, and no other one is.
     fn only(&self, id: &str) -> bool {
-        self.id == id && !matches!(&self.mode, Selected::Cards(ids) if !ids.is_empty())
+        self.id == id && self.single()
     }
 
     fn members(&self) -> HashSet<String> {
@@ -260,14 +264,36 @@ struct AutoPan {
 struct Form {
     field: Field,
     words: String,
-    was: String,
+    was: SavedWords,
     focus: bool,
     name_error: Option<String>,
 }
 
+/// Only the outside words the form shows may be replaced on a second save.
+enum SavedWords {
+    Opened(String),
+    Changed(String),
+}
+
+impl SavedWords {
+    fn words(&self) -> &str {
+        match self {
+            Self::Opened(words) | Self::Changed(words) => words,
+        }
+    }
+
+    fn accepts(&mut self, now: &str, proposed: &str) -> bool {
+        if now == self.words() || now == proposed {
+            return true;
+        }
+        *self = Self::Changed(now.to_owned());
+        false
+    }
+}
+
 impl Form {
     fn unfinished(&self) -> bool {
-        self.words != self.was
+        self.words != self.was.words()
     }
 }
 
@@ -344,7 +370,7 @@ impl State {
                 // With the saved words: an emptied label is an edit too.
                 ..DraftUse::in_file(
                     format!("Canvases/{name}.canvas"),
-                    format!("{}\n{}", form.was, form.words),
+                    format!("{}\n{}", form.was.words(), form.words),
                 )
             })
         })
@@ -403,7 +429,7 @@ impl State {
         let form = Form {
             field,
             words: was.clone(),
-            was,
+            was: SavedWords::Opened(was),
             focus: true,
             name_error: None,
         };
@@ -914,12 +940,9 @@ impl State {
                 }
                 let now = tab.board.group_name(&id)?.to_owned();
                 if let Mode::Form(form) = &mut self.mode
-                    && now != form.was
-                    && now != words.trim()
+                    && !form.was.accepts(&now, words.trim())
                 {
-                    let why = format!("The name changed to “{now}”. Save again to use your words.");
-                    form.was = now;
-                    return Err(why);
+                    return Ok(None);
                 }
                 let tab = self.tab_mut().unwrap();
                 tab.board.name_group(&id, words.trim())?;
@@ -940,10 +963,8 @@ impl State {
                     return Ok(None);
                 };
                 if let (Some(id), Some(now)) = (&edge, now) {
-                    if now != form.was && now != words {
-                        now.clone_into(&mut form.was);
-                        let why = "Save again to use your words.";
-                        return Err(format!("The label changed to “{now}”. {why}"));
+                    if !form.was.accepts(now, &words) {
+                        return Ok(None);
                     }
                     tab.board.label(id, &words)?;
                 } else {

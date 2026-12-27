@@ -2,7 +2,7 @@
 use super::{Mode, Selection, SplatRoot, State, kit, theme, viewport};
 use crate::canvas::{Card, Content, TextCard};
 use crate::design::memo::Revision;
-use crate::design::{DraftChoice, OVERWRITE_DRAFT, RELOAD_DRAFT};
+use crate::design::{DraftChoice, OVERWRITE_DRAFT, RELOAD_DRAFT, SaveWord};
 use crate::gui::theme::{Type, TypeFace};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, px};
 use splat_campaign::file_batch::Print;
@@ -87,6 +87,15 @@ pub(super) fn height(window: &Window, width: i32, words: &str) -> i32 {
 }
 
 impl Visit {
+    /// An empty new card has no file change, even after a save.
+    pub(super) fn status(&self) -> Option<SaveWord> {
+        match self.save {
+            Save::Dirty(_) => Some(SaveWord::Edited),
+            Save::Clean if self.card.wrote.is_some() => Some(SaveWord::Saved),
+            Save::Clean | Save::Review(_) => None,
+        }
+    }
+
     fn new(card: TextCard, save: Save) -> Self {
         let new = card.at.is_some();
         Self {
