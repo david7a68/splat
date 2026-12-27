@@ -1047,7 +1047,7 @@ impl Encounters {
         } else {
             crate::encounter_settings::CombatFolder::Encounters
         };
-        let folder = folder.note_directory(active, folder.value(&snapshot.options).as_str())?;
+        let folder = snapshot.note_directory(active, folder)?;
         let stem = |name: &str| save::note_stem(name).unwrap_or_default();
         let path_of = |name: &str| format!("{folder}/{}.md", stem(name));
         let groups = snapshot.groups.shared();

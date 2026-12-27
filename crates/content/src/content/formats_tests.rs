@@ -559,6 +559,12 @@ fn campaign_settings_stay_in_the_payload_that_supplied_them() {
         let comment = text.replace("level: 3", "level: 3 # until spring");
         let why = formats::patch_model(&comment, &remove).unwrap_err();
         assert!(why.contains("# until spring"), "{why}");
+        // Removing both top-level copies would reveal both old values in the payload.
+        let both = saved.replacen("---\n", &format!("---\n{party}"), 1);
+        let why = formats::patch_model(&both, &remove).unwrap_err();
+        for (key, _) in remove {
+            assert!(why.contains(key) && why.contains("twice"), "{why}");
+        }
     }
 }
 

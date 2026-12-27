@@ -239,6 +239,7 @@ pub(super) struct Snapshot {
     pub notes_read: Option<NotesRead>,
     pub issues: Vec<String>,
     pub options: crate::encounter_settings::Options,
+    pub campaign_path: String,
     pub campaign_text: String,
     pub runs: Runs,
     pub groups: Arc<GroupList>,
@@ -362,6 +363,7 @@ impl Snapshot {
                 .cloned()
                 .collect(),
             options,
+            campaign_path: document.path,
             campaign_text: document.text,
             runs: Runs::default(),
             groups: Arc::default(),

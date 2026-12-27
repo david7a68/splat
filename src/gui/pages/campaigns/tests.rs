@@ -775,6 +775,26 @@ fn note_folder_keys_and_repair() {
             .contains("splat_encounter_folder: Combat/Fights")
     );
     assert!(shell.read_app(|app| app.encounters.folder_unsaved(CombatFolder::Groups)));
+    // A rename and an outside edit must point to the same file in both places.
+    let winter = campaign.path.join("Winter.md");
+    let saved = std::fs::read_to_string(&manifest).unwrap();
+    let theirs = saved.replacen(
+        "splat_schema: 2",
+        "splat_schema: 2\nsplat_group_folder: Synced",
+        1,
+    );
+    assert_ne!(theirs, saved);
+    std::fs::rename(&manifest, &winter).unwrap();
+    std::fs::write(&winter, &theirs).unwrap();
+    shell.focus_window_again();
+    shell.resize(1920., 1080.);
+    shell.click("Technical details");
+    shell.expect_contains("Group folder changed in Winter.md");
+    shell.expect_contains("Splat keeps these settings in Winter.md");
+    shell.expect_unclipped("Keep my changes");
+    shell.capture("folder-keys__renamed-campaign__1920x1080");
+    assert_eq!(std::fs::read_to_string(&winter).unwrap(), theirs);
+    assert!(!manifest.exists());
 }
 #[test]
 fn fallback_party_numbers_survive_a_restart() {
@@ -836,6 +856,86 @@ fn fallback_party_numbers_survive_a_restart() {
     shell.expect_contains("splat_weigh_for_level");
     shell.expect_contains("twice");
     shell.capture("fallback-party__02-duplicate-level__1200x800");
+    // The first attempt must name both numbers or the DM has to fix the file twice.
+    let both = duplicate.replace(
+        "splat_payload:\n",
+        "splat_payload:\n  splat_weigh_for_characters: 7\n",
+    );
+    assert_ne!(both, duplicate);
+    std::fs::write(&path, &both).unwrap();
+    shell.focus_window_again();
+    shell.resize(960., 640.);
+    shell.press("ctrl-s");
+    shell.expect_contains("splat_weigh_for_characters");
+    shell.expect_contains("splat_weigh_for_level");
+    shell.expect_contains("twice");
+    shell.expect_unclipped("Save run settings");
+    shell.capture("fallback-party__03-duplicate-pair__960x640");
+    assert_eq!(text(), both);
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    std::fs::write(&path, &saved).unwrap();
+    shell.focus_window_again();
+    shell.press("ctrl-s");
+    let cleared: String = saved
+        .split_inclusive('\n')
+        .filter(|row| !row.starts_with("splat_weigh_for_"))
+        .collect();
+    assert_eq!(text(), cleared);
+    assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+    // A mistyped list leaves the fallback party usable on the first read.
+    let winter = path.with_file_name("Winter.md");
+    let wrong = cleared.replacen(
+        "splat_schema: 2\n",
+        "splat_schema: 2\nsplat_in_play: Renown # Keep this\n",
+        1,
+    );
+    assert_ne!(wrong, cleared);
+    std::fs::rename(&path, &winter).unwrap();
+    std::fs::write(&winter, &wrong).unwrap();
+    shell = shell.reopen("fallback-party");
+    shell.resize(1200., 800.);
+    shell.click_through(&["Campaign", "Rules and runs"]);
+    assert!(shell.poll_until(200, |s| !s.read_app(|app| app.encounters.busy())));
+    shell.settle();
+    shell.expect_contains("Winter.md");
+    shell.expect_contains("splat_in_play");
+    shell.expect_unclipped("Use a fallback party");
+    shell.click("Make a house rule note");
+    assert!(!winter.with_file_name("House rules.md").exists());
+    assert_eq!(std::fs::read_to_string(&winter).unwrap(), wrong);
+    shell.click("Use a fallback party");
+    shell.replace_in("Level", "5");
+    shell.press("ctrl-s");
+    assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+    let saved = std::fs::read_to_string(&winter).unwrap();
+    assert!(saved.contains("splat_weigh_for_level: 5\n"));
+    let rest: String = saved
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("splat_weigh_for_"))
+        .collect();
+    assert_eq!(rest, wrong);
+    assert!(!path.exists());
+    shell.expect_contains("splat_in_play");
+    shell.capture("fallback-party__04-unread-rules__1200x800");
+    shell.press("ctrl-t");
+    shell.expect_contains("Trackers not read");
+    let fault = shell.read_app(|app| app.trackers.fault()).unwrap();
+    assert!(
+        fault.contains("Winter.md") && fault.contains("splat_in_play"),
+        "{fault}"
+    );
+    shell.capture("fallback-party__05-unread-trackers__1200x800");
+    std::fs::write(
+        &winter,
+        saved.replace(
+            "splat_in_play: Renown # Keep this",
+            "splat_in_play: [] # Keep this",
+        ),
+    )
+    .unwrap();
+    shell.focus_window_again();
+    shell.expect_contains("No trackers yet");
+    assert!(!shell.has_text(|words| words.contains("splat_in_play")));
 }
 
 #[test]
@@ -909,6 +1009,100 @@ fn a_bad_selected_rule_keeps_the_party_editable() {
         let form = shell.read_app(|app| app.encounters.run_form().unwrap());
         assert_eq!(form.weigh_for, Some((4, level)));
     }
+    // Sync gave the Rules folder to another campaign. Only the party may change.
+    let game = path.join("Rules/Game.md");
+    let saved = std::fs::read_to_string(&manifest).unwrap();
+    let other = saved.replacen(
+        &shell.campaign().id.to_string(),
+        &uuid::Uuid::new_v4().to_string(),
+        1,
+    );
+    assert_ne!(other, saved);
+    std::fs::write(&game, &other).unwrap();
+    shell = shell.reopen(name);
+    shell.click_through(&["Campaign", "Rules and runs"]);
+    run_settings_read(&mut shell);
+    shell.settle();
+    shell.expect_contains("Rules/Encounter Initiative.md");
+    shell.expect_contains("another campaign");
+    assert!(!shell.has_text(|s| s.contains("Save replaces")));
+    shell.replace_in("Level", "4");
+    shell.press("ctrl-s");
+    let after = saved.replace("splat_weigh_for_level: 3", "splat_weigh_for_level: 4");
+    assert_ne!(saved, after);
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), after);
+    assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+    shell.expect_contains("another campaign");
+    shell.expect_unclipped("Save run settings");
+    shell.capture("selected-initiative__03-foreign-folder__960x640");
+    shell.click("Break initiative ties in roster order");
+    shell.press("ctrl-s");
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), after);
+    assert_eq!(std::fs::read_to_string(&rule).unwrap(), right);
+    assert_eq!(std::fs::read_to_string(&game).unwrap(), other);
+    std::fs::remove_file(&game).unwrap();
+    shell.focus_window_again();
+    shell.expect_contains("Individually");
+    shell.click("Save run settings");
+    assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+    let changed = right.replace("tie: core_rule", "tie: roster");
+    assert_ne!(changed, right);
+    assert_eq!(std::fs::read_to_string(&rule).unwrap(), changed);
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), after);
+    // A damaged rule holds an earlier initiative edit. Say how to save it.
+    shell.click("Break initiative ties in roster order");
+    let wrong = changed.replace("tie: roster", "tie: later");
+    assert_ne!(wrong, changed);
+    std::fs::write(&rule, &wrong).unwrap();
+    shell.focus_window_again();
+    shell.press("ctrl-s");
+    let (hint, save) = shell.read_app(|app| {
+        let active = app.campaigns.active_campaign().unwrap();
+        let form = app.encounters.run_form().unwrap();
+        (
+            form.initiative_wait,
+            app.encounters.run_save(&active).unwrap(),
+        )
+    });
+    assert_eq!(
+        hint,
+        Some("Fix the selected initiative rule before saving.")
+    );
+    assert_eq!(save.waits.as_deref(), hint);
+    shell.expect_contains("Fix the selected initiative rule before saving");
+    shell.expect_contains("later");
+    shell.capture("selected-initiative__04-save-waits__960x640");
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(std::fs::read_to_string(&rule).unwrap(), wrong);
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), after);
+    std::fs::write(&rule, &changed).unwrap();
+    shell.focus_window_again();
+    shell.press("ctrl-s");
+    assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(std::fs::read_to_string(&rule).unwrap(), right);
+    // Only the selected rule changed. Keep the pending grouping until the DM chooses.
+    shell.click_through(&["Roll NPC initiative", "In one group per side"]);
+    let outside = right.replace("grouping: individual", "grouping: identical");
+    assert_ne!(outside, right);
+    std::fs::write(&rule, &outside).unwrap();
+    shell.focus_window_again();
+    shell.press("ctrl-s");
+    shell.expect_unclipped("Keep my changes");
+    shell.capture("selected-initiative__05-rule-conflict__960x640");
+    shell.expect_contains("Rules/Encounter Initiative.md");
+    assert!(!shell.has_text(|words| words.contains("Campaign.md")));
+    shell.expect_contains("In one group per side");
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), after);
+    assert_eq!(std::fs::read_to_string(&rule).unwrap(), outside);
+    shell.click("Keep my changes");
+    shell.press("ctrl-s");
+    assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), after);
+    assert_eq!(
+        std::fs::read_to_string(&rule).unwrap(),
+        right.replace("grouping: individual", "grouping: by_side")
+    );
 }
 
 #[test]
@@ -1152,6 +1346,17 @@ fn rules_and_runs_discard_and_undo() {
         kept
     );
     shell.capture("campaign-rules__09-other-note__960x640");
+    // The rule went away. The link to repair its choice follows the campaign file.
+    let winter = campaign.path.join("Winter.md");
+    std::fs::rename(campaign.path.join("Campaign.md"), &winter).unwrap();
+    std::fs::remove_file(&rule).unwrap();
+    shell.focus_window_again();
+    shell.expect_contains("Save replaces");
+    shell.click("Edit in Obsidian");
+    let opened = shell.read(|root| root.opened_files.last().cloned());
+    assert_eq!(opened, Some(crate::gui::kit::file::obsidian_url(&winter)));
+    assert_eq!(std::fs::read_to_string(&winter).unwrap(), kept);
+    assert!(!campaign.path.join("Campaign.md").exists());
 }
 
 #[test]

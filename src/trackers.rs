@@ -47,28 +47,20 @@ pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource
             (gone, splat_content::file_fault::cause(&error))
         })
     };
-    let in_play = read(manifest)
+    let campaign_note = read(manifest)
         .map_err(|(_, error)| error)
         .and_then(|text| Note::parse(manifest, &text))
         .and_then(|entry| {
             if entry.kind != "campaign" || entry.id != campaign.id {
                 return Err("it is not this campaign’s manifest.".into());
             }
-            read_in_play(entry.fields.get("splat_in_play"))
-        });
-    let ids = match in_play {
+            Ok(entry)
+        })
+        .map_err(|error| format!("{manifest} cannot be read: {error}"));
+    let ids = match campaign_note.and_then(|entry| rules_in_play(&entry)) {
         Ok(ids) if ids.is_empty() => return Rules::default(),
         Ok(ids) => ids,
-        Err(error) if error.starts_with("splat_in_play") => {
-            return Rules {
-                problems: vec![(None, error)],
-                ..Rules::default()
-            };
-        }
-        Err(error) => {
-            let words = format!("{manifest} cannot be read: {error}");
-            return Rules::cannot_read(words);
-        }
+        Err(error) => return Rules::cannot_read(error),
     };
     let mut broken = Vec::new();
     let notes = ids
@@ -445,7 +437,7 @@ impl Trackers {
         };
         match index.manifest(campaign) {
             Ok(manifest) => rules_on_disk(campaign, manifest, index.as_ref()),
-            Err(error) => Rules::cannot_read(format!("Campaign.md cannot be read: {error}")),
+            Err(error) => Rules::cannot_read(format!("The campaign file cannot be read: {error}")),
         }
     }
 
@@ -462,7 +454,12 @@ impl Trackers {
         let today = &self.today;
         let result = ledger::commit(&path, undone, |ledger| {
             if rules.unreadable.is_some() {
-                return Err("Campaign.md cannot be read.".into());
+                let file = self
+                    .index
+                    .as_ref()
+                    .and_then(|index| index.manifest(self.campaign.as_ref()?).ok())
+                    .unwrap_or("The campaign file");
+                return Err(format!("{file} cannot be read."));
             }
             if changed {
                 return Err(RULES_CHANGED.into());

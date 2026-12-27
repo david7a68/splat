@@ -195,9 +195,18 @@ pub(crate) fn render(
     } else {
         let mut switches = kit::v_flex().gap(XS);
         for (at, (note, name, on)) in form.house_rules.into_iter().enumerate() {
-            switches = switches.child(Checkbox::new(("run-house-rule", at), name, on).on_click(
-                kit::clicked(cx, move |r| r.app.encounters.set_in_play(note, !on)),
-            ));
+            let wait = on
+                .is_none()
+                .then_some("Fix the house rule list before changing it.");
+            let on = on.unwrap_or_default();
+            switches = switches.child(
+                Checkbox::new(("run-house-rule", at), name, on)
+                    .mixed(wait.is_some())
+                    .blocked(wait)
+                    .on_click(kit::clicked(cx, move |r| {
+                        r.app.encounters.set_in_play(note, !on)
+                    })),
+            );
         }
         rules = rules.child(kit::field(
             "House rules in play",

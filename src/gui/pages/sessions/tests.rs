@@ -6900,8 +6900,8 @@ fn session_carry_over_offered() {
     assert_eq!(std::fs::read(&path).unwrap(), before);
     let crossing = shell.selected_session();
 
-    // A mistyped tie rule stops the first read of the fights. A task that names no fight comes
-    // over. A line that can name one waits, says why, and comes over when the file is right.
+    // A mistyped tie rule holds up Carry over only for a line that can name a fight.
+    // A task comes over. A fight line waits, says why and comes over after the repair.
     shell.click_through(&["Campaign", "Rules and runs"]);
     let ties = "Break initiative ties in roster order";
     shell.click_through(&[ties, "Save run settings"]);

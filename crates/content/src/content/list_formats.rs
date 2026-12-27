@@ -1212,12 +1212,22 @@ pub(super) fn patch_parsed(
     let checked = Entry::parse("note.md", &after)?;
     if canonical(&checked.fields) != canonical(&expected) {
         // A removed property can expose a second copy in the payload.
-        if let Some((key, _)) = changes.iter().find(|(key, value)| {
-            value.is_none() && setting(key) && checked.fields.contains_key(*key)
-        }) {
-            return Err(format!(
-                "“{key}” appears twice. Keep one copy and try again."
-            ));
+        let repeats: Vec<_> = changes
+            .iter()
+            .filter(|(key, value)| {
+                value.is_none() && setting(key) && checked.fields.contains_key(*key)
+            })
+            .map(|(key, _)| format!("“{key}”"))
+            .collect();
+        if let Some((last, others)) = repeats.split_last() {
+            return Err(if others.is_empty() {
+                format!("{last} appears twice. Keep one copy and try again.")
+            } else {
+                format!(
+                    "{} and {last} appear twice. Keep one copy of each.",
+                    others.join(", ")
+                )
+            });
         }
         return Err("Edit changed another value. The file was kept.".into());
     }
