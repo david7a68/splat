@@ -19,7 +19,7 @@ use crate::{
 };
 use formats::Story;
 pub use splat_campaign::timeline::*;
-use splat_campaign::{file_batch, party_hp};
+use splat_campaign::{campaign::Campaign, file_batch, party_hp};
 use splat_content::{file_fault::FileFault, recovery};
 use splat_content_ui::note_draft::SaveDeadline;
 use splat_content_ui::requests::Ask;
@@ -250,11 +250,12 @@ pub struct Book {
     /// The event that Rename opened, and its title before that.
     renaming: Option<(String, String)>,
     /// The Timelines that were open before, with their acts.
-    shelved: HashMap<PathBuf, Book>,
+    shelved: HashMap<(Option<Uuid>, PathBuf), Book>,
     /// The last event requested by a link, a change or its Undo, even off the page.
     pub reveal: Option<String>,
     /// The session note to open, from a result.
     pub asks: Vec<Ask>,
+    campaign: Option<Campaign>,
     path: Option<PathBuf>,
     events: Vec<Event>,
     story: Story,
@@ -598,8 +599,14 @@ impl Book {
     }
 
     pub fn open(&mut self, folder: Option<&Path>) {
+        self.open_campaign(folder, None);
+    }
+
+    pub fn open_campaign(&mut self, folder: Option<&Path>, campaign: Option<&Campaign>) {
         let path = folder.map(|folder| folder.join(FILE));
-        if self.path == path {
+        if self.path == path
+            && self.campaign.as_ref().map(Campaign::place) == campaign.map(Campaign::place)
+        {
             return;
         }
         self.save();
@@ -621,10 +628,13 @@ impl Book {
                 reveal: None,
                 ..old
             };
-            shelved.insert(path, kept);
+            shelved.insert((kept.campaign.as_ref().map(|c| c.id), path), kept);
         }
-        let back = path.as_ref().and_then(|path| shelved.remove(path));
+        let back = path
+            .as_ref()
+            .and_then(|path| shelved.remove(&(campaign.map(|c| c.id), path.clone())));
         *self = Self {
+            campaign: campaign.cloned(),
             path,
             shelved,
             session_links,
@@ -663,6 +673,9 @@ impl Book {
     }
 
     fn read_now(&mut self) {
+        if !self.check_owner() {
+            return;
+        }
         self.check_copies(None);
         match self.path.clone() {
             Some(path) => {
@@ -671,6 +684,22 @@ impl Book {
             }
             None => self.load(Err(io::ErrorKind::NotFound.into()), None),
         }
+    }
+
+    fn check_owner(&mut self) -> bool {
+        if let (Some(campaign), Some(path)) = (&self.campaign, &self.path)
+            && let Err(why) = campaign.check_note(path)
+        {
+            self.checked = None;
+            if self.unsaved() {
+                self.error = Some(format!("The timeline was not saved. {why}"));
+            }
+            if matches!(self.read, FileRead::Read | FileRead::Unchecked(_)) {
+                self.read = FileRead::Unchecked(why);
+            }
+            return false;
+        }
+        true
     }
 
     /// The file now, and whether it is what Splat last read or wrote.
@@ -686,6 +715,9 @@ impl Book {
     /// Take in an outside change. A `poll` skips a file whose stamp did not change. Answers
     /// whether Splat can write the file.
     fn follow(&mut self, poll: Option<SystemTime>) -> bool {
+        if !self.check_owner() {
+            return false;
+        }
         if let Some(path) = self.path.clone() {
             let stamp = poll.and_then(|now| settled_stamp(&path, now));
             if stamp.is_none() || stamp != self.checked {
@@ -858,6 +890,9 @@ impl Book {
 
     fn try_write(&mut self, expected: Option<Vec<u8>>, text: String) -> Result<(), String> {
         let path = self.path.clone().ok_or("No campaign is open.")?;
+        if let Some(campaign) = &self.campaign {
+            campaign.check_note(&path)?;
+        }
         let read = formats::read_file(&text, Some(&self.session_links))?;
         let proposed = self
             .story
@@ -926,6 +961,9 @@ impl Book {
                 |fault| fault.message(),
             ));
         }
+        if let Some(campaign) = &self.campaign {
+            campaign.note_written(&path);
+        }
         if let std::borrow::Cow::Owned(events) = proposed {
             self.events = events;
             for (piece, event) in self.story.pieces.iter_mut().zip(&self.events) {
@@ -973,7 +1011,7 @@ impl Book {
 
     /// Write the file again where it is gone.
     pub fn save_again(&mut self) {
-        if !self.gone() {
+        if !self.gone() || !self.check_owner() {
             return;
         }
         if let Some(mut draft) = self.draft.take() {
@@ -993,6 +1031,9 @@ impl Book {
 
     pub fn compared(&self) -> Result<(Arc<str>, Arc<str>), String> {
         let path = self.path.as_ref().ok_or("No campaign is open.")?;
+        if let Some(campaign) = &self.campaign {
+            campaign.check_note(path)?;
+        }
         let disk = fs::read_to_string(path).map_err(|e| FileFault::read(FILE, &e).message())?;
         Ok((self.text().into(), disk.into()))
     }
@@ -1005,6 +1046,9 @@ impl Book {
     }
 
     pub fn use_disk(&mut self) {
+        if !self.check_owner() {
+            return;
+        }
         let Some(path) = &self.path else { return };
         let read = fs::read(path).map_err(|error| FileFault::read(FILE, &error).message());
         let read = read.and_then(|bytes| {
@@ -1164,6 +1208,9 @@ impl Book {
         let Some(path) = self.path() else {
             return Ok(true);
         };
+        if let Some(campaign) = &self.campaign {
+            campaign.check_note(path)?;
+        }
         match self.look(path) {
             (Err(error), false) if error.kind() != io::ErrorKind::NotFound => {
                 Err(FileFault::read(FILE, &error).message())
@@ -1182,6 +1229,9 @@ impl Book {
         let path = folder.join(FILE);
         if self.path() != Some(&path) {
             return Err(format!("Open {FILE} in the session folder first."));
+        }
+        if let Some(campaign) = &self.campaign {
+            campaign.check_note(&path)?;
         }
         let removed = |id: Uuid| self.session_links.contains_key(&id) && !after.contains_key(&id);
         let lost = |events: &[Event]| {
@@ -1756,6 +1806,9 @@ impl Book {
             words,
             format!("Undo {}", label.into()),
             move |book| {
+                if let (Some(campaign), Some(path)) = (&book.campaign, book.path()) {
+                    campaign.check_files([path])?;
+                }
                 if !book.read_if_changed() || book.unreadable().is_some() {
                     return Err(FILE_CHANGED.into());
                 }

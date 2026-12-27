@@ -2,7 +2,7 @@
 //! notes name, the names that changed, and the words that a search reads.
 use super::*;
 use crate::lookup::{ContentIndex, NoteFile, Written, WrittenIn};
-use crate::sessions::{NewName, NoteUndo};
+use crate::sessions::{CampaignFolders, NewName, NoteUndo};
 use crate::timeline::page::SessionLink;
 use crate::world::{
     Go,
@@ -250,7 +250,18 @@ impl Sessions {
         session: Uuid,
         act: impl FnOnce(&mut Draft) -> Result<R, ActFault>,
     ) -> Result<R, ActFault> {
+        let campaign = self.campaign.clone();
+        self.with_note_in(session, &mut CampaignFolders::new(campaign.as_ref()), act)
+    }
+
+    fn with_note_in<R>(
+        &mut self,
+        session: Uuid,
+        folders: &mut CampaignFolders<'_>,
+        act: impl FnOnce(&mut Draft) -> Result<R, ActFault>,
+    ) -> Result<R, ActFault> {
         let path = self.single_note(session)?.path.clone();
+        folders.check_note(&path).map_err(ActFault::Why)?;
         if let Some(draft) = self.session_draft(session) {
             return match draft.path == path {
                 true => act(draft),
@@ -259,7 +270,7 @@ impl Sessions {
         }
         let mut draft = Draft::open_for(&path, Some(session))
             .map_err(ActFault::from)?
-            .in_campaign(self.campaign_root().as_deref());
+            .in_campaign(self.campaign.as_ref());
         let result = act(&mut draft);
         self.read_note_again(session, &path);
         match draft.unsaved() {
@@ -280,8 +291,10 @@ impl Sessions {
             true => Err(ActFault::Changed),
             false => Ok(()),
         };
+        let campaign = self.campaign.clone();
+        let mut folders = CampaignFolders::new(campaign.as_ref());
         for id in &linked {
-            if self.with_note(*id, ready).is_err() {
+            if self.with_note_in(*id, &mut folders, ready).is_err() {
                 waits = Some(self.file_name_of(*id));
             }
         }
@@ -302,7 +315,7 @@ impl Sessions {
         let (mut written, mut failed) = (Vec::<(Uuid, String, NoteUndo)>::new(), None);
         for id in linked {
             let (file, mut count) = (self.file_name_of(id), 0);
-            let result = self.with_note(id, |draft| {
+            let result = self.with_note_in(id, &mut folders, |draft| {
                 draft.apply(id, |body| {
                     let (body, found) = links_for_event(body, book, at, &title);
                     count = found;
@@ -337,9 +350,14 @@ impl Sessions {
             words,
             "Undo link update",
             move |sessions| {
+                sessions.check_owners(left.borrow().iter().map(|(_, _, act)| act.path.as_ref()))?;
+                let campaign = sessions.campaign.clone();
+                let mut folders = CampaignFolders::new(campaign.as_ref());
                 let mut refused = None;
                 left.borrow_mut().retain(|(id, file, act)| {
-                    let Err(fault) = sessions.with_note(*id, |draft| act.undo(draft)) else {
+                    let Err(fault) =
+                        sessions.with_note_in(*id, &mut folders, |draft| act.undo(draft))
+                    else {
                         return false;
                     };
                     refused.get_or_insert(format!("Its links stay in {file}. {}", fault.words()));

@@ -24,6 +24,7 @@ fn main() {
     );
     file_batch::create(&transcript_path(&recording), transcript.as_bytes()).unwrap();
     let request = Request {
+        campaign: None,
         recording: recording.clone(),
         config: Config::default(),
         context: "Session 3. Mira is a character. Emberfall is a town.".into(),

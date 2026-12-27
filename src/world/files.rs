@@ -1451,7 +1451,7 @@ fn outside_notes(
     edits: &mut PlannedEdits,
 ) {
     use crate::session_notes::{
-        FolderFault, each_note_path, folder_typed, parse_note, unreadable_note,
+        CampaignFolders, FolderFault, each_note_path, folder_typed, parse_note, unreadable_note,
     };
     if let Err(FolderFault::Missing(folder)) = folder_typed(campaign) {
         let path = folder.to_string_lossy().into_owned();
@@ -1460,7 +1460,8 @@ fn outside_notes(
     if folder.starts_with(&campaign.path) {
         return;
     }
-    each_note_path(folder, &mut |found| {
+    let mut folders = CampaignFolders::new(Some(campaign));
+    each_note_path(folder, &mut folders, &mut |found| {
         let (file, read) = match found {
             Ok(file) => {
                 let relative = file.strip_prefix(folder).unwrap_or(&file).to_string_lossy();

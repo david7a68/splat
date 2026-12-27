@@ -347,7 +347,7 @@ impl Sessions {
         if form.editing.is_none()
             && let Some(folder) = &self.folder
         {
-            self.templates = list_templates(folder);
+            self.templates = list_templates(folder, self.campaign.as_ref());
         }
         let ready = self.check_form(&form).ok();
         let Some((number, day)) = ready.zip(self.form_day(&form, book)) else {
@@ -450,7 +450,7 @@ impl Sessions {
             campaign: self.campaign_name(),
             template,
         };
-        let note = create_note(folder, &new)?;
+        let note = crate::sessions::create_note_in(folder, &new, self.campaign.as_ref())?;
         if self.notes.is_empty()
             && self.running.is_some()
             && self.run_destination().is_none()
@@ -587,7 +587,7 @@ impl Sessions {
             }
             let file = FileDraft::recover(&path, crate::sessions::SessionNote, Some(id), backup);
             self.select(Some(id));
-            let draft = Draft::from_core(file).in_campaign(self.campaign_root().as_deref());
+            let draft = Draft::from_core(file).in_campaign(self.campaign.as_ref());
             if draft.needs_attention() {
                 self.gv_cancel_note_jump();
             }
@@ -607,7 +607,7 @@ impl Sessions {
             }
             let file = FileDraft::recover(&path, crate::sessions::SessionNote, None, backup);
             self.template = Some(name);
-            self.template_draft = Some(Draft::from_core(file));
+            self.template_draft = Some(Draft::from_core(file).in_campaign(self.campaign.as_ref()));
         }
         let open = self.template.clone().zip(self.template_draft.as_ref());
         capture(&mut self.template_copy, copy, drafts, open, folder);

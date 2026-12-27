@@ -253,17 +253,33 @@ pub fn recordings_folder(folder: &Path, session: Uuid) -> PathBuf {
     folder.join(RECORDINGS).join(session.to_string())
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn list_recordings(folder: &Path, session: Uuid) -> Vec<Recording> {
-    read_recordings(folder, session).0
+    read_recordings(folder, session, None).0
 }
 
-pub(super) fn read_recordings(folder: &Path, session: Uuid) -> (Vec<Recording>, Option<String>) {
+pub(super) fn read_recordings(
+    folder: &Path,
+    session: Uuid,
+    campaign: Option<&super::Campaign>,
+) -> (Vec<Recording>, Option<String>) {
+    read_recordings_in(folder, session, &mut super::CampaignFolders::new(campaign))
+}
+
+pub(super) fn read_recordings_in(
+    folder: &Path,
+    session: Uuid,
+    folders: &mut super::CampaignFolders<'_>,
+) -> (Vec<Recording>, Option<String>) {
     let directory = recordings_folder(folder, session);
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Default::default(),
         Err(error) => return recording_entries(&directory, session, std::iter::once(Err(error))),
     };
+    if !folders.owns_folder(&directory) {
+        return Default::default();
+    }
     let entries = entries.map(|entry| entry.map(|file| file.path()));
     recording_entries(&directory, session, entries)
 }
