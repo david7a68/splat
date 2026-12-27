@@ -4784,7 +4784,8 @@ one session that every tile reads:
   waits. In play it shows only while it has one of these. Under 640 px, beside a panel, the bar leaves out the date. The section of
   play stands in the [Current section tile](#current-section-tile), not in the bar.
 - When play cannot start, a line under the bar says why, with **Open Session**. When two files claim the session,
-  it names both. A note that is gone has no words in the tiles.
+  it names both. When a file goes away, the tiles and Notes keep using that session's open draft.
+  Without a draft the tiles have no words.
 - A note that waits for the DM's choice (its file changed or moved, or cannot be written) stops only what writes in
   that file. Play, a fight and a recording start and end. The tiles show and change the draft, also when they tick
   a task. The message at the foot of each page has the choices. An act of Splat on the note, such as the tick of a
@@ -4793,7 +4794,9 @@ one session that every tile reads:
   section where play ended.
 - **Open note**, **Open Session** and the plan go to the session in the bar, in place of what the Session page
   showed. A form with words stays a draft. While another note waits for a choice, **Open note** says so and stays.
-  The page of a session whose file is gone names the session and says so.
+  When the note and its draft are both missing, **Open Session** appears under the bar or in Notes
+  while that panel is open. Both go to the missing session. A single message names the session and folder,
+  offers **Open folder** and **Back to DM screen**, and says how to refresh.
 - The Fights tile, the bar, `⋯` and **Start fight** in Lookup start a fight by one act (`screen::start_fight`). Before
   play it takes the session of the bar in play, at the section on the screen, and the page of the fight says
   `Play of “…” started.` Splat reads the folder again at the press, and **Continue fight** asks the Timeline.

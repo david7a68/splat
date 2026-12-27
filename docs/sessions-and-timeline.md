@@ -10,6 +10,10 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   From **Encounters**, setup waits for **Start round 1**. Resuming a live
   fight or starting a recording also starts play. Reading History leaves
   play alone.
+- If the session file is missing, you can keep writing in an open draft.
+  If there is no draft, choose **Open Session** under the play bar or in
+  **Notes**. Use **Open folder** to see where to restore the note.
+  Press F5 to read the files again.
 - The **DM screen** shows the party, scene and notes together. Before play it
   shows the next session to read, and **Play session** in its bar lets you
   write in the same tiles. Splat keeps

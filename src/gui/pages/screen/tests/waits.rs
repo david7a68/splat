@@ -259,6 +259,44 @@ fn words_in_a_note_that_waits_come_back_after_a_crash() {
     shell.expect_tile_text("log", "Fog.", "play goes on in the draft");
 }
 
+/// A file can go away between a keystroke and the next save. The draft still takes words.
+#[test]
+fn a_missing_file_leaves_the_playing_draft_writable() {
+    let sizes = crate::gui::harness::layouts("screen-session-draft", Seed::Campaign, |shell| {
+        harbour(shell);
+        load_note(shell, NOTE);
+        let file = session_file(shell);
+        let away = file.with_extension("away");
+        let saved = fs::read(&file).unwrap();
+        shell.press("ctrl-j");
+        shell.type_text("Fog.");
+        fs::rename(&file, &away).unwrap();
+        shell.press("ctrl-s f5");
+        assert!(sections::shows(shell, "what-happened").contains("Fog."));
+        shell.expect_unclipped("Save my draft as a new file");
+        shell.capture_layout("screen-session-draft");
+        let size = tile_box(shell, "what-happened").size;
+        shell.type_text(" Wind.");
+        assert!(note_words(shell).contains("Fog. Wind."));
+        shell.expect_absent(
+            "Restore the note to write here.",
+            "the draft still takes words",
+        );
+        shell.expect_no_target("id:play-repair", "the draft has its own choices");
+        shell.click("Timeline");
+        shell.press("ctrl-j");
+        shell.expect_words("Session 1: The harbour");
+        shell.capture_layout("screen-session-draft-panel");
+        shell.type_text("The bell rang.");
+        assert!(note_words(shell).contains("The bell rang."));
+        assert_eq!(fs::read(away).unwrap(), saved);
+        assert!(!file.exists());
+        size
+    });
+    assert!(sizes.minimum.height < sizes.narrow.height && sizes.desktop.height < sizes.tall.height);
+    assert!(sizes.compact.width < sizes.desktop.width && sizes.desktop.width < sizes.full_4k.width);
+}
+
 /// Two files of one session stop play. The line names both, and its link goes to the repair.
 #[test]
 fn two_files_of_one_session_stop_play_until_the_dm_chooses() {
