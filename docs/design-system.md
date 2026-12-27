@@ -2469,7 +2469,9 @@ and `Add package`. Start the use box off when the original is in use. The help s
 this campaign. Cancel keeps the typed name. `Add package` writes new package and entry IDs, with one Undo for
 all files: `Added “Ashen Reaches”, with every entry chosen for this campaign.` The result also offers `Use the
 copy in encounters`, which keeps roster names, counts and changes and has its own Undo. Undo of the new
-package refuses while a campaign uses the package, and names that campaign.
+package refuses while a campaign uses the package, and names that campaign. If a campaign appears inside
+the copy, `Add package`, `Use the copy in encounters` and `Undo add` name its file and wait. An empty or
+damaged campaign file still protects its folder until the DM repairs it or moves the campaign out.
 
 **A package that Splat cannot find** keeps its last known name. Show one warning in Campaign's footer that
 says where it was, and names up to three notes that need its entries, then a count. Splat searches beside the

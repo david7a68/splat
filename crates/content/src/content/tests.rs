@@ -199,6 +199,21 @@ fn a_package_rechecks_a_campaign_that_changed_during_discovery() {
             "after {replacement:?}"
         );
     }
+
+    // A package can be registered between discovery and a cached read.
+    let game = root.join("Old/Guest.md");
+    let valid = note("old", "campaign", "splat_namespace: old", "");
+    fs::write(&game, valid.replacen("---", "\n---", 1)).unwrap();
+    let before = read_folder(root).unwrap();
+    let _registered = keep_campaign_reader(root, None);
+    assert!(Arc::ptr_eq(&before, &read_folder(root).unwrap()));
+    fs::write(&game, "").unwrap();
+    assert!(
+        check_package_note(root, "Old/One.md").is_err(),
+        "the cached read forgot the campaign"
+    );
+    fs::write(&game, "At the inn.").unwrap();
+    check_package_note(root, "Old/One.md").unwrap();
 }
 
 #[test]
@@ -433,9 +448,21 @@ fn check_campaign_saves(compare: bool) {
     fs::remove_file(&nested).unwrap();
     read();
     fs::write(&nested, other.replace(&visitor.to_string(), "wrong")).unwrap();
+    fs::create_dir_all(root.join("Sessions")).unwrap();
+    fs::write(
+        root.join("Sessions/Example.md"),
+        "---\nsplat_id: [\n---\nsplat_kind: campaign\n",
+    )
+    .unwrap();
     assert!(read().note(extra).is_none());
     let reason = check().unwrap_err();
     assert!(reason.contains("Archive/Game.md"), "{reason}");
+    fs::write(&nested, "").unwrap();
+    assert!(check().unwrap_err().contains("Archive/Game.md"));
+    assert!(batch().unwrap_err().contains("Archive/Game.md"));
+    assert!(read().note(extra).is_none());
+    check_campaign_note(root, owner, "Sessions/Two.md").unwrap();
+    check_campaign_files(root, owner, [local].into_iter()).unwrap();
     fs::remove_file(&nested).unwrap();
     fs::write(
         &manifest,

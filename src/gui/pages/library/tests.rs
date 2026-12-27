@@ -5787,6 +5787,21 @@ fn package_folder_copied() {
     assert!(shown(&mut shell, "Ashen Reaches"));
     shell.capture("package-folder-copied__08-campaign-after-copy-registration__1200x800");
     library(&mut shell);
+    let game = copied.join("Rules/Game.md");
+    std::fs::create_dir_all(game.parent().unwrap()).unwrap();
+    let package = read(copied.join("Package.md"));
+    let roster = read(&fight);
+    for words in [read(campaign.join("Campaign.md")), String::new()] {
+        std::fs::write(&game, &words).unwrap();
+        shell.click_through(&["Recent actions", "Undo add Ashen Reaches"]);
+        shell.expect_contains("Rules/Game.md");
+        assert_eq!(modules(&mut shell), 2);
+        assert_eq!(read(&game), words);
+        assert_eq!(read(copied.join("Package.md")), package);
+        assert_eq!(read(&fight), roster);
+    }
+    shell.capture("package-folder-copied__09-undo-names-the-campaign-in-the-copy__1200x800");
+    std::fs::remove_file(game).unwrap();
     shell.click_through(&["Recent actions", "Undo add Ashen Reaches"]);
     loaded(&mut shell);
     assert_eq!(modules(&mut shell), 1, "Undo takes the copy out again");
