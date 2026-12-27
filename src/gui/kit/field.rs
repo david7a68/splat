@@ -417,13 +417,15 @@ impl TextField {
         }
     }
 
-    pub(super) fn find_query(
-        &mut self,
+    pub(super) fn in_find_bar(
+        mut self,
+        row: Div,
+        target: impl FnOnce(Entity<InputState>) -> super::find::Target,
         window: &mut Window,
         cx: &mut App,
-    ) -> impl IntoElement + use<> {
+    ) -> Div {
         let input = self.search_edit(window, cx).input;
-        super::find::register(super::find::Target::Query(input))
+        row.child(super::find::register(target(input))).child(self)
     }
 
     properties! {
