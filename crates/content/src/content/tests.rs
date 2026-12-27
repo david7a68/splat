@@ -268,6 +268,83 @@ fn check_campaign_saves(compare: bool) {
         assert!(check_campaign_note(root, owner, "Elsewhere/Two.md").is_err());
         fs::remove_file(away.join("Game.md")).unwrap();
         assert!(check_campaign_note(root, owner, "Elsewhere/Two.md").is_ok());
+
+        // Pause the loader before its first note, after it listed Archive.
+        // A timeout releases it even if the check waits for the whole load.
+        let during_read = |save: &dyn Fn()| {
+            std::thread::scope(|scope| {
+                let (reading, started) = std::sync::mpsc::channel();
+                let (done, resume) = std::sync::mpsc::channel();
+                let load = scope.spawn(move || {
+                    work::BEFORE_NOTE.set(Some(Box::new(move || {
+                        reading.send(()).unwrap();
+                        let _ = resume.recv_timeout(std::time::Duration::from_secs(3));
+                    })));
+                    read_campaign(root, Some(owner)).unwrap()
+                });
+                started.recv().unwrap();
+                let (walks, notes) = work();
+                save();
+                let (after, read) = work();
+                let waited = done.send(()).is_err();
+                (load.join().unwrap(), (waited, after - walks, read - notes))
+            })
+        };
+        let check = || check_campaign_note(root, owner, path);
+        let batch = || check_campaign_files(root, owner, [Path::new(path)].into_iter());
+        for i in 0..126 {
+            fs::write(away.join(format!("{i}.md")), "The quay.").unwrap();
+        }
+        let (folder, cost) = during_read(&|| check().unwrap());
+        assert!(folder.plain_notes().any(|(name, _)| name == path));
+        assert_eq!(
+            cost,
+            (false, 0, 2),
+            "waiting for the loader, campaign walks and notes read on save"
+        );
+
+        // The walk finds the same bytes as last time. Only the save saw
+        // the new campaign before a sync left its manifest empty.
+        let (hidden, (waited, walks, _)) = during_read(&|| {
+            fs::write(&nested, &other).unwrap();
+            assert!(check().is_err());
+            fs::write(&nested, &own).unwrap();
+            check().unwrap();
+            fs::write(&nested, &other).unwrap();
+            assert!(check().is_err());
+            fs::write(&nested, "").unwrap();
+            assert!(batch().is_err());
+            check_campaign_note(root, owner, "Sessions/Two.md").unwrap();
+        });
+        assert_eq!((waited, walks), (false, 0));
+        assert!(!hidden.plain_notes().any(|(name, _)| name == path));
+        assert!(check().is_err());
+        assert!(batch().is_err());
+
+        // A move releases the old folder before the first comparison.
+        // An error on another path must not release the new one.
+        fs::write(&nested, &other).unwrap();
+        read_campaign(root, Some(owner)).unwrap();
+        let moved = away.join("Game.md");
+        let there = "Elsewhere/Two.md";
+        let (folder, (waited, walks, _)) = during_read(&|| {
+            fs::rename(&nested, &moved).unwrap();
+            check().unwrap();
+            assert!(check_campaign_note(root, owner, there).is_err());
+            fs::write(&moved, "").unwrap();
+            fs::write(root.join("Offline"), "A file.").unwrap();
+            assert!(
+                check_campaign_note(root, owner, "Offline/One.md")
+                    .is_err_and(|reason| reason.contains("Offline"))
+            );
+            assert!(check_campaign_note(root, owner, there).is_err());
+            batch().unwrap();
+        });
+        assert_eq!((waited, walks), (false, 0));
+        assert!(folder.plain_notes().any(|(name, _)| name == path));
+        assert!(folder.other_campaigns.contains(there));
+        assert!(check_campaign_note(root, owner, there).is_err());
+        fs::remove_dir_all(&away).unwrap();
     }
     let read = || {
         let folder = read_campaign(root, Some(owner)).unwrap();

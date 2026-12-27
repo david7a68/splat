@@ -8,6 +8,9 @@ type Stamps = HashMap<PathBuf, Option<crate::stamp::Stamp>>;
 // The writer has its own queue. Draining it must not consume Lookup's events.
 enum Changes {
     NeedRead,
+    // The loader took the watch. Check each requested directory afresh
+    // until a successful full read supplies a watch or a set of stamps.
+    Fresh,
     Watched {
         watch: crate::watch::Watch,
         written: Stamps,
@@ -37,9 +40,20 @@ impl CampaignPaths {
         self.changes = Changes::Compare(HashMap::new());
     }
 
-    pub(super) fn start(root: &Path, previous: Option<Self>) -> Self {
-        let watch = if let Some(previous) = previous
-            && previous.root == root
+    pub(super) fn start(root: &Path, slot: &Mutex<Option<Self>>) -> Self {
+        // While the loader owns the watch, saves can compare just their
+        // ancestors. Keep the known manifests even if the walk fails.
+        let previous = {
+            let mut live = slot.lock().unwrap_or_else(|e| e.into_inner());
+            let current = live.as_mut().expect("an owned folder has a reader");
+            let saving = Self {
+                root: root.to_owned(),
+                changes: Changes::Fresh,
+                other: current.other.clone(),
+            };
+            std::mem::replace(current, saving)
+        };
+        let watch = if previous.root == root
             && let Changes::Watched { mut watch, .. } = previous.changes
         {
             // The full read covers all earlier events. Keep the same queue
@@ -50,6 +64,7 @@ impl CampaignPaths {
             crate::watch::Watch::start(root)
         };
         let mut paths = Self::cold(root);
+        paths.other = previous.other;
         if watch.covered() {
             paths.changes = Changes::Watched {
                 watch,
@@ -59,8 +74,28 @@ impl CampaignPaths {
         paths
     }
 
+    /// Install this scan only if no save learned something new in the meantime.
+    /// A save takes the same short lock, never the lock on the full parse.
+    pub(super) fn publish(
+        &mut self,
+        slot: &Mutex<Option<Self>>,
+        since: &Arc<OtherCampaigns>,
+        result: &Arc<OtherCampaigns>,
+    ) -> Result<(), Arc<OtherCampaigns>> {
+        let mut live = slot.lock().unwrap_or_else(|e| e.into_inner());
+        let saving = live.as_mut().expect("an owned folder has a reader");
+        if !Arc::ptr_eq(since, &saving.other) {
+            return Err(saving.other.clone());
+        }
+        self.other = result.clone();
+        std::mem::swap(self, saving);
+        Ok(())
+    }
+
     pub(super) fn require_read(&mut self) {
-        self.changes = Changes::NeedRead;
+        if !matches!(self.changes, Changes::Fresh) {
+            self.changes = Changes::NeedRead;
+        }
     }
 
     pub(super) fn observe(&mut self, path: &Path) {
@@ -78,7 +113,7 @@ impl CampaignPaths {
     fn record(&mut self, path: &Path, stamp: Option<crate::stamp::Stamp>) {
         if let Some(parent) = path.parent() {
             let files = match &mut self.changes {
-                Changes::NeedRead => return,
+                Changes::NeedRead | Changes::Fresh => return,
                 Changes::Watched { written, .. } => written,
                 Changes::Compare(folders) => folders.entry(parent.to_owned()).or_default(),
             };
@@ -106,13 +141,17 @@ impl CampaignPaths {
         &mut self,
         owner: Option<Uuid>,
         parents: impl Iterator<Item = &'a Path>,
-        fresh: bool,
+        mut fresh: bool,
     ) -> Result<Option<Arc<OtherCampaigns>>, String> {
         use std::collections::HashSet;
         let root = &self.root;
         let mut changed = HashSet::new();
         let compare = match &mut self.changes {
             Changes::NeedRead => return Ok(None),
+            Changes::Fresh => {
+                fresh = true;
+                false
+            }
             Changes::Watched { watch, written } => {
                 let Some(paths) = watch.paths(root) else {
                     // Coverage was lost. Start again before reading the campaign.
@@ -170,19 +209,7 @@ impl CampaignPaths {
             for path in changed {
                 let relative = path.strip_prefix(root).expect("a path from this campaign");
                 let last = manifests.remove(relative);
-                if !crate::file_fault::if_there(std::fs::symlink_metadata(&path))
-                    .map_err(crate::file_fault::on_read(&path))?
-                    .is_some_and(|meta| meta.is_file())
-                {
-                    continue;
-                }
-                #[cfg(any(test, feature = "test-support"))]
-                work::entry_work(work::EntryWork::FolderNote);
-                let claim = match std::fs::read_to_string(&path) {
-                    Ok(text) => Manifest::read(&relative.to_string_lossy(), &text, last),
-                    Err(_) => last,
-                };
-                if let Some(claim) = claim {
+                if let Some(claim) = checked_manifest(&path, relative, last)? {
                     manifests.insert(relative.to_owned(), claim);
                 }
             }
@@ -195,6 +222,50 @@ impl CampaignPaths {
         }
         Ok(Some(self.other.clone()))
     }
+}
+
+impl OtherCampaigns {
+    /// Recheck only claims a save changed during the walk. The file can
+    /// already have changed again or a sync may have left it empty.
+    pub(super) fn after_saves(
+        &self,
+        root: &Path,
+        owner: Uuid,
+        before: &Self,
+        now: &Self,
+    ) -> Result<Arc<Self>, String> {
+        let mut manifests = self.manifests.clone();
+        let paths = before.manifests.keys().chain(now.manifests.keys());
+        for path in paths.collect::<BTreeSet<_>>() {
+            if before.manifests.get(path) != now.manifests.get(path) {
+                let last = manifests.remove(path);
+                let latest = now.manifests.get(path).copied().or(last);
+                if let Some(claim) = checked_manifest(&root.join(path), path, latest)? {
+                    manifests.insert(path.clone(), claim);
+                }
+            }
+        }
+        Ok(Arc::new(Self::from_manifests(manifests, Some(owner))))
+    }
+}
+
+fn checked_manifest(
+    path: &Path,
+    relative: &Path,
+    last: Option<Manifest>,
+) -> Result<Option<Manifest>, String> {
+    if !crate::file_fault::if_there(std::fs::symlink_metadata(path))
+        .map_err(crate::file_fault::on_read(path))?
+        .is_some_and(|meta| meta.is_file())
+    {
+        return Ok(None);
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    work::entry_work(work::EntryWork::FolderNote);
+    Ok(match std::fs::read_to_string(path) {
+        Ok(text) => Manifest::read(&relative.to_string_lossy(), &text, last),
+        Err(_) => last,
+    })
 }
 
 fn note_stamps(root: &Path, folder: &Path) -> Result<Stamps, String> {

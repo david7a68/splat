@@ -2212,11 +2212,42 @@ fn sync_follows_new_folders_moves_partial_writes_and_deletes() {
     put(dir.path(), "Pier.md", "East Shadowmere.");
     let index = check();
     assert_eq!(paths(&index, index.search("shadowmere")), ["Pier.md"]);
+
+    // A refresh retires live handles. A switch can also retire a queued reply.
+    // Closing one inotify instance per folder can stall the window in either case.
+    #[cfg(target_os = "linux")]
+    {
+        let (_other, next) = campaign_with(&[]);
+        let closed_here = [false, true].map(|switch| {
+            let Disk::Ready(watches) = &mut lookup.load.disk else {
+                panic!("the last read finished")
+            };
+            assert!(watches.paths(dir.path()).is_some());
+            assert!(watches.paths(shelf.path()).is_some());
+            let (sent, retired) = mpsc::channel();
+            watches.retired = Some(sent);
+            if switch {
+                lookup.check_files();
+                lookup.poll(&ctx, &campaigns);
+                assert!(lookup.wait_for_load());
+                campaigns.open_for_test(&next);
+            } else {
+                lookup.refresh();
+            }
+            settled_index(&mut lookup, &ctx, &campaigns);
+            retired.try_recv().unwrap() == std::thread::current().id()
+        });
+        assert_eq!(
+            closed_here,
+            [false, false],
+            "refresh and switch retired watches on the window thread"
+        );
+    }
 }
 
 #[test]
 fn a_write_during_a_read_lands_in_the_next_index() {
-    let ids: [Uuid; 5] = std::array::from_fn(|_| Uuid::new_v4());
+    let ids: [Uuid; 6] = std::array::from_fn(|_| Uuid::new_v4());
     let file = |at: usize, words: &str| {
         let (name, words) = (format!("Place {at}"), format!("{words}\n"));
         world_file(ids[at], &name, "  type: location", &words)
@@ -2333,6 +2364,87 @@ fn a_write_during_a_read_lands_in_the_next_index() {
         [path(0), path(3), path(4)],
         "the sync during the first load landed"
     );
+
+    // A folder without watch coverage needs a scan. Hold its answer while
+    // the DM saves a new note, then changes another before the first lands.
+    let scan = |lookup: &mut Lookup| {
+        lookup.load.disk = Disk::default();
+        lookup.files_changed = false;
+        lookup.check_files();
+        lookup.poll(&ctx, &campaigns);
+        let Disk::Checking { answer, .. } = &mut lookup.load.disk else {
+            panic!("a scan runs")
+        };
+        let (send, held) = mpsc::channel();
+        let result = std::mem::replace(answer, held).recv().unwrap();
+        move || send.send(result).unwrap()
+    };
+    write(3, "Western Hazelmoor.");
+    write(1, "Old Hazelmoor.");
+    let land = scan(&mut opening);
+    save(&mut opening, 5, "New Hearthglen.");
+    opening.poll(&ctx, &campaigns);
+    assert_eq!(
+        opening.load.next,
+        Changed::Nothing,
+        "a new save queued behind the folder scan"
+    );
+    assert!(opening.updating_index());
+    save(&mut opening, 1, "South Cranevale.");
+    assert!(opening.wait_for_load());
+    opening.poll(&ctx, &campaigns);
+    assert_eq!(finds(&opening, "hearthglen"), [path(5)]);
+    assert!(matches!(opening.index_read(), IndexRead::Reading));
+    assert!(opening.updating_index());
+    assert!(opening.wait_for_load());
+    opening.poll(&ctx, &campaigns);
+    assert_eq!(finds(&opening, "cranevale"), [path(1)]);
+    assert!(finds(&opening, "hazelmoor").is_empty());
+    assert!(!opening.updating_index());
+    assert!(matches!(opening.index_read(), IndexRead::Reading));
+    write(1, "East Foxden.");
+    land();
+    settle(&mut opening);
+    assert!(opening.files_changed);
+    assert_eq!(finds(&opening, "hazelmoor"), [path(3)]);
+    assert_eq!(finds(&opening, "foxden"), [path(1)]);
+    assert_eq!(finds(&opening, "hearthglen"), [path(5)]);
+
+    // A fresh request after the scan must still see a later outside edit.
+    let land = scan(&mut opening);
+    save(&mut opening, 4, "West Fairbank.");
+    opening.poll(&ctx, &campaigns);
+    write(3, "East Fairbank.");
+    opening.check_files();
+    land();
+    settle(&mut opening);
+    assert_eq!(finds(&opening, "fairbank"), [path(3), path(4)]);
+
+    // A full refresh supersedes the read of a save even during a scan.
+    let land = scan(&mut opening);
+    save(&mut opening, 0, "Upper Redbridge.");
+    opening.poll(&ctx, &campaigns);
+    assert!(opening.wait_for_load());
+    write(0, "Lower Bluebridge.");
+    opening.refresh();
+    opening.poll(&ctx, &campaigns);
+    assert!(
+        finds(&opening, "redbridge").is_empty(),
+        "a refresh was already queued"
+    );
+    land();
+    settle(&mut opening);
+    assert_eq!(finds(&opening, "bluebridge"), [path(0)]);
+
+    // Losing the check's reply needs a full read, including the outside edit.
+    write(2, "West Meadowgate.");
+    let lost = scan(&mut opening);
+    save(&mut opening, 0, "East Meadowgate.");
+    opening.poll(&ctx, &campaigns);
+    drop(lost);
+    settle(&mut opening);
+    assert!(opening.files_changed);
+    assert_eq!(finds(&opening, "meadowgate"), [path(0), path(2)]);
 }
 
 #[test]

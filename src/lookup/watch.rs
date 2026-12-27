@@ -12,6 +12,17 @@ use std::path::Path;
 pub(super) struct Watches {
     #[cfg(target_os = "linux")]
     folders: HashMap<PathBuf, Watch>,
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) retired: Option<std::sync::mpsc::Sender<std::thread::ThreadId>>,
+}
+
+#[cfg(all(test, target_os = "linux"))]
+impl Drop for Watches {
+    fn drop(&mut self) {
+        if let Some(retired) = &self.retired {
+            let _ = retired.send(std::thread::current().id());
+        }
+    }
 }
 
 impl Watches {
