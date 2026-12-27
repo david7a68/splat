@@ -3106,6 +3106,40 @@ fn keys_go_to_the_pane_that_has_them() {
     moves(&mut shell, true, "Ctrl+Enter after a pick moves the turn");
     assert!(shell.notes_open() && !shell.lookup_open());
     assert_eq!(sessions::note_words(&mut shell), words);
+    // A lookup can cover a note without ending the edit. Undo still belongs to that note.
+    assert!(shell.read_run(Run::has_undo));
+    let steps = shell.read_run(Run::step_count);
+    for close in ["escape", "ctrl-w", "Close Lookup"] {
+        assert!(sessions::note_has_keyboard(&mut shell, true));
+        shell.press("ctrl-end");
+        shell.type_text(".");
+        assert_eq!(sessions::note_words(&mut shell), format!("{words}."));
+        shell.press("ctrl-k");
+        shell.expect_focus(crate::lookup::SEARCH_NAME);
+        shell.expect_unclipped("Notes (waiting)");
+        match close {
+            "Close Lookup" => shell.click(close),
+            _ => shell.press(close),
+        }
+        shell.expect_unclipped("Note text");
+        let in_note = sessions::note_has_keyboard(&mut shell, true);
+        shell.press("ctrl-z");
+        shell.settle();
+        assert_eq!(
+            shell.read_run(Run::step_count),
+            steps,
+            "{close} undid a turn"
+        );
+        assert!(in_note, "{close} left the keyboard outside the note");
+        assert_eq!(sessions::note_words(&mut shell), words, "{close}");
+    }
+    // A deliberate move to the fight while Lookup is open must survive its close.
+    shell.press("ctrl-k");
+    shell.click("Amount");
+    shell.expect_focus("Amount");
+    shell.press("ctrl-w");
+    shell.expect_unclipped("Note text");
+    shell.expect_focus("Amount");
     // The click on a target gives the keyboard to Amount, so F and H record its save.
     shell.click(CASTER);
     shell.press("ctrl-2");
