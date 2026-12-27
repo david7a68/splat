@@ -978,6 +978,16 @@ fn quick_actions_amounts_and_values() {
     shell.click("Undo: Crowd Favor change");
     assert_eq!(value(&mut shell, "favor", None), 0);
     assert_eq!(value(&mut shell, "race_clock", None), 10, "B stays");
+    // The same ID with new words stays on disk. The old Undo can work again after a repair.
+    let edited = fs::read_to_string(&ledger)
+        .unwrap()
+        .replace("Enter room", "Walk");
+    fs::write(&ledger, &edited).unwrap();
+    shell.click("Undo: Enter room");
+    shell.expect_contains("Undo would remove an edited entry. Check Elapsed race time history.");
+    shell.expect_unclipped("Undo: Enter room");
+    shell.capture_step("trackers__edited-press");
+    assert_eq!(fs::read_to_string(&ledger).unwrap(), edited);
     // A sync took the act away: Undo refuses and says why.
     fs::write(&ledger, &before).unwrap();
     shell.click("Undo: Enter room");
@@ -1977,7 +1987,6 @@ fn tracker_panel_layout() {
                 root.app.trackers.rules.def("seals").is_some()
             });
             shell.expect_contains("Splat uses the first");
-            shell.expect_contains("one list");
             shell.expect_no_target("Set value: Race", "the repeated table needs repair");
             shell.expect_unclipped("Set value: Seals · Party");
             let note = splat::character::stable_id("Tournament.md");
@@ -1985,6 +1994,7 @@ fn tracker_panel_layout() {
                 shell.expect_unclipped(&format!("id:trackers-note-{note}-problem-{at}"));
             }
             shell.capture_step("tracker-panel__repeated-rules");
+            shell.expect_words("Race: The mark at 5 repeats table “gifts”. Keep one entry.");
             shell.choose_menu("More actions for Seals", "Edit tracker…");
             shell.expect_unclipped("Save tracker");
             shell.expect_no_target("Remind me at", "the form cannot replace both marks");

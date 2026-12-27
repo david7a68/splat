@@ -835,7 +835,7 @@ impl Splat {
         let event = self.timeline.add(timeline::Kind::Event, made.session);
         self.timeline.edit_event(&event, |added| {
             added.title.clone_from(&made.title);
-            added.notes.clone_from(&made.words);
+            added.notes = made.words();
         });
         let runs = self.encounters.saved_runs();
         let ticket = self

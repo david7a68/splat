@@ -588,9 +588,16 @@ fn check_says(
             Some((_, at)) => format!("The mark at {at}"),
             None => "This day mark".to_owned(),
         };
-        return Err(format!(
-            "{mark} repeats table “{key}”. Keep one entry and put all names in one list."
-        ));
+        let named = says
+            .tables
+            .iter()
+            .any(|table| table.key() == key && !table.names().is_empty());
+        let advice = if named {
+            "Keep one entry and put all names in one list."
+        } else {
+            "Keep one entry."
+        };
+        return Err(format!("{mark} repeats table “{key}”. {advice}"));
     }
     for table in says.tables {
         check_table(rules, table.key())?;

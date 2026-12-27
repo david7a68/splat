@@ -534,6 +534,10 @@ fn a_definition_must_fit_its_trackers() {
             "name: Purses\nquick: [{label: Tip, changes: []}]",
             "Tip needs at least one change.",
         ),
+        (
+            "name: Purses\nmarks: [{at: 3, say: x, tables: [gifts, gifts]}]",
+            "The mark at 3 repeats table “gifts”. Keep one entry.",
+        ),
     ] {
         assert_eq!(validate_definition(&def(yaml), &rules), Err(error.into()));
     }
@@ -551,6 +555,10 @@ fn a_definition_must_fit_its_trackers() {
         ("{say: x}", "A day mark has at or every."),
         ("{at: 3, from: 2, say: x}", "from works only with every."),
         ("{every: 0, say: x}", "A day mark’s day is 1 or more."),
+        (
+            "{at: 3, say: x, tables: [gifts, gifts, {table: loot, for: [Ann]}]}",
+            "This day mark repeats table “gifts”. Keep one entry.",
+        ),
         (
             "{at: 3, say: x, changes: [{add: 1}]}",
             "A day mark’s change names its tracker.",
@@ -690,7 +698,9 @@ fn each_write_path_of_the_ledger_holds() {
     sync.write_file(&edited);
     assert_eq!(
         undo_act(&mut sync.trackers, "Enter room").as_deref(),
-        Some(LEDGER_CHANGED)
+        Some(
+            "Trackers.md changed. Undo would remove an edited entry. Check Elapsed race time history."
+        )
     );
     assert_eq!(sync.trackers.acts.refused().unwrap().id, second);
     assert_eq!(sync.file(), edited);
@@ -764,7 +774,10 @@ fn each_write_path_of_the_ledger_holds() {
     let renamed = race.file().replace("Crowd loves it", "Revised");
     race.write_file(&renamed);
     let why = undo_act(&mut race.trackers, "Crowd loves it");
-    assert!(why.unwrap().starts_with("Trackers.md changed."));
+    assert_eq!(
+        why.as_deref(),
+        Some("Trackers.md changed. Undo would remove an edited entry. Check Crowd Favor history.")
+    );
     assert_eq!(race.file(), renamed);
 
     // A house rule note that changed on disk stops each act; the number typed stays.
@@ -1328,6 +1341,19 @@ fn a_broken_rule_keeps_the_unrelated_notices() {
     );
     let mut names = t.due_rows.iter().map(|row| &*row.short);
     assert!(names.any(|name| name == "Bell at −2 · Elapsed race time"));
+    // The link follows the remaining Bell. Repairing the rule restores both names.
+    let one = "    - {at: -2, say: Bell. Ask.}";
+    race.edit_note(|note| note.replacen(bells, one, 1));
+    let t = &mut race.trackers;
+    assert_eq!(said(t), "Elapsed race time changed to 0. Bell is due.");
+    assert!(offer(t, "Show notice"));
+    assert_eq!(t.due(), 1);
+    assert_eq!(
+        t.wants_notice.take().as_ref(),
+        Some(&t.due_rows[0].notice.id)
+    );
+    race.edit_note(|note| note.replacen(one, bells, 1));
+    assert_eq!(said(&race.trackers), words);
 
     // No note in play: the ledger is not read, and nothing shows.
     put_in_play(&race.campaign, &[]);
