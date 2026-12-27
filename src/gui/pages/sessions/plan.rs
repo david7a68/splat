@@ -166,7 +166,7 @@ pub(super) fn render(
     Drawn { head, rows }
 }
 
-/// The Add strip and the rests of the play. It stays while **Events** is closed.
+/// The Add strip and this plan's rest messages. They stay while **Events** is closed.
 pub(super) fn head(
     root: &mut SplatRoot,
     width: Pixels,
@@ -174,9 +174,9 @@ pub(super) fn head(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let strip = add_strip(root, width >= ICONS_FROM, window, cx);
-    let played = root.app.plan_in_play();
+    let selected = root.app.sessions.gv_selected();
     let scope = kit::PaneStop::new("session-plan");
-    let rests = played.and_then(|id| {
+    let rests = selected.and_then(|id| {
         let lines = crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &scope, cx);
         // The Add strip has no fixed height. Limit the messages as for a session notice.
         let footer = kit::panes::message_footer("session-rests", lines)?;

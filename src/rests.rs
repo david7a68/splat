@@ -148,15 +148,37 @@ fn whose_sheets(who: &Who, names: &[String]) -> String {
     }
 }
 
-/// Why a sheet did not take a rest. It ends when the DM closes it or takes a rest on that sheet.
+/// A sheet can refuse a rest. A plan can keep a tick when an earlier rest changes.
+enum Refused {
+    Sheet {
+        id: String,
+        name: String,
+        plan: Option<Uuid>,
+    },
+    Tick(Uuid),
+}
+
 pub(crate) struct Refusal {
     pub(crate) id: ResultOrder,
     campaign: Uuid,
-    /// The session whose plan shows it.
-    plan: Option<Uuid>,
-    sheet: String,
-    pub(crate) name: String,
+    by: Refused,
     pub(crate) words: String,
+}
+
+impl Refusal {
+    fn plan(&self) -> Option<Uuid> {
+        match self.by {
+            Refused::Sheet { plan, .. } => plan,
+            Refused::Tick(session) => Some(session),
+        }
+    }
+
+    pub(crate) fn dismiss_hint(&self) -> String {
+        match &self.by {
+            Refused::Sheet { name, .. } => format!("Dismiss the rest message for {name}"),
+            Refused::Tick(_) => "Dismiss the plan message".into(),
+        }
+    }
 }
 
 /// The last rest, with whether each sheet took it (`None` until it answers).
@@ -169,9 +191,8 @@ struct Rested {
     /// The Timeline results of the party's rests of this kind in a row. The last that stands speaks
     /// for them.
     events: Vec<ResultOrder>,
-    /// Why the plan does not show the rest as taken, while that act stands, or why it kept the
-    /// tick of a rest that the DM took back.
-    not_ticked: Option<(Option<ResultOrder>, String)>,
+    /// Why the plan does not show this rest as taken, while its Timeline act stands.
+    not_ticked: Option<(ResultOrder, String)>,
     sheets: Vec<(Target, Option<bool>)>,
 }
 
@@ -185,9 +206,11 @@ impl Rested {
         Refusal {
             id: ResultOrder::issue(),
             campaign: self.campaign,
-            plan: self.plan(),
-            sheet: sheet.id.clone(),
-            name: name.clone(),
+            by: Refused::Sheet {
+                id: sheet.id.clone(),
+                name: name.clone(),
+                plan: self.plan(),
+            },
             words: format!("{name}’s sheet did not take the {rest}: {why}"),
         }
     }
@@ -205,6 +228,8 @@ pub(crate) struct Said {
 /// The tick of a rest in the plan goes back and forth with the act on the Timeline.
 struct Tick {
     act: ResultOrder,
+    campaign: Uuid,
+    session: Uuid,
     rest: Rest,
     applied: bool,
     undo: NoteUndo,
@@ -236,10 +261,15 @@ impl Rests {
         !self.sending.is_empty()
     }
 
-    /// These sheets get a rest, so their old reasons end.
-    fn end_refusals(&mut self, campaign: Uuid, rests: impl Fn(&str) -> bool) {
-        self.refusals
-            .retain(|old| old.campaign == campaign && !rests(&old.sheet));
+    /// A new attempt ends the reasons for just those sheets or that plan.
+    fn end_refusals(&mut self, campaign: Uuid, plan: Option<Uuid>, rests: impl Fn(&str) -> bool) {
+        self.refusals.retain(|old| {
+            old.campaign == campaign
+                && match &old.by {
+                    Refused::Sheet { id, .. } => !rests(id),
+                    Refused::Tick(session) => plan != Some(*session),
+                }
+        });
     }
 }
 
@@ -250,11 +280,29 @@ impl crate::Splat {
             && !matches!(asked_in, AskedIn::Plan(id) if plan != Some(*id))
     }
 
-    pub(crate) fn rest_refusals(&self, asked_in: &AskedIn) -> impl Iterator<Item = &Refusal> {
+    fn rest_refusals(&self, asked_in: &AskedIn) -> impl Iterator<Item = &Refusal> {
         self.rests
             .refusals
             .iter()
-            .filter(move |refusal| self.rest_shown(asked_in, refusal.campaign, refusal.plan))
+            .filter(move |refusal| self.rest_shown(asked_in, refusal.campaign, refusal.plan()))
+    }
+
+    /// A plan outside play still explains why Undo or Redo left its tick alone.
+    /// The question and the sheets' answers only belong in the plan in play.
+    pub(crate) fn rest_messages(
+        &mut self,
+        asked_in: &AskedIn,
+    ) -> (Option<&Ask>, Said, impl Iterator<Item = &Refusal>) {
+        let live = self.can_ask_in(asked_in);
+        let (ask, said) = if live {
+            (self.rests.asked(asked_in), self.rest_said(asked_in))
+        } else {
+            (None, Said::default())
+        };
+        let refusals = self
+            .rest_refusals(asked_in)
+            .filter(move |r| live || matches!(r.by, Refused::Tick(_)));
+        (ask, said, refusals)
     }
 
     pub(crate) fn rest_said(&self, asked_in: &AskedIn) -> Said {
@@ -308,8 +356,7 @@ impl crate::Splat {
             words.push("Undo takes it off the Timeline only.".into());
         }
         let not_ticked = done.not_ticked.as_ref();
-        let not_ticked =
-            not_ticked.filter(|(id, _)| id.is_none_or(|id| stand.iter().any(|act| act.id == id)));
+        let not_ticked = not_ticked.filter(|(id, _)| stand.iter().any(|act| act.id == *id));
         Said {
             words: (!words.is_empty()).then(|| (done.receipt, words.join(" "))),
             undo,
@@ -413,7 +460,7 @@ impl crate::Splat {
             .map(|why| format!("{}’s sheet: {why}", member.name))
     }
 
-    pub(crate) fn plan_in_play(&mut self) -> Option<Uuid> {
+    fn plan_in_play(&mut self) -> Option<Uuid> {
         let played = self.sessions.gv_played();
         played.filter(|id| self.sessions.gv_selected() == Some(*id))
     }
@@ -491,7 +538,7 @@ impl crate::Splat {
     /// The form of this sheet sent a rest.
     pub(crate) fn sheet_rested(&mut self, sheet: &str) {
         if let Some(campaign) = self.campaigns.active_id() {
-            self.rests.end_refusals(campaign, |id| id == sheet);
+            self.rests.end_refusals(campaign, None, |id| id == sheet);
         }
     }
 
@@ -500,10 +547,10 @@ impl crate::Splat {
         let mut events = Vec::new();
         let mut not_ticked = None;
         if ask.who == Who::Party {
-            let Some((event, ticked)) = self.add_rest_event(ask.rest) else {
+            let Some((event, ticked)) = self.add_rest_event(&ask) else {
                 return;
             };
-            not_ticked = ticked.err().map(|why| (Some(event), why));
+            not_ticked = ticked.err().map(|why| (event, why));
             let same = |done: &Rested| {
                 let of = (done.campaign, done.session, done.rest);
                 of == (ask.campaign, ask.session, ask.rest) && done.who == ask.who
@@ -515,8 +562,6 @@ impl crate::Splat {
             events = stand.map(|act| act.id).collect();
             events.push(event);
         }
-        let asked = |id: &str| ask.sheets.iter().any(|sheet| sheet.id == id);
-        self.rests.end_refusals(ask.campaign, asked);
         let mut done = Rested {
             receipt: ResultOrder::issue(),
             campaign: ask.campaign,
@@ -527,6 +572,8 @@ impl crate::Splat {
             not_ticked,
             sheets: Vec::new(),
         };
+        let asked = |id: &str| ask.sheets.iter().any(|sheet| sheet.id == id);
+        self.rests.end_refusals(done.campaign, done.plan(), asked);
         for sheet in ask.sheets {
             let took = match (&sheet.to, &session, ctx) {
                 (Ok(campaign), Some(session), Some(ctx)) => {
@@ -552,8 +599,9 @@ impl crate::Splat {
         self.rests.done = Some(done);
     }
 
-    fn add_rest_event(&mut self, rest: Rest) -> Option<(ResultOrder, Result<(), String>)> {
-        let played = self.sessions.gv_played()?;
+    fn add_rest_event(&mut self, ask: &Ask) -> Option<(ResultOrder, Result<(), String>)> {
+        let played = ask.session?;
+        let rest = ask.rest;
         let book = &mut self.timeline;
         let id = match rest {
             Rest::Long => book.add_long_rest(played),
@@ -566,6 +614,8 @@ impl crate::Splat {
         let ticked = ticked.map(|undo| {
             self.rests.ticks.extend(undo.map(|undo| Tick {
                 act,
+                campaign: ask.campaign,
+                session: played,
                 rest,
                 applied: true,
                 undo,
@@ -591,12 +641,16 @@ impl crate::Splat {
                 return true;
             }
             tick.applied = applied;
-            let swapped = sessions.swap_rest_tick(&mut tick.undo, tick.rest.title());
-            let stays = swapped.is_ok();
-            if let (Err(why), Some(done)) = (swapped, &mut rests.done) {
-                done.not_ticked = Some((None, why));
+            if let Err(words) = sessions.swap_rest_tick(&mut tick.undo, tick.rest.title()) {
+                rests.refusals.push(Refusal {
+                    id: ResultOrder::issue(),
+                    campaign: tick.campaign,
+                    by: Refused::Tick(tick.session),
+                    words,
+                });
+                return false;
             }
-            stays
+            true
         });
     }
 

@@ -5411,7 +5411,11 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   A party short rest spends no Hit Dice.
   A double click is one rest. A later press adds one more, and the result counts them:
   `Added 2 long rests to Session 8.` Each Undo takes the last one back, with its tick in the plan. When the DM
-  changed that line since, the plan keeps it and says why. An event that changed or went no longer
+  changed that line since, the plan keeps it and says why. The warning stays with that plan through
+  a player’s own rest, **End play** and play of another session. Dismiss it or take another party
+  rest in that session to clear it. Only the plan in play can start a party rest or show the
+  question and the sheets’ answers.
+  An event that changed or went no longer
   counts, and a refused Undo says why in a line of its own.
 - A rest that goes to D&D Beyond asks first where the DM chose it: in the footer of the DM screen or of Party, and
   under the **Add** strip in the plan. Name the rest, count the sheets, name who is skipped and say that D&D
