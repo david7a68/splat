@@ -42,6 +42,7 @@ mod watch;
 #[path = "lookup/world_list.rs"]
 mod world_list;
 pub use panel_view::*;
+pub use search::{EntryRows, ExactChoice};
 pub use world_list::{GroupKey, WorldGroups, WorldList, WorldRows};
 
 fn number(at: usize) -> u32 {
@@ -1977,17 +1978,10 @@ impl ContentIndex {
         self.mentions.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    pub fn creatures_matching(&self, query: &str, limit: usize) -> Vec<usize> {
-        let answer = self.shelf.search(Asked::read(query), &());
-        self.best(&answer, &self.tables.creature_set)
-            .take(limit)
-            .collect()
-    }
-
-    pub fn unique_first(&self, ranked: &[usize], words: &str) -> bool {
-        let tier = |row: usize| self.items[*ranked.get(row)?].name_match(words);
-        let first = tier(0).filter(|_| !words.is_empty());
-        first.is_some_and(|(first, _)| tier(1).is_none_or(|(second, _)| first < second))
+    pub fn unique_first(&self, mut ranked: impl Iterator<Item = usize>, words: &str) -> bool {
+        let mut tier = || self.items[ranked.next()?].name_match(words);
+        let first = tier().filter(|_| !words.is_empty());
+        first.is_some_and(|(first, _)| tier().is_none_or(|(second, _)| first < second))
     }
 
     /// The words that a result shows beside its name: a line of its text, or another name or fact.
@@ -2228,6 +2222,43 @@ impl splat_campaign::trackers::RuleSource for ContentIndex {
     }
 }
 
+/// All note choices use one membership rule. A blank search reads it
+/// in choice order. A typed search asks for the same rows by entry number.
+#[derive(Clone, Default)]
+pub struct ItemChoices {
+    pub list: Arc<ChoiceList<Uuid>>,
+    first: Arc<matching::shelf::RoaringBitmap>,
+    other: Arc<matching::shelf::RoaringBitmap>,
+}
+
+impl ItemChoices {
+    fn new(list: Arc<ChoiceList<Uuid>>, first: matching::shelf::RoaringBitmap) -> Self {
+        Self {
+            list,
+            first: Arc::new(first),
+            other: Arc::default(),
+        }
+    }
+
+    fn set_group(&mut self, at: usize, id: &Uuid, group: ChoiceGroup) {
+        Arc::make_mut(&mut self.list).set_group(id, group);
+        for (mask, shown) in [
+            (&mut self.first, group == ChoiceGroup::First),
+            (&mut self.other, group == ChoiceGroup::Other),
+        ] {
+            let at = number(at);
+            if mask.contains(at) == shown {
+                continue;
+            }
+            if shown {
+                Arc::make_mut(mask).insert(at);
+            } else {
+                Arc::make_mut(mask).remove(at);
+            }
+        }
+    }
+}
+
 /// The choices that the pages offer, in the order that they show.
 #[derive(Clone, Default)]
 pub struct WorldLists {
@@ -2236,14 +2267,14 @@ pub struct WorldLists {
     types_filter: std::sync::OnceLock<ChoiceList<usize>>,
     type_folders: world::TypeFolders,
     custom: std::sync::OnceLock<Arc<CustomTypes>>,
-    pub notes: Arc<ChoiceList<Uuid>>,
-    pub members: Arc<ChoiceList<Uuid>>,
+    pub notes: ItemChoices,
+    pub members: ItemChoices,
     /// Locations, then the notes of the campaign's own types.
-    pub places: Arc<ChoiceList<Uuid>>,
+    pub places: ItemChoices,
     /// Organizations, then the other notes.
-    pub groups: Arc<ChoiceList<Uuid>>,
-    pub parents: Arc<ChoiceList<Uuid>>,
-    pub creatures: Arc<ChoiceList<Uuid>>,
+    pub groups: ItemChoices,
+    pub parents: ItemChoices,
+    pub creatures: ItemChoices,
 }
 
 struct CustomTypes {
@@ -2276,7 +2307,8 @@ impl WorldLists {
         };
         // All of the note pickers share the same names. Only the visible rows and
         // the group shown first depend on a note's type.
-        let all = list(&before.notes, &mut notes.iter().copied());
+        let named_notes = list(&before.notes.list, &mut notes.iter().copied());
+        let all = ItemChoices::new(named_notes, notes.iter().copied().map(number).collect());
         let mut lists = Self {
             in_filter: ChoiceList::follow(&before.in_filter, named(&mut notes.iter().copied())),
             mentions_filter: ChoiceList::follow(
@@ -2292,9 +2324,12 @@ impl WorldLists {
             parents: all.clone(),
             places: all.clone(),
             groups: all.clone(),
-            creatures: list(
-                &before.creatures,
-                &mut index.tables.creatures.iter().copied(),
+            creatures: ItemChoices::new(
+                list(
+                    &before.creatures.list,
+                    &mut index.tables.creatures.iter().copied(),
+                ),
+                index.tables.creature_set.clone(),
             ),
             ..Self::default()
         };
@@ -2311,8 +2346,8 @@ impl WorldLists {
         let only = |included| if included { First } else { Hidden };
         self.in_filter
             .set_group(&at, if location { First } else { Other });
-        Arc::make_mut(&mut self.groups)
-            .set_group(id, if world::is_group(kind) { First } else { Other });
+        self.groups
+            .set_group(at, id, if world::is_group(kind) { First } else { Other });
         let place = if location {
             First
         } else if world::can_be_place(kind) {
@@ -2320,10 +2355,11 @@ impl WorldLists {
         } else {
             Hidden
         };
-        Arc::make_mut(&mut self.places).set_group(id, place);
-        Arc::make_mut(&mut self.members).set_group(id, only(*kind == world::WorldType::NPC));
-        Arc::make_mut(&mut self.parents)
-            .set_group(id, only(world::SuggestedPlace::eligible(index, at)));
+        self.places.set_group(at, id, place);
+        self.members
+            .set_group(at, id, only(*kind == world::WorldType::NPC));
+        self.parents
+            .set_group(at, id, only(world::SuggestedPlace::eligible(index, at)));
     }
 
     fn retype(&mut self, index: &ContentIndex, at: usize, old: world::WorldType) {

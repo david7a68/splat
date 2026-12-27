@@ -65,7 +65,7 @@ impl Columns {
         }
     }
 
-    fn starting_at(&self, offset: usize, words: &str) -> RoaringBitmap {
+    pub(super) fn starting_at(&self, offset: usize, words: &str) -> RoaringBitmap {
         words
             .bytes()
             .enumerate()
