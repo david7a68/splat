@@ -1,8 +1,9 @@
+use super::campaign_package::PackageOwner;
 use splat_campaign::file_batch::{self, Change, Refusal, Written};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotKnown {
@@ -34,6 +35,7 @@ pub enum Undone {
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Writes {
     files: BTreeMap<PathBuf, Change>,
+    packages: BTreeMap<PathBuf, Arc<PackageOwner>>,
     archives: BTreeMap<PathBuf, Vec<u8>>,
     unknown: Option<(PathBuf, NotKnown)>,
 }
@@ -53,6 +55,21 @@ pub(super) fn saving() -> Saving {
     }
 }
 impl Saving {
+    pub(super) fn write_shared(
+        &mut self,
+        owner: &Arc<PackageOwner>,
+        path: &Path,
+        before: Option<&[u8]>,
+        after: &[u8],
+    ) -> Result<Written, String> {
+        owner.check(path)?;
+        let result = self.write(path, before, after);
+        if result.is_ok() {
+            self.writes.packages.insert(path.into(), owner.clone());
+        }
+        Ok(result)
+    }
+
     pub fn write(&mut self, path: &Path, before: Option<&[u8]>, after: &[u8]) -> Written {
         self.change(path, before, Some(after))
     }
@@ -146,6 +163,13 @@ impl Writes {
             Ok(changes) => changes,
             Err(changed) => return changed,
         };
+        let shared = changes.iter().filter_map(|change| {
+            let owner = self.packages.get(&change.path)?;
+            Some((owner.as_ref(), change.path.as_path()))
+        });
+        if let Err(why) = PackageOwner::check_files(shared) {
+            return Undone::Refused(why);
+        }
         if let Some(refused) = needed(&changes) {
             return refused;
         }
