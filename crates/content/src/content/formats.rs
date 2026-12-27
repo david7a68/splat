@@ -296,7 +296,55 @@ fn unread_value(text: &str, key_line: usize) -> (String, usize) {
         .map_or((on_key, key_line), |(line, item)| (item, line))
 }
 
-pub(super) fn campaign_folder_key(key: &str) -> Option<&str> {
+pub const WEIGH_FOR_CHARACTERS: &str = "splat_weigh_for_characters";
+pub const WEIGH_FOR_LEVEL: &str = "splat_weigh_for_level";
+pub const WEIGH_FOR_MOST: (u64, u64) = (10, 20);
+pub const DNDBEYOND_CAMPAIGN_ID: &str = "splat_dndbeyond_campaign_id";
+pub const DNDBEYOND_CAMPAIGN_NAME: &str = "splat_dndbeyond_campaign_name";
+
+/// Read both numbers together. No properties means the fallback party is off.
+pub fn fallback_party(fields: &super::Fields) -> Result<Option<(u64, u64)>, String> {
+    if !fields.contains_key(WEIGH_FOR_CHARACTERS) && !fields.contains_key(WEIGH_FOR_LEVEL) {
+        return Ok(None);
+    }
+    let number = |key: &str, most: u64| {
+        let value = fields.get(key);
+        if let Some(n) = value.and_then(Value::as_u64)
+            && (1..=most).contains(&n)
+        {
+            return Ok(n);
+        }
+        let why = if value.is_none() {
+            "missing"
+        } else {
+            "invalid"
+        };
+        Err(format!(
+            "“{key}” is {why}. Use a whole number from 1 to {most}."
+        ))
+    };
+    let count = number(WEIGH_FOR_CHARACTERS, WEIGH_FOR_MOST.0);
+    let level = number(WEIGH_FOR_LEVEL, WEIGH_FOR_MOST.1);
+    let problem = match (count, level) {
+        (Ok(count), Ok(level)) => return Ok(Some((count, level))),
+        (Err(a), Err(b)) => format!("{a} {b}"),
+        (Err(why), _) | (_, Err(why)) => why,
+    };
+    Err(format!("Splat ignored the fallback party. {problem}"))
+}
+
+/// A campaign setting and the spelling Splat reads for it.
+pub(super) fn campaign_setting_key(key: &str) -> Option<&str> {
+    match key {
+        WEIGH_FOR_CHARACTERS
+        | WEIGH_FOR_LEVEL
+        | DNDBEYOND_CAMPAIGN_ID
+        | DNDBEYOND_CAMPAIGN_NAME => Some(key),
+        _ => campaign_folder_key(key),
+    }
+}
+
+fn campaign_folder_key(key: &str) -> Option<&str> {
     match key {
         "splat_run_storage" => Some("splat_run_folder"),
         "splat_session_storage" => Some("splat_session_folder"),
@@ -308,15 +356,15 @@ pub(super) fn campaign_folder_key(key: &str) -> Option<&str> {
     }
 }
 
-/// The YAML reader drops line numbers. Number each possible folder key in a
+/// The YAML reader drops line numbers. Number each possible setting in a
 /// temporary copy, then let YAML decide which are keys and which are examples.
-fn numbered_folders(yaml: &str, first: usize) -> Option<Value> {
+fn numbered_settings(yaml: &str, first: usize) -> Option<Value> {
     const BREAKS: [char; 9] = [' ', '\t', '\'', '"', ':', '{', '[', ',', '@'];
     let mut numbered = String::with_capacity(yaml.len());
     for (at, row) in yaml.split_inclusive('\n').enumerate() {
         for word in row.split_inclusive(BREAKS) {
             let key = word.trim_end_matches(BREAKS);
-            if campaign_folder_key(key).is_some() {
+            if campaign_setting_key(key).is_some() {
                 numbered.push_str(&format!("{}@", at + first));
             }
             numbered.push_str(word);
@@ -346,10 +394,10 @@ fn folder_warning(key: &Value, nested: bool) -> Option<Flag> {
     Some(Flag::new(line, why))
 }
 
-const PAYLOAD: &str = "splat_payload";
+pub(super) const PAYLOAD: &str = "splat_payload";
 
-fn duplicate_folder_line(text: &str, root: &Value, name: &str) -> Option<usize> {
-    campaign_folder_key(name)?;
+fn duplicate_setting_line(text: &str, root: &Value, name: &str) -> Option<usize> {
+    campaign_setting_key(name)?;
     let line = |mapping: &Value| {
         mapping.as_mapping()?.keys().find_map(|key| {
             let (at, key) = numbered_key(key)?;
@@ -361,7 +409,7 @@ fn duplicate_folder_line(text: &str, root: &Value, name: &str) -> Option<usize> 
     }
     let fence = DataFence::find(text, PAYLOAD).ok()??;
     let first = text[..fence.lines.start].lines().count() + 1;
-    line(&numbered_folders(&fence.code, first)?)
+    line(&numbered_settings(&fence.code, first)?)
 }
 
 enum FolderLevel {
@@ -388,11 +436,13 @@ fn misplaced_folders(value: &Value, level: FolderLevel, flags: &mut Vec<Flag>) {
 
 pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
     let mut flags = Vec::new();
-    let folders = match fields.field("splat_kind").as_str() {
-        Some("campaign") => crate::properties_yaml(text).and_then(|yaml| numbered_folders(yaml, 2)),
+    let settings = match fields.field("splat_kind").as_str() {
+        Some("campaign") => {
+            crate::properties_yaml(text).and_then(|yaml| numbered_settings(yaml, 2))
+        }
         _ => None,
     };
-    if let Some(root) = &folders {
+    if let Some(root) = &settings {
         misplaced_folders(root, FolderLevel::Root, &mut flags);
     }
     if let Some(Value::Mapping(payload)) = fields.remove(PAYLOAD) {
@@ -402,9 +452,9 @@ pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
                 let name = key
                     .as_str()
                     .map_or_else(|| yaml::words(&key).unwrap_or_default(), str::to_owned);
-                let line = folders
+                let line = settings
                     .as_ref()
-                    .and_then(|root| duplicate_folder_line(text, root, &name));
+                    .and_then(|root| duplicate_setting_line(text, root, &name));
                 flags.push(Flag::new(
                     line.unwrap_or(1),
                     format!(
@@ -564,8 +614,8 @@ fn changed_payload(
     }))
 }
 
-/// A folder promoted from the payload belongs there until a root property overrides it.
-pub(super) fn patch_folder(
+/// A setting promoted from the payload belongs there until a root property overrides it.
+pub(super) fn patch_campaign_setting(
     text: &mut String,
     key: &str,
     value: Option<&Value>,
@@ -579,7 +629,7 @@ pub(super) fn patch_folder(
         set_field(&mut data, key, value);
         *text = patch_fields(text, &[(PAYLOAD, Some(Value::Mapping(data)))])?;
     } else if let Some((fence, data)) = changed_payload(text, key, value)? {
-        fence.edit(text, key, &data)?;
+        fence.edit(text, PAYLOAD, &data)?;
     } else {
         return Err(format!(
             "Cannot find {key} to change it. The file was kept."

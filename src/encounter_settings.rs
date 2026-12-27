@@ -7,6 +7,8 @@ use crate::{
     persistence::Campaign,
 };
 use serde_yaml_ng::Value;
+pub use splat::content::formats::WEIGH_FOR_MOST;
+use splat::content::formats::{WEIGH_FOR_CHARACTERS, WEIGH_FOR_LEVEL};
 use splat::content::inspiration::{self, Inspiration};
 use splat::content::{Entry, list_formats};
 use splat_campaign::campaign::StorageFolder;
@@ -204,6 +206,7 @@ pub struct Options {
 pub(crate) struct BlockedInitiative {
     pub unread_line: Option<usize>,
     pub reason: String,
+    pub repair: &'static str,
     pub tone: Tone,
 }
 
@@ -215,24 +218,37 @@ fn initiative_text(
     let Some(files) = &catalogue.campaign_files else {
         return Ok(None);
     };
-    let blocked = |reason, tone| BlockedInitiative {
+    let blocked = |reason, repair, tone| BlockedInitiative {
         unread_line: if chosen(entry, MECHANIC).is_none() {
             list_formats::rule_choice_line(entry, MECHANIC)
         } else {
             None
         },
         reason,
+        repair,
         tone,
     };
     let path = INITIATIVE_NOTE;
+    if files.is_plain_note(path) {
+        return Err(blocked(
+            format!("Splat reads {path} as a plain note."),
+            "Restore the rule or move the file before changing initiative.",
+            Tone::Error,
+        ));
+    }
+    let repair = "Repair the rule in Library before changing initiative.";
     if files.errors.iter().any(|error| error.path == path) {
-        return Err(blocked(format!("{path} cannot be read."), Tone::Error));
+        return Err(blocked(
+            format!("{path} cannot be read."),
+            repair,
+            Tone::Error,
+        ));
     }
     if let Some(rule) = files.note(path)
         && let Some(fault) = catalogue.unreadable.get(&rule.id)
         && fault.duplicate
     {
-        return Err(blocked(fault.word.clone(), Tone::Warning));
+        return Err(blocked(fault.word.clone(), repair, Tone::Warning));
     }
     Ok(files.shared_text(path))
 }
@@ -258,17 +274,10 @@ pub struct Rules {
     pub in_play: Vec<Uuid>,
     pub weigh_for: Option<crate::difficulty::Stated>,
 }
-pub const WEIGH_FOR_MOST: (u64, u64) = (10, 20);
-const WEIGH_FOR_KEYS: (&str, &str) = ("splat_weigh_for_characters", "splat_weigh_for_level");
+
 fn read_weigh_for(fields: &splat::content::Fields) -> Option<crate::difficulty::Stated> {
-    let number = |key: &str, most: u64| {
-        let number = fields.get(key)?.as_u64()?;
-        (1..=most).contains(&number).then_some(number)
-    };
-    Some(crate::difficulty::Stated {
-        count: number(WEIGH_FOR_KEYS.0, WEIGH_FOR_MOST.0)?,
-        level: number(WEIGH_FOR_KEYS.1, WEIGH_FOR_MOST.1)?,
-    })
+    let (count, level) = splat::content::formats::fallback_party(fields).ok()??;
+    Some(crate::difficulty::Stated { count, level })
 }
 
 fn to_yaml(value: impl serde::Serialize) -> Result<Value, String> {
@@ -563,8 +572,8 @@ impl Options {
         let was = read_weigh_for(&entry.fields);
         type Part = fn(crate::difficulty::Stated) -> u64;
         let parts: [(_, Part); 2] = [
-            (WEIGH_FOR_KEYS.0, |party| party.count),
-            (WEIGH_FOR_KEYS.1, |party| party.level),
+            (WEIGH_FOR_CHARACTERS, |party| party.count),
+            (WEIGH_FOR_LEVEL, |party| party.level),
         ];
         for (key, part) in parts {
             let now = self.rules.weigh_for.map(part);
@@ -1323,6 +1332,15 @@ mod tests {
         assert_eq!(fs::read_to_string(&copy).unwrap(), source);
         assert_eq!(fs::read_to_string(&campaign_md).unwrap(), changed);
         fs::remove_file(copy).unwrap();
+        // An empty file still occupies the path.
+        fs::write(&rule_path, "").unwrap();
+        let mut next = reload();
+        next.rules.weigh_for = stated(4, 3).rules.weigh_for;
+        assert_eq!(next.save(&campaign, &changed), Ok(()));
+        assert_eq!(fs::read_to_string(&rule_path).unwrap(), "");
+        assert_eq!(fs::read_to_string(&campaign_md).unwrap(), saved);
+        fs::write(&campaign_md, &changed).unwrap();
+        fs::write(&rule_path, &annotated).unwrap();
         let mut next = reload();
         assert_eq!(next.rules.initiative, options.rules.initiative);
         next.rules.weigh_for = stated(4, 3).rules.weigh_for;
@@ -1396,6 +1414,23 @@ mod tests {
             "the save changed the level's value and nothing else"
         );
         let changed = fs::read_to_string(&campaign_md).unwrap();
+        let numbers = "  splat_weigh_for_characters: 4\n  splat_weigh_for_level: 3\n";
+        let payload = saved
+            .replace("splat_weigh_for_characters: 4\n", "")
+            .replace(
+                "splat_weigh_for_level: 3\n",
+                &format!("splat_payload:\n{numbers}  memo: Guests # Winter\n"),
+            );
+        fs::write(&campaign_md, &payload).unwrap();
+        let mut next = reload();
+        assert_eq!(next.rules.weigh_for, stated(4, 3).rules.weigh_for);
+        next.rules.weigh_for = None;
+        next.save(&campaign, &payload).unwrap();
+        assert_eq!(
+            fs::read_to_string(&campaign_md).unwrap(),
+            payload.replace(numbers, "")
+        );
+        assert_eq!(reload().rules.weigh_for, None);
         let id = Uuid::new_v4();
         let with_rules = |second| {
             changed.replacen(
@@ -1432,6 +1467,17 @@ mod tests {
             (unread.rules.weigh_for, &unread.folder),
             (None, &options.folder)
         );
+        let malformed = fs::read_to_string(&campaign_md).unwrap();
+        let mut moved = unread;
+        moved.folder = "Sessions/Battles".into();
+        moved.save(&campaign, &malformed).unwrap();
+        assert_eq!(
+            fs::read_to_string(&campaign_md).unwrap(),
+            malformed.replace("Sessions/Combat", "Sessions/Battles")
+        );
+        let reloaded = reload();
+        assert_eq!(reloaded.folder, moved.folder);
+        assert_eq!(reloaded.rules.weigh_for, None);
         let invalid = Options {
             folder: "../escape".into(),
             ..options
