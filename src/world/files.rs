@@ -332,16 +332,19 @@ impl Target {
         }
         let folder = sessions_folder(campaign, index);
         if !folder.starts_with(&campaign.path) {
-            let notes = splat::content::read_folder(&folder)?;
-            let users = self.targets.iter().flat_map(|target| notes.users(target));
-            links.extend(users.map(|path| indexed_path(&campaign.path, &folder.join(path))));
+            let notes = splat::content::read_campaign(&folder, Some(campaign.id))?;
+            if notes.other_campaigns.check_destination("").is_ok() {
+                let users = self.targets.iter().flat_map(|target| notes.users(target));
+                links.extend(users.map(|path| indexed_path(&campaign.path, &folder.join(path))));
+            }
         }
-        let file = folder.join(timeline::FILE);
-        let own = indexed_path(&campaign.path, &file);
-        if fs::read_to_string(&file).is_ok_and(|text| self.linked(&own, &text))
-            || self.placed(&file, None)
-        {
-            links.insert(own);
+        if let Some(file) = own_timeline(campaign, &folder) {
+            let own = indexed_path(&campaign.path, &file);
+            if fs::read_to_string(&file).is_ok_and(|text| self.linked(&own, &text))
+                || self.placed(&file, None)
+            {
+                links.insert(own);
+            }
         }
         if let Some(first) = links.first() {
             return Err(match links.len() {
@@ -362,15 +365,20 @@ impl Target {
         &self,
         texts: &texts::Texts,
         index: &ContentIndex,
-        campaign: Uuid,
-        edits: &[&str],
+        campaign: &Campaign,
+        edits: &PlannedEdits,
+        writes: &[&str],
     ) -> Result<(), String> {
-        index.other_campaigns.check_destination(&self.path)?;
-        for path in edits {
+        check_linked(
+            campaign,
+            &[&self.path],
+            edits.changes().map(|(file, _)| file),
+        )?;
+        for path in writes {
             index.other_campaigns.check_destination(path)?;
         }
-        let writes = edits.iter().copied().collect();
-        match texts.unsaved_file(Some(self), index, campaign, &writes) {
+        let writes = writes.iter().copied().collect();
+        match texts.unsaved_file(Some(self), index, campaign.id, &writes) {
             Some(path) if path.is_empty() => Err(self.draft_refusal(&path)),
             Some(path) => Err(unsaved(&path)),
             None => Ok(()),
@@ -416,6 +424,30 @@ impl texts::Named for Target {
 
 fn unsaved(path: &str) -> String {
     format!("{path} has unsaved words. Save or discard them first.")
+}
+
+/// Undo can restore an exact link in the original Session folder even when
+/// a new scan does not see that file. Check each actual root before the move.
+fn check_linked<'a>(
+    campaign: &Campaign,
+    local: &[&str],
+    edits: impl Iterator<Item = &'a Linking>,
+) -> Result<(), String> {
+    let mut roots = BTreeMap::<&Path, Vec<&Path>>::new();
+    roots
+        .entry(&campaign.path)
+        .or_default()
+        .extend(local.iter().map(Path::new));
+    for file in edits {
+        roots
+            .entry(&file.root)
+            .or_default()
+            .push(Path::new(file.relative()));
+    }
+    for (root, files) in roots {
+        splat::content::check_campaign_files(root, campaign.id, files.into_iter())?;
+    }
+    Ok(())
 }
 
 fn sessions_folder(campaign: &Campaign, index: &ContentIndex) -> PathBuf {
@@ -657,13 +689,11 @@ impl Files {
             Some(moved) => moved.back(&links, &stays, plan)?,
             None => plan(&OwnWords::new())?,
         };
-        // A session folder outside this campaign has its own root.
-        let local = edits
-            .changes()
-            .filter(|(file, _)| file.root == campaign.path)
-            .map(|(file, _)| file.relative());
-        let paths = [from, to].into_iter().chain(local).map(Path::new);
-        splat::content::check_campaign_files(&campaign.path, campaign.id, paths)?;
+        check_linked(
+            &campaign,
+            &[from, to],
+            edits.changes().map(|(file, _)| file),
+        )?;
         let writes = edits.paths().collect();
         let waits = (self.texts).unsaved_file(Some(&links), &index, campaign.id, &writes);
         if let Some(path) = waits {
@@ -841,7 +871,7 @@ impl Files {
         let own = OwnWords::new();
         let (text, edits) = plan_links(&campaign, &NoteLinks::goes(&index, at), &own, false)?;
         let writes: Vec<_> = edits.paths().collect();
-        target.settled(&self.texts, &index, campaign.id, &writes)?;
+        target.settled(&self.texts, &index, &campaign, &edits, &writes)?;
         if let Some((path, why)) = edits.stays() {
             let note = &note.path;
             return Err(format!("{note} stays, because Splat cannot change {path}. {why}").into());
@@ -887,10 +917,7 @@ impl Files {
         // Another file at this path does not end the Undo: it holds the only copy of the words.
         self.acts.checked(object, words, undo, move |files| {
             let (campaign, index) = files.fresh()?;
-            index.other_campaigns.check_destination(&path)?;
-            for (linked, _) in &links {
-                index.other_campaigns.check_destination(&linked.path)?;
-            }
+            check_linked(&campaign, &[&path], links.iter().map(|(file, _)| file))?;
             writable(&campaign.path, &path)?;
             if let Some(at) = index.position(id) {
                 let other = &index.items[at].entry.path;
@@ -992,7 +1019,7 @@ impl Files {
         let target = Target::of(&index.items[at].entry, index);
         let (before, after, mut edits) = plan_move(campaign, index, at, to, retitle)?;
         let writes: Vec<_> = edits.paths().collect();
-        target.settled(&self.texts, index, campaign.id, &writes)?;
+        target.settled(&self.texts, index, campaign, &edits, &writes)?;
         if retitle.is_some() {
             for board in self.texts.labels(&note.name) {
                 let why = format!("An unsaved arrow label still says {}.", note.name);
@@ -1175,7 +1202,7 @@ impl Moved {
             Ok(back)
         })?;
         let writes: Vec<_> = self.links.paths().collect();
-        target.settled(texts, index, campaign.id, &writes)?;
+        target.settled(texts, index, campaign, &back, &writes)?;
         move_retitled(
             &campaign.path,
             &self.to,
@@ -1233,12 +1260,12 @@ fn plan_links(
     let new_name = moves.as_ref().map(|moves| moves.name);
     let renamed = new_name.is_some_and(|name| entry.name != name);
     let sessions = sessions_folder(campaign, index);
-    let book = sessions.join(timeline::FILE);
-    let placed = match new_name {
-        Some(_) => renamed && target.placed(&book, Some(&entry.name)),
-        None => target.placed(&book, None),
-    };
-    if placed && refuse {
+    let book = own_timeline(campaign, &sessions);
+    let placed = book.as_ref().filter(|book| match new_name {
+        Some(_) => renamed && target.placed(book, Some(&entry.name)),
+        None => target.placed(book, None),
+    });
+    if placed.is_some() && refuse {
         let file = timeline::FILE;
         return Err(format!("{file} links to this note. Remove the link first."));
     }
@@ -1358,9 +1385,11 @@ fn plan_links(
             edits.keep(&path, why);
         }
     }
-    plan_timeline(campaign, &sessions, Some(links), renames, &mut edits);
-    if placed {
-        let book = indexed_path(&campaign.path, &book);
+    if let Some(file) = &book {
+        plan_timeline(campaign, file, Some(links), renames, &mut edits);
+    }
+    if let Some(book) = placed {
+        let book = indexed_path(&campaign.path, book);
         match new_name {
             Some(name) => edits.keep(
                 &book,
@@ -1425,7 +1454,9 @@ fn plan_canvas(
     outside_notes(campaign, &sessions, &mut linking, &mut edits);
     links.renames(own, |renames| {
         edits.plan(linking, renames);
-        plan_timeline(campaign, &sessions, None, renames, &mut edits);
+        if let Some(file) = own_timeline(campaign, &sessions) {
+            plan_timeline(campaign, &file, None, renames, &mut edits);
+        }
         let card = (links.from, links.to, Uuid::nil());
         canvas::plan(&campaign.path, card, renames, &mut edits);
     });
@@ -1476,7 +1507,7 @@ fn outside_notes(
     if folder.starts_with(&campaign.path) {
         return;
     }
-    let mut folders = CampaignFolders::new(Some(campaign));
+    let mut folders = CampaignFolders::new(Some(campaign.files_in(folder)));
     each_note_path(folder, &mut folders, &mut |found| {
         let (file, read) = match found {
             Ok(file) => {
@@ -1501,23 +1532,27 @@ fn outside_notes(
     });
 }
 
+fn own_timeline(campaign: &Campaign, sessions: &Path) -> Option<PathBuf> {
+    let file = sessions.join(timeline::FILE);
+    if matches!(file.try_exists(), Ok(false)) {
+        return None;
+    }
+    let claims = campaign.files_in(sessions);
+    claims.check_note(&file).is_ok().then_some(file)
+}
+
 /// The Timeline with its links changed. One with a fault that has no such link stays unread.
 fn plan_timeline(
     campaign: &Campaign,
-    sessions: &Path,
+    file: &Path,
     links: Option<&NoteLinks<'_>>,
     renames: Renames<'_>,
     edits: &mut PlannedEdits,
 ) {
-    let file = sessions.join(timeline::FILE);
-    if matches!(file.try_exists(), Ok(false)) {
-        return;
-    }
-    let path = indexed_path(&campaign.path, &file);
-    let root = match file.starts_with(&campaign.path) {
-        true => &campaign.path,
-        false => sessions,
-    };
+    let path = indexed_path(&campaign.path, file);
+    let root = campaign
+        .files_in(file.parent().expect("a Timeline in a Session folder"))
+        .root;
     let mut asked = Asked::default();
     let edit = file_fault::read_indexed_note(campaign, &path).and_then(|before| {
         let text = splat_content::normalise_line_endings(&before);
@@ -1545,7 +1580,7 @@ fn plan_timeline(
         }
         Ok(after.map(|after| (before, after)))
     });
-    edits.include(root, path, edit, asked);
+    edits.include(&root, path, edit, asked);
 }
 
 /// The links to a canvas whose file gets another name. A link has the name of the file or its path.

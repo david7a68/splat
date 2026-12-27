@@ -19,7 +19,10 @@ use crate::{
 };
 use formats::Story;
 pub use splat_campaign::timeline::*;
-use splat_campaign::{campaign::Campaign, file_batch, party_hp};
+use splat_campaign::{
+    campaign::{Campaign, CampaignFiles},
+    file_batch, party_hp,
+};
 use splat_content::{file_fault::FileFault, recovery};
 use splat_content_ui::note_draft::SaveDeadline;
 use splat_content_ui::requests::Ask;
@@ -255,7 +258,7 @@ pub struct Book {
     pub reveal: Option<String>,
     /// The session note to open, from a result.
     pub asks: Vec<Ask>,
-    campaign: Option<Campaign>,
+    campaign: Option<CampaignFiles>,
     path: Option<PathBuf>,
     events: Vec<Event>,
     story: Story,
@@ -604,9 +607,8 @@ impl Book {
 
     pub fn open_campaign(&mut self, folder: Option<&Path>, campaign: Option<&Campaign>) {
         let path = folder.map(|folder| folder.join(FILE));
-        if self.path == path
-            && self.campaign.as_ref().map(Campaign::place) == campaign.map(Campaign::place)
-        {
+        let campaign = campaign.map(|c| c.files_in(folder.unwrap_or(&c.path)));
+        if self.path == path && self.campaign == campaign {
             return;
         }
         self.save();
@@ -632,9 +634,9 @@ impl Book {
         }
         let back = path
             .as_ref()
-            .and_then(|path| shelved.remove(&(campaign.map(|c| c.id), path.clone())));
+            .and_then(|path| shelved.remove(&(campaign.as_ref().map(|c| c.id), path.clone())));
         *self = Self {
-            campaign: campaign.cloned(),
+            campaign,
             path,
             shelved,
             session_links,

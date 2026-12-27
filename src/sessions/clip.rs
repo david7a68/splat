@@ -263,13 +263,17 @@ pub(super) fn read_recordings(
     session: Uuid,
     campaign: Option<&super::Campaign>,
 ) -> (Vec<Recording>, Option<String>) {
-    read_recordings_in(folder, session, &mut super::CampaignFolders::new(campaign))
+    read_recordings_in(
+        folder,
+        session,
+        &mut super::CampaignFolders::new(campaign.map(|c| c.files_in(folder))),
+    )
 }
 
 pub(super) fn read_recordings_in(
     folder: &Path,
     session: Uuid,
-    folders: &mut super::CampaignFolders<'_>,
+    folders: &mut super::CampaignFolders,
 ) -> (Vec<Recording>, Option<String>) {
     let directory = recordings_folder(folder, session);
     let entries = match fs::read_dir(&directory) {

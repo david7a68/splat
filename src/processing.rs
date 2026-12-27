@@ -270,7 +270,7 @@ impl Config {
 }
 
 pub struct Request {
-    pub campaign: Option<crate::persistence::Campaign>,
+    pub campaign: Option<splat_campaign::campaign::CampaignFiles>,
     pub recording: PathBuf,
     pub config: Config,
     pub context: String,
@@ -1130,7 +1130,7 @@ enum Message {
 }
 
 pub struct Job {
-    pub(crate) campaign: Option<crate::persistence::Campaign>,
+    pub(crate) campaign: Option<splat_campaign::campaign::CampaignFiles>,
     pub recording: PathBuf,
     pub progress: Progress,
     cancel: Arc<AtomicBool>,

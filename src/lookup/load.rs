@@ -261,7 +261,7 @@ impl ContentIndex {
         let scan = campaign
             .zip(sessions_folder.as_deref())
             .map(|(campaign, sessions)| {
-                world::scan_after(&campaign.path, sessions, &other_campaigns, before)
+                world::scan_after(campaign, sessions, &other_campaigns, before)
             });
         let session_names = session_names(
             campaign,
@@ -648,9 +648,19 @@ impl ContentIndex {
         };
         let (mut gone, mut notes) = (None, Vec::new());
         let mut canvases = false;
+        let mut external = crate::session_notes::CampaignFolders::new(
+            self.campaign
+                .as_ref()
+                .zip(self.timeline_folder.as_deref())
+                .map(|(c, folder)| c.files_in(folder)),
+        );
         for (owner, path) in files {
             // Only a fresh reading can tell if this folder still belongs to another campaign.
-            if matches!(owner, OwnerKey::Campaign(_)) && self.other_campaigns.contains(path) {
+            if matches!(owner, OwnerKey::Campaign(_))
+                && (self.other_campaigns.contains(path)
+                    || (std::path::Path::new(path).is_absolute()
+                        && external.check_note(path.as_ref()).is_err()))
+            {
                 return None;
             }
             if let Some(campaign) = &self.campaign

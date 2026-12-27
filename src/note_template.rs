@@ -23,7 +23,7 @@ pub struct Stored {
 
 pub fn stored(sessions: &Path, campaign: Option<&Campaign>) -> Vec<Stored> {
     let templates = folder(sessions);
-    if !CampaignFolders::new(campaign).owns_folder(&templates) {
+    if !CampaignFolders::new(campaign.map(|c| c.files_in(sessions))).owns_folder(&templates) {
         return Vec::new();
     }
     std::fs::read_dir(templates)

@@ -228,7 +228,7 @@ pub(super) enum OldWrite {
     Ended(bool),
 }
 
-fn swap(files: &Files, campaign: Option<&Campaign>) -> Result<(), String> {
+fn swap(files: &Files, campaign: Option<&crate::sessions::CampaignFiles>) -> Result<(), String> {
     let mut files = files.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(campaign) = campaign {
         campaign.check_files(files.files().iter().map(|file| file.path.as_path()))?;
@@ -311,12 +311,12 @@ impl Sessions {
     fn write_old(&mut self, step: Step, removing: Rc<RemovingSessions>) -> Result<(), String> {
         let count = step.files.lock().map_or(0, |files| files.files().len());
         if count <= AT_ONCE {
-            let wrote = swap(&step.files, self.campaign.as_ref());
+            let wrote = swap(&step.files, self.file_owner().as_ref());
             return self.wrote_old(step, wrote, true);
         }
         let (sender, receiver) = mpsc::channel();
         let files = Arc::clone(&step.files);
-        let campaign = self.campaign.clone();
+        let campaign = self.file_owner();
         self.old_write = OldWrite::Writing {
             step,
             removing,
@@ -434,7 +434,7 @@ impl Sessions {
             .map(|file| file.path.as_path())
             .collect();
         let ours = |path: &Path| paths.contains(path);
-        let mut folders = crate::sessions::CampaignFolders::new(self.campaign.as_ref());
+        let mut folders = crate::sessions::CampaignFolders::new(self.file_owner());
         for path in &paths {
             folders.check_note(path)?;
         }

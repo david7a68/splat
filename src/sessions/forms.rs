@@ -577,13 +577,14 @@ impl Sessions {
     }
 
     fn recovered_draft(&self, path: &Path, owner: Option<Uuid>, backup: Backup) -> Draft {
-        Draft::from_core(FileDraft::recover(
-            self.campaign.as_ref(),
+        let core = FileDraft::recover(
+            self.file_owner(),
             path,
             crate::sessions::SessionNote,
             owner,
             backup,
-        ))
+        );
+        self.owned_draft(Draft::from_core(core))
     }
 
     fn recover_note(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {

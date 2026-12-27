@@ -8,8 +8,8 @@ use splat::content::{
     Entry,
     links::{Inside, title_line},
 };
-pub use splat_campaign::campaign::CampaignFolders;
 use splat_campaign::campaign::StorageFolder;
+pub use splat_campaign::campaign::{CampaignFiles, CampaignFolders};
 pub use splat_content::{properties_yaml, split_note};
 use std::{
     collections::BTreeMap,
@@ -112,7 +112,7 @@ pub fn list_notes(folder: &Path) -> Vec<Note> {
     notes_in(folder, None)
 }
 
-pub fn notes_in(folder: &Path, campaign: Option<&Campaign>) -> Vec<Note> {
+pub fn notes_in(folder: &Path, campaign: Option<CampaignFiles>) -> Vec<Note> {
     let mut notes = Vec::new();
     each_note_path(folder, &mut CampaignFolders::new(campaign), &mut |found| {
         let note = |path: PathBuf| parse_note(&path, &fs::read_to_string(&path).ok()?);
@@ -157,7 +157,7 @@ pub fn note_entry(name: &std::ffi::OsStr) -> bool {
 /// Gives each note file of a session folder, and each folder in it that cannot be read.
 pub fn each_note_path(
     folder: &Path,
-    folders: &mut CampaignFolders<'_>,
+    folders: &mut CampaignFolders,
     found: &mut dyn FnMut(Result<PathBuf, (PathBuf, std::io::Error)>),
 ) {
     let files = match fs::read_dir(folder) {

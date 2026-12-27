@@ -236,7 +236,7 @@ impl Source {
         campaign: Option<&super::Campaign>,
     ) -> Result<Self, String> {
         if let Some(campaign) = campaign {
-            campaign.check_note(&note.path)?;
+            campaign.files_in(folder).check_note(&note.path)?;
         }
         let name = format!("Session {}", note.number);
         let text = fs::read_to_string(&note.path).map_err(|_| {
@@ -894,7 +894,7 @@ impl Sessions {
         if let Some(index) = index
             && body.contains("![[")
         {
-            let mut folders = CampaignFolders::new(self.campaign.as_ref());
+            let mut folders = CampaignFolders::new(self.file_owner());
             let comments = Commented::of(body);
             for block in found.blocks(start..body.len()) {
                 if let Kind::Words(line) = block.kind
@@ -942,7 +942,7 @@ impl Sessions {
         open: Option<&Note>,
         name: &str,
         heading: Option<&str>,
-        folders: &mut CampaignFolders<'_>,
+        folders: &mut CampaignFolders,
     ) -> Option<PreviewContent> {
         use crate::{lookup::NoteFile, world::Go};
         let gone = |heading: &str| {

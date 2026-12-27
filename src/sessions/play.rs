@@ -631,7 +631,7 @@ impl Sessions {
         self.refresh();
         for file in source.into_iter().chain(target.as_ref()) {
             if self.gv_note_of(file.id).is_none()
-                && let Some(campaign) = &self.campaign
+                && let Some(campaign) = self.file_owner()
                 && let Err(why) = campaign.check_note(&file.path)
             {
                 if self.form.is_none() {

@@ -786,7 +786,8 @@ impl WorldPage {
             .collect();
         // Test each Undo on the text it will see after the later ones.
         // A note that cannot be read now ends nothing.
-        let mut folders = splat_content_ui::session_notes::CampaignFolders::new(Some(campaign));
+        let mut folders =
+            splat_content_ui::session_notes::CampaignFolders::new(Some(campaign.files()));
         let mut read = |path: &str| -> Result<_, String> {
             let file = crate::library::note_path(&campaign.path, path)?;
             folders.check_note(&file)?;

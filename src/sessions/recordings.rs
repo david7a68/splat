@@ -632,7 +632,7 @@ impl Sessions {
         }
         let folder = self.folder.as_ref().filter(|folder| folder.is_dir());
         let path = new_recording_path(folder.ok_or(NO_FOLDER)?, session);
-        if let Some(campaign) = &self.campaign {
+        if let Some(campaign) = self.file_owner() {
             campaign.check_note(&path)?;
         }
         let label = self.recording_session_label(session);
@@ -760,7 +760,7 @@ impl Sessions {
         let job = processing::start(
             ctx,
             Request {
-                campaign: self.campaign.clone(),
+                campaign: self.file_owner(),
                 recording: path.clone(),
                 config: settings.in_use().clone(),
                 context,

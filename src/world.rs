@@ -339,21 +339,30 @@ pub fn indexed_path(root: &Path, path: &Path) -> String {
 
 #[cfg(test)]
 pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
-    scan_after(root, sessions_folder, &Default::default(), None)
+    let campaign = Campaign::local(Uuid::nil(), "", root);
+    scan_after(&campaign, sessions_folder, &Default::default(), None)
 }
 
 pub fn scan_after(
-    root: &Path,
+    campaign: &Campaign,
     sessions_folder: &Path,
     other_campaigns: &splat::content::OtherCampaigns,
     before: Option<&ContentIndex>,
 ) -> Scan {
+    let root = &campaign.path;
     let mut scan = Scan::default();
     scan.images.vault_prefix = attach::vault_prefix(root);
     let mut files = Vec::new();
     walk(root, &mut files);
     if !sessions_folder.starts_with(root) {
-        walk(sessions_folder, &mut files);
+        let mut folders = sessions::CampaignFolders::new(Some(campaign.files_in(sessions_folder)));
+        let _ = splat::content::walk_files(sessions_folder, &mut |file| {
+            if let Ok(path) = file
+                && folders.check_note(&path).is_ok()
+            {
+                files.push(path);
+            }
+        });
     }
     if let Some(folder) = attach::vault_attachments(root)
         && let Ok(entries) = fs::read_dir(folder)

@@ -903,8 +903,12 @@ pub(super) fn two_files(path: &Path, also: &[PathBuf], root: Option<&Path>) -> S
 }
 
 impl Watched {
-    fn look(note: &Note, campaign: Option<&Campaign>) -> Result<(String, FightLinks), PlayedFault> {
-        let text = read_plan_file(note, campaign)?;
+    fn look(
+        note: &Note,
+        campaign: Option<&Campaign>,
+        folder: Option<&Path>,
+    ) -> Result<(String, FightLinks), PlayedFault> {
+        let text = read_plan_file(note, campaign, folder)?;
         let text = splat_content_ui::note_editor::normalise_line_endings(&text);
         let root = campaign.map(|campaign| campaign.path.as_path());
         Ok((
@@ -919,6 +923,7 @@ impl Watched {
 pub(super) fn read_plan_file(
     note: &Note,
     campaign: Option<&Campaign>,
+    folder: Option<&Path>,
 ) -> Result<String, PlayedFault> {
     let path = &note.path;
     let root = campaign.map(|campaign| campaign.path.as_path());
@@ -933,7 +938,10 @@ pub(super) fn read_plan_file(
         next: "Check the file, then open it in Session.",
     };
     if let Some(campaign) = campaign {
-        campaign.check_note(path).map_err(fault)?;
+        campaign
+            .files_in(folder.unwrap_or(&campaign.path))
+            .check_note(path)
+            .map_err(fault)?;
     }
     let name = || named(path, root);
     let text = std::fs::read_to_string(path).map_err(|error| {
@@ -1106,7 +1114,7 @@ impl Sessions {
         {
             return kept.read;
         }
-        let body = Watched::look(note, self.campaign.as_ref());
+        let body = Watched::look(note, self.campaign.as_ref(), self.folder.as_deref());
         if let Some(kept) = kept.filter(|kept| kept.body == body) {
             kept.check = check;
             return kept.read;
@@ -1255,7 +1263,7 @@ impl Sessions {
             .get(&session)
             .ok_or("This session’s note is gone.")?;
         let note = &self.notes[at];
-        let links = Watched::look(note, self.campaign.as_ref())
+        let links = Watched::look(note, self.campaign.as_ref(), self.folder.as_deref())
             .map_err(|fault| fault.words)
             .and_then(|(_, links)| links);
         if links.as_ref().is_ok_and(|now| Some(now) == shown) {
