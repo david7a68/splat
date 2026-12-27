@@ -67,6 +67,7 @@ pub(crate) fn open_folder_typed(
 
 pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let path = resolve(campaign, name)?;
+    campaign.check_note(&path.join(splat_campaign::timeline::FILE))?;
     fs::create_dir_all(&path).map_err(not_created)?;
     let document = CampaignDocument::load(campaign)?;
     let text = splat::content::formats::patch_model(
@@ -213,13 +214,23 @@ impl StorageFiles {
     }
 }
 
-fn storage_files(folder: &Path) -> Result<StorageFiles, String> {
-    fn files(folder: &Path, root: &Path, all: bool, out: &mut StorageFiles) -> Result<(), String> {
+fn storage_files(folder: &Path, campaign: Option<&Campaign>) -> Result<StorageFiles, String> {
+    fn files(
+        folder: &Path,
+        root: &Path,
+        folders: &mut CampaignFolders<'_>,
+        all: bool,
+        out: &mut StorageFiles,
+    ) -> Result<(), String> {
         use splat_campaign::timeline::FILE as TIMELINE;
         use splat_content::file_fault::on_read;
         let relative = root.strip_prefix(folder).unwrap_or(root);
         let shown = if root == folder { root } else { relative };
-        for item in fs::read_dir(root).map_err(on_read(shown))? {
+        let entries = fs::read_dir(root).map_err(on_read(shown))?;
+        if !folders.owns_folder(root) {
+            return Ok(());
+        }
+        for item in entries {
             let item = item.map_err(on_read(shown))?;
             let name = item.file_name();
             let own = all
@@ -241,7 +252,7 @@ fn storage_files(folder: &Path) -> Result<StorageFiles, String> {
                     out.links.push(relative.to_owned());
                 }
             } else if kind.is_dir() {
-                files(folder, &path, own, out)?;
+                files(folder, &path, folders, own, out)?;
             } else if own {
                 out.paths.push(path);
             } else if kind.is_file() && note {
@@ -257,14 +268,15 @@ fn storage_files(folder: &Path) -> Result<StorageFiles, String> {
         Ok(())
     }
     let mut out = StorageFiles::default();
-    files(folder, folder, false, &mut out)?;
+    let mut folders = CampaignFolders::new(campaign);
+    files(folder, folder, &mut folders, false, &mut out)?;
     Ok(out)
 }
 
 pub(crate) fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let old = folder(campaign)?;
     let new = resolve(campaign, name)?;
-    let files = storage_files(&old).map_err(|why| format!("Not moved. {why}"))?;
+    let files = storage_files(&old, Some(campaign)).map_err(|why| format!("Not moved. {why}"))?;
     if let Some(link) = files.links.iter().min() {
         let name = link.display();
         if files.links.len() > 1 {
@@ -288,6 +300,11 @@ pub(crate) fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, S
         }
         pairs.push((source, target));
     }
+    campaign.check_files(
+        pairs
+            .iter()
+            .flat_map(|(source, target)| [source.as_path(), target.as_path()]),
+    )?;
     let mut moved = 0;
     let result = pairs.iter().try_for_each(|(source, target)| {
         transfer_file(source, target)?;
@@ -341,10 +358,22 @@ fn require_folder(folder: &Path) -> Result<(), String> {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn create_note(folder: &Path, new: &NewNote<'_>) -> Result<Note, String> {
+    create_note_in(folder, new, None)
+}
+
+fn create_note_in(
+    folder: &Path,
+    new: &NewNote<'_>,
+    campaign: Option<&Campaign>,
+) -> Result<Note, String> {
     require_folder(folder)?;
     let id = crate::hermetic::new_uuid();
     let path = note_path(folder, new.number, new.title);
+    if let Some(campaign) = campaign {
+        campaign.check_note(&path)?;
+    }
     let mut front = serde_yaml_ng::Mapping::new();
     front.insert("session_id".into(), id.to_string().into());
     front.insert("session_number".into(), u64::from(new.number).into());
@@ -354,6 +383,9 @@ pub fn create_note(folder: &Path, new: &NewNote<'_>) -> Result<Note, String> {
     front.insert("session_date".into(), new.date.to_owned().into());
     let text = splat_content_ui::note_template::note_from(&fill_template(new), &front, "")?;
     write_new_io(&path, &text).map_err(not_created)?;
+    if let Some(campaign) = campaign {
+        campaign.note_written(&path);
+    }
     parse_note(&path, &text).ok_or_else(|| "The new note could not be read back.".to_owned())
 }
 
@@ -498,8 +530,8 @@ pub fn world_template(name: &str) -> bool {
         .any(|kind| kind.label.eq_ignore_ascii_case(name.trim()))
 }
 
-pub fn list_templates(folder: &Path) -> Vec<Template> {
-    let mut own: Vec<Template> = splat_content_ui::note_template::stored(folder)
+pub fn list_templates(folder: &Path, campaign: Option<&Campaign>) -> Vec<Template> {
+    let mut own: Vec<Template> = splat_content_ui::note_template::stored(folder, campaign)
         .into_iter()
         .map(|stored| Template {
             name: stored.name,
@@ -520,23 +552,39 @@ pub fn list_templates(folder: &Path) -> Vec<Template> {
     own
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template, String> {
+    create_template_in(folder, name, body, None)
+}
+
+fn create_template_in(
+    folder: &Path,
+    name: &str,
+    body: &str,
+    campaign: Option<&Campaign>,
+) -> Result<Template, String> {
     require_folder(folder)?;
     let name = file_safe(name);
     if name.is_empty() {
         return Err("Enter a name for the template.".into());
     }
     let templates = folder.join(TEMPLATES);
+    let path = templates.join(format!("{name}.md"));
+    if let Some(campaign) = campaign {
+        campaign.check_note(&path)?;
+    }
     match fs::create_dir(&templates) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(not_created(error)),
     }
-    let path = templates.join(format!("{name}.md"));
     if path.exists() {
         return Err(file_batch::Refusal::Exists.words(&path));
     }
     write_new_io(&path, body).map_err(not_created)?;
+    if let Some(campaign) = campaign {
+        campaign.note_written(&path);
+    }
     Ok(Template {
         name,
         path: Some(path),
@@ -1400,8 +1448,8 @@ impl Draft {
         Self::open_for(path, None).map_err(|error| error.words())
     }
 
-    pub fn in_campaign(mut self, root: Option<&Path>) -> Self {
-        self.core.root = root.map(Path::to_owned);
+    pub fn in_campaign(mut self, campaign: Option<&Campaign>) -> Self {
+        self.core.campaign = campaign.cloned();
         self
     }
 
@@ -1465,7 +1513,7 @@ impl Draft {
         let DraftState::Missing { moved_to, .. } = &mut self.core.state else {
             return false;
         };
-        let mut found = list_notes(&self.search_folder);
+        let mut found = notes_in(&self.search_folder, self.core.campaign.as_ref());
         found.retain(|found| found.id == note);
         let path = match found.as_slice() {
             [found] if found.also.is_empty() && found.path != self.core.path => Some(&found.path),
@@ -1565,7 +1613,7 @@ impl Draft {
         let note = self.core.owner();
         let followed = self.take_moved_to().and_then(|path| {
             let moved = Self::open(&path, note?).ok()?;
-            Some(moved.in_campaign(self.core.root.as_deref()))
+            Some(moved.in_campaign(self.core.campaign.as_ref()))
         });
         if let Some(moved) = followed {
             *self = moved;
@@ -1815,8 +1863,11 @@ impl NoteUndo {
         let waits = draft.unsaved();
         if !waits {
             draft.core.check_for_act(self.note)?;
-        } else if draft.state.is_conflict() || !draft.file_unchanged() {
-            return Err(ActFault::Changed);
+        } else {
+            draft.check_owner().map_err(ActFault::Why)?;
+            if draft.state.is_conflict() || !draft.file_unchanged() {
+                return Err(ActFault::Changed);
+            }
         }
         let act = draft.core.undo_act(&self.act).map_err(ActFault::Why)?;
         draft.dropped = None;
@@ -2666,11 +2717,11 @@ mod tests {
         // The file changes again, or goes back, before the press: Overwrite shows it first.
         for unseen in [format!("{outside}Second edit.\n"), original.clone()] {
             write(&unseen);
-            assert!(draft.overwrite().is_none());
+            assert!(draft.overwrite().is_err());
             assert_eq!(read(), unseen);
             assert_eq!(draft.disk(), Some(unseen.as_str()));
         }
-        assert!(draft.overwrite().is_some());
+        assert!(draft.overwrite().is_ok());
         assert_eq!(read(), original.replace("Start\n", "Mine\nAnd more\n"));
 
         write(&outside);
@@ -2704,7 +2755,7 @@ mod tests {
         replace_draft(&mut draft, "Mine again\n");
         draft.save();
         assert_eq!(draft.state, DraftState::MISSING);
-        assert!(draft.overwrite().is_none() && draft.reload().is_err());
+        assert!(draft.overwrite().is_err() && draft.reload().is_err());
         assert!(draft.body.as_str() == "Mine again\n" && read() == theirs);
 
         // Overwrite takes the words of a template's draft and the properties of its file, also
@@ -2716,7 +2767,7 @@ mod tests {
             replace_draft(&mut template, words);
             fs::write(&path, "From Obsidian\n").unwrap();
             template.save();
-            template.overwrite();
+            template.overwrite().unwrap();
             assert_eq!(Draft::without_id(&path).unwrap().body.as_str(), words);
             assert!(!fs::read_to_string(&path).unwrap().contains("coast"));
         }
@@ -3219,10 +3270,13 @@ mod tests {
     #[test]
     fn templates_list_the_campaigns_own_first_and_replace_a_built_in_of_the_same_name() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(list_templates(dir.path()).len(), BUILT_IN_TEMPLATES.len());
+        assert_eq!(
+            list_templates(dir.path(), None).len(),
+            BUILT_IN_TEMPLATES.len()
+        );
         create_template(dir.path(), "Downtime", "Between adventures").unwrap();
         create_template(dir.path(), "Short notes", "My version").unwrap();
-        let templates = list_templates(dir.path());
+        let templates = list_templates(dir.path(), None);
         let names: Vec<&str> = templates.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["Downtime", "Short notes", "Standard session"]);
         assert_eq!(templates[1].body.as_ref().unwrap().source, "My version");
@@ -3433,7 +3487,7 @@ mod tests {
         drop(recovered.save());
         assert_eq!(recovered.disk(), Some(later.as_str()), "also after a crash");
         assert_eq!(read(&moved), later);
-        assert!(dropped.overwrite().is_some() && read(&moved).contains("My words"));
+        assert!(dropped.overwrite().is_ok() && read(&moved).contains("My words"));
         // The file at the new place is another note: Discard does not follow it.
         let theirs = later.replace(&note.id.to_string(), &Uuid::new_v4().to_string());
         fs::write(&moved, theirs).unwrap();

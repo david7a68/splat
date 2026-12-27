@@ -8,7 +8,7 @@ use crate::{
     design,
     sessions::{
         ActFault, Headings, Kind, Note, PlanLink, add_below, bare, body_of, headings, inserted_in,
-        list_recordings, properties_yaml, section, section_text, split_note, task_parts, ticked,
+        properties_yaml, section, section_text, split_note, task_parts, ticked,
     },
     timeline::Book,
 };
@@ -217,12 +217,26 @@ pub(super) struct Source {
 }
 
 impl Source {
+    #[cfg(test)]
     pub(super) fn read(
         note: &Note,
         folder: &Path,
         plan: &Plan<'_>,
         book: &Book,
     ) -> Result<Self, String> {
+        Self::read_in(note, folder, plan, book, None)
+    }
+
+    fn read_in(
+        note: &Note,
+        folder: &Path,
+        plan: &Plan<'_>,
+        book: &Book,
+        campaign: Option<&super::Campaign>,
+    ) -> Result<Self, String> {
+        if let Some(campaign) = campaign {
+            campaign.check_note(&note.path)?;
+        }
         let name = format!("Session {}", note.number);
         let text = fs::read_to_string(&note.path).map_err(|_| {
             let file = note.path.strip_prefix(folder).unwrap_or(&note.path);
@@ -239,7 +253,7 @@ impl Source {
             id: note.id,
             name,
             link: note.link(),
-            processed: processed_recap(folder, note.id),
+            processed: processed_recap(folder, note.id, campaign),
             written: written_prose(&found).is_some(),
             plan: lines,
             unread,
@@ -248,8 +262,12 @@ impl Source {
     }
 }
 
-pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
-    let recordings = list_recordings(folder, session);
+pub(super) fn processed_recap(
+    folder: &Path,
+    session: Uuid,
+    campaign: Option<&super::Campaign>,
+) -> Option<String> {
+    let recordings = crate::sessions::clip::read_recordings(folder, session, campaign).0;
     recordings.into_iter().find_map(|recording| {
         let text = fs::read_to_string(crate::processing::summary_path(&recording.path)).ok()?;
         section_text(body_of(&text), "Recap")
@@ -742,7 +760,13 @@ impl Sessions {
             Some(id) => &self.notes[self.place_of(id)?],
             None => previous,
         };
-        Some(Source::read(note, folder, plan, book))
+        Some(Source::read_in(
+            note,
+            folder,
+            plan,
+            book,
+            self.campaign.as_ref(),
+        ))
     }
 
     pub(super) fn carry_offer(&mut self) -> Option<Result<String, String>> {

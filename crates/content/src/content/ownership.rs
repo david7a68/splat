@@ -173,6 +173,8 @@ impl CampaignPaths {
 
 fn note_stamps(root: &Path, folder: &Path) -> Result<Stamps, String> {
     use crate::file_fault::{if_there, on_read};
+    #[cfg(any(test, feature = "test-support"))]
+    work::entry_work(work::EntryWork::OwnershipFolder);
     let mut now = Stamps::new();
     if let Some(entries) = if_there(std::fs::read_dir(folder)).map_err(on_read(folder))? {
         for file in entries {

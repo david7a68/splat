@@ -1116,7 +1116,7 @@ fn typed_text(
     let folder =
         sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
     let refused = |why| CreateError::Template(kind.clone(), why);
-    let template = by_type(&folder)
+    let template = by_type(&folder, campaign)
         .remove(&template_name(kind))
         .transpose()
         .map_err(refused)?;

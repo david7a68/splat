@@ -271,12 +271,16 @@ impl Sessions {
         };
         let mut left = None;
         match act {
-            DraftAct::Overwrite => {
-                let wrote = draft.overwrite();
-                let wrote = wrote.filter(|write| write.written() != write.replaced());
-                let words = "Replaced the file with your draft.";
-                left = wrote.map(|write| (Left::Overwrote(write), words, "overwrite"));
-            }
+            DraftAct::Overwrite => match draft.overwrite() {
+                Ok(write) if write.written() != write.replaced() => {
+                    let words = "Replaced the file with your draft.";
+                    left = Some((Left::Overwrote(write), words, "overwrite"));
+                }
+                Err(why) if draft.state.is_conflict() && draft.revision() == revision => {
+                    self.acts.refuse(why);
+                }
+                _ => {}
+            },
             DraftAct::Reload => {
                 if draft.reload_keeping_undo().is_ok() {
                     let words = match template {
@@ -366,6 +370,7 @@ impl Sessions {
         if self.copies().as_ref() != Some(seen) {
             return Err(CHANGED.to_owned());
         }
+        self.check_owners(seen.files.iter().map(|(path, _)| path.as_path()))?;
         if self.draft_on(copy, seen.is_open(copy).then_some(seen.session)) {
             return Err(format!(
                 "Finish editing {} before separating it.",
@@ -402,6 +407,16 @@ impl Sessions {
             .ok_or(CHANGED)?
             .new_identity(id)
             .map(|write| (id, write))
+    }
+
+    pub(super) fn check_owners<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a Path>,
+    ) -> Result<(), String> {
+        if let Some(campaign) = &self.campaign {
+            campaign.check_files(paths)?;
+        }
+        Ok(())
     }
 
     fn checked_folder(&self) -> Result<PathBuf, String> {
@@ -506,6 +521,7 @@ impl Sessions {
                     .into(),
             );
         }
+        let mut folders = crate::sessions::CampaignFolders::new(self.campaign.as_ref());
         for id in removing {
             if runs.unfinished_from_plan(*id).next().is_some() {
                 let file = self
@@ -516,7 +532,8 @@ impl Sessions {
                     "{file} has an unfinished fight. Keep the session to resume it from the plan."
                 ));
             }
-            let (clips, error) = crate::sessions::clip::read_recordings(folder, *id);
+            let (clips, error) =
+                crate::sessions::clip::read_recordings_in(folder, *id, &mut folders);
             if let Some(why) = error {
                 return Err(why);
             }
@@ -548,6 +565,7 @@ impl Sessions {
         let order = ResultOrder::step(HasUndo::Now);
         let undo = move |sessions: &mut Sessions, book: &mut Book, runs: &SavedRuns| {
             let path = write.path();
+            sessions.check_owners([path, kept.as_path()])?;
             if sessions
                 .gv_note_of(id)
                 .is_none_or(|note| note.path != path || !note.also.is_empty())
@@ -634,7 +652,9 @@ impl Sessions {
             .iter()
             .filter(|at| book.events()[**at].run.is_some());
         let fights = fights.count();
-        let recordings = crate::sessions::list_recordings(folder, id).len();
+        let recordings = crate::sessions::clip::read_recordings(folder, id, self.campaign.as_ref())
+            .0
+            .len();
         let mut kept = vec![
             design::count(fights, "fight", "fights"),
             design::count(
@@ -694,6 +714,9 @@ impl Sessions {
         let Some(bin) = self.folder.as_deref().map(Bin::of) else {
             return;
         };
+        if let Err(why) = self.check_owners(ask.files.iter().map(|(path, _)| path.as_path())) {
+            return self.acts.refuse(why);
+        }
         let (mut trashed, mut gone, mut fault) = (Vec::new(), 0, None);
         for (path, print) in &ask.files {
             let result = match print {
@@ -732,6 +755,7 @@ impl Sessions {
             } else {
                 let undo = format!("Undo delete {}", ask.label);
                 self.acts.done(id, words, undo, move |sessions| {
+                    sessions.check_owners(trashed.iter().map(|file| file.path()))?;
                     let back = trashed.iter().try_for_each(|trashed| {
                         let back = file_batch::take_back(trashed);
                         back.map_err(|refusal| refusal.words(trashed.path()))
@@ -783,7 +807,9 @@ impl Sessions {
             draft.follow_disk();
             return true;
         }
-        self.template_draft = path.and_then(|path| Draft::without_id(&path).ok());
+        self.template_draft = path
+            .and_then(|path| Draft::without_id(&path).ok())
+            .map(|draft| draft.in_campaign(self.campaign.as_ref()));
         self.template = Some(name.to_owned());
         true
     }
@@ -871,7 +897,7 @@ impl Sessions {
         let Some(folder) = &self.folder else {
             return false;
         };
-        match crate::sessions::create_template(folder, name, text) {
+        match crate::sessions::create_template_in(folder, name, text, self.campaign.as_ref()) {
             Ok(template) => {
                 self.refresh_templates();
                 self.select_template(&template.name);
@@ -888,7 +914,7 @@ impl Sessions {
     fn refresh_templates(&mut self) {
         self.folder_files = None;
         if let Some(folder) = &self.folder {
-            self.templates = list_templates(folder);
+            self.templates = list_templates(folder, self.campaign.as_ref());
         }
         if let Some(campaign) = &self.campaign {
             self.index_change
@@ -937,6 +963,9 @@ impl Sessions {
             ));
         }
         let is_open = open.is_some();
+        if let Err(why) = self.check_owners([path.as_path()]) {
+            return self.acts.refuse(why);
+        }
         let act = match FileAct::delete_seen(&path, &seen) {
             Ok(act) => act,
             Err(why) => return self.acts.refuse(why),
@@ -952,6 +981,7 @@ impl Sessions {
         // A new template with this name does not end the Undo: it holds the only copy of the words.
         self.acts
             .checked(template_key(&name), words, undo, move |sessions| {
+                sessions.check_owners(act.files().iter().map(|file| file.path.as_path()))?;
                 crate::sessions::restore_template(&act)?;
                 sessions.refresh_templates();
                 sessions.select_template(&name);
@@ -1107,7 +1137,9 @@ impl Sessions {
     fn folder_files(&mut self) -> &Result<StorageCount, String> {
         let folder = self.folder.as_deref();
         self.folder_files.get_or_insert_with(|| {
-            let files = folder.map(crate::sessions::storage_files).transpose()?;
+            let files = folder
+                .map(|folder| crate::sessions::storage_files(folder, self.campaign.as_ref()))
+                .transpose()?;
             Ok(files.unwrap_or_default().count())
         })
     }
