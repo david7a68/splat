@@ -5508,6 +5508,57 @@ fn a_pasted_image_has_its_own_undo() {
 }
 
 #[test]
+fn a_paste_at_a_new_caret_can_start_before_the_old_copy_finishes() {
+    let mut shell = Shell::new("note-paste-retry", Seed::Campaign);
+    new_session_on_page(&mut shell, TITLE);
+    load_note(&mut shell, "Map: here");
+    let file = session_file(&mut shell);
+    let folder = file.parent().unwrap();
+    let campaign = shell.campaign().path;
+    let inside = folder.strip_prefix(&campaign).unwrap().display();
+    let stamp = crate::hermetic::image_stamp();
+    let name = format!("Pasted image {stamp}.png");
+    let copy = folder.join(&name);
+    let second = b"\x89PNG\r\n\x1a\n second";
+    for (key, left, right) in [("left", "Map: ", "here"), ("f", "Map: f", "")] {
+        let note = shell.focus_note_at(5);
+        shell.update(|_, window, cx| note.select(5..9, window, cx));
+        shell.in_window(|window, cx| {
+            let parse = |key| gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+            let paste = parse("ctrl-v");
+            let mut change = parse(key);
+            if key == "f" {
+                change.key_char = Some(key.into());
+            }
+            let clip = |bytes: &[u8]| {
+                let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes.to_vec());
+                gpui::ClipboardItem::new_image(&image)
+            };
+            cx.write_to_clipboard(clip(b"\x89PNG\r\n\x1a\n first"));
+            window.dispatch_keystroke(paste.clone(), cx);
+            assert!(!copy.exists());
+            window.dispatch_keystroke(change, cx);
+            cx.write_to_clipboard(clip(second));
+            window.dispatch_keystroke(paste, cx);
+        });
+        let expected = format!("{left}![[{inside}/{name}]]{right}");
+        shell.expect_note(&expected, "only the second paste reaches the new place");
+        assert_eq!(std::fs::read(&copy).unwrap(), second);
+        assert!(!folder.join(format!("Pasted image {stamp} 1.png")).exists());
+        shell.expect_contains("The note or selection changed before the next import.");
+        shell.click("id:older-results");
+        assert!(!shell.has_text(|s| s.contains("The previous import was still in progress.")));
+        assert!(!shell.has_text(|s| s.contains("The note is no longer open")));
+        if key == "left" {
+            shell.capture("session-image-retry__1200x800");
+        }
+        shell.click(&format!("Undo add “{name}”"));
+        shell.expect_note(&format!("{left}{right}"), "Undo keeps the typed text");
+        assert!(!copy.exists());
+    }
+}
+
+#[test]
 fn leaving_the_session_during_an_image_paste_explains_the_missing_picture() {
     let mut shell = Shell::new("session-image-away", Seed::Campaign);
     new_session_on_page(&mut shell, TITLE);
@@ -5531,7 +5582,57 @@ fn leaving_the_session_during_an_image_paste_explains_the_missing_picture() {
     shell.capture("session-image-away__1200x800");
     shell.show_page(Page::Sessions);
     shell.expect_note("Map:\n", "the original words stay");
-    assert!(!file.parent().unwrap().join(name).exists());
+    let copy = file.parent().unwrap().join(name);
+    assert!(!copy.exists());
+
+    // Leaving the keyboard is a different interruption from closing the editor.
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    assert!(note_has_keyboard(&mut shell, true));
+    shell.type_then_press_unsettled("", "ctrl-v ctrl-alt-5");
+    assert_eq!(shell.page(), Page::World);
+    assert!(shell.notes_open());
+    shell.expect_contains("The keyboard moved away from the note.");
+    assert!(!note_has_keyboard(&mut shell, true));
+    shell.expect_note("Map:\n", "the keyboard left the panel");
+    assert!(!copy.exists());
+
+    // Closing the campaign is different from leaving the note in that campaign.
+    shell.show_page(Page::Sessions);
+    shell.focus_note_at(5);
+    let root = shell.update(|_, _, cx| cx.entity());
+    shell.in_window(|window, cx| {
+        let key = gpui::Keystroke::parse_with_os("ctrl-v", cx.platform_info().os).unwrap();
+        window.dispatch_keystroke(key, cx);
+        root.update(cx, |root, cx| {
+            root.app.campaigns.choose(None);
+            cx.notify();
+        });
+    });
+    assert!(shell.read_app(|app| app.campaigns.active_id().is_none()));
+    shell.expect_contains("The campaign changed.");
+    assert!(!copy.exists());
+}
+
+#[test]
+fn an_image_drop_follows_the_open_notes_panel_across_pages() {
+    let mut shell = Shell::new("session-image-panel", Seed::Campaign);
+    new_session_on_page(&mut shell, TITLE);
+    let body = "The plan.\n\n## What happened\n\nBy the ford.\n";
+    load_note(&mut shell, body);
+    let path = session_file(&mut shell);
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    let panel = shell.read(panel_note_handle);
+    shell.click("Library");
+    assert!(shell.notes_open());
+    shell.drop_in_panel_before_world(&panel, &path);
+    assert!(shell.notes_open());
+    shell.expect_in_note("Ford.png]]ford.", "the draft received the drop");
+    shell.capture("session-image-panel__1200x800");
+    shell.click("Undo add “Ford.png”");
+    shell.expect_note(body, "Undo keeps the plan above the panel");
+    assert!(!path.with_file_name("Ford.png").exists());
 }
 
 /// The NPC card belongs to its session. It comes back after a crash, and only Save writes.
