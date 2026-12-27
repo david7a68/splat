@@ -237,6 +237,11 @@ enum Opens {
     BehindDialog,
 }
 
+enum Writing {
+    Note,
+    Field,
+}
+
 #[derive(Default)]
 pub(super) struct Drawn {
     back: Vec<(FocusHandle, FocusHandle, Option<ElementId>)>,
@@ -251,7 +256,7 @@ pub(super) struct Drawn {
     // A return can outlive the element, for example a value button replaced by its field.
     controls: HashMap<gpui::GlobalElementId, WeakFocusHandle>,
     fields: HashMap<ElementId, Field>,
-    writing: Option<Origin>,
+    writing: Option<Writing>,
     caret_moved: bool,
     /// Who had the keyboard at each input, the latest last.
     trail: Vec<Origin>,
@@ -707,9 +712,21 @@ pub(crate) fn before_press(event: &gpui::MouseDownEvent, window: &mut Window, cx
         });
     }
     if !super::menu::any_open(window, cx) {
-        let writing = Origin::here(window, cx).filter(Origin::writing);
+        let writing = Origin::here(window, cx).filter(Origin::writing).map(|_| {
+            if super::field::in_note(window) {
+                Writing::Note
+            } else {
+                Writing::Field
+            }
+        });
         drawn(window, cx, |d| (d.writing, d.walks) = (writing, true));
     }
+}
+
+/// A nested button can take the keyboard before its menu opens.
+pub(super) fn pressed_from_note(window: &Window, cx: &App) -> bool {
+    super::layer::get(window, cx)
+        .is_some_and(|layer| matches!(layer.panes.writing, Some(Writing::Note)))
 }
 
 /// The release is an act of the pressed control, and what it opens is no walk of the DM.

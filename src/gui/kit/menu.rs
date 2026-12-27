@@ -38,6 +38,7 @@ struct Roll {
     /// Present only during combat, including for a preview in Lookup.
     heading: Option<FocusHandle>,
     participant: bool,
+    from_note: bool,
 }
 
 #[derive(Default)]
@@ -246,6 +247,7 @@ pub(super) fn open_roll(
     state(window, cx).roll = Some(Roll {
         heading,
         participant,
+        from_note: super::pane_step::pressed_from_note(window, cx),
     });
 }
 
@@ -310,16 +312,17 @@ impl OpenPopup {
         if exit == Exit::Dismissed {
             return from.cloned();
         }
-        // A chosen combat roll gives the DM the fight's keys to aim or cancel.
-        // A preview or a lost roll can give a field its keyboard back. An Enter
-        // still meant for that roll must leave the note alone.
-        if let Some(field) = from.and_then(|from| super::find::roll_input(from, window, cx)) {
-            if exit == Exit::Chosen
-                && roll.participant
-                && let Some(heading) = roll.heading.as_ref().filter(|h| h.is_rendered(window))
-            {
-                return Some(heading.clone());
-            }
+        // Aim or cancel from the card. A digit meant for the fight must
+        // never replace selected words. A focused roll number can keep its keys.
+        let field = from.and_then(|from| super::find::roll_input(from, window, cx));
+        if exit == Exit::Chosen
+            && roll.participant
+            && (roll.from_note || field.is_some())
+            && let Some(heading) = roll.heading.as_ref().filter(|h| h.is_rendered(window))
+        {
+            return Some(heading.clone());
+        }
+        if let Some(field) = field {
             field.protect_enter();
         } else if exit == Exit::Gone
             && let Some(heading) = &roll.heading
