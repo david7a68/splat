@@ -2088,6 +2088,46 @@ fn one_sync_change_checks_only_the_changed_file() {
         let (_, files) = crate::stamp::VISITED.lock().unwrap().take().unwrap();
         assert_eq!(paths(&index, index.search("kingfisher")), [note]);
         assert!(files.contains(std::path::Path::new(note)));
+        let reload = lookup.files_changed;
+        if count == 16 {
+            // A full request overtakes the file read. Its outside notice must survive.
+            put(dir.path(), note, "A still bay.");
+            lookup.files_changed = false;
+            lookup.check_files();
+            lookup.poll(&ctx, &campaigns);
+            assert!(lookup.wait_for_load());
+            lookup.poll(&ctx, &campaigns);
+            assert!(lookup.updating_index());
+            lookup.refresh();
+            settled_index(&mut lookup, &ctx, &campaigns);
+            assert!(lookup.files_changed);
+            // An explicit request from another reader is independent of the result.
+            put(dir.path(), note, "A quiet bay.");
+            lookup.check_files();
+            settled_index(&mut lookup, &ctx, &campaigns);
+            assert!(lookup.files_changed);
+            // The watcher lost its coverage. Even one apparently safe change is broad.
+            lookup.load.disk = Disk::default();
+            let mut check = |text: &str| {
+                put(dir.path(), note, text);
+                lookup.files_changed = false;
+                lookup.check_files();
+                settled_index(&mut lookup, &ctx, &campaigns);
+                assert!(lookup.files_changed, "reload the readers after {text}");
+            };
+            check("A bay after a full stamp walk.");
+            put(dir.path(), "Places/Place 2.md", "A heron.");
+            check("Two files changed.");
+            check("---\ntags: [river]\n---\nA property changed.");
+            check("---\naliases: [Pier]\n---\nA new alias.");
+            check("---\naliases: [\n---\nA broken property.");
+            check("The property was repaired.");
+            let typed = new_world("Place 1", "type: location", "A typed note.");
+            check(&typed);
+            check(&format!("{typed} New words in the Library too."));
+            check(&typed.replace("splat_type: location", "splat_requires: [missing]"));
+        }
+        assert!(!reload, "a plain note kept its identity");
         files.len()
     });
     assert_eq!(
@@ -2225,7 +2265,7 @@ fn a_write_during_a_read_lands_in_the_next_index() {
     let hold = |lookup: &mut Lookup| {
         lookup.poll(&ctx, &campaigns);
         let (send, held) = mpsc::channel();
-        let Disk::Loading(answer) = &mut lookup.load.disk else {
+        let Disk::Loading { answer, .. } = &mut lookup.load.disk else {
             panic!("a read runs")
         };
         let answer = std::mem::replace(answer, held);

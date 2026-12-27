@@ -221,8 +221,12 @@ struct Load {
 /// second request waits for the first one's stamps to reach the window.
 enum Disk {
     Ready(watch::Watches),
-    Checking(mpsc::Receiver<(watch::Watches, Changed)>),
-    Loading(mpsc::Receiver<Result<(watch::Watches, ContentIndex), String>>),
+    Checking(mpsc::Receiver<(watch::Watches, Changed, Option<load::WatchedNote>)>),
+    Loading {
+        answer: mpsc::Receiver<Result<(watch::Watches, ContentIndex), String>>,
+        /// Defer the catalogue decision only until this particular read lands.
+        plain: Option<load::WatchedNote>,
+    },
 }
 
 impl Default for Disk {
@@ -305,13 +309,16 @@ impl Lookup {
         match &mut self.load.disk {
             Disk::Ready(_) => {}
             Disk::Checking(answer) => crate::state_context::wait_for_answer(answer),
-            Disk::Loading(answer) => crate::state_context::wait_for_answer(answer),
+            Disk::Loading { answer, .. } => crate::state_context::wait_for_answer(answer),
         }
         self.read_in_flight()
     }
 
     pub fn stop_reading(&mut self) {
-        self.load.disk = Disk::Loading(mpsc::channel().1);
+        self.load.disk = Disk::Loading {
+            answer: mpsc::channel().1,
+            plain: None,
+        };
         self.index = None;
     }
 }
@@ -326,7 +333,7 @@ impl Lookup {
     }
 
     pub fn updating_index(&self) -> bool {
-        matches!(self.load.disk, Disk::Loading(_)) || self.load.next != Changed::Nothing
+        matches!(self.load.disk, Disk::Loading { .. }) || self.load.next != Changed::Nothing
     }
 
     /// Even before the scan finds a changed file, a search result can be out of date.
@@ -356,7 +363,8 @@ impl Lookup {
         Some((index.generation(), &index.world_lists.custom_types))
     }
 
-    pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+    /// Return true when drafts need a disk check while an outside edit is read.
+    pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> bool {
         self.load.background = Some(ctx.clone());
         let active = campaigns.active_campaign();
         let id = active.as_ref().map(|campaign| campaign.id);
@@ -366,77 +374,112 @@ impl Lookup {
             self.leave_campaign(id);
         }
         self.campaign = active;
-        if moved || self.load.modules.as_deref() != Some(campaigns.modules()) {
+        let check_drafts = if moved || self.load.modules.as_deref() != Some(campaigns.modules()) {
+            self.files_changed |= matches!(
+                self.load.disk,
+                Disk::Checking(_) | Disk::Loading { plain: Some(_), .. }
+            );
             self.load.modules = Some(campaigns.modules().to_vec());
             self.load.checked = true;
             self.load.next = Changed::Nothing;
             self.load.disk = self.start_load(ctx, campaigns);
+            false
         } else {
-            self.poll_disk(ctx, campaigns);
-        }
+            self.poll_disk(ctx, campaigns)
+        };
         if let Search::Pending(answer) = &self.here.search
             && let Ok(found) = answer.try_recv()
         {
             self.keep_matches(found);
         }
+        check_drafts
     }
 
-    fn poll_disk(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+    fn poll_disk(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> bool {
+        let mut plain = None;
         let mut watches = match &mut self.load.disk {
-            Disk::Ready(_) if self.load.checked && self.load.next == Changed::Nothing => return,
+            Disk::Ready(_) if self.load.checked && self.load.next == Changed::Nothing => {
+                return false;
+            }
             Disk::Ready(watches) => std::mem::take(watches),
             Disk::Checking(answer) => match answer.try_recv() {
-                Ok((watches, changed)) => {
-                    self.files_changed |= changed.affects_other_readers();
+                Ok((watches, changed, note)) => {
+                    if self.load.checked
+                        && self.load.next == Changed::Nothing
+                        && self.error.is_none()
+                    {
+                        plain = note;
+                    }
+                    self.files_changed |= plain.is_none() && changed.affects_other_readers();
                     self.load.next.add(changed);
                     watches
                 }
-                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Empty) => return false,
                 Err(TryRecvError::Disconnected) => {
+                    self.files_changed = true;
                     self.load.next = Changed::Everything;
                     watch::Watches::default()
                 }
             },
-            Disk::Loading(_) if self.load.next == Changed::Everything => watch::Watches::default(),
-            Disk::Loading(answer) => match answer.try_recv() {
-                Ok(Ok((watches, index))) => {
-                    self.take_index(index);
-                    watches
+            Disk::Loading { plain, .. } if self.load.next == Changed::Everything => {
+                self.files_changed |= plain.is_some();
+                watch::Watches::default()
+            }
+            Disk::Loading { answer, plain } => {
+                let result = match answer.try_recv() {
+                    Ok(result) => result,
+                    Err(TryRecvError::Empty) => return false,
+                    Err(TryRecvError::Disconnected) => Err("Reading stopped.".into()),
+                };
+                if let Some(note) = plain {
+                    self.files_changed |= !self.load.checked
+                        || self.load.next != Changed::Nothing
+                        || !result.as_ref().is_ok_and(|(_, index)| {
+                            index.campaign == self.campaign && note.only_body(index)
+                        });
                 }
-                Err(TryRecvError::Empty) => return,
-                Ok(Err(why)) => {
-                    self.error = Some(why);
-                    watch::Watches::default()
+                match result {
+                    Ok((watches, index)) => {
+                        self.take_index(index);
+                        watches
+                    }
+                    Err(why) => {
+                        self.error = Some(why);
+                        watch::Watches::default()
+                    }
                 }
-                Err(TryRecvError::Disconnected) => {
-                    self.error = Some("Reading stopped.".into());
-                    watch::Watches::default()
-                }
-            },
+            }
         };
         let next = std::mem::take(&mut self.load.next);
-        self.load.disk =
-            match (next, self.index.clone()) {
-                (Changed::Nothing, Some(index)) if !self.load.checked => {
-                    self.load.checked = true;
-                    Disk::Checking(ctx.background(move || {
-                        let changed = index.changed_on_disk(Some(&mut watches));
-                        (watches, changed)
-                    }))
-                }
-                (Changed::Nothing, _) => {
-                    self.load.checked = true;
-                    Disk::Ready(watches)
-                }
-                (Changed::Notes(files), Some(index))
-                    if index.modules == campaigns.modules() && index.campaign == self.campaign =>
-                {
-                    Disk::Loading(ctx.background(move || {
+        let check_drafts = plain.is_some();
+        self.load.disk = match (next, self.index.clone()) {
+            (Changed::Nothing, Some(index)) if !self.load.checked => {
+                self.load.checked = true;
+                Disk::Checking(ctx.background(move || {
+                    let (changed, note) = index.changed_on_disk(Some(&mut watches));
+                    (watches, changed, note)
+                }))
+            }
+            (Changed::Nothing, _) => {
+                self.load.checked = true;
+                Disk::Ready(watches)
+            }
+            (Changed::Notes(files), Some(index))
+                if index.modules == campaigns.modules() && index.campaign == self.campaign =>
+            {
+                Disk::Loading {
+                    plain,
+                    answer: ctx.background(move || {
                         index.follow_files(&files).map(|index| (watches, index))
-                    }))
+                    }),
                 }
-                _ => self.start_load(ctx, campaigns),
-            };
+            }
+            _ => {
+                self.files_changed |= check_drafts;
+                self.start_load(ctx, campaigns)
+            }
+        };
+        check_drafts
     }
 
     fn start_load(&self, ctx: &StateContext, campaigns: &Campaigns) -> Disk {
@@ -444,11 +487,15 @@ impl Lookup {
         let id = |campaign: &Option<Campaign>| campaign.as_ref().map(|c| c.id);
         let before = self.index.clone();
         let before = before.filter(|index| id(&index.campaign) == id(&campaign));
-        Disk::Loading(ctx.background(move || {
-            let watches = watch::Watches::start(&modules, campaign.as_ref());
-            let index = ContentIndex::load_after(&modules, campaign.as_ref(), before.as_deref())?;
-            Ok((watches, index))
-        }))
+        Disk::Loading {
+            plain: None,
+            answer: ctx.background(move || {
+                let watches = watch::Watches::start(&modules, campaign.as_ref());
+                let index =
+                    ContentIndex::load_after(&modules, campaign.as_ref(), before.as_deref())?;
+                Ok((watches, index))
+            }),
+        }
     }
 
     fn take_index(&mut self, index: ContentIndex) {
@@ -465,13 +512,12 @@ impl Lookup {
         }
         self.reader.many = None;
         if index.last_full_read == index.generation {
-            // A Session scan can consume an outside change before focus returns.
-            // Even readable templates can add or clear a duplicate ID.
+            // A Session scan can pick up an outside edit before the window gets focus.
+            // The new file stamps already include it. Tell the other readers now.
             if let Some(old) = &self.index
                 && old.campaign.as_ref().map(Campaign::place)
                     == index.campaign.as_ref().map(Campaign::place)
-                && (old.broken_world != index.broken_world
-                    || old.template_hints.catalogue != index.template_hints.catalogue)
+                && old.catalogue != index.catalogue
             {
                 self.files_changed = true;
             }

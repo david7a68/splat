@@ -103,6 +103,18 @@ pub(super) struct Reading {
     failed: Option<String>,
 }
 
+impl Encounters {
+    /// A new snapshot checks the files of both open and parked editors.
+    pub fn needs_file_check(&self) -> bool {
+        self.snapshot.is_none()
+            || self.reading.busy()
+            || self.reading.failed.is_some()
+            || self.editor_open()
+            || self.open.creature.is_some()
+            || self.unsaved()
+    }
+}
+
 impl Reading {
     /// Read again. A read on its way is out of date.
     pub fn want(&mut self) {

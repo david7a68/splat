@@ -354,6 +354,8 @@ pub struct ContentIndex {
     generation: u64,
     /// Generation of the last successful read of all folders. Following a note keeps it.
     last_full_read: u64,
+    /// The catalogue that supplied the last full reading, including its file errors.
+    catalogue: Option<design::memo::Revision>,
     /// The notes that changed since a generation, when nothing moved.
     change: Option<(u64, Vec<usize>)>,
     tables: Arc<load::Tables>,

@@ -1480,6 +1480,10 @@ impl Catalogue {
         campaign: Option<&Campaign>,
         folders: &[Result<Arc<content::Folder>, String>],
     ) -> Result<Self, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(campaign) = campaign {
+            content::work::build_catalogue(&campaign.path);
+        }
         static BUILTIN: OnceLock<Result<Catalogue, String>> = OnceLock::new();
         let mut result = BUILTIN.get_or_init(Self::with_builtin).clone()?;
         result.built = Default::default();

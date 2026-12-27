@@ -424,6 +424,11 @@ impl Library {
         self.pending.is_some()
     }
 
+    /// A parked draft compares its saved words with the Library's copy when it opens.
+    pub fn needs_file_check(&self) -> bool {
+        self.dirty() || !self.left_drafts.is_empty() || self.loading() || self.load_error.is_some()
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
         self.pending.is_some() || self.search.busy() && !self.search.held
