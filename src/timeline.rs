@@ -379,7 +379,7 @@ enum FileRead {
 
 /// The names of the events, to find one by its words.
 pub struct EventNames {
-    names: splat_content::matching::NameList,
+    names: splat_content::matching::Labels,
     events: Vec<EventName>,
     by_id: HashMap<String, usize>,
 }
@@ -405,19 +405,17 @@ impl EventNames {
         let by_id = by_id.map(|(at, event)| (event.id.clone(), at)).collect();
         let events: Vec<_> = events.iter().zip(days).map(name).collect();
         Self {
-            names: splat_content::matching::NameList::new(events.iter().map(|e| e.name.as_str())),
+            names: splat_content::matching::Labels::new(
+                events.iter().map(|e| vec![e.name.to_lowercase()]),
+            ),
             by_id,
             events,
         }
     }
 
-    /// The places with a name that holds `words`, and how well each name fits.
-    pub fn find(&self, words: &str) -> Vec<((u8, usize), usize)> {
-        let shown = self.names.holding(words);
-        shown
-            .places()
-            .filter_map(|at| Some((self.names.name_fit(at, words)?, at)))
-            .collect()
+    /// Matching events, best name first and latest event first on a tie.
+    pub fn find(&self, words: &str) -> impl Iterator<Item = ((u8, usize), usize)> + use<> {
+        self.names.latest(words)
     }
 
     pub fn event(&self, at: usize) -> Option<&EventName> {
@@ -5196,9 +5194,39 @@ mod tests {
         book.edit_event(&mill, |event| event.title = "Rest".into());
         let names = book.event_names();
         let places = [&mill, &id].map(|id| names.place(id).unwrap());
-        let mut found = names.find("rest");
-        found.sort_unstable();
+        let found: Vec<_> = names.find("rest").collect();
         assert_eq!(found, [((0, 4), places[0]), ((1, 18), places[1])]);
+    }
+
+    #[test]
+    fn an_event_link_reads_the_newest_page_of_equal_names() {
+        use splat_content::matching::{NAMES_TESTED, POSTINGS_READ};
+        let reads = [3_000, 30_000].map(|size| {
+            let events: Vec<_> = (0..size)
+                .map(|n| {
+                    let mut row = event(Kind::Travel, "");
+                    row.id = format!("t-{n}");
+                    row.title = "Rest at the mill".into();
+                    row
+                })
+                .collect();
+            let names = EventNames::new(&events, &vec![1; size]);
+            ["r", "re", "rest"].map(|words| {
+                POSTINGS_READ.set(0);
+                NAMES_TESTED.set(0);
+                let rows = names.find(words).take(9).map(|(_, at)| at);
+                let expected = (size - 9..size).rev();
+                assert!(rows.eq(expected));
+                (POSTINGS_READ.get(), NAMES_TESTED.get())
+            })
+        });
+        assert!(
+            reads
+                .iter()
+                .flatten()
+                .all(|&(rows, names)| rows == 9 && names == 0),
+            "places and names to show nine event links at both sizes: {reads:?}"
+        );
     }
 
     #[test]

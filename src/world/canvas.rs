@@ -14,6 +14,16 @@ use uuid::Uuid;
 pub(crate) const FOLDER: &str = "Canvases";
 const EXTENSION: &str = ".canvas";
 
+/// Offer only a link that the editor reads back with the same name.
+pub fn link(name: &str, shown: Option<&str>) -> Option<String> {
+    let shown = shown.unwrap_or(name);
+    let target = format!("{name}{EXTENSION}");
+    let link = format!("[[{target}|{shown}]]");
+    let whole =
+        !name.contains('#') && crate::note_editor::parsed_link(&link)? == (target, shown.into());
+    whole.then_some(link)
+}
+
 pub fn list(root: &Path) -> Result<Vec<String>, String> {
     let folder = root.join(FOLDER);
     let entries = match fs::read_dir(&folder) {

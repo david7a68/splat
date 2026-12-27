@@ -895,24 +895,36 @@ impl ContentIndex {
             .collect()
     }
 
-    /// The items with a name that the words can be in. When `best` different names start with the
-    /// words, only the campaign's own can have them later in the name.
-    pub fn named_with(&self, words: &str, best: usize) -> Vec<usize> {
-        let own = |at: &usize| self.items[*at].is_private();
-        let starts = self.name_words.holding_phrase(&format!("\n{words}"));
-        let enough = |campaign: bool| {
-            let mut names = HashSet::new();
-            let mut starts = starts.iter().filter(|at| !campaign || own(at));
-            starts.any(|&at| names.insert(&self.items[at].lower) && names.len() >= best)
+    /// The first link names. Rank groups before taking rows. An exact book
+    /// name beats a partial campaign name, then the campaign wins each tie.
+    pub fn named_with(&self, words: &str, near: &[usize], best: usize) -> Vec<usize> {
+        let mut ranks = BTreeMap::new();
+        for (fit, mut rows) in self.name_words.fits(words) {
+            let own = &rows & &self.tables.private;
+            rows -= &own;
+            for (book, group) in [(false, own), (true, rows)] {
+                if !group.is_empty() {
+                    ranks.insert((fit.0 != 0, book, fit), group);
+                }
+            }
+        }
+        let groups = ranks.into_values().flat_map(|mut rows| {
+            let world = &rows & &self.tables.world_set;
+            rows -= &world;
+            [world, rows]
+        });
+        // The notes of tonight keep their order before the other ties.
+        let ordered = |mut group: RoaringBitmap| {
+            let first = near.iter().copied().filter(|&at| group.remove(number(at)));
+            let first: Vec<_> = first.take(best).collect();
+            let others = self.tables.by_name.select(group);
+            first.into_iter().chain(others.positions())
         };
-        if enough(true) {
-            return starts;
-        }
-        let mut found = self.name_words.holding_phrase(words);
-        if enough(false) {
-            found.retain(|at| own(at) || starts.binary_search(at).is_ok());
-        }
-        found
+        groups
+            .filter(|group| !group.is_empty())
+            .flat_map(ordered)
+            .take(best)
+            .collect()
     }
 
     /// The notes that have the words in another way, the best first: in another order, with a typing

@@ -22,8 +22,12 @@ pub(super) struct Columns(OrdMap<(u8, usize), Arc<RoaringBitmap>>);
 
 impl Columns {
     pub fn new(rows: impl Iterator<Item = impl AsRef<str>>) -> Self {
+        Self::numbered(rows.enumerate())
+    }
+
+    pub(super) fn numbered(rows: impl Iterator<Item = (usize, impl AsRef<str>)>) -> Self {
         let mut columns = FxHashMap::<_, RoaringBitmap>::default();
-        for (place, text) in rows.enumerate() {
+        for (place, text) in rows {
             for (offset, byte) in text.as_ref().bytes().enumerate() {
                 columns
                     .entry((byte, offset))
@@ -70,12 +74,18 @@ impl Columns {
             .unwrap_or_default()
     }
 
-    pub fn holding(&self, part: &str) -> RoaringBitmap {
+    pub(super) fn occurrences<'a>(
+        &'a self,
+        part: &'a str,
+    ) -> impl Iterator<Item = (usize, RoaringBitmap)> + 'a {
         let first = part.as_bytes()[0];
         self.0
             .range((first, 0)..=(first, usize::MAX))
-            .map(|(&(_, offset), _)| self.starting_at(offset, part))
-            .union()
+            .map(move |(&(_, offset), _)| (offset, self.starting_at(offset, part)))
+    }
+
+    pub fn holding(&self, part: &str) -> RoaringBitmap {
+        self.occurrences(part).map(|(_, rows)| rows).union()
     }
 }
 
@@ -133,11 +143,6 @@ impl NameList {
             .map(|part| self.columns.holding(part))
             .reduce(|a, b| a & b);
         Shown(kept.map_or_else(|| self.all.clone(), Arc::new))
-    }
-
-    pub fn name_fit(&self, place: usize, words: &str) -> Option<(u8, usize)> {
-        tested(1);
-        super::name_fit(&self.words[place], words)
     }
 }
 

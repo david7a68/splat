@@ -21,6 +21,28 @@ pub fn normalised_at(text: &str, at: usize) -> usize {
     before.len() - before.matches("\r\n").count() - usize::from(split)
 }
 
+/// Read one complete wiki link, keeping its target and display text.
+pub fn parsed_link(link: &str) -> Option<(String, String)> {
+    let mut events = parse(link).map(|(event, _)| event);
+    let Some(Event::Start(Tag::Paragraph)) = events.next() else {
+        return None;
+    };
+    let Some(Event::Start(Tag::Link { dest_url, .. })) = events.next() else {
+        return None;
+    };
+    let mut shown = String::new();
+    loop {
+        match events.next()? {
+            Event::Text(text) => shown.push_str(&text),
+            Event::End(TagEnd::Link) => break,
+            _ => return None,
+        }
+    }
+    let ends = matches!(events.next(), Some(Event::End(TagEnd::Paragraph)));
+    let whole = ends && events.next().is_none() && link.starts_with("[[");
+    whole.then(|| (dest_url.into_string(), shown))
+}
+
 pub fn web_link(destination: &str) -> bool {
     destination.starts_with("https://") || destination.starts_with("http://")
 }

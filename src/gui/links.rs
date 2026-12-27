@@ -29,7 +29,8 @@ use std::sync::{Arc, Weak};
 use uuid::Uuid;
 
 pub(crate) mod offers;
-use offers::Offers;
+use offers::{Offers, Targets};
+use splat_content_ui::note_editor::parsed_link as parsed;
 
 const NO_CAMPAIGN: &str = "Open a campaign first.";
 const LOADING: &str = "The campaign’s notes are still loading.";
@@ -442,10 +443,8 @@ fn note_row(index: &ContentIndex, at: usize) -> Option<PickerRow<NoteKey>> {
 
 /// `None`: a link cannot hold this name.
 fn canvas_link(name: &str, shown: Option<&str>, context: LinkContext) -> Option<NoteLink> {
-    let shown = shown.unwrap_or(name);
-    let link = format!("[[{name}.canvas|{shown}]]");
-    let whole = !name.contains('#') && parsed(&link)? == (format!("{name}.canvas"), shown.into());
-    whole.then(|| NoteLink::Vault(for_context(&link, context)))
+    let link = crate::world::canvas::link(name, shown)?;
+    Some(NoteLink::Vault(for_context(&link, context)))
 }
 
 /// The link to an event. Obsidian follows it only when `Timeline.md` has a block for the event.
@@ -987,28 +986,6 @@ pub(crate) fn discard_images<T: 'static>(
     .detach();
 }
 
-fn parsed(link: &str) -> Option<(String, String)> {
-    use pulldown_cmark::{Event, Tag, TagEnd};
-    let mut events = splat_content_ui::note_editor::parse(link).map(|(event, _)| event);
-    let Some(Event::Start(Tag::Paragraph)) = events.next() else {
-        return None;
-    };
-    let Some(Event::Start(Tag::Link { dest_url, .. })) = events.next() else {
-        return None;
-    };
-    let mut shown = String::new();
-    loop {
-        match events.next()? {
-            Event::Text(text) => shown.push_str(&text),
-            Event::End(TagEnd::Link) => break,
-            _ => return None,
-        }
-    }
-    let ends = matches!(events.next(), Some(Event::End(TagEnd::Paragraph)));
-    let whole = ends && events.next().is_none() && link.starts_with("[[");
-    whole.then(|| (dest_url.into_string(), shown))
-}
-
 fn for_context(link: &str, context: LinkContext) -> String {
     match context {
         LinkContext::Prose => link.to_owned(),
@@ -1284,8 +1261,7 @@ impl CampaignLinks {
     pub fn offers(&self, near: &[NoteKey], from: Option<&NoteFile>, words: &str) -> Offers {
         let (index, events) = (self.index(), self.events.upgrade());
         index.map_or_else(Offers::default, |index| {
-            let canvases = index.canvases();
-            Offers::new(&index, events.as_deref(), canvases, near, from, words)
+            Offers::new(&index, Targets::All(events.as_deref()), near, from, words)
         })
     }
 
@@ -1630,7 +1606,7 @@ impl kit::PickerSource<SplatRoot> for Notes {
         };
         let file = offers::session_file(root, Some(self.0));
         let near = offers::near(root, file.as_ref(), ("", ""));
-        Offers::new(&index, None, &[], &near, None, words)
+        Offers::new(&index, Targets::Notes, &near, None, words)
     }
 
     fn count(&self, found: &Offers) -> usize {

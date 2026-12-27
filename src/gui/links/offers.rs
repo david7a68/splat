@@ -1,13 +1,11 @@
 //! The rows of a link picker. Every list that offers notes to link takes its rows from here.
-use super::{NoteKey, canvas_link, event_row, note_key, note_row};
+use super::{NoteKey, event_row, note_key, note_row};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{PickerRow, picker::Detail};
 use crate::lookup::card::first_words;
 use crate::lookup::{ContentIndex, Item, NoteFile, own_end, panel_view::Shown};
-use crate::matching::name_fit;
 use crate::timeline::EventNames;
 use crate::world::{Role, lines::linked_notes};
-use splat_note_editor::LinkContext;
 use std::cmp::Reverse;
 
 pub(crate) const BEST: usize = 8;
@@ -44,6 +42,12 @@ enum At {
     Event(Reverse<usize>),
 }
 
+/// A note field takes only notes. An editor can link to canvases and events too.
+pub(crate) enum Targets<'a> {
+    Notes,
+    All(Option<&'a EventNames>),
+}
+
 /// The rows for the typed words, in their order.
 #[derive(Default)]
 pub(crate) struct Offers {
@@ -60,8 +64,7 @@ impl Offers {
     /// that the link stands in. It has the words of its own link, so only its name offers it.
     pub fn new(
         index: &ContentIndex,
-        events: Option<&EventNames>,
-        canvases: &[String],
+        targets: Targets<'_>,
         near: &[NoteKey],
         from: Option<&NoteFile>,
         words: &str,
@@ -98,20 +101,26 @@ impl Offers {
             let at = At::Note(index.place_in_order(at), at);
             Some((standing(fit, !item.is_private(), of, near), at))
         };
-        let events_found = events.map(|events| events.find(words)).unwrap_or_default();
-        let events_found = events_found.into_iter().map(|(fit, at)| {
-            let standing = standing(fit, false, Of::Event, usize::MAX);
-            (standing, At::Event(Reverse(at)))
-        });
-        let canvases_found = canvases.iter().enumerate().filter_map(|(at, name)| {
-            let file = format!("{}.canvas", name.to_lowercase());
-            let name = &file[..file.len() - ".canvas".len()];
-            let fit = name_fit(name, words).or_else(|| name_fit(&file, words))?;
-            canvas_link(&canvases[at], None, LinkContext::Prose)?;
+        // One result past the visible rows is enough to show there are more
+        // and distinguish equal names at the bottom of the page.
+        let page = BEST + 1;
+        let (events, canvases) = match targets {
+            Targets::Notes => (None, None),
+            Targets::All(events) => (events, Some(index.canvases_named(words))),
+        };
+        let events_found = events
+            .into_iter()
+            .flat_map(|events| events.find(words))
+            .take(page)
+            .map(|(fit, at)| {
+                let standing = standing(fit, false, Of::Event, usize::MAX);
+                (standing, At::Event(Reverse(at)))
+            });
+        let canvases_found = canvases.into_iter().flatten().take(page).map(|(fit, at)| {
             let standing = standing(fit, false, Of::Canvas, usize::MAX);
-            Some((standing, At::Canvas(at)))
+            (standing, At::Canvas(at))
         });
-        let notes = index.named_with(words, BEST + 1).into_iter();
+        let notes = index.named_with(words, &near, page).into_iter();
         let found = notes.filter_map(note).chain(events_found);
         let mut found: Vec<_> = found.chain(canvases_found).collect();
         found.sort_unstable();
@@ -127,13 +136,14 @@ impl Offers {
                     notes.push(*at);
                     offers.rows.extend(named_row(index, *at, words));
                 }
-                At::Canvas(at) => offers.rows.push(PickerRow {
-                    key: NoteKey::Canvas {
-                        name: canvases[*at].clone().into(),
-                    },
-                    words: canvases[*at].clone().into(),
-                    detail: Some(Detail::Words("Canvas".into())),
-                }),
+                At::Canvas(at) => {
+                    let name = gpui::SharedString::from(index.canvases()[*at].clone());
+                    offers.rows.push(PickerRow {
+                        key: NoteKey::Canvas { name: name.clone() },
+                        words: name,
+                        detail: Some(Detail::Words("Canvas".into())),
+                    });
+                }
                 At::Event(Reverse(at)) => {
                     let row = events.and_then(|events| event_row(events, *at));
                     offers.rows.extend(row);
@@ -486,7 +496,7 @@ mod tests {
             ("ash tower of glass", &[], 0, false),
         ];
         let found = table.map(|(words, ..)| {
-            let offers = Offers::new(&index, None, &[], &[], None, words);
+            let offers = Offers::new(&index, Targets::Notes, &[], None, words);
             let mut rows: Vec<_> = offers
                 .rows
                 .iter()
@@ -507,7 +517,7 @@ mod tests {
         }
         // Rows that would look the same say first what differs. In the book of the rules:
         let twins = |words: &str| {
-            let rows = Offers::new(&index, None, &[], &[], None, words)
+            let rows = Offers::new(&index, Targets::Notes, &[], None, words)
                 .rows
                 .into_iter();
             let rows = rows.filter(|row| row.words.eq_ignore_ascii_case(words));
@@ -599,13 +609,19 @@ mod tests {
         }
         // A link does not offer the note that it stands in for the words of the link itself.
         let own = NoteFile::of(&index.items[index.at_path("Ferry").unwrap()].entry);
-        let rows = Offers::new(&index, None, &[], &[], Some(&own), "hobgoblin captain").rows;
+        let rows = Offers::new(&index, Targets::Notes, &[], Some(&own), "hobgoblin captain").rows;
         assert!(rows.iter().all(|row| &*row.words != "Ferry"));
         assert_eq!(rows.len(), 1);
         // Two notes with one name: the note of tonight comes first.
         for near in ["Places/Bran", "Folk/Bran"].map(key) {
-            let rows =
-                Offers::new(&index, None, &[], std::slice::from_ref(&near), None, "bran").rows;
+            let rows = Offers::new(
+                &index,
+                Targets::Notes,
+                std::slice::from_ref(&near),
+                None,
+                "bran",
+            )
+            .rows;
             assert_eq!((&rows[0].key, &*rows[1].words), (&near, "Bran"));
         }
 
@@ -631,7 +647,7 @@ mod tests {
             )
         });
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));
-        let rows = Offers::new(&index, None, &[], &near, None, "").rows;
+        let rows = Offers::new(&index, Targets::Notes, &near, None, "").rows;
         let rows: Vec<_> = rows.iter().map(|row| row.words.to_string()).collect();
         let text = ["Wayferry", "Keep", "Siege of Reedmere", "Goblin Toll"];
         let others = ["Bran", "Ferryman Oll", "Ferry"];
