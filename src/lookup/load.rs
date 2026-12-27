@@ -447,8 +447,10 @@ impl ContentIndex {
             ),
         };
         self.headings = Default::default();
+        self.world_order = Default::default();
         for (at, item) in items.iter().enumerate() {
             self.headings.replace(at, None, item);
+            self.world_order.replace(at, None, item);
         }
         self.texts = matching::SearchIndex::new(items.len(), |at, add| {
             text_words(&items[at], add);
@@ -555,6 +557,7 @@ impl ContentIndex {
         name.clone_into(&mut item.entry.name);
         item.lower = name.to_lowercase();
         let mut next = self.clone();
+        next.world_order.replace(at, Some(&self.items[at]), &item);
         next.items[at] = Arc::new(item);
         next.loot = Default::default();
         next.tables = Arc::new(Tables::of(&next));
@@ -1028,8 +1031,9 @@ impl ContentIndex {
         let (lines, new) = (&mut self.shelf.lines, facets.as_ref());
         lines.replace(at, |add| shelf_words(&item, new, add));
         self.texts.replace(at, |add| text_words(&item, add));
-        self.headings
-            .replace(at, self.items.get(at).map(Arc::as_ref), &item);
+        let old = self.items.get(at).map(Arc::as_ref);
+        self.world_order.replace(at, old, &item);
+        self.headings.replace(at, old, &item);
         if at == self.facets.len() {
             self.facets.push_back(None);
         }

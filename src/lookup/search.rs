@@ -143,10 +143,6 @@ impl Texts for AllTexts<'_> {
     }
 }
 
-fn number(at: usize) -> u32 {
-    u32::try_from(at).expect("fewer than 2^32 notes")
-}
-
 #[derive(Clone)]
 pub(super) struct Snapshot {
     pub index: Arc<ContentIndex>,
@@ -652,16 +648,16 @@ impl ContentIndex {
 
     /// The campaign's World notes that the words find, for a file picker.
     pub fn world_files(&self, words: &str) -> Vec<usize> {
-        let (mut rows, answer) = self.world_found(words, &Filter::default());
-        rows.retain(|&at| self.items[at].is_private());
-        match answer {
-            Some(answer) => rows.sort_by_cached_key(|&at| {
-                let rank = self.rank(&answer, at);
-                (rank, self.place_in_order(at))
-            }),
-            None => self.sort_positions(&mut rows),
-        }
-        rows
+        let (rows, answer) = self.world_found(words, &Filter::default());
+        let rows = rows & &self.tables.private;
+        let ranks = match answer {
+            Some(answer) => self.shelf.ranks(&answer, rows, &self.tables.creature_set),
+            None => BTreeMap::from([(Rank::LAST, rows)]),
+        };
+        ranks
+            .into_values()
+            .flat_map(|rows| self.tables.by_name.select(rows).positions())
+            .collect()
     }
 
     pub fn compare_items(&self, left: usize, right: usize) -> std::cmp::Ordering {
@@ -813,25 +809,43 @@ impl ContentIndex {
         passing.into_iter().reduce(|a, b| a & b)
     }
 
+    /// The visible notes with a best rank. When two names are exact the
+    /// DM chooses. The first visible file is still an option with no notes.
+    pub fn world_best(
+        &self,
+        answer: Option<&Answer>,
+        found: RoaringBitmap,
+    ) -> Option<RoaringBitmap> {
+        let Some(answer) = answer.filter(|_| !found.is_empty()) else {
+            return Some(found);
+        };
+        let ranks = self.shelf.ranks(answer, found, &self.tables.creature_set);
+        let (rank, notes) = ranks.into_iter().next()?;
+        (rank != Rank::typed(0) || notes.len() == 1).then_some(notes)
+    }
+
+    pub fn world_named(&self, of: &RoaringBitmap, words: &str) -> bool {
+        self.shelf.lines.name_contains(words, of)
+    }
+
     /// The World notes that pass every filter and have each part of the words. A note with only a
     /// close spelling is there when no other note fits.
-    pub fn world_found(&self, words: &str, filter: &Filter) -> (Vec<usize>, Option<Answer>) {
+    pub fn world_found(&self, words: &str, filter: &Filter) -> (RoaringBitmap, Option<Answer>) {
         let query = Query::parse(words);
         let asked = Asked::read(&query.text);
         let world = &self.tables.world_set;
         let passing = self.passing(&query, filter, &asked.facts);
         let of = passing.map_or_else(|| world.clone(), |passing| passing & world);
-        let positions = |set: &RoaringBitmap| set.iter().map(|at| at as usize).collect();
         if !asked.has_words() {
-            return (positions(&of), None);
+            return (of, None);
         }
         let mut answer = self.shelf.look(asked, &self.texts, Some(&of));
         if answer.typed.is_empty() {
             let close = &mut answer;
             self.shelf.look_close(close, &self.texts, Some(&of), true);
-            return (positions(&answer.close), Some(answer));
+            return (answer.close.clone(), Some(answer));
         }
-        (positions(&answer.typed), Some(answer))
+        (answer.typed.clone(), Some(answer))
     }
 
     /// How well an item that a search found fits.
@@ -957,8 +971,6 @@ impl ContentIndex {
                 first.push(order.select(group));
             }
         }
-        first.into_iter().chain(later).flat_map(|rows| {
-            (0..rows.len()).map(move |row| rows.get(row).expect("a result") as usize)
-        })
+        first.into_iter().chain(later).flat_map(Ordered::positions)
     }
 }

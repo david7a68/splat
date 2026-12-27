@@ -275,8 +275,8 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
             let mut filter = Filter::default();
             filter.toggle(facet, value);
             let (found, _) = index.world_found("", &filter);
-            assert_eq!(found.len(), expected, "{value}");
-            assert_eq!(found.contains(&at), includes, "{value}");
+            assert_eq!(found.len(), expected as u64, "{value}");
+            assert_eq!(found.contains(number(at)), includes, "{value}");
         };
         for (index, changed) in [(&before, false), (&after, true)] {
             let n = usize::from(changed);

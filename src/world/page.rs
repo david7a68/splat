@@ -2,8 +2,10 @@
 //! generated NPC, a note to repair, or the questions and suggestions of the campaign.
 use crate::{
     design::{self, Acts, icons},
-    lookup::{Changed, ContentIndex, GeneratedCard, IndexRead, Lookup, WorldGroups},
-    matching::shelf::Answer,
+    lookup::{
+        Changed, ContentIndex, GeneratedCard, IndexRead, Lookup, WorldGroups, WorldList, WorldRows,
+    },
+    matching::shelf::{Answer, RoaringBitmap},
     npc_generator::{OpenCard, Reroll},
     persistence::Campaign,
     world::{
@@ -31,19 +33,11 @@ pub const TASKS_TITLE: &str = "Tasks and questions";
 pub const PROBLEMS_TITLE: &str = "Things to check";
 pub const PROBLEMS_INTRO: &str = "These lists show notes with a date outside an event, a link to no note, no summary, no links, or a name or sentence on two notes. Choose a note to check it.";
 
-/// The heading of a list group: its order, then its words.
-pub type GroupKey = (u8, String);
+pub use crate::lookup::GroupKey;
 
 const PLACES: &str = "Places";
 /// What a search finds outside the stories or the reminders that the list groups.
 const OTHERS: &str = "Other notes";
-
-/// The key of a group of the folders. A note of no type has the same one among the types.
-fn folder_of(index: &ContentIndex, at: usize) -> GroupKey {
-    let path = &index.items[at].entry.path;
-    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-    (3, folder.to_owned())
-}
 
 /// The heading of a group that is neither a type nor a stage.
 fn heading(words: &str) -> GroupKey {
@@ -212,8 +206,9 @@ struct GroupsKept {
     filter: Filter,
     generation: u64,
     can_name_note: bool,
-    groups: Arc<WorldGroups>,
+    groups: Arc<WorldList>,
     answer: Option<Rc<Answer>>,
+    best: Option<RoaringBitmap>,
 }
 
 /// A note that the DM starts: a type from the New menu, or `note` with a type to choose.
@@ -1873,7 +1868,7 @@ impl WorldPage {
     }
 
     /// The groups of the list. They stay until the search or a note’s place in them changes.
-    pub fn groups(&mut self, index: &ContentIndex) -> Arc<WorldGroups> {
+    pub fn groups(&mut self, index: &ContentIndex) -> Arc<WorldList> {
         self.choose_first_layout(index);
         let search = self.at.search.trim().to_lowercase();
         let (layout, filter) = (self.at.layout, &self.at.filter);
@@ -1891,9 +1886,8 @@ impl WorldPage {
                 return kept.groups.clone();
             }
         }
-        let (groups, answer) = groups_of(layout, index, &search, filter);
+        let (groups, answer, shown) = groups_of(layout, index, &search, filter);
         let groups = Arc::new(groups);
-        let named = |&(at, _): &(usize, usize)| index.items[at].name_match(&search).is_some();
         let can_name_note = world::files::valid_note_name(&search)
             && filter.is_empty()
             && !index.has_file_named(&search)
@@ -1902,13 +1896,19 @@ impl WorldPage {
                 .iter()
                 .any(|(path, ..)| crate::lookup::file_keys(path)[0] == search)
             && !crate::lookup::filters::Query::parse(&search).filtered()
-            && !groups.values().flatten().any(named);
+            && !index.world_named(&shown, &search);
+        let best = if search.is_empty() {
+            None
+        } else {
+            index.world_best(answer.as_ref(), shown)
+        };
         self.groups = Some(GroupsKept {
             layout,
             filter: filter.clone(),
             generation,
             can_name_note,
             groups: groups.clone(),
+            best,
             answer: answer.map(Rc::new),
             search,
         });
@@ -1933,7 +1933,7 @@ impl WorldPage {
         }
         self.first_visit = FirstVisit::Over;
         let sorted = |at| index.items[at].entry.kind == "world" || on_tree(index, at);
-        let folders = notes().map(|at| folder_of(index, at).1);
+        let folders = notes().map(|at| index.world_folder(at).1);
         let folders: BTreeSet<_> = folders.filter(|folder| !folder.is_empty()).collect();
         if self.at.layout == Layout::Places && !notes().any(sorted) && folders.len() > 1 {
             // The view stays: an earlier start can have left the questions open.
@@ -1945,6 +1945,11 @@ impl WorldPage {
     /// What the search of these groups found. None without words.
     pub fn answer(&self) -> Option<Rc<Answer>> {
         self.groups.as_ref()?.answer.clone()
+    }
+
+    /// The notes tied for first. No suggestion when two names are exact.
+    pub fn best(&self) -> Option<&RoaringBitmap> {
+        self.groups.as_ref()?.best.as_ref()
     }
 
     /// The search words, when they can name a new note.
@@ -1967,8 +1972,11 @@ impl WorldPage {
             let groups = self.groups(index);
             // A story that is set aside or resolved waits for the DM to choose it.
             let live = |(key, _): &(&GroupKey, _)| key.0 <= world::stories::LIVE;
-            let mut live = groups.iter().filter(live).flat_map(|(_, notes)| notes);
-            if let Some(&(at, _)) = live.next() {
+            let first = groups
+                .iter()
+                .filter(live)
+                .find_map(|(_, notes)| notes.get(0));
+            if let Some((at, _)) = first {
                 self.press_note(index.items[at].entry.id);
             }
         }
@@ -2032,7 +2040,7 @@ impl WorldPage {
         let key = match self.at.layout {
             Layout::Storylines => world::stories::group(&index.items[position]),
             Layout::Within(_) => heading(PLACES),
-            Layout::Folders => folder_of(index, position),
+            Layout::Folders => index.world_folder(position),
             _ if tree && on_tree(index, position) => heading(PLACES),
             _ if tree => heading("No place"),
             _ => index.world_group_key(position),
@@ -2100,7 +2108,7 @@ impl WorldPage {
     }
 
     /// Whether the group shows its heading.
-    pub fn has_heading(&self, groups: &WorldGroups, key: &GroupKey) -> bool {
+    pub fn has_heading(&self, groups: &WorldList, key: &GroupKey) -> bool {
         match self.at.layout {
             Layout::Within(_) => false,
             Layout::Places => groups.len() > 1 || key.1 != PLACES,
@@ -2223,7 +2231,7 @@ fn groups_of(
     index: &ContentIndex,
     search: &str,
     filter: &Filter,
-) -> (WorldGroups, Option<Answer>) {
+) -> (WorldList, Option<Answer>, RoaringBitmap) {
     let plain = search.is_empty() && filter.is_empty();
     let mut stories = Filter::default();
     stories.toggle(Facet::WorldType, "Storyline");
@@ -2231,9 +2239,9 @@ fn groups_of(
         Layout::Storylines if search.is_empty() => &stories,
         _ => filter,
     };
-    let (notes, answer) = index.world_found(search, own);
+    let (mut shown, answer) = index.world_found(search, own);
     let found = || {
-        let groups = index.world_groups(notes.iter().copied());
+        let groups = index.world_groups(shown.iter().map(|at| at as usize));
         groups.into_values().flatten().map(|(at, _)| at)
     };
     let mut groups = WorldGroups::new();
@@ -2264,16 +2272,14 @@ fn groups_of(
             }
         }
         Layout::Within(scope) => {
-            let mut inside = index.contents(scope.place, scope.nested);
-            if !plain {
-                let found: HashSet<_> = notes.iter().collect();
-                inside.retain(|at| found.contains(at));
+            let inside = index.contents(scope.place, scope.nested);
+            let inside: RoaringBitmap = inside.into_iter().map(|at| at as u32).collect();
+            shown = if plain { inside } else { inside & shown };
+            let mut groups = WorldList::new();
+            if !shown.is_empty() {
+                groups.insert(heading(PLACES), index.in_name_order(shown.clone()));
             }
-            let mut rows: Vec<_> = inside.into_iter().map(|at| (at, 0)).collect();
-            if !rows.is_empty() {
-                rows.sort_unstable_by(|&(a, _), &(b, _)| index.compare_items(a, b));
-                groups.insert(heading(PLACES), rows);
-            }
+            return (groups, answer, shown);
         }
         Layout::Places if plain => {
             let (mut tree, mut unplaced): (Vec<_>, Vec<_>) =
@@ -2288,18 +2294,19 @@ fn groups_of(
                 groups.insert(heading(PLACES), index.location_tree(&tree));
             }
         }
-        Layout::Folders => {
-            for at in found() {
-                let group = groups.entry(folder_of(index, at)).or_default();
-                group.push((at, 0));
-            }
-            for rows in groups.values_mut() {
-                rows.sort_by(|&(a, _), &(b, _)| index.compare_items(a, b));
-            }
+        Layout::Folders | Layout::Places | Layout::Types => {
+            return (
+                index.world_list(&shown, layout == Layout::Folders),
+                answer,
+                shown,
+            );
         }
-        Layout::Places | Layout::Types => groups = index.world_groups(notes.iter().copied()),
     }
-    (groups, answer)
+    let groups = groups
+        .into_iter()
+        .map(|(key, rows)| (key, WorldRows::from(rows)))
+        .collect();
+    (groups, answer, shown)
 }
 
 #[cfg(test)]

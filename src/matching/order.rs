@@ -75,6 +75,23 @@ impl Ordered {
         self.found.select(position as u32)
     }
 
+    pub fn positions(self) -> impl Iterator<Item = usize> {
+        (0..self.len()).map(move |row| self.get(row).expect("a result") as usize)
+    }
+
+    pub fn first_in(&self, of: &RoaringBitmap) -> Option<usize> {
+        let choices = &self.found & of;
+        let first = if self.spans.is_empty() {
+            choices.min()?
+        } else {
+            self.order
+                .runs()
+                .iter()
+                .find_map(|run| choices.range(run.clone()).next())?
+        };
+        self.row_of(first)
+    }
+
     pub fn remove(&mut self, at: u32) {
         if self.found.remove(at) {
             *self = self.order.select(std::mem::take(&mut self.found));

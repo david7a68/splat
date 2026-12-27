@@ -287,6 +287,78 @@ fn tab_leaves_a_long_list() {
             "{key} leaves the key list where it is"
         );
     }
+    use crate::content::work::{EntryWork, entry_work_done};
+    use crate::gui::kit::key_list::take_visits;
+    use splat_content::matching::POSTINGS_READ;
+    let costs = [200, 2_000].map(|size| {
+        if size > 200 {
+            for at in 200..size {
+                let path = format!("Crates/Crate {at}.md");
+                shell.flat_note(&path, "splat_type: cargo", "Salt, stacked high.\n");
+            }
+            shell.reload_index(None);
+        }
+        shell.show_note(splat::character::stable_id("Crates/Crate 1.md"));
+        shell.click("Search the world");
+        shell.press("ctrl-a");
+        let cost = ["c", "r"].map(|letter| {
+            POSTINGS_READ.set(0);
+            take_visits();
+            let before = entry_work_done();
+            let start = std::time::Instant::now();
+            shell.insert_text(letter);
+            shell.settle();
+            let elapsed = start.elapsed();
+            let work = |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+            let cost = (
+                work(EntryWork::Rank),
+                work(EntryWork::SearchRow),
+                take_visits(),
+                POSTINGS_READ.get(),
+            );
+            let count = shell.update_app(|app| {
+                let index = app.lookup.index().unwrap();
+                app.world_page
+                    .groups(&index)
+                    .values()
+                    .map(|group| group.len())
+                    .sum::<usize>()
+            });
+            assert!(count >= size, "{size} Crates, got {count} after {letter}");
+            eprintln!("World {size} +{letter} {cost:?} in {elapsed:?}");
+            cost
+        });
+        assert!(row_shown(&mut shell, "Crate 0"));
+        shell.expect_world_note(
+            splat::character::stable_id("Crates/Crate 1.md"),
+            "search by itself leaves the reader alone",
+        );
+        shell.press("enter");
+        shell.settle();
+        shell.expect_world_note(
+            splat::character::stable_id("Crates/Crate 0.md"),
+            "the first matching name",
+        );
+        cost
+    });
+    shell.flat_note("More/Crate 0.md", "splat_type: cargo", "Tea.\n");
+    shell.reload_index(None);
+    shell.show_note(splat::character::stable_id("Crates/Crate 1.md"));
+    shell.replace_in("Search the world", "Crate 0");
+    shell.settle();
+    assert_eq!(shell.whole_rows("world-note-"), 2, "both matching names");
+    shell.press("enter");
+    shell.settle();
+    shell.expect_world_note(
+        splat::character::stable_id("Crates/Crate 1.md"),
+        "two exact names leave the choice open",
+    );
+    assert!(
+        costs.iter().flatten().all(|&(ranks, rows, ids, visits)| {
+            ranks <= 128 && (1..=128).contains(&rows) && ids <= 128 && visits <= 128
+        }),
+        "ranks, rows, IDs and visits at 200 and 2,000 notes: {costs:?}"
+    );
 }
 
 #[test]

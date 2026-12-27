@@ -258,6 +258,24 @@ impl SearchIndex {
         index
     }
 
+    /// Whether any result has these literal words in a name or an alias.
+    pub fn name_contains(&self, words: &str, of: &RoaringBitmap) -> bool {
+        if let Some(fields) = &self.fields
+            && !words.is_empty()
+            && words.chars().all(char::is_alphanumeric)
+        {
+            return !fields.names.holding(words).is_disjoint(of);
+        }
+        of.iter().any(|at| {
+            self.text(at as usize)
+                .split('\n')
+                .next()
+                .unwrap_or_default()
+                .split('\t')
+                .any(|name| name.contains(words))
+        })
+    }
+
     fn possible_of(&self, words: &str, of: Option<&RoaringBitmap>) -> RoaringBitmap {
         let mut rows = self.possible(words);
         if let Some(of) = of {

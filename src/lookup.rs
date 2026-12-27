@@ -39,7 +39,14 @@ mod rule_links;
 mod search;
 #[path = "lookup/watch.rs"]
 mod watch;
+#[path = "lookup/world_list.rs"]
+mod world_list;
 pub use panel_view::*;
+pub use world_list::{GroupKey, WorldGroups, WorldList, WorldRows};
+
+fn number(at: usize) -> u32 {
+    u32::try_from(at).expect("fewer than 2^32 notes")
+}
 
 pub const SEARCH_NAME: &str = "Search everything";
 
@@ -167,8 +174,6 @@ impl NoteFile {
         &self.path
     }
 }
-
-pub type WorldGroups = BTreeMap<(u8, String), Vec<(usize, usize)>>;
 
 #[derive(Clone)]
 pub struct Item {
@@ -367,6 +372,7 @@ pub struct ContentIndex {
     tables: Arc<load::Tables>,
     /// Headings follow the text of a note, even when the title did not move.
     headings: search::Headings,
+    world_order: world_list::Groups,
     pub world_checks: Arc<world::checks::Checks>,
     pub stories: world::stories::Stories,
     spell_cache: Arc<crate::library::spells::SpellCache>,
@@ -1980,51 +1986,6 @@ impl ContentIndex {
             let line = matching::match_line([words], &terms)?;
             Some((format!("{label} · {line}"), None))
         })
-    }
-
-    pub fn world_groups(&self, positions: impl IntoIterator<Item = usize>) -> WorldGroups {
-        let mut groups = WorldGroups::new();
-        let mut locations = Vec::new();
-        for at in positions {
-            let group = self.world_group_key(at);
-            if group.0 == 1 {
-                locations.push(at);
-                continue;
-            }
-            groups.entry(group).or_default().push((at, 0));
-        }
-        self.sort_positions(&mut locations);
-        for rows in groups.values_mut() {
-            rows.sort_by(|&(a, _), &(b, _)| self.compare_items(a, b));
-        }
-        if let Some(events) = groups.get_mut(&(2, HISTORY.to_owned())) {
-            events.sort_by(|&(a, _), &(b, _)| self.event_order(a).cmp(&self.event_order(b)));
-        }
-        if !locations.is_empty() {
-            groups.insert(
-                (1, world::type_group(&world::WorldType::LOCATION)),
-                self.location_tree(&locations),
-            );
-        }
-        groups
-    }
-
-    pub fn world_group_key(&self, position: usize) -> (u8, String) {
-        let entry = &self.items[position].entry;
-        if entry.kind != "world" {
-            let folder = entry.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-            return (3, folder.to_owned());
-        }
-        let kind = world::world_type(entry);
-        if world::when(entry).is_some() {
-            (2, HISTORY.to_owned())
-        } else if kind == world::WorldType::NPC {
-            (0, world::type_group(&kind))
-        } else if kind == world::WorldType::LOCATION {
-            (1, world::type_group(&kind))
-        } else {
-            (2, world::type_group(&kind))
-        }
     }
 
     pub fn world_facets_of(&self, position: usize) -> Option<&creature_filter::Facets> {
