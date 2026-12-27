@@ -109,28 +109,20 @@ pub(crate) fn lines(
             false,
         );
     }
-    let fault = |part, order, words: String, hint: String| {
+    for refusal in refusals {
+        let order = refusal.id;
+        let part = id(&format!("dismiss-{}", order.number()));
+        let (words, hint) = refusal.message(asked_in);
         let dismiss = kit::IconButton::new(part, icons::CLOSE, "Dismiss this message")
             .hint(hint)
             .on_click(kit::clicked(cx, move |root| {
                 root.app.dismiss_rest_fault(order)
             }));
-        kit::Message::new(Tone::Error, words)
-            .dismiss(dismiss)
-            .into_any_element()
-    };
-    if let Some((order, why)) = said.not_ticked {
-        lines.push(fault(
-            id("dismiss"),
-            order,
-            why,
-            "Dismiss the plan message".into(),
-        ));
-    }
-    for refusal in refusals {
-        let part = id(&format!("dismiss-{}", refusal.id.number()));
-        let hint = refusal.dismiss_hint();
-        lines.push(fault(part, refusal.id, refusal.words.clone(), hint));
+        lines.push(
+            kit::Message::new(Tone::Error, words)
+                .dismiss(dismiss)
+                .into_any_element(),
+        );
     }
     lines
 }

@@ -281,9 +281,11 @@ Open **Rest** in **Events**. Each part has a short and a long rest.
   starts at full HP** on the event. The rest needs a session. In a future
   session the rest waits until you play that session. After its date passes,
   starting a newer session can also end the wait and count the rest.
-  If a newer session already shows a fight, a recording or words under
-  **What happened**, starting another session does not apply the old rest
-  to HP you entered after that play.
+  If you chose **End play** in a newer session, starting a third session
+  does not apply the waiting rest to HP you entered after that play.
+  The same is true if the newer session shows a fight, a recording or
+  words under **What happened**. If you ended play without any of those
+  records, starting the newer session again can still count the rest.
   **Resume play** continues the same session. Clear the tick to keep the
   event without its effect.
   If you restore a rest with **Undo**, it keeps its place in play order.
@@ -293,6 +295,9 @@ Open **Rest** in **Events**. Each part has a short and a long rest.
   Hit Dice. The DM screen and **Party** offer the same actions. Before sending, Splat gives the
   number of sheets that get the rest and names the characters that it skips. **Undo add Long rest**
   removes the event and its HP ruling. D&D Beyond cannot undo a rest.
+  If the rest went on the Timeline but Splat could not tick its reminder,
+  check the plan before adding another rest. You can still see the warning
+  there after a single player rests. **Dismiss** closes only that warning.
 
 To spend Hit Dice for one character, open **Party**. Use a connected
 sheet with **Combat sync** on.

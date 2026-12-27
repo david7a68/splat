@@ -5435,7 +5435,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   changed that line since, the plan keeps it and says why. The warning stays with that plan through
   a player’s own rest, **End play** and play of another session. Dismiss it or take another party
   rest in that session to clear it. Only the plan in play can start a party rest or show the
-  question and the sheets’ answers.
+  question and the sheets’ answers. A reminder that Splat could not check when it added the rest
+  has its own warning in the same places. It follows the Timeline action through Undo and Redo.
+  It ends when the event changes, the history ends or the DM dismisses it or rests that party
+  again in that session. Party and the DM screen name the session when it is known.
   An event that changed or went no longer
   counts, and a refused Undo says why in a line of its own.
 - A rest that goes to D&D Beyond asks first where the DM chose it: in the footer of the DM screen or of Party, and
@@ -5451,6 +5454,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   only. A sheet that did not take the rest is a fault line of its own with its reason. The line stays through the
   rests of other members, until the DM closes it or that sheet is asked again. Each line has its own
   Dismiss, including the warning when the plan cannot tick the rest. The count of sheets stays the same.
+  A sheet refusal or a warning about a tick that could not follow Undo or Redo stays with its
+  campaign. Hide it in another campaign. Taking a rest there cannot clear it.
   The DM screen and Party show the last rest until the next one. Its line ends
   when its event has a newer act.
 
