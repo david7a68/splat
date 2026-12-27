@@ -1700,7 +1700,9 @@ fn entry_looks(shell: &mut Shell) {
     rest_pointer(shell, pointer);
     shell.wait(std::time::Duration::from_millis(600));
     shell.capture_step("lookup-looks__LOOKUP-26-hint");
-    let hint = shell.text_bounds(|text| text.contains("Right-click for advantage."));
+    let hint = shell.text_bounds(|text| {
+        text.contains("Right-click or press Shift+F10 for advantage or disadvantage.")
+    });
     assert!(hint.expect("the hint").bottom() <= tile.top());
     shell.press("ctrl-k");
     shell.type_text("shield");

@@ -672,14 +672,44 @@ fn members_beside_lookup_layout() {
                 assert!(
                     words
                         .iter()
+                        .any(|(text, at)| row.contains(&at.center()) && text == "Last read"),
+                    "the age on {id} belongs to its last good read"
+                );
+                assert!(
+                    words
+                        .iter()
                         .any(|(text, at)| row.contains(&at.center()) && text == age),
                     "the failed sheet {id} must keep its own age {age}"
                 );
             }
-            shell.expect_unclipped("Kestrel Dunmoor conditions");
-            shell.whole_rows("party-member-")
+            let condition = shell.expect_unclipped("Kestrel Dunmoor conditions");
+            assert!(
+                words
+                    .iter()
+                    .any(|(text, at)| condition.contains(&at.center()) && text == "Poisoned"),
+                "the read status leaves the condition legible"
+            );
+            let count = shell.whole_rows("party-member-");
+            shell.click_starting("Player 4 · ");
+            shell.screen_reader();
+            shell.capture_layout("party-unread-member");
+            let name = "Player 4";
+            let heading = shell.expect_unclipped(Query::from(name).role(gpui::Role::Heading));
+            shell.accessible("Heading", name);
+            assert!(heading.bottom() <= shell.expect_text("Not read yet.".into()).top());
+            assert!(
+                shell
+                    .drawn_words()
+                    .iter()
+                    .any(|(text, at)| text == name && heading.contains(&at.center()))
+            );
+            (count, shell.expect_unclipped("party-sheet-body").size)
         },
     );
+    let sheet = rows.map(|(_, sheet)| *sheet);
+    assert!(sheet.minimum.height < sheet.narrow.height && sheet.desktop.height < sheet.tall.height);
+    assert!(sheet.narrow.width < sheet.desktop.width && sheet.tall.width < sheet.full_4k.width);
+    let rows = rows.map(|(count, _)| *count);
     assert!(
         rows.minimum >= 8
             && rows.minimum < rows.compact
@@ -1265,7 +1295,31 @@ fn a_new_character_form_stands_still() {
                 shell.expect_unclipped(name);
             }
         }
-        shell.size().height - place[2].bottom()
+        let room = shell.size().height - place[2].bottom();
+        shell.click("New character…");
+        shell.expect_words(splat_party::members::SAVE_OR_DISCARD);
+        let (file, outside) = shell.read_app(|app| {
+            let draft = app.party.by_hand.form.as_ref().unwrap();
+            let (_, path, text) = draft.of.as_ref().unwrap();
+            (
+                path.clone(),
+                format!("{text}\nWords from another program.\n"),
+            )
+        });
+        let file = shell.campaign().path.join(file);
+        splat_campaign::file_batch::outside::write(&file, outside.as_bytes()).unwrap();
+        shell.press("ctrl-s");
+        shell.capture_layout("party-hand-conflict");
+        assert!(
+            !shell.shows_text(splat_party::members::SAVE_OR_DISCARD),
+            "Save is disabled"
+        );
+        shell.expect_contains("Undo restores your edits");
+        let keep = shell.expect_unclipped("Keep my edits");
+        let load = shell.expect_unclipped("Load the file");
+        assert!(keep.right() <= load.left());
+        assert_eq!(std::fs::read_to_string(file).unwrap(), outside);
+        room
     });
     assert!(room.minimum >= px(0.), "the numbers show at every size");
     assert!(room.minimum < room.compact && room.compact < room.desktop);
@@ -1408,6 +1462,11 @@ fn a_party_made_by_hand() {
     shell.expect_contains("The note changed.");
     assert_eq!(typed_form(&mut shell).level, "4", "the DM's value stays");
     shell.capture("party__15-changed-on-disk__960x640");
+    assert!(
+        !shell.shows_text(splat_party::members::SAVE_OR_DISCARD),
+        "Save is disabled"
+    );
+    shell.expect_contains("Undo restores your edits");
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     shell.click_through(&["id:close-stay", "Load the file"]);
     // A note with a wrong level arrives. It is named, and Ana stays.
@@ -1440,6 +1499,10 @@ fn a_party_made_by_hand() {
     assert!(
         shell.read_app(|app| app.party.by_hand.dirty()),
         "Back waits"
+    );
+    assert!(
+        !shell.shows_text(splat_party::members::SAVE_OR_DISCARD),
+        "the file still needs a choice"
     );
     // The outside words are still not in the draft that the Undo put back.
     shell.click_through(&["Load the file", "Back to the party"]);
@@ -1727,6 +1790,14 @@ fn party_read_feedback() {
     assert!(words.right() < step.left() && words.right() + px(40.) > step.left());
     assert!((words.center().y - step.center().y).abs() < px(2.));
     shell.capture_step("party-read__no-sheet");
+    assert!(
+        shell
+            .drawn_words()
+            .iter()
+            .any(|(words, _)| words == &second.name)
+    );
+    shell.screen_reader();
+    shell.accessible("Heading", &second.name);
     let asked = |shell: &mut Shell| shell.read_app(|app| app.party.reader.last_check());
     let before = asked(&mut shell);
     shell.click("Refresh party");
@@ -4285,6 +4356,17 @@ fn sheet_numbers_roll() {
         })
         .expect("Tab reaches Survival");
     assert_eq!(bounds.intersect(&view), bounds, "Tab shows the whole roll");
+    shell.screen_reader();
+    shell.capture("party-rolls__04-skill-hint__960x640");
+    let mode = "Right-click or press Shift+F10 for advantage or disadvantage.";
+    let roll = format!("Brannoch Vale · Roll 1d20 + {bonus}: Survival.");
+    shell.expect_accessible_focus(&roll);
+    let button = shell.accessible("Button", &roll);
+    let description = button["description"].as_str().expect("the menu command");
+    assert!(description.ends_with(mode));
+    assert_eq!(description.matches("Shift+F10").count(), 1);
+    assert!(!description.contains("Roll 1d20"));
+    assert!(shell.has_text(|text| text.ends_with(mode) && text.matches("Shift+F10").count() == 1));
     shell.press("shift-f10");
     shell.expect_unclipped("Roll with disadvantage");
     shell.capture("party-rolls__04-skill-menu__960x640");
@@ -4832,6 +4914,22 @@ fn compare_the_party() {
     shell.click_starting("Iselle Marrowind · ");
     shell.expect_unclipped("Stat block");
     shell.expect_no_target("Party comparison", "the sheet took its place");
+    shell.resize(960., 640.);
+    shell.screen_reader();
+    focus_ribbon(&mut shell);
+    shell.tab_into("Compare", 4);
+    shell.expect_accessible_focus("Compare");
+    let button = shell.expect_unclipped("id:party-compare");
+    assert!(button.size.width < button.size.height, "icon alone");
+    shell.capture("party-compare__02-keyboard__960x640");
+    let hint = shell.expect_text("Compare".into());
+    assert!(!button.intersects(&hint));
+    shell.press("enter");
+    shell.expect_words("Passive scores and saves");
+    assert_eq!(button, shell.expect_unclipped("id:party-compare"));
+    focus_ribbon(&mut shell);
+    assert!(!shell.shows_text("Compare"));
+    shell.hint_at(button.center(), "Compare");
 }
 
 /// The party's rest from the header says where it goes and what stops it. Its Undo gives each

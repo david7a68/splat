@@ -341,6 +341,11 @@ pub(super) fn with_hint(control: Control, hint: SharedString, focused: bool) -> 
     HintPosition::Focus(Side::Below).show(control, hint, focused)
 }
 
+/// For a custom button whose accessible name and description already give the words.
+pub(crate) fn visual_hint(control: Control, hint: SharedString, focused: bool) -> Control {
+    HintPosition::Focus(Side::Below).visual(control, hint, focused)
+}
+
 pub(super) enum HintPosition {
     /// The keyboard prefers this side. A pointer hint follows the control.
     Focus(Side),
@@ -350,17 +355,19 @@ pub(super) enum HintPosition {
 
 impl HintPosition {
     fn show(self, control: Control, hint: SharedString, focused: bool) -> Control {
+        self.visual(control.aria_description(hint.clone()), hint, focused)
+    }
+
+    fn visual(self, control: Control, hint: SharedString, focused: bool) -> Control {
         let (control, side) = match self {
             Self::Focus(side) => (super::tooltip::on_control(control, hint.clone()), side),
             Self::Above => (super::tooltip::above(control, hint.clone()), Side::Above),
         };
-        control
-            .aria_description(hint.clone())
-            .when(focused, |button| {
-                button
-                    .relative()
-                    .child(super::tooltip::anchored_at("button-hint", hint, "", side))
-            })
+        control.when(focused, |button| {
+            button
+                .relative()
+                .child(super::tooltip::anchored_at("button-hint", hint, "", side))
+        })
     }
 }
 

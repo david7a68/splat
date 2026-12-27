@@ -2265,6 +2265,11 @@ fn the_kit_parts_work() {
     shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
     shell.screen_reader();
     shell.capture("gpui-kit__01-gallery__1200x800");
+    let roll = shell.accessible("Button", "Wolf · Roll 1d20 + 3: Stealth.");
+    assert_eq!(
+        roll["description"],
+        "Right-click or press Shift+F10 for advantage or disadvantage."
+    );
     // A blocked button takes the keyboard, says why, and never acts.
     let reason = "Paste your sign-in cookie first.";
     shell.click("id:g-key");

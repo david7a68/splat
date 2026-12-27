@@ -6,7 +6,7 @@ use gpui::{
 };
 use splat_content::combat::{CONDITIONS, exhaustion};
 use splat_content::content::overrides::one_condition;
-use splat_party::members::{Draft, Field, Form, OnDisk, SAVE_OR_DISCARD};
+use splat_party::members::{Draft, Field, Form, OnDisk};
 
 pub(super) fn add(root: &mut SplatRoot) {
     super::uncover(root);
@@ -58,7 +58,7 @@ pub(super) fn pane(
         OnDisk::Same => ("", false, ""),
         OnDisk::Changed(now) => {
             disk = Some(now);
-            let words = "The note changed. Keep your edits on the new note, or load the file.";
+            let words = "The note changed. Keep your edits on the new note, or load the file. After loading, Undo restores your edits.";
             (words, true, "Load the file")
         }
         OnDisk::Gone => {
@@ -152,7 +152,7 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
     let delete = draft.id().map(|id| {
         kit::Button::quiet("party-hand-delete", "Delete character")
             .name(format!("Delete {}", draft.saved.name))
-            .blocked(draft.dirty().then_some(SAVE_OR_DISCARD))
+            .blocked(party.by_hand.delete_blocker(id))
             .on_click(kit::clicked(cx, move |root| {
                 root.app.party.by_hand.delete(id)
             }))

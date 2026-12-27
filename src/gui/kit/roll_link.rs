@@ -442,7 +442,7 @@ impl RollNumber {
     ) -> gpui::Stateful<gpui::Div> {
         let c = colors();
         let answer = result(ctx, keyboard, &self.link);
-        let mut hint = rolls::hint(&self.link);
+        let roll = rolls::inline_hint(&self.link);
         let name = rolls::number_name(&self.link, &self.words);
         let ask = rolls::Ask {
             intent: rolls::Intent::Number,
@@ -455,18 +455,27 @@ impl RollNumber {
         #[cfg(test)]
         let shown = super::shown_text(shown, &self.words);
         let row = self.row.is_some();
-        let body = match self.row {
-            None => shown,
+        let (body, detail) = match self.row {
+            None => (shown, String::new()),
             Some((label, detail, column)) => {
-                if !detail.is_empty() {
-                    hint = format!("{detail}. {hint}");
-                }
                 let slot = super::h_flex().w(column).flex_none().justify_center();
-                super::h_flex()
+                let body = super::h_flex()
                     .w_full()
                     .child(div().flex_1().min_w_0().whitespace_normal().child(label))
-                    .child(slot.child(shown))
+                    .child(slot.child(shown));
+                let detail = if detail.is_empty() {
+                    String::new()
+                } else {
+                    format!("{detail}.")
+                };
+                (body, detail)
             }
+        };
+        let description = rolls::with_mode_hint(&ask.link, detail);
+        let label = if self.entry.is_empty() {
+            roll.clone()
+        } else {
+            format!("{} · {roll}", self.entry)
         };
         let (id, known) = (self.id.clone(), super::button::element_name(&self.id));
         let element = super::h_flex()
@@ -486,10 +495,20 @@ impl RollNumber {
             .child(body)
             .relative()
             .role(gpui::Role::Button)
-            .aria_label(hint.clone());
+            .aria_label(label)
+            .when(!description.is_empty(), |el| {
+                el.aria_description(description.clone())
+            });
         let element = match answer {
             Some(answer) => element.child(answer),
-            None => super::button::with_hint(element, hint.into(), ring),
+            None => {
+                let hint = if description.is_empty() {
+                    roll
+                } else {
+                    format!("{roll} {description}")
+                };
+                super::button::visual_hint(element, hint.into(), ring)
+            }
         };
         let inspired = ctx.is_some_and(rolls::inspired);
         let element = bind(element, id, ask, Some(keyboard.clone()), inspired);
