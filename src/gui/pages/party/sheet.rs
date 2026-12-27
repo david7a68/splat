@@ -297,6 +297,10 @@ pub(super) fn view(
                 .child(div().pr(XS).child(panel));
             side = Some(pane.into_any_element());
         }
+    } else {
+        let name = root.app.party.reader.member_name(&selected).to_owned();
+        let title = kit::text::one_line(Type::Name, c.text, name.clone()).id("party-unread");
+        column = column.child(kit::named_target(title, gpui::Role::Heading, name));
     }
     let pages = PARTY_PAGES.into_iter();
     let pages: Vec<_> = pages

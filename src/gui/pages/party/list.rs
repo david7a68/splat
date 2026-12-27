@@ -21,6 +21,7 @@ use uuid::Uuid;
 const CARD_MIN: Pixels = px(154.);
 const INVENTORY: &str = "Party inventory";
 const COMPARE: &str = "Compare";
+const LAST_READ: &str = "Last read";
 /// The width of the buttons after the cards. Compare alone gives its words to the cards of a
 /// narrow page.
 const VIEWS: Pixels = px(96.);
@@ -255,7 +256,8 @@ fn view_button(
             if room {
                 button.child(kit::text(Type::Strong, c.text, words).flex_1().min_w_0())
             } else {
-                button.justify_center().with_tooltip(words)
+                let focused = kit::link_card::keyboard_on(&focus, window);
+                kit::button::visual_hint(button.justify_center(), words.into(), focused)
             }
         })
         .on_click(kit::clicked(cx, press));
@@ -291,9 +293,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             .collect();
     };
     let by_hand = &root.app.party.by_hand;
-    let unsaved = by_hand
-        .dirty_for(id)
-        .then_some(splat_party::members::SAVE_OR_DISCARD);
+    let unsaved = by_hand.delete_blocker(id);
     let delete = move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
         root.app.party.by_hand.delete(id);
         cx.notify();
@@ -435,7 +435,7 @@ impl<'a> Member<'a> {
         words.extend(
             self.failed_age
                 .as_ref()
-                .map(|age| format!("Last read {age}")),
+                .map(|age| format!("{LAST_READ} {age}")),
         );
         words.extend(self.unsaved.then(|| SaveWord::Unsaved.words().to_owned()));
         words.extend(self.details());
@@ -446,17 +446,18 @@ impl<'a> Member<'a> {
         format!("{} {part}", self.glance.name)
     }
 
-    /// A condition comes first, and the icon of a sync state always shows. The rest shows only when
-    /// it fits whole: the hint has all of it.
-    fn subtitle(&self, room: Pixels, window: &Window) -> gpui::Div {
+    /// The line under the name and, when the last read needs that line, the condition to put
+    /// beside the name. The hint has every detail.
+    fn subtitle(&self, room: Pixels, window: &Window) -> (gpui::Div, Option<gpui::Div>) {
         let c = colors();
         let status = self.attention.as_ref();
         let width = |words: &str| kit::measure::width(window, Type::Small, words);
+        let age = self.failed_age.as_deref();
         let icon = status.map_or(Pixels::ZERO, |it| {
             kit::measure::icon_width(window, Type::Small, &it.icon) + S
         });
-        let age = self.failed_age.as_deref();
-        let mut left = room - icon - age.map_or(Pixels::ZERO, |age| width(age) + XS);
+        let read = age.map_or(Pixels::ZERO, |age| width(LAST_READ) + XS + width(age) + XS);
+        let mut left = room - icon - read;
         let mut shows = |needed: Pixels, always: bool| {
             let shows = always || needed <= left;
             left -= if shows { needed + S } else { Pixels::ZERO };
@@ -465,27 +466,35 @@ impl<'a> Member<'a> {
         let small = |color, words: &str| kit::text::one_line(Type::Small, color, words.to_owned());
         let quiet = |words: &str| small(c.muted, words).min_w_0();
         let forms = self.glance.condition_forms();
-        let conditions = forms
-            .iter()
-            .enumerate()
-            .find(|(at, words)| shows(width(words), at + 1 == forms.len()));
-        let conditions = conditions.map(|(_, words)| {
+        let condition = |words: &str| {
             let words = small(c.participant.condition, words).min_w_0();
             kit::target(words, self.part("conditions"))
-        });
+        };
+        let below = forms
+            .iter()
+            .enumerate()
+            .find(|(at, words)| shows(width(words), age.is_none() && at + 1 == forms.len()));
+        let (conditions, beside) = match below {
+            Some((_, words)) => (Some(condition(words)), None),
+            None => (
+                None,
+                forms
+                    .last()
+                    .map(|words| condition(words).max_w(room * 0.5).flex_none()),
+            ),
+        };
         // For a failed read, reserve the warning and the age before the class.
         let usual = age.is_none() && shows(width(&self.class), conditions.is_none());
         let attention = status.map(|status| {
-            // A status without an age can use its icon's room for its name.
-            let replaces = if age.is_none() { icon } else { Pixels::ZERO };
-            let named = shows(width(&status.word) - replaces, false);
+            let named = shows(width(&status.word) - icon, false);
             let color = status.icon_color.unwrap_or(status.color);
             let icon = div().icon_font(Type::Small).text_color(color);
             kit::h_flex()
                 .flex_none()
                 .gap(XS)
-                .children((age.is_some() || !named).then(|| icon.child(status.icon.clone())))
+                .children((!named).then(|| icon.child(status.icon.clone())))
                 .children(named.then(|| small(status.color, &status.word)))
+                .children(age.map(|_| quiet(LAST_READ)))
                 .children(age.map(&quiet))
         });
         let class = (usual || (age.is_some() && shows(width(&self.class), false)))
@@ -495,7 +504,7 @@ impl<'a> Member<'a> {
             .source
             .as_ref()
             .filter(|words| shows(width(words), false));
-        kit::h_flex()
+        let subtitle = kit::h_flex()
             .h(Type::Small.line_px())
             .gap(S)
             .whitespace_nowrap()
@@ -503,7 +512,8 @@ impl<'a> Member<'a> {
             .children(class)
             .children(kind.map(quiet))
             .children(attention)
-            .children(source.map(|words| quiet(words)))
+            .children(source.map(|words| quiet(words)));
+        (subtitle, beside)
     }
 
     fn health(&self, room: Pixels) -> gpui::Div {
@@ -533,13 +543,15 @@ impl<'a> Member<'a> {
     fn who(&self, room: Pixels, window: &Window) -> gpui::Div {
         let g = self.glance;
         let title = kit::list::title(g.name.clone(), self.selected, &[]).min_w_0();
+        let (subtitle, beside) = self.subtitle(room, window);
         let name = kit::h_flex()
             .gap(XS)
             .child(kit::portrait(g.portrait.as_deref(), &g.name, ICON_SLOT))
             .child(kit::target(title, self.part("name")))
+            .children(beside)
             .children(self.unsaved.then(|| kit::unsaved_mark("party-row-unsaved")));
         let who = kit::v_flex().min_w_0().whitespace_nowrap();
-        who.child(name).child(self.subtitle(room, window))
+        who.child(name).child(subtitle)
     }
 
     fn numbers(&self, room: Pixels) -> gpui::Div {

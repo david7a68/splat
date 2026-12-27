@@ -405,8 +405,22 @@ fn a_discard_keeps_its_values_for_undo() {
     party.edit(Field::Level, "9");
     assert_eq!(undo(&mut party, ana).as_deref(), Some(SAVE_OR_DISCARD));
     assert_eq!(typed(&party, Field::Level), "9");
+    let file = root.path().join("Characters/Bex.md");
+    let outside = format!(
+        "{}\nBex’s promise.\n",
+        std::fs::read_to_string(&file).unwrap()
+    );
+    std::fs::write(&file, &outside).unwrap();
+    party.reload();
+    let why = party.acts.of(ana).unwrap().refused.as_deref().unwrap();
+    assert!(
+        why.contains("Keep my edits") && why.contains("Load the file"),
+        "{why}"
+    );
+    assert_eq!(typed(&party, Field::Level), "9");
     party.discard();
     assert_eq!(undo(&mut party, ana), None);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), outside);
     assert_eq!(
         (typed(&party, Field::Level).as_str(), shown(&party)),
         ("5x", Some(ana))
@@ -482,12 +496,29 @@ fn an_outside_change_stays_until_the_dm_chooses() {
     // The form cannot show the first change. Save still leaves it alone.
     let unseen = format!("{text}\nA promise to Bex.\n");
     let outside = unseen.replace("value: 15", "value: 17");
+    party.add();
+    assert_eq!(party.acts.refusal(), Some(SAVE_OR_DISCARD));
     for outside in [&unseen, &outside] {
         std::fs::write(&file, outside).unwrap();
         party.save();
         assert!(party.dirty() && party.save_state().unwrap().conflict);
+        assert_eq!(party.acts.refusal(), None, "Save cannot resolve a conflict");
+        assert!(!party.may_leave());
+        assert_eq!(
+            party.acts.refusal(),
+            None,
+            "the form already shows the choices"
+        );
+        assert_eq!(shown(&party), Some(ana));
+        assert_eq!(typed(&party, Field::Level), "5");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), *outside);
     }
+    party.acts.refuse("A different action needs attention.");
+    party.reload();
+    assert_eq!(
+        party.acts.refusal(),
+        Some("A different action needs attention.")
+    );
     party.discard();
     assert_eq!(
         (

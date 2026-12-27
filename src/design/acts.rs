@@ -148,6 +148,11 @@ impl<T> Step<T> {
         self.move_at(ResultOrder::issue());
     }
 
+    fn try_again(&mut self) {
+        self.refused = None;
+        self.state = State::Again(ResultOrder::issue());
+    }
+
     fn move_at(&mut self, when: ResultOrder) {
         self.refused = None;
         self.state = if self.applied() {
@@ -597,8 +602,29 @@ impl<W: ?Sized> Acts<W> {
     /// The owner can do an Undo now that it refused before. Ctrl+Z takes it first.
     pub fn try_again(&mut self, id: ResultOrder) {
         if let Some(act) = self.here.iter_mut().find(|act| act.id == id) {
-            act.refused = None;
-            act.state = State::Again(ResultOrder::issue());
+            act.try_again();
+        }
+    }
+
+    /// One change can resolve several Undo refusals. Check the affected reasons in order so
+    /// the keys take the newest step first. Keep the reason if the step must still wait.
+    pub fn recheck_refusals<'a>(
+        &mut self,
+        reasons: &[&str],
+        check: impl Fn(&str) -> Option<&'a str>,
+    ) {
+        for act in &mut self.here {
+            if !act.applied() || act.waiting.is_some() {
+                continue;
+            }
+            let Some(old) = act.refused.as_deref().filter(|why| reasons.contains(why)) else {
+                continue;
+            };
+            match check(&act.object) {
+                None => act.try_again(),
+                Some(now) if now != old => act.refused = Some(now.to_owned()),
+                Some(_) => {}
+            }
         }
     }
 

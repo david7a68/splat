@@ -419,6 +419,8 @@ window to clear the samples. You can leave Splat running.
   At 125% or 150% display scale, open **List and editor**, then return to **Controls**.
   When **Start fight** is fully visible, Enter activates it without scrolling.
   Hover over **Connect**. Its reason leaves both **Connect** and **Enter room** in view.
+  Tab to **+3** after the two dice. A screen reader names the wolf’s Stealth roll and gives Shift+F10 once.
+  Use Shift+F10 to choose advantage or disadvantage.
   In **Name**, type `Mi`. Tab hides **Mira**. Return to **Name** and press Enter or click **Mira**.
   With the keyboard in **Name**, click **Open dialog**. Press Enter on **Go back**. The keyboard
   returns to **Open dialog**. Press Enter to open it again.
