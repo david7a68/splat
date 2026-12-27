@@ -458,14 +458,16 @@ impl Options {
         let text = splat::content::formats::patch_model(&document.text, &fields);
         let text = text.map_err(in_manifest)?;
         let text = set_in_play(&text, &self.rules.in_play)?;
-        crate::file_batch::apply(&[
+        let changes = [
             crate::file_batch::Change::text(rule_path, previous.as_deref(), Some(&rule)),
             crate::file_batch::Change::text(
                 note_path(&campaign.path, &document.path)?,
                 document.baseline.as_deref(),
                 Some(&text),
             ),
-        ])
+        ];
+        campaign.check_files(changes.iter().map(|change| change.path.as_path()))?;
+        crate::file_batch::apply(&changes)
     }
 }
 
@@ -1126,6 +1128,24 @@ mod tests {
             },
             ..Options::default()
         };
+        // Sync put another campaign in Rules before the first save.
+        let campaign_md = dir.path().join("Campaign.md");
+        let rule = "Rules/Encounter Initiative.md";
+        let game = dir.path().join("Rules/Game.md");
+        fs::create_dir_all(game.parent().unwrap()).unwrap();
+        let other =
+            document
+                .text
+                .replacen(&campaign.id.to_string(), &Uuid::new_v4().to_string(), 1);
+        fs::write(&game, &other).unwrap();
+        let why = options.save(&campaign, &document.text).unwrap_err();
+        assert!(why.contains(rule), "{why}");
+        assert!(!dir.path().join(rule).exists());
+        assert_eq!(fs::read_to_string(&campaign_md).unwrap(), document.text);
+        assert_eq!(fs::read_to_string(&game).unwrap(), other);
+        // The same campaign elsewhere does not own either file.
+        fs::create_dir(dir.path().join("Old")).unwrap();
+        fs::rename(game, dir.path().join("Old/Game.md")).unwrap();
         options.save(&campaign, &document.text).unwrap();
         let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
         let loaded = Options::load(&campaign, &catalogue).unwrap();
@@ -1137,19 +1157,18 @@ mod tests {
             options.directory(&campaign).unwrap(),
             dir.path().join("Sessions/Combat")
         );
-        let rule = "Rules/Encounter Initiative.md";
-        let source = fs::read_to_string(dir.path().join(rule)).unwrap();
+        let rule_path = dir.path().join(rule);
+        let source = fs::read_to_string(&rule_path).unwrap();
         let rule = Entry::parse(rule, &source).unwrap();
         assert_eq!(splat::content::validate(&[rule]).warnings.len(), 0);
-        let text = fs::read_to_string(dir.path().join("Campaign.md")).unwrap();
+        let text = fs::read_to_string(&campaign_md).unwrap();
         assert!(!text.contains("splat_in_play"), "{text}");
         assert!(!text.contains("splat_weigh_for"), "{text}");
         assert!(options.save(&campaign, &document.text).is_err());
-        assert_eq!(
-            fs::read_to_string(dir.path().join("Campaign.md")).unwrap(),
-            text
-        );
-        let campaign_md = dir.path().join("Campaign.md");
+        assert_eq!(fs::read_to_string(&campaign_md).unwrap(), text);
+        let annotated =
+            source.replacen("---\n", "---\nseason: Winter\n", 1) + "\nI roll for guests.\n";
+        fs::write(&rule_path, &annotated).unwrap();
         let stated = |count, level| Options {
             rules: Rules {
                 weigh_for: Some(crate::difficulty::Stated { count, level }),
@@ -1158,6 +1177,7 @@ mod tests {
             ..loaded.clone()
         };
         stated(4, 3).save(&campaign, &text).unwrap();
+        assert_eq!(fs::read_to_string(&rule_path).unwrap(), annotated);
         let saved = fs::read_to_string(&campaign_md).unwrap();
         let reload = || {
             let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();

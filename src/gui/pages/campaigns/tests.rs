@@ -821,8 +821,27 @@ fn rules_and_runs_discard_and_undo() {
     let saved = std::fs::read_to_string(&manifest).unwrap();
     assert!(saved.contains("From the laptop.") && saved != synced);
     shell.click_through(&both);
+    // The rule's bytes still match, but sync gave its folder to another campaign.
+    let active = shell.campaign();
+    let game = active.path.join("Rules/Game.md");
+    let other = saved.replacen(&active.id.to_string(), &uuid::Uuid::new_v4().to_string(), 1);
+    let rule = active.path.join("Rules/Encounter Initiative.md");
+    let before = std::fs::read(&rule).unwrap();
+    std::fs::write(&game, &other).unwrap();
+    shell.press("ctrl-s");
+    shell.expect_contains("Rules/Encounter Initiative.md");
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(rules(&mut shell), saved_rules);
+    assert_eq!(std::fs::read(&rule).unwrap(), before);
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), saved);
+    assert_eq!(std::fs::read_to_string(&game).unwrap(), other);
+    shell.capture("campaign-rules__02b-rule-in-another-campaign__1200x800");
+    std::fs::remove_file(&game).unwrap();
     shell.click("Save run settings");
     run_settings_read(&mut shell);
+    assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(rules(&mut shell), saved_rules);
+    assert_ne!(std::fs::read(&rule).unwrap(), before);
     shell.click_through(&both);
     shell.click("Link and folder");
     let saved = folder(&mut shell);
