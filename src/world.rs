@@ -57,7 +57,8 @@ use serde_yaml_ng::{Mapping, Value};
 use splat::character::stable_id;
 use splat::content::links::with_edits;
 use splat::content::{
-    Entry, Reference, art::FORMATS, overrides::Overrides, resource_key, written::Written as Read,
+    Entry, Reference, art::FORMATS, hidden, overrides::Overrides, resource_key,
+    written::Written as Read,
 };
 use splat_campaign::file_batch as batch;
 use splat_campaign::timeline;
@@ -197,11 +198,6 @@ pub fn image_words(found: &ImageFound, target: &str, name: impl Fn(&str) -> Stri
             format!("(Image not found: {})", name(target))
         }
     }
-}
-
-fn hidden(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
 }
 
 pub fn scan_reaches(root: &Path, folder: &Path) -> bool {
@@ -385,15 +381,20 @@ pub(crate) fn scan_after(
     scan
 }
 
+pub(crate) fn tracked(path: &Path) -> bool {
+    splat::content::is_note_file(path)
+        || path.extension().is_some_and(|e| {
+            e == "json" || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
+        })
+}
+
 pub fn stamps(root: &Path, into: &mut HashMap<PathBuf, Stamp>) {
     let mut files = Vec::new();
     walk(root, &mut files);
     for path in files {
-        let counted = splat::content::is_note_file(&path)
-            || path.extension().is_some_and(|e| {
-                e == "json" || FORMATS.contains(&e.to_string_lossy().to_lowercase().as_str())
-            });
-        if counted && let Some(stamp) = Stamp::at(&path) {
+        if tracked(&path)
+            && let Some(stamp) = Stamp::at(&path)
+        {
             into.insert(path, stamp);
         }
     }
@@ -682,6 +683,15 @@ fn fact_word(words: &str) -> Option<String> {
 /// The status as Splat shows it: `alive` in the file is `Alive` on every page.
 pub fn status_words(entry: &Entry) -> String {
     crate::design::reader::human_label(status(entry).trim())
+}
+
+/// A name in a list or a link needs only the status that is unusual.
+pub fn status_beside_name(entry: &Entry) -> String {
+    let status = status_words(entry);
+    if status == "Alive" && world_type(entry) == WorldType::NPC {
+        return String::new();
+    }
+    status
 }
 
 pub fn status(entry: &Entry) -> &str {
@@ -995,7 +1005,7 @@ pub(crate) fn campaign_template<'a>(
     if kind.is_none() {
         return None;
     }
-    index.template_hints.get(&template_name(kind))
+    index.template_hints.previews.get(&template_name(kind))
 }
 
 /// A template may change after the preview. Its next read can resolve this
@@ -1234,22 +1244,30 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
     let entry = &item.entry;
     let mut problems = Vec::new();
     let mut add = |words: String| problems.push(words);
-    let lost = |key| reader_field(entry, key).is_some() && index.world_target(entry, key).is_none();
+    // Keep the count in view even when the list must cut a long field name.
+    let matches = |label: &str, count: usize| format!("{count} matches · {label}");
+    let ambiguous = |label: &str, value: &Value| match index.name_choice(value) {
+        Some(crate::lookup::card::Destination::Several { files, .. }) => {
+            Some(matches(label, files.len()))
+        }
+        _ => None,
+    };
     if reader_field(entry, "in").is_some() && index.place_of(entry.id).is_none() {
         match index.place_choices(entry.id).len() {
             0 if only_text(entry, "in", index) => {}
             0 => add("Place not found".into()),
-            count => add(format!("Place has {count} matches")),
+            count => add(matches("Place", count)),
         }
     }
-    if lost("home") {
-        add("Home base not found".into());
+    for (key, label) in [("home", "Home base"), ("creature", "Stat block")] {
+        if let Some(value) = reader_field(entry, key)
+            && index.world_target(entry, key).is_none()
+        {
+            add(ambiguous(label, value).unwrap_or_else(|| format!("{label} not found")));
+        }
     }
     if index.in_place_loop(entry.id) {
         add("Place loop".into());
-    }
-    if lost("creature") {
-        add("Stat block not found".into());
     }
     let (kind, found) = (world_type(entry), index.groups_of(entry));
     for (at, value) in link_values(entry, "part_of").iter().enumerate() {
@@ -1258,12 +1276,13 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
             _ => index.world_value_target(value),
         };
         if target.is_none() && !empty_optional(value) {
-            add("Group not found".into());
+            add(ambiguous("Group", value).unwrap_or_else(|| "Group not found".into()));
         }
     }
     related::each_relationship(entry, index, |key, _, target| {
-        if target.is_none() {
-            add(format!("{} link not found", link_label(key, &kind)));
+        if let Err(value) = target {
+            let label = link_label(key, &kind);
+            add(ambiguous(label, value).unwrap_or_else(|| format!("{label} link not found")));
         }
     });
     let count = problems.len();

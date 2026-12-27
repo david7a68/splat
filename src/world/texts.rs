@@ -4,9 +4,10 @@ use super::Change;
 use crate::file_act::WriteUndo;
 use crate::library::ReadOnly;
 use crate::lookup::{Changed, ContentIndex, Item, NoteFile as IndexedFile};
-use crate::note_draft::{DraftState, FileDraft, NoteFile, ReloadUndo};
+use crate::note_draft::{DraftState, Failure, FileDraft, NoteFile, ReloadUndo};
 use crate::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
 use crate::persistence::Campaign;
+use splat::content::{campaign_note_written, check_campaign_note};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -60,6 +61,24 @@ pub(super) fn check_owner(relative: &str, text: &str, note: Uuid) -> Result<(), 
     Ok(())
 }
 
+/// A plain note keeps its properties through a change to its body.
+fn plain_body_change(before: &str, after: &str) -> bool {
+    use super::properties::Properties;
+
+    let [old, new] = [before, after].map(|text| {
+        let front = crate::session_notes::split_note(text).map_or("", |(front, _)| front);
+        splat_content::normalise_line_endings(front)
+    });
+    if old != new {
+        return false;
+    }
+    // Plain notes also accept an empty properties block. An unclosed
+    // block has no matching fences and must still fail validation.
+    let no_id = |text| splat::content::file_id(text) == splat::content::FileId::NoId;
+    (no_id(before) && no_id(after))
+        || (!old.is_empty() && Properties::read(Some(&old)) == Properties::None)
+}
+
 #[derive(Clone, Debug)]
 pub struct WorldFile {
     root: PathBuf,
@@ -104,11 +123,19 @@ pub struct TextView {
 /// Unsaved words outside the shared texts: the note that they belong to, and its file.
 pub struct DraftUse {
     pub note: Option<Uuid>,
-    pub field: Option<super::InlineField>,
     pub path: String,
     pub words: String,
+    pub part: DraftPart,
+}
+
+pub enum DraftPart {
+    Words,
+    /// A proposed link needs a note's identity, without edits to the file.
+    Identity,
+    Field(super::InlineField),
+    Scene(Uuid),
     /// The label of an arrow. It is no link, also when it is the name of a note.
-    pub label: Option<String>,
+    Label(String),
 }
 
 /// What an act takes away or renames, asked of each unsaved text.
@@ -118,10 +145,20 @@ pub(super) trait Named {
 }
 
 impl DraftUse {
+    /// Clearing a file or field is an edit.
+    fn edits_file(&self) -> bool {
+        !matches!(self.part, DraftPart::Identity)
+    }
+
     pub fn of(index: Option<&ContentIndex>, note: Option<Uuid>, words: &str) -> Self {
         let path = index.and_then(|index| Some(&index.items[index.position(note?)?].entry.path));
+        let part = match (note, words) {
+            (Some(_), "") => DraftPart::Identity,
+            _ => DraftPart::Words,
+        };
         Self {
             note,
+            part,
             ..Self::in_file(path.cloned().unwrap_or_default(), words.to_owned())
         }
     }
@@ -129,10 +166,9 @@ impl DraftUse {
     pub fn in_file(path: String, words: String) -> Self {
         Self {
             note: None,
-            field: None,
             path,
             words,
-            label: None,
+            part: DraftPart::Words,
         }
     }
 }
@@ -246,8 +282,17 @@ impl Text {
     }
 
     fn save(&mut self) -> bool {
-        let saved = self.draft.can_save() && self.draft.save().is_some();
+        if !self.draft.can_save() {
+            return false;
+        }
+        if let Err(why) = check_campaign_note(&self.draft.file.root, self.campaign, &self.relative)
+        {
+            self.draft.state = DraftState::Failed(Failure::Write(why));
+            return false;
+        }
+        let saved = self.draft.save().is_some();
         if saved {
+            campaign_note_written(&self.draft.file.root, self.campaign, &self.relative);
             self.read_only = None;
             self.stale = true;
         }
@@ -701,9 +746,11 @@ impl Texts {
         if !text.draft.state.is_conflict() {
             return Err("Look at the file’s words first.".into());
         }
+        check_campaign_note(&text.draft.file.root, text.campaign, &text.relative)?;
         let Some(undo) = text.draft.overwrite() else {
             return Err(text.draft.problem().unwrap_or(CHANGED_AGAIN.into()));
         };
+        campaign_note_written(&text.draft.file.root, text.campaign, &text.relative);
         text.stale = true;
         let (name, path) = (text.draft.file.name.clone(), text.relative.clone());
         store.writes += 1;
@@ -783,7 +830,7 @@ impl Texts {
         let store = self.store.borrow();
         let mut drafts = store.drafts.iter();
         let mut texts = store.unsaved(campaign);
-        drafts.any(|draft| !draft.words.is_empty() && draft.path == path)
+        drafts.any(|draft| draft.edits_file() && draft.path == path)
             || texts.any(|text| text.relative == path)
     }
 
@@ -801,8 +848,8 @@ impl Texts {
             let note = draft.note.filter(|_| draft.path.is_empty());
             let at = note.and_then(|note| index.position(note));
             let path = at.map_or(&*draft.path, |at| &index.items[at].entry.path);
-            let written = !draft.words.is_empty() && writes.contains(path);
-            let target = target.filter(|_| draft.label.is_none());
+            let written = draft.edits_file() && writes.contains(path);
+            let target = target.filter(|_| !matches!(draft.part, DraftPart::Label(_)));
             (written || target.is_some_and(|target| target.in_draft(draft))).then_some(path)
         });
         let texts = store.unsaved(campaign).filter(|text| {
@@ -820,7 +867,8 @@ impl Texts {
         let store = self.store.borrow();
         let is_name = |label: &String| splat::content::links::same_name(label.trim(), name);
         let drafts = store.drafts.iter();
-        let labels = drafts.filter(|draft| draft.label.as_ref().is_some_and(is_name));
+        let labels =
+            drafts.filter(|draft| matches!(&draft.part, DraftPart::Label(label) if is_name(label)));
         labels.map(|draft| draft.path.clone()).collect()
     }
 
@@ -896,7 +944,7 @@ impl Texts {
         let before = self.whole(campaign, relative, note)?;
         check_owner(relative, &before, note)?;
         let after = patch(&before)?;
-        let written = self.commit(campaign, relative, before, after)?;
+        let written = self.commit(campaign, relative, Some(note), before, after)?;
         if written.changed() {
             self.with(campaign.id, note, |text| text.draft.follow_disk());
         }
@@ -910,11 +958,12 @@ impl Texts {
         baseline: &str,
         draft: &str,
     ) -> Result<Written, String> {
+        check_campaign_note(&campaign.path, campaign.id, relative)?;
         let before = super::file_fault::read_note(&campaign.path, relative)?;
         if before != baseline {
             return Err(crate::library::NOTE_CHANGED.into());
         }
-        self.commit(campaign, relative, before, draft.to_owned())
+        self.commit(campaign, relative, None, before, draft.to_owned())
     }
 
     fn replace(
@@ -936,13 +985,18 @@ impl Texts {
         &self,
         campaign: &Campaign,
         relative: &str,
+        owner: Option<Uuid>,
         before: String,
         after: String,
     ) -> Result<Written, String> {
         let mut undo = None;
         if after != before {
-            splat::content::Entry::parse(relative, &after)?;
+            // A repair or a conversion always needs a complete Splat entry.
+            if owner != Some(super::note_id(relative)) || !plain_body_change(&before, &after) {
+                splat::content::Entry::parse(relative, &after)?;
+            }
             undo = Some(Self::replace(campaign, relative, &before, &after)?);
+            campaign_note_written(&campaign.path, campaign.id, relative);
             self.file_written(&campaign.path.join(relative));
             self.store.borrow_mut().writes += 1;
         }
@@ -978,7 +1032,10 @@ impl Texts {
                 let mut fields = drafts
                     .iter()
                     .filter(|d| d.note == Some(note))
-                    .filter_map(|d| d.field);
+                    .filter_map(|d| match d.part {
+                        DraftPart::Field(field) => Some(field),
+                        _ => None,
+                    });
                 if let Some(field) = fields.find(|f| f.read(&current) != f.read(&restored)) {
                     return Err(format!(
                         "{relative} has unsaved changes to {}. Save them first.",
@@ -1020,7 +1077,9 @@ impl Texts {
                 }
             }
         }
+        check_campaign_note(&campaign.path, campaign.id, relative)?;
         let inverse = write(&store.drafts)?;
+        campaign_note_written(&campaign.path, campaign.id, relative);
         store.writes += 1;
         if let Some(id) = owners[1]
             && let Some(text) = store.at_path(campaign.id, id, &path)
@@ -1036,6 +1095,7 @@ impl Texts {
 
     /// The note's file after its open draft is saved.
     pub fn whole(&self, campaign: &Campaign, relative: &str, note: Uuid) -> Result<String, String> {
+        check_campaign_note(&campaign.path, campaign.id, relative)?;
         self.save_first(campaign, note)?;
         super::file_fault::read_note(&campaign.path, relative)
     }
@@ -1191,6 +1251,21 @@ mod tests {
         assert!(matches!(current.state, TextState::Conflict { .. }));
         assert_eq!(&*current.words, "My draft. More.");
         assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+        let game = path.with_file_name("Game.md");
+        fs::write(
+            &game,
+            crate::library::note_text("Other", "campaign", Some("other")),
+        )
+        .unwrap();
+        let refused = restored.overwrite(&campaign, id);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            outside,
+            "the file belongs to another campaign"
+        );
+        assert!(refused.is_err_and(|why| why.contains(relative)));
+        assert!(restored.comparison(campaign.id, id).is_some());
+        fs::remove_file(game).unwrap();
         let change = restored.overwrite(&campaign, id).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),

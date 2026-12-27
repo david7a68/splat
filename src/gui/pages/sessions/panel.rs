@@ -59,17 +59,20 @@ pub(crate) fn render(
             kit::v_flex().children(offer).into_any_element()
         }
         NotesPanel::NoCurrent => {
-            let sessions = &root.app.sessions;
-            let playing = sessions.explicit_play();
-            let words = match playing.is_some_and(|id| sessions.place_of(id).is_none()) {
+            let missing = root.app.sessions.missing_play_note();
+            let words = match missing {
                 true => format!("{}.", super::planner::NO_NOTE),
                 false => "Choose Play session on the Session page to open the note.".into(),
             };
             let open = kit::Button::secondary("notes-panel-sessions", "Open Session");
-            let open = open.on_click(cx.listener(|root, _, _, cx| {
+            let open = open.on_click(cx.listener(move |root, _, _, cx| {
                 root.app.sessions.notes_open = false;
-                root.app.sessions.gv_show_notes();
-                root.show_page(crate::Page::Sessions, cx);
+                if missing {
+                    super::planner::show_session(root, cx);
+                } else {
+                    root.app.sessions.gv_show_notes();
+                    root.show_page(crate::Page::Sessions, cx);
+                }
             }));
             let message = kit::Message::new(kit::Tone::Info, words).action(open);
             message.into_any_element()

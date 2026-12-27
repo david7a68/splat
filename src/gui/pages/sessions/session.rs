@@ -695,6 +695,7 @@ fn last_time(
 
 fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
+    let mut resume = super::planner::resume_message(root, cx);
     let sessions = &root.app.sessions;
     let name = sessions.note_name();
     let status = sessions.gv_note_status();
@@ -703,11 +704,29 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     // The offer to resume names its own session and says the same.
     let offered = sessions.resume_offer().map(|offer| offer.session);
     let missing = sessions.gv_selected().filter(|_| !has_draft);
-    let missing = missing.filter(|id| offered != Some(*id)).map(|id| {
-        let name = sessions.gv_name_of(id).map(|name| format!("“{name}”"));
-        let name = name.unwrap_or_else(|| "this session".to_owned());
-        let words = format!("Splat cannot find the note of {name}.");
-        kit::Message::new(kit::Tone::Warning, words)
+    let message = missing.map(|id| {
+        let message = resume.take_if(|_| offered == Some(id)).unwrap_or_else(|| {
+            let name = sessions.gv_name_of(id).map(|name| format!("“{name}”"));
+            let name = name.unwrap_or_else(|| "this session".to_owned());
+            let words = format!("Splat cannot find the note of {name}.");
+            kit::Message::new(kit::Tone::Warning, words)
+        });
+        let Some(folder) = sessions.note_folder() else {
+            return message;
+        };
+        let words = format!(
+            "Restore the note in “{}”, then press F5.",
+            sessions.saved_folder()
+        );
+        let open = kit::OpenFile::Folder(folder.to_owned()).link("restore-session-folder");
+        let back = kit::Button::secondary("restore-session-back", "Back to DM screen")
+            .icon(icons::HISTORY_BACK)
+            .density(Density::Read)
+            .on_click(cx.listener(|root, _, _, cx| root.show_page(crate::Page::Screen, cx)));
+        message
+            .detail(kit::body_text(words))
+            .action(open)
+            .action(back)
     });
     let title = kit::wrapping_row()
         .gap_x(L)
@@ -715,8 +734,8 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .flex_1()
         .children(name.map(|name| kit::text(Type::Title, c.text, name)))
         .children(status)
-        .children(missing)
-        .children(super::planner::resume_message(root, cx));
+        .children(message)
+        .children(resume);
     let editor = has_draft.then(|| super::note::render(root, NoteView::Page, None, window, cx).0);
     let header = kit::h_flex().min_h(Density::Scan.control()).child(title);
     let body = div().size_full().children(editor);

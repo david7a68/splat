@@ -153,6 +153,14 @@ impl Event {
         )
     }
 
+    /// Recover a removed event without the links that no longer have a session.
+    pub fn unlink_sessions(&mut self, missing: &BTreeSet<Uuid>) {
+        if self.session.is_some_and(|id| missing.contains(&id)) {
+            self.session = None;
+        }
+        self.continued_in.retain(|id| !missing.contains(id));
+    }
+
     pub fn is_in(&self, session: Option<Uuid>) -> bool {
         self.sessions().any(|id| id == session)
     }

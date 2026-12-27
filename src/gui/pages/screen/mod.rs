@@ -337,7 +337,7 @@ fn taken<T>(root: &mut SplatRoot, result: Result<T, String>) -> Option<T> {
 
 /// A refusal stands at the foot of the page. The one that play ends lies over the grid as a result
 /// does and leads to play, so no tile moves under the pointer.
-fn refuse(root: &mut SplatRoot, why: String) {
+pub(super) fn refuse(root: &mut SplatRoot, why: String) {
     match root.app.sessions.on_screen() {
         OnScreen::Next(session)
             if matches!(
@@ -827,25 +827,28 @@ fn play_bar(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
 /// and the page that opens says so. A refusal changes nothing.
 fn start_fight(
     root: &mut SplatRoot,
-    open: impl FnOnce(&mut Encounters, &Campaign),
+    planned: Option<Uuid>,
+    open: impl FnOnce(&mut Encounters, &Campaign) + 'static,
 ) -> Result<(), String> {
-    let Some((session, started)) = root.app.fight_on_screen(open)? else {
-        return Ok(());
-    };
-    planner::began(root, session);
-    let page = match root.app.page {
-        crate::Page::Screen => crate::Page::Run,
-        page => page,
-    };
-    root.pages.screen.pinned = Some(Pinned {
-        from: (page, root.app.screen.revision()),
-        chose: Some((crate::design::ResultOrder::issue(), started, Leads::Nowhere)),
-    });
-    Ok(())
+    let session = root.app.sessions.on_screen().session();
+    super::sessions::fight::start(root, session, planned, move |root, _| {
+        root.app.fight_on_screen(open)
+    })
 }
 
-fn listed_fight(root: &mut SplatRoot, act: ListAction) -> Result<(), String> {
-    start_fight(root, |page, active| page.list_act(act, active))
+pub(super) fn play_started(root: &mut SplatRoot, started: String) {
+    root.pages.screen.pinned = Some(Pinned {
+        from: (crate::Page::Run, root.app.screen.revision()),
+        chose: Some((crate::design::ResultOrder::issue(), started, Leads::Nowhere)),
+    });
+}
+
+fn listed_fight(
+    root: &mut SplatRoot,
+    planned: Option<Uuid>,
+    act: ListAction,
+) -> Result<(), String> {
+    start_fight(root, planned, |page, active| page.list_act(act, active))
 }
 
 /// A fight that nobody planned, from a reader on any page.
@@ -853,7 +856,10 @@ pub(crate) fn fight_with(root: &mut SplatRoot, fight: &StartFight) {
     if root.app.page != crate::Page::Screen {
         return root.app.start_fight_with(fight);
     }
-    let started = start_fight(root, |page, active| page.start_fight_with(fight, active));
+    let fight = fight.clone();
+    let started = start_fight(root, None, move |page, active| {
+        page.start_fight_with(&fight, active)
+    });
     taken(root, started);
 }
 
@@ -939,7 +945,7 @@ fn resume(
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     cx.listener(move |root, _, _, cx| {
-        let started = listed_fight(root, ListAction::Resume(target.clone()));
+        let started = listed_fight(root, None, ListAction::Resume(target.clone()));
         taken(root, started);
         cx.notify();
     })

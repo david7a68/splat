@@ -142,16 +142,26 @@ fn same_identity(a: &Item, b: &Item) -> bool {
         && a.origin == b.origin
 }
 
-pub(super) fn walk_stamps(
-    modules: &[Module],
-    campaign: Option<&Campaign>,
-) -> HashMap<PathBuf, world::Stamp> {
-    let mut stamps = HashMap::new();
-    for root in campaign
+/// With unchanged links, only items and marked tables can change the loot choices.
+fn changes_loot(old: &Item, new: &Item) -> bool {
+    let marked = |item: &Item| item.entry.body.contains(splat::content::ROLLS_MARKER);
+    new.entry.kind == "item"
+        || (new.is_private() && old.entry.body != new.entry.body && (marked(old) || marked(new)))
+}
+
+pub(super) fn roots<'a>(
+    modules: &'a [Module],
+    campaign: Option<&'a Campaign>,
+) -> impl Iterator<Item = &'a PathBuf> {
+    campaign
         .map(|c| &c.path)
         .into_iter()
         .chain(modules.iter().map(|m| &m.path))
-    {
+}
+
+fn walk_stamps(modules: &[Module], campaign: Option<&Campaign>) -> HashMap<PathBuf, world::Stamp> {
+    let mut stamps = HashMap::new();
+    for root in roots(modules, campaign) {
         world::stamps(root, &mut stamps);
     }
     stamps
@@ -172,6 +182,16 @@ impl ContentIndex {
         let canvases = canvases.unwrap_or_default();
         // A file that changes during the load has another stamp later, so it is followed.
         let stamps = walk_stamps(modules, campaign);
+        // Prepare the writer's watch on the loading thread. The catalogue
+        // still includes notes from other campaigns during discovery.
+        if let Some(game) = campaign
+            && before
+                .and_then(|index| index.campaign.as_ref())
+                .map(Campaign::place)
+                != Some(game.place())
+        {
+            game.read_folder()?;
+        }
         let catalogue = Catalogue::load(modules, campaign)?;
         let files = campaign.zip(catalogue.campaign_files.as_ref());
         let manifest = files.map(|(campaign, folder)| {
@@ -353,13 +373,12 @@ impl ContentIndex {
         });
         #[cfg(not(feature = "test-support"))]
         self.link_words();
-        let mut counts = creature_filter::Counts::default();
-        let world = self.tables.world.iter();
-        for facets in world.filter_map(|&at| self.facets[at].as_ref()) {
-            counts.add(facets, true);
-        }
-        self.world_choices = Arc::new(counts.choices());
-        self.world_counts = Arc::new(counts);
+        let world = self
+            .tables
+            .world
+            .iter()
+            .filter_map(|&at| facets[at].as_ref());
+        self.world_choices = Arc::new(creature_filter::choices(world));
     }
 
     /// Everything one note says about another. After a move, only the words of `pages` can
@@ -434,7 +453,8 @@ impl ContentIndex {
     }
 
     pub fn checked(self: &Arc<Self>) -> Result<Arc<Self>, String> {
-        match self.changed_on_disk() {
+        // A check before a write or Undo is independent of the window's watcher.
+        match self.changed_on_disk(None) {
             Changed::Nothing => Ok(Arc::clone(self)),
             Changed::Notes(files) => self.follow_files(&files).map(Arc::new),
             Changed::Everything => {
@@ -454,11 +474,12 @@ impl ContentIndex {
         item.lower = name.to_lowercase();
         let mut next = self.clone();
         next.items[at] = Arc::new(item);
+        next.loot = Default::default();
         next.tables = Arc::new(Tables::of(&next));
         next
     }
 
-    fn read_templates(&self) -> imbl::OrdMap<String, Result<String, String>> {
+    fn read_templates(&self) -> crate::note_template::Hints {
         let Some(campaign) = &self.campaign else {
             return Default::default();
         };
@@ -466,9 +487,11 @@ impl ContentIndex {
         let folder = self.timeline_folder.as_ref().unwrap_or(&default);
         let files = crate::note_template::stored(folder);
         crate::note_template::hints(
+            &campaign.path,
+            folder,
             files
                 .iter()
-                .map(|file| (file.path.as_path(), file.body.as_ref().err())),
+                .map(|file| (file.path.as_path(), file.body.as_deref())),
         )
     }
 
@@ -478,25 +501,46 @@ impl ContentIndex {
         &self,
         campaign: &Campaign,
         folder: &std::path::Path,
-        files: impl Iterator<Item = (&'a std::path::Path, Option<&'a String>)>,
+        files: impl Iterator<Item = (&'a std::path::Path, Result<&'a str, &'a String>)>,
     ) -> bool {
         self.campaign.as_ref().map(Campaign::place) == Some(campaign.place())
             && self.timeline_folder.as_deref() == Some(folder)
-            && self.template_hints != crate::note_template::hints(files)
+            && self.template_hints != crate::note_template::hints(&campaign.path, folder, files)
     }
 
-    fn moved_files(&self) -> Vec<PathBuf> {
-        let now = walk_stamps(&self.modules, self.campaign.as_ref());
-        let seen = self.files_seen.iter();
-        let gone = seen.filter(|(path, stamp)| now.get(*path) != Some(stamp));
-        let new = now
-            .keys()
-            .filter(|path| !self.files_seen.contains_key(*path));
-        gone.map(|(path, _)| path).chain(new).cloned().collect()
+    fn moved_files(&self, mut watches: Option<&mut watch::Watches>) -> Vec<PathBuf> {
+        let mut moved = Vec::new();
+        for root in roots(&self.modules, self.campaign.as_ref()) {
+            if let Some(paths) = watches.as_mut().and_then(|watch| watch.paths(root)) {
+                for path in paths.into_iter().filter(|path| world::tracked(path)) {
+                    let now = if path.is_symlink() {
+                        None
+                    } else {
+                        world::Stamp::at(&path)
+                    };
+                    if self.files_seen.get(&path) != now.as_ref() {
+                        moved.push(path);
+                    }
+                }
+                continue;
+            }
+            let mut now = HashMap::new();
+            world::stamps(root, &mut now);
+            // A folder without a watch need not visit another folder's entries.
+            let seen = self.files_seen.range(root.clone()..);
+            for (path, stamp) in seen.take_while(|(path, _)| path.starts_with(root)) {
+                if now.remove(path).as_ref() != Some(stamp) {
+                    moved.push(path.clone());
+                }
+            }
+            moved.extend(now.into_keys());
+        }
+        moved
     }
-    pub(super) fn changed_on_disk(&self) -> Changed {
+
+    pub(super) fn changed_on_disk(&self, watches: Option<&mut watch::Watches>) -> Changed {
         let mut changed = Changed::Nothing;
-        for file in self.moved_files() {
+        for file in self.moved_files(watches) {
             let own = self.campaign.iter();
             let modules = self.modules.iter();
             let mut roots = own
@@ -545,7 +589,6 @@ impl ContentIndex {
         let mut next = Self {
             generation: next_made(),
             spell_cache: Default::default(),
-            loot: Default::default(),
             ..self.clone()
         };
         let (mut gone, mut notes) = (None, Vec::new());
@@ -556,6 +599,9 @@ impl ContentIndex {
                 && path == crate::session_notes::TEMPLATES
             {
                 next.template_hints = self.read_templates();
+                if self.template_hints.catalogue != next.template_hints.catalogue {
+                    return None;
+                }
                 continue;
             }
             if let Some(campaign) = &self.campaign
@@ -629,6 +675,15 @@ impl ContentIndex {
             }
             next.put(at, item);
         }
+        // A new name or alias can change the link that selects an item.
+        if !in_place
+            || canvases
+            || read
+                .iter()
+                .any(|&at| changes_loot(&self.items[at], &next.items[at]))
+        {
+            next.loot = Default::default();
+        }
         if in_place {
             read.retain(|&at| next.items[at].in_world());
             next.change = Some((self.generation, read.into_iter().collect()));
@@ -686,7 +741,7 @@ impl ContentIndex {
         &self,
         owner: OwnerKey,
         path: &str,
-        seen: &mut imbl::HashMap<PathBuf, world::Stamp>,
+        seen: &mut imbl::OrdMap<PathBuf, world::Stamp>,
     ) -> Option<(Option<usize>, Option<Item>)> {
         let own = matches!(owner, OwnerKey::Campaign(_));
         let root = match owner {
@@ -827,13 +882,11 @@ impl ContentIndex {
         if old.as_ref() != new {
             self.shelf.facts.apply(at as u32, old.as_ref(), new);
             if item.in_world() {
-                let counts = Arc::make_mut(&mut self.world_counts);
-                for (facets, add) in [(old.as_ref(), false), (new, true)] {
-                    facets
-                        .into_iter()
-                        .for_each(|facets| counts.add(facets, add));
-                }
-                self.world_choices = Arc::new(counts.choices());
+                creature_filter::change_choices(
+                    Arc::make_mut(&mut self.world_choices),
+                    old.as_ref(),
+                    new,
+                );
             }
         }
         if let Some(entry) = item.indexed_body() {

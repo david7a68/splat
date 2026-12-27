@@ -10,10 +10,10 @@ const FILES_CHANGED: &str =
     "Not deleted. The session files changed. Check the files and try again.";
 const CHANGED_SINCE: &str = "The note changed after this. Nothing was put back.";
 
-/// A session act owns its Undo. The next poll supplies the current Timeline, including edits.
+/// A session act owns its Undo. The next poll supplies the current Timeline and runs.
 pub(super) type IdentityUndo = (
     ResultOrder,
-    Box<dyn FnOnce(&mut Sessions, &mut Book) -> Result<(), String>>,
+    Box<dyn FnOnce(&mut Sessions, &mut Book, &SavedRuns) -> Result<(), String>>,
 );
 
 pub(super) enum Left {
@@ -419,7 +419,7 @@ impl Sessions {
     pub(super) fn with_timeline(
         &mut self,
         order: ResultOrder,
-        undo: impl FnOnce(&mut Self, &mut Book) -> Result<(), String> + 'static,
+        undo: impl FnOnce(&mut Self, &mut Book, &SavedRuns) -> Result<(), String> + 'static,
     ) -> Result<(), String> {
         if self.identity_undo.is_some() || self.using_old_notes() {
             return Err("Wait for the session files to finish saving.".into());
@@ -429,9 +429,9 @@ impl Sessions {
         Ok(())
     }
 
-    /// Finish a named or keyboard Undo that needs the Timeline. A large conversion answers
-    /// when its writer finishes.
-    pub fn answer_identity_undo(&mut self, book: &mut Book) {
+    /// Read the current runs only for a pending Undo. A large conversion answers when
+    /// its writer finishes.
+    pub fn answer_identity_undo(&mut self, book: &mut Book, runs: impl FnOnce() -> SavedRuns) {
         let Some((order, undo)) = self.identity_undo.take() else {
             return;
         };
@@ -440,7 +440,9 @@ impl Sessions {
         }
         self.refresh();
         self.link_book(book);
-        let answer = self.checked_folder().and_then(|_| undo(self, book));
+        let answer = self
+            .checked_folder()
+            .and_then(|_| undo(self, book, &runs()));
         if !self.using_old_notes() {
             self.record_identity_answer(order, answer);
         }
@@ -462,6 +464,7 @@ impl Sessions {
     pub(super) fn may_remove_sessions(
         &self,
         book: &Book,
+        runs: &SavedRuns,
         removing: &BTreeSet<Uuid>,
         restore: Option<(Uuid, &Path)>,
     ) -> Result<(), String> {
@@ -504,6 +507,15 @@ impl Sessions {
             );
         }
         for id in removing {
+            if runs.unfinished_from_plan(*id).next().is_some() {
+                let file = self
+                    .place_of(*id)
+                    .map(|at| self.relative_file(&self.notes[at].path))
+                    .unwrap_or_else(|| "This session".into());
+                return Err(format!(
+                    "{file} has an unfinished fight. Keep the session to resume it from the plan."
+                ));
+            }
             let (clips, error) = crate::sessions::clip::read_recordings(folder, *id);
             if let Some(why) = error {
                 return Err(why);
@@ -534,7 +546,7 @@ impl Sessions {
         let owner = self.keeps_history(&kept);
         let words = format!("{name} is now a separate session. {owner}");
         let order = ResultOrder::step(HasUndo::Now);
-        let undo = move |sessions: &mut Sessions, book: &mut Book| {
+        let undo = move |sessions: &mut Sessions, book: &mut Book, runs: &SavedRuns| {
             let path = write.path();
             if sessions
                 .gv_note_of(id)
@@ -551,7 +563,7 @@ impl Sessions {
                 return Err("Finish editing this draft to undo.".to_owned());
             }
             let restore = was_open.then_some((session, path));
-            sessions.may_remove_sessions(book, &BTreeSet::from([id]), restore)?;
+            sessions.may_remove_sessions(book, runs, &BTreeSet::from([id]), restore)?;
             write.restore_session()?;
             sessions.refresh_preferring(restore);
             if sessions.selected == Some(id) {
@@ -1037,8 +1049,8 @@ impl Sessions {
         let changed = self.folder_unsaved();
         let waits = locked.map(Cow::from).or_else(|| self.folder_wait(book));
         let waits = waits.or_else(|| {
-            let asks = self.folder_question().is_some();
-            asks.then(|| "Choose below to move the files or not.".into())
+            self.folder_keeps()
+                .map(|_| "Choose how to save below.".into())
         });
         let waits = waits.filter(|_| changed);
         design::Save {
@@ -1061,9 +1073,20 @@ impl Sessions {
     }
 
     pub fn folder_question(&mut self) -> Option<String> {
-        let kept = self.folder_keeps()?;
+        let StorageCount { files, links } = self.folder_keeps()?;
+        let mut kept = Vec::new();
+        if files > 0 {
+            kept.push(design::count(files, "file", "files"));
+        }
+        let warning = if links > 0 {
+            kept.push(design::count(links, "symbolic link", "symbolic links"));
+            " The session list skips linked files and folders. Move links by hand."
+        } else {
+            ""
+        };
+        let kept = kept.join(" and ");
         Some(format!(
-            "The current folder keeps {kept}. If you save without moving, Splat no longer shows these files."
+            "The current folder keeps {kept}. If you save without moving, Splat only shows files from the new folder.{warning}"
         ))
     }
 
@@ -1081,20 +1104,20 @@ impl Sessions {
         }
     }
 
-    fn folder_files(&mut self) -> &Result<usize, String> {
+    fn folder_files(&mut self) -> &Result<StorageCount, String> {
         let folder = self.folder.as_deref();
         self.folder_files.get_or_insert_with(|| {
             let files = folder.map(crate::sessions::storage_files).transpose()?;
-            Ok(files.map_or(0, |files| files.count()))
+            Ok(files.unwrap_or_default().count())
         })
     }
 
-    fn folder_keeps(&mut self) -> Option<String> {
+    fn folder_keeps(&mut self) -> Option<StorageCount> {
         if self.folder.is_none() || !self.folder_unsaved() {
             return None;
         }
         let count = *self.folder_files().as_ref().ok()?;
-        (count > 0).then(|| design::count(count, "file", "files"))
+        (count.files > 0 || count.links > 0).then_some(count)
     }
 
     pub fn folder_act(&mut self, book: &Book, act: FolderAct) {
@@ -1144,6 +1167,7 @@ impl Sessions {
         if act == FolderAct::Move
             && let Some(moved) = now
         {
+            let moved = design::count(moved.files, "file", "files");
             let words = format!("Moved {moved} to {}.", self.folder_text);
             self.acts.say("folder", words);
         }

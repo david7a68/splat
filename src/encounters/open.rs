@@ -316,7 +316,7 @@ impl Encounters {
         std::iter::once(&self.open).chain(self.waiting.values())
     }
 
-    pub(super) fn editor(&self, id: Uuid) -> Option<&Open> {
+    pub fn editor(&self, id: Uuid) -> Option<&Open> {
         self.waiting
             .get(&id)
             .or_else(|| (self.open.id() == Some(id)).then_some(&self.open))

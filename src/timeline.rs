@@ -7,7 +7,7 @@ mod party_hp_tests;
 
 use crate::{
     design::{
-        ResultOrder,
+        HasUndo, ResultOrder,
         acts::{self, Act, Acts},
         count, icons,
         memo::{Changed, Memo, Revised, Revision},
@@ -24,11 +24,11 @@ use splat_content::{file_fault::FileFault, recovery};
 use splat_content_ui::note_draft::SaveDeadline;
 use splat_content_ui::requests::Ask;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::{Arc, OnceLock},
     time::{Duration, SystemTime},
 };
@@ -38,6 +38,18 @@ use uuid::Uuid;
 pub struct SessionLink {
     pub id: Uuid,
     pub label: String,
+}
+
+/// The session writer owns the one set of IDs that other work must leave alone.
+#[derive(Default)]
+pub struct RemovingSessions(HashSet<Uuid>);
+
+impl RemovingSessions {
+    pub fn blocked(&self, session: Uuid) -> Option<&'static str> {
+        self.0
+            .contains(&session)
+            .then_some("Wait for Undo to finish with this session.")
+    }
 }
 
 pub fn fights_that_keep_hp(
@@ -168,6 +180,7 @@ const REPAIR_FILE: &str = "The timeline file must be repaired first.";
 const DISK_NOT_READ: &str = "Timeline.md on disk cannot be read. Your version stays.";
 const FILE_CHANGED: &str = "Timeline.md changed on disk. Splat left the file as it is.";
 const EVENT_GONE: &str = "The event is no longer in the Timeline.";
+const RECOVER_EVENT: &str = "Restore without missing links";
 const EVENT_CHANGED: &str = "This event changed. Splat left it as it is.";
 const WHOLE_FILE: &str = "";
 
@@ -179,7 +192,44 @@ enum Addition {
 
 enum Presence {
     Here(Box<formats::Piece>),
-    Gone(Arc<formats::Piece>, u64),
+    Gone(Arc<formats::Piece>, u64, BTreeSet<Uuid>),
+}
+
+/// Play gives a waiting rest its place even while a change or a deletion keeps it out of the
+/// Timeline. The place belongs to the Undo and gives no HP until that Undo puts the rest back.
+struct HeldRest {
+    id: String,
+    session: Uuid,
+    order: Cell<u64>,
+}
+
+/// The rests that waited when play started. Once a rest counts, the start has to stand.
+pub struct WaitingRests {
+    owners: Vec<(String, Option<Uuid>)>,
+    held: Vec<Weak<HeldRest>>,
+}
+
+impl WaitingRests {
+    pub fn counted(&self, book: &Book) -> bool {
+        self.owners.iter().any(|(id, held_in)| {
+            book.position(id).is_some_and(|at| {
+                let event = &book.events[at];
+                event.hp_order > 0 && (held_in.is_none() || *held_in == event.session)
+            })
+        })
+    }
+
+    /// Taking the start back also cancels its reservations.
+    pub fn undo_start(self) {
+        for rest in self.held.iter().filter_map(Weak::upgrade) {
+            rest.order.set(0);
+        }
+    }
+}
+
+enum Rest {
+    Here(usize),
+    Held(Rc<HeldRest>),
 }
 
 /// The words that the DM types in a new event belong to its add, so one Undo takes both.
@@ -195,6 +245,7 @@ pub struct Book {
     pub acts: Acts<Book>,
     /// Only deleted events have no live row for their session and play order.
     removed: HashMap<String, Arc<formats::Piece>>,
+    held_rests: Vec<Weak<HeldRest>>,
     newest_add: Option<NewEvent>,
     /// The event that Rename opened, and its title before that.
     renaming: Option<(String, String)>,
@@ -224,7 +275,7 @@ pub struct Book {
     /// The oldest is first.
     pub plays_next: (Option<Uuid>, Vec<Uuid>),
     /// The sessions that are not to come, of those with a rest that waits.
-    pub over: Vec<Uuid>,
+    over: HashSet<Uuid>,
     pub duplicate: Option<PathBuf>,
     copies: Copies,
     last_check: Option<f64>,
@@ -232,6 +283,7 @@ pub struct Book {
     pub renamed_links: BTreeMap<String, Vec<String>>,
     link_titles: BTreeMap<String, String>,
     pub session_links: BTreeMap<Uuid, String>,
+    removing_sessions: Weak<RemovingSessions>,
     draft_editor: recovery::Editor,
     drafted: Option<Revision>,
     draft: Option<Draft>,
@@ -404,7 +456,9 @@ pub struct Shape {
     session_ends: HashMap<Uuid, (usize, Option<Moment>)>,
     at: HashMap<String, usize>,
     sessions: HashMap<Option<Uuid>, Vec<usize>>,
-    fought: HashSet<Option<Uuid>>,
+    by_hand: HashSet<Option<Uuid>>,
+    /// Only a fight played in Splat fixes the order of earlier rests.
+    played: HashSet<Option<Uuid>>,
     /// The sessions with an event of any kind but a new day.
     eventful: HashSet<Option<Uuid>>,
     runs: HashMap<Uuid, Vec<usize>>,
@@ -436,10 +490,10 @@ impl Shape {
             if let Some(run) = event.run {
                 shape.runs.entry(run).or_default().push(at);
             }
-            if event.played_run().is_some()
-                || (event.run.is_none() && event.kind == Kind::Encounter)
-            {
-                shape.fought.extend(event.sessions());
+            if event.played_run().is_some() {
+                shape.played.extend(event.sessions());
+            } else if event.run.is_none() && event.kind == Kind::Encounter {
+                shape.by_hand.extend(event.sessions());
             }
             if event.kind != Kind::Day {
                 shape.eventful.extend(event.sessions());
@@ -468,7 +522,7 @@ impl Shape {
 
     /// An event of the session is a fight, also one that the DM recorded by hand.
     pub fn fought(&self, session: Uuid) -> bool {
-        self.fought.contains(&Some(session))
+        self.played.contains(&Some(session)) || self.by_hand.contains(&Some(session))
     }
 
     pub fn eventful(&self, session: Uuid) -> bool {
@@ -1264,7 +1318,7 @@ impl Book {
     pub fn play_story<'s>(
         &mut self,
         session: Option<Uuid>,
-        (over, with_page): (Vec<Uuid>, Vec<Uuid>),
+        (over, with_page): (HashSet<Uuid>, Vec<Uuid>),
         rest_id: fn(&str) -> Uuid,
         saved: impl Fn(Uuid) -> Option<party_hp::Saved<'s>>,
     ) -> party_hp::Story {
@@ -1282,7 +1336,13 @@ impl Book {
     ) -> party_hp::Story {
         let days = &self.made_shape().days;
         let next = self.next_rests(&self.ordered_with(session));
-        let next: HashMap<_, _> = next.into_iter().collect();
+        let next: HashMap<_, _> = next
+            .into_iter()
+            .filter_map(|(rest, order)| match rest {
+                Rest::Here(at) => Some((at, order)),
+                Rest::Held(_) => None,
+            })
+            .collect();
         let over = |event: &Event| event.session.is_some_and(|id| self.over.contains(&id));
         let acts = self.events.iter().enumerate().filter_map(|(at, event)| {
             let order = match next.get(&at) {
@@ -1299,14 +1359,71 @@ impl Book {
     /// A rest without an order takes one when the DM plays its session. In a session that has a
     /// fight it waits for nothing: it came before the fights, so it keeps 0.
     fn waits(&self, event: &Event) -> bool {
-        event.rests_without_order() && {
-            let mut own = self.made_shape().of_session(event.session).iter();
-            !own.any(|&at| self.events[at].played_run().is_some())
-        }
+        event.rests_without_order() && !self.made_shape().played.contains(&event.session)
     }
 
-    pub fn waiting_rests(&self) -> impl Iterator<Item = &Event> {
+    fn waiting_rests(&self) -> impl Iterator<Item = &Event> {
         self.events.iter().filter(|event| self.waits(event))
+    }
+
+    fn held_rests(&self) -> impl Iterator<Item = Rc<HeldRest>> {
+        self.held_rests.iter().filter_map(Weak::upgrade)
+    }
+
+    fn held_without_order(&self) -> impl Iterator<Item = Rc<HeldRest>> {
+        self.held_rests().filter(|rest| rest.order.get() == 0)
+    }
+
+    pub fn before_play(&self) -> WaitingRests {
+        let mut rests = WaitingRests {
+            owners: self
+                .waiting_rests()
+                .map(|rest| (rest.id.clone(), None))
+                .collect(),
+            held: Vec::new(),
+        };
+        for rest in self.held_without_order() {
+            rests.owners.push((rest.id.clone(), Some(rest.session)));
+            rests.held.push(Rc::downgrade(&rest));
+        }
+        rests
+    }
+
+    pub fn waiting_sessions(&self) -> impl Iterator<Item = Uuid> {
+        let here = self.waiting_rests().filter_map(|event| event.session);
+        here.chain(self.held_without_order().map(|rest| rest.session))
+    }
+
+    fn hold_rest(&mut self, event: &Event) -> Option<Rc<HeldRest>> {
+        let session = event.session?;
+        if event.hp_order > 0 {
+            // A rest can go back to a second Undo before the DM takes back the same start.
+            return self.held_rests().find(|rest| {
+                rest.id == event.id && rest.session == session && rest.order.get() == event.hp_order
+            });
+        }
+        if !self.waits(event) {
+            return None;
+        }
+        let rest = Rc::new(HeldRest {
+            id: event.id.clone(),
+            session,
+            order: Cell::new(0),
+        });
+        self.held_rests.retain(|rest| rest.strong_count() > 0);
+        self.held_rests.push(Rc::downgrade(&rest));
+        Some(rest)
+    }
+
+    fn finish_restore(&mut self, at: usize, held: &mut Option<Rc<HeldRest>>) {
+        if let Some(rest) = held {
+            self.events[at].hp_order = rest.order.get();
+            // The live row takes over a wait. Keep an assigned place for Redo.
+            held.take_if(|rest| rest.order.get() == 0);
+        }
+        // Write the links and the order together before touch can end this Undo.
+        self.story.edit(at, &self.events[at], &self.session_links);
+        self.touch();
     }
 
     /// The sessions whose rests take their order when the DM plays `session`.
@@ -1318,15 +1435,26 @@ impl Book {
     }
 
     /// The rests of `sessions` that wait, each with the order that it takes now.
-    fn next_rests(&self, sessions: &[Uuid]) -> Vec<(usize, u64)> {
-        let shape = self.made_shape();
-        let own = sessions.iter().flat_map(|id| shape.of_session(Some(*id)));
-        let waits = own.copied().filter(|&at| self.waits(&self.events[at]));
-        let waits: Vec<_> = waits.collect();
-        match waits.is_empty() {
-            true => Vec::new(),
-            false => waits.into_iter().zip(self.next_order()..).collect(),
+    fn next_rests(&self, sessions: &[Uuid]) -> Vec<(Rest, u64)> {
+        if sessions.is_empty() {
+            return Vec::new();
         }
+        let mut held = HashMap::<_, Vec<_>>::new();
+        for rest in self.held_without_order() {
+            held.entry(rest.session).or_default().push(Rest::Held(rest));
+        }
+        let shape = self.made_shape();
+        let waits = sessions.iter().flat_map(|&id| {
+            let own = shape.of_session(Some(id)).iter().copied();
+            let here = own.filter(|&at| self.waits(&self.events[at]));
+            here.map(Rest::Here)
+                .chain(held.remove(&id).into_iter().flatten())
+        });
+        let mut waits = waits.peekable();
+        if waits.peek().is_none() {
+            return Vec::new();
+        }
+        waits.zip(self.next_order()..).collect()
     }
 
     pub fn event_names_made(&self) -> Option<Arc<EventNames>> {
@@ -1390,9 +1518,14 @@ impl Book {
 
     pub fn next_order(&self) -> u64 {
         // The Undo of a delete can bring an event back.
-        let removed = self.removed.values().map(|piece| &piece.event);
-        let removed = removed.filter(|e| self.acts.of(&e.id).is_some());
-        next_order(self.events.iter().chain(removed)).max(self.remembered_order + 1)
+        let shown = self.acts.newest_first().filter(|act| !act.dismissed);
+        let removed = shown.filter_map(|act| Some(&self.removed.get(&act.object)?.event));
+        let held = self
+            .held_rests()
+            .map(|rest| rest.order.get())
+            .max()
+            .unwrap_or(0);
+        next_order(self.events.iter().chain(removed)).max(self.remembered_order.max(held) + 1)
     }
 
     /// The results of the acts on the events of `session`, newest first.
@@ -1519,7 +1652,8 @@ impl Book {
         let (old, new) = (old.label(self.made_shape().days[at]), self.label(at));
         let words = format!("Renamed “{old}” to “{new}”.");
         let owner = id.to_owned();
-        self.swap_event(owner.clone(), words, format!("rename {new}"), move |book| {
+        let label = format!("rename {new}");
+        self.swap_event(owner.clone(), words, label, move |book, _| {
             let at = book.position(&owner).ok_or(EVENT_GONE)?;
             if book.events[at].title != after {
                 return Err(EVENT_CHANGED.into());
@@ -1613,9 +1747,11 @@ impl Book {
         id: String,
         words: impl Into<String>,
         label: impl Into<String>,
-        mut swap: impl FnMut(&mut Self) -> Result<(), String> + 'static,
+        mut swap: impl FnMut(&mut Self, ResultOrder) -> Result<(), String> + 'static,
     ) {
-        self.acts.swap(
+        let order = ResultOrder::step(HasUndo::Now);
+        self.acts.swap_at(
+            order,
             id.clone(),
             words,
             format!("Undo {}", label.into()),
@@ -1623,7 +1759,7 @@ impl Book {
                 if !book.read_if_changed() || book.unreadable().is_some() {
                     return Err(FILE_CHANGED.into());
                 }
-                swap(book)?;
+                swap(book, order)?;
                 book.reveal = Some(id.clone());
                 Ok(())
             },
@@ -1638,6 +1774,54 @@ impl Book {
             .ok_or(EVENT_CHANGED)
     }
 
+    /// A change or delete can take a link away. Undo must check just those links,
+    /// leaving a missing ID already in the DM's words as it was.
+    fn detached_sessions(&self, before: &Event, after: Option<&Event>) -> BTreeSet<Uuid> {
+        let known = before
+            .sessions()
+            .flatten()
+            .filter(|id| self.session_links.contains_key(id));
+        let mut links: BTreeSet<_> = known.collect();
+        if let Some(after) = after {
+            for id in after.sessions().flatten() {
+                links.remove(&id);
+            }
+        }
+        links
+    }
+
+    /// The session writer drops this set when it hands back the files.
+    pub fn removing_sessions(&mut self, ids: BTreeSet<Uuid>) -> Rc<RemovingSessions> {
+        let removing = Rc::new(RemovingSessions(ids.into_iter().collect()));
+        self.removing_sessions = Rc::downgrade(&removing);
+        removing
+    }
+
+    /// Wait for the writer before deciding which links the DM can recover.
+    fn missing_event_links(
+        &self,
+        ids: impl IntoIterator<Item = Uuid>,
+    ) -> Result<BTreeSet<Uuid>, &'static str> {
+        let removing = self.removing_sessions.upgrade();
+        let mut missing = BTreeSet::new();
+        for id in ids {
+            if let Some(why) = removing.as_ref().and_then(|set| set.blocked(id)) {
+                return Err(why);
+            }
+            if !self.session_links.contains_key(&id) {
+                missing.insert(id);
+            }
+        }
+        Ok(missing)
+    }
+
+    fn check_event_links(&self, ids: impl IntoIterator<Item = Uuid>) -> Result<(), &'static str> {
+        self.missing_event_links(ids)?
+            .is_empty()
+            .then_some(())
+            .ok_or("Restore the session with its original ID, then try again.")
+    }
+
     /// Change event `at` as one act.
     pub(crate) fn change(
         &mut self,
@@ -1647,15 +1831,24 @@ impl Book {
         change: impl FnOnce(&mut Event),
     ) {
         let mut before = self.story.pieces[at].clone();
+        let mut held = self.hold_rest(&before.event);
+        let mut here = None;
         change(&mut self.events[at]);
         self.touch();
         let mut after = self.story.pieces[at].clone();
-        self.swap_event(after.event.id.clone(), words, label, move |book| {
+        let mut links = self.detached_sessions(&before.event, Some(&after.event));
+        self.swap_event(after.event.id.clone(), words, label, move |book, _| {
             let at = book.as_left(&after)?;
-            std::mem::swap(&mut before, &mut after);
-            book.events[at] = after.event.clone();
-            book.story.pieces[at] = after.clone();
-            book.touch();
+            book.check_event_links(links.iter().copied())?;
+            links = book.detached_sessions(&after.event, Some(&before.event));
+            if here.is_none() {
+                here = book.hold_rest(&after.event);
+            }
+            std::mem::swap(&mut held, &mut here);
+            std::mem::swap(&mut before, &mut book.story.pieces[at]);
+            book.events[at] = book.story.pieces[at].event.clone();
+            book.finish_restore(at, &mut here);
+            after = book.story.pieces[at].clone();
             Ok(())
         });
     }
@@ -1677,6 +1870,9 @@ impl Book {
 
     /// `to_come`: `Sessions::is_to_come` of the new session.
     pub fn set_session(&mut self, id: &str, session: Option<Uuid>, to_come: bool) {
+        if let Err(why) = self.check_event_links(session) {
+            return self.acts.refuse(why);
+        }
         if let Some(at) = self.position(id)
             && self.events[at].session != session
         {
@@ -1793,6 +1989,7 @@ impl Book {
         session: Option<Uuid>,
     ) -> Result<String, &'static str> {
         use Insertion::*;
+        self.check_event_links(session)?;
         let anchor = entry.after();
         let changed = "The timeline changed. Check where Day 1 starts.";
         let (kind, gap) = match entry {
@@ -1886,6 +2083,11 @@ impl Book {
         Some(add)
     }
 
+    fn gone_event(&self, removed: Arc<formats::Piece>, hole: u64) -> Presence {
+        let links = self.detached_sessions(&removed.event, None);
+        Presence::Gone(removed, hole, links)
+    }
+
     fn swap_presence(
         &mut self,
         words: String,
@@ -1893,11 +2095,16 @@ impl Book {
         state: Rc<RefCell<Presence>>,
         added: Option<Addition>,
     ) {
-        let id = match &*state.borrow() {
-            Presence::Here(piece) => piece.event.id.clone(),
-            Presence::Gone(removed, _) => removed.event.id.clone(),
+        let (id, mut held) = match &*state.borrow() {
+            Presence::Here(piece) => (piece.event.id.clone(), None),
+            Presence::Gone(removed, ..) => {
+                (removed.event.id.clone(), self.hold_rest(&removed.event))
+            }
         };
-        self.swap_event(id, words, label, move |book| {
+        // The offer authorizes just this press and just the missing links it saw.
+        let choice = Rc::<Cell<Option<BTreeSet<Uuid>>>>::default();
+        self.swap_event(id, words, label, move |book, order| {
+            let approved = choice.take();
             let mut state = state.borrow_mut();
             *state = match &*state {
                 Presence::Here(piece) => {
@@ -1910,9 +2117,12 @@ impl Book {
                     } else {
                         book.delete(at)
                     };
-                    Presence::Gone(removed, hole)
+                    if held.is_none() {
+                        held = book.hold_rest(&removed.event);
+                    }
+                    book.gone_event(removed, hole)
                 }
-                Presence::Gone(removed, hole) => {
+                Presence::Gone(removed, hole, links) => {
                     let event = &removed.event;
                     if book.position(&event.id).is_some()
                         || event
@@ -1927,10 +2137,45 @@ impl Book {
                     {
                         return Err(why.into());
                     }
+                    if added.is_none() && let Some(act) = book.acts.show_result(order) {
+                        act.offers.retain(|(label, _)| label != RECOVER_EVENT);
+                    }
+                    let missing = book.missing_event_links(links.iter().copied())?;
+                    // Undo of Delete keeps its exact retry. A refused Redo loses
+                    // its step, so Redo of Add must bring the words back now.
+                    if !missing.is_empty() && added.is_none() && approved.as_ref() != Some(&missing) {
+                        let choice = choice.clone();
+                        let restore = move |book: &mut Book| {
+                            if let Some(act) = book.act(order)
+                                && act.refused.is_some()
+                                && act.offers.iter().any(|(label, _)| label == RECOVER_EVENT)
+                            {
+                                choice.set(Some(missing.clone()));
+                                book.undo(order);
+                                choice.set(None);
+                            }
+                        };
+                        if let Some(act) = book.acts.show_result(order) {
+                            act.offers.push((RECOVER_EVENT.into(), Rc::new(restore)));
+                        }
+                        return Err("Restore the session with its original ID or keep the event without the missing links.".into());
+                    }
                     let at = book.story.put_back((**removed).clone(), *hole);
                     book.removed.remove(&event.id);
-                    book.events.insert(at, event.clone());
-                    book.touch();
+                    let mut restored = event.clone();
+                    if !missing.is_empty() {
+                        restored.unlink_sessions(&missing);
+                    }
+                    book.events.insert(at, restored);
+                    book.finish_restore(at, &mut held);
+                    if !missing.is_empty() && added.is_some() {
+                        let label = book.label(at);
+                        if let Some(act) = book.acts.show_result(order) {
+                            act.words = format!("Restored “{label}” without the missing session links.");
+                            act.attention = Some(crate::design::Tone::Warning);
+                            act.offers.clear();
+                        }
+                    }
                     Presence::Here(Box::new(book.story.pieces[at].clone()))
                 }
             };
@@ -2016,7 +2261,8 @@ impl Book {
         let mut left = side(self, &before, to);
         let way = if to < from { "up" } else { "down" };
         let words = format!("Moved “{label}” {way}.");
-        self.swap_event(id.clone(), words, format!("move {label}"), move |book| {
+        let action = format!("move {label}");
+        self.swap_event(id.clone(), words, action, move |book, _| {
             let stood = book.story.marked(stand).unwrap_or(now.as_deref());
             // The event that it goes back to can be deleted now.
             let kept = |at| side(book, &before, at).is_none_or(|side| Some(side) == left);
@@ -2087,7 +2333,7 @@ impl Book {
         self.swap_presence(
             words,
             format!("delete {label}"),
-            Rc::new(RefCell::new(Presence::Gone(removed, hole))),
+            Rc::new(RefCell::new(self.gone_event(removed, hole))),
             None,
         );
         for &(note, ref label) in offered {
@@ -2114,10 +2360,17 @@ impl Book {
 
     fn order_rests(&mut self, sessions: &[Uuid]) {
         let rests = self.next_rests(sessions);
-        for &(at, order) in &rests {
-            self.events[at].hp_order = order;
+        let mut written = false;
+        for (rest, order) in rests {
+            match rest {
+                Rest::Here(at) => {
+                    self.events[at].hp_order = order;
+                    written = true;
+                }
+                Rest::Held(rest) => rest.order.set(order),
+            }
         }
-        if !rests.is_empty() {
+        if written {
             self.touch();
         }
     }
@@ -3857,7 +4110,11 @@ mod tests {
     fn a_rest_takes_its_order_when_its_session_is_played() {
         let campaign = Campaign::new(None);
         let mut book = campaign.book();
-        let [last, next, later] = [1, 2, 3].map(|at| Some(Uuid::from_u128(at)));
+        let [last, next, later] = [1, 2, 3].map(|at| {
+            let id = Uuid::from_u128(at);
+            book.session_links.insert(id, format!("Session {at}"));
+            Some(id)
+        });
         let fight = |book: &mut Book, id, session| {
             let id = Uuid::from_u128(id);
             let fact = RunFact {
@@ -3937,6 +4194,115 @@ mod tests {
         assert_eq!(fight(&mut book, 11, page), 13);
         assert_eq!(history(&book, later), (12, 1));
         assert_eq!(get(&book, &own).hp_order, 12, "the last rest is its own");
+
+        // A rest that only Undo remembers takes its place at play, before the next fight.
+        let [camp, inn] = [6, 7].map(Uuid::from_u128);
+        let first = book.add(Kind::LongRest, Some(camp));
+        book.set_restores(&first, true, true);
+        book.start_rename(&first);
+        book.edit_event(&first, |event| event.title = "An early night".into());
+        book.end_rename(&first);
+        let mut remove = |session| {
+            let rest = book.add(Kind::LongRest, Some(session));
+            book.set_restores(&rest, true, true);
+            assert!(book.remove(&rest, &[]));
+            let delete = book.acts.of(&rest).unwrap().id;
+            (rest, delete)
+        };
+        let (rest, delete) = remove(camp);
+        let (away, at_inn) = remove(inn);
+        let (last, at_camp) = remove(camp);
+        assert!(book.play(&[camp, inn]));
+        let later = fight(&mut book, 12, Some(camp));
+        assert!(book.undo(delete));
+        let order = get(&book, &rest).hp_order;
+        assert!(order > 0 && order < later, "the rest came before the fight");
+        assert!(book.undo(delete) && book.position(&rest).is_none());
+        assert!(book.undo(delete));
+        assert_eq!(
+            get(&book, &rest).hp_order,
+            order,
+            "the same place after Redo"
+        );
+        assert!(book.undo(at_inn) && book.undo(at_camp));
+        let orders = [&first, &rest, &last, &away].map(|id| get(&book, id).hp_order);
+        assert_eq!(
+            orders,
+            [14, 15, 16, 17],
+            "each session in order, live rest first"
+        );
+        assert_eq!(later, 18, "the rename took no extra place");
+    }
+
+    #[test]
+    fn a_refused_undo_keeps_the_rest_in_order() {
+        let campaign = Campaign::new(None);
+        let mut book = campaign.book();
+        let session = Uuid::from_u128(1);
+        book.session_links.insert(session, "Session 1".into());
+        let [moved, deleted, unlinked] =
+            ["First watch", "Second watch", "Third watch"].map(|title| {
+                let id = book.add(Kind::LongRest, Some(session));
+                book.edit_event(&id, |event| event.title = title.into());
+                book.set_restores(&id, true, true);
+                id
+            });
+        book.set_session(&moved, None, false);
+        assert!(book.remove(&deleted, &[]));
+        assert!(book.remove(&unlinked, &[]));
+        assert!(book.play(&[session]));
+        let saved = campaign.read();
+        let blocked = |book: &mut Book, change: &str, delete: &str| {
+            assert_eq!(undo(book, &moved).as_deref(), Some(change));
+            for id in [&deleted, &unlinked] {
+                assert_eq!(undo(book, id).as_deref(), Some(delete));
+                assert!(book.position(id).is_none());
+            }
+            let here = get(book, &moved);
+            assert_eq!((here.session, here.hp_order), (None, 0));
+            book.save();
+            assert_eq!(campaign.read(), saved);
+        };
+        let removing = book.removing_sessions(BTreeSet::from([session]));
+        let wait = "Wait for Undo to finish with this session.";
+        blocked(&mut book, wait, wait);
+        drop(removing);
+        let name = book.session_links.remove(&session).unwrap();
+        blocked(
+            &mut book,
+            "Restore the session with its original ID, then try again.",
+            "Restore the session with its original ID or keep the event without the missing links.",
+        );
+        let recover = book
+            .acts
+            .of(&unlinked)
+            .unwrap()
+            .offers
+            .iter()
+            .find(|(label, _)| label == "Restore without missing links")
+            .unwrap()
+            .1
+            .clone();
+        recover(&mut book);
+        assert_eq!(get(&book, &unlinked).session, None);
+        assert_eq!(hp(&book, Some(session)), None, "no HP without a session");
+        book.session_links.insert(session, name);
+        assert_eq!(undo(&mut book, &deleted), None);
+        assert_eq!(undo(&mut book, &moved), None);
+        book.save();
+        let restored = campaign.book();
+        let orders = [&moved, &deleted].map(|id| {
+            let event = get(&restored, id);
+            (event.session, event.hp_order)
+        });
+        assert_eq!(
+            orders,
+            [(Some(session), 1), (Some(session), 2)],
+            "retry restores each rest at its original place"
+        );
+        let rest = get(&restored, &unlinked);
+        assert_eq!(rest.title, "Third watch");
+        assert_eq!((rest.session, rest.hp_order), (None, 3));
     }
 
     #[test]
@@ -4227,6 +4593,8 @@ mod tests {
         for act in acts {
             campaign.write(STORY);
             let mut book = campaign.book();
+            book.session_links
+                .insert(Uuid::from_u128(4), "Session 4".into());
             act(&mut book);
             book.save();
             assert_ne!(campaign.read(), STORY);
@@ -4450,6 +4818,88 @@ mod tests {
         assert_eq!(ids(&book), [&*first, &*late, &*second], "after its session");
         let start = book.start_clock(None);
         assert_eq!(start, None, "the clock runs");
+    }
+
+    #[test]
+    fn restoring_a_deleted_fight_keeps_the_other_links_and_words() {
+        let [ford, mill, lost, unknown, replacement] = [1, 2, 3, 4, 5].map(Uuid::from_u128);
+        let active = BTreeMap::from([
+            (ford, "Ford".to_owned()),
+            (mill, "Mill".to_owned()),
+            (lost, "Tower".to_owned()),
+        ]);
+        let mut fight = Event::new("t-fight".into(), Kind::Encounter, Some(ford));
+        fight.run = Some(Uuid::from_u128(41));
+        fight.notes = "First  watch.\nA bell rings.".into();
+        for session in [mill, lost, unknown] {
+            fight.record_play(Some(session), 1);
+        }
+        let words = formats::render(std::slice::from_ref(&fight), &active)
+            + "  - Weather: Cold  rain.\n\n- Event: **Mill** ^t-mill\n";
+        for missing in [vec![ford], vec![lost], vec![ford, lost]] {
+            let campaign = Campaign::new(Some(&words));
+            let mut book = campaign.book();
+            book.session_links.clone_from(&active);
+            book.reload();
+            assert_eq!(ids(&book), ["t-fight", "t-mill"]);
+            assert!(book.remove("t-fight", &[]));
+            let delete = book.acts.of("t-fight").unwrap().id;
+            book.edit_event("t-mill", |event| event.notes = "Keep  me.".into());
+            book.save();
+            let kept = campaign.read();
+            for id in &missing {
+                book.session_links.remove(id);
+            }
+            if missing.contains(&ford) {
+                book.session_links.insert(replacement, "Ford".into());
+            }
+            let recover = |book: &Book| {
+                book.act(delete)
+                    .unwrap()
+                    .offers
+                    .iter()
+                    .find(|(label, _)| label == "Restore without missing links")
+                    .expect("offer a way to keep the words")
+                    .1
+                    .clone()
+            };
+            assert!(!book.undo(delete));
+            let first = recover(&book);
+            let writing = book.removing_sessions(BTreeSet::from([mill]));
+            first(&mut book);
+            assert_eq!(ids(&book), ["t-mill"]);
+            assert_eq!(campaign.read(), kept);
+            drop(writing);
+            assert!(!book.undo(delete));
+            let restore = recover(&book);
+            restore(&mut book);
+            assert_eq!(ids(&book), ["t-fight", "t-mill"]);
+            let restored = get(&book, "t-fight");
+            assert_eq!(restored.notes, fight.notes);
+            assert_eq!(restored.run, fight.run);
+            assert_eq!(restored.session, (!missing.contains(&ford)).then_some(ford));
+            for id in [mill, unknown, lost] {
+                assert_eq!(restored.is_in(Some(id)), !missing.contains(&id));
+            }
+            assert!(!restored.is_in(Some(replacement)));
+            assert_eq!(get(&book, "t-mill").notes, "Keep  me.");
+            book.save();
+            assert!(campaign.read().contains("  - Weather: Cold  rain.\n"));
+            let mut reopened = campaign.book();
+            reopened.session_links.clone_from(&book.session_links);
+            reopened.reload();
+            assert_eq!(reopened.events(), book.events());
+            first(&mut book);
+            assert_eq!(
+                book.events(),
+                reopened.events(),
+                "a stale button cannot delete"
+            );
+            assert!(book.undo(delete));
+            assert_eq!(ids(&book), ["t-mill"]);
+            assert!(book.undo(delete));
+            assert_eq!(book.events(), reopened.events());
+        }
     }
 
     #[test]

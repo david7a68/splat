@@ -4,7 +4,9 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Query, Shell, pointer};
-use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
+use crate::gui::pages::sessions::tests::{
+    bad_fight_links, change_note_outside, new_session, new_session_on_page, session_file,
+};
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH};
 use crate::sessions::page::PlanAct;
 use crate::timeline::{Event, Kind, Moment};
@@ -533,6 +535,219 @@ fn session_notes_link_to_events() {
     shell.click_starting("Open “");
     assert_eq!(shell.page(), crate::Page::Sessions);
     assert_eq!(shell.selected_session(), Some(session));
+}
+
+fn undo_result(shell: &mut Shell, label: &str) {
+    if !shell.has_target(label) {
+        shell.click("Recent actions");
+    }
+    shell.click(label);
+    shell.settle();
+}
+
+/// A conversion Undo may be writing on another thread while the DM chooses a session.
+#[test]
+fn adding_an_event_waits_for_session_undo() {
+    use crate::gui::pages::sessions::tests::{WAIT_FOR_UNDO, converted_vault};
+    let mut shell = converted_vault("timeline-during-undo");
+    let ford = shell.selected_session().unwrap();
+    let path = session_file(&mut shell);
+    let converted = fs::read(&path).unwrap();
+    shell.click_through(&["id:plan-add-more-button", "Major event"]);
+    let old = events(&mut shell)[0].id.clone();
+    edit(&mut shell, &old, |e| {
+        e.notes = "First  watch.\nA bell rings.".into()
+    });
+    shell.update_app(|app| app.timeline.save());
+    let timeline = file(&mut shell);
+    let saved = on_disk(&timeline, &old);
+    assert_eq!(saved.session, Some(ford));
+    assert_eq!(saved.notes, "First  watch.\nA bell rings.");
+    shell.click_through(&["More actions for Major event", "Delete event"]);
+    shell.update_app(|app| app.timeline.save());
+    assert!(!timeline.exists());
+    shell.click("Recent actions");
+    let finish = shell.hold_session_undo();
+    let undo = "Undo delete Major event";
+    undo_result(&mut shell, undo);
+    assert!(
+        events(&mut shell).is_empty(),
+        "Undo restored a deleted event during conversion Undo"
+    );
+    assert!(!timeline.exists());
+    shell.expect_contains(WAIT_FOR_UNDO);
+    shell.expect_unclipped(undo);
+    shell.capture("timeline-vault__undo-delete__1200x800");
+    shell.click_through(&["id:plan-add-more-button", "Major event"]);
+    assert!(events(&mut shell).is_empty(), "Session added an event");
+    shell.expect_words(WAIT_FOR_UNDO);
+    shell.click("Timeline");
+    assert_eq!(
+        shell.update_app(|app| app.sessions.timeline_destination()),
+        Some(ford)
+    );
+    shell.click("Start Day 1");
+    assert!(events(&mut shell).is_empty(), "Timeline added an event");
+    shell.expect_words(WAIT_FOR_UNDO);
+    shell.capture("timeline-vault__add__1200x800");
+    shell.click_through(&[ADD_TO, "No session", "Start Day 1"]);
+    let day = selected(&mut shell).unwrap();
+    shell.press("ctrl-s");
+    finish(&mut shell);
+    assert_eq!(ids(&mut shell), [day.as_str()]);
+    assert_eq!(on_disk(&timeline, &day).session, None);
+    let kept = fs::read(&timeline).unwrap();
+    undo_result(&mut shell, undo);
+    assert_eq!(
+        ids(&mut shell),
+        [day.as_str()],
+        "Undo restored a deleted event to a missing session"
+    );
+    shell.expect_contains("Restore the session");
+    shell.expect_unclipped(undo);
+    shell.capture("timeline-vault__deleted-session-gone__1200x800");
+    assert_eq!(fs::read(&timeline).unwrap(), kept);
+    fs::write(path, converted).unwrap();
+    shell.refresh_sessions();
+    undo_result(&mut shell, undo);
+    shell.press("ctrl-s");
+    assert_eq!(event(&mut shell, &old), saved);
+    assert_eq!(on_disk(&timeline, &old), saved);
+    assert_eq!(on_disk(&timeline, &day).session, None);
+}
+
+#[test]
+fn undo_delete_can_keep_the_event_after_a_new_conversion() {
+    let mut shell = Shell::new("timeline-convert-again", Seed::Campaign);
+    let folder = shell.campaign().path.join("Sessions");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("Session 1 - Ford.md");
+    fs::write(&path, "Night 1.\n").unwrap();
+    shell.refresh_sessions();
+    shell.show_page(crate::Page::Sessions);
+    shell.click("Use them as sessions");
+    let ford = shell.selected_session().unwrap();
+    shell.click_through(&["id:plan-add-more-button", "Major event"]);
+    let id = events(&mut shell)[0].id.clone();
+    edit(&mut shell, &id, |e| {
+        e.notes = "First  watch.\nA bell rings.".into()
+    });
+    shell.update_app(|app| app.timeline.save());
+    let timeline = file(&mut shell);
+    assert_eq!(on_disk(&timeline, &id).session, Some(ford));
+    shell.click_through(&["More actions for Major event", "Delete event"]);
+    shell.update_app(|app| app.timeline.save());
+    undo_result(&mut shell, "Undo use as sessions");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Night 1.\n");
+    shell.click("Use them as sessions");
+    let other = shell.selected_session().unwrap();
+    assert_ne!(ford, other);
+    shell.click_through(&["Timeline", ADD_TO, "No session", "Start Day 1"]);
+    shell.press("ctrl-s");
+    let day = events(&mut shell)[0].clone();
+    assert_eq!(day.kind, Kind::Day);
+    let undo = "Undo delete Major event";
+    undo_result(&mut shell, undo);
+    assert_eq!(events(&mut shell).as_slice(), std::slice::from_ref(&day));
+    let recover = "Restore without missing links";
+    assert!(
+        shell.has_target(recover),
+        "the deleted notes have no way back"
+    );
+    for (width, height) in [
+        (960., 640.),
+        (960., 1080.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+        (1200., 800.),
+    ] {
+        shell.resize(width, height);
+        shell.capture_layout("timeline-vault-recover");
+        shell.expect_unclipped(undo);
+        shell.expect_unclipped(recover);
+    }
+    shell.click(recover);
+    shell.press("ctrl-s");
+    assert_eq!(event(&mut shell, &day.id), day);
+    assert_eq!(on_disk(&timeline, &day.id), day);
+    let recovered = on_disk(&timeline, &id);
+    assert_eq!(recovered.notes, "First  watch.\nA bell rings.");
+    assert_eq!(recovered.session, None);
+    assert_eq!(event(&mut shell, &id), recovered);
+    assert!(!shell.has_target(recover));
+    shell.capture("timeline-vault__recovered-event__1200x800");
+}
+
+#[test]
+fn changing_an_events_session_waits_for_session_undo() {
+    use crate::gui::pages::sessions::tests::{WAIT_FOR_UNDO, add_mill, converted_vault};
+    let mut shell = converted_vault("timeline-move-during-undo");
+    let ford = shell.selected_session().unwrap();
+    let (mill, path, words) = add_mill(&mut shell);
+    let choose = |shell: &mut Shell, name| {
+        shell.type_in("Session of this event", name);
+        shell.press("enter");
+    };
+    shell.click_through(&["id:plan-add-more-button", "Major event", "Timeline"]);
+    let old = events(&mut shell)[0].id.clone();
+    shell.click(&row(&old));
+    assert_eq!(event(&mut shell, &old).session, Some(ford));
+    choose(&mut shell, "Mill");
+    shell.press("ctrl-s");
+    let timeline = file(&mut shell);
+    assert_eq!(on_disk(&timeline, &old).session, Some(mill));
+    shell.click_through(&["Session", "Recent actions"]);
+    let finish = shell.hold_session_undo();
+    shell.click("World");
+    shell.press("ctrl-z");
+    shell.expect_contains("The change is still being saved.");
+    shell.click("Timeline");
+    let undo = "Undo change to Session";
+    undo_result(&mut shell, undo);
+    assert_eq!(
+        event(&mut shell, &old).session,
+        Some(mill),
+        "Undo reassigned the disappearing session"
+    );
+    assert_eq!(on_disk(&timeline, &old).session, Some(mill));
+    shell.expect_contains(WAIT_FOR_UNDO);
+    shell.expect_unclipped(undo);
+    shell.capture("timeline-vault__undo-assign__1200x800");
+    shell.click_through(&[ADD_TO, "No session", "Start Day 1", "Here"]);
+    let day = selected(&mut shell).unwrap();
+    choose(&mut shell, "101");
+    assert_eq!(
+        event(&mut shell, &day).session,
+        None,
+        "assigned the disappearing session"
+    );
+    shell.expect_words(WAIT_FOR_UNDO);
+    shell.capture("timeline-vault__assign__1200x800");
+    choose(&mut shell, "Mill");
+    assert_eq!(event(&mut shell, &day).session, Some(mill));
+    shell.press("ctrl-s");
+    shell.type_in("Session of this event", "101");
+    finish(&mut shell);
+    shell.expect_unclipped("Find a session");
+    shell.press("enter");
+    assert_eq!(event(&mut shell, &day).session, Some(mill));
+    assert_eq!(on_disk(&timeline, &day).session, Some(mill));
+    shell.replace_in("Title", "At the mill");
+    shell.press("ctrl-s");
+    shell.click(&row(&old));
+    undo_result(&mut shell, undo);
+    assert_eq!(
+        event(&mut shell, &old).session,
+        Some(mill),
+        "Undo reassigned a missing session"
+    );
+    shell.expect_contains("Restore the session");
+    shell.expect_unclipped(undo);
+    shell.capture("timeline-vault__moved-session-gone__1200x800");
+    assert_eq!(on_disk(&timeline, &old).session, Some(mill));
+    assert_eq!(on_disk(&timeline, &day).title, "At the mill");
+    assert_eq!(fs::read_to_string(path).unwrap(), words);
 }
 
 /// New events go to the chosen session, and play stays in its own.
@@ -1100,12 +1315,40 @@ fn journey_form_layout() {
         shell.settle();
         shell.expect_unclipped("Clear the check for Day 3");
         shell.capture_step("timeline-hits__dated-check");
+
+        shell.click("Close details");
+        shell.replace_in("Search the timeline", "");
+        new_session_on_page(shell, "The Crossing");
+        let session = shell.selected_session().unwrap();
+        shell.click("id:nav-Timeline");
+        edit(shell, id, |event| {
+            event.session = Some(session);
+            event.checks[0].words = "16 · [[Bridge Ambush]] waits by the quarry.".into();
+        });
+        assert_eq!(event(shell, id).session, Some(session));
+        shell.click(&row(id));
+        shell.settle();
+        assert!(
+            shell.has_target("Plan “Bridge Ambush”"),
+            "{:?}",
+            crate::gui::kit::probe::names()
+        );
+        shell.scroll_into_view("Plan “Bridge Ambush”");
+        shell.expect_unclipped("Plan “Bridge Ambush”");
+        change_note_outside(shell, |_, text| bad_fight_links(text));
+        shell.scroll_into_view("Clear the check for Day 1");
+        shell.expect_no_target("Plan “Bridge Ambush”", "unreadable fight links");
+        shell.expect_contains("carried_fights");
+        shell.expect_unclipped("Clear the check for Day 1");
+        shell.capture_layout("invalid-carry-journey");
+        let scroll = shell.read(|root| root.pages.timeline.form.max_offset().y);
         (
             all.size.width,
             title.size.width,
             max_offset,
             view.size.height,
             beside && fits,
+            scroll,
         )
     });
     assert!(sizes.compact.0 < sizes.compact.1, "Roll all fits its words");
@@ -1113,6 +1356,7 @@ fn journey_form_layout() {
     assert!(sizes.minimum.2 > sizes.narrow.2 && sizes.compact.2 > sizes.desktop.2);
     assert!(sizes.narrow.1 < sizes.desktop.1, "{sizes:?}");
     assert!(sizes.desktop.3 < sizes.tall.3);
+    assert!(sizes.minimum.5 > sizes.narrow.5 && sizes.compact.5 > sizes.desktop.5);
     assert!(
         sizes.full_4k.4,
         "Notes beside the form and all checks in view"
@@ -1198,6 +1442,17 @@ fn a_journeys_checks() {
     shell.type_in("Assign session", "Crossing");
     shell.press("enter");
     dismiss(&mut shell);
+    change_note_outside(&mut shell, |_, text| bad_fight_links(text));
+    shell.scroll_into_view("Enter a roll for Day 3");
+    shell.expect_no_target(
+        "Plan “Bridge Ambush”",
+        "the plan has unreadable fight links",
+    );
+    shell.expect_contains("carried_fights");
+    shell.capture_step("invalid-carry-timeline");
+    change_note_outside(&mut shell, |_, text| {
+        text.replace("carried_fights: my notes\n", "")
+    });
     shell.click("Plan “Bridge Ambush”");
     shell.expect_words("Added “Bridge Ambush” to the plan.");
     dismiss(&mut shell);
@@ -1211,6 +1466,20 @@ fn a_journeys_checks() {
     };
     assert!(planned());
 
+    // The same encounter on Day 1 has its own Plan button and Undo.
+    shell.replace_in("Enter a roll for Day 1", "16");
+    shell.press("enter");
+    shell.click("Plan “Bridge Ambush”");
+    let count = || {
+        fs::read_to_string(&note)
+            .unwrap()
+            .matches("[[Bridge Ambush]]")
+            .count()
+    };
+    assert_eq!(count(), 2);
+    shell.click("Undo add Bridge Ambush");
+    assert_eq!(count(), 1);
+    shell.click("Clear the check for Day 1");
     shell.replace_in("How long", "1 day");
     shell.expect_words("Outside this journey now");
     shell.update_and_notify(|root| {
@@ -2478,6 +2747,31 @@ fn the_timeline_at_each_window_size() {
             "notes below their title: {heading:?} {note:?}"
         );
         let events = ids(shell);
+        // Check each frame. The next draw can put a note that wrapped over the row below
+        // back in place before the pointer moves again.
+        let bargain = row(&events[events.len() - 5]);
+        let rest = row(&events[events.len() - 4]);
+        let story = || {
+            use crate::gui::kit::probe;
+            let note = probe::text_bounds(|text| text.starts_with("Mara agreed")).unwrap();
+            let event = probe::find(&bargain).unwrap();
+            (event, note, probe::find(&rest).unwrap())
+        };
+        let before = story();
+        let (event, note, next) = before;
+        assert!(note.bottom() <= event.bottom() && event.bottom() <= next.top());
+        for at in [
+            event.center(),
+            note.center(),
+            gpui::point(note.left(), event.bottom() - px(0.5)),
+            gpui::point(note.left(), event.bottom() + px(0.5)),
+            gpui::point(event.left() - px(4.), event.bottom()),
+        ] {
+            shell.input_frame(pointer::hover(at));
+            assert_eq!(story(), before, "pointer moving to {at:?}");
+            shell.display_frame(Duration::from_millis(16));
+            assert_eq!(story(), before, "pointer at rest at {at:?}");
+        }
         let dock = &events[events.len() - 3];
         hover_gap(shell, dock);
         shell.capture_step("timeline-story__gap");
@@ -2661,7 +2955,7 @@ fn the_timeline_at_each_window_size() {
         shell.capture_step("timeline-length__read");
         shell.scroll_into_view(NOTES);
         let height = shell.expect_bounds(NOTES, "the notes").size.height;
-        (
+        let view = (
             height,
             shell.whole_rows("timeline-row-t-"),
             width,
@@ -2669,7 +2963,30 @@ fn the_timeline_at_each_window_size() {
             reading,
             search,
             whole,
-        )
+        );
+        // The last row fits exactly until a press on the row above adds the warning.
+        shell.press("enter");
+        shell.replace_in("How long", "soon");
+        shell.update_and_notify(|root| {
+            let (_, list) = root.pages.timeline.column.as_ref().unwrap();
+            let last = list.bounds_for_item(events.len()).unwrap();
+            list.scroll_by(last.bottom() - list.viewport_bounds().bottom());
+        });
+        shell.settle();
+        let before = shell.expect_unclipped(&row(&rest));
+        let other = events.last().unwrap();
+        shell.click(&row(other));
+        shell.settle();
+        assert_eq!(selected(shell).as_ref(), Some(other));
+        shell.expect_unclipped(&row(other));
+        let after = shell.expect_unclipped(&row(&rest));
+        assert!(
+            after.size.height > before.size.height,
+            "the warning has its own line"
+        );
+        shell.expect_text(Query::under(format!("timeline-row-{rest}"), &warning));
+        shell.capture_layout("timeline-warning-after-click");
+        view
     });
     assert_eq!(views.full_4k.6, 2, "each fact has room");
     assert!(views.minimum.6 < 2, "the last fact gives way to the title");

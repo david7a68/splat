@@ -1,3 +1,4 @@
+use crate::content::creature_filter::FactList;
 use std::borrow::Cow;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -12,18 +13,28 @@ pub(super) fn took(count: usize) {
     let _ = count;
 }
 
-#[derive(Clone, Default)]
-pub struct Postings<'a> {
-    lists: Vec<&'a [u32]>,
+#[derive(Clone)]
+enum Lists<'a> {
+    Source(&'a [u32]),
+    Facts(Vec<&'a FactList>),
+}
+
+#[derive(Clone)]
+pub struct Postings<'a>(Lists<'a>);
+
+impl Default for Postings<'_> {
+    fn default() -> Self {
+        Self::one(&[])
+    }
 }
 
 impl<'a> Postings<'a> {
-    pub fn new(lists: Vec<&'a [u32]>) -> Self {
-        Self { lists }
+    pub(crate) fn new(lists: Vec<&'a FactList>) -> Self {
+        Self(Lists::Facts(lists))
     }
 
     pub fn one(list: &'a [u32]) -> Self {
-        Self::new(vec![list])
+        Self(Lists::Source(list))
     }
 
     pub fn narrowest(filters: impl IntoIterator<Item = Option<Self>>) -> Option<Cow<'a, [u32]>> {
@@ -32,16 +43,27 @@ impl<'a> Postings<'a> {
     }
 
     pub fn bound(&self) -> usize {
-        self.lists.iter().map(|list| list.len()).sum()
+        match &self.0 {
+            Lists::Source(list) => list.len(),
+            Lists::Facts(lists) => lists.iter().map(|list| list.ids().len()).sum(),
+        }
     }
 
     pub fn read(&self) -> Cow<'a, [u32]> {
-        took(self.bound());
-        match self.lists.as_slice() {
+        let bound = self.bound();
+        took(bound);
+        let lists = match &self.0 {
+            Lists::Source(list) => return Cow::Borrowed(list),
+            Lists::Facts(lists) => lists.as_slice(),
+        };
+        match lists {
             [] => Cow::Borrowed(&[]),
-            [list] => Cow::Borrowed(list),
+            [list] => Cow::Borrowed(list.read()),
             lists => {
-                let mut all: Vec<u32> = lists.concat();
+                let mut all = Vec::with_capacity(bound);
+                for list in lists {
+                    all.extend(list.ids().iter().copied());
+                }
                 all.sort_unstable();
                 all.dedup();
                 Cow::Owned(all)

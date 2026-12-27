@@ -417,6 +417,15 @@ impl TextField {
         }
     }
 
+    pub(super) fn find_query(
+        &mut self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement + use<> {
+        let input = self.search_edit(window, cx).input;
+        super::find::register(super::find::Target::Query(input))
+    }
+
     properties! {
         in set:
         search,

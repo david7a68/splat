@@ -814,9 +814,18 @@ pub(crate) fn prepare_images(
     images: Vec<kit::NewImage>,
     cx: &App,
 ) -> gpui::Task<Vec<Prepared>> {
-    let campaign = campaign.path.clone();
-    let note = campaign.join(note);
+    let campaign = campaign.clone();
+    let note = campaign.path.join(note);
     cx.background_executor().spawn(async move {
+        let folder = match campaign.read_folder() {
+            Ok(folder) => folder,
+            Err(why) => return vec![(None, Err(why))],
+        };
+        let owners = &folder.other_campaigns;
+        let campaign = &campaign.path;
+        if let Err(why) = owners.check_destination(indexed_path(campaign, &note)) {
+            return vec![(None, Err(why))];
+        }
         let mut taken = HashSet::new();
         images
             .into_iter()
@@ -826,7 +835,7 @@ pub(crate) fn prepare_images(
                     kit::NewImage::Pasted { .. } => None,
                 };
                 let name = name.map(|name| name.to_string_lossy().into_owned());
-                (name, prepare(&campaign, &note, image, &mut taken))
+                (name, prepare(campaign, &note, owners, image, &mut taken))
             })
             .collect()
     })
@@ -835,6 +844,7 @@ pub(crate) fn prepare_images(
 fn prepare(
     campaign: &Path,
     note: &Path,
+    owners: &splat::content::OtherCampaigns,
     image: kit::NewImage,
     taken: &mut HashSet<PathBuf>,
 ) -> Result<Image, String> {
@@ -858,7 +868,8 @@ fn prepare(
                 .read_to_end(&mut bytes)
                 .map_err(fault)?;
             attach::dropped(&name, &bytes)?;
-            if path.starts_with(campaign) {
+            if let Ok(relative) = path.strip_prefix(campaign) {
+                owners.check_destination(relative)?;
                 let mut folder = path.parent().into_iter();
                 if folder.any(|folder| crate::world::scan_reaches(campaign, folder)) {
                     return attach::embed_for(campaign, &path).map(Image::Existing);
@@ -872,7 +883,7 @@ fn prepare(
             (bytes, words(path.file_stem()), extension)
         }
     };
-    let folder = attach::folder_for(campaign, note);
+    let folder = attach::folder_for(campaign, note, owners);
     let copy = attach::prepare(campaign, &folder, &stem, &extension, &bytes, taken)?;
     let words = if Some(folder.as_path()) == note.parent() {
         "the note’s folder".to_owned()
@@ -1355,7 +1366,11 @@ impl CampaignLinks {
         });
         let root = self.root.clone();
         let (name, path) = (made.name.clone(), made.path.clone());
+        let campaign = campaign.clone();
         let unmake = move |cx: &mut App| {
+            campaign
+                .check_files([made.path.as_path()])
+                .map_err(UnmakeError::Retry)?;
             attach::unmake(&made)?;
             let _ = root.update(cx, |root, cx| {
                 root.app.lookup.files_written(written.clone());
@@ -1567,23 +1582,41 @@ impl kit::PickerSource<SplatRoot> for Notes {
     }
 }
 
-/// The link for a pick of `Notes`. A pick of Create makes the note, with a result that names it.
-pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<String, String> {
+/// Append the pick to the scene. A new note keeps the scene with its Undo.
+pub(crate) fn picked_scene(
+    root: &mut SplatRoot,
+    pick: kit::Pick<NoteKey>,
+    session: Uuid,
+    before: String,
+) -> Result<String, String> {
+    use crate::world::files::{SavedCard, SceneLink};
+    let append = |link: &str| {
+        format!("{} {link}", before.trim_end())
+            .trim_start()
+            .to_owned()
+    };
     match pick {
         kit::Pick::Row(NoteKey::File { id, path }) => {
             let index = root.app.lookup.index().ok_or(GONE)?;
             let at = index.at_file(id, &path).ok_or(GONE)?;
             let link = written_link(&index, at, None, LinkContext::Prose)?;
-            Ok(link.text().to_owned())
+            Ok(append(link.text()))
         }
         kit::Pick::Row(NoteKey::Event { .. } | NoteKey::Canvas { .. }) => Err(GONE.to_owned()),
         kit::Pick::Create(name) => {
             let new = plan(root, Made::Note { name, shown: None }, LinkContext::Prose)?;
             let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
             let made = make(root, &new, None, &campaign)?;
-            let id = root.app.world_page.files.record(&campaign, made, None);
-            root.pages.sessions.made_note = Some(id);
-            Ok(new.link)
+            let words = append(&new.link);
+            let scene = SceneLink {
+                session,
+                before,
+                after: words.clone(),
+            };
+            let source = SavedCard::Scene(Arc::new(scene));
+            let files = &mut root.app.world_page.files;
+            root.pages.sessions.made_note = Some(files.record(&campaign, made, Some(source)));
+            Ok(words)
         }
         kit::Pick::Clear => Err(String::new()),
     }

@@ -37,6 +37,8 @@ pub mod panel_view;
 mod rule_links;
 #[path = "lookup/search.rs"]
 mod search;
+#[path = "lookup/watch.rs"]
+mod watch;
 pub use panel_view::*;
 
 pub const SEARCH_NAME: &str = "Search everything";
@@ -369,12 +371,12 @@ pub struct ContentIndex {
     /// The place that each note is in.
     parents: Arc<HashMap<usize, usize>>,
     /// Each file and its stamp before it was read.
-    files_seen: imbl::HashMap<PathBuf, world::Stamp>,
+    files_seen: imbl::OrdMap<PathBuf, world::Stamp>,
     pub errors: Vec<String>,
-    loot: std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>,
+    loot: Arc<std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>>,
     note_faults: std::sync::OnceLock<world::NoteFaults>,
     pub world_lists: Arc<WorldLists>,
-    pub(crate) template_hints: imbl::OrdMap<String, Result<String, String>>,
+    pub(crate) template_hints: crate::note_template::Hints,
     pub broken_world: Vec<(String, String)>,
     pub duplicate_world: BTreeMap<String, Arc<[DuplicateCopy]>>,
     pub(crate) session_names: Arc<HashMap<String, String>>,
@@ -387,7 +389,6 @@ pub struct ContentIndex {
     /// The name and the aliases of each item, each on a line that starts with a line break.
     name_words: matching::LiteralIndex,
     bodies: Arc<crate::body_search::Bodies>,
-    world_counts: Arc<creature_filter::Counts>,
     pub world_choices: Arc<creature_filter::Choices>,
 }
 
@@ -800,6 +801,18 @@ pub enum Changed {
 }
 
 impl Changed {
+    /// A template preview alone can belong to an external folder. The index reports
+    /// a change to the campaign’s unreadable files when the new reading lands.
+    fn affects_other_readers(&self) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Notes(files) => files
+                .iter()
+                .any(|(_, path)| path != crate::session_notes::TEMPLATES),
+            Self::Everything => true,
+        }
+    }
+
     pub fn note(campaign: Uuid, path: &str) -> Self {
         Self::file(crate::library::OwnerKey::Campaign(campaign), path)
     }

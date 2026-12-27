@@ -717,6 +717,40 @@ fn change_a_tracker() {
     }
     shell.click("id:trackers-lookup");
     shell.expect_focus("Search everything");
+
+    // The rule stays in play while sync puts a second campaign around it.
+    let old = dir.join("Old");
+    fs::create_dir(&old).unwrap();
+    let rules = old.join("Rules.md");
+    fs::rename(dir.join("Other.md"), &rules).unwrap();
+    let before = fs::read(&rules).unwrap();
+    shell.reload_index(None);
+    shell.press("ctrl-t");
+    shell.type_in("Find a tracker", "Wards");
+    let owner = old.join("Game.md");
+    let game = crate::library::note_text("Other", "campaign", Some("other"));
+    fs::write(&owner, &game).unwrap();
+    shell.choose_menu("More actions for Wards", "Delete tracker");
+    assert!(
+        fs::read(&rules).unwrap() == before,
+        "Delete changed another campaign’s rule"
+    );
+    shell.expect_contains("Old/Rules.md belongs to another campaign");
+    shell.capture("tracker-changes__other-campaign__1200x800");
+    fs::remove_file(&owner).unwrap();
+    shell.choose_menu("More actions for Wards", "Delete tracker");
+    let deleted = fs::read(&rules).unwrap();
+    assert!(deleted != before);
+    fs::write(&owner, game).unwrap();
+    shell.click("Undo delete tracker");
+    assert!(
+        fs::read(&rules).unwrap() == deleted,
+        "Undo changed another campaign’s rule"
+    );
+    shell.expect_contains("Old/Rules.md belongs to another campaign");
+    fs::remove_file(owner).unwrap();
+    shell.click("Undo delete tracker");
+    assert_eq!(fs::read(&rules).unwrap(), before);
 }
 
 /// Each tracker press has its own Undo.
@@ -1518,6 +1552,72 @@ fn a_notice_from_its_mark_to_done() {
     shell.open_draft("Changes left unchecked · Trackers");
     shell.expect_unclipped(&*change);
     shell.expect_focus(&*change);
+
+    // A new choice before the one with the keyboard must not take the next Space.
+    let first = ">     - {tracker: favor, add: 1}";
+    let more = marked.replace(
+        first,
+        &format!(">     - {{tracker: favor, add: 2}}\n{first}"),
+    );
+    shell.synced_change_of("Tournament.md", more.as_bytes(), |root| {
+        root.app.trackers.due_rows[0].checks.len() == 2
+    });
+    shell.expect_focus(&*change);
+    shell.capture("trackers__synced-choices__960x640");
+    shell.press("space");
+    assert_eq!(shell.read_app(|app| app.trackers.first_unticked()), None);
+
+    // Focus the second +1. Moving +2 past it must keep both the tick and the
+    // keyboard with this copy, so that Space acts on it alone.
+    let other = ">     - {tracker: favor, add: 2}";
+    let twice = more.replace(other, &format!("{first}\n{other}"));
+    shell.synced_change_of("Tournament.md", twice.as_bytes(), |root| {
+        root.app.trackers.due_rows[0].checks.len() == 3
+    });
+    let chosen = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let checks = app.trackers.due_rows[0].checks.iter();
+            checks
+                .map(|(_, tick)| app.trackers.ticked(tick))
+                .collect::<Vec<_>>()
+        })
+    };
+    shell.click("Crowd Favor +2");
+    shell.press("tab space");
+    assert_eq!(chosen(&mut shell), [true, false, false]);
+    let reordered = marked.replace(first, &format!("{first}\n{first}\n{other}"));
+    shell.synced_change_of("Tournament.md", reordered.as_bytes(), |root| {
+        root.app.trackers.due_rows[0].checks[2].0 == "Crowd Favor +2"
+    });
+    assert_eq!(
+        chosen(&mut shell),
+        [true, false, false],
+        "moving +2 re-ticked a +1"
+    );
+    assert!(shell.focused_names().contains(&change));
+    shell.capture("trackers__repeated-choice__960x640");
+    shell.press("space");
+    assert_eq!(chosen(&mut shell), [true, true, false]);
+
+    // The DM can still apply the surviving +1 after a fresh choice.
+    shell.press("space");
+    let single = reordered.replacen(&format!("{first}\n"), "", 1);
+    shell.synced_change_of("Tournament.md", single.as_bytes(), |root| {
+        root.app.trackers.due_rows[0].checks.len() == 2
+    });
+    let again = "Choose the changes again.";
+    shell.expect_contains(again);
+    assert_eq!(chosen(&mut shell), [false, false]);
+    shell.expect_unclipped(&change);
+    let done = "Done: Supply wagon, Day 1";
+    shell.expect_unclipped(done);
+    shell.capture("trackers__choose-again__960x640");
+    shell.click(&change);
+    assert_eq!(chosen(&mut shell), [true, false]);
+    assert!(!shell.has_text(|words| words.contains(again)));
+    let before = value(&mut shell, "favor", None);
+    shell.click(done);
+    assert_eq!(value(&mut shell, "favor", None), before + 1);
 }
 
 fn expect_delete_together(shell: &mut Shell) {

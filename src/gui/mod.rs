@@ -440,7 +440,10 @@ impl SplatRoot {
             ctx,
             rolled,
             run.and_then(|run| run.card_roll()),
-            run.map(|run| run.roll_owner()),
+            run.map(|run| kit::roll_link::Fight {
+                owner: run.roll_owner(),
+                running: pages::run::is_running(run),
+            }),
             window,
             cx,
         );
@@ -1186,6 +1189,7 @@ impl SplatRoot {
             pages::trackers::history::dialog(self, window, cx),
             pages::screen::placement::dialog(self, window, cx),
             pages::encounters::add_to::dialog(self, window, cx),
+            pages::sessions::fight::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
             self.review_dialog(window, cx),
             pages::library::copy_dialog(self, window, cx),

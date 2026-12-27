@@ -317,6 +317,7 @@ Read the part's doc comment and its callers. See
 | Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs) | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. Use `reason_line` for a reason in a fixed header. The window can show a short result in that space when it is empty. See [The save row](#the-save-row) |
 | Set a yes or no choice | [`Checkbox` and `Switch`](../src/gui/kit/checkbox.rs) wrap the words inside the press target | Supply the label, state and action. Use a switch when the change takes effect at once |
+| Offer choices after a message | [`Message::action`](../src/gui/kit/message.rs) puts safe choices first and starts each new line at the message text, including a quiet button after a framed one | Supply the actions and say which one loses work |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. For a moved file, `DraftRisk::WriteTo` names the new path again. Use `Message::confirm_replace` for the same question when the other choice saves a copy. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
 | Ask before an action without Undo | [`Message::confirm_action`](../src/gui/kit/message.rs) opens a menu that puts the keyboard on Cancel | Supply the button and the menu item that explains the effect and performs the action |
 | Choose where to start or continue | [`pane_step::home`, `home_action` and `request`](../src/gui/kit/pane_step.rs) give a new control priority over a return, then use the page’s first choice | Give the page’s focus handle, its action to focus an editor, or the unique ID of a new control for this draw |
@@ -325,7 +326,7 @@ Read the part's doc comment and its callers. See
 | Keep a double click to one control | The window does it: the later presses of a double click act only on the control that took the first press, not on one that came to its place. Quick presses on one control (**Next turn**, a stepper) each act | When the id is a place in a list and the act takes its line out, name the line with [`Button::of_line`](../src/gui/kit/button.rs), also on a `Checkbox`. [`kit::once`](../src/gui/kit/mod.rs) makes a double click one act where the button stays and a second act is not meant: a rest, an add button of the Timeline |
 | Give a short effect beside a button label | [`Button::suffix`](../src/gui/kit/button.rs) shows the amount in small muted type, separate from the shortcut | Give the full effect in the hint |
 | Change a value where the DM reads it | [`Button::value`](../src/gui/kit/button.rs) shows words in the text colour and opens a field or a menu in their place. [`Picker::on_value`](../src/gui/kit/picker.rs) keeps a link and opens the choices under it from a small button | Draw the field at the height of the value, and close it when the keyboard leaves |
-| Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, options, match marks, navigation, Edit match and Replace. Both fields let the input method finish first. The kit keeps marks visible through a text selection. [`Pane::reads`](../src/gui/kit/panes.rs) names the document when the reader takes the keyboard. `panes::on_read` reports when the DM uses a preview | The title of the open document, which documents share the same `FindHandle` and when a preview counts as a visit |
+| Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, options, match marks, navigation, Edit match and Replace. The Find field takes the keyboard back when a roll changes during combat. Both fields let the input method finish first. The kit keeps marks visible through a text selection. [`Pane::reads`](../src/gui/kit/panes.rs) names the document when the reader takes the keyboard. `panes::on_read` reports when the DM uses a preview | The title of the open document, which documents share the same `FindHandle` and when a preview counts as a visit |
 | Show copy confirmation | [`Button::copied`](../src/gui/kit/button.rs) reserves both labels and keeps the action name. [`Copied`](../src/gui/kit/copied.rs) writes the text or the file and times the confirmation | Supply the owner and the text or file |
 | Adjust column width | [`EdgeColumn`](../src/gui/kit/edge.rs) and [`ListDetail`](../src/gui/kit/panes.rs) support drag, arrows, Home and double-click. They keep the automatic width until the edge moves | Supply a column, its natural width and its range |
 | Switch pages with tabs or a picker | [Tabs](../src/gui/kit/tabs.rs) keeps Ctrl+Tab and Ctrl+Shift+Tab in the same scope with either control | Give the row its choices, current index and action. Use `on_rename` for names the DM can change and `menus` for all actions of a tab |
@@ -348,9 +349,9 @@ Read the part's doc comment and its callers. See
 | Inspect a map or picture | [`markdown::image_preview(id, path, name, PictureForm)`](../src/gui/kit/markdown/viewer.rs) keeps small art at its own size. Use `markdown::framed_image` to fit the picture to a document’s frame. Both open the same viewer as a Markdown figure. Use `picture` for a noninteractive background | A stable id, local file, label and thumbnail size or frame |
 | Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface with no box and no focus ring, because the text cursor shows the keyboard. While composing, the input method keeps Escape in both editors. Use `TextEditor::inset` for the same text edge as a card with padding `S`. Use the note editor for link completion, repair, changes and removal. It loads images in the background and reports an interrupted import. If the page shows the note’s title, give `Snapshot.header` the start of the text below it. A double click stays on the same word when the title hides. Give `NoteHandle` a hint for a specific task. For a link from a card, give the handle the default place in the draft | Document, source mode and actions |
 | Scroll a part of the page and a note as one | [`NoteEditor::above`](../src/gui/kit/note_editor/mod.rs) puts the part over the text and keeps the line that the DM types or reads in place | Supply the part. A row of it that the DM adds asks to be in view with `kit::reveal` |
-| Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens. A linked attachment has no note card. A missing canvas still offers a repair | Give an object row its key list and row number. Use `None` where the arrows open the row in the reader, and omit the card for the open result |
+| Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens. A linked attachment has no note card. Its label stays plain even when it names a spell or a roll. A missing canvas still offers a repair | Give an object row its key list and row number. Use `None` where the arrows open the row in the reader, and omit the card for the open result |
 | Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Use `compact` outside a reader. A reader prints the facts as its own rows, and owns navigation and Find |
-| Show an attack or spell | [`action_tile`](../src/gui/kit/action_tile.rs) separates the name from each roll and marks the open spell. Every d20 roll has the same mode menu. Give the control an id that belongs to the character. When Tab reaches a number, the pane leaves room for the answer | Supply the resolved spell, level and optional roll. Give a compact attack button to `roll_link::button` |
+| Show an attack or spell | [`action_tile`](../src/gui/kit/action_tile.rs) separates the name from each roll and marks the open spell. Every d20 roll has the same mode menu. During combat a changed roll returns the keyboard to the active search or Find field if possible. If neither can take it, the card heading does. Give the control an id that belongs to the character. When Tab reaches a number, the pane leaves room for the answer | Supply the resolved spell, level and optional roll. Give a compact attack button to `roll_link::button` and the name on the card during combat to `roll_link::fight_heading` |
 | Jump to a section or search excerpt | [`note_outline`](../src/gui/kit/note_outline.rs) numbers repeated headings. `NoteHandle::show_passage` reveals and marks the destination, and `show_match` keeps the mark of a passage that a search found. Use [`Markdown::excerpt`](../src/gui/kit/markdown/mod.rs) with an [`Excerpt`](../src/gui/kit/markdown/jump.rs) for a read-only note, `.kept()` after a search | Supply the byte range in the current document and keep each visit with its pane |
 | Say that a roll is a natural 20 or a natural 1 | [`d20`](../src/gui/kit/d20.rs) draws the die with its number and turns it for a new roll | Ask `turn` in each frame, and put the die before the words of the roll |
 | Show where a change happened | [`motion`](../src/gui/kit/motion.rs) moves, opens or tints for a short time and then costs nothing | Name what changed (`who`), and draw the state as it is now |
@@ -364,13 +365,13 @@ Read the part's doc comment and its callers. See
 | Browse for a folder | [`TextField::with_browse`](../src/gui/kit/field.rs) keeps a quiet Browse beside the field | When to block Browse and how to use the path |
 | Check a pasted key or cookie | [`TextField::masked`](../src/gui/kit/field.rs) starts hidden and puts Show and Hide on the next Tab stop. Use Left, Right, Home and End to read a long paste | Name the subject of each button. Supply only the new paste |
 | Filter a search in place | [`TextField::search_for`](../src/gui/kit/field.rs) keeps Clear, focus and Undo. An input method takes Escape before the search or its picker. [`FilterBar::search_actions`](../src/gui/kit/creature_filter.rs) adds search commands to the Filter menu and counts the typed filters. Use `with_shortcuts` to put frequent choices on the bar. Use `counts_help` to explain which entries the counts include | Which words to insert or remove and which entries count |
-| Choose a safe action for Enter | [`PickerSource::preselect`](../src/gui/kit/picker.rs) can select a match, select Create or wait for a choice. Use `suggests` when the rows are suggestions before a word is typed. Use `ranked` to refresh the suggestion after a sync. Use `Answer::Deferred` while the host handles a choice. Use `allow_create` and `create_detail` to control the creation row. Use `unusable` to say why a typed name is no choice | Which names are safe to accept, whether creation is available, where it writes, and what has a taken name |
+| Choose a safe action for Enter | [`PickerSource::preselect`](../src/gui/kit/picker.rs) can select a match, select Create or wait for a choice. Use `suggests` when the rows are suggestions before a word is typed. Use `ranked` to refresh the suggestion after a sync. Use `Answer::Deferred` while the host handles a choice. Use `allow_create` and `create_detail` to control the creation row. Pair `Detail::Path` with `choices_width` to show the destination before Enter and explain when no existing note matches. Use `unusable` to say why a typed name is no choice | Which names are safe to accept, whether creation is available, where it writes, and what has a taken name |
 | Put the usual choices before the others | [`PickerSource::second_part`](../src/gui/kit/picker.rs) draws a heading over the second part when both parts have a match. The arrow keys pass over it | Where the second part starts and what its heading says |
 | Keep names readable in a narrow picker | [`Picker::stacked_rows`](../src/gui/kit/picker.rs) puts the facts below the name and fills the free height like `wide_rows` | Choose the row layout for the available width and supply the facts |
 | Show a file and template under a creation action | [`Hosted::stacked`](../src/gui/kit/picker.rs) puts the detail below the name | The path and template |
 | Complete a search value | [`Hosted`](../src/gui/kit/picker.rs) keeps typing in the field. Tab into the list to hear its active choice | Which values to suggest and how to insert them |
 | Give a row commands | [`Keys::commands`](../src/gui/kit/key_list.rs) opens the menu above or below the row and names its button from the row | Supply each object's commands. One press of Enter acts once, including from search. Use `RowCommand::rename` and `::copy` for file rows |
-| Put links inside a row | Use `link::in_row` for a link or `Markdown::in_row()` for links in text | The link gets the press with any modifiers. The wheel scrolls the list |
+| Put links inside a row | Use `link::in_row` for a link or `Markdown::in_row()` for links in text | A short preview can set the row’s width. The link gets the press with any modifiers. The wheel scrolls the list |
 | Give a row one action for click and Enter | [`Row::bind`](../src/gui/kit/list.rs) puts the list’s one Tab stop on the named row. Use `Row::wrap` for a tooltip or drop target | What opening the row does |
 | Show a title and detail | [`two_line_row` or `list::two_lines`](../src/gui/kit/list.rs) lays out both lines | Content and search terms |
 | Choose and inspect an entry | [`Keys::open_words` and `toggle_on_space`](../src/gui/kit/key_list.rs) give F1 the row action and the separate Space action. Tab puts both on the same entry | What to tick and what to open |
@@ -497,7 +498,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Menu that code opens (`menu`) | `menu::row_shortcuts(row, menu_id)` for right-click and the Menu key, `menu::name_menu(name, menu_id, make, window, cx)` for a name with no button for its menu, or `menu::open_popup(id, window, cx)`, then draw `LayerMenu::new(id).top(element).item(MenuItem)` or `menu::layer_for(&id, content, window, cx)` while `menu::is_open(&id, window, cx)`; `.at(point)` for a menu at the pointer; `menu::any_open`, `menu::close_open_popup` | A row's right-click menu, or a question after a roll. It has the kit's keys, outside press and Escape. `top` is a line over the choices |
 | Search suggestions (`layer`) | `layer::suggestions(focused, width, window, cx)`, then `attach(field, &id, fill)` when available | Fits a raised list above or below its field. A press in the list leaves the keyboard with the search. Keep the field in place when the list hides |
 | Raised layer (`menu`, `layer`) | `raised()`; `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::in_window(menu)`, `layer::column_menu(menu, columns)`, `layer::room_start(px)` / `room_end()` | `raised` is the surface of every layer over the page: the fill, the hairline, the corners and the large shadow. Use `menu::floating_bar()` for a toolbar that leaves F6 and Ctrl+Tab active. A layer stays between the sides of its pane; `in_window` lets it use the window. A part that owns a room other than `Pane` and `EdgeColumn` puts `room_start` and `room_end` around its children |
-| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).focus(bool).open_search(bool).title().on_value(shown, button).search_name(..).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).stacked_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. The list announces its active choice, including the fixed last row. `Detail::Suffix` keeps a folder or number beside a cut name. Cut a long suffix at its start. Use `stacked_rows` to put the facts under the name. Use `open_search(true)` as a form opens to show the choice and focus its search. Escape returns to the choice. See [Pickers](#pickers) |
+| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).focus(bool).open_search(bool).title().on_value(shown, button).search_name(..).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).stacked_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. The list announces its active choice, including the fixed last row. A Create row with `Detail::Path` says `No existing note matches.` when the search finds nothing. With `choices_width`, a long path for the active Create row wraps under the search. `Detail::Suffix` keeps a folder or number beside a cut name. Cut a long suffix at its start. Use `stacked_rows` to put the facts under the name. Use `open_search(true)` as a form opens to show the choice and focus its search. Escape returns to the choice. See [Pickers](#pickers) |
 | Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_kind(label, action)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(cx)` | The list of a picker without its frame |
 | World type and place (`world_type`) | `world_type::menu_for(id, Action::{Field, Choose, Change, Create}, window, cx, pick)`, `world_type::place(id, Place, index, source, cx, pick)` | The same descriptions in World, Lookup and canvas. `Another type` searches the campaign types and takes a new one. Creation shows the folder and any campaign template. Keep an unavailable parent visible by name until the DM clears or replaces it |
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).keeps_room(bool).search_actions(element, count).counts_help(words).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, one row of challenge ratings), a chip for each chosen value, and Clear filters. `FilterBar::with_shortcuts(id, &filter, choices, &[..], window, cx)` moves selected facts from Filter to their own menus with the same choices. `counts_help` puts the scope of the counts above the choices in either menu. `fits(Some(rating))` starts the challenge ratings with `Fits the party`. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. `beside` puts the page's controls in the line of the button and gives the chips the next line; `below` keeps that line without a chip. `keeps_room(true)` gives the button the room of a count up to 9, so that a filter does not move the controls: ask `FilterBar::room_beside(room, window)` if they still fit. The caller keeps the filter |
@@ -505,13 +506,13 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Quiet section (`section`) | `QuietSection::new(id, title)`, a `Section` | A caret and muted `Small` words, closed at first, that open what most readers skip (Technical details), at a page's end |
 | Fold heading (`fold`) | `FoldHeading::new(id, name, open).small().blocked(..).on_toggle(\|&bool, window, cx\|).child(..)` | The heading of a part that a page folds itself. Every fold heading has one height. Left closes it and Right opens it |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(button).lead(button).wide(px).review_height(px).initial_focus(&handle).on_save(f).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. The kit leaves `L` before a destructive action, last. `lead` is a quiet action at the start of the line that can come and go: the others keep their places. The title and actions stay visible while long content scrolls. Keep platform dialogs native. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
-| Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)` with `.confirm_action(button, item)` for an action without Undo, or `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` and `.confirm_replace(button, file, replace)` for a changed file | Use `DraftRisk::WriteTo(path)` to repeat a moved file’s destination beside `Replace file`. `whole` gives the fitted words their full name and hover. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. A destructive menu button stays after the safe choices. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
+| Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)` with `.confirm_action(button, item)` for an action without Undo, or `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` and `.confirm_replace(button, file, replace)` for a changed file | Use `DraftRisk::WriteTo(path)` to repeat a moved file’s destination beside `Replace file`. `whole` gives the fitted words their full name and hover. Actions on the same line start `L` after the message. Each new line starts with a frame or quiet words at the text edge. A destructive menu button stays after the safe choices. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `searching()`, `reading(words)`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; `reading` stands for the content of a page or a tile until its read ends; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp, whole)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line. A line can end at a dot, and none starts with one. In a compact summary, keep the first word of each value with its label, each quantity with its unit, and a measure such as `30-ft` in one piece |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size)` | A round picture, or the name's initial on a quiet disc. It keeps a small copy in memory, so a list can show many |
 | Action tile (`action_tile`) | `action_tile::tile(id, Roll)` for an attack on a character’s sheet, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action. A roll’s row says `Roll`, so it has no mark at rest. The hint stands above the tile (`tooltip::above`), so its numbers stay in view. The answer stands at the foot of the pane |
-| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, Arc<str>).row(label, detail, column).in_column().roller(Option<row>)`, `roll_link::button(button, ask, inspired)` | A number that rolls, over a dotted line. `.in_column()` and no line where each number of the column rolls. It keeps the reader’s Tab stop. Tab makes room in a scrolling pane for the first answer. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. That menu shows the keys (`Shift+click`, `Ctrl+click`). It closes if the character, roll, last fight action or selected participant changes. An unrelated sheet update leaves the menu open. The hint says only `Right-click for advantage.` With `roller` it rolls for that run row, else the foot of its `Pane` says the answer |
+| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, Arc<str>).row(label, detail, column).in_column().roller(Option<row>)`, `roll_link::button(button, ask, inspired)`, `roll_link::fight_heading(name, window, cx)` | A number that rolls, over a dotted line. `.in_column()` and no line where each number of the column rolls. It keeps the reader’s Tab stop. Tab makes room in a scrolling pane for the first answer. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. That menu shows the keys (`Shift+click`, `Ctrl+click`). It closes if the character, roll, last fight action or selected participant changes. An unrelated sheet update leaves the menu open. When a roll changes or goes away during combat, the active search or Find field gets the keyboard back if it stays on screen. Otherwise the card heading takes the keyboard so Enter cannot deal damage. In Setup and after combat, a change to the roll closes the menu as Escape would. The hint says only `Right-click for advantage.` With `roller` it rolls for that run row, else the foot of its `Pane` says the answer |
 | Spell (`spell`) | `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell)` for the facts in one run | The labelled facts go above the description, and the classes below them on a muted line. `Concentration` shows only when it is `Yes`. In a fight, school and classes come after the rules. `fight` puts the links in the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().only_words(bool).selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`, `row.wrap(f)`, `list::Item::custom(name, control)`, `list::Item::heading(element)`, `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
@@ -533,11 +534,11 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)`, `focus::restore_if_visible(&FocusHandle, window, cx)`, `focus::cut_past_ring(element)` | A Tab stop draws the ring and brings the control into view. Restore a visible stop to keep the scroll position. The ring of a link starts `XS` before its words, and that of a quiet button `S`. A scroll column and a list of the kit leave this room (`scroll::EDGE_ROOM`). A box of your own that cuts wide content uses `cut_past_ring`, with links and `flush` buttons only |
 | Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button takes back its named step. Both keys compare the next steps in the store table. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
-| Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `NoteEditor::find`, or with `find::searched(find, reader)` around all that a reader draws. In it, `find::line(row)` makes the labels of a row one line, and `find::fold(find, id, open, text)` holds a text that opens while `FindHandle::holds(id)` | Share a `FindHandle` across the documents of one pane. Keep no list of words for Find: in `searched`, each label and each document gives Find the words that it draws, and marks them where they stand. The kit draws a line above the current match as well as below it. Both show through a selection. Two copies of one reader need a fold key of their own. While the input method composes text in either field, Escape and Enter issue no Find or Replace command. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
+| Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `NoteEditor::find`, or with `find::searched(find, reader)` around all that a reader draws. In it, `find::line(row)` makes the labels of a row one line, and `find::fold(find, id, open, text)` holds a text that opens while `FindHandle::holds(id)` | Share a `FindHandle` across the documents of one pane. Keep no list of words for Find: in `searched`, each label and each document gives Find the words that it draws, and marks them where they stand. The kit draws a line above the current match as well as below it. Both show through a selection. Two copies of one reader need a fold key of their own. While the input method composes text in either field, Escape and Enter issue no Find or Replace command. If a roll changes during combat, its menu returns the keyboard to the Find field that opened it. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
 | Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).measure(width).page_takes_ctrl_enter(bool).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..).above(element)` | Edit [formatted words in place](#notes-and-templates). Escape ends composition before the form can close. The handle’s hint wraps with and without the keyboard. The caller’s draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. An editor keeps the first line visible if hiding it would interrupt a drag or move the caret during typing, Undo or Redo. If the title hides after the first click, a second click at the same place still selects the word the DM clicked. A change to the words ends the sequence. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. An image can go only into the same visible editor on the same page, at the same place in the same words. The first import keeps its place. The editor reports any later images it had to skip. `rows(n)` gives the text a scrolling field of n lines. While the DM types in it, the page shows the whole field, also when the window gets a new size. After a resize, of a field that is higher than the page, it shows the line of the caret. `measure(width)` is the line width for a caller that has its own. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge. In a note with `fill` or `scroll_in` the text cursor shows the keyboard. While the note has the keyboard and nothing is open, a 2 px line at its left edge shows it. `lands` lets the pane's typed jump to a heading land on the note. `task_end` puts a control at the right end of a task line, from the words and links that the line shows. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When typing takes the caret past the last line in view, the pane scrolls so far that a quarter of it is free below the caret. A click and an arrow key scroll only as far as they must. When the pane shrinks, the caret stays visible unless the DM scrolled away from it. `above` puts a part of the page over the text in the same scroll: it is no part of the note or its keys, and a change of its height moves no line that the DM types or reads |
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, `NoteHandle::part(..)`, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.show_passage(range, window, cx)`, `.show_match(range, window, cx)`, `.follow(&Snapshot, window, cx)`, `.focus(window, cx)` | A note editor's state that the page keeps, one per note and place, in bytes of the note's Markdown. A new handle is at rest: nothing is open and the whole note is drawn. The page writes words only to its draft. `insert_link` uses the selection or caret, or the page’s choice of a block at rest. Show the new link and put the caret at its end |
 | Sections menu (`note_outline`) | `note_outline::button(id, trigger, word_count)`, `note_outline::choices(&headings, jump)` | Build choices when the menu opens, from the note’s current headings in order. Repeated headings show their occurrence and count |
-| Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.in_row()`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.ends_flush()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. A link to a handout or media file shows its label or file name in the usual text colour, even while editing the paragraph. It offers no note repair. A missing canvas keeps its repair action and counts as a broken link. An explicit `.md` ending names a note. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit. It reveals the passage and marks it briefly with the same underline as a search result. See [Reader parts](#reader-parts) |
+| Markdown (`markdown`) | `markdown(id, source)`, then `.document(NoteFile)`, `.rolls_of(id)`, `.in_row()`, `.entry(name)`, `.find(&FindHandle)`, `.jump_in(&ScrollHandle)`, `.lands(&Landing)`, `.excerpt(Option<&Excerpt>)`, `.compact()`, `.full_width()`, `.wide_tables()`, `.ends_flush()`, `.start(byte)`, `.end(byte)` | Every Markdown document, including links in table cells. With `.in_row()` a preview of one source line keeps its width between draws, even when the words wrap. A link to a handout or media file shows its label or file name in the usual text colour, even while editing the paragraph. Its label offers no note repair, Lookup link or roll, even in bold or in a rule. A missing canvas keeps its repair action and counts as a broken link. An explicit `.md` ending names a note. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit. It reveals the passage and marks it briefly with the same underline as a search result. See [Reader parts](#reader-parts) |
 | Tile prose | `TileProse::new(id, words, size)`, `.on_task_press(hint, act)`, `::show(markdown, size)`, `::editor(id, snapshot, links, size)`, `::preview(words, width, height)`, `::heading(title, first, size)` | A note, an entry or an editor in a DM screen tile. A task's optional hint is also its accessible description. The design lint (`tile-prose`) keeps the tiles to it |
 | Card preview | `markdown::card(words, width, height, hits, window)` | A clickable excerpt with the reader’s source positions. Give its `width` to the editor that opens there as `measure`, so the lines break at the same words. It keeps only complete lines, with an ellipsis when more follows |
 | Picture | `markdown::image_preview(id, path, name, PictureForm)`, `markdown::framed_image(id, path, name)`, `markdown::picture(path, fit)` | A whole thumbnail, a round portrait or a banner (`PictureForm`), a picture fitted to its frame or a background without a control |
@@ -682,11 +683,13 @@ layer. `Hosted` is the same list beside a field that the page owns.
   under the list, and it shows only while there is a value. Both show only while no words are typed.
   The search field keeps the keyboard while the arrows move the active choice. Press Tab to move to
   the list. The screen reader then announces the active choice, including the fixed last row.
-- With no match, say `No choices match. Try fewer words.` When a note has exactly the typed name and is no choice,
-  say what it is: `“Emberfall” is not a location. Its type is Organization.` Offer no **Create** for a name that a
-  note or its file has, also when Splat cannot read that file. Name the file and the title of its note, because the
-  list finds a note by its title. When the usual new note cannot have its file or its link, the reason takes the
-  place of **Create**. The other ways to create stay, because a note of another type has another path.
+- With no match, say `No choices match. Try fewer words.` If **Create** offers a file path, say
+  `No existing note matches.` instead. If Splat cannot use the name, give the reason in place of either message.
+  For a note with the typed name and the wrong type, say `“Emberfall” is not a location. Its type is Organization.`
+  Offer no **Create** for a name that a note or its file has, even when Splat cannot read that file.
+  Name the file and the title of its note, because the list finds a note by its title. When the usual
+  new note cannot have its file or its link, the reason takes the place of **Create**. The other ways to
+  create stay, because a note of another type has another path.
 - Typing makes the first match active. When the rows are suggestions (`suggests`), the first one is active
   before a word is typed. `preselect` can make Create active, or wait for a choice when a typed name alone is
   not safe. Then Enter goes to the first match, and the next Enter picks it. Enter picks the active row, and
@@ -698,7 +701,9 @@ layer. `Hosted` is the same list beside a field that the page owns.
   when the name is cut. A long name gives way first, and then the suffix loses its start. When the row also has
   facts, `Detail::PathThen` puts the folder before them and keeps the end of a long folder in view. Use
   `PickerRow::title` for the full words in search and the accessible name.
-- `choices_width(width)` gives a wider list with the detail below the name. The list is never wider than its pane.
+- `choices_width(width)` gives a wider list with the detail below the name. The list stays inside its pane.
+  For a file, show its name on the Create line and its destination on the next line. When Create is active
+  and `Detail::Path` is too long for its row, show the full path under the search.
   `wide_rows(width)` gives each object one line and the list the free height. There `PickerSource::sides` puts short facts at the right edge and
   names a group of rows in a column at the left, beside its first row. Use no heading line between rows: it
   would move them while the search changes. For a narrow list use `stacked_rows(width)` to put the facts and
@@ -798,7 +803,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
   menu has `Copy link`.
 - When a search of a page finds nothing, use `kit::NoMatches`: `No <things> match “<words>”.`, then
   `Clear search` and what else the DM can do, such as **Create “words”**. A picker says
-  `No choices match. Try fewer words.` (`design::no_matches`).
+  `No choices match. Try fewer words.` (`design::no_matches`) unless it offers to create a file or gives
+  a reason it cannot use the name. See [Pickers](#pickers).
   When a scope or filter can hide a match, offer to search more widely or remove the filter.
 - Tab and Shift+Tab leave a `TextEditor` and type nothing. In a list item of the note editor they indent and
   outdent, and Escape, then Tab, moves the keyboard on.
@@ -1289,10 +1295,12 @@ Use `Acts::wait` and `Acts::answered` for an Undo that must wait for a reply.
 During conversion the one-way actions have no Redo. Those recorded by `done`
 end on `changed`. A `checked` action checks its own saved values and can follow another on the same object.
 
-**Choices.** Safe choices come first, then `L`, then the one that loses something, in red. A message has at
-most one losing choice. A choice names the object when two could be meant. Put what a choice does, or why
-it is blocked, on a line at the message's words, never only on hover. A write that has no Undo asks in a
-menu: `You cannot undo this.`, **Cancel**, **Replace file**.
+**Choices.** Put safe choices first, with `S` between them. Put the one that loses something last, in red,
+with `L` before it. On each new line, align the frame or the words of a quiet button with the message text.
+A message has at most one losing choice. A choice names the object when two could be meant.
+Explain what a choice does or why it is blocked on a line at the message text. Keep this information
+visible without a hover. A write that has no Undo asks in a menu with `You cannot undo this.`, **Cancel**
+and **Replace file**.
 
 **A file that does not parse.** Each page says the same sentence with the line:
 `<file>: The properties at the top of this note cannot be read (line 4).` (`unread_properties`), with
@@ -2237,8 +2245,16 @@ Bring the new result into view for a roll or a typed die.
 Two tables with one heading add their place and dice (`Roll Encounters (2, 1d8)`). A
 table with names rolls for the next one and says how many are done; after the last, the button
 and the field go, and the keyboard goes to what comes next in the notice. An Undo or Redo of a notice out of view shows the
-notice. Proposed changes start ticked, and `Done` applies the ticked ones. `Dismiss`
-is in the menu of a notice with proposed changes, and says that it applies none.
+notice. Proposed changes start ticked, and `Done` applies the ticked ones.
+When a rule changes, each proposal keeps its tick and keyboard focus even if it moves.
+For identical copies, keep the choices in order while the number of copies stays the same.
+If that number changes and the DM had unticked any copy, leave all copies of that change
+unticked and say `Choose the changes again.` Keep the other choices. Show the question in
+Trackers and on the Due tile, even after a restart, until the DM chooses for that change
+or ends the notice. While all copies are absent, omit their question and their draft.
+If they return in the same session, restore their choices or pending question. If a
+different number returns after a refusal, ask again.
+`Dismiss` is in the menu of a notice with proposed changes, and says that it applies none.
 
 Days of one mark share a row: `Done: Day 32` ends the oldest, and the menu has `Dismiss 2 days of Market`.
 While the Timeline cannot be read, no day mark shows, and an error says so. When a notice may be missing,
@@ -2499,13 +2515,16 @@ campaign shows as a relative path. The encounter and group folders must stay ins
 Campaign Package. They apply to new notes and copies; Splat moves no existing note, so the help reminds the DM
 to update path links after a move by hand. The help of each folder starts with what the folder holds.
 
-**Files that a change leaves behind.** A new session folder counts what the old one keeps and says the cost:
-`If you save without moving, Splat no longer shows these files.` The run folder does the same for saved runs,
-with unreadable files and other campaigns' runs counted apart. The Save of that folder waits, disabled, and the
-warning below it offers the two choices: `Move files and save` or `Move fights and save`, and
-`Save without moving`. So a second press where Save was never moves files. Count each linked Markdown file
-or folder once. A link stops the move and leaves `Save without moving` available. An unreadable session file
-stops either change. Name the path from the session folder in both refusals. A move of runs copies only
+**Files that a change leaves behind.** Count files and symbolic links separately in the session folder.
+Count each linked Markdown file or folder once. Even for a link alone, explain that `Save without moving`
+shows files from the new folder. The session list skips linked files and folders. Templates, recordings
+and the Timeline can still use links. Tell the DM to move links by hand. A link stops the move and leaves
+`Save without moving` available. For several links, give the number and the first path to check.
+An unreadable session file stops either change. Give paths from the session folder in both refusals.
+
+The run folder counts saved runs, unreadable files and other campaigns' runs separately. Both folders
+disable Save until the DM chooses. Below Save, offer `Move files and save` or `Move fights and save`
+alongside `Save without moving`. A second press on Save must never move files. A move of runs copies only
 verified runs of this campaign, replaces nothing, saves the setting, and then removes the unchanged originals.
 It says before the press that it has no Undo.
 
@@ -2583,8 +2602,10 @@ name starts the second line. A list narrower than 300 px has no pictures and no 
 more of them are whole. A status keeps the room of the unsaved mark free, so the rows stay while the DM writes. A short detail follows the name when both
 fit. A longer one goes on the second line. A row shows its first fault in place of
 its detail: `Same note in two files`, `2 values not read`, `1 table fault`, `Place not found`,
-`Place has 2 matches`, `Place loop`, `Home base not found`, `Stat block not found`, `Group not found` or
-`File name differs`. Several link faults are `2 links need fixing`. The header count holds the same notes.
+`Place loop`, `Home base not found`, `Stat block not found`, `Group not found` or `File name differs`.
+For an ambiguous link, put the count before the field name so a narrow list keeps it in view.
+Use `2 matches · Place` or `2 matches · Relationship`. Several link faults are `2 links need fixing`.
+The header count holds the same notes.
 Folder groups show the path with a `/` after it, and notes directly in the campaign folder are under
 `Campaign folder`. A middle click opens a note in Lookup.
 
@@ -2842,8 +2863,10 @@ there, in the window’s result line. A second request while the first loads lea
 Splat says which request to repeat. A refusal leaves no copy. A file from outside the campaign goes beside
 the other images of the note. Undo leaves that copy.
 
-**Relationships.** Each one shows its word and a link to its note. **Add field** → **Relationship…**, or **Add
-relationship…** in the menu of the value, opens a field for the word and a picker of the notes. The choice of a note
+**Relationships.** Each one shows its word and a link to its note. In values and Connections, follow the name
+with the status in brackets. Omit an empty status and `Alive` for an NPC. Separate links in a value with commas.
+**Add field** → **Relationship…**, or **Add relationship…** in the menu of the value, opens a field for the
+word and a picker of the notes. The choice of a note
 saves it. The menu also has `Remove <word> <name>` and **Relationships as text**, which opens the words of the file.
 
 A press on a value changes it in its place. The line keeps its height, so the text below moves only when a
@@ -2857,7 +2880,7 @@ narrow pane has to wrap the open field:
 - A link that names no note is `⚠ <name> · Not found` in the warning tone. It keeps the name. In a value of
   one link the name is a link: a press opens the choices with the name in the search and Create at hand.
 - A link whose name several notes have is `<name> · Several notes have this name` in the warning tone. A press on
-  it gives the choice.
+  it gives the choice. The World list gives the number of matches for that link.
 - A place that matches several notes says `<name> · 2 matches. Choose one.` and lists the files, each with
   **Always use this one**, which writes the path.
 - A value that Splat cannot read is `not read`. The warning names the field, the line and the repair, and only
@@ -2870,8 +2893,9 @@ come after the locations under **Your own types**. A value that takes a group ha
 rest under **Other notes**. A search keeps the two parts. Enter takes no note of the first part while another
 note has a better name or the same name, also when only a part of it is typed. **Clear value** comes last while
 there is a value. **Add member** leaves out the members. A new note for a place has the same rule as the list: a location or a note of the campaign's own type.
-With words in the search, offer **Create** with the field's type, and **Create by type…** for another one. That
-form shows the path, the template and the place, and only **Create and link** writes. World and Lookup share one
+With words in the search, offer **Create** with the field's type. Show the full folder and file name before
+Enter creates the note. Offer **Create by type…** for another type. That form shows the path, the template
+and the place, and only **Create and link** writes. World and Lookup share one
 form per campaign and source note. It stays in memory until creation succeeds, the DM discards it or Splat closes.
 The reader can follow the arrows. The source keeps its Unsaved mark and shows the same form on return, also
 after a rename. If the source goes missing, the footer offers to copy the name or discard the draft.
@@ -2990,8 +3014,11 @@ excerpts and say `Updating…`.
 
 **Open threads** lists the open tasks of the session in play that link to this note. World can tick a task and
 add one with **Add thread…**. A story also offers `Add to <session>`. Lookup only shows them. An unfinished
-thread stays with its note and its session. When that session is not in play, show the words with **Copy** and
-**Discard**.
+thread stays with its note and its session. The draft menu names both. When two sessions have the same
+number and title, include their paths from the sessions folder in the menu, the thread source, the
+earlier draft, its help and the discard result. Choosing a draft in play puts the keyboard in its field.
+For another session, show the words, explain how to edit them, and put the keyboard
+on **Copy my draft** before **Discard**. Keep the session in play.
 
 Back and Forward restore the note or the list with its search and filters. To open another note after Back
 clears Forward.
@@ -3015,6 +3042,9 @@ Every write needs the line to be as it was read. If it is not, say `This questio
 A note shows its own questions in a closed section, **Answer questions (N)**, above its text. It shows the first
 eight, with **All questions** for the rest. The list and the note share one draft per question. When a question
 with a draft changed or went, show the answer above the list with **Move to another question** and **Discard**.
+Undo of a discard restores the answer to its question when the place is free. If a tick or a saved answer
+still closes the question, or its place is unclear, keep the words under **Unfinished answer**. Only the
+DM can choose an open question for those words. Keep any newer draft in place.
 
 **Things to check** is one list of advice, so its row says `suggestions`. It has `Dates outside events`,
 `Notes to write` (names that links use and no note has), `No summary`, `Nothing points here`,
@@ -3061,7 +3091,8 @@ old name and each file or folder that Splat could not read. **Rename and keep al
 alias. When notes use the old name without a link, the dialog says how many, and Enter keeps the alias: without it
 these notes no longer show under **Connections**. No alias is necessary when another World note has the old name
 too, or when only the capitals change. A refusal shows beside the field and the dialog stays open. Rename and its Undo
-wait for unsaved words in each file that they write, and name that file. The Undo gives a file that holds the words
+wait for unsaved words in each file that they write, and name that file. This includes Library drafts that
+wait to reopen, unfinished scenes and changes to session details. The Undo gives a file that holds the words
 of the rename its exact words back, if its links then lead to the note. In each other file it takes back only the
 links, and in them only the words that the rename wrote. A file that changed and had a link with the new name
 before the rename keeps its links. Show each file that keeps the new name on the note that came back. Redo is a
@@ -3079,7 +3110,9 @@ previous one.
 An Undo of a delete puts back the exact bytes of the note while the path is free and no other note has the ID. A
 file with links that did not change since gets its exact words back. In a note with later words in other paragraphs
 only the links come back. Show each file that Undo cannot change on the note that came back. An Undo of a new note
-refuses while another note, a session or a draft uses it.
+refuses while another note, a session or a draft uses it. If **Link a note** created the note in an
+unfinished scene, Undo takes back its own link and restores the scene’s exact words. If the DM has
+edited the scene and it still links to the note, Undo keeps both and says why.
 
 A reader action belongs to its campaign and its note. Its result names both values.
 `Set Place to “North Gate”. It was “Watch House”.` The faults of the note itself are not results: they stay
@@ -3303,8 +3336,9 @@ It does not count how many the DM adds, and its hint says `Hides only what is to
 match equally well, the lower challenge rating comes first, so `3 goblin` gives warriors before their boss. At the
 same match, book creatures with no challenge rating come last.
 
-**The head** holds the way back with its destination (`Encounters`, `Session` or `Events`), the name, and one save
-row: the state, Discard, Save, then Start or Resume. A press that also saves says so: `Save and start`,
+**The head** holds the way back with its destination (`Encounters`, `Session` or `Events`), the name and the save
+row. The state, Discard and Save come before Start or Resume. If the fight buttons do not fit beside the save
+row, move them together to the next line. A press that also saves says so, as in `Save and start` and
 `Save and resume`. Reserve the longest word, so nothing moves while the DM types. Only a fight in progress
 blocks Start. An ended fight closes first and stays in History. While an encounter's own fight is open, Save
 updates the text in that fight, and the help says that roster changes wait for the next fight.
@@ -3398,6 +3432,7 @@ two large rosters and the widest panel (2,080 px), so AC, PP and HP stay near th
 The way out has the name of the page where the fight began (`View encounters`, `View session`,
 `View DM screen`) and keeps the fight open. It is in the `Fight` menu in each phase. The fight's name has its
 session beside it (`Bridge Ambush · Session 12`, `header::fight_name`), in the second row of the header.
+While the fight runs, show where new notes go, even when the fight began in an earlier session.
 Ordinary saving is silent.
 
 ### Roster and setup
@@ -3533,6 +3568,11 @@ when several present rows have one roll. Keep every slot when it is empty, so no
   step (`Run::heal_in_setup`).
 - `Start round 1` and the ready line use one check (`Run::setup_blocked`). An unread roster line blocks the
   start with `Fix the unread row first.` and shows its file above the list.
+- Setup shows the session for new notes and events, or `No session`, beside the title or on the ready line.
+  Hover for the full name. Preview HP for that session. A different session on another page
+  cannot change the hidden setup’s preview.
+  Opening setup from Encounters or a plan that matches the default leaves play alone. **Start round 1**
+  checks the destination again, even after a restart. Starting HP uses the rests of the chosen session.
 - When party HP comes from an earlier fight or a long rest, a message gives the values and offers
   `Use the starting HP` or `Use the saved HP`. It acts on each row that still has the carried HP.
 
@@ -3870,6 +3910,11 @@ A right-click, Shift+F10 or the Menu key on a number or an attack opens `Roll`, 
 `Roll with disadvantage`. The menu stays inside its pane. Close the menu when the fight advances, the
 selection changes or a sheet read replaces the roll. Keep it open when a sheet update leaves the same
 roll in place. Enter still chooses the mode, even if the DM has typed damage in Amount.
+A sheet read can change or remove the roll during combat. Give the keyboard back to the search or Find
+field that had it, if that field is still on screen. Otherwise put the keyboard on the name at the top
+of the card, even for a roll in Lookup. Enter and Space do nothing there. Up and Down select
+another row and go to Amount. An arrow that cannot move leaves the keyboard where it is.
+Click Amount to return to it, or press A when Notes is closed.
 
 **The stat block on the card** (`src/gui/pages/reader/entry/combat.rs`) reads as one document. `Stats`,
 `Actions`, `Spells` and the other section names above it jump within it, and the active one has an underline.
@@ -4009,8 +4054,14 @@ it, before `New session…`. Splat writes only on the press.
   keep all the files and say why. Redo gives the same IDs. Unsaved words stay in their draft, including
   words typed while the files change.
 - More than 100 files are written on another thread, and the page says so in the place of the buttons.
-  While Undo removes session IDs, play and recording wait only for those sessions. Other sessions
-  stay available, and the DM can still stop a recording.
+  While Undo removes session IDs, play, recording and new event links wait only for those sessions.
+  The DM can stop a recording, add an event with no session or choose another session.
+  Undo and Redo check each session link they would put back. If a session has gone, a change of
+  session leaves the event where it is. To undo a deletion, the DM can restore the original session
+  and try Undo again, or choose **Restore without missing links**. Redo of Add puts the event back
+  straight away. If a session is missing, say so and omit its link. Keep the event’s words, its place,
+  the surviving links and any unresolved ID the file already held. A new session with the same name
+  has a new ID.
 - The number of a first `New session…` follows these notes, also when the DM does not use them.
 
 ### Preparing a session
@@ -4142,6 +4193,12 @@ When the open note waits for a choice, that note stays.
 **Play again**; a session without a readable date asks nothing), or the play of another session waits
 (**Resume session** or **Play this session**).
 
+Starting, resuming or continuing a fight uses the same checks. A start from the DM screen or an explicit
+choice puts the named session in play as soon as setup opens. When the plan and the destination differ,
+name both and ask which takes new notes and events. Show the paths from the session folder when both
+sessions have the same number. Ask before opening the fight. Cancel and Escape
+leave play, both notes and the Timeline as they were. Setup adds no event.
+
 The campaign keeps the last session and live section. After a restart that session opens, still **In play**,
 on the Session page, the DM screen and in the Notes panel. It comes before a form that the last run left open:
 the form stays a draft, and a line at the foot of the page leads back to it. When no play waits, the three
@@ -4179,8 +4236,9 @@ If a Session link in Timeline.md would move an event to another session or lose 
 files as they are. Name the file to rename. Show which file each affected Session link must name
 before the DM tries again.
 Before Undo removes a session ID, check the files and the open drafts. Keep the ID if play, a recording,
-a processing job, a scene draft, a tracker change or a Timeline event still needs it. Apply the same check
-to Undo of a separation and Undo of **Use them as sessions**.
+a processing job, a scene draft, a tracker change or a Timeline event still needs it. A fight started from
+the plan needs that session’s ID until the fight ends, even if the DM pauses during setup. Apply the same
+check to Undo of a separation and Undo of **Use them as sessions**.
 
 **Last time.** One line above the draft, beside **Events** where there is room, links the previous session and
 shows its recap: the words under **What happened**, else the recap of its newest processed recording, else the
@@ -4200,9 +4258,19 @@ Where there is room, the parts are named beside the button. When a line of the l
 button waits until Splat has read the campaign's fights, and says why it waits. It is offered for the current
 session and for the newest until a fight is played, a run is open or a recording is live. All parts go in, or
 none: a code block that is not closed in the last note stops the act, with the reason. The note's `carried_from`
-and `carried_parts` properties record it. Check both notes' IDs and carry properties before
-offering the action and again before writing. If a value is wrong, name the file and leave both notes
-unchanged. The result has an Undo.
+and `carried_parts` properties record it. For a paused fight or setup, `carried_fights` links the run
+to its line in this plan. Reuse the same item if each fight to resume appears once in each plan,
+has the same context, has no special mark and has no setup here. Compare the words of each line.
+Ignore the bullet, checkbox and spaces at either end. Keep the line as the DM wrote it here.
+Otherwise insert the item. Keep separate setups on separate lines. Check both notes'
+IDs and carry properties before offering the action and again before writing. If a value is wrong,
+name the file and leave both notes unchanged. Write the links and lines in one act. Its Undo removes
+both and keeps unrelated edits.
+
+When Splat cannot read a plan’s fight links, name the note and the property to check.
+Keep the warning with the Add strip in **Events**, even with no rows. Hide the planned fights
+and their actions in this note. Keep its events, groups, rests and editor available.
+Journey checks still work, but cannot add a fight to this plan until its links can be read.
 
 **Delete session.** The act is in the session's menu and in its row's menu. One file goes to the Trash at once,
 and the result says what stays (its fights and recordings) with an Undo. Splat asks first when several files
@@ -4370,7 +4438,9 @@ and date lines hide above the body; Source shows them. Every other line shows as
 during play: the plan, and a heading with no words below it.
 
 **Images.** An image from the clipboard, a drop or the `/` command goes into the campaign as a file, where
-Obsidian keeps the vault's attachments, else beside the note. PNG, JPEG and WebP are accepted, by content, not
+Obsidian keeps the vault's attachments, else beside the note. If another campaign owns that folder, use the
+note’s folder. Do not embed an image from the other campaign or remove it on Undo.
+PNG, JPEG and WebP are accepted, by content, not
 by name. The embeds of one act are one edit. The result's Undo removes the embed and the file while both are as
 Splat wrote them. An image that the campaign already holds is embedded with no copy.
 The DM can keep working while the files load. If the note, page, words or selection change, or the
@@ -4508,8 +4578,23 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
 
 - **Fight.** The row shows the roster and the [difficulty](#the-encounter-ledger-and-editor). **Start fight** is primary on the first
   planned fight. A saved fight offers **Resume fight**; **Start another fight** and **Delete the saved fight** are
-  in the menu. An open run shows its state and offers the way back on one row: the first plan line of its
-  encounter during setup, then its event. Another plan of the same encounter keeps its roster and **Start fight**.
+  in the menu. Number repeated fights in plan order on both **Events** and the DM screen.
+  **Setup** and **Resume fight** stay with the chosen line until the fight has an event. Then the event
+  offers the way back. **Start another fight** on that row also completes the row at round one.
+  A fight started without choosing a line uses the first line for its encounter that has no setup.
+  Use that line for its travel day and for completion. If every line has a setup, take no day
+  and complete no line. Keep that decision at round one. Deleting an older setup or
+  moving a line cannot transfer a completed fight to a different line. Undo of round one releases
+  the automatic choice. Redo restores it. Other lines keep their own actions.
+  Ignore ticks in the line and its directions. Edits keep a fight that appears just once in the
+  whole plan and has no travel mark or block ID. A repeated fight needs the same line, even if
+  only one is left to play. Another line keeps its roster and **Start fight**.
+  Each **Carry over** keeps **Resume fight** on the matching or newly inserted link. A completed parent,
+  a heading or a played fight on the same line can drop out. The other links keep their
+  own state. Playing the copied fight takes only its line, even after another carry.
+  Starting in a different session without carrying the plan takes neither session’s line.
+  A continuation can use an exact match in that session only if the line has no setup of its own.
+  The fallback for a single edited line applies only within the plan that chose the fight.
   An open row lists the members. An encounter with only its party says `No creatures yet.` and has
   **Edit** in place of **Start fight**, which is then in its menu.
 - **Played fight.** The row shows the outcome and the last round, then on opening the party's HP, the log, where
@@ -4574,8 +4659,8 @@ Where the search has less than 160 px, the kinds become one menu button. With no
 the list ends.
 Beside its title, a row shows each fact whole or not at all. A warning has its own line below the title. It
 comes and goes when the DM leaves `How long`, and never between a press and its release. So the rows below stay
-in place as the DM types, and a press meets the row under it. The row of the open event stays whole when the line
-comes.
+in place as the DM types, and a press meets the row under it. If the row was fully visible, keep it
+whole when the warning appears, even when the press opens another event.
 Use `No session` in both the filter and the event. Explain on the empty page that days count story time.
 The search reads titles, places, notes, results and checks. The Timeline prepares its index in the background
 when the page opens. While that work is in progress, a search shows `Searching events…` and keeps the total
@@ -4636,9 +4721,11 @@ Size **Roll all** to its words. Explain that earlier rolls stay only once there 
 The form and the **Events** row show one line for each check. Before the first day, use
 `At departure` or `After 8 hours`. Once the clock starts, use `Day 3` or `Day 3, 08:00`. The DM rolls it,
 types a roll, or rolls all empty lines. A result that links an encounter or a group offers **Plan “<name>”**,
-which adds it to the plan of the journey's session. Splat rolls and offers; it never plans or starts a fight
-itself. After a change of the length, a result with no line stays under `Outside this journey now` until the DM
-clears it. A journey of more than 31 checks must be split.
+which adds it to the plan of the journey's session. Each check can have one pending line for that fight.
+A group has one row. Add a fight before the first one still to come, ahead of its whole scene when nested.
+In **Events**, keep the journey open and give the new row's main action the keyboard.
+Splat only plans or starts a fight when the DM asks. After a change of the length, a result with no line
+stays under `Outside this journey now` until the DM clears it. Split a journey with more than 31 checks.
 
 **Order and delete.** **Move up** and **Move down** (Alt+Up, Alt+Down) or **Place after** change the
 order. While filters hide the next event, the act waits and says so. Text that the DM indented below an event in
@@ -4719,7 +4806,8 @@ one session that every tile reads:
   waits. In play it shows only while it has one of these. Under 640 px, beside a panel, the bar leaves out the date. The section of
   play stands in the [Current section tile](#current-section-tile), not in the bar.
 - When play cannot start, a line under the bar says why, with **Open Session**. When two files claim the session,
-  it names both. A note that is gone has no words in the tiles.
+  it names both. When a file goes away, the tiles and Notes keep using that session's open draft.
+  Without a draft the tiles have no words.
 - A note that waits for the DM's choice (its file changed or moved, or cannot be written) stops only what writes in
   that file. Play, a fight and a recording start and end. The tiles show and change the draft, also when they tick
   a task. The message at the foot of each page has the choices. An act of Splat on the note, such as the tick of a
@@ -4728,8 +4816,11 @@ one session that every tile reads:
   section where play ended.
 - **Open note**, **Open Session** and the plan go to the session in the bar, in place of what the Session page
   showed. A form with words stays a draft. While another note waits for a choice, **Open note** says so and stays.
-  The page of a session whose file is gone names the session and says so.
-- The Fights tile, the bar, `⋯` and **Start fight** in Lookup start a fight by one act (`screen::start_fight`). Before
+  When the note and its draft are both missing, **Open Session** appears under the bar or in Notes
+  while that panel is open. Both go to the missing session. A single message names the session and folder,
+  offers **Open folder** and **Back to DM screen**, and says how to refresh.
+- The Fights tile, the bar, `⋯` and **Start fight** in Lookup start a fight by one act (`screen::start_fight`)
+  unless the [session choice](#preparing-a-session) comes first. Before
   play it takes the session of the bar in play, at the section on the screen, and the page of the fight says
   `Play of “…” started.` Splat reads the folder again at the press, and **Continue fight** asks the Timeline.
   When play or the fight cannot start, or the fight stays ended, nothing changes, and the result says why.
@@ -5203,6 +5294,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   the DM set, then the text. The lines, numbers and sides are those of the preview in Encounters.
 - A plan line that names two files says `2 files match:` with the paths in hover, has no link, and offers
   `Open Session`.
+- If a note’s fight links cannot be read, show the file and **Open Session** above the other rows.
+  Keep the fights with Timeline events and the groups.
 - With no line at all, say `No upcoming fights or groups.` and offer `Open Session`. When the session's file
   cannot be read, name it.
 
@@ -5405,8 +5498,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   their place, and its Undo gives them back. They stay when the DM deletes the fight or takes back the
   rest that they came after. The next fight is still newer: `Book::next_order` starts above each order that a
   number remembers. A counted rest waits while its session is still to come (`Sessions::is_to_come`), and then takes
-  its order (`Book::play`). Party and the setup of a fight count the rests that the play of the session on the page
-  would order (`Sessions::ordered_with`), so both show the number that Play gives. When the sheet can change again, the
+  its order (`Book::play`). Party counts the rests that playing the current session would order
+  (`Sessions::ordered_by`). Setup uses the same rule for the session in its header. When the sheet can change again, the
   layer shows both numbers with `Send Splat’s value` and `Use D&D Beyond’s value`.
 - `Story::start` in `crates/campaign/src/party_hp.rs` gives each player’s
   [starting HP](sessions-and-timeline.md#starting-hp-and-rests). The story has the fights and the rests

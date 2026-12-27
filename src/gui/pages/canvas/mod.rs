@@ -21,7 +21,7 @@ use crate::places::{CanvasTarget, CardVisit};
 use crate::sessions::page::Panel;
 use crate::world::{
     files::{Files, Note},
-    texts::DraftUse,
+    texts::{DraftPart, DraftUse},
 };
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
@@ -340,7 +340,7 @@ impl State {
         self.active.open.iter().flat_map(|(name, tab)| {
             let labels = tab.labels.iter().filter(|form| form.unfinished());
             labels.map(move |form| DraftUse {
-                label: Some(form.words.to_string()),
+                part: DraftPart::Label(form.words.to_string()),
                 // With the saved words: an emptied label is an edit too.
                 ..DraftUse::in_file(
                     format!("Canvases/{name}.canvas"),

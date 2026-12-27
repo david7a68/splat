@@ -505,7 +505,28 @@ fn the_due_tile_is_the_trackers_due_list() {
     click_in(&mut shell, "due", "Done: Bell");
     shell.click("Undo: Bell done");
     shell.expect_tile_text("due", "Done applies no changes", "Undo ticks nothing");
+
+    // A second copy of the rejected change needs a fresh choice. A later read
+    // cannot clear the question, and Done must do exactly what the tile says.
+    let line = ">       - {tracker: favor, add: 1}\n";
+    let double = original.replacen(line, &line.repeat(2), 1);
+    let again = "Choose the changes again.";
+    for note in [&double, &original] {
+        changed(&mut shell, note);
+        shell.expect_tile_text("due", again, "the number of copies changed");
+        shell.expect_tile_text("due", "Done applies no changes", "no +1 was accepted");
+    }
+    shell.capture("screen-due__choose-again__1920x1080");
+    let before = value(&mut shell, "favor", None);
+    click_in(&mut shell, "due", "Done: Bell");
+    assert_eq!(shell.due_count(), 0);
+    assert_eq!(value(&mut shell, "favor", None), before);
+    shell.click("Undo: Bell done");
+    shell.expect_tile_text("due", again, "Undo restores the pending choice");
+    shell.expect_tile_text("due", "Done applies no changes", "the +1 stays off");
     shell.click("Crowd Favor +1");
+    shell.expect_tile_text("due", "Done applies Crowd Favor +1", "a fresh choice");
+    shell.expect_absent(again, "the DM chose");
     shell.press("ctrl-t alt-2 down tab tab enter");
     let favor = |shell: &mut Shell| value(shell, "favor", None);
     assert_eq!((shell.due_count(), favor(&mut shell)), (0, 1), "Done");

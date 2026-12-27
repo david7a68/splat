@@ -1,7 +1,7 @@
 //! What the session's note cannot do in its own lines: the Add strip, the session's events, then
 //! the fights and groups of its plan, in the order of the note.
 use super::{id, with_plan};
-use crate::encounter_run::{SavedRunInfo, Standing};
+use crate::encounter_run::{PlanPlace, SavedRunInfo, Standing};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::timeline::{self, checks, detail, notes};
 use crate::gui::theme::{self, Density, L, S, Type, TypeFace as _, XS, colors};
@@ -53,7 +53,9 @@ impl Drawn {
 type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 fn go(cx: &Context<SplatRoot>, to: PlanAct) -> Press {
-    Box::new(kit::clicked(cx, move |root| root.app.plan_act(to.clone())))
+    Box::new(kit::clicked(cx, move |root| {
+        super::fight::plan(root, to.clone())
+    }))
 }
 
 /// A click that changes the plan.
@@ -134,10 +136,17 @@ pub(super) fn render(
         });
         kit::v_flex().child(heading).children(lines)
     });
-    let empty = lines.is_empty() && scene.is_none();
+    let problem = rows.fight_problem().map(|why| {
+        kit::Message::new(
+            kit::Tone::Warning,
+            format!("Planned fights are hidden. {why}"),
+        )
+        .small()
+    });
+    let empty = lines.is_empty() && scene.is_none() && problem.is_none();
     // The note scrolls to the new task on Enter. Its field stays at the Add
     // strip, even when Events and the note share a scroll.
-    let head = head.children(scene);
+    let head = head.children(scene).children(problem);
     let empty = empty.then(|| {
         let first = match carry {
             true => "Choose Carry over to bring in last time’s notes.",
@@ -658,16 +667,23 @@ impl Draw<'_> {
         cx: &Context<SplatRoot>,
     ) -> kit::Button {
         let words = match (&to, &self.plan.open_fight) {
-            (PlanAct::Resume(_), _) => crate::encounters::RESUME_FIGHT,
+            (PlanAct::Resume(..), _) => crate::encounters::RESUME_FIGHT,
             (PlanAct::BackToRun, Some(open)) => open.back,
             _ => "Start fight",
         };
         let first = std::mem::take(&mut self.primary);
-        kit::Button::primary_when(first, id(format!("plan-start-{key}")), words)
+        kit::Button::primary_when(first, id(format!("plan-action-{key}")), words)
             .icon(icons::RUN)
             .name(format!("{words}: {name}"))
             .density(Density::Read)
             .on_click(go(cx, to))
+    }
+
+    fn start(path: &str, place: Option<PlanPlace>) -> PlanAct {
+        match place {
+            Some(place) => PlanAct::StartPlanned(path.to_owned(), place),
+            None => PlanAct::StartFight(path.to_owned()),
+        }
     }
 
     /// `Start another fight` and `Delete the saved fight`.
@@ -675,13 +691,14 @@ impl Draw<'_> {
         &self,
         saved: &SavedRunInfo,
         path: Option<&str>,
+        place: Option<PlanPlace>,
         cx: &Context<SplatRoot>,
     ) -> Vec<kit::MenuItem> {
         let another = path.map(|path| {
             kit::MenuItem::new(crate::encounters::START_ANOTHER_FIGHT)
                 .icon(icons::RUN)
                 .blocked((self.plan.fight_blocked)(saved.source, None))
-                .on_click(go(cx, PlanAct::StartFight(path.to_owned())))
+                .on_click(go(cx, Self::start(path, place)))
         });
         let delete = saved.id.map(|_| {
             let run = saved.target();
@@ -744,11 +761,11 @@ impl Draw<'_> {
         } else if let Some(saved) = saved {
             let fight = event.run.and_then(|run| self.plan.fight_of_run.get(&run));
             let path = fight.map(|&at| self.plan.fights[at].path.as_str());
-            items.extend(self.saved_items(saved, path, cx));
+            items.extend(self.saved_items(saved, path, None, cx));
             let target = saved.target();
             let why = (self.plan.fight_blocked)(saved.source, Some(&target));
             let resume = self
-                .fight_button(&key, &label, PlanAct::Resume(target), cx)
+                .fight_button(&key, &label, PlanAct::Resume(target, None), cx)
                 .blocked(why);
             actions.push(resume.into_any_element());
         } else if let Some((file, run)) = ended.and_then(|file| Some((file, file.id?))) {
@@ -902,8 +919,9 @@ impl Draw<'_> {
             kit::text::with_strong(words, strong).into_any_element()
         };
         let path = fight.path.as_str();
-        let mut items =
-            saved.map_or_else(Vec::new, |saved| self.saved_items(saved, Some(path), cx));
+        let mut items = saved.map_or_else(Vec::new, |saved| {
+            self.saved_items(saved, Some(path), shown.place.clone(), cx)
+        });
         let edit = kit::MenuItem::new("Edit encounter").icon(icons::EDIT);
         items.push(edit.on_click(go(cx, PlanAct::EditEncounter(fight.id))));
         items.push(remove);
@@ -911,13 +929,13 @@ impl Draw<'_> {
         let why = (plan.fight_blocked)(fight.id, target.as_ref());
         let to = match target {
             _ if running => PlanAct::BackToRun,
-            Some(target) => PlanAct::Resume(target),
-            None => PlanAct::StartFight(path.to_owned()),
+            Some(target) => PlanAct::Resume(target, shown.place.map(|place| place.session)),
+            None => Self::start(path, shown.place),
         };
         let button = if bare {
             let start = kit::MenuItem::new("Start fight").icon(icons::RUN);
             items.insert(0, start.blocked(why).on_click(go(cx, to)));
-            action(format!("plan-fight-edit-{}", line.key), "Edit")
+            action(format!("plan-action-{}", line.key), "Edit")
                 .name(format!("Edit encounter {}", line.name))
                 .on_click(go(cx, PlanAct::EditEncounter(fight.id)))
         } else {
@@ -966,7 +984,7 @@ impl Draw<'_> {
         let act = if joins {
             let item = kit::MenuItem::new("Edit group").icon(icons::EDIT);
             items.push(item.blocked(blocked).on_click(edit));
-            action(format!("plan-group-join-{key}"), "Add to fight…")
+            action(format!("plan-action-{key}"), "Add to fight…")
                 .icon(icons::ADD)
                 .name(format!("Add {name} to fight"))
                 .blocked(join_blocked)
@@ -976,7 +994,7 @@ impl Draw<'_> {
                 true => "Edit",
                 false => "Edit group",
             };
-            action(format!("plan-group-edit-{key}"), word)
+            action(format!("plan-action-{key}"), word)
                 .name(format!("Edit group {name}"))
                 .blocked(blocked)
                 .on_click(edit)
@@ -1030,6 +1048,10 @@ fn plan_rows(
             Some(Reveal::File(file)) => row_of(file),
             reveal => reveal,
         };
+        let command = match &reveal {
+            Some(Reveal::Check(name, mark)) => rows.check_key(name, mark),
+            _ => None,
+        };
         let count = events.len() + rows.list.len();
         if matches!(reveal, Some(Reveal::AfterRemoval(_))) && count == 0 {
             kit::pane_step::request(id("plan-add-fight-button"), window, cx);
@@ -1056,6 +1078,7 @@ fn plan_rows(
                 Some(Reveal::Row(key) | Reveal::Focus(key)) => *key == line.key,
                 Some(Reveal::Added) => slot + 1 == count,
                 Some(Reveal::File(_)) => false,
+                Some(Reveal::Check(..)) => command.as_ref() == Some(&line.key),
                 Some(Reveal::AfterRemoval(at)) => {
                     kit::pane_step::neighbor(*at, count) == Some(slot)
                 }
@@ -1063,7 +1086,9 @@ fn plan_rows(
             };
             if asked && !matches!(reveal, Some(Reveal::Row(_))) {
                 // An ambiguous file has a static title and only a menu.
-                let part = if line.title.is_some() {
+                let part = if command.is_some() {
+                    "action"
+                } else if line.title.is_some() {
                     "menu-button"
                 } else {
                     "row"
@@ -1182,8 +1207,7 @@ fn travel_block(
     let field =
         detail::event_field(&key, "How long", |event| &mut event.duration, length, cx).focus(focus);
     let length = detail::length_field(field, &event.duration, travel::span(start, &event.duration));
-    let plans = |name: &str| rows.plans(name);
-    let block = checks::render_in(root, checks::Host::Plan, &key, (&tables, &plans), cx);
+    let block = checks::render_in(root, checks::Host::Plan, &key, (&tables, rows), cx);
     kit::v_flex()
         .pt(XS)
         .child(length)
@@ -1200,9 +1224,13 @@ fn fight_block(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let (fight, party, path) = with_plan(root, |sessions, _, _, plan| {
-        let path = plan.saved_runs.unique(run).map(|row| row.path.clone());
-        (sessions.played_fight(run, plan), plan.party.to_vec(), path)
+    let (fight, party, action) = with_plan(root, |sessions, _, _, plan| {
+        let action = plan.saved_runs.unique(run).map(|row| match row.standing {
+            Standing::Unfinished => PlanAct::Resume(row.target(), None),
+            Standing::Ended => PlanAct::WholeRun(row.path.clone()),
+        });
+        let fight = sessions.played_fight(run, plan);
+        (fight, plan.party.to_vec(), action)
     })?;
     let fight = match &*fight {
         Ok(fight) => fight,
@@ -1262,8 +1290,8 @@ fn fight_block(
         .on_toggle(kit::on_edit(cx, |root: &mut SplatRoot, open: &bool| {
             root.app.sessions.plan_view().show_log = *open;
         }));
-    let whole = kit::Link::new(id(format!("plan-fight-run-{key}")), "Whole run")
-        .on_click(go(cx, PlanAct::WholeRun(path?)));
+    let whole =
+        kit::Link::new(id(format!("plan-fight-run-{key}")), "Whole run").on_click(go(cx, action?));
     let line = kit::Link::new(id(format!("plan-fight-timeline-{key}")), "Timeline")
         .on_click(go(cx, PlanAct::OpenEventOnTimeline(key.to_owned())));
     let links = [log.into_any_element(), whole.into_any_element()];
@@ -1300,14 +1328,11 @@ fn scene_field(sessions: &mut Sessions, cx: &mut Context<SplatRoot>) -> Option<A
         .on_pick(move |root, pick, _, cx| {
             let field = root.app.sessions.scene_field();
             let typed = field.filter(|(owner, _)| *owner == session);
-            let Some(typed) = typed.map(|(_, words)| words.trim_end().to_owned()) else {
+            let Some(typed) = typed.map(|(_, words)| words.to_owned()) else {
                 return kit::Answer::Took;
             };
-            match crate::gui::links::picked(root, pick) {
-                Ok(link) => {
-                    let words = format!("{typed} {link}").trim_start().to_owned();
-                    root.app.sessions.type_scene(session, words);
-                }
+            match crate::gui::links::picked_scene(root, pick, session, typed) {
+                Ok(words) => root.app.sessions.type_scene(session, words),
                 Err(why) if !why.is_empty() => {
                     root.app.sessions.plan_view().link_error = Some(why);
                 }

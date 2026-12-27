@@ -52,6 +52,144 @@ fn library_entry(shell: &mut Shell, name: &str) {
     shell.click_starting(&format!("{name} · "));
 }
 
+/// A fresh sheet goes through the same reader as combat sync, including its content hash.
+fn change_roll(shell: &mut Shell, roll: &str, change: impl FnOnce(&mut serde_json::Value)) {
+    shell.right_click(roll);
+    shell.expect_unclipped("Roll with advantage");
+    let mut source = shell.read_app(|app| app.party.sheet("9100001").unwrap().source.clone());
+    change(&mut source.computed);
+    let sheet = splat::character::EntitySnapshot::from_beyond(
+        source.raw,
+        source.computed,
+        &source.campaign_id,
+        &source.character_id,
+        source.raw_fetched_at + 1,
+        source.fetched_at + 1,
+    )
+    .unwrap();
+    shell.update_app(|app| app.party.take_read(sheet));
+    shell.settle();
+}
+
+fn raise_strength(sheet: &mut serde_json::Value) {
+    let strength = &mut sheet["abilities"][0];
+    assert_eq!(strength["name"], "str");
+    strength["score"] = 20.into();
+    strength["modifier"] = 5.into();
+    strength["save"] = 8.into();
+}
+
+#[test]
+fn lookup_keeps_the_keyboard_when_a_roll_changes() {
+    let searches = ["setup", "running", "ended", "find"].map(|stage| {
+        let mut shell = Shell::new("run-lookup-roll", Seed::Campaign);
+        connected(&mut shell);
+        if stage == "setup" {
+            start(&mut shell, SHRINE);
+            assert_eq!(phase(&mut shell), Phase::Setup);
+        } else {
+            open_saved(&mut shell, RUN);
+            if stage == "ended" {
+                shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
+                assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
+            } else {
+                assert_eq!(phase(&mut shell), Phase::Running);
+                shell.replace_in("Amount", "9");
+            }
+        }
+        shell.press("ctrl-k");
+        shell.expect_index();
+        shell.type_text(HERO);
+        shell.press("enter");
+        shell.expect_entry(HERO, "the linked player in Lookup");
+        if stage == "find" {
+            shell.press("ctrl-f");
+            shell.expect_focus("Find");
+            shell.type_text("str");
+        } else {
+            shell.click(crate::lookup::SEARCH_NAME);
+            shell.press("end");
+            shell.expect_focus(crate::lookup::SEARCH_NAME);
+        }
+        change_roll(&mut shell, "Strength +4", raise_strength);
+        shell.expect_unclipped("Strength +5");
+        shell.expect_no_target("Roll with advantage", "the roll changed");
+        shell.capture(&format!("run-lookup-roll__{stage}__1200x800"));
+        if stage == "find" {
+            shell.type_text("c");
+            assert_eq!(
+                shell.read_run(|run| run.page.panel),
+                Panel::Reference,
+                "typing in Find must keep Conditions closed"
+            );
+            shell.expect_focus("Find");
+            shell.press("ctrl-a ctrl-c");
+            shell.expect_clipboard("strc", "the letter continues the same Find query");
+            assert_eq!(amount(&mut shell), "9");
+            shell.press("escape");
+            shell.click(crate::lookup::SEARCH_NAME);
+            shell.press("end");
+        } else if stage == "running" {
+            shell.type_text("c");
+            assert_eq!(
+                (shell.lookup_query(), shell.read_run(|run| run.page.panel)),
+                (format!("{HERO}c"), Panel::Reference),
+                "the letter edits the search instead of opening Conditions"
+            );
+            assert_eq!(amount(&mut shell), "9");
+            shell.press("backspace");
+            assert_eq!(shell.lookup_query(), HERO);
+        }
+        shell.press("backspace");
+        shell.lookup_query()
+    });
+    assert_eq!(searches, ["Brannoch Val"; 4], "Backspace edits the search");
+}
+
+#[test]
+fn an_arrow_at_the_end_of_the_roster_leaves_the_keyboard_on_the_heading() {
+    let edges = [(HERO, "up", "down"), (CASTER, "down", "up")];
+    let hits = edges.map(|(name, out, back)| {
+        let mut shell = Shell::new("run-roll-edge", Seed::Campaign);
+        connected(&mut shell);
+        open_saved(&mut shell, RUN);
+        shell.click(name);
+        shell.press("ctrl-k");
+        shell.expect_index();
+        crate::gui::pages::lookup::tests::read(&mut shell, HERO);
+        shell.replace_in("Amount", "9");
+        shell.expect_focus("Amount");
+        change_roll(&mut shell, "Strength +4", raise_strength);
+        shell.expect_unclipped("Strength +5");
+        shell.expect_no_target("Roll with advantage", "the roll changed");
+        shell.expect_focus(&format!("Selected: {name}"));
+        let heading = shell.read_window(gpui::Window::focused);
+        let life = |shell: &mut Shell| {
+            let row = row(shell, name);
+            row.hp().unwrap() + row.temporary_hp
+        };
+        let before = life(&mut shell);
+        shell.press(out);
+        shell.capture(&format!("run-roll-edge__{out}__1200x800"));
+        shell.press("enter");
+        assert_eq!(selected(&mut shell), name);
+        let hit = (
+            before - life(&mut shell),
+            amount(&mut shell),
+            shell.read_window(gpui::Window::focused) == heading,
+        );
+        shell.press(back);
+        assert_ne!(selected(&mut shell), name, "the other arrow moves");
+        shell.expect_focus("Amount");
+        hit
+    });
+    assert_eq!(
+        hits,
+        [(0, "9".to_owned(), true), (0, "9".to_owned(), true)],
+        "an arrow that cannot move must not give Enter to Amount"
+    );
+}
+
 #[test]
 fn an_attack_goes_from_its_tile_to_the_log() {
     let mut shell = Shell::new("run-rolls", Seed::Campaign);
@@ -367,6 +505,85 @@ fn an_attack_goes_from_its_tile_to_the_log() {
         "Enter in the menu must not deal damage"
     );
     assert_eq!(armed(&mut shell), Some(Mode::Normal));
+
+    // The player's attack changes, then leaves the sheet altogether. In both
+    // cases Enter was for the menu that just closed, even with damage ready.
+    shell.press("escape");
+    shell.click_through(&[HERO, "id:run-sheet-pages-Actions"]);
+    let ready = |shell: &mut Shell| {
+        shell.replace_in("Amount", "9");
+        shell.expect_focus("Amount");
+    };
+    let heading = format!("Selected: {HERO}");
+    let enter = |shell: &mut Shell| {
+        shell.expect_no_target("Roll with advantage", "the roll changed");
+        shell.expect_focus(&heading);
+        assert_eq!(selected(shell), HERO);
+        assert_eq!(amount(shell), "9");
+        let before = hp(shell, HERO);
+        shell.press("enter");
+        (before - hp(shell, HERO), amount(shell), armed(shell))
+    };
+    let [changed, removed] = [Some(6), None].map(|bonus| {
+        let bow = shell.target_starting("Heavy Crossbow");
+        ready(&mut shell);
+        change_roll(&mut shell, &bow, |sheet| {
+            let attacks = sheet["attacks"].as_array_mut().unwrap();
+            assert_eq!(attacks.last().unwrap()["name"], "Heavy Crossbow");
+            if let Some(bonus) = bonus {
+                attacks.last_mut().unwrap()["toHit"] = bonus.into();
+            } else {
+                attacks.pop();
+            }
+        });
+        let shown = shell.read_run(|run| {
+            let chips = run.chips(run.panel_row());
+            chips.into_iter().find_map(|chip| match chip.link {
+                RollLink::D20 { label, bonus, .. } if label == "Heavy Crossbow" => Some(bonus),
+                _ => None,
+            })
+        });
+        assert_eq!(shown, bonus, "the fight took the new sheet");
+        enter(&mut shell)
+    });
+    shell.capture("run-rolls-sync__attack-removed__1200x800");
+
+    // A number in Lookup rolls outside the fight, but Amount can still have the keyboard.
+    shell.press("ctrl-k");
+    shell.expect_index();
+    crate::gui::pages::lookup::tests::read(&mut shell, HERO);
+    ready(&mut shell);
+    change_roll(&mut shell, "Strength +4", raise_strength);
+    shell.expect_unclipped("Strength +5");
+    let lookup = enter(&mut shell);
+    let safe = (0, "9".to_owned(), None);
+    assert_eq!(
+        [changed, removed, lookup],
+        [safe.clone(), safe.clone(), safe],
+        "Enter for a changed or removed roll must not deal damage"
+    );
+    shell.expect_focus(&heading);
+    shell.capture("run-rolls-sync__lookup-number__1200x800");
+    // The DM can inspect the new roll and return to the same heading.
+    shell.right_click("Strength +5");
+    shell.expect_unclipped("Roll with advantage");
+    shell.press("escape");
+    shell.expect_focus(&heading);
+    shell.press("enter space");
+    assert_eq!(selected(&mut shell), HERO);
+    assert_eq!(amount(&mut shell), "9");
+    shell.press("escape");
+    assert!(!shell.lookup_open());
+    // Closing the menu deliberately gives the keyboard back to Amount.
+    shell.press("a");
+    shell.expect_focus("Amount");
+    let sword = shell.target_starting("Longsword");
+    shell.right_click(&sword);
+    shell.press("escape");
+    shell.expect_focus("Amount");
+    let before = hp(&mut shell, HERO);
+    shell.press("enter");
+    assert!(hp(&mut shell, HERO) < before);
 }
 
 #[test]

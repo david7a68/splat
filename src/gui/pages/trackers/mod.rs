@@ -888,9 +888,9 @@ fn due_row(
     if !row.other_results.is_empty() {
         block = block.child(results(&row.other_results, None));
     }
-    for (slot, (words, tick)) in row.checks.iter().enumerate() {
+    for (words, tick) in &row.checks {
         let on = trackers.ticked(tick);
-        let check = id(&format!("check-{slot}"));
+        let check = id(&format!("check-{:?}", tick.1));
         let focus = stop(&check, true, window, cx);
         let tick = tick.clone();
         let checkbox = kit::Checkbox::new(check, words.clone(), on)

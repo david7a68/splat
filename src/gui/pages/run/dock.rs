@@ -135,6 +135,7 @@ pub(super) fn render(
     };
     let title_width = measure::width(window, Type::Title, &title);
     let name = kit::text::one_line(Type::Title, ink, title.clone());
+    let name = kit::roll_link::fight_heading(name, window, cx);
     let name = kit::target(name.flex_1(), format!("Selected: {title}"));
     let first = kit::h_flex()
         .gap(theme::XS)

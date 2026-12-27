@@ -211,6 +211,12 @@ pub(crate) fn session_file(shell: &mut Shell) -> std::path::PathBuf {
     shell.read_app(|app| app.sessions.gv_selected_note().unwrap().path.clone())
 }
 
+/// Valid properties, but text where the map of carried fight links belongs.
+pub(crate) fn bad_fight_links(text: &str) -> String {
+    crate::content_workspace::patch_fields(text, &[("carried_fights", Some("my notes".into()))])
+        .unwrap()
+}
+
 /// A sync tool has moved a run file or its folder outside Splat.
 pub(crate) fn move_run_outside(from: &std::path::Path, to: &std::path::Path) {
     std::fs::rename(from, to).expect("an outside move of a run fixture");
@@ -5453,6 +5459,52 @@ fn a_pasted_image_has_its_own_undo() {
     assert_eq!(std::fs::read(folder.join(&second)).unwrap(), edited);
     assert!(!folder.join(format!("Pasted image {stamp} 2.webp")).exists());
     shell.capture("session-image-busy__1200x800");
+    shell.click("id:older-results");
+    shell.click(&format!("Undo add “{first}”"));
+    shell.expect_note(&left, "Undo the first of the quick pastes");
+    assert!(!folder.join(&first).exists());
+
+    // The vault's attachment folder can change campaigns between Paste and Undo.
+    outside::create(
+        campaign.join(".obsidian/app.json"),
+        r#"{"attachmentFolderPath":"Old"}"#,
+    )
+    .unwrap();
+    let old = campaign.join("Old");
+    let owner = old.join("Game.md");
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Webp, bytes[0].to_vec());
+    shell.clip(gpui::ClipboardItem::new_image(&image));
+    shell.end_of_note();
+    shell.press("ctrl-v");
+    let with_map = format!("{left}![[Old/{first}]]");
+    shell.expect_note(&with_map, "the chosen folder is available");
+    std::fs::write(
+        &owner,
+        crate::library::note_text("Other", "campaign", Some("other")),
+    )
+    .unwrap();
+    let undo = format!("Undo add “{first}”");
+    shell.click(&undo);
+    shell.expect_note(
+        &with_map,
+        "Undo must keep the other campaign’s image and its embed",
+    );
+    assert_eq!(std::fs::read(old.join(&first)).unwrap(), bytes[0]);
+    shell.expect_contains(&format!("Old/{first} belongs to another campaign"));
+    shell.capture("session-image__other-campaign__1200x800");
+    let address = url::Url::from_file_path(old.join(&first)).unwrap();
+    shell.end_of_note();
+    shell.clip(gpui::ClipboardItem::new_string(address.to_string()));
+    shell.press("ctrl-v");
+    shell.expect_note(&with_map, "no broken link to a hidden image");
+    shell.clip(gpui::ClipboardItem::new_image(&image));
+    shell.press("ctrl-v");
+    shell.expect_note(
+        &format!("{with_map}![[{inside}/{first}]]"),
+        "paste beside the note instead",
+    );
+    assert_eq!(std::fs::read(folder.join(&first)).unwrap(), bytes[0]);
+    assert!(!old.join(&second).exists());
 }
 
 #[test]
@@ -6698,6 +6750,14 @@ fn many_notes_of_a_vault_become_sessions() {
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     assert_eq!(shell.read_app(|app| app.sessions.in_play()), None);
     shell.capture("vault-many__fight-waits__1200x800");
+    shell.click_through(&["Encounters", "Resume fight for Bridge Ambush"]);
+    assert_eq!(shell.read_app(|app| app.sessions.in_play()), None);
+    assert!(
+        !shell.read_app(|app| app.encounters.has_run()),
+        "the ledger must wait too"
+    );
+    shell.expect_contains(WAIT_FOR_UNDO);
+    shell.capture_step("vault-many__ledger-waits");
     shell.show_page(Page::Sessions);
     finish(&mut shell);
     assert_eq!(sessions(&mut shell), 0);
@@ -6794,7 +6854,7 @@ fn undo_use(shell: &mut Shell, then: impl FnOnce(&mut Sessions)) -> Option<Strin
             .id;
         let why = crate::design::acts::undo(sessions, |sessions| &mut sessions.acts, id);
         // Start the write before the next keystroke, as the app does after dispatch.
-        sessions.answer_identity_undo(&mut root.app.timeline);
+        sessions.answer_identity_undo(&mut root.app.timeline, || root.app.encounters.saved_runs());
         let why = why.or_else(|| {
             sessions
                 .acts

@@ -4,7 +4,11 @@ use super::*;
 use crate::lookup::{ContentIndex, NoteFile, Written, WrittenIn};
 use crate::sessions::{NewName, NoteUndo};
 use crate::timeline::page::SessionLink;
-use crate::world::{Go, files::note_by_path, texts::DraftUse};
+use crate::world::{
+    Go,
+    files::note_by_path,
+    texts::{DraftPart, DraftUse},
+};
 use splat::content::links::{Inside, fold, with_edits};
 use splat::content::written::keep_leads;
 use splat_content_ui::library::{LISTED_NAMES, name_list};
@@ -352,16 +356,31 @@ impl Sessions {
         note.map_or_else(String::new, |note| crate::sessions::path_name(&note.path))
     }
 
-    /// The unsaved words of the session notes and of the Timeline's events.
-    pub fn draft_uses(&self, root: &Path, book: &Book) -> Vec<DraftUse> {
+    /// Unsent notes, forms, scenes and Timeline events that a file action must leave alone.
+    pub fn draft_uses(&mut self, root: &Path, book: &Book) -> Vec<DraftUse> {
         let of = |path: &Path, words: String| {
             DraftUse::in_file(crate::world::indexed_path(root, path), words)
         };
-        let drafts = self.draft.iter().chain(&self.template_draft);
-        let drafts = drafts.filter(|draft| draft.unsaved());
+        let drafts = self.edited_files().filter(|(_, draft)| draft.unsaved());
         let mut uses: Vec<_> = drafts
-            .map(|draft| of(&draft.path, draft.body.as_str().to_owned()))
+            .map(|(_, draft)| of(&draft.path, draft.body.as_str().to_owned()))
             .collect();
+        // A parked form can outlive a move. Resolve each owner in the current folder.
+        self.note_places();
+        let session = |id: Option<Uuid>, words: String| {
+            let at = id.and_then(|id| self.place_of(id));
+            let path = at.map_or(Path::new(""), |at| &self.notes[at].path);
+            of(path, words)
+        };
+        let scenes = self.scene_drafts.texts();
+        uses.extend(scenes.map(|(id, words)| DraftUse {
+            part: DraftPart::Scene(id),
+            ..session(Some(id), words.to_owned())
+        }));
+        uses.extend(self.unsent_forms().map(|form| {
+            let words = format!("{}\n{}\n{}", form.title, form.date, form.number);
+            session(form.owner(), words)
+        }));
         let path = book.path().unwrap_or(Path::new(timeline::FILE));
         for event in book.events() {
             if book.event_unsaved(&event.id) {

@@ -161,6 +161,7 @@ pub struct Target {
     pub path: String,
     targets: Vec<UseTarget>,
     locations: HashSet<String>,
+    undo_scene: Option<Arc<SceneLink>>,
 }
 
 impl Target {
@@ -202,6 +203,7 @@ impl Target {
             id: entry.id,
             path: entry.path.clone(),
             targets: UseTarget::of_entry(entry),
+            undo_scene: None,
         }
     }
 
@@ -250,7 +252,7 @@ impl Target {
         self.names(&uses::of_file(text, folder, None))
     }
 
-    /// `words` have no properties: the text of a note, or a card.
+    /// A note body, scene or card has links but no properties.
     pub fn linked_in_body(&self, path: &str, words: &str) -> bool {
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         self.names(&uses::of_body(words, folder, None))
@@ -265,6 +267,11 @@ impl Target {
     }
 
     pub fn in_draft(&self, draft: &texts::DraftUse) -> bool {
+        if let texts::DraftPart::Scene(id) = draft.part {
+            let undo = self.undo_scene.as_ref();
+            return !undo.is_some_and(|scene| scene.matches(id, &draft.words))
+                && self.linked_in_body(&draft.path, &draft.words);
+        }
         draft.note == Some(self.id)
             || self.at_place(&draft.words)
             || self.source(&draft.path, &draft.words)
@@ -283,8 +290,8 @@ impl Target {
         card: Option<Arc<batch::FileAct>>,
     ) -> Result<Option<batch::Change>, String> {
         let unsaved = texts.unsaved_file(Some(self), index, campaign.id, &HashSet::new());
-        if unsaved.is_some() {
-            return Err(self.draft_refusal());
+        if let Some(path) = unsaved {
+            return Err(self.draft_refusal(&path));
         }
         self.single(index)?;
         let skip = |path: &str| path == self.path || host == Some(path);
@@ -359,15 +366,20 @@ impl Target {
     ) -> Result<(), String> {
         let writes = edits.iter().copied().collect();
         match texts.unsaved_file(Some(self), index, campaign, &writes) {
-            Some(path) if path.is_empty() => Err(self.draft_refusal()),
+            Some(path) if path.is_empty() => Err(self.draft_refusal(&path)),
             Some(path) => Err(unsaved(&path)),
             None => Ok(()),
         }
     }
 
-    fn draft_refusal(&self) -> String {
+    fn draft_refusal(&self, path: &str) -> String {
+        let place = if path.is_empty() || path == self.path {
+            String::new()
+        } else {
+            format!(" in {path}")
+        };
         format!(
-            "{} stays because you have unsaved changes. Save or discard them first.",
+            "{} stays because you have unsaved changes{place}. Save or discard them first.",
             self.path
         )
     }
@@ -478,12 +490,26 @@ impl<'a> CardNote<'a> {
     }
 }
 
-/// Where the generated NPC of a new note came from; Undo gives it back.
+/// A link inserted by Create in an unsent scene. Undo restores the exact previous words.
+pub struct SceneLink {
+    pub session: Uuid,
+    pub before: String,
+    pub after: String,
+}
+
+impl SceneLink {
+    pub fn matches(&self, session: Uuid, words: &str) -> bool {
+        self.session == session && self.after == words
+    }
+}
+
+/// What Undo gives back when it removes a new note.
 #[derive(Clone)]
 pub enum SavedCard {
     World(GeneratedCard),
     Lookup(GeneratedCard),
     Canvas(crate::canvas::Placement),
+    Scene(Arc<SceneLink>),
 }
 
 /// A note that a file act took away, moved or brought back.
@@ -735,11 +761,15 @@ impl Files {
                 "{place} still holds another NPC. Save it, or dismiss its result, first. The note stays."
             ));
         }
+        let mut target = Target::made(made, &index)?;
         let card = match card {
             Some(SavedCard::Canvas(placement)) => placement.current(),
+            Some(SavedCard::Scene(scene)) => {
+                target.undo_scene = Some(scene.clone());
+                None
+            }
             _ => None,
         };
-        let target = Target::made(made, &index)?;
         let placement = target.unused(&campaign, &index, &self.texts, None, card)?;
         let batch::Change { path, after, .. } = &made.act.files()[0];
         let removed = batch::Change {

@@ -44,6 +44,19 @@ impl Campaign {
         (self.id, &self.path)
     }
 
+    /// The notes of this campaign, even if another campaign was put in its folder.
+    pub fn read_folder(&self) -> Result<std::sync::Arc<crate::content::Folder>, String> {
+        crate::content::read_campaign(&self.path, Some(self.id))
+    }
+
+    /// Check every path of an action against one fresh read before changing any file.
+    pub fn check_files<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) -> Result<(), String> {
+        let files = paths
+            .into_iter()
+            .filter_map(|path| path.strip_prefix(&self.path).ok());
+        crate::content::check_campaign_files(&self.path, self.id, files)
+    }
+
     pub fn same_metadata(&self, other: &Self) -> bool {
         let path = self.path.clone();
         *self

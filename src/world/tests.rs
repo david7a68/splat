@@ -298,6 +298,14 @@ const NEAR: [(&str, &str); 2] = [
 #[test]
 fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
     for (name, write) in WRITES {
+        let mut desk = Desk::hob(&NEAR);
+        desk.put("NPCs/Game.md", &other_campaign());
+        write(&mut desk);
+        assert_eq!(
+            desk.read(HOB),
+            hob(),
+            "{name} would change the other campaign"
+        );
         // An outside edit since the last read stays, and so do the DM's unsaved words.
         let mut desk = Desk::hob(&NEAR);
         let outside = hob().replace("calm", "calm # From a sync.");
@@ -499,6 +507,61 @@ fn a_note_goes_to_a_place_whose_places_are_in_a_loop() {
 }
 
 #[test]
+fn the_text_stays_in_the_draft_if_its_folder_changes_campaign() {
+    // The first successful autosave needs no further read of unrelated notes.
+    {
+        use splat::content::work::{EntryWork, entry_work_done, folders_walked};
+        let desk = Desk::hob(&[("NPCs/Rook.md", "On the hill.")]);
+        let work = || {
+            (
+                folders_walked(),
+                entry_work_done()[EntryWork::FolderNote as usize],
+            )
+        };
+        let before = work();
+        desk.type_text(HOB, "Ready.");
+        desk.reader.texts().save_pending();
+        assert!(desk.read(HOB).ends_with("Ready."));
+        assert_eq!(work(), before, "the first save reread unchanged notes");
+    }
+    let desk = Desk::hob(&[]);
+    let texts = desk.reader.texts();
+    let (owner, id) = (desk.campaign().id, desk.item(HOB).entry.id);
+    let loaded = splat::content::work::folders_walked();
+    desk.type_text(HOB, "My draft.");
+    desk.put("NPCs/Campaign.md", &other_campaign());
+    texts.save_pending();
+    assert_eq!(
+        desk.read(HOB),
+        hob(),
+        "autosave would change another campaign’s note"
+    );
+    assert_eq!(texts.words(owner, id).as_deref(), Some("My draft."));
+    let state = texts
+        .view(&desk.campaign(), desk.item(HOB), Place::World)
+        .unwrap()
+        .state;
+    assert!(matches!(state, texts::TextState::Failed(why) if why.contains(HOB)));
+    fs::remove_file(desk.dir.path().join("NPCs/Campaign.md")).unwrap();
+    texts.save_now(owner, id);
+    assert!(desk.read(HOB).ends_with("My draft."));
+    assert_eq!(
+        splat::content::work::folders_walked(),
+        loaded,
+        "the first World edit must not walk the campaign"
+    );
+    // Saving by rename changes the parent directory too. Repeated edits must
+    // not walk the campaign on each save.
+    let before = splat::content::work::folders_walked();
+    for words in ["One.", "Two."] {
+        desk.type_text(HOB, words);
+        texts.save_pending();
+        assert!(desk.read(HOB).ends_with(words));
+    }
+    assert_eq!(splat::content::work::folders_walked(), before);
+}
+
+#[test]
 fn later_words_meet_a_note_step_in_either_direction() {
     use InlineField::{Occupation, Status};
     const OTHER: &str = "NPCs/Old Hob.md";
@@ -514,6 +577,22 @@ fn later_words_meet_a_note_step_in_either_direction() {
             desk.load();
             (desk, if redo { written } else { hob() })
         };
+        let (mut desk, back) = change();
+        let before = desk.read(HOB);
+        desk.put("NPCs/Campaign.md", &other_campaign());
+        let why = desk.key(redo);
+        assert_eq!(
+            desk.read(HOB),
+            before,
+            "the field now belongs to another campaign"
+        );
+        assert!(why.is_some_and(|why| why.contains(HOB)));
+        if !redo {
+            fs::remove_file(desk.dir.path().join("NPCs/Campaign.md")).unwrap();
+            desk.undo().unwrap();
+            assert_eq!(desk.read(HOB), back);
+        }
+
         let (mut desk, back) = change();
         let body = edit::editor_body(&desk.item(HOB).entry.body, "Hob");
         desk.type_text(HOB, &format!("{body}At the gate.\n"));
@@ -1571,6 +1650,25 @@ fn a_place_that_is_only_text_is_no_fault() {
     desk.put("Old/Keep.md", &place(3, "Keep", ""));
     let two = says(&mut desk, "Keep");
     assert_eq!(two, (ValueShown::Missing("Keep".into()), fault.clone()));
+    // For links the reader offers a choice, and the list tells the DM why.
+    for (field, label) in [
+        ("home", "Home base"),
+        ("in", "Place"),
+        ("part_of", "Group"),
+        ("allies", "Allies"),
+        ("relationships", "Relationship"),
+    ] {
+        let link = if field == "relationships" {
+            "Guards [[Keep]]"
+        } else {
+            "[[Keep]]"
+        };
+        let note = hob.replace("splat_in: '[[Keep]]'", &format!("splat_{field}: '{link}'"));
+        desk.put(HOB, &note);
+        desk.load();
+        let fault = broken_links(desk.item(HOB), &desk.index);
+        assert_eq!(fault, Some(format!("2 matches · {label}")), "{field}");
+    }
 }
 
 /// The question is `Files::delete` with the words as they are now, and so is the answer.
@@ -1846,6 +1944,10 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     assert_eq!(desk.key_file(false), None);
     assert_eq!(desk.read("Later.md"), "After [[Hob]].\n");
     assert!(desk.exists(HOB) && !desk.exists(new));
+}
+
+fn other_campaign() -> String {
+    crate::library::note_text("Other", "campaign", Some("other"))
 }
 
 fn campaign_note(more: &str) -> String {
@@ -2450,34 +2552,59 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
     ];
     let mut desk = Desk::hob(&files);
     let texts = desk.reader.texts().clone();
-    let waits = |desk: &mut Desk, act: &dyn Fn(&mut Desk) -> Result<(), String>| {
-        for (path, _) in files {
+    let id = desk.item(HOB).entry.id;
+    texts.set_drafts(vec![DraftUse::of(Some(&desk.index), Some(id), "")]);
+    assert!(
+        !texts.waits(desk.campaign().id, HOB),
+        "a proposed link only needs the note’s identity"
+    );
+    let scene = |session, words: &str| DraftUse {
+        part: texts::DraftPart::Scene(Uuid::from_u128(session)),
+        ..DraftUse::in_file(format!("Sessions/{session}.md"), words.into())
+    };
+    desk.put("Sessions/13.md", "Nothing planned.\n");
+    let waits = |desk: &mut Desk, name: &str, act: &dyn Fn(&mut Desk) -> Result<(), String>| {
+        let edits = files.map(|(path, _)| DraftUse::in_file(path.into(), "Not saved".into()));
+        for draft in edits.into_iter().chain([
+            DraftUse::in_file("Sessions/12.md".into(), String::new()),
+            scene(12, "Cross the bridge"),
+            scene(13, &format!("[[{name}]]")),
+            scene(13, &format!("Meet [the guard](../NPCs/{name}.md)")),
+            scene(13, &format!("![[../NPCs/{name}#Log]]")),
+        ]) {
             let before = files.map(|(path, _)| desk.read(path));
-            texts.set_drafts(vec![DraftUse {
-                path: path.into(),
-                ..DraftUse::of(None, None, "Not saved")
-            }]);
-            let refused = act(desk).unwrap_err();
+            let path = draft.path.clone();
+            texts.set_drafts(vec![draft]);
+            let refused = act(desk).expect_err("a rename must wait even for a cleared file");
             assert_eq!(
                 refused,
                 format!("{path} has unsaved words. Save or discard them first.")
             );
+            assert!(texts.waits(desk.campaign().id, &path));
             assert_eq!(files.map(|(path, _)| desk.read(path)), before);
         }
-        texts.set_drafts(Vec::new());
-        act(desk).unwrap();
+        texts.set_drafts(vec![scene(13, name)]);
+        act(desk).expect("a plain name in a scene is not a link");
     };
-    waits(&mut desk, &|desk| desk.rename(HOB, "Rook", false));
+    waits(&mut desk, "Hob", &|desk| desk.rename(HOB, "Rook", false));
     assert!(
         files
             .iter()
             .all(|(path, _)| desk.read(path).contains("[[Rook]]"))
     );
-    waits(&mut desk, &|desk| desk.undo_file());
+    waits(&mut desk, "Rook", &|desk| desk.undo_file());
     assert_eq!(
         files.map(|(path, _)| desk.read(path)),
         files.map(|(_, words)| words.to_owned())
     );
+    desk.load();
+    let note = desk.note(HOB);
+    texts.set_drafts(vec![scene(13, "[[Hob]]")]);
+    desk.files.delete(&note, true);
+    assert!(desk.exists(HOB), "the scene links to the note");
+    texts.set_drafts(vec![scene(13, "Hob")]);
+    desk.files.delete(&note, true);
+    assert!(!desk.exists(HOB), "the scene only says the name");
 }
 
 /// The quotes of a property and of a list end at the apostrophe of the new name, and its comma

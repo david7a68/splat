@@ -386,6 +386,10 @@ impl SettingsTab {
     }
 }
 
+fn fight_refusal(why: Option<String>) -> String {
+    why.unwrap_or_else(|| "The fight did not start.".to_owned())
+}
+
 impl Splat {
     /// The window's own dialogs take the keyboard before the page or side panels.
     fn window_dialog_open(&self) -> bool {
@@ -434,6 +438,11 @@ impl Splat {
             self.encounters.restore_run(&open.path, active);
             if let Some(run) = self.running_fight() {
                 self.sessions.restore_run(run, open.owner);
+            } else if let Some(run) = self.encounters.run_mut()
+                && run.id() == open.owner.0
+                && matches!(run.state().phase, encounter_run::Phase::Setup)
+            {
+                run.page.setup_session = open.owner.1;
             }
         }
         saved
@@ -474,7 +483,13 @@ impl Splat {
                 Some(ui_state::OpenRun {
                     campaign: self.campaigns.active_id()?,
                     path: run.path()?.to_path_buf(),
-                    owner: (run.id(), self.sessions.run_destination()),
+                    owner: (
+                        run.id(),
+                        match run.state().phase {
+                            encounter_run::Phase::Setup => run.page.setup_session,
+                            _ => self.sessions.run_destination(),
+                        },
+                    ),
                 })
             }),
         }
@@ -485,6 +500,16 @@ impl Splat {
             source: self.encounters.run().map(|run| run.source),
             targets: self.encounters.plan_kept().names,
             runs: self.encounters.saved_runs(),
+        }
+    }
+
+    pub(crate) fn begin_round_one(&mut self, session: Option<Uuid>) {
+        let fight = self.road_fight();
+        let place = self
+            .sessions
+            .first_free_at_start(&mut self.timeline, session, &fight);
+        if let Some(run) = self.encounters.run_mut() {
+            run.begin_on(place);
         }
     }
 
@@ -520,10 +545,8 @@ impl Splat {
         }
     }
 
-    /// Where the party stands in the session being played, from the Timeline and the last
-    /// fight's file.
-    fn update_carry(&mut self) {
-        let session = self.sessions.current();
+    /// Starting HP for the session in play or the session chosen in Setup.
+    fn update_carry(&mut self, session: Option<Uuid>) {
         let active = self.campaigns.active_campaign();
         let directory = active
             .as_ref()
@@ -542,8 +565,7 @@ impl Splat {
             return;
         }
         self.carry_key = Some(key);
-        let waiting = self.timeline.waiting_rests();
-        let waits_in: Vec<_> = waiting.filter_map(|event| event.session).collect();
+        let waits_in: Vec<_> = self.timeline.waiting_sessions().collect();
         self.rest_waits = !waits_in.is_empty();
         let active_id = self.campaigns.active_id();
         let remembered = active_id.map(|campaign| self.party.remembered_order(campaign));
@@ -558,8 +580,7 @@ impl Splat {
             sessions.play.started = None;
         }
         let with_page = session.map(|id| sessions.ordered_by(&waits_in, id, book));
-        let mut over = waits_in;
-        over.retain(|id| !sessions.is_to_come(Some(*id), book));
+        let over = sessions.sessions_over(&waits_in, book);
         let plays = (over, with_page.unwrap_or_default());
         let saved = |run| {
             let saved = self.encounters.saved_party(run)?;
@@ -631,9 +652,18 @@ impl Splat {
 
     /// What the readers show of the run, the session in play and the Timeline.
     fn follow_world(&mut self, ctx: &StateContext) {
-        for [from, to] in self.world_page.moved_notes() {
-            self.library.follow_moved(from.0, to.0, &to.1);
-            self.sessions.follow_moved([from, to].map(Clone::clone));
+        use world::files::{SavedCard, Went};
+        for change in &self.world_page.files.went {
+            match change {
+                Went::Moved { from, to } => {
+                    self.library.follow_moved(from.0, to.0, &to.1);
+                    self.sessions.follow_moved([from, to].map(Clone::clone));
+                }
+                Went::Gone(_, Some(SavedCard::Scene(scene))) => {
+                    self.sessions.undo_scene_link(scene)
+                }
+                Went::Gone(..) => {}
+            }
         }
         self.world_page.follow_files(&mut self.lookup);
         let mut refresh = std::mem::take(&mut self.world_page.reload);
@@ -1417,7 +1447,10 @@ impl Splat {
         let session = self.sessions.gv_selected();
         match act {
             PlanAct::StartFight(path) => self.act_on_fight(ListAction::Run(path)),
-            PlanAct::Resume(run) => self.act_on_fight(ListAction::Resume(run)),
+            PlanAct::StartPlanned(path, place) => {
+                self.act_on_fight(ListAction::StartPlanned(path, place))
+            }
+            PlanAct::Resume(run, _) => self.act_on_fight(ListAction::Resume(run)),
             PlanAct::ContinueFight(run) => self.act_on_fight(ListAction::ContinueFight(run)),
             PlanAct::WholeRun(path) => {
                 self.open_fight(|page, open| page.open_saved_run(&path, open))
@@ -1470,36 +1503,30 @@ impl Splat {
         }
     }
 
-    /// A fight from the DM screen. The session of the screen goes in play with it, or neither
-    /// starts and the error says why. The answer is the play that started.
+    /// The DM screen reports its own refusals. A saved draft can open an editor instead.
     pub(crate) fn fight_on_screen(
         &mut self,
         open: impl FnOnce(&mut encounters::Encounters, &persistence::Campaign),
-    ) -> Result<Option<(Uuid, String)>, String> {
-        let play = self.sessions.play_with_fight()?;
-        let opened = self.fight_opened(open).and_then(|()| self.fight_goes_on());
-        opened.map_err(|why| why.unwrap_or_else(|| "The fight did not start.".to_owned()))?;
-        // An encounter that waits for the DM opens its editor, not a fight.
-        let play = play.filter(|_| self.encounters.go_to_run.is_some());
-        Ok(play.map(|play| self.sessions.fight_plays(play)))
+    ) -> Result<bool, String> {
+        self.fight_opened(open).map_err(fight_refusal)?;
+        self.opened_fight()
     }
 
     /// Continue fight takes the end away now, so that play starts only with a fight that goes on.
-    /// A fight that is still ended closes again.
-    fn fight_goes_on(&mut self) -> Result<(), Option<String>> {
+    pub(crate) fn opened_fight(&mut self) -> Result<bool, String> {
         if !self.encounters.take_continue() {
-            return Ok(());
+            return Ok(self.encounters.go_to_run.is_some());
         }
         self.continue_run();
         let Some(run) = self.encounters.run().filter(|run| run.ended()) else {
-            return Ok(());
+            return Ok(true);
         };
         let why = run.continue_blocked.map(str::to_owned);
         self.encounters.go_to_run = None;
         if let Some(campaign) = self.campaigns.active_campaign() {
             self.close_shown_run(&campaign);
         }
-        Err(why)
+        Err(fight_refusal(why))
     }
 
     /// `Err`: the fight did not open, with the reason where there is one.
@@ -1571,7 +1598,10 @@ impl Splat {
         self.sessions.running = running;
         self.processing.poll(ctx);
         self.processing.recording_now = self.sessions.recording();
-        self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);
+        self.sessions
+            .poll_with_runs(ctx, open.as_ref(), &mut self.timeline, || {
+                self.encounters.saved_runs()
+            });
         // The index of another campaign would make each note of this one a new note.
         let of_open = |index: &std::sync::Arc<lookup::ContentIndex>| {
             let read = index.campaign.as_ref().map(|campaign| campaign.id);
@@ -1601,12 +1631,28 @@ impl Splat {
         }
         self.follow_fight(closing);
         self.encounters.follow_continue_rule(&self.timeline);
-        self.update_carry();
+        // Build the session index before looking up the places of the waiting rests.
+        let current = self.sessions.gv_list_playing();
+        let setup = self
+            .encounters
+            .run()
+            .filter(|run| run.state().phase == encounter_run::Phase::Setup)
+            .map(|run| self.sessions.fight_destination(run.page.setup_session))
+            .unwrap_or(current);
+        let session = if self.page == Page::Run {
+            setup
+        } else {
+            current
+        };
+        self.update_carry(session);
         // After the start of play gave the rests their order.
         let trackers = &self.trackers;
         let written = |session| trackers.written_in(session);
         (self.sessions).follow_start(&self.timeline, trackers.revision(), written);
-        self.update_setup();
+        // Never write another session’s preview into a setup behind the current page.
+        if session == setup {
+            self.update_setup();
+        }
     }
 
     pub(crate) fn running_fight(&self) -> Option<Uuid> {

@@ -140,6 +140,7 @@ impl<V: Host> kit::PickerSource<V> for Fights {
     }
 
     fn create_detail(&self, _: &V, words: &str) -> Option<kit::picker::Detail> {
+        // Type an unknown name to see the file destination and the message above Create.
         Some(kit::picker::Detail::Path(
             format!("Encounters/{words}.md").into(),
         ))
@@ -412,6 +413,7 @@ fn controls<V: Host>(
             gallery.fight,
         )
         .search_name("Find a fight")
+        .choices_width(theme::FORM_WIDTH)
         .clear("No fight")
         .create("Create")
         .create_alternate("Create a rematch", |root, words, _, _| {
@@ -498,10 +500,16 @@ fn controls<V: Host>(
         })
     };
     let values = || {
-        std::sync::Arc::new(std::collections::BTreeMap::from([
-            (Facet::Challenge, vec![("1/4".into(), 3), ("1".into(), 2)]),
-            (Facet::Type, vec![("Fey".into(), 3), ("Dragon".into(), 2)]),
-            (Facet::Size, vec![("Small".into(), 5)]),
+        std::sync::Arc::new(kit::creature_filter::Choices::from([
+            (
+                Facet::Challenge,
+                [("1/4".into(), 3), ("1".into(), 2)].into(),
+            ),
+            (
+                Facet::Type,
+                [("Fey".into(), 3), ("Dragon".into(), 2)].into(),
+            ),
+            (Facet::Size, [("Small".into(), 5)].into()),
         ]))
     };
     let filter = kit::FilterBar::with_shortcuts(
@@ -599,7 +607,9 @@ fn controls<V: Host>(
             ),
             "Wolf".into(),
         ))
-        .child(kit::help("Shift+F10 on +3 shows the roll modes."));
+        .child(kit::help(
+            "Shift+F10 opens the roll menu. If +3 changes in combat, focus returns to Search, Find or the card.",
+        ));
     let saved = kit::PaneStop::new("g-saved");
     let undo_save = kit::on_act(cx, |root| {
         root.gallery_mut().record("Undo save Bridge Ambush");
@@ -670,13 +680,19 @@ fn controls<V: Host>(
                 ),
         )
         .child(
-            kit::Message::new(kit::Tone::Warning, "The campaign folder is missing.")
-                .confirm_action(
-                    kit::Button::quiet("g-create-folder", "Create campaign folder"),
-                    kit::MenuItem::new("Create empty folder")
-                        .detail("This will not restore your notes.")
-                        .on_click(press(cx, "Create empty folder")),
-                ),
+            div().w(px(320.0)).child(
+                kit::Message::new(kit::Tone::Warning, "The campaign folder is missing.")
+                    .action(
+                        kit::Button::secondary("g-choose-folder", "Choose the new folder…")
+                            .on_click(press(cx, "Choose the new folder…")),
+                    )
+                    .confirm_action(
+                        kit::Button::quiet("g-create-folder", "Create campaign folder"),
+                        kit::MenuItem::new("Create empty folder")
+                            .detail("This will not restore your notes.")
+                            .on_click(press(cx, "Create empty folder")),
+                    ),
+            ),
         );
     let players = gallery.layouts.players;
     let set_players = || {
@@ -761,7 +777,7 @@ fn controls<V: Host>(
         .child(
             kit::Markdown::new(
                 "g-find-note",
-                "A ==silver key== opens the gate. A [brass key](splat-missing:Vault.canvas) opens the vault. See [[Map.pdf|the map]].",
+                "See **[[Guide.pdf|Fireball]]**, the ==silver key== and the [brass key](splat-missing:Vault.canvas).",
             )
             .find(&gallery.find),
         );

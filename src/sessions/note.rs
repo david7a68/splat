@@ -237,13 +237,22 @@ impl Sessions {
             .check_link(base)
     }
 
+    /// Play can keep writing in its own draft after the file goes away.
+    pub(super) fn play_note(&self) -> Option<Uuid> {
+        self.explicit_play().filter(|id| {
+            self.selected == Some(*id) && self.draft.is_some() || self.place_of(*id).is_some()
+        })
+    }
+
+    pub fn missing_play_note(&self) -> bool {
+        self.explicit_play().is_some() && self.play_note().is_none()
+    }
+
     pub fn gv_open_played(&mut self) -> Option<Uuid> {
         if self.draft_held() {
             return self.selected;
         }
-        let Played::Session(played) = self.played_session() else {
-            return None;
-        };
+        let played = self.play_note()?;
         if self.selected != Some(played) && !self.gv_locked() {
             self.select(Some(played));
         }

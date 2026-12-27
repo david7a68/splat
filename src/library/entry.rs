@@ -792,6 +792,12 @@ impl Library {
         if self.refusal().is_some() {
             return;
         }
+        if let Owner::Campaign(campaign) = &note.owner
+            && let Err(why) = content::check_campaign_note(&root, campaign.id, &note.path)
+        {
+            self.failed = Some((self.draft.revision(), why, false));
+            return;
+        }
         let baseline = (!gone).then_some(note.text.as_str());
         #[allow(clippy::disallowed_methods, reason = "the Library owns this draft")]
         let written =
@@ -813,6 +819,9 @@ impl Library {
     }
 
     fn saved(&mut self, at: usize, root: &Path, old: &Note, entry: Entry) {
+        if let Owner::Campaign(campaign) = &old.owner {
+            content::campaign_note_written(root, campaign.id, &old.path);
+        }
         let path = root.join(&old.path);
         self.acts.changed(file_object(&path));
         self.acts.changed(draft_object(&path));
@@ -913,6 +922,7 @@ impl Library {
         let files = plan.changes().map(|(file, _)| file.root.join(&file.path));
         let changing: Vec<_> = files.collect();
         self.may_change(&changing)?;
+        self.check_campaign_files(&changing)?;
         let edits = plan.write();
         let mut details = edits.report.words();
         if let Some(other) = other {
@@ -1165,6 +1175,7 @@ impl Library {
             };
             self.acts.done(object, words, label, undo);
         } else {
+            self.check_campaign_files(std::slice::from_ref(&path))?;
             let locked = ReadOnly::of(&root, &path);
             locked.map_or(Ok(()), |locked| Err(locked.reason()))?;
             let act = FileAct::save(&path, before, &after).map_err(|why| why.words(&path))?;
@@ -1337,6 +1348,7 @@ impl Library {
             .map(|copy| copy.key().root.join(copy.path()))
             .collect();
         self.may_change(&changing)?;
+        self.check_campaign_files(&changing)?;
         let notes = NewIdentities::separate(&repair.copies)?;
         let key = first.key().clone();
         let kind = self.open_note().and_then(|note| note.entry.as_ref());
@@ -1559,6 +1571,7 @@ impl Library {
         if let Some(campaign) = campaign.filter(|_| loaded.chose(at)) {
             words.push_str(&format!(" {campaign} chose it."));
         }
+        self.check_campaign_files(std::slice::from_ref(&path))?;
         let act = FileAct::delete_seen(&path, &Print::of(note.text.as_bytes()))?;
         let next = |found: &Arc<index::Found>| found.beside(at, |at| self.previews(at));
         match self.found().and_then(next) {

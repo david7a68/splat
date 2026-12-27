@@ -1565,6 +1565,19 @@ fn library_scope() {
     assert!(!cold.read_app(|app| app.library.loaded.is_some()));
     cold.press("ctrl-k");
     cold.expect_index();
+    let wolf = package_folder(&mut cold).join("Creatures/Cinder Wolf.md");
+    cold.update(|root, _, _| {
+        crate::gui::pages::world::protect(root);
+        let texts = &root.app.world_notes;
+        assert!(
+            texts.waits(campaign, wolf.to_str().unwrap()),
+            "the package draft waits"
+        );
+        assert!(
+            !texts.waits(campaign, "Creatures/Cinder Wolf.md"),
+            "the campaign file is free"
+        );
+    });
     cold.type_text("Cinder Wolf");
     cold.click("Open in Library");
     loaded(&mut cold);

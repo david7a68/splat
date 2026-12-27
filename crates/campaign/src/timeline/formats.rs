@@ -1488,8 +1488,11 @@ fn edited(
             };
             let render = |event| field.lines(event, &row.bad.1, sessions, by, sibling.len());
             let (before, mut lines) = (render(was), render(event));
-            // Only what changed. The words alone can read in another way than in their file.
-            if lines == before {
+            // A missing session and no session both render as empty. An explicit
+            // removal must still clear the old link or a namesake can claim it.
+            let clear_link =
+                field == Field::Session && was.session.is_some() && event.session.is_none();
+            if lines == before && !clear_link {
                 continue;
             }
             // The text of an older draft can read as more words of the field. The lines after

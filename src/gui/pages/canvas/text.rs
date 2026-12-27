@@ -174,9 +174,10 @@ impl State {
             self.finish_text();
         }
         self.text_drafts(campaign).map(|card| {
-            // Clearing a card is an edit too.
-            let words = format!("{}\n", card.words);
-            super::DraftUse::in_file(format!("Canvases/{}.canvas", card.board), words)
+            super::DraftUse::in_file(
+                format!("Canvases/{}.canvas", card.board),
+                card.words.clone(),
+            )
         })
     }
 
