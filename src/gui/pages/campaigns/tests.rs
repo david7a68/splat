@@ -837,6 +837,80 @@ fn fallback_party_numbers_survive_a_restart() {
     shell.expect_contains("twice");
     shell.capture("fallback-party__02-duplicate-level__1200x800");
 }
+
+#[test]
+fn a_bad_selected_rule_keeps_the_party_editable() {
+    let name = "selected-initiative";
+    let mut shell = campaign(name);
+    shell.click("Rules and runs");
+    run_settings_read(&mut shell);
+    shell.click_through(&[
+        "Use a fallback party",
+        "Roll NPC initiative",
+        "Individually",
+        "Save run settings",
+    ]);
+    let path = shell.campaign().path;
+    let manifest = path.join("Campaign.md");
+    let rule = path.join("Rules/Encounter Initiative.md");
+    let right = std::fs::read_to_string(&rule).unwrap();
+    for (field, wrong, level, capture) in [
+        (
+            "within_group",
+            right.replace("within_group: controller", "within_group: later"),
+            2,
+            "selected-initiative__01-order__1200x800",
+        ),
+        (
+            "parameters",
+            right.replace("parameters:", "settings:"),
+            3,
+            "selected-initiative__02-parameters__960x640",
+        ),
+    ] {
+        assert_ne!(wrong, right);
+        let before = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&rule, &wrong).unwrap();
+        shell = shell.reopen(name);
+        shell.click_through(&["Campaign", "Rules and runs"]);
+        assert!(shell.poll_until(200, |s| !s.read_app(|app| app.encounters.busy())));
+        shell.settle();
+        if field == "parameters" {
+            shell.resize(960.0, 640.0);
+        }
+        shell.expect_contains("Rules/Encounter Initiative.md");
+        shell.expect_contains(field);
+        if field == "within_group" {
+            shell.expect_contains("later");
+        }
+        assert!(!shell.has_text(|s| s.contains("default") || s.contains("Save replaces")));
+        shell.expect_contains("Unavailable");
+        shell.expect_unclipped("Roll NPC initiative");
+        shell.expect_unclipped("Use a fallback party");
+        shell.expect_unclipped("Save run settings");
+        shell.capture(capture);
+        shell.click("Break initiative ties in roster order");
+        assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+        shell.replace_in("Level", &level.to_string());
+        shell.press("ctrl-s");
+        let saved = before.replace(
+            &format!("splat_weigh_for_level: {}", level - 1),
+            &format!("splat_weigh_for_level: {level}"),
+        );
+        assert_ne!(before, saved);
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), saved);
+        assert_eq!(std::fs::read_to_string(&rule).unwrap(), wrong);
+        assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+        shell.expect_contains(field);
+        std::fs::write(&rule, &right).unwrap();
+        shell.focus_window_again();
+        shell.expect_contains("Individually");
+        assert!(!shell.has_text(|s| s.contains("Rules/Encounter Initiative.md")));
+        let form = shell.read_app(|app| app.encounters.run_form().unwrap());
+        assert_eq!(form.weigh_for, Some((4, level)));
+    }
+}
+
 #[test]
 fn rules_and_runs_discard_and_undo() {
     let mut shell = campaign("campaign-rules");

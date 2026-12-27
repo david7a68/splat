@@ -307,6 +307,8 @@ a legal action that the creature lacks.
 Campaign initiative rule parameters contain `grouping: identical|individual|
 by_side|explicit`, `within_group: roster|controller`, `tie: core_rule|roster`
 and `monsters_at_0_hp: leave_order|keep_turns` (default `leave_order`).
+An unsupported value in a selected rule stops a new fight until the DM corrects
+the parameter. A saved fight still uses the rule it saved at setup.
 These are selected rule parameters, not claims that every variant is official.
 The D&D default follows the source rule for identical monsters and player/GM
 tie choices; alternatives such as all enemies together are explicit campaign

@@ -6206,6 +6206,8 @@ fn session_carry_over_offered() {
     shell.focus_window_again();
     let carry = shell.expect_unclipped("Carry over").center();
     shell.hint_at(carry, "The selected initiative tie rule is not supported.");
+    shell.expect_contains("Rules/Encounter Initiative.md");
+    shell.expect_contains("rooster");
     outside::write(&rule, &right).unwrap();
     shell.focus_window_again();
     shell.expect_words("2 plan lines and 1 open thread");

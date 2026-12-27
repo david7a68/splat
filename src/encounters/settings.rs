@@ -33,6 +33,7 @@ pub struct InspirationChoices {
 }
 
 pub struct RunForm {
+    pub initiative_wait: Option<&'static str>,
     pub grouping: Grouping,
     pub roster_ties: bool,
     pub dead_leave: bool,
@@ -127,11 +128,9 @@ const INSPIRATION: &str = "inspiration";
 const PARTY: &str = "party";
 const INITIATIVE_FIELDS: [&str; 3] = [GROUPING, TIES, DEAD];
 
-/// A displayed default for an unread choice cannot settle or conflict with an edit.
+/// A missing value cannot settle or conflict with an edit.
 fn saved_rules(file: &crate::encounter_settings::Options) -> impl Fn(&str) -> Option<Value> {
-    let unread = file
-        .blocked_initiative()
-        .is_some_and(|fault| fault.unread_line.is_some());
+    let unread = file.unread_initiative();
     move |field| (!unread || !INITIATIVE_FIELDS.contains(&field)).then(|| rule(&file.rules, field))
 }
 
@@ -405,6 +404,11 @@ impl Encounters {
         let numbers = |party: crate::difficulty::Stated| (party.count, party.level);
         let house = now.house_rules.iter();
         Some(RunForm {
+            initiative_wait: snapshot
+                .options
+                .initiative()
+                .err()
+                .map(|fault| fault.repair),
             grouping: now.initiative.grouping,
             roster_ties: now.initiative.roster_ties,
             dead_leave: !now.initiative.dead_keep_turns,
@@ -424,7 +428,9 @@ impl Encounters {
     }
 
     fn set_rule(&mut self, field: &str, value: impl Serialize) {
-        if let (Some(snapshot), Ok(value)) = (&self.snapshot, serde_yaml_ng::to_value(value)) {
+        if let (Some(snapshot), Ok(value)) = (&self.snapshot, serde_yaml_ng::to_value(value))
+            && (!INITIATIVE_FIELDS.contains(&field) || snapshot.options.initiative().is_ok())
+        {
             let file = rule(&snapshot.options.rules, field);
             self.settings.rules.edits.set(field, file, value);
             self.settings.edited(RULES);
@@ -595,7 +601,7 @@ impl Encounters {
         }
         let edited = self.settings.rules.edits_initiative();
         if let Some(fault) = snapshot.options.blocked_initiative()
-            && (fault.unread_line.is_some() || edited)
+            && (edited || snapshot.options.unread_initiative())
         {
             let mut words = fault.reason.clone();
             if fault.unread_line.is_some() {
