@@ -978,7 +978,7 @@ impl Library {
         let files = plan.changes().map(|(file, _)| file.root.join(&file.path));
         let changing: Vec<_> = files.collect();
         self.may_change(&changing)?;
-        self.check_campaign_files(&changing)?;
+        self.check_file_owners(&changing)?;
         let edits = plan.write();
         let mut details = edits.report.words();
         if let Some(other) = other {
@@ -1231,7 +1231,7 @@ impl Library {
             };
             self.acts.done(object, words, label, undo);
         } else {
-            self.check_campaign_files(std::slice::from_ref(&path))?;
+            self.check_file_owners(std::slice::from_ref(&path))?;
             let locked = ReadOnly::of(&root, &path);
             locked.map_or(Ok(()), |locked| Err(locked.reason()))?;
             let act = FileAct::save(&path, before, &after).map_err(|why| why.words(&path))?;
@@ -1405,7 +1405,7 @@ impl Library {
             .map(|copy| copy.key().root.join(copy.path()))
             .collect();
         self.may_change(&changing)?;
-        self.check_campaign_files(&changing)?;
+        self.check_file_owners(&changing)?;
         let notes = NewIdentities::separate(&repair.copies)?;
         let key = first.key().clone();
         let kind = self.open_note().and_then(|note| note.entry.as_ref());
@@ -1573,6 +1573,7 @@ impl Library {
         if let Some(name) = self.draft_of(&linked.file()) {
             return Err(save_first(name));
         }
+        linked.owner.checked_file(&linked.path)?;
         let source = CopySource {
             entry,
             text: linked.text.to_string(),
@@ -1582,17 +1583,19 @@ impl Library {
         let name = source.entry.name.clone();
         let catalogue = Catalogue::load(campaigns.modules(), campaigns.active_campaign().as_ref())?;
         let plan = CopyPlan::prepare(&source, &package.path, None, &name, &catalogue)?;
-        let made = plan.save_linked(&source.entry, &note.path, &note.text)?;
         let path = note.path.clone();
         let file = package.path.join(&path);
+        let files = vec![file.clone(), package.path.join(&plan.relative)];
+        self.check_file_owners(&files)?;
+        let made = plan.save_linked(&source.entry, &path, &note.text)?;
         self.wrote();
         self.did(
             file_object(&file),
-            vec![file, package.path.join(&plan.relative)],
+            files,
             format!("{name} copied to {} and linked.", package.name),
             format!("Undo copy {name}"),
             move |library, _| {
-                made.undo_linked(&package.path, &path)?;
+                made.undo(&package.path, &path)?;
                 library.wrote();
                 Ok(())
             },
@@ -1628,7 +1631,7 @@ impl Library {
         if let Some(campaign) = campaign.filter(|_| loaded.chose(at)) {
             words.push_str(&format!(" {campaign} chose it."));
         }
-        self.check_campaign_files(std::slice::from_ref(&path))?;
+        self.check_file_owners(std::slice::from_ref(&path))?;
         let act = FileAct::delete_seen(&path, &Print::of(note.text.as_bytes()))?;
         let next = |found: &Arc<index::Found>| found.beside(at, |at| self.previews(at));
         match self.found().and_then(next) {

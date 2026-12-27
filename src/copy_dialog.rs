@@ -39,6 +39,14 @@ struct CopyDraft {
     not_used: bool,
 }
 
+fn source_package(root: &Path, campaigns: &Campaigns) -> Option<Uuid> {
+    let package = campaigns
+        .modules()
+        .iter()
+        .find(|module| module.path == root)?;
+    Some(package.id)
+}
+
 impl CopyDraft {
     fn key(&self) -> String {
         format!("{:?}:{}:{:?}", self.root, self.path, note_id(&self.text))
@@ -50,6 +58,11 @@ impl CopyDraft {
             return None;
         }
         let file = self.root.as_deref().and_then(|root| {
+            // A removed package cannot supply new words. The copy can still
+            // finish if its source passes the ownership and byte checks.
+            if self.campaign.is_none() {
+                source_package(root, campaigns)?;
+            }
             CheckedFile::new(root, self.campaign, &self.path)
                 .ok()?
                 .read()
@@ -609,8 +622,9 @@ impl CopyDialog {
         let written = to
             .ok_or_else(|| "The place to copy to is no longer in Splat.".to_owned())
             .and_then(|to| {
-                if let (Some(root), Some(owner)) = (&self.source.root, &self.source.campaign) {
-                    CheckedFile::new(root, Some(owner.id), &self.source.entry.path)?;
+                if let Some(root) = &self.source.root {
+                    let campaign = self.source.campaign.as_ref().map(|owner| owner.id);
+                    CheckedFile::new(root, campaign, &self.source.entry.path)?;
                 }
                 // The copy and all entries coming with it share the chosen folder.
                 check_destination(&to.path, to.id, to.campaign, &plan.relative)?;
@@ -677,10 +691,7 @@ impl CopyDialog {
         let owner = match (&self.source.campaign, &self.source.root) {
             (Some(campaign), _) => OwnerKey::Campaign(campaign.id),
             (None, None) => OwnerKey::Builtin,
-            (None, Some(root)) => {
-                let package = campaigns.modules().iter().find(|m| m.path == *root)?;
-                OwnerKey::Package(package.id)
-            }
+            (None, Some(root)) => OwnerKey::Package(source_package(root, campaigns)?),
         };
         Some(EntryFile {
             folder: (&owner).into(),

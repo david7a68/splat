@@ -87,6 +87,8 @@ pub struct Campaigns {
     data: UserData,
     /// Keep the selected campaign's reader here, out of Undo and saved settings.
     reader: Option<splat::content::CampaignReader>,
+    /// A package stays available until the settings list replaces or removes it.
+    package_readers: Vec<splat::content::CampaignReader>,
     /// The settings file was read, so a save keeps what it holds.
     pub writable: bool,
     error: Option<String>,
@@ -1055,7 +1057,14 @@ impl Campaigns {
         self.reader = self
             .active_id()
             .and_then(|id| self.campaign(id))
-            .map(|game| splat::content::keep_campaign_reader(&game.path, game.id));
+            .map(|game| splat::content::keep_campaign_reader(&game.path, Some(game.id)));
+        if self.data.modules != old.modules {
+            self.package_readers = self
+                .modules()
+                .iter()
+                .map(|module| splat::content::keep_campaign_reader(&module.path, None))
+                .collect();
+        }
         let ids = old.campaigns.iter().chain(&self.data.campaigns);
         for id in ids.map(|c| c.id).collect::<std::collections::HashSet<_>>() {
             let before = old.campaigns.iter().find(|c| c.id == id);
@@ -1447,8 +1456,23 @@ mod tests {
         fs::copy(north.path.join("Campaign.md"), &other).unwrap();
         let catalogue = south.read_folder().unwrap();
         assert!(check(&south).is_err());
+        let module =
+            crate::library::create_module(&temp.path().join("Rules"), "Rules", "rules").unwrap();
+        campaigns.register_module(module.clone()).unwrap();
+        let owner = crate::library::Owner::Package(module.clone());
+        let nested = module.path.join("NPCs/Game.md");
+        fs::create_dir(nested.parent().unwrap()).unwrap();
+        fs::copy(&other, &nested).unwrap();
+        let protected = || {
+            owner
+                .checked_file(path)
+                .is_err_and(|why| why.contains(path))
+        };
+        assert!(protected(), "North owns the folder inside Rules");
+        fs::write(&nested, "").unwrap();
         fs::write(&other, "").unwrap();
         packages();
+        assert!(protected(), "other folder reads released NPCs in Rules");
         assert!(
             check(&south).is_err_and(|why| why.contains(path)),
             "an empty manifest still belongs to North"
@@ -1457,11 +1481,20 @@ mod tests {
         packages();
         assert!(check(&south).is_err(), "only the open campaign remains");
         fs::remove_file(&other).unwrap();
+        campaigns.reload_from_disk();
+        assert!(campaigns.writable);
         let previous = still_open(&south);
+        assert!(protected(), "reloading the same list forgot North in Rules");
+        let kept = Arc::downgrade(&read_folder(&module.path).unwrap());
+        campaigns.unregister_module(&module).unwrap();
 
         campaigns.remove_from_splat(south.id);
         assert_eq!(campaigns.active_id(), Some(north.id));
         let north_reader = still_open(&north);
+        assert!(
+            kept.upgrade().is_none(),
+            "a removed package kept its reader"
+        );
         assert!(previous.upgrade().is_none(), "Undo kept South open");
         let undo = campaigns.acts.of(south.id).unwrap().id;
         assert_eq!(

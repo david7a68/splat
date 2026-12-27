@@ -1,9 +1,11 @@
 use super::*;
 
+// A discovered campaign has no checked stamp yet. Keep its path even if
+// sync has removed the file since the walk read it.
+type Stamps = HashMap<PathBuf, Option<crate::stamp::Stamp>>;
+
 // A save can follow an outside edit before the window or its index hears about it.
 // The writer has its own queue. Draining it must not consume Lookup's events.
-type Stamps = HashMap<PathBuf, crate::stamp::Stamp>;
-
 enum Changes {
     NeedRead,
     Watched {
@@ -68,9 +70,13 @@ impl CampaignPaths {
     }
 
     pub(super) fn remember(&mut self, path: &Path) {
-        if let Some(stamp) = crate::stamp::Stamp::at(path)
-            && let Some(parent) = path.parent()
-        {
+        if let Some(stamp) = crate::stamp::Stamp::at(path) {
+            self.record(path, Some(stamp));
+        }
+    }
+
+    fn record(&mut self, path: &Path, stamp: Option<crate::stamp::Stamp>) {
+        if let Some(parent) = path.parent() {
             let files = match &mut self.changes {
                 Changes::NeedRead => return,
                 Changes::Watched { written, .. } => written,
@@ -80,11 +86,25 @@ impl CampaignPaths {
         }
     }
 
+    /// Discovery can add claims. Only a checked file change releases one.
+    pub(super) fn discovered(&mut self, found: BTreeMap<PathBuf, Manifest>) {
+        let mut known = self.other.manifests.clone();
+        for (path, claim) in found {
+            // A stamp taken now could belong to a later version of the file.
+            if known.insert(path.clone(), claim) != Some(claim) {
+                self.record(&self.root.join(&path), None);
+            }
+        }
+        if known != self.other.manifests {
+            self.other = Arc::new(OtherCampaigns::from_manifests(known, None));
+        }
+    }
+
     /// Only a file directly in one of these directories can claim a note.
     /// Check all the files there before a destructive action, once per directory.
     pub(super) fn refresh<'a>(
         &mut self,
-        owner: Uuid,
+        owner: Option<Uuid>,
         parents: impl Iterator<Item = &'a Path>,
         fresh: bool,
     ) -> Result<Option<Arc<OtherCampaigns>>, String> {
@@ -102,7 +122,7 @@ impl CampaignPaths {
                     if is_note_file(&path)
                         && written
                             .get(&path)
-                            .is_none_or(|stamp| crate::stamp::Stamp::at(&path) != Some(*stamp))
+                            .is_none_or(|stamp| crate::stamp::Stamp::at(&path) != *stamp)
                     {
                         changed.insert(path);
                     }
@@ -112,6 +132,9 @@ impl CampaignPaths {
             }
             Changes::Compare(_) => true,
         };
+        // Publish new stamps with the matching claims. A failed read must
+        // compare all these paths again against the last successful check.
+        let mut checked = Vec::new();
         if fresh || compare {
             let parents: BTreeSet<_> = parents.collect();
             if fresh {
@@ -137,8 +160,8 @@ impl CampaignPaths {
                         changed.insert(path.clone());
                     }
                 }
-                if let Changes::Compare(folders) = &mut self.changes {
-                    folders.insert(folder, now);
+                if compare {
+                    checked.push((folder, now));
                 }
             }
         }
@@ -167,6 +190,9 @@ impl CampaignPaths {
                 self.other = Arc::new(OtherCampaigns::from_manifests(manifests, owner));
             }
         }
+        if let Changes::Compare(folders) = &mut self.changes {
+            folders.extend(checked);
+        }
         Ok(Some(self.other.clone()))
     }
 }
@@ -185,7 +211,7 @@ fn note_stamps(root: &Path, folder: &Path) -> Result<Stamps, String> {
                     if_there(std::fs::symlink_metadata(&path)).map_err(on_read(&path))?
                 && meta.is_file()
             {
-                now.insert(path, crate::stamp::Stamp::of(&meta));
+                now.insert(path, Some(crate::stamp::Stamp::of(&meta)));
             }
         }
     } else if folder == root {
