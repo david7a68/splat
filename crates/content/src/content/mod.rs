@@ -1525,7 +1525,6 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     read_campaign(root, None)
 }
 
-#[derive(Default)]
 struct FolderRead {
     parsed: Mutex<Option<Arc<Folder>>>,
     paths: Mutex<Option<CampaignPaths>>,
@@ -1639,7 +1638,12 @@ fn cached_slot(slots: &FolderCache, root: &Path, owner: Option<Uuid>) -> Arc<Fol
             .iter()
             .position(|(path, _)| *path == key)
             .map(|i| cache.remove(i).1)
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                Arc::new(FolderRead {
+                    parsed: Mutex::default(),
+                    paths: Mutex::new(owner.map(|_| CampaignPaths::cold(root))),
+                })
+            });
         // An operation or an open campaign holds its slot. Once they
         // finish, trim the oldest unused slots in one pass.
         let excess = (cache.len() + 1).saturating_sub(64);

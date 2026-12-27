@@ -4,9 +4,10 @@ use super::Change;
 use crate::file_act::WriteUndo;
 use crate::library::ReadOnly;
 use crate::lookup::{Changed, ContentIndex, Item, NoteFile as IndexedFile};
-use crate::note_draft::{DraftState, FileDraft, NoteFile, ReloadUndo};
+use crate::note_draft::{DraftState, Failure, FileDraft, NoteFile, ReloadUndo};
 use crate::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
 use crate::persistence::Campaign;
+use splat::content::{campaign_note_written, check_campaign_note};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -281,8 +282,17 @@ impl Text {
     }
 
     fn save(&mut self) -> bool {
-        let saved = self.draft.can_save() && self.draft.save().is_some();
+        if !self.draft.can_save() {
+            return false;
+        }
+        if let Err(why) = check_campaign_note(&self.draft.file.root, self.campaign, &self.relative)
+        {
+            self.draft.state = DraftState::Failed(Failure::Write(why));
+            return false;
+        }
+        let saved = self.draft.save().is_some();
         if saved {
+            campaign_note_written(&self.draft.file.root, self.campaign, &self.relative);
             self.read_only = None;
             self.stale = true;
         }
@@ -736,9 +746,11 @@ impl Texts {
         if !text.draft.state.is_conflict() {
             return Err("Look at the file’s words first.".into());
         }
+        check_campaign_note(&text.draft.file.root, text.campaign, &text.relative)?;
         let Some(undo) = text.draft.overwrite() else {
             return Err(text.draft.problem().unwrap_or(CHANGED_AGAIN.into()));
         };
+        campaign_note_written(&text.draft.file.root, text.campaign, &text.relative);
         text.stale = true;
         let (name, path) = (text.draft.file.name.clone(), text.relative.clone());
         store.writes += 1;
@@ -946,6 +958,7 @@ impl Texts {
         baseline: &str,
         draft: &str,
     ) -> Result<Written, String> {
+        check_campaign_note(&campaign.path, campaign.id, relative)?;
         let before = super::file_fault::read_note(&campaign.path, relative)?;
         if before != baseline {
             return Err(crate::library::NOTE_CHANGED.into());
@@ -983,6 +996,7 @@ impl Texts {
                 splat::content::Entry::parse(relative, &after)?;
             }
             undo = Some(Self::replace(campaign, relative, &before, &after)?);
+            campaign_note_written(&campaign.path, campaign.id, relative);
             self.file_written(&campaign.path.join(relative));
             self.store.borrow_mut().writes += 1;
         }
@@ -1063,7 +1077,9 @@ impl Texts {
                 }
             }
         }
+        check_campaign_note(&campaign.path, campaign.id, relative)?;
         let inverse = write(&store.drafts)?;
+        campaign_note_written(&campaign.path, campaign.id, relative);
         store.writes += 1;
         if let Some(id) = owners[1]
             && let Some(text) = store.at_path(campaign.id, id, &path)
@@ -1079,6 +1095,7 @@ impl Texts {
 
     /// The note's file after its open draft is saved.
     pub fn whole(&self, campaign: &Campaign, relative: &str, note: Uuid) -> Result<String, String> {
+        check_campaign_note(&campaign.path, campaign.id, relative)?;
         self.save_first(campaign, note)?;
         super::file_fault::read_note(&campaign.path, relative)
     }
@@ -1234,6 +1251,21 @@ mod tests {
         assert!(matches!(current.state, TextState::Conflict { .. }));
         assert_eq!(&*current.words, "My draft. More.");
         assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+        let game = path.with_file_name("Game.md");
+        fs::write(
+            &game,
+            crate::library::note_text("Other", "campaign", Some("other")),
+        )
+        .unwrap();
+        let refused = restored.overwrite(&campaign, id);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            outside,
+            "the file belongs to another campaign"
+        );
+        assert!(refused.is_err_and(|why| why.contains(relative)));
+        assert!(restored.comparison(campaign.id, id).is_some());
+        fs::remove_file(game).unwrap();
         let change = restored.overwrite(&campaign, id).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),

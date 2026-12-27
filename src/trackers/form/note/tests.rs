@@ -13,7 +13,8 @@ fn one_tracker_and_its_undo_keep_the_rest_of_the_file() {
     let file = dir.path().join("Rule.md");
     let read = || fs::read_to_string(&file).unwrap();
     let parse = |text: &str| Entry::parse("Rule.md", text).unwrap();
-    let open = |key| Members::read(file.clone(), read(), parse(&read()), key);
+    let campaign = Campaign::local(Uuid::nil(), "Game", dir.path());
+    let open = |key| Members::read(campaign.clone(), read(), parse(&read()), key);
     let template =
         splat_encounters_ui::encounter_settings::house_rule_note_text(Uuid::nil(), "Rule");
     let (start, body) = template.split_once("> trackers:\n").unwrap();
@@ -145,7 +146,7 @@ fn comments_leave_the_whole_block_to_the_note() {
     let read = || fs::read_to_string(&file).unwrap();
     let open = |key| {
         Members::read(
-            file.clone(),
+            Campaign::local(Uuid::nil(), "Game", dir.path()),
             read(),
             Entry::parse("Rule.md", &read()).unwrap(),
             key,
@@ -225,7 +226,8 @@ fn trackers_between_blank_lines_go_and_come_back() {
     let file = dir.path().join("Rule.md");
     let read = || fs::read_to_string(&file).unwrap();
     let parse = |text: &str| Entry::parse("Rule.md", text).unwrap();
-    let open = |key| Members::read(file.clone(), read(), parse(&read()), key).unwrap();
+    let campaign = Campaign::local(Uuid::nil(), "Game", dir.path());
+    let open = |key| Members::read(campaign.clone(), read(), parse(&read()), key).unwrap();
     let template =
         splat_encounters_ui::encounter_settings::house_rule_note_text(Uuid::nil(), "Rule");
     let (start, body) = template.split_once("> trackers:\n").unwrap();

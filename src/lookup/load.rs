@@ -182,6 +182,16 @@ impl ContentIndex {
         let canvases = canvases.unwrap_or_default();
         // A file that changes during the load has another stamp later, so it is followed.
         let stamps = walk_stamps(modules, campaign);
+        // Prepare the writer's watch on the loading thread. The catalogue
+        // still includes notes from other campaigns during discovery.
+        if let Some(game) = campaign
+            && before
+                .and_then(|index| index.campaign.as_ref())
+                .map(Campaign::place)
+                != Some(game.place())
+        {
+            game.read_folder()?;
+        }
         let catalogue = Catalogue::load(modules, campaign)?;
         let files = campaign.zip(catalogue.campaign_files.as_ref());
         let manifest = files.map(|(campaign, folder)| {

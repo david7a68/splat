@@ -717,6 +717,40 @@ fn change_a_tracker() {
     }
     shell.click("id:trackers-lookup");
     shell.expect_focus("Search everything");
+
+    // The rule stays in play while sync puts a second campaign around it.
+    let old = dir.join("Old");
+    fs::create_dir(&old).unwrap();
+    let rules = old.join("Rules.md");
+    fs::rename(dir.join("Other.md"), &rules).unwrap();
+    let before = fs::read(&rules).unwrap();
+    shell.reload_index(None);
+    shell.press("ctrl-t");
+    shell.type_in("Find a tracker", "Wards");
+    let owner = old.join("Game.md");
+    let game = crate::library::note_text("Other", "campaign", Some("other"));
+    fs::write(&owner, &game).unwrap();
+    shell.choose_menu("More actions for Wards", "Delete tracker");
+    assert!(
+        fs::read(&rules).unwrap() == before,
+        "Delete changed another campaign’s rule"
+    );
+    shell.expect_contains("Old/Rules.md belongs to another campaign");
+    shell.capture("tracker-changes__other-campaign__1200x800");
+    fs::remove_file(&owner).unwrap();
+    shell.choose_menu("More actions for Wards", "Delete tracker");
+    let deleted = fs::read(&rules).unwrap();
+    assert!(deleted != before);
+    fs::write(&owner, game).unwrap();
+    shell.click("Undo delete tracker");
+    assert!(
+        fs::read(&rules).unwrap() == deleted,
+        "Undo changed another campaign’s rule"
+    );
+    shell.expect_contains("Old/Rules.md belongs to another campaign");
+    fs::remove_file(owner).unwrap();
+    shell.click("Undo delete tracker");
+    assert_eq!(fs::read(&rules).unwrap(), before);
 }
 
 /// Each tracker press has its own Undo.
