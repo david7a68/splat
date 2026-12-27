@@ -501,7 +501,8 @@ pub(super) fn view(room: &mut Room) -> View {
     let mut actions = Vec::new();
     let mut left = room.actions - S;
     if rest && room.actions >= kit::IconButton::SIZE {
-        let button = kit::IconButton::new(room.id("party-rest"), icons::LONG_REST, "Rest party");
+        let button = kit::IconButton::new(room.id("party-rest"), icons::LONG_REST, "Rest party")
+            .hint_above();
         let menu = kit::MenuButton::new(room.id("party-rest-menu"), button);
         let menu = rest_menu(menu, room.root, &room.key, room.window, room.cx);
         actions.push(menu.into_any_element());

@@ -748,21 +748,28 @@ fn a_result_stays_clear_of_the_button_that_made_it() {
     assert!(views.compact.1 <= views.desktop.1, "{views:?}");
     assert!(views.desktop.1 <= views.full_4k.1, "{views:?}");
     assert_eq!(views.full_4k.1, 4, "all four actions in view");
+
+    let rows = crate::gui::harness::layouts("screen-trackers-result", Seed::Campaign, |shell| {
+        show_race(shell);
+        result_above_tracker_actions(shell)
+    });
+    assert!(
+        rows.narrow > rows.desktop && rows.desktop > rows.full_4k,
+        "{rows:?}"
+    );
+    assert_eq!(rows.minimum, rows.narrow);
+    assert_eq!(rows.desktop, rows.tall);
 }
 
-fn result_above_quick_actions(shell: &mut Shell) -> (Pixels, usize) {
+fn usual_result(shell: &mut Shell) -> Bounds<Pixels> {
     // Measure the usual position before the tile can move the result.
     shell.click(ENTER);
     shell.click("Recent actions");
-    let usual = shell.expect_unclipped("Window results");
-    // A grid that scrolls can put the button anywhere, also where the result comes.
-    let file = tiles_file();
-    let low = file.replacen(r#""col": 0, "row": 0"#, r#""col": 0, "row": 48"#, 1);
-    let low = low.replacen(r#""col": 4, "row": 0"#, r#""col": 4, "row": 80"#, 1);
-    assert_ne!(low, file);
-    write_screen(shell, &low);
-    let grid = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.bounds());
-    let button = shell.scroll_into_view(ENTER);
+    shell.expect_unclipped("Window results")
+}
+
+fn under_result(shell: &mut Shell, action: &str, usual: Bounds<Pixels>) {
+    let button = shell.scroll_into_view(action);
     shell.update_and_notify(|root| {
         let scroll = &root.pages.screen.grid("table").scroll;
         let down = usual.center().y - button.y;
@@ -770,6 +777,117 @@ fn result_above_quick_actions(shell: &mut Shell) -> (Pixels, usize) {
     });
     shell.wait(std::time::Duration::from_secs(9));
     shell.expect_no_target("Window results", "the first result has gone");
+}
+
+fn result_above_tracker_actions(shell: &mut Shell) -> Pixels {
+    let usual = usual_result(shell);
+    // A tile taller than the window keeps its place through a change of width.
+    shell.update_app(|app| app.screen_kept.row_height = Some(120));
+    let layout = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "all", "col": 0, "row": 20, "cols": 4, "rows": 12, "tabs": [{ "id": "view", "kind": "trackers" }] }
+    ] } ] }"#;
+    write_screen(shell, layout);
+    under_result(shell, "Collect soul", usual);
+    let first = shell.expect_unclipped("Enter room");
+    let last = shell.expect_unclipped("Collect soul");
+    shell.click_at(last.center());
+    assert_eq!(clock(shell), 20);
+    shell.expect_focus("Collect soul");
+    assert_eq!(shell.expect_unclipped("Collect soul"), last);
+    let previous = shell.expect_unclipped("Fight minute…");
+    let bar = shell.expect_unclipped("Window results");
+    assert!(
+        !bar.intersects(&previous),
+        "{bar:?} over Fight minute: {previous:?}"
+    );
+    assert!(
+        bar.bottom() <= first.top(),
+        "{bar:?} over the row ending at {last:?}"
+    );
+    shell.capture_layout("screen-trackers-result");
+    shell.click_at(last.center());
+    assert_eq!(clock(shell), 30);
+    shell.wait(std::time::Duration::from_secs(9));
+    shell.expect_no_target("Window results", "Enter makes its own result");
+    shell.press("enter");
+    assert_eq!(clock(shell), 40);
+    assert!(shell.expect_unclipped("Window results").bottom() <= first.top());
+    shell.press("ctrl-z");
+    assert_eq!(clock(shell), 30);
+    if shell.size() == gpui::size(px(SIZES[0].0), px(SIZES[0].1)) {
+        narrowing_wraps_the_actions(shell, first, last);
+        // The previous check left the pointer on the result, holding it open.
+        shell.pointer_batch(vec![pointer::hover(first.center())]);
+    }
+    if shell.size().width == px(SIZES[0].0) {
+        // Fit the whole tile. On Enter the tile takes focus and a taller one would scroll.
+        shell.update_app(|app| app.screen_kept.row_height = Some(88));
+        write_screen(shell, &layout.replace(r#""rows": 12"#, r#""rows": 3"#));
+        under_result(shell, "Collect soul", usual);
+        let before = clock(shell);
+        shell.click("Fight minute…");
+        shell.type_text("3");
+        shell.press("enter");
+        assert_eq!(clock(shell), before + 3);
+        assert!(tile_has_keyboard(shell, "all"), "the field closed");
+        shell.capture_step("screen-trackers-amount-result");
+        let last = shell.expect_unclipped("Collect soul");
+        let first = shell.expect_unclipped("Enter room");
+        assert!(usual.intersects(&last), "{usual:?} would hide {last:?}");
+        let bar = shell.expect_unclipped("Window results");
+        assert!(
+            !bar.intersects(&last),
+            "{bar:?} over {last:?} after an amount"
+        );
+        assert!(bar.bottom() <= first.top());
+        shell.press("ctrl-z");
+        assert_eq!(clock(shell), before);
+    }
+    last.bottom() - first.top()
+}
+
+fn narrowing_wraps_the_actions(shell: &mut Shell, first: Bounds<Pixels>, last: Bounds<Pixels>) {
+    for moved in [false, true] {
+        shell.wait(std::time::Duration::from_secs(9));
+        shell.resize(SIZES[1].0, SIZES[1].1);
+        shell.click("Enter room");
+        let bar = shell.expect_unclipped("Window results");
+        assert!(bar.intersects(&last), "{bar:?} would hide {last:?}");
+        if moved {
+            shell.pointer_batch(vec![pointer::hover(bar.center())]);
+        }
+        // The test window reports the origin on resize. Keep the pointer where the DM left it.
+        shell.in_window(|window, cx| {
+            let at = window.mouse_position();
+            window.resize(gpui::size(px(SIZES[0].0), px(SIZES[0].1)));
+            window.bounds_changed(cx);
+            window.dispatch_event(pointer::hover(at), cx);
+        });
+        shell.expect_focus("Enter room");
+        assert_eq!(shell.expect_unclipped("Collect soul"), last);
+        let narrow = shell.expect_unclipped("Window results");
+        if moved {
+            assert_eq!(
+                narrow.bottom(),
+                bar.bottom(),
+                "the pointer is on the result"
+            );
+        } else {
+            assert!(narrow.bottom() <= first.top(), "{narrow:?} over {last:?}");
+        }
+    }
+}
+
+fn result_above_quick_actions(shell: &mut Shell) -> (Pixels, usize) {
+    let usual = usual_result(shell);
+    // A grid that scrolls can put the button anywhere, also where the result comes.
+    let file = tiles_file();
+    let low = file.replacen(r#""col": 0, "row": 0"#, r#""col": 0, "row": 48"#, 1);
+    let low = low.replacen(r#""col": 4, "row": 0"#, r#""col": 4, "row": 80"#, 1);
+    assert_ne!(low, file);
+    write_screen(shell, &low);
+    let grid = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.bounds());
+    under_result(shell, ENTER, usual);
     let button = shell.expect_unclipped(ENTER);
     let at = button.center();
     assert!(usual.contains(&at), "{usual:?} comes over {button:?}");

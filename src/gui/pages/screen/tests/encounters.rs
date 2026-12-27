@@ -278,6 +278,22 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     // icon, and not a long outcome.
     write_screen(&mut shell, TALL);
     shell.press("alt-1");
+    let sizes = [
+        crate::gui::WINDOW_MIN_SIZE,
+        (960., 1080.),
+        crate::gui::WINDOW_SIZE,
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+    ];
+    let [minimum, narrow, compact, desktop, tall, full] = sizes.map(|(width, height)| {
+        shell.resize(width, height);
+        shell.capture_layout("screen-fight-details");
+        tile_box(&mut shell, TILE).size
+    });
+    assert!(minimum.height < narrow.height && desktop.height < tall.height);
+    assert!(compact.width < desktop.width && desktop.width < full.width);
+    shell.screen_reader();
     let mut taken = Vec::new();
     for width in (1200..=1920).step_by(40) {
         shell.resize(width as f32, 800.);
@@ -287,6 +303,32 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
             |(text, at): &(String, _)| tile.contains(&Bounds::center(at)) && text.contains(" · ");
         let lines: Vec<_> = texts.filter(second).collect();
         assert_eq!(lines.len(), planned.len(), "{lines:?}");
+        if width == 1200 {
+            for name in &planned {
+                let row = shell.expect_unclipped(name.as_str());
+                let (detail, at) = lines
+                    .iter()
+                    .find(|(_, at)| row.contains(&at.center()))
+                    .unwrap();
+                assert_eq!(
+                    shell.accessible("Button", name)["description"],
+                    *detail,
+                    "{name}"
+                );
+                let count = shell.update(|_, window, _| {
+                    crate::gui::kit::measure::plain_lines(
+                        window,
+                        Type::Small,
+                        detail,
+                        at.size.width,
+                    )
+                });
+                assert!(
+                    at.size.height >= Type::Small.line_px() * count as f32,
+                    "{detail} in {at:?}"
+                );
+            }
+        }
         for (text, at) in lines {
             let whole = shell
                 .update(|_, window, _| crate::gui::kit::measure::width(window, Type::Small, &text));
@@ -296,6 +338,32 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
         }
         if width == 1200 {
             shell.capture("screen-encounters__02-two-lines__1200x800");
+            let focus = |shell: &mut Shell, capture: &str| {
+                let rivals = &planned[4];
+                shell.press("alt-1 down down down down down");
+                shell.expect_accessible_focus(rivals);
+                shell.capture_step(capture);
+                let row = shell.expect_unclipped(rivals.as_str());
+                let detail = shell.accessible("Button", rivals);
+                let detail = detail["description"].as_str().expect("the roster");
+                assert!(detail.ends_with("2 × Cinder Wolf"), "{detail}");
+                shell
+                    .texts()
+                    .into_iter()
+                    .any(|(text, at)| text == detail && !row.contains(&at.center()))
+            };
+            assert!(
+                !focus(&mut shell, "screen-encounters__03-row-focus"),
+                "the roster fits"
+            );
+            let low = TALL.replace(r#""rows": 12"#, r#""rows": 3"#);
+            write_screen(&mut shell, &low);
+            assert!(
+                focus(&mut shell, "screen-encounters__04-roster"),
+                "show the cut roster"
+            );
+            write_screen(&mut shell, TALL);
+            shell.press("alt-1");
         }
     }
     assert!(taken.contains(&true) && taken.contains(&false));
@@ -404,6 +472,14 @@ fn pause(shell: &mut Shell) {
 /// and each tile stands as it did before the fight.
 #[test]
 fn the_log_goes_on_from_the_notes_of_a_fight() {
+    let write_in_fight = |shell: &mut Shell| {
+        shell.click(&format!("Start fight for {SHRINE}"));
+        shell.update_and_notify(|root| begin(root.app.encounters.run_mut().unwrap()));
+        shell.press("ctrl-j");
+        shell.type_text("The key is brass.");
+        shell.click_through(&["Fight menu", "Pause fight"]);
+        assert_eq!(shell.page(), Page::Screen);
+    };
     let logs = crate::gui::harness::layouts("screen-log-after-fight", Seed::Groups, |shell| {
         crate::gui::pages::sessions::tests::new_session_on_page(shell, "Ash on the Road");
         load_note(shell, "## What happened\n\nThe ropes were cut.\n");
@@ -413,13 +489,12 @@ fn the_log_goes_on_from_the_notes_of_a_fight() {
         let places = |shell: &mut Shell| tiles.map(|id| tile_box(shell, id));
         shell.press("alt-1");
         let before = places(shell);
-        shell.click(&format!("Start fight for {SHRINE}"));
-        shell.update_and_notify(|root| begin(root.app.encounters.run_mut().unwrap()));
-        shell.press("ctrl-j");
-        shell.type_text("The key is brass.");
-        shell.click_through(&["Fight menu", "Pause fight"]);
-        assert_eq!(shell.page(), Page::Screen);
+        write_in_fight(shell);
         shell.capture_layout("screen-after-fight");
+        let resume = format!("Resume fight for {SHRINE}");
+        let button = shell.expect_unclipped(in_table(TILE, &resume));
+        let distance = button.left() - tile_box(shell, TILE).left();
+        let section = words_in(shell, "current-scene");
         assert_eq!(places(shell), before, "each tile is in its place");
         assert!(!shell.notes_open(), "the grid has the log");
         shell.expect_tile_focus("what-happened", "the caret goes on in the log");
@@ -440,10 +515,58 @@ fn the_log_goes_on_from_the_notes_of_a_fight() {
         assert!(!shell.notes_open());
         shell.click_through(&["DM screen", "id:run-strip-back"]);
         assert!(!shell.notes_open(), "it stays closed");
-        before[3].size
+        (before[3].size, section, distance)
+    });
+    let logs = logs.map(|(size, section, distance)| {
+        assert!(
+            *distance <= crate::gui::theme::READER_MEASURE,
+            "Resume must stay beside its short fight. It is {distance:?} from the tile edge."
+        );
+        assert!(
+            section.contains(SHRINE),
+            "the next section is tonight’s plan: {section}"
+        );
+        assert!(!section.contains("The key is brass."), "{section}");
+        *size
     });
     assert!(logs.compact.width < logs.desktop.width && logs.desktop.width < logs.full_4k.width);
     assert!(logs.minimum.height < logs.narrow.height && logs.desktop.height < logs.tall.height);
+
+    // Starting play saves the default section, even before the log has its first words.
+    let mut shell = Shell::new("screen-empty-log", Seed::Groups);
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "Ash on the Road");
+    load_note(&mut shell, "## What happened\n\n");
+    add_to_plan(&mut shell, &[SHRINE]);
+    shell.click("DM screen");
+    write_in_fight(&mut shell);
+    shell.expect_tile_text("what-happened", "The key is brass.", "the first words");
+    shell.capture_step("screen-first-log__03-started-empty");
+    shell.expect_tile_text("current-scene", SHRINE, "the plan beside the new log");
+
+    // The log can be the only section or one that the DM chose.
+    let mut shell = Shell::new("screen-first-log", Seed::Groups);
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "Harbor");
+    load_note(&mut shell, "## What happened\n\nThe ropes were cut.\n");
+    shell.click("DM screen");
+    let own = |shell: &mut Shell| {
+        shell.expect_tile_text("what-happened", "The ropes were cut.", "the log");
+        shell.expect_tile_text(
+            "current-scene",
+            "The What happened tile has these words.",
+            "one copy",
+        );
+        assert!(!words_in(shell, "current-scene").contains("The ropes were cut."));
+    };
+    own(&mut shell);
+    shell.capture_step("screen-first-log__01-only");
+    load_note(
+        &mut shell,
+        "## What happened\n\nThe ropes were cut.\n\n## The gate\n\nFind the key.\n",
+    );
+    shell.expect_tile_text("current-scene", "Find the key.", "the next section");
+    shell.press("ctrl-shift-pageup");
+    own(&mut shell);
+    shell.capture_step("screen-first-log__02-chosen");
 }
 
 /// The table of a fight that starts on the DM screen: from where, by the state of play. The

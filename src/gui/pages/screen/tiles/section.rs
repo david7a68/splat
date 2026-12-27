@@ -1213,7 +1213,7 @@ fn logs(root: &SplatRoot) -> Option<(bool, Vec<(TabKey, Section)>)> {
 }
 
 /// The log is in front of its tile on this grid.
-pub(super) fn log_in_sight(root: &SplatRoot) -> bool {
+pub(crate) fn log_in_sight(root: &SplatRoot) -> bool {
     logs(root).is_some_and(|(hidden, logs)| !hidden && !logs.is_empty())
 }
 

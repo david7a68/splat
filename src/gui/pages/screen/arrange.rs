@@ -155,8 +155,7 @@ pub(super) fn guidance(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         Some(Hint::Lookup) => opens("Lookup"),
         Some(Hint::Trackers(_)) => opens("Trackers"),
         None => (
-            "Drag a tile, or the edge between two. The arrows move the tile, and Shift+arrows resize it."
-                .into(),
+            "Drag a tile or edge. Arrows move. Shift+arrows resize.".into(),
             None,
         ),
     };

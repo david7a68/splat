@@ -99,7 +99,8 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
             buttons.push(line.into_any_element());
             continue;
         };
-        buttons.push(press(room, action, words, Some((n + 1, holds && !paused))));
+        let (button, width) = press(room, action, words, Some((n + 1, holds && !paused)));
+        buttons.push(trackers::quick_button(button, width));
     }
     let more = more_line(chosen.len() - shown.len()).map(|words| {
         let row = kit::wrapping_row().gap(S).child(kit::secondary_text(words));
@@ -184,13 +185,13 @@ pub(super) fn width(room: &Room, action: &QuickAction) -> Pixels {
     }
 }
 
-/// The button of an action, with its digit and whether the digit shows.
+/// The button of an action and the width to reserve for its amount field, if any.
 pub(super) fn press(
     room: &Room,
     action: &QuickAction,
     words: String,
     digit: Option<(usize, bool)>,
-) -> AnyElement {
+) -> (kit::Button, Option<Pixels>) {
     let window = &*room.window;
     let reserved = action.asks.then(|| measure::amount_slot(window, &words));
     let hint = match digit {
@@ -207,7 +208,7 @@ pub(super) fn press(
     };
     let (pressed, by) = (action.reference.clone(), super::asked_in(&room.key));
     let press = room.on(move |root, _, _, _| root.app.trackers.press_quick(&pressed, &by));
-    trackers::quick_button(button.hint(hint).on_click(press), reserved)
+    (button.hint(hint).on_click(press), reserved)
 }
 
 pub(super) fn key(root: &mut SplatRoot, held: &TabKey, chosen: &[ActionRef], key: &str) -> bool {
@@ -225,7 +226,7 @@ pub(super) fn key(root: &mut SplatRoot, held: &TabKey, chosen: &[ActionRef], key
     true
 }
 
-fn id_part(action: &ActionRef) -> String {
+pub(super) fn id_part(action: &ActionRef) -> String {
     let line = action.line.as_deref().unwrap_or_default();
     format!("quick-{}-{line}-{}", action.tracker, action.label)
 }

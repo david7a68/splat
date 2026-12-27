@@ -424,6 +424,8 @@ fn a_tile_splits_and_loses_one_tab() {
     let file = shell.screen_file();
     shell.click("Tile actions for “Party +2”");
     shell.capture("screen-arrange-split__01-menu__1200x800");
+    shell.expect_unclipped(Query::menu("Move tab left"));
+    shell.expect_unclipped(Query::menu("Move tab right"));
     shell.click(Query::menu("Split below"));
     assert_eq!(place_of(&mut shell, "party").unwrap().span.rows, 3);
     let new = focused_tile(&mut shell).expect("the new tile");
@@ -954,6 +956,13 @@ fn the_arrange_band_fits_a_narrow_page() {
     shell.expect_unclipped("Done");
     shell.expect_unclipped("Put the layout back");
     shell.capture("screen-arrange-compact__01-band__960x1080");
+    let drawn = shell.drawn_words();
+    assert!(
+        drawn
+            .iter()
+            .any(|(words, _)| words.contains("Shift+arrows resize")),
+        "the resize instruction fits beside Lookup"
+    );
     shell.click("Switch grid");
     shell.click(Query::menu("Table"));
     shell.expect_grid("Table", "the list of grids");

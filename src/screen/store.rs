@@ -405,7 +405,7 @@ struct Step {
     sides: Sides,
     undone: bool,
     /// The tab that an Undo shows again.
-    shows: Option<Selection>,
+    shows: Option<(TileKey, Option<String>)>,
 }
 
 /// What moved a tile. A run of arrow keys on the same tiles is one step.
@@ -448,7 +448,12 @@ pub struct Turned {
     pub tiles: Vec<String>,
 }
 
-pub type Selection = (TileKey, Option<String>);
+/// The tab to restore and the name of the destination before a pin changes it.
+pub struct Selection {
+    pub tile: TileKey,
+    pub tab: Option<String>,
+    pub title: Option<String>,
+}
 
 pub struct DmScreen {
     root: Option<PathBuf>,
@@ -719,7 +724,13 @@ impl DmScreen {
     }
 
     /// `order` has the places of the grids before the act.
-    fn tell(&self, from: &Screen, order: &[String], made: &Made) -> Told {
+    fn tell(
+        &self,
+        from: &Screen,
+        order: &[String],
+        made: &Made,
+        destination: Option<&str>,
+    ) -> Told {
         let Made {
             next,
             verb,
@@ -736,10 +747,8 @@ impl DmScreen {
         };
         let place = place.map_or_else(String::new, |(tile, grid)| match verb {
             "pin" => {
-                let mut tabs = tile.tabs.iter().rev().skip(1).rev();
-                let with = tabs.next().map(|tab| quoted(tab.kind.title()));
-                let with = with
-                    .map(|title| format!(" with {title}"))
+                let with = destination
+                    .map(|title| format!(" with {}", quoted(title)))
                     .unwrap_or_default();
                 format!(" to the DM screen,{with} in {grid}")
             }
@@ -813,7 +822,8 @@ impl DmScreen {
         }
         let order = self.order.clone();
         self.follow_order(&made.next);
-        let mut told = self.tell(&before, &order, &made);
+        let title = shows.as_ref().and_then(|shown| shown.title.as_deref());
+        let mut told = self.tell(&before, &order, &made, title);
         let mut start = before;
         let mut left = self.visit.as_ref().map(|visit| visit.left.clone());
         let last = self.key_run.take().filter(|last| {
@@ -835,7 +845,7 @@ impl DmScreen {
                 self.refused_again(last.step);
                 return Ok(());
             }
-            told = self.tell(&start, &order, &made);
+            told = self.tell(&start, &order, &made, title);
         }
         self.replaced(&told.object);
         let id = ResultOrder::step(HasUndo::Now);
@@ -858,7 +868,7 @@ impl DmScreen {
                 other: told.before,
             },
             undone: false,
-            shows,
+            shows: shows.map(|shown| (shown.tile, shown.tab)),
         };
         self.acts
             .swap_at(id, told.object, told.words, told.label, move |screen| {
@@ -1234,7 +1244,11 @@ impl DmScreen {
 
     pub fn remove_tab(&mut self, key: &TabKey) -> Result<Option<String>, String> {
         let mut next = None;
-        let shows = (key.tile.clone(), Some(key.tab.clone()));
+        let shows = Selection {
+            tile: key.tile.clone(),
+            tab: Some(key.tab.clone()),
+            title: None,
+        };
         self.act(Some(shows), |screen| {
             let (tile, at) = screen.tab_mut(key)?;
             let closed = tile.tabs.remove(at);

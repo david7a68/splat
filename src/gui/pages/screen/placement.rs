@@ -647,7 +647,7 @@ fn pin(
     let mut chose = None;
     let reveal = match (on, zone.existing(root, &shown.grid, &kind)) {
         (Some(key), Some(tab)) => {
-            let words = chosen_words(root, &shown, &key.tile, &tab, &kind);
+            let words = chosen_words(root, &shown, &key.tile, &kind);
             chose = Some((words, super::Leads::Tab(key.with(&tab))));
             super::select_tab(root, &key, Some(tab));
             key
@@ -680,11 +680,13 @@ fn pin(
     Ok(())
 }
 
-fn chosen_words(root: &SplatRoot, shown: &ShownGrid, tile: &str, tab: &str, kind: &Kind) -> String {
-    let tabs = shown.grid.tile(tile).map_or(&[][..], |tile| &tile.tabs);
-    let other = tabs.iter().find(|other| other.id != tab);
-    let with = other.map(|other| format!(", with “{}”", super::live_title(root, &other.kind)));
-    let (title, with) = (super::live_title(root, kind), with.unwrap_or_default());
+fn chosen_words(root: &SplatRoot, shown: &ShownGrid, tile: &str, kind: &Kind) -> String {
+    let title = super::live_title(root, kind);
+    let with = super::destinations(root, &shown.grid)
+        .remove(tile)
+        .filter(|destination| *destination != title)
+        .map(|destination| format!(", with “{destination}”"))
+        .unwrap_or_default();
     format!("“{title}” is on the DM screen{with} in {}.", shown.label())
 }
 

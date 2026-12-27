@@ -83,8 +83,17 @@ pub fn anchored_named(
     words: impl Into<SharedString>,
     name: impl Into<SharedString>,
 ) -> gpui::Div {
+    anchored_at(id, words, name, super::layer::Side::Below)
+}
+
+pub(super) fn anchored_at(
+    id: impl Into<gpui::ElementId>,
+    words: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    side: super::layer::Side,
+) -> gpui::Div {
     let (words, name) = (words.into(), name.into());
-    super::layer::passive(&id.into(), move |width, _| {
+    super::layer::passive_at(&id.into(), side, move |width, _| {
         let tip = wrapped(words, width);
         tip.when(!name.is_empty(), |tip| super::target(tip, name))
             .into_any_element()

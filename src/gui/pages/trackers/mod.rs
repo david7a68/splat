@@ -999,6 +999,7 @@ impl View<'_> {
             .density(Density::Read)
             .name(label.clone())
             .hint(label)
+            .hint_above()
             .track(&focus)
             .on_click(kit::clicked(cx, move |root| {
                 root.app.lookup.open_tracker_history(note, member.clone());

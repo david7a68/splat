@@ -132,7 +132,8 @@ pub struct TrackerLine {
     pub line: Option<String>,
 }
 
-pub(super) fn line_object(tracker: &str, line: Option<&str>) -> String {
+/// The identity shared by a tracker row and the results of its actions.
+pub fn line_object(tracker: &str, line: Option<&str>) -> String {
     format!("{tracker}/{}", line.unwrap_or_default())
 }
 

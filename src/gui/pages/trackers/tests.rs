@@ -311,6 +311,19 @@ fn the_first_house_rule() {
     );
     shell.expect_focus("More actions for Suspicion");
     shell.capture("trackers__00b-made-a-house-rule__1200x800");
+    let hint = shell.expect_text("More actions for Suspicion".into());
+    let value = shell.expect_unclipped("Set value: Suspicion");
+    for label in ["2", "/ 6"] {
+        let words = shell.expect_text(Query::under("trackers-scroll", label));
+        assert!(
+            value.contains(&words.center()),
+            "{words:?} outside {value:?}"
+        );
+        assert!(
+            !hint.intersects(&words),
+            "{hint:?} covers {label} at {words:?}"
+        );
+    }
     shell.click("Undo new tracker");
     assert!(!root.join("House rules.md").exists());
     assert_eq!(fs::read(root.join("Campaign.md")).unwrap(), manifest);
@@ -1882,6 +1895,15 @@ fn tracker_panel_layout() {
             race_in_play(shell);
             shell.press("ctrl-t");
             shell.capture_step("trackers__teams");
+            let more = "More actions for Elapsed race time";
+            shell.tab_into(more, 16);
+            shell.expect_focus(more);
+            shell.capture_layout("tracker-panel-menu-hint");
+            let hint = shell.expect_text(more.into());
+            let count = shell.expect_unclipped("Set value: Elapsed race time");
+            assert!(!hint.intersects(&count), "{hint:?} over {count:?}");
+            let button = shell.expect_unclipped(more);
+            assert!(!hint.intersects(&button), "{hint:?} over {button:?}");
             let take = shell.expect_bounds("Take seal: Old Guard", "the team action");
             let team_value = shell.expect_bounds("Set value: Seals · Old Guard", "the team value");
             let next = shell.expect_bounds("Take seal: Keyring", "the next team");
