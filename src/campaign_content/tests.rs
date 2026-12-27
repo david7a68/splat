@@ -313,12 +313,13 @@ fn a_task_without_an_id_has_no_owner_while_splat_cannot_read_a_package() {
 
 #[cfg(test)]
 fn acts_with_a_package_that_splat_cannot_read(other: &str) {
-    let (_temp, active, ..) = one_package();
+    let (_temp, active, _, builtin) = one_package();
     let file = active.path.join("Campaign.md");
     let read = || fs::read_to_string(&file).unwrap();
     let original = read();
-    let with_row =
-        |row: &str| original.replacen("## Packages\n", &format!("## Packages\n{row}"), 1);
+    let added =
+        |text: &str, row: &str| text.replacen("## Packages\n", &format!("## Packages\n{row}"), 1);
+    let with_row = |row: &str| added(&original, row);
     let folders = tempfile::tempdir().unwrap();
     let make = |folder: &str, name: &str, notes: &[&str]| {
         let path = folders.path().join(folder);
@@ -404,6 +405,57 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
     }
     fs::rename(&named, &manifest).unwrap();
     for kind in ["away", "broken", "two files"] {
+        if other != "Guide" {
+            // The only owner of the alias goes away. The history is still there, even if
+            // another package changes meanwhile. Only a change to this task ends it.
+            let north = std::slice::from_ref(&northern);
+            let row = "- [x] Guide\n  - Only: [[North Ranger|Mira's scout]]\n";
+            let whole = with_row("- [x] Guide\n");
+            fs::write(&file, with_row(row)).unwrap();
+            let mut content = loaded_page(&active, north);
+            content.toggle_package(northern.id, true);
+            assert_eq!(read(), whole, "{kind}");
+            let id = content.acts.of(northern.id).unwrap().id;
+            let step = |page: &mut CampaignContent| design::acts::undo(page, |p| &mut p.acts, id);
+            let next = |page: &mut CampaignContent, redo| page.acts.next(redo).map(|act| act.id);
+            fault(kind, true);
+            read_files(&mut content, &active, north);
+            assert_eq!(next(&mut content, false), Some(id), "{kind}: lost Undo");
+            let why = step(&mut content).unwrap();
+            assert!(
+                why.contains("does not know which package “Guide”"),
+                "{kind}: {why}"
+            );
+            assert_eq!(read(), whole, "{kind}");
+            content.toggle_package(builtin, false);
+            let kept = original.replace("- [x]", "- [ ]");
+            let all = added(&kept, "- [x] Guide\n");
+            assert_eq!(read(), all, "{kind}");
+            fault(kind, false);
+            // While a second package owns the name too, the old history cannot decide
+            // which package to change.
+            read_files(&mut content, &active, &modules);
+            assert_eq!(step(&mut content), Some(choice_changed(other)), "{kind}");
+            assert_eq!(read(), all, "{kind}");
+            read_files(&mut content, &active, north);
+            assert_eq!(step(&mut content), None, "{kind}");
+            assert_eq!(read(), added(&kept, row), "{kind}");
+            fault(kind, true);
+            read_files(&mut content, &active, north);
+            assert_eq!(next(&mut content, true), Some(id), "{kind}: lost Redo");
+            fault(kind, false);
+            read_files(&mut content, &active, north);
+            assert_eq!(step(&mut content), None, "{kind}");
+            assert_eq!(read(), all, "{kind}");
+            fault(kind, true);
+            let mine = all.replace("Guide\n", "Guide\n  - Only: [[My choice]]\n");
+            fs::write(&file, &mine).unwrap();
+            read_files(&mut content, &active, north);
+            assert_eq!(content.acts.applied(id), None, "{kind}: changed task");
+            assert!(content.acts.of(builtin).is_some(), "{kind}");
+            fault(kind, false);
+            assert_eq!(read(), mine, "{kind}");
+        }
         for act in [
             "whole",
             "only some",
