@@ -1593,8 +1593,12 @@ pub struct TaskParts<'a> {
     pub id: &'a str,
 }
 
+fn split_task(tail: &str) -> (&str, &str) {
+    tail.rsplit_once(" ^").unwrap_or((tail, ""))
+}
+
 fn task_name(tail: &str) -> (&str, &str) {
-    let (name, id) = tail.rsplit_once(" ^").unwrap_or((tail, ""));
+    let (name, id) = split_task(tail);
     (name.trim(), id)
 }
 
@@ -1718,35 +1722,45 @@ fn link_in_prose(label: &str) -> bool {
         && !after.trim_start().starts_with("[[")
 }
 
+/// A literal title can itself contain marks. Before dropping a tick, bullet
+/// or emphasis, try the title as written and inside a single pair of delimiters.
+fn past_mark<'a>(name: &'a str, rest: Option<&'a str>, known: &impl Fn(&str) -> bool) -> &'a str {
+    let Some(rest) = rest else { return name };
+    if known(name) {
+        return name;
+    }
+    for len in [2, 1] {
+        if let Some((open, body)) = name.split_at_checked(len)
+            && open.chars().all(|c| MARKS.contains(&c))
+            && let Some(inner) = strip_closing(body, open).map(str::trim)
+            && known(inner)
+        {
+            return inner;
+        }
+    }
+    rest.trim()
+}
+
 /// A pasted task can have its own tick, bullet and formatting.
-/// Try the literal name before removing each mark.
 fn marked_label<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a str> {
-    let name = name.trim();
-    let strip = |words: &'a str, rest: Option<&'a str>| {
-        rest.filter(|_| !known(words)).map_or(words, str::trim)
-    };
     let tick = misplaced_box(name, known)
         .map(|(_, words)| words)
         .or_else(|| {
             name.strip_prefix(['x', 'X'])
                 .filter(|rest| rest.starts_with(char::is_whitespace) || rest.starts_with('['))
         });
-    let label = strip(name, tick);
-    let label = strip(label, super::written::bullet(label));
-    let plain = strip(label, unmarked(label));
+    let label = past_mark(name, tick, known);
+    let label = past_mark(label, super::written::bullet(label), known);
+    let plain = past_mark(label, unmarked(label), known);
     (plain != name).then_some(plain)
 }
 
-/// Remove a stray character before stripping marks around the name.
-/// A literal name takes priority. Leave square brackets for the link check.
+/// Only a character touching the box can be stray. Leave brackets for the link check.
 fn after_tick(tail: &str, known: impl Fn(&str) -> bool) -> &str {
     let stray = |c: char| !c.is_whitespace() && !matches!(c, '[' | ']');
-    let tail = tail
-        .strip_prefix(stray)
-        .filter(|rest| !known(tail) && name_follows(rest, &known))
-        .unwrap_or(tail);
-    // Keep the space before ^ until task_name has read a possible ID.
-    marked_label(tail, &known).unwrap_or(tail)
+    let rest = tail.strip_prefix(stray).filter(|s| name_follows(s, &known));
+    let name = past_mark(tail.trim(), rest, &known);
+    marked_label(name, &known).unwrap_or(name)
 }
 
 /// A rejected task can still name its package. A clear box never chooses it.
@@ -1762,8 +1776,11 @@ fn damaged_task(line: &str, known: impl Fn(&str) -> bool) -> Option<(&str, &str)
         if known(label) {
             return Some((label, id));
         }
-        let (name, id) = task_name(after_tick(name, known));
-        return Some((name, id.trim()));
+        // Keep the space after the tick for the stray-character check, but
+        // compare names without the ID. Formatting can enclose the ID too.
+        let (name, id) = split_task(name);
+        let name = after_tick(name, known);
+        return Some((name, id.trim_end_matches(MARKS).trim()));
     }
     if listed.is_none() || task.starts_with("[ ]") {
         return None;
@@ -1779,7 +1796,7 @@ fn damaged_task(line: &str, known: impl Fn(&str) -> bool) -> Option<(&str, &str)
     let name = if let Some((tick, name)) = mark.split_once(']')
         && !tick.contains('[')
     {
-        after_tick(name, known).trim_start()
+        after_tick(name, known)
     } else if label.starts_with('[') && !mark.starts_with('[') {
         mark.trim_start()
             .split_once(char::is_whitespace)

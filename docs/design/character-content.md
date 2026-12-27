@@ -228,6 +228,8 @@ anything by themselves. `campaign_package::apply` carries out the ticked changes
   `[Homebrew]: [Guide](Guide.md)`. Splat cannot rule out its target, even when
   a space splits the link, a parenthesis is missing or a note follows.
   A matching package name takes priority over a link or formatting marks.
+  Even with a damaged ID, the X in `[x] X Marks the Spot ^bad` stays part
+  of the registered name.
   If a checked name ends in a package ID without its `^`, the review holds a
   return from that package unless the full name matches a real package.
   A link in ordinary list text does not affect the choice.

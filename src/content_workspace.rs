@@ -4891,8 +4891,23 @@ mod tests {
         let readable = fs::read(&path).unwrap();
         fs::write(&path, "---\nsplat_id: [\n---\n").unwrap();
         held(&modules, "“Guide”");
-        fs::write(&path, readable).unwrap();
+        fs::write(&path, &readable).unwrap();
         assert!(review(&routes(&modules)).is_none());
+
+        // Even with a damaged ID, the X can belong to the name.
+        let rename = |name: &str| {
+            fs::write(
+                &path,
+                fixture(&format!(
+                    "splat_id: {package}\nsplat_kind: package\nsplat_name: {name}\nsplat_namespace: p\n"
+                )),
+            )
+            .unwrap();
+            [crate::library::local_module(folder).unwrap()]
+        };
+        choose("- [x] X Marks the Spot ^bad");
+        held(&rename("X Marks the Spot"), "Campaign.md, line");
+        fs::write(&path, readable).unwrap();
 
         // A bad task is not a decision to give up its package.
         let other = crate::library::create_module(&root.path().join("other"), "Q", "q").unwrap();
@@ -4900,6 +4915,7 @@ mod tests {
         let both = [modules[0].clone(), other];
         for tasks in [
             "- [x] x **P**".to_owned(),
+            "- [x] **P** ^bad".to_owned(),
             "- [x]x[P](P.md)".to_owned(),
             "- [x] [ ] - P".to_owned(),
             "- [x] [ ]P".to_owned(),
@@ -5179,6 +5195,7 @@ mod tests {
             ("title", "[Homebrew] P"),
             ("markdown", "[P](P.md)"),
             ("tagged", "[Homebrew] [P](P.md)"),
+            ("initial", "X P"),
             ("pasted", "x **P**"),
             ("bulleted", "[ ] - P"),
             ("double", "[ ]P"),
@@ -5195,7 +5212,12 @@ mod tests {
             let literal =
                 crate::library::create_module(&root.path().join(folder), name, folder).unwrap();
             let books = [both[0].clone(), literal];
-            for task in [format!("- {name}"), format!("- [x] {name}")] {
+            for task in [
+                format!("- {name}"),
+                format!("- [x] {name}"),
+                format!("- [x] {name} ^bad"),
+                format!("- [x] **{name}** ^bad"),
+            ] {
                 choose(&task);
                 assert_eq!(review(&routes(&books)).as_ref(), Some(&back), "{task}");
             }
@@ -5280,14 +5302,7 @@ mod tests {
         );
 
         // The first letter of a name can touch a clear box.
-        fs::write(
-            &path,
-            fixture(&format!(
-                "splat_id: {package}\nsplat_kind: package\nsplat_name: Xanathar\nsplat_namespace: p\n"
-            )),
-        )
-        .unwrap();
-        let renamed = [crate::library::local_module(folder).unwrap()];
+        let renamed = rename("Xanathar");
         choose("- [x] Xanathar");
         assert!(routes(&renamed).lists("item:needed"));
         choose("- [x] [ ]Xanathar");
