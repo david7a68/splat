@@ -81,6 +81,9 @@ pub struct Packages {
     pub creation: NewPackage,
     /// The folder to add is a copy of this registered package.
     pub copy: Option<Module>,
+    /// Keep the folder's claims while the form waits for a retry.
+    #[serde(skip)]
+    _reader: Option<content::CampaignReader>,
     pub copy_name: String,
     pub naming: bool,
     pub copy_not_used: bool,
@@ -407,6 +410,7 @@ impl Library {
             self.package.path = words.to_owned();
             self.package.refused = None;
             self.package.copy = None;
+            self.package._reader = None;
             self.package.naming = false;
         }
     }
@@ -504,7 +508,9 @@ impl Library {
     }
 
     fn add_folder(&mut self, campaigns: &mut Campaigns) -> Result<(), String> {
-        let module = local_module(Path::new(self.package.path.trim()))?;
+        let path = Path::new(self.package.path.trim());
+        self.package._reader = Some(content::keep_campaign_reader(path, None));
+        let module = local_module(path)?;
         let known = campaigns.registered_module(module.id);
         if let Some(original) = known.filter(|known| known.path != module.path) {
             self.package.copy_name = format!("{} copy", original.name);
@@ -555,6 +561,7 @@ impl Library {
         if let Some(open) = used {
             campaigns.choice_campaign(open.id)?;
         }
+        self.package._reader = Some(content::keep_campaign_reader(&source, None));
         let copy = PackageCopy::register(campaigns, &source, &self.package.copy_name)?;
         let module = copy.module.clone();
         let choice = used.map(|open| campaigns.choose_in_campaign(open.id, module.id, None));

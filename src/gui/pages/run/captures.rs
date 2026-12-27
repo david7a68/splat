@@ -439,6 +439,90 @@ fn a_chosen_roll_keeps_the_fight_keys_out_of_note_text() {
     }
 }
 
+fn roll_beside_fields(strip: bool) -> (Shell, std::path::PathBuf) {
+    let mut shell = Shell::new("run-roll-field", Seed::Campaign);
+    connected(&mut shell);
+    let path = "NPCs/Rook Ambry.md";
+    let rook = shell.flat_note(path, "splat_type: npc\nsplat_occupation: Boatman", "");
+    shell.reload_index(Some(rook));
+    if !strip {
+        shell.resize(1920., 1080.);
+    }
+    select_hero(&mut shell);
+    if !strip {
+        shell.click("id:run-sheet-pages-Actions");
+    }
+    open_ambry(&mut shell);
+    let file = shell.campaign().path.join(path);
+    (shell, file)
+}
+
+#[test]
+fn a_chosen_roll_leaves_the_log_line_unsaved() {
+    for strip in [false, true] {
+        let (mut shell, file) = roll_beside_fields(strip);
+        let saved = std::fs::read_to_string(&file).unwrap();
+        shell.type_in("Add to Log", "Silver lamp");
+        shell.press("shift-left shift-left shift-left shift-left ctrl-c");
+        shell.expect_clipboard("lamp", "the selected word in the Log line");
+        choose_sword(&mut shell, true);
+        shell.capture_step("run-roll-field__log");
+        if strip {
+            shell.press("escape");
+        } else {
+            shell.type_text("8");
+        }
+        let typed = amount(&mut shell);
+        if !strip {
+            shell.press("down enter");
+        }
+        shell.settle();
+        let draft = shell.read_app(|app| {
+            let index = app.lookup.index()?;
+            let item = &index.items[index.position(app.lookup.current_id()?)?];
+            Some(app.lookup.reader.log_view(item, &index)?.words)
+        });
+        let disk = std::fs::read_to_string(&file).unwrap();
+        assert_eq!((draft, disk), (Some("Silver lamp".into()), saved));
+        assert!(shell.lookup_open());
+        if strip {
+            assert_eq!(armed(&mut shell), None, "Escape stops the attack");
+        } else {
+            assert_eq!(typed, "8");
+            expect_aimed(&mut shell);
+        }
+    }
+}
+
+#[test]
+fn a_chosen_roll_keeps_the_selected_occupation_in_lookup() {
+    use crate::world::InlineField;
+
+    let (mut shell, file) = roll_beside_fields(false);
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("Boatman"));
+    shell.edit_fields();
+    shell.choose_menu("Add field", "Edit text fields");
+    shell.expect_focus("Occupation");
+    shell.press("ctrl-c");
+    shell.expect_clipboard("Boatman", "the form selects the whole value");
+    choose_sword(&mut shell, false);
+    shell.type_text("8");
+    shell.update_app(|app| app.lookup.reader.save_fields());
+    shell.settle();
+    shell.capture_step("run-roll-field__occupation");
+    let value = shell.read_app(|app| {
+        app.lookup
+            .reader
+            .field_words(InlineField::Occupation)
+            .map(str::to_owned)
+    });
+    let disk = std::fs::read_to_string(&file).unwrap();
+    assert_eq!((value, disk), (Some("Boatman".into()), saved));
+    assert_eq!(amount(&mut shell), "8");
+    shell.expect_focus("Amount");
+}
+
 #[test]
 fn a_roll_returns_to_amount_or_the_number_that_had_the_keyboard() {
     for by_key in [false, true] {
@@ -463,6 +547,13 @@ fn a_roll_returns_to_amount_or_the_number_that_had_the_keyboard() {
         } else {
             shell.expect_focus("Amount");
             shell.type_text("8");
+            assert_eq!(amount(&mut shell), "98");
+            shell.replace_in("Dice", "2d");
+            shell.right_click("Strength +4");
+            shell.click("Roll with advantage");
+            shell.expect_focus("Dice");
+            shell.type_text("8");
+            assert_eq!(shell.read_run(|run| run.dice.clone()), "2d8");
             assert_eq!(amount(&mut shell), "98");
         }
     }

@@ -165,7 +165,7 @@ fn take_key(
     if beside && root.app.page != crate::Page::Run {
         return;
     }
-    if beside && kit::field::in_context("RunPage", window) {
+    if beside && kit::field::in_context(kit::pane_step::RUN_PAGE, window) {
         return;
     }
     let within = |name| kit::field::in_context(name, window);

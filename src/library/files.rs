@@ -3,17 +3,28 @@ use super::*;
 use splat_content::file_fault;
 
 /// Add folder and later acts on the copy must agree that this is a package folder.
-pub fn package_without_campaign(path: &Path) -> Result<Arc<content::Folder>, String> {
+fn read_package(
+    path: &Path,
+    conflict: impl FnOnce(&str) -> String,
+) -> Result<Arc<content::Folder>, String> {
     let folder = content::read_folder(path)?;
-    if folder.entries.iter().any(|entry| entry.kind == "campaign") {
-        return Err("This folder has a campaign. Choose the folder of one package.".into());
+    if let Some(file) = folder.campaigns_in_package(path, None)?.files.first() {
+        return Err(conflict(file));
     }
     Ok(folder)
 }
 
+pub fn package_without_campaign(path: &Path) -> Result<Arc<content::Folder>, String> {
+    read_package(path, |file| {
+        format!("Check {file} in the copy. Move the campaign outside the package, then try again.")
+    })
+}
+
 pub fn local_module(path: &Path) -> Result<Module, String> {
     let path = path.canonicalize().map_err(file_fault::on_read(path))?;
-    let folder = package_without_campaign(&path)?;
+    let folder = read_package(&path, |_| {
+        "This folder has a campaign. Choose the folder of one package.".into()
+    })?;
     let manifests: Vec<_> = folder
         .entries
         .iter()

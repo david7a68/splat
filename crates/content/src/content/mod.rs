@@ -1363,7 +1363,7 @@ impl Folder {
         let writer = paths.get_or_insert_with(|| CampaignPaths::cold(root));
         // A cached read may predate this writer. Keep both the campaigns in
         // that read and those it can no longer parse. Check for real removals.
-        writer.discovered(self.entries.iter().filter_map(Manifest::at_path).collect());
+        writer.discovered(self.other_campaigns.manifests.clone());
         let known = writer.other.clone();
         let owners = known.manifests.keys().filter_map(|path| path.parent());
         let target = target.into_iter().flat_map(|path| path.ancestors().skip(1));
@@ -1565,13 +1565,9 @@ pub struct CampaignReader {
 }
 
 pub fn keep_campaign_reader(root: &Path, owner: Option<Uuid>) -> CampaignReader {
-    let slot = folder_slot(root, owner);
-    if owner.is_none() {
-        // A package load can see a campaign before the first write.
-        let mut paths = slot.paths.lock().unwrap_or_else(|e| e.into_inner());
-        paths.get_or_insert_with(|| CampaignPaths::cold(root));
+    CampaignReader {
+        _slot: folder_slot(root, owner),
     }
-    CampaignReader { _slot: slot }
 }
 
 /// A save checks the files that changed, including a note that became a
@@ -1733,6 +1729,10 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
     let mut walked = Vec::new();
     let mut reused = Vec::new();
     let mut plain_links = HashMap::new();
+    // Discovery records what it can identify now. The package writer knows
+    // which earlier claims have already been released by a checked change.
+    let prior = owner.and(claims.as_deref());
+    let last = |path: &Path| prior?.manifests.get(path).copied();
     let relative = |path: &Path| {
         path.strip_prefix(root)
             .unwrap_or(path)
@@ -1772,14 +1772,8 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
         walked.extend(errors);
         let old = previous.and_then(|p| p.by_path.get(&name).map(|&i| (&p.texts[i].1, &p.uses[i])));
         let stored = if plain {
-            if owner.is_some() {
-                let last = claims
-                    .as_ref()
-                    .and_then(|p| p.manifests.get(Path::new(&name)))
-                    .copied();
-                if let Some(claim) = Manifest::plain(&text, last) {
-                    manifests.insert(PathBuf::from(&name), claim);
-                }
+            if let Some(claim) = Manifest::plain(&text, last(Path::new(&name))) {
+                manifests.insert(PathBuf::from(&name), claim);
             }
             Text::plain(&text)
         } else {
@@ -1862,31 +1856,32 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
             None => {}
         }
     }
-    let other_campaigns = Arc::new(if let Some(id) = owner {
-        for error in &errors {
-            let path = Path::new(&error.path);
-            let last = claims.as_ref().and_then(|p| p.manifests.get(path)).copied();
-            let claim = match by_path.get(&error.path).and_then(|&i| texts[i].1.as_str()) {
-                Some(text) => Manifest::damaged(text, last),
-                None => last,
-            };
-            if let Some(claim) = claim {
-                manifests.insert(path.to_owned(), claim);
-            }
+    for error in &errors {
+        let path = Path::new(&error.path);
+        let last = last(path);
+        let claim = match by_path.get(&error.path).and_then(|&i| texts[i].1.as_str()) {
+            Some(text) => Manifest::damaged(text, last),
+            None => last,
+        };
+        if let Some(claim) = claim {
+            manifests.insert(path.to_owned(), claim);
         }
+    }
+    let other_campaigns = Arc::new(if let Some(id) = owner {
         OtherCampaigns::from_manifests(manifests, Some(id))
     } else {
-        // The package catalogue still needs every note to diagnose a mixed folder.
-        if !manifests.is_empty()
-            && let Some(writer) = slot
-                .paths
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_mut()
-        {
-            writer.discovered(manifests);
+        // A cached read can predate registration. Keep its claims, but show
+        // every note so the catalogue can diagnose a mixed folder.
+        if !manifests.is_empty() {
+            let mut paths = slot.paths.lock().unwrap_or_else(|e| e.into_inner());
+            paths
+                .get_or_insert_with(|| CampaignPaths::cold(root))
+                .discovered(manifests.clone());
         }
-        OtherCampaigns::default()
+        OtherCampaigns {
+            manifests,
+            ..OtherCampaigns::default()
+        }
     });
     let visible = entries
         .iter()

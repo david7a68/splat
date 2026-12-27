@@ -9,14 +9,16 @@ use serde_yaml_ng::Value;
 use splat::content::Entry;
 use splat::content::inspiration::{self, Inspiration};
 use splat_campaign::campaign::StorageFolder;
-use splat_content::file_fault::{if_there, on_read};
+use splat_content::file_fault::on_read;
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use uuid::Uuid;
 
 const MECHANIC: &str = "dnd2024:rules/combat_initiative";
+const INITIATIVE_NOTE: &str = "Rules/Encounter Initiative.md";
 pub use splat_combat::encounter_run::{Grouping, Initiative};
 pub trait GroupingWords {
     fn label(self) -> &'static str;
@@ -192,6 +194,9 @@ pub struct Options {
     pub encounter_folder: FolderValue,
     pub group_folder: FolderValue,
     pub rules: Rules,
+    // The selected rule may come from a package. Only the campaign note is writable.
+    selected_initiative: Option<(Uuid, Initiative)>,
+    initiative_text: Option<Arc<str>>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -200,6 +205,8 @@ impl Default for Options {
             encounter_folder: CombatFolder::Encounters.default_name().into(),
             group_folder: CombatFolder::Groups.default_name().into(),
             rules: Rules::default(),
+            selected_initiative: None,
+            initiative_text: None,
         }
     }
 }
@@ -319,6 +326,10 @@ impl Options {
             folder,
             encounter_folder: CombatFolder::Encounters.read_note(entry, campaign),
             group_folder: CombatFolder::Groups.read_note(entry, campaign),
+            initiative_text: catalogue
+                .campaign_files
+                .as_ref()
+                .and_then(|folder| folder.shared_text(INITIATIVE_NOTE)),
             ..Default::default()
         };
         if let Some(reference) = chosen(entry, MECHANIC) {
@@ -351,6 +362,7 @@ impl Options {
             {
                 return Err("Unsupported initiative group order.".into());
             }
+            result.selected_initiative = Some((rule.id, result.rules.initiative.clone()));
         }
         result.rules.inspiration_rules = inspiration_rules(campaign, catalogue, closure);
         result.rules.house_rules = house_rule_notes(campaign, catalogue, closure);
@@ -375,22 +387,9 @@ impl Options {
     pub fn directory(&self, campaign: &Campaign) -> Result<PathBuf, String> {
         run_directory(self.folder.as_str(), campaign)
     }
-    pub fn save(&self, campaign: &Campaign, baseline: &str) -> Result<(), String> {
-        let document = document_at(campaign, baseline)?;
-        let entry = Entry::parse(&document.path, &document.text)?;
-        let relative = "Rules/Encounter Initiative.md";
-        let rule_path = note_path(&campaign.path, relative)?;
-        let previous = if_there(fs::read_to_string(&rule_path)).map_err(on_read(&rule_path))?;
-        let rule_id = match &previous {
-            Some(text) => {
-                let rule = Entry::parse(relative, text)?;
-                if rule.fields.get("splat_run_settings") != Some(&true.into()) {
-                    return Err("Rules/Encounter Initiative.md already contains another note. Move it before saving initiative settings.".into());
-                }
-                rule.id
-            }
-            None => Uuid::new_v4(),
-        };
+
+    /// Only the three fields on the form belong to a later edit of the rule.
+    fn initiative_note(&self) -> Result<(Uuid, String), String> {
         let Initiative {
             grouping,
             roster_ties,
@@ -400,6 +399,47 @@ impl Options {
             true => ("roster", "roster"),
             false => ("controller", "core_rule"),
         };
+        let at_zero = if dead_keep_turns {
+            "keep_turns"
+        } else {
+            "leave_order"
+        };
+        if let Some(text) = &self.initiative_text {
+            let rule = Entry::parse(INITIATIVE_NOTE, text)?;
+            if rule.kind != "rule" || rule.fields.get("splat_run_settings") != Some(&true.into()) {
+                return Err("This file already contains another note. Move it before saving initiative settings.".into());
+            }
+            let mut value = rule.fields["splat_rule"].clone();
+            let params = value
+                .get_mut("parameters")
+                .and_then(Value::as_mapping_mut)
+                .ok_or("Check the initiative rule’s parameters.")?;
+            let was = self
+                .selected_initiative
+                .as_ref()
+                .filter(|(id, _)| *id == rule.id)
+                .map(|(_, old)| old);
+            let mut set = |key: &str, new: Value| {
+                if params.get(key).is_some_and(|old| !old.is_string()) {
+                    return Err(format!("Check {key} in the initiative rule."));
+                }
+                params.insert(key.into(), new);
+                Ok(())
+            };
+            if was.is_none_or(|old| old.grouping != grouping) {
+                set("grouping", to_yaml(grouping)?)?;
+            }
+            if was.is_none_or(|old| old.roster_ties != roster_ties) {
+                set("tie", tie.into())?;
+            }
+            if was.is_none_or(|old| old.dead_keep_turns != dead_keep_turns) {
+                set("monsters_at_0_hp", at_zero.into())?;
+            }
+            let text = splat::content::formats::patch_model(text, &[("splat_rule", Some(value))])?;
+            return Ok((rule.id, text));
+        }
+
+        let rule_id = Uuid::new_v4();
         let value = to_yaml(serde_json::json!({
             "mechanic": MECHANIC,
             "mode": "replace",
@@ -408,11 +448,13 @@ impl Options {
                 "grouping": grouping,
                 "within_group": within,
                 "tie": tie,
-                "monsters_at_0_hp": if dead_keep_turns { "keep_turns" } else { "leave_order" },
+                "monsters_at_0_hp": at_zero,
                 "group_bonus": "first_npc_in_roster",
             },
         }))?;
-        let source = previous.clone().unwrap_or_else(|| format!("---\nsplat_schema: 2\nsplat_id: {rule_id}\nsplat_kind: rule\nsplat_name: Campaign initiative\nsplat_run_settings: true\nsplat_rule: {{}}\n---\n\nNPC group rolls use the first NPC in roster order as the group's initiative bonus and roll mode. Player initiative is entered separately.\n"));
+        let source = format!(
+            "---\nsplat_schema: 2\nsplat_id: {rule_id}\nsplat_kind: rule\nsplat_name: Campaign initiative\nsplat_run_settings: true\nsplat_rule: {{}}\n---\n\nNPC group rolls use the first NPC in roster order as the group's initiative bonus and roll mode. Player initiative is entered separately.\n"
+        );
         let rule = splat::content::formats::patch_model(
             &source,
             &[
@@ -422,15 +464,43 @@ impl Options {
                     Some(vec![Value::from("splat:manual_initiative")].into()),
                 ),
             ],
-        );
-        let rule = rule.map_err(|why| format!("{relative}: {why}"))?;
+        )?;
+        Ok((rule_id, rule))
+    }
+
+    pub fn save(&self, campaign: &Campaign, baseline: &str) -> Result<(), String> {
+        let document = document_at(campaign, baseline)?;
+        let entry = Entry::parse(&document.path, &document.text)?;
+        let mut changes = Vec::new();
         let mut choices = entry
             .fields
             .get("splat_rule_choices")
             .and_then(Value::as_mapping)
             .cloned()
             .unwrap_or_default();
-        choices.insert(MECHANIC.into(), choice(rule_id, "Campaign initiative")?);
+        // A missing choice means the default. Save repairs an unread choice.
+        let selected = self.selected_initiative.as_ref();
+        let write_rule = match selected {
+            Some((_, old)) => old != &self.rules.initiative,
+            None => {
+                self.rules.initiative != Initiative::default()
+                    || splat::content::list_formats::has_rule_choice(&document.text, MECHANIC)
+            }
+        };
+        if write_rule {
+            let path = note_path(&campaign.path, INITIATIVE_NOTE)?;
+            let (id, rule) = self
+                .initiative_note()
+                .map_err(|why| format!("{INITIATIVE_NOTE}: {why}"))?;
+            if selected.is_none_or(|(old, _)| *old != id) {
+                choices.insert(MECHANIC.into(), choice(id, "Campaign initiative")?);
+            }
+            changes.push(crate::file_batch::Change::text(
+                path,
+                self.initiative_text.as_deref(),
+                Some(&rule),
+            ));
+        }
         choices.remove(inspiration::CHOICE);
         let rules = &self.rules.inspiration_rules;
         let mut offered = rules.iter().filter(|_| rules.len() > 1);
@@ -458,14 +528,13 @@ impl Options {
         let text = splat::content::formats::patch_model(&document.text, &fields);
         let text = text.map_err(in_manifest)?;
         let text = set_in_play(&text, &self.rules.in_play)?;
-        crate::file_batch::apply(&[
-            crate::file_batch::Change::text(rule_path, previous.as_deref(), Some(&rule)),
-            crate::file_batch::Change::text(
-                note_path(&campaign.path, &document.path)?,
-                document.baseline.as_deref(),
-                Some(&text),
-            ),
-        ])
+        changes.push(crate::file_batch::Change::text(
+            note_path(&campaign.path, &document.path)?,
+            document.baseline.as_deref(),
+            Some(&text),
+        ));
+        campaign.check_files(changes.iter().map(|change| change.path.as_path()))?;
+        crate::file_batch::apply(&changes)
     }
 }
 
@@ -948,6 +1017,7 @@ mod tests {
             let document = CampaignDocument::load(&campaign).unwrap();
             chosen.save(&campaign, &document.text).unwrap();
             assert_eq!(load().inspiration(), Some(effect));
+            assert!(!dir.path().join("Rules/Encounter Initiative.md").exists());
         }
         let document = CampaignDocument::load(&campaign).unwrap();
         Options {
@@ -1126,6 +1196,24 @@ mod tests {
             },
             ..Options::default()
         };
+        // Sync put another campaign in Rules before the first save.
+        let campaign_md = dir.path().join("Campaign.md");
+        let rule = "Rules/Encounter Initiative.md";
+        let game = dir.path().join("Rules/Game.md");
+        fs::create_dir_all(game.parent().unwrap()).unwrap();
+        let other =
+            document
+                .text
+                .replacen(&campaign.id.to_string(), &Uuid::new_v4().to_string(), 1);
+        fs::write(&game, &other).unwrap();
+        let why = options.save(&campaign, &document.text).unwrap_err();
+        assert!(why.contains(rule), "{why}");
+        assert!(!dir.path().join(rule).exists());
+        assert_eq!(fs::read_to_string(&campaign_md).unwrap(), document.text);
+        assert_eq!(fs::read_to_string(&game).unwrap(), other);
+        // The same campaign elsewhere does not own either file.
+        fs::create_dir(dir.path().join("Old")).unwrap();
+        fs::rename(game, dir.path().join("Old/Game.md")).unwrap();
         options.save(&campaign, &document.text).unwrap();
         let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
         let loaded = Options::load(&campaign, &catalogue).unwrap();
@@ -1137,19 +1225,18 @@ mod tests {
             options.directory(&campaign).unwrap(),
             dir.path().join("Sessions/Combat")
         );
-        let rule = "Rules/Encounter Initiative.md";
-        let source = fs::read_to_string(dir.path().join(rule)).unwrap();
+        let rule_path = dir.path().join(rule);
+        let source = fs::read_to_string(&rule_path).unwrap();
         let rule = Entry::parse(rule, &source).unwrap();
         assert_eq!(splat::content::validate(&[rule]).warnings.len(), 0);
-        let text = fs::read_to_string(dir.path().join("Campaign.md")).unwrap();
+        let text = fs::read_to_string(&campaign_md).unwrap();
         assert!(!text.contains("splat_in_play"), "{text}");
         assert!(!text.contains("splat_weigh_for"), "{text}");
         assert!(options.save(&campaign, &document.text).is_err());
-        assert_eq!(
-            fs::read_to_string(dir.path().join("Campaign.md")).unwrap(),
-            text
-        );
-        let campaign_md = dir.path().join("Campaign.md");
+        assert_eq!(fs::read_to_string(&campaign_md).unwrap(), text);
+        let annotated =
+            source.replacen("---\n", "---\nseason: Winter\n", 1) + "\nI roll for guests.\n";
+        fs::write(&rule_path, &annotated).unwrap();
         let stated = |count, level| Options {
             rules: Rules {
                 weigh_for: Some(crate::difficulty::Stated { count, level }),
@@ -1158,12 +1245,67 @@ mod tests {
             ..loaded.clone()
         };
         stated(4, 3).save(&campaign, &text).unwrap();
+        assert_eq!(fs::read_to_string(&rule_path).unwrap(), annotated);
         let saved = fs::read_to_string(&campaign_md).unwrap();
         let reload = || {
             let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
             Options::load(&campaign, &catalogue).unwrap()
         };
         assert_eq!(reload().rules.weigh_for, stated(4, 3).rules.weigh_for);
+        // Only grouping changes. The independent order, extra fields and comment stay.
+        let custom = annotated
+            .replace("within_group: roster", "within_group: controller")
+            .replace(
+                "grouping: by_side",
+                "grouping: by_side # Winter party\n>   my_note: Ask Lia to roll for Finch",
+            )
+            .replace("> mode: replace", "> mode: replace\n> season: Winter")
+            .replace(
+                "- splat:manual_initiative",
+                "- splat:manual_initiative\n- winter:guests",
+            );
+        assert!(
+            custom.contains("within_group: controller")
+                && custom.contains("my_note:")
+                && custom.contains("> season:")
+                && custom.contains("- winter:guests")
+        );
+        fs::write(&rule_path, &custom).unwrap();
+        let mut next = reload();
+        next.rules.initiative.grouping = Grouping::Individual;
+        next.save(&campaign, &saved).unwrap();
+        let grouped = custom.replace("grouping: by_side", "grouping: individual");
+        assert_eq!(fs::read_to_string(&rule_path).unwrap(), grouped);
+        assert_eq!(reload().rules.initiative, next.rules.initiative);
+        // A malformed value can hold the DM's words. Changing that field waits for repair.
+        let damaged = grouped.replace("tie: roster", "tie: [Ask Lia to roll for Finch]");
+        assert_ne!(damaged, grouped);
+        fs::write(&rule_path, &damaged).unwrap();
+        let mut next = reload();
+        next.rules.initiative.roster_ties = true;
+        let why = next.save(&campaign, &saved).unwrap_err();
+        assert!(
+            why.contains("Encounter Initiative.md") && why.contains("tie"),
+            "{why}"
+        );
+        assert_eq!(fs::read_to_string(&rule_path).unwrap(), damaged);
+        assert_eq!(fs::read_to_string(&campaign_md).unwrap(), saved);
+        fs::write(&rule_path, &grouped).unwrap();
+        // Removing the choice leaves the note for later. A party edit must leave it there.
+        let row = saved
+            .split_inclusive('\n')
+            .find(|line| line.contains("| Campaign initiative %%"))
+            .unwrap();
+        let without = saved.replacen(row, "", 1);
+        fs::write(&campaign_md, &without).unwrap();
+        let mut next = reload();
+        next.rules.weigh_for = stated(4, 4).rules.weigh_for;
+        next.save(&campaign, &without).unwrap();
+        assert_eq!(fs::read_to_string(&rule_path).unwrap(), grouped);
+        assert_eq!(
+            fs::read_to_string(&campaign_md).unwrap(),
+            without.replace("splat_weigh_for_level: 3", "splat_weigh_for_level: 4")
+        );
         let edited = saved.replace(
             "splat_weigh_for_level: 3\n",
             "splat_weigh_for_level: 3 # Winter party\nweigh_note: Guest joins on Friday\n",

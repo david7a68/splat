@@ -37,8 +37,7 @@ enum Exit {
 struct Roll {
     /// Present only during combat, including for a preview in Lookup.
     heading: Option<FocusHandle>,
-    participant: bool,
-    from_note: bool,
+    takes_keyboard: bool,
 }
 
 #[derive(Default)]
@@ -246,8 +245,7 @@ pub(super) fn open_roll(
     open_layer(id, window, cx);
     state(window, cx).roll = Some(Roll {
         heading,
-        participant,
-        from_note: super::pane_step::pressed_from_note(window, cx),
+        takes_keyboard: participant && super::pane_step::writing_beside_fight(window, cx),
     });
 }
 
@@ -312,17 +310,14 @@ impl OpenPopup {
         if exit == Exit::Dismissed {
             return from.cloned();
         }
-        // Aim or cancel from the card. A digit meant for the fight must
-        // never replace selected words. A focused roll number can keep its keys.
-        let field = from.and_then(|from| super::find::roll_input(from, window, cx));
+        // A digit meant for the fight must never replace words in another pane.
         if exit == Exit::Chosen
-            && roll.participant
-            && (roll.from_note || field.is_some())
+            && roll.takes_keyboard
             && let Some(heading) = roll.heading.as_ref().filter(|h| h.is_rendered(window))
         {
             return Some(heading.clone());
         }
-        if let Some(field) = field {
+        if let Some(field) = from.and_then(|from| super::find::roll_input(from, window, cx)) {
             field.protect_enter();
         } else if exit == Exit::Gone
             && let Some(heading) = &roll.heading

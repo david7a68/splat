@@ -178,7 +178,7 @@ pub(crate) fn page_keys(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
     kit::PaneStop::new("run-page")
-        .surface_in(area, "RunPage")
+        .surface_in(area, kit::pane_step::RUN_PAGE)
         .on_key_down(key_listener(cx, KeySource::Page))
 }
 

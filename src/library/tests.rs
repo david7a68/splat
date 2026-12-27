@@ -19,6 +19,10 @@ use std::os::unix::fs::PermissionsExt;
 const NOT_TEXT: &[u8] = b"\xff\xfe\0broken";
 const BROKEN: &str = "---\nsplat_id: [\n---\n";
 
+fn broken_campaign_id(valid: &str) -> String {
+    valid.replace(&note_id(valid).unwrap().to_string(), "wrong")
+}
+
 /// A package of rules and an open campaign, with the Library over them.
 struct Bench {
     library: Library,
@@ -146,6 +150,54 @@ impl Bench {
         self.campaigns.register_module(self.module.clone()).unwrap();
         self.frame();
         assert_eq!(self.undo(label), None);
+    }
+
+    /// Read enough unrelated packages to drop a folder the form did not keep.
+    fn read_other_packages(&self) {
+        for i in 0..64 {
+            let path = self.dir.path().join(format!("Other package {i}"));
+            fs::create_dir_all(&path).unwrap();
+            content::read_folder(&path).unwrap();
+        }
+    }
+
+    fn refuses_mixed_copy(
+        &mut self,
+        copy: &Path,
+        manifest: &str,
+        action: &str,
+        act: impl Fn(&mut Self) -> Option<String>,
+    ) {
+        let game = copy.join(manifest);
+        let original = fs::read(&game).ok();
+        let modules = self.campaigns.modules().to_owned();
+        let mut refusals = Vec::new();
+        let valid = note_text("Other", "campaign", Some("other"));
+        let bad_id = broken_campaign_id(&valid);
+        for text in [bad_id.as_str(), valid.as_str(), "", BROKEN] {
+            fs::write(&game, text).unwrap();
+            if text.is_empty() && self.library.package.copy.is_some() {
+                self.read_other_packages();
+            }
+            let before = self.files();
+            let why = act(self);
+            assert!(
+                self.files() == before,
+                "{action} changed the copy or campaign with {manifest} holding {text:?} after {refusals:?}"
+            );
+            assert_eq!(self.campaigns.modules(), modules);
+            refusals.push(why.expect(action));
+        }
+        for why in refusals {
+            assert!(
+                why.contains(manifest) && !why.contains("Choose the folder"),
+                "{action} said {why}"
+            );
+        }
+        match original {
+            Some(text) => fs::write(game, text).unwrap(),
+            None => fs::remove_file(game).unwrap(),
+        }
     }
 
     fn at(&self, path: &str) -> usize {
@@ -616,8 +668,33 @@ fn a_failed_folder_check_keeps_the_last_known_owner() {
     fs::rename(offline, &bench.module.path).unwrap();
     fs::write(&game, "").unwrap();
     assert!(blocked(), "an offline folder released Den");
-    fs::remove_file(game).unwrap();
+    fs::remove_file(&game).unwrap();
     owner.checked_file(path).unwrap();
+
+    // An example below a broken note's frontmatter cannot claim the folder.
+    let sibling = "Hills/Ram.md";
+    bench.write("Hills/Bad.md", format!("{BROKEN}\nsplat_kind: campaign\n"));
+    let damaged = broken_campaign_id(&note_text("Other", "campaign", Some("other")));
+    let batch = |path| owner.check_files(&[bench.file(path)]);
+    for load_first in [false, true] {
+        fs::write(&game, &damaged).unwrap();
+        if load_first {
+            content::read_folder(&bench.module.path).unwrap();
+        } else {
+            assert!(blocked());
+        }
+        fs::write(&game, "").unwrap();
+        assert!(blocked(), "a damaged campaign was forgotten between reads");
+        assert!(batch(path).unwrap_err().contains("Den/Game.md"));
+        owner.checked_file(sibling).unwrap();
+        batch(sibling).unwrap();
+        fs::remove_file(&game).unwrap();
+        owner.checked_file(path).unwrap();
+        assert_eq!(
+            local_module(&bench.module.path).unwrap().id,
+            bench.module.id
+        );
+    }
 }
 
 #[test]
@@ -2121,6 +2198,20 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         fs::write(copy.join("Package.md"), &manifest).unwrap();
     }
     fs::remove_file(copy.join(twin)).unwrap();
+    let found = copy.join("North.md");
+    for words in [note_text("North", "campaign", Some("north")), String::new()] {
+        fs::write(&found, &words).unwrap();
+        if words.is_empty() {
+            bench.read_other_packages();
+        }
+        bench.library.add_package_folder(&mut bench.campaigns);
+        assert_eq!(
+            bench.library.package.refused.as_deref(),
+            Some("This folder has a campaign. Choose the folder of one package."),
+            "Add folder forgot the campaign with North.md holding {words:?}"
+        );
+    }
+    fs::remove_file(found).unwrap();
     let extra = copy.join("Rules/Extra.md");
     outside::create(&extra, rule("Extra")).unwrap();
     let old = campaign.path.join("Old/Ford.md");
@@ -2144,6 +2235,10 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
             "the original is in use"
         );
         bench.library.package.copy_not_used = false;
+        bench.refuses_mixed_copy(&copy, "Rules/Extra.md", "Register", |b| {
+            b.library.register_copied_package(&mut b.campaigns);
+            b.refusal().map(str::to_owned)
+        });
         bench.library.register_copied_package(&mut bench.campaigns);
         let module = bench.campaigns.modules().last().unwrap();
         let (copied, undo) = (module.id, format!("Undo add {}", module.name));
@@ -2151,15 +2246,11 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         let open = bench.campaigns.active_campaign();
         let all = Catalogue::load(bench.campaigns.modules(), open.as_ref()).unwrap();
         assert!(all.errors.is_empty(), "{:?}", all.errors);
-        let game = extra.with_file_name("Game.md");
-        fs::write(&game, note_text("Other", "campaign", Some("other"))).unwrap();
-        let now = bench.files();
-        assert!(
-            bench.undo(&undo).is_some(),
-            "Undo add changed a campaign in the copy"
-        );
-        assert_eq!(bench.files(), now);
-        fs::remove_file(game).unwrap();
+        bench.refuses_mixed_copy(&copy, "North.md", "Use the copy in encounters", |b| {
+            b.press_offer();
+            b.refusal().map(str::to_owned)
+        });
+        bench.refuses_mixed_copy(&copy, "Rules/Game.md", "Undo add", |b| b.undo(&undo));
         let ash = read(&copy.join("Ash.md"));
         fs::write(copy.join("Ash.md"), "Outside.").unwrap();
         let now = bench.files();
