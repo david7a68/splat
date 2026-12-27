@@ -6,6 +6,7 @@ use crate::{
     file_batch::Change,
     persistence::{Campaign, FolderKind, Module, Store, UserData, old_names_after},
 };
+use splat::content::CampaignReader;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -13,7 +14,7 @@ use std::{
 };
 use uuid::Uuid;
 
-#[derive(Clone, Default, PartialEq)]
+#[derive(Default)]
 struct Fields {
     name: String,
     path: String,
@@ -22,6 +23,8 @@ struct Fields {
     suggested: bool,
     /// Splat gave the name of the folder. Another folder gives another name.
     named_by_folder: bool,
+    /// Keep the campaigns seen in the chosen folder through a refusal, a pause or Undo clear.
+    reader: Option<CampaignReader>,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
@@ -31,11 +34,13 @@ enum FormOwner {
     Import(String),
 }
 
+type FolderRead = (CampaignReader, Result<Option<Campaign>, String>);
+
 #[derive(Default)]
 enum Folder {
     #[default]
     Unchecked,
-    Checking(mpsc::Receiver<Result<Option<Campaign>, String>>),
+    Checking(mpsc::Receiver<FolderRead>),
     New,
     Open(Campaign),
     /// The campaign is in Splat with another folder: this one can become a new campaign.
@@ -86,9 +91,9 @@ pub struct Campaigns {
     store: Option<Store>,
     data: UserData,
     /// Keep the selected campaign's reader here, out of Undo and saved settings.
-    reader: Option<splat::content::CampaignReader>,
+    reader: Option<CampaignReader>,
     /// A package stays available until the settings list replaces or removes it.
-    package_readers: Vec<splat::content::CampaignReader>,
+    package_readers: Vec<CampaignReader>,
     /// The settings file was read, so a save keeps what it holds.
     pub writable: bool,
     error: Option<String>,
@@ -298,18 +303,18 @@ impl Campaigns {
     }
 
     pub fn cancel_form(&mut self) {
-        let words = std::mem::take(&mut self.fields);
-        if self.owner == FormOwner::Local && words != Fields::default() {
+        if self.owner == FormOwner::Local && !self.form_untouched() {
+            let mut fields = std::mem::take(&mut self.fields);
             self.forms.done(
                 "local",
                 "Cleared the campaign name and folder.",
                 "Undo clear",
                 move |page| {
-                    if page.owner != FormOwner::Local || page.fields != Fields::default() {
+                    if page.owner != FormOwner::Local || !page.form_untouched() {
                         return Err("Open an empty new campaign form first.".into());
                     }
                     page.form_open = true;
-                    page.fields = words.clone();
+                    page.fields = std::mem::take(&mut fields);
                     page.focus_name = true;
                     Ok(())
                 },
@@ -324,7 +329,11 @@ impl Campaigns {
 
     /// The first campaign asks for a folder when there is a name to put in it.
     pub fn form_untouched(&self) -> bool {
-        self.fields == Fields::default()
+        self.fields.name.is_empty()
+            && self.fields.path.is_empty()
+            && self.fields.given.is_empty()
+            && !self.fields.suggested
+            && !self.fields.named_by_folder
     }
 
     pub fn form_words(&self) -> (&str, &str) {
@@ -358,6 +367,7 @@ impl Campaigns {
         self.form_edited();
         self.form_error = None;
         self.fields.path = words.to_owned();
+        self.fields.reader = None;
         self.fields.suggested = false;
         if std::mem::take(&mut self.fields.named_by_folder) {
             self.fields.name.clear();
@@ -434,11 +444,19 @@ impl Campaigns {
         self.form_error = None;
         let path = PathBuf::from(self.fields.path.trim());
         self.folder = Folder::Checking(ctx.background(move || {
-            if matches!(path.try_exists(), Ok(false)) {
-                return Ok(None);
-            }
-            discover_folder(&path, None)
+            let reader = splat::content::keep_campaign_reader(&path, None);
+            let found = if matches!(path.try_exists(), Ok(false)) {
+                Ok(None)
+            } else {
+                discover_folder(&path, None)
+            };
+            (reader, found)
         }));
+    }
+
+    fn inspected(&mut self, (reader, found): FolderRead) {
+        self.fields.reader = Some(reader);
+        self.folder_checked(found);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -450,7 +468,7 @@ impl Campaigns {
     pub fn wait_for_folder(&mut self) {
         if let Folder::Checking(job) = &self.folder {
             let result = job.recv().unwrap();
-            self.folder_checked(result);
+            self.inspected(result);
         }
     }
 
@@ -458,7 +476,7 @@ impl Campaigns {
     pub fn poll_folder(&mut self) -> bool {
         if let Folder::Checking(job) = &self.folder {
             match job.try_recv() {
-                Ok(result) => self.folder_checked(result),
+                Ok(result) => self.inspected(result),
                 Err(mpsc::TryRecvError::Empty) => return false,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.folder_checked(Err("The folder check stopped. Try again.".into()));
@@ -583,7 +601,7 @@ impl Campaigns {
         }
     }
 
-    /// Read the folder again, and stop if it changed since the check.
+    /// Return the chosen folder and the campaign in or below it. Stop if it changed.
     fn checked_folder(&mut self) -> Result<(PathBuf, Option<Campaign>), String> {
         let path = PathBuf::from(self.fields.path.trim())
             .canonicalize()
@@ -595,9 +613,7 @@ impl Campaigns {
                 "This campaign changed. Check the folder and name again.".into()
             }));
         }
-        let found = found?;
-        let path = found.as_ref().map_or(path, |found| found.path.clone());
-        Ok((path, found))
+        Ok((path, found?))
     }
 
     /// Save the form. Answers the campaign as it was when the save also linked it.
@@ -728,15 +744,16 @@ impl Campaigns {
     }
 
     fn write_campaign_copy(&mut self) -> Result<(), String> {
-        let (path, _) = self.checked_folder()?;
-        if !self.copy_offer() {
+        let (chosen, _) = self.checked_folder()?;
+        let Folder::Copy(source) = &self.folder else {
             return Err("Check the copied folder first.".into());
-        }
+        };
+        let path = &source.path;
         self.data
-            .check_folders(Some((&path, FolderKind::Campaign)))?;
+            .check_folders(Some((path, FolderKind::Campaign)))?;
         self.check_settings(&self.data)?;
-        let copy = PackageCopy::write_campaign(&path, &self.fields.name)?;
-        let campaign = CampaignDocument::discover(&path)?.ok_or("Campaign.md is missing.")?;
+        let copy = PackageCopy::write_campaign(&chosen, source, &self.fields.name)?;
+        let campaign = CampaignDocument::discover(path)?.ok_or("Campaign.md is missing.")?;
         let id = campaign.id;
         let mut data = self.data.clone();
         let before = data.active_campaign_id.replace(id);
@@ -1529,6 +1546,81 @@ mod tests {
         assert_eq!(campaigns.active_id(), None);
         packages();
         assert!(last.upgrade().is_none(), "the campaign is closed");
+
+        // Add can find a copy inside the chosen folder. Keep what that first check saw,
+        // even while unrelated readers use the cache and sync empties the inner manifest.
+        let vault = temp.path().join("Vault");
+        let copy = vault.join("Again");
+        let game = copy.join("NPCs/Game.md");
+        let note = copy.join(path);
+        let text = crate::library::note_text("Odo", "rule", None);
+        fs::create_dir_all(copy.join("NPCs")).unwrap();
+        fs::copy(north.path.join("Campaign.md"), copy.join("Campaign.md")).unwrap();
+        fs::copy(moved.path.join("Campaign.md"), &game).unwrap();
+        fs::write(&note, &text).unwrap();
+        campaigns.set_form_path(&vault.to_string_lossy());
+        campaigns.set_form_name("Again");
+        let inspect = |page: &mut Campaigns| {
+            page.inspect_folder(&Default::default());
+            page.wait_for_folder();
+        };
+        inspect(&mut campaigns);
+        assert!(campaigns.error().unwrap().contains("Again/NPCs/Game.md"));
+        fs::write(&game, "").unwrap();
+        campaigns.begin_import("1", "Elsewhere");
+        packages();
+        campaigns.leave_form();
+        inspect(&mut campaigns);
+        campaigns.commit_form();
+        assert!(campaigns.copy_offer());
+        campaigns.register_copy();
+        assert_eq!(fs::read_to_string(&note).unwrap(), text);
+        assert!(campaigns.error().unwrap().contains("Again/NPCs/Game.md"));
+        assert_eq!(campaigns.active_id(), None);
+        // Discard can be undone. Keep the same check while Undo waits and once
+        // it restores this folder. A different open form cannot take the result.
+        campaigns.cancel_form();
+        let clear = campaigns.forms.of("local").unwrap().id;
+        let undo = |page: &mut Campaigns| design::acts::undo(page, |c| &mut c.forms, clear);
+        campaigns.begin_import("1", "Elsewhere");
+        assert!(undo(&mut campaigns).is_some());
+        campaigns.leave_form();
+        packages();
+        assert_eq!(undo(&mut campaigns), None);
+        assert_eq!(campaigns.form_words(), ("Again", vault.to_str().unwrap()));
+        packages();
+        inspect(&mut campaigns);
+        campaigns.commit_form();
+        campaigns.register_copy();
+        assert_eq!(
+            fs::read_to_string(&note).unwrap(),
+            text,
+            "Undo clear lost the other campaign"
+        );
+        assert!(campaigns.error().unwrap().contains("Again/NPCs/Game.md"));
+        assert_eq!(campaigns.active_id(), None);
+        fs::write(&game, "An ordinary note.").unwrap();
+        // A second campaign beside the copy prevents the choice while both are visible.
+        // Once only the copy can be chosen, the sibling's claim stays outside it.
+        let beside = vault.join("Again Old/Game.md");
+        fs::create_dir(beside.parent().unwrap()).unwrap();
+        fs::copy(moved.path.join("Campaign.md"), &beside).unwrap();
+        campaigns.register_copy();
+        assert!(campaigns.error().unwrap().contains("Again Old/Game.md"));
+        fs::write(&beside, "").unwrap();
+        inspect(&mut campaigns);
+        campaigns.commit_form();
+        campaigns.register_copy();
+        assert!(fs::read(&beside).unwrap().is_empty());
+        assert_eq!(
+            campaigns.active_campaign().unwrap().path,
+            copy.canonicalize().unwrap()
+        );
+        assert_eq!(fs::read_to_string(&game).unwrap(), "An ordinary note.");
+        assert_ne!(fs::read_to_string(&note).unwrap(), text);
+        let closed = Arc::downgrade(&read_folder(&vault).unwrap());
+        packages();
+        assert!(closed.upgrade().is_none(), "the form kept its reader");
     }
 
     #[test]

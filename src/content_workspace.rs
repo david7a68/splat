@@ -397,18 +397,26 @@ pub struct PackageCopy {
 impl PackageCopy {
     pub fn register(campaigns: &mut Campaigns, root: &Path, name: &str) -> Result<Self, String> {
         campaigns.check_package(root, None)?;
-        let copy = Self::write_owner(root, name, "package")?;
+        let copy = Self::write_owner(root, name, None)?;
         if let Err(error) = campaigns.register_module(copy.module.clone()) {
             return Err(copy.roll_back(error));
         }
         Ok(copy)
     }
 
-    pub(crate) fn write_campaign(root: &Path, name: &str) -> Result<Self, String> {
-        Self::write_owner(root, name, "campaign")
+    pub(crate) fn write_campaign(
+        chosen: &Path,
+        source: &Campaign,
+        name: &str,
+    ) -> Result<Self, String> {
+        Self::write_owner(chosen, name, Some(source))
     }
 
-    fn write_owner(root: &Path, name: &str, kind: &str) -> Result<Self, String> {
+    fn write_owner(chosen: &Path, name: &str, source: Option<&Campaign>) -> Result<Self, String> {
+        let (root, kind) = match source {
+            Some(campaign) => (campaign.path.as_path(), "campaign"),
+            None => (chosen, "package"),
+        };
         let name = name.trim();
         if name.is_empty() || name.contains(['\n', '\r']) {
             return Err(format!("Type a {kind} name first."));
@@ -436,7 +444,14 @@ impl PackageCopy {
             };
             return Err(format!("The copied folder must have one {manifest} file."));
         };
-        if kind == "campaign" {
+        if let Some(source) = source {
+            if &campaign_metadata(manifest, &root)? != source {
+                return Err(format!(
+                    "{} changed. Check the copied campaign again.",
+                    manifest.path
+                ));
+            }
+            folder.check_campaign_copy(chosen, &root, &manifest.path)?;
             check_copy_storage(&root, manifest)?;
         }
         let ids: BTreeMap<_, _> = entries
@@ -3511,7 +3526,7 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         let path = folder.join("Broken.md");
         fs::write(&path, "---\nsplat_id: [\n---\n").unwrap();
-        let copy = PackageCopy::write_owner(temp.path(), "Copy", "package");
+        let copy = PackageCopy::write_owner(temp.path(), "Copy", None);
         assert!(copy.is_err_and(|why| why.contains("Broken.md")));
         let kept = fs::read_to_string(temp.path().join("Package.md")).unwrap();
         assert_eq!(kept, manifest);
@@ -3519,7 +3534,7 @@ mod tests {
         // A campaign can arrive after Add folder and before Add package.
         let other = note_text("Other", "campaign", Some("other"));
         fs::write(&path, &other).unwrap();
-        let copy = PackageCopy::write_owner(temp.path(), "Copy", "package");
+        let copy = PackageCopy::write_owner(temp.path(), "Copy", None);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             other,
