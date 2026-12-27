@@ -5,6 +5,7 @@ use crate::design::resolved::Resolved as Found;
 use crate::encounter_run::{GroupMember, MemberFault};
 use crate::file_batch::Print;
 use splat::content::list_formats;
+use splat_content::matching::{NameList, Shown};
 use splat_session_records::encounters::{DraftFight, PlanNames};
 
 #[derive(Default)]
@@ -13,10 +14,11 @@ pub(super) struct GroupList {
     rows: Arc<Vec<Arc<RunGroup>>>,
     /// By the encounter that they belong to; `None` holds those for any encounter.
     by_owner: HashMap<Option<Uuid>, Vec<usize>>,
+    shared_names: NameList,
 }
 
 impl GroupList {
-    pub fn new(rows: Vec<Arc<RunGroup>>, catalogue: &Catalogue) -> Self {
+    pub fn new(rows: Vec<Arc<RunGroup>>, catalogue: &Catalogue) -> Arc<Self> {
         let mut list = Self::default();
         for (at, group) in rows.iter().enumerate() {
             let print = catalogue.text_of(group.id);
@@ -25,7 +27,9 @@ impl GroupList {
             list.by_owner.entry(group.encounter).or_default().push(at);
         }
         list.rows = Arc::new(rows);
-        list
+        let names = NameList::new(list.of(None).map(|group| group.name.as_str()));
+        list.shared_names = names;
+        Arc::new(list)
     }
 
     pub fn by_id(&self, id: Uuid) -> Option<&Arc<RunGroup>> {
@@ -44,9 +48,35 @@ impl GroupList {
         let places = self.by_owner.get(&encounter);
         places.into_iter().flatten().map(|&at| &self.rows[at])
     }
+}
 
-    pub fn shared_at(&self, row: usize) -> Option<&Arc<RunGroup>> {
-        self.rows.get(*self.by_owner.get(&None)?.get(row)?)
+/// Positions in the shared groups of the same read that supplied the names.
+#[derive(Default)]
+pub struct FoundGroups {
+    groups: Arc<GroupList>,
+    shown: Shown,
+}
+
+impl FoundGroups {
+    pub fn len(&self) -> usize {
+        self.shown.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.shown.is_empty()
+    }
+
+    pub fn get(&self, row: usize) -> Option<&Arc<RunGroup>> {
+        let place = self.shown.at(row)?;
+        self.groups
+            .rows
+            .get(*self.groups.by_owner.get(&None)?.get(place)?)
+    }
+
+    pub fn position(&self, id: Uuid) -> Option<usize> {
+        let (at, _) = self.groups.by_id.get(&id)?;
+        let place = self.groups.by_owner.get(&None)?.binary_search(at).ok()?;
+        self.shown.row_of(place)
     }
 }
 
@@ -203,6 +233,17 @@ pub struct PlanKept {
 use super::open::Destination;
 
 impl Encounters {
+    pub fn find_groups(&self, words: &str) -> FoundGroups {
+        let Some(snapshot) = &self.snapshot else {
+            return FoundGroups::default();
+        };
+        let groups = &snapshot.groups;
+        FoundGroups {
+            groups: Arc::clone(groups),
+            shown: groups.shared_names.holding(&words.trim().to_lowercase()),
+        }
+    }
+
     pub fn plan_fights_revision(&mut self) -> Revision {
         let unread = self.plan_group_blocked().map(str::to_owned);
         self.plan_read.set((self.plan_revision(), unread));

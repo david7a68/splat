@@ -153,6 +153,12 @@ impl Shown {
         Self(Arc::new(&*self.0 & &*other.0))
     }
 
+    /// Put a known subset first and keep the other positions in their order.
+    pub(super) fn split(mut self, first: RoaringBitmap) -> (Self, Self) {
+        *Arc::make_mut(&mut self.0) -= &first;
+        (Self(Arc::new(first)), self)
+    }
+
     pub(super) fn first_in(&self, prefix: &RoaringBitmap) -> Option<usize> {
         (&*self.0 & prefix).min().map(|at| at as usize)
     }

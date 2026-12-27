@@ -5951,9 +5951,81 @@ mod tests {
         };
         let all = ["Cinder Wolf", "Dire Wolf", "Wolf Spider", "Wolf", "Bat"].map(named);
         let creatures = ad_hoc::RunCreatures::new(all.into());
-        let found = creatures.find("wolf").map(|row| row.lower.clone());
+        let matches = creatures.find("wolf");
+        let found = matches
+            .places()
+            .map(|at| creatures.rows()[at].lower.clone());
         let found = Vec::from_iter(found);
         assert_eq!(found, ["wolf", "wolf spider", "cinder wolf", "dire wolf"]);
+    }
+
+    #[test]
+    fn an_arrival_search_counts_groups_and_creatures_without_reading_each_match() {
+        use splat_content::matching::{NAMES_TESTED, POSTINGS_READ};
+        let mut run = started();
+        let sample = creature();
+        let reads = [2_500, 10_000].map(|size| {
+            let groups = (0..size).map(|at| {
+                let name = format!("Night Watch {at}");
+                let mut group = RunGroup::empty(Uuid::new_v4(), format!("{name}.md"), name);
+                if at == 1 {
+                    group.encounter = Some(run.source);
+                }
+                Arc::new(group)
+            });
+            let groups: Vec<_> = groups.collect();
+            run.planned = Revised::new(Arc::new([groups[0].id].into()));
+            run.groups = Some(Arc::new(groups));
+            let creatures = (0..size).map(|at| {
+                let mut entry = sample.clone();
+                entry.id = Uuid::new_v4();
+                entry.name = format!("Watch Guard {at}");
+                known(entry)
+            });
+            run.creatures = Arc::new(ad_hoc::RunCreatures::new(creatures.collect()));
+            run.refresh_arrivals();
+            let id = |at: usize| run.groups.as_ref().unwrap()[at].id;
+            let [plan, own, other] = [0, 1, 2].map(id);
+            for picked in [other, own, plan] {
+                assert!(run.pick_group(picked));
+                assert_eq!(run.arrival_offer.picks, [other]);
+            }
+            let groups = run.groups.as_ref().unwrap();
+            let group = |at: usize| arrivals::Arrival::Group(groups[at].id);
+            let creature =
+                |at: usize| arrivals::Arrival::Creature(run.creatures.rows()[at].entry.id);
+            let blank = run.find_arrivals("");
+            assert_eq!(blank.key(&run, 0), Some(group(1)));
+            assert_eq!(blank.key(&run, 1), Some(group(0)));
+            assert_eq!(blank.position(&run, group(1)), Some(0));
+            assert_eq!(blank.position(&run, group(2)), None);
+            ["w", "wa", "watch"].map(|words| {
+                POSTINGS_READ.set(0);
+                NAMES_TESTED.set(0);
+                let found = run.find_arrivals(words);
+                assert_eq!(found.divider(), Some(2));
+                assert_eq!(found.count(), size * 2);
+                for (row, key) in [
+                    (0, group(0)),
+                    (1, group(1)),
+                    (2, creature(0)),
+                    (size + 1, creature(size - 1)),
+                    (size + 2, group(2)),
+                    (2 * size - 1, group(size - 1)),
+                ] {
+                    assert_eq!(found.key(&run, row), Some(key));
+                    assert_eq!(found.position(&run, key), Some(row));
+                }
+                (POSTINGS_READ.get(), NAMES_TESTED.get())
+            })
+        });
+        assert!(
+            reads
+                .iter()
+                .flatten()
+                .all(|&(places, names)| (12..=40).contains(&places) && names == 0),
+            "places and names for six arrival rows and their positions at both sizes: {reads:?}"
+        );
     }
 
     /// What a group makes the fight: each member counts on its own side, against the levels of

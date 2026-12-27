@@ -65,6 +65,20 @@ pub struct Found {
 }
 
 impl Found {
+    /// A list in name order already has an exact match before a longer prefix.
+    pub fn prefixes_first(names: &NameList, words: &str) -> Self {
+        let all = names.holding(words);
+        if words.is_empty() {
+            return Self::all(all);
+        }
+        let (first, other) = all.split(names.starting_at(0, words));
+        Self { first, other }
+    }
+
+    pub fn first_len(&self) -> usize {
+        self.first.len()
+    }
+
     fn all(first: Shown) -> Self {
         Self {
             first,
@@ -91,7 +105,7 @@ impl Found {
         self.first.places().chain(self.other.places())
     }
 
-    fn row_of(&self, place: usize) -> Option<usize> {
+    pub fn row_of(&self, place: usize) -> Option<usize> {
         self.first
             .row_of(place)
             .or_else(|| self.other.row_of(place).map(|row| self.first.len() + row))

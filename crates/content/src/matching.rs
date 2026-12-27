@@ -49,11 +49,6 @@ impl Rank {
     }
 }
 
-/// A word of the name is as good as a piece of one.
-pub fn creature_tier(name: &str, query: &str) -> Option<u8> {
-    name_rank(name, query).map(|tier| tier.min(2))
-}
-
 pub fn name_rank(name: &str, query: &str) -> Option<u8> {
     if name == query {
         Some(0)
