@@ -629,7 +629,7 @@ pub fn flush_toolbar(first: Button) -> gpui::Div {
 }
 
 pub fn form_actions(cancel: impl MessageAction, commit: Button) -> gpui::Div {
-    inline_form_actions(cancel.at_text_edge(), commit)
+    inline_form_actions(cancel.at_text_edge(), commit.at_text_edge())
 }
 
 pub fn inline_form_actions(cancel: impl MessageAction, commit: Button) -> gpui::Div {
