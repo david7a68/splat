@@ -1,6 +1,8 @@
 use std::{
     collections::HashSet,
+    fs,
     path::{Component, Path, PathBuf},
+    time::SystemTime,
 };
 use uuid::Uuid;
 
@@ -29,6 +31,21 @@ pub struct CampaignFiles {
     pub root: PathBuf,
 }
 
+/// A draft can wait for a read. A refusal needs the DM's attention.
+#[derive(Debug)]
+pub enum NoteAccessError {
+    Read(String),
+    Refused(String),
+}
+
+impl NoteAccessError {
+    pub fn words(self) -> String {
+        match self {
+            Self::Read(why) | Self::Refused(why) => why,
+        }
+    }
+}
+
 impl CampaignFiles {
     fn relative<'a>(&self, file: &'a Path) -> Result<&'a Path, String> {
         file.strip_prefix(&self.root)
@@ -36,14 +53,22 @@ impl CampaignFiles {
     }
 
     pub fn check_note(&self, path: &Path) -> Result<(), String> {
-        let relative = self.relative(path)?;
+        self.note_access(path).map_err(NoteAccessError::words)
+    }
+
+    pub fn note_access(&self, path: &Path) -> Result<(), NoteAccessError> {
+        let relative = self.relative(path).map_err(NoteAccessError::Refused)?;
         // A failed folder read or a claim on the root names the folder or its manifest.
         let for_note = |why| format!("{}: {why}", relative.display());
         let parents = relative.ancestors().skip(1);
-        let claims =
-            crate::content::campaign_ancestors(&self.root, self.id, parents).map_err(for_note)?;
-        claims.check_destination("").map_err(for_note)?;
-        claims.check_destination(relative)
+        let claims = crate::content::campaign_ancestors(&self.root, self.id, parents)
+            .map_err(|why| NoteAccessError::Read(for_note(why)))?;
+        claims
+            .check_destination("")
+            .map_err(|why| NoteAccessError::Refused(for_note(why)))?;
+        claims
+            .check_destination(relative)
+            .map_err(NoteAccessError::Refused)
     }
 
     pub fn note_written(&self, path: &Path) {
@@ -79,7 +104,31 @@ impl CampaignFolders {
     }
 
     pub fn owns_folder(&mut self, folder: &Path) -> bool {
-        self.check(folder, false).is_ok()
+        self.check_folder(folder).is_ok()
+    }
+
+    pub fn check_folder(&mut self, folder: &Path) -> Result<(), String> {
+        self.check(folder, false)
+    }
+
+    /// Poll a set of sibling folders, checking their parent on every pass.
+    pub fn owned_children(
+        &mut self,
+        parent: &Path,
+        empty: &mut crate::content::FoldersWithoutNotes,
+        now: SystemTime,
+    ) -> impl Iterator<Item = fs::DirEntry> {
+        let previous = std::mem::take(empty);
+        let entries = fs::read_dir(parent)
+            .ok()
+            .filter(|_| self.owns_folder(parent));
+        let children = entries.into_iter().flatten().flatten();
+        children.filter(move |entry| {
+            let Some(owner) = &self.campaign else {
+                return true;
+            };
+            empty.owns_child(&previous, &owner.root, owner.id, entry.path(), now)
+        })
     }
 
     pub fn check_note(&mut self, note: &Path) -> Result<(), String> {

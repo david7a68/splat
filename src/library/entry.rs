@@ -29,7 +29,8 @@ pub enum Then {
 
 /// Editing can end a write error. Only another file check can clear a change of owner.
 pub(super) enum Failure {
-    Owner(String),
+    /// The draft and its menu stay in place during a search for a move.
+    Owner(String, Option<Then>),
     Write(Revision, String, bool),
 }
 
@@ -382,14 +383,14 @@ impl Library {
     /// Why the file check or last save of this draft failed.
     pub fn failure(&self) -> Option<&str> {
         match self.failed.as_ref()? {
-            Failure::Owner(why) => Some(why),
+            Failure::Owner(why, _) => Some(why),
             Failure::Write(at, why, _) => (*at == self.draft.revision()).then_some(why),
         }
     }
 
     /// A known change of owner also stops external links to the open file.
     pub fn owner_refused(&self) -> bool {
-        matches!(self.failed, Some(Failure::Owner(_)))
+        matches!(self.failed, Some(Failure::Owner(..)))
     }
 
     fn read_only(&self) -> bool {
@@ -545,22 +546,32 @@ impl Library {
     pub(super) fn set_disk(&mut self, disk: Disk) {
         match disk {
             Ok(change) => {
-                self.failed.take_if(|why| matches!(why, Failure::Owner(_)));
+                self.failed.take_if(|why| matches!(why, Failure::Owner(..)));
                 self.disk = change;
             }
             Err(why) => {
                 self.stale = true;
                 self.disk = None;
-                self.failed = Some(Failure::Owner(why));
+                self.failed = Some(Failure::Owner(why, None));
             }
+        }
+    }
+
+    pub(super) fn looking(&self) -> Option<Then> {
+        match (&self.disk, &self.failed) {
+            (Some(DiskChange::Looking(then)), _) => Some(*then),
+            (None, Some(Failure::Owner(_, then))) => *then,
+            _ => None,
         }
     }
 
     /// The new load says where the file of the draft is now.
     pub(super) fn follow_file(&mut self, new: &Loaded) {
-        let Some(DiskChange::Looking(then)) = self.disk.take() else {
-            return;
-        };
+        let Some(then) = self.looking() else { return };
+        self.disk = None;
+        if let Some(Failure::Owner(_, pending)) = &mut self.failed {
+            *pending = None;
+        }
         self.stale = true;
         let (Some(at), Some(note)) = (self.open, self.open_note().cloned()) else {
             return;
@@ -574,6 +585,16 @@ impl Library {
         let moved = || id.map(|id| new.files_with_id(id)).unwrap_or_default();
         let mut files = here.map_or_else(moved, |here| vec![here]);
         files.retain(|&at| !new.notes[at].manifest_gone);
+        // A copy in a package cannot stand in for a campaign file whose
+        // original folder now belongs to another campaign.
+        if matches!(note.owner, Owner::Campaign(_))
+            && let Err(why) = note.owner.checked_file(&note.path)
+        {
+            files.retain(|&at| new.notes[at].owner.key() == note.owner.key());
+            if files.len() != 1 {
+                return self.set_disk(Err(why));
+            }
+        }
         match files[..] {
             [] if then == Then::SaveAgain || then == Then::Save && note.manifest_gone => {
                 self.write(true);
@@ -590,12 +611,13 @@ impl Library {
                 }
                 let text = Arc::from(&*new.notes[file].text);
                 if note.manifest_gone || *text != *note.text {
-                    self.disk = Some(match here {
+                    let change = match here {
                         Some(_) => DiskChange::Changed(text),
                         None => DiskChange::Moved { owner, path, text },
-                    });
-                    return;
+                    };
+                    return self.set_disk(Ok(Some(change)));
                 }
+                self.set_disk(Ok(None));
                 self.rebase(at, note.over(owner, &path, text));
                 if then != Then::Ask {
                     self.save();
@@ -614,10 +636,7 @@ impl Library {
         else {
             return;
         };
-        let then = match self.disk {
-            Some(DiskChange::Looking(then)) => then,
-            _ => Then::Ask,
-        };
+        let then = self.looking().unwrap_or(Then::Ask);
         let baseline = (!note.manifest_gone).then_some(note.text.as_str());
         let single = self
             .open
@@ -632,7 +651,13 @@ impl Library {
                 Ok(None) if single => Some(DiskChange::Looking(then)),
                 Ok(text) => Some(DiskChange::at_path(text)),
             });
+        // A sync can move the note out before restoring another campaign
+        // in its old folder. Look up the ID without reading the old file.
+        let can_move = single && matches!(note.owner, Owner::Campaign(_)) && note.entry.is_some();
         self.set_disk(disk);
+        if can_move && let Some(Failure::Owner(_, pending)) = &mut self.failed {
+            *pending = Some(then);
+        }
     }
 
     /// Why nothing can add the entry: its file is not as the Library read it.

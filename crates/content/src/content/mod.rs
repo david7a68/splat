@@ -42,6 +42,7 @@ pub mod inspiration;
 pub mod overrides;
 mod ownership;
 use ownership::CampaignPaths;
+pub use ownership::FoldersWithoutNotes;
 mod reading;
 pub mod row_count;
 pub mod sides;
@@ -1665,6 +1666,16 @@ fn paths_for<'a>(
     parents: impl Iterator<Item = &'a Path>,
     fresh: bool,
 ) -> Result<Arc<OtherCampaigns>, String> {
+    with_paths(root, owner, |current| {
+        current.refresh(owner, parents, fresh)
+    })
+}
+
+fn with_paths(
+    root: &Path,
+    owner: Option<Uuid>,
+    refresh: impl FnOnce(&mut CampaignPaths) -> Result<Option<Arc<OtherCampaigns>>, String>,
+) -> Result<Arc<OtherCampaigns>, String> {
     let slot = folder_slot(root, owner);
     {
         let mut paths = slot.paths.lock().unwrap_or_else(|e| e.into_inner());
@@ -1675,12 +1686,12 @@ fn paths_for<'a>(
                 .take()
                 .filter(|p| p.root == root)
                 .unwrap_or_else(|| CampaignPaths::cold(root));
-            let other = current.refresh(None, parents, fresh);
+            let other = refresh(&mut current);
             *paths = Some(current);
             return other.map(|o| o.expect("a package uses file stamps without a watch"));
         }
         if let Some(current) = paths.as_mut().filter(|p| p.root == root) {
-            let result = current.refresh(owner, parents, fresh);
+            let result = refresh(current);
             if let Ok(Some(other)) = result {
                 return Ok(other);
             }

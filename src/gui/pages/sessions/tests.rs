@@ -1776,6 +1776,106 @@ fn resume_the_chosen_session_form() {
     assert_eq!(form(&mut shell).0, "Towers");
 }
 
+#[test]
+fn a_synced_campaign_claims_the_sessions_parent() {
+    let mut shell = Shell::sized("session-folder-owner", Seed::Campaign, SMALL.0, SMALL.1);
+    shell.update_app(|app| {
+        app.sessions.set_folder_text("Archive/Evenings");
+        app.sessions
+            .folder_act(&app.timeline, crate::sessions::page::FolderAct::Save);
+    });
+    new_session_on_page(&mut shell, TITLE);
+    let note = shell.session_named(TITLE).unwrap();
+    let campaign = shell.campaign();
+    assert!(
+        note.path
+            .starts_with(campaign.path.join("Archive/Evenings"))
+    );
+    let manifest = campaign.path.join("Archive/Campaign.md");
+    std::fs::write(
+        &manifest,
+        crate::library::note_text("Other", "campaign", Some("other")),
+    )
+    .unwrap();
+    shell.update_and_notify(|root| root.app.sessions.check_files());
+    assert!(shell.session_named(TITLE).is_none());
+    let reason = "Archive/Evenings belongs to another campaign.";
+    shell.expect_contains(reason);
+    shell.expect_contains("No session notes found");
+    shell.expect_unclipped("Edit session folder");
+    shell.capture("session-folder-owner__claimed__960x640");
+    shell.refresh_sessions();
+    shell.expect_contains(reason);
+    std::fs::remove_file(manifest).unwrap();
+    shell.refresh_sessions();
+    assert_eq!(shell.session_named(TITLE), Some(note));
+    assert!(!shell.has_text(|words| words.contains(reason)));
+    shell.press("ctrl-n");
+    shell.expect_unclipped("Create session");
+}
+
+#[test]
+fn a_missing_session_keeps_discard_when_sync_replaces_its_folder() {
+    use std::{fs, time::Duration};
+    let mut shell = Shell::sized("session-missing-discard", Seed::Campaign, 1200., 800.);
+    new_session_on_page(&mut shell, "Wind beacon");
+    let note = shell.session_named("Wind beacon").unwrap();
+    new_session_today(&mut shell, "Harbor");
+    let other = shell.session_named("Harbor").unwrap();
+    let folder = note.path.parent().unwrap().join("South");
+    let file = folder.join(note.path.file_name().unwrap());
+    fs::create_dir(&folder).unwrap();
+    fs::rename(&note.path, &file).unwrap();
+    shell.refresh_sessions();
+    shell.open_session(Some(note.id));
+    assert_eq!(session_file(&mut shell), file);
+    let saved = fs::read(&file).unwrap();
+    shell.end_of_note();
+    shell.insert_text("Reeds above the stern.");
+    let mine = note_words(&mut shell);
+    assert!(mine.ends_with("Reeds above the stern."));
+
+    // The idle save falls between the old folder going and the new one arriving.
+    let away = folder.with_file_name(".outgoing");
+    fs::rename(&folder, &away).unwrap();
+    shell.advance_clock(Duration::from_secs(3));
+    shell.update_and_notify(|root| root.app.sessions.save_pending());
+    shell.expect_unclipped("Discard");
+    let manifest = folder.join("Campaign.md");
+    let theirs = crate::library::note_text("Other", "campaign", Some("other"));
+    fs::create_dir(&folder).unwrap();
+    fs::write(&manifest, &theirs).unwrap();
+    shell.advance_clock(Duration::from_secs(6));
+    shell.update_and_notify(|_| ());
+    assert!(shell.session_named("Wind beacon").is_none());
+    shell.expect_no_target("Try to save again", "the original file is still missing");
+    shell.expect_unclipped("Discard");
+    shell.click("Save my draft as a new file");
+    shell.expect_contains("belongs to another campaign");
+    shell.expect_note(&mine, "the new file was refused");
+    shell.expect_unclipped("Discard");
+    shell.capture("session-missing-discard__refused__1200x800");
+    shell.click("Discard");
+    shell.click_starting("Undo discard of ");
+    shell.expect_note(&mine, "Undo gives back the whole draft");
+    shell.click("Discard");
+    shell.open_session(Some(other.id));
+    assert_eq!(session_file(&mut shell), other.path);
+    shell.end_of_note();
+    shell.type_then_press_unsettled("Harbor lights.", "ctrl-s");
+    assert!(
+        fs::read_to_string(&other.path)
+            .unwrap()
+            .ends_with("Harbor lights.")
+    );
+    assert_eq!(fs::read_to_string(manifest).unwrap(), theirs);
+    assert_eq!(
+        fs::read(away.join(file.file_name().unwrap())).unwrap(),
+        saved
+    );
+    assert!(!file.exists());
+}
+
 /// Following a session save on the window thread reads no other notes from the campaign.
 #[test]
 fn a_session_save_skips_the_folder() {

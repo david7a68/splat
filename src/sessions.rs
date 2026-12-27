@@ -1825,7 +1825,7 @@ impl From<Refused> for ActFault {
             Refused::Missing(_) => Self::Missing,
             Refused::OtherNote => Self::OtherNote,
             Refused::Unreadable(_) => Self::Unreadable,
-            Refused::NotSaved(error) => Self::Why(error),
+            Refused::FolderRead(error) | Refused::NotSaved(error) => Self::Why(error),
         }
     }
 }

@@ -37,15 +37,15 @@ pub fn road_key(journey: &str) -> String {
 /// The next sessions, worked out again only when one of these facts is new.
 #[derive(Default)]
 pub(super) struct Near {
-    facts: Revised<NearFacts>,
+    facts: Revised<Option<NearFacts>>,
     kept: Memo<(Revision, Revision, Revision), Arc<[NextSession]>>,
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 struct NearFacts {
     playing: Option<Uuid>,
     ended: usize,
-    read: (u64, usize),
+    read: (u64, Revision),
     today: String,
 }
 
@@ -96,12 +96,12 @@ fn plan_first(body: &str, line: &str, rows: &Rows) -> Result<String, NotShown> {
 impl Sessions {
     /// With the Timeline, all that `stage` and `is_to_come` read. They change when it changes.
     pub fn play_facts(&mut self) -> (Revision, Revision) {
-        self.near.facts.set(NearFacts {
+        self.near.facts.set(Some(NearFacts {
             playing: self.in_play(),
             ended: self.ended_here().map_or(0, BTreeSet::len),
             read: self.folder_read.play_facts(),
             today: crate::hermetic::today(),
-        });
+        }));
         (self.notes.revision(), self.near.facts.revision())
     }
 
@@ -119,7 +119,7 @@ impl Sessions {
     }
 
     fn read_next(&self, book: &Book) -> Arc<[NextSession]> {
-        let playing = self.near.facts.playing;
+        let playing = self.in_play();
         let playing = playing.and_then(|id| self.notes.iter().find(|note| note.id == id));
         // The notes stand newest first.
         let planned = self.notes.iter().rev();
