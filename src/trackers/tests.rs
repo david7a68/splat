@@ -6,7 +6,7 @@ use super::*;
 use crate::content_workspace::{CampaignDocument, Catalogue};
 use crate::design::acts;
 use crate::encounter_settings::{Options, house_rule_note_text};
-use crate::gui::pages::trackers::tests::write_race;
+use crate::gui::pages::trackers::tests::{write_race, wrong_rule_list};
 use crate::timeline::Kind;
 use ledger::{Delta, Entry, Ledger, NoticeAct, NoticeRef, Op};
 use std::fs;
@@ -828,14 +828,13 @@ fn each_write_path_of_the_ledger_holds() {
     let words = fs::read_to_string(&manifest).unwrap();
     let before = race.file();
     // The tracker was on screen before sync damaged the rule list.
-    let wrong = words.replacen(
-        "splat_in_play:",
-        "splat_in_play: Renown\nsplat_old_list:",
-        1,
-    );
-    assert_ne!(wrong, words);
+    let wrong = wrong_rule_list(&words);
     fs::write(&manifest, &wrong).unwrap();
     press(&mut race.trackers, "favor", None, "Crowd loves it");
+    assert_eq!(
+        said(&race.trackers),
+        "Nothing was recorded for Crowd loves it. Campaign.md: “splat_in_play” must be a list of house rules. Give each rule a valid “id”."
+    );
     let why = race.trackers.fault().unwrap_or_default();
     assert!(
         why.contains("Campaign.md") && why.contains("splat_in_play"),
@@ -849,7 +848,10 @@ fn each_write_path_of_the_ledger_holds() {
     fs::write(&manifest, "---\nbroken: [\n---\n").unwrap();
     press(&mut race.trackers, "favor", None, "Crowd loves it");
     let t = &race.trackers;
-    assert!(said(t).ends_with("Campaign.md cannot be read."));
+    assert_eq!(
+        said(t),
+        "Nothing was recorded for Crowd loves it. Campaign.md cannot be read: Splat cannot read the properties: did not find expected node content at line 2 column 1, while parsing a flow node."
+    );
     assert!(t.fault().is_some() && value(t, "favor", None) == 0);
     assert_eq!(race.file(), before);
     fs::write(&manifest, words).unwrap();
@@ -950,6 +952,23 @@ fn a_typed_number_and_the_files_new_words_both_stay() {
             assert_eq!(&race.file(), saved, "{spelling}");
         }
     }
+    // Focus can bring in a damaged rule list before the field tries to save.
+    let manifest = race.campaign.path.join("Campaign.md");
+    let saved = fs::read_to_string(&manifest).unwrap();
+    let wrong = wrong_rule_list(&saved);
+    race.trackers.ask_value(line.clone(), 9, &HERE);
+    race.trackers.set_typed(&HERE, "+11");
+    fs::write(&manifest, &wrong).unwrap();
+    race.read_again();
+    assert!(race.trackers.asking.is_none());
+    assert_eq!(
+        said(&race.trackers),
+        "“+11” was not set for Crowd Favor. Campaign.md: “splat_in_play” must be a list of house rules. Give each rule a valid “id”."
+    );
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), wrong);
+    fs::write(&manifest, saved).unwrap();
+    race.read_again();
+    assert_eq!(race.file(), nine);
     // If the tracker goes away, name the old field while the rule still has its name.
     race.trackers.ask_value(line, 9, &HERE);
     race.trackers.set_typed(&HERE, "11");

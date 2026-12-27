@@ -534,6 +534,7 @@ fn body(
     let trackers = &root.app.trackers;
     if let Some(fault) = trackers.fault() {
         let mut message = kit::Message::new(Tone::Error, fault);
+        let asking = trackers.asking(&HERE);
         if trackers.unreadable.is_some() {
             message = message.action(
                 kit::Button::quiet("trackers-read-again", "Try again")
@@ -543,12 +544,11 @@ fn body(
             if let Some(path) = trackers.ledger_path() {
                 message = message.action(kit::OpenFile::Show(path).link("trackers-show-file"));
             }
+            if let Some(words) = asking.and_then(|ask| ask.hidden_value(&trackers.rules)) {
+                message = message.detail(kit::secondary_text(words));
+            }
         }
-        let asking = trackers.asking(&HERE);
-        if let Some(words) = asking.and_then(|ask| ask.hidden_value(&trackers.rules)) {
-            message = message.detail(kit::secondary_text(words));
-        }
-        let problem = asking.and_then(Asking::warning);
+        let problem = asking.and_then(Asking::hidden_warning);
         return div()
             .pt(S)
             .child(message)
@@ -1157,7 +1157,10 @@ impl View<'_> {
                 .name(name);
             let problem = ask.warning().map(|why| {
                 let current = crate::design::whole(number);
-                let words = format!("Could not set “{}”. Current value · {current}", ask.typed);
+                let words = match ask.entered() {
+                    Some(typed) => format!("Could not set “{typed}”. Current value · {current}"),
+                    None => format!("The value is empty. Current value · {current}"),
+                };
                 warning(words).detail(kit::secondary_text(why.to_owned()))
             });
             return (

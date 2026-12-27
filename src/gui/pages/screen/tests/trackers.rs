@@ -572,13 +572,8 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.press("enter");
     assert_eq!(shell.due_count(), 0, "Enter acts on nothing");
 
-    // A ledger that cannot be read stops both tiles and names the repair.
-    let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
-    fs::write(ledger, "---\ntrackers_version: [\n---\n").unwrap();
-    shell.update_and_notify(|root| root.app.trackers.read_disk());
-    for id in ["due", "quick"] {
-        shell.expect_tile_text(id, "Open Trackers (Ctrl+T) to mend it.", "the repair");
-    }
+    unreadable_ledger(&mut shell, ["due", "quick"]);
+    shell.capture_step("screen-due__unreadable-ledger");
 
     // Done goes after Crowd loves it. The Bell must be due there, even if it is due at the end.
     for name in ["screen-due-redo", "screen-due-reordered"] {
@@ -680,6 +675,24 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     shell.screen_reader();
     for tracker in ["Elapsed race time", "Crowd Favor"] {
         shell.accessible("Button", &format!("{tracker} · Enter room"));
+    }
+    shell.press("ctrl-t");
+    unreadable_ledger(&mut shell, ["all", "wide"]);
+    shell.capture_step("screen-trackers-tile__unreadable-ledger");
+}
+
+/// A ledger that cannot be read stops each tile and names the repair.
+fn unreadable_ledger(shell: &mut Shell, tiles: [&str; 2]) {
+    let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
+    fs::write(ledger, "---\ntrackers_version: [\n---\n").unwrap();
+    shell.update_and_notify(|root| root.app.trackers.read_disk());
+    for id in tiles {
+        shell.expect_tile_text(
+            id,
+            "flow node. The history in the file is safe.",
+            "the parser error ends",
+        );
+        shell.expect_tile_text(id, "Open Trackers (Ctrl+T) to mend it.", "the repair");
     }
 }
 
