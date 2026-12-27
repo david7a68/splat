@@ -29,6 +29,10 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
     };
     pin(&mut shell);
     shell.capture("screen-tile-tabs__01-entry__960x1080");
+    shell.expect_painted(
+        "Pinned “Gate Mechanics” to the DM screen, with “Lookup +1” in Table.",
+        "the result names the tile as it was before the pin",
+    );
     shell.press("ctrl-z");
     shell.expect_tab_of("mixed", "Lookup", "Undo goes back to the tab before");
     pin(&mut shell);

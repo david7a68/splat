@@ -319,6 +319,25 @@ fn a_tab_strip_scrolls_and_keeps_the_shown_tab_whole() {
     shell.expect_unclipped("Clear search");
     first_found(&mut shell).expect("the results");
     shell.capture("screen-entries-narrow__02-search__960x1080");
+    let rows: Vec<_> = crate::gui::kit::probe::names()
+        .into_iter()
+        .filter(|name| name.contains(" · Creature · CR "))
+        .collect();
+    assert_eq!(rows.len(), 8, "each result has its full spoken name");
+    let drawn = shell.drawn_words();
+    for name in rows {
+        let row = shell.expect_unclipped(&*name);
+        let cr = name
+            .split(" · ")
+            .find(|part| part.starts_with("CR "))
+            .unwrap();
+        assert!(
+            drawn
+                .iter()
+                .any(|(text, at)| row.contains(&at.center()) && text.contains(cr)),
+            "{name} shows its rating"
+        );
+    }
     shell.click("Cancel");
     assert!(tile_has_keyboard(&mut shell, "pins"));
 
@@ -656,6 +675,7 @@ fn rolls_in_a_pin_follow_the_file() {
         texts.filter(|(text, at)| text == "Iselle Marrowind" && tile.contains(&at.center()));
     assert_eq!(names.count(), 1, "the title is the name");
     shell.capture("screen-preview__02-arranged-member__1920x1080");
+    shell.expect_tile_text("pins", "Summary", "the sheet is shorter in Arrange");
     shell.press("escape");
     shell.click("Open in Party");
     assert_eq!(shell.page(), crate::Page::Party);
@@ -675,4 +695,40 @@ fn rolls_in_a_pin_follow_the_file() {
     shell.expect_unclipped(in_table("pins", "Close Fire Bolt"));
     let open = crate::gui::kit::probe::find_all("Close Fire Bolt");
     assert_eq!(open.len(), 1, "the other tile keeps it closed");
+}
+
+#[test]
+fn arrange_summarizes_the_member_and_the_creature() {
+    let previews = crate::gui::harness::layouts("screen-summary", Seed::Campaign, |shell| {
+        playing(shell);
+        shell.expect_index();
+        let member = pin_of(shell, "Iselle Marrowind");
+        show(shell, &[member], 6, 8);
+        let wolf = crate::fixtures::module_entry_id("cinder_wolf");
+        shell.update_app(|app| app.lookup.open_id(wolf));
+        shell.click("Arrange");
+        shell.capture_layout("screen-arranged-summaries");
+        (
+            tile_box(shell, "pins").size,
+            words_in(shell, "look"),
+            words_in(shell, "pins"),
+        )
+    });
+    let sizes = previews.map(|(size, wolf, member)| {
+        assert!(wolf.contains("Cinder Wolf"), "{wolf}");
+        for fact in ["AC 13", "HP 22", "Speed 30 ft.", "CR 1"] {
+            assert_eq!(wolf.matches(fact).count(), 1, "{fact} in {wolf}");
+        }
+        for duplicate in ["Armor Class ·", "Hit Points ·", "Source text"] {
+            assert!(
+                !wolf.contains(duplicate),
+                "{duplicate} repeats the facts in {wolf}"
+            );
+        }
+        assert!(wolf.contains("Summary"), "{wolf}");
+        assert!(member.contains("Summary"), "{member}");
+        *size
+    });
+    assert!(sizes.compact.width < sizes.desktop.width && sizes.desktop.width < sizes.full_4k.width);
+    assert!(sizes.minimum.height < sizes.narrow.height && sizes.desktop.height < sizes.tall.height);
 }

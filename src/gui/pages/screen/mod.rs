@@ -38,7 +38,7 @@ pub(crate) use arrange::request_trackers;
 pub(crate) use keys::{key_down, save_key, sections as key_sections};
 pub(crate) use tiles::current::show_section;
 pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
-pub(crate) use tiles::section::notes_key;
+pub(crate) use tiles::section::{log_in_sight, notes_key};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -504,14 +504,14 @@ fn source_name(root: &SplatRoot, kind: &Kind) -> Option<String> {
     }
 }
 
-fn number_repeats(names: &mut [String]) {
+fn number_repeats(names: &mut [String], prefix: &str) {
     let mut counts = HashMap::new();
     for name in &*names {
         *counts.entry(name.clone()).or_insert(0) += 1;
     }
     for (at, name) in names.iter_mut().enumerate() {
         if counts[name] > 1 {
-            *name = format!("{} · {name}", at + 1);
+            *name = format!("{prefix}{} · {name}", at + 1);
         }
     }
 }
@@ -531,8 +531,8 @@ fn tab_names(root: &SplatRoot, tabs: &[screen::Tab]) -> Vec<(String, String)> {
         (short.unwrap_or_else(|| detail.clone()), detail)
     });
     let (mut names, mut details): (Vec<_>, Vec<_>) = named.unzip();
-    number_repeats(&mut names);
-    number_repeats(&mut details);
+    number_repeats(&mut names, "");
+    number_repeats(&mut details, "");
     names.into_iter().zip(details).collect()
 }
 
@@ -552,16 +552,13 @@ fn destinations(root: &SplatRoot, grid: &Grid) -> Titles {
             count => format!("{title} +{}", count - 1),
         }
     });
-    let titles: Vec<_> = titles.collect();
-    let repeats = |title: &String| titles.iter().filter(|other| *other == title).count() > 1;
-    let numbered = titles.iter().enumerate().map(|(at, title)| {
-        let title = match repeats(title) {
-            true => format!("Tile {} · {title}", at + 1),
-            false => title.clone(),
-        };
-        (tiles[at].id.clone(), title)
-    });
-    numbered.collect()
+    let mut titles: Vec<_> = titles.collect();
+    number_repeats(&mut titles, "Tile ");
+    tiles
+        .iter()
+        .map(|tile| tile.id.clone())
+        .zip(titles)
+        .collect()
 }
 
 fn room_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {

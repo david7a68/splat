@@ -394,6 +394,7 @@ fn controls<V: Host>(
         let take = move |window: &mut Window, cx: &mut gpui::App| input.replace("Mira", window, cx);
         let field = div().child(name.on_enter(take.clone()));
         let row = kit::Row::new("g-name-mira", "Mira")
+            .detail("The miller at North Gate", true)
             .selected(true)
             .on_click(move |_, window, cx| take(window, cx))
             .child(kit::body_text("Mira"));
@@ -567,6 +568,7 @@ fn controls<V: Host>(
                 )
                 .toggle(
                     kit::IconButton::new("g-tabs-details", icons::DETAILS, "Show details")
+                        .hint_above()
                         .on_click(press(cx, "Show details")),
                 )
                 .on_select(kit::on_edit(cx, |root, index: &usize| {

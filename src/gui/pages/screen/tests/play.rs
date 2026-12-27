@@ -269,6 +269,15 @@ fn one_players_state_changes_one_row() {
             .any(|(word, at)| row.contains(&at.center()) && word.starts_with('B')),
         "the scroll bar must leave Brannoch at least his initial"
     );
+
+    tab_to(&mut shell, "alt-1", "Rest party");
+    shell.expect_focus("Rest party");
+    shell.capture("screen-party-tight__03-rest-hint__960x640");
+    let hint = shell.expect_text("Rest party".into());
+    let hp = shell.expect_unclipped("Brannoch Vale temporary HP");
+    assert!(!hint.intersects(&hp), "{hint:?} over {hp:?}");
+    let button = shell.expect_unclipped("Rest party");
+    assert!(!hint.intersects(&button), "{hint:?} over {button:?}");
 }
 
 /// The grid stands in each state of play. The bar over it says which session it shows.
@@ -895,6 +904,16 @@ fn starter_grid_layout() {
         ];
         let first = shell.read_app(|app| app.party.reader.members[0].name.clone());
         let insight = shell.has_target(&format!("{first} Ins"));
+
+        let menu = "Tab actions for Party";
+        tab_to(shell, "alt-1", menu);
+        shell.expect_focus(menu);
+        shell.capture_layout("screen-party-tab-hint");
+        let hint = shell.expect_text("Tab actions".into());
+        let armor = shell.expect_unclipped(&format!("{first} AC"));
+        assert!(!hint.intersects(&armor), "{hint:?} over {armor:?}");
+        let button = shell.expect_unclipped(menu);
+        assert!(!hint.intersects(&button), "{hint:?} over {button:?}");
 
         shell.expect_no_target("Play to edit", "the session is in play");
         shell.press("ctrl-j");

@@ -201,8 +201,22 @@ impl Suggestions {
 /// A layer that only shows: the keys go to what is under it, and the pointer too when the layer
 /// does not block it.
 pub fn passive(id: &ElementId, layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static) -> Div {
+    passive_at(id, Side::Below, layer)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Side {
+    Below,
+    Above,
+}
+
+pub(super) fn passive_at(
+    id: &ElementId,
+    side: Side,
+    layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static,
+) -> Div {
     let over = gpui::div().absolute().inset_0();
-    placed(over, id, false, Origin::Passive, layer)
+    placed(over, id, false, Origin::Passive(side), layer)
 }
 
 fn placed(
@@ -237,7 +251,7 @@ fn placed(
 enum Origin {
     Control,
     Suggestions,
-    Passive,
+    Passive(Side),
     Line,
 }
 
@@ -278,6 +292,7 @@ fn placed_layer(
 ) -> impl IntoElement {
     let id = id.clone();
     let at_line = origin == Origin::Line;
+    let passive = matches!(origin, Origin::Passive(_));
     let draw = canvas(
         move |_, window, cx| {
             use gpui::AvailableSpace::MaxContent;
@@ -304,7 +319,8 @@ fn placed_layer(
             let size = child.layout_as_root(gpui::size(MaxContent, MaxContent), window, cx);
             let right = room.right() - size.width;
             let x = trigger.left().min(right).max(room.left());
-            let y = if size.height <= below || below >= above {
+            let prefer_above = origin == Origin::Passive(Side::Above) && size.height <= above;
+            let y = if !prefer_above && (size.height <= below || below >= above) {
                 trigger.bottom() + XS
             } else {
                 trigger.top() - XS - size.height
@@ -317,7 +333,7 @@ fn placed_layer(
             if at_line {
                 ROOMS.with_borrow_mut(Vec::pop);
             }
-            if origin != Origin::Passive {
+            if !passive {
                 #[cfg(test)]
                 super::probe::layout::menu(&id, Bounds::new(position, size), room);
                 super::menu::mark_drawn(&id, window, cx);
@@ -326,7 +342,7 @@ fn placed_layer(
         },
         move |_, child, window, cx| {
             if let Some(mut child) = child {
-                if origin != Origin::Passive {
+                if !passive {
                     super::find::layer_painted(window, cx);
                 }
                 child.paint(window, cx);

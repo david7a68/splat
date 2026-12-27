@@ -1,4 +1,5 @@
 use super::focus::Ring;
+use super::layer::Side;
 use super::message::{Choices, MessageAction};
 use super::{OnClick, target, target_as};
 use crate::gui::kit::wrapping_row;
@@ -157,6 +158,12 @@ impl Button {
     properties! { icon_after(&'static str), icon(&'static str), }
     properties! { in press: name(words), blocked(reason), hint(text), on_click(fn(&gpui::ClickEvent)), }
     properties! { suffix(reason), reserve_label(text), selected(bool), fit, full_width, compact, small, warns, }
+
+    /// Keep the values under a heading visible when the keyboard reaches this button.
+    pub fn hint_above(mut self) -> Self {
+        self.press.hint_side = Side::Above;
+        self
+    }
 
     pub fn density(mut self, density: Density) -> Self {
         self.height = density.control();
@@ -331,12 +338,16 @@ impl From<Button> for super::MenuItem {
 type Control = gpui::Stateful<gpui::Div>;
 
 pub(super) fn with_hint(control: Control, hint: SharedString, focused: bool) -> Control {
+    hint_at(control, hint, focused.then_some(Side::Below))
+}
+
+fn hint_at(control: Control, hint: SharedString, side: Option<Side>) -> Control {
     super::tooltip::on_control(control, hint.clone())
         .aria_description(hint.clone())
-        .when(focused, |button| {
+        .when_some(side, |button, side| {
             button
                 .relative()
-                .child(super::tooltip::anchored("button-hint", hint))
+                .child(super::tooltip::anchored_at("button-hint", hint, "", side))
         })
 }
 
@@ -351,6 +362,7 @@ pub(super) struct Press {
     /// The page moves the keyboard here, so the ring also shows after a mouse press.
     pub ring_always: bool,
     pub hint: Option<SharedString>,
+    pub hint_side: Side,
     pub blocked: Option<SharedString>,
     pub on_click: Option<OnClick>,
     /// [`Button::of_line`].
@@ -367,6 +379,7 @@ impl Press {
             ring: Ring::Border,
             ring_always: false,
             hint: None,
+            hint_side: Side::Below,
             blocked: None,
             on_click: None,
             line: None,
@@ -407,7 +420,7 @@ impl Press {
             .role(self.role)
             .aria_label(self.name.clone())
             .when_some(self.blocked.or(self.hint), |element, words| {
-                with_hint(element, words, focused)
+                hint_at(element, words, focused.then_some(self.hint_side))
             })
             .when(blocked && !focused, |element| {
                 element.opacity(DISABLED_OPACITY)

@@ -67,28 +67,45 @@ pub(super) fn view(room: &mut Room) -> View {
     } else {
         px(0.)
     };
-    let height = MIN_TARGET + Type::Small.line_px() + XS * 2.0 + under;
-    let more = |(row, button): (&Coming, &Option<Control>)| {
+    let small = Type::Small.line_px();
+    let base = MIN_TARGET + small + XS * 2.0 + under;
+    let measure = |(row, button): (&Coming, &Option<Control>)| {
         let button = button.as_ref().filter(|_| !below);
         let beside = button.map_or(px(0.), |button| button.width(room.window));
-        let words = row.second().unwrap_or_default();
-        let words = kit::measure::width(room.window, Type::Small, &words);
-        words > room.content_width() - beside - S * 4.0
+        let inset = beside + S * 4.0;
+        let available = room.content_width() - inset;
+        let words = row.second();
+        let detail = kit::measure::width(room.window, Type::Small, &words);
+        let lines = if detail > available {
+            kit::measure::plain_lines(room.window, Type::Small, &words, available)
+        } else {
+            1
+        };
+        let width = button.filter(|_| !words.is_empty()).map(|_| {
+            let name = kit::measure::width(room.window, Type::Body, &row.name);
+            name.max(detail) + inset
+        });
+        Detail {
+            words,
+            lines,
+            width,
+            cut: false,
+        }
     };
-    // A long second line takes one line more while the tile has the room for each of them.
-    let mut two = Vec::from_iter(coming.iter().zip(&buttons).map(more));
-    let lines = two.iter().filter(|two| **two).count() as f32;
-    if height * coming.len() as f32 + Type::Small.line_px() * lines > room.body_height {
-        two.fill(false);
+    let mut details: Vec<_> = coming.iter().zip(&buttons).map(measure).collect();
+    // Give each long roster a second line first, then use spare lines in plan order.
+    let spare = room.body_height - base * coming.len() as f32;
+    let mut spare = (spare / small).max(0.0) as usize;
+    let need = details.iter().filter(|detail| detail.lines > 1).count();
+    let mut reserved = spare.min(need);
+    for detail in details.iter_mut().filter(|detail| detail.lines > 1) {
+        reserved = reserved.saturating_sub(1);
+        let limit = 1 + spare - reserved;
+        detail.cut = detail.lines > limit;
+        detail.lines = detail.lines.min(limit);
+        spare -= detail.lines - 1;
     }
-    let height = |at: usize| {
-        height
-            + if two[at] {
-                Type::Small.line_px()
-            } else {
-                px(0.)
-            }
-    };
+    let height = |at: usize| base + small * (details[at].lines - 1) as f32;
     let items = |_: &Room| {
         let rows = coming.iter().enumerate();
         rows.map(|(at, row)| (row.key.clone(), height(at)))
@@ -97,11 +114,25 @@ pub(super) fn view(room: &mut Room) -> View {
     let mut view = View::body(
         room.rows(None, items, None, |room, at, controls| RowContent {
             below,
-            ..row(room, &coming[at], buttons[at].clone(), two[at], controls)
+            hover_width: details[at].width,
+            ..row(
+                room,
+                &coming[at],
+                buttons[at].clone(),
+                &details[at],
+                controls,
+            )
         }),
     );
     view.warning = problem;
     view
+}
+
+struct Detail {
+    words: String,
+    lines: usize,
+    width: Option<gpui::Pixels>,
+    cut: bool,
 }
 
 /// A fight of the session, or a group still to come.
@@ -113,13 +144,13 @@ struct Coming {
 
 impl Coming {
     /// The second line, which can need more room than one line.
-    fn second(&self) -> Option<String> {
+    fn second(&self) -> String {
         match &self.what {
             ComingWhat::Played(words, ..)
             | ComingWhat::Fight(_, words, ..)
-            | ComingWhat::Problem(words) => Some(words.clone()),
-            ComingWhat::Group(group, _) => Some(format!("Group · {}", group.summary())),
-            ComingWhat::Many(_) => None,
+            | ComingWhat::Problem(words) => words.clone(),
+            ComingWhat::Group(group, _) => format!("Group · {}", group.summary()),
+            ComingWhat::Many(_) => String::new(),
         }
     }
 }
@@ -350,15 +381,15 @@ fn row(
     room: &Room,
     row: &Coming,
     button: Option<Control>,
-    two: bool,
+    detail: &Detail,
     controls: &RowControls,
 ) -> RowContent {
     let c = colors();
     let long = |strong: Vec<std::ops::Range<usize>>| {
-        let line = kit::text::with_strong(row.second().unwrap_or_default(), strong).w_full();
-        match two {
-            true => line.line_clamp(2).text_ellipsis(),
-            false => line.truncate(),
+        let line = kit::text::with_strong(detail.words.clone(), strong).w_full();
+        match detail.lines {
+            1 => line.truncate(),
+            lines => line.line_clamp(lines).text_ellipsis(),
         }
     };
     let name = row.name.clone();
@@ -433,6 +464,7 @@ fn row(
         _ => None,
     };
     RowContent {
+        detail: hover.is_none().then(|| (detail.words.clone(), detail.cut)),
         hover,
         button,
         menu,

@@ -239,6 +239,10 @@ pub fn spell_subtitle_fact(entry: &Entry) -> Option<String> {
     spell.then(|| list_fact(entry))?
 }
 
+pub fn creature_subtitle_fact(entry: &Entry) -> Option<String> {
+    (category(entry) == "creature").then(|| list_fact(entry))?
+}
+
 pub fn class_level(entry: &Entry) -> Option<String> {
     let scope = &entry.fields.get("splat_rule")?["parameters"]["class_scope"];
     let level = scope["minimum_level"].as_u64()?;

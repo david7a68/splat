@@ -92,6 +92,7 @@ impl Listed {
 #[derive(IntoElement)]
 pub struct Row {
     press: Press,
+    detail: Option<(SharedString, bool)>,
     height: Pixels,
     indent: Pixels,
     selected: bool,
@@ -114,6 +115,7 @@ impl Row {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
         Self {
             press: Press::new(id, name, gpui::Role::Button),
+            detail: None,
             height: Density::Scan.row(),
             indent: Pixels::ZERO,
             selected: false,
@@ -167,6 +169,12 @@ impl Row {
 
     properties! { height(Pixels), listed(Listed), grows, steady, only_words(bool), selected(bool), unsaved(bool), }
     properties! { in press: on_click(fn(&gpui::ClickEvent)), }
+
+    /// Speech gets the full detail. Show a hint only if the row cut the words.
+    pub fn detail(mut self, words: impl Into<SharedString>, cut: bool) -> Self {
+        self.detail = Some((words.into(), cut));
+        self
+    }
 
     pub fn object(
         mut self,
@@ -234,6 +242,11 @@ impl RenderOnce for Row {
             .when(self.unsaved, |row| {
                 row.child(unsaved_mark((id.clone(), "unsaved")))
             });
+        match self.detail {
+            Some((words, true)) => self.press.hint = Some(words),
+            Some((words, false)) => row = row.aria_description(words),
+            None => {}
+        }
         if let Some(Listed { tree, stop, .. }) = &mut self.listed {
             row = with_stop(row, stop.take());
             self.press.role = gpui::Role::ListBoxOption;

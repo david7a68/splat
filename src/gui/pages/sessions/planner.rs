@@ -1,6 +1,6 @@
 //! The outline and the live reader are views of the session draft. Only an explicit
 //! play action changes the session that receives notes and events.
-use super::super::screen::{Paused, placement, resume_part};
+use super::super::screen::{Paused, log_in_sight, placement, resume_part};
 use super::plan::action;
 use crate::gui::kit::{list::TreeRow, note_outline::HeadingOrder};
 use crate::gui::{
@@ -91,8 +91,9 @@ impl State {
     }
 
     /// The section that the DM screen shows: the one that the DM took there, else the place of the
-    /// last play, else the section that is open in Prep, else the first one.
-    fn shown_section(&self, sessions: &sessions::page::Sessions, model: &Outline) -> Option<Scene> {
+    /// last play, else the section open in Prep, else the first one outside a visible log.
+    fn shown_section(&self, root: &SplatRoot, model: &Outline) -> Option<Scene> {
+        let sessions = &root.app.sessions;
         let of = |scene: &&Scene| scene.session == model.session;
         let playing = sessions.live_place();
         let place = playing.or(sessions.resume_offer());
@@ -108,8 +109,14 @@ impl State {
         if let Some(section) = section {
             return Some(model.resumed_scene(section));
         }
-        let any = !model.headings.as_slice().is_empty();
-        any.then(|| model.scene(model.find(self.chosen.as_ref()).unwrap_or(0)))
+        let first = model.beside.first()?;
+        let at = model.find(self.chosen.as_ref()).unwrap_or_else(|| {
+            first
+                .after
+                .filter(|_| model.log_in_tile(root) == Some(0))
+                .unwrap_or(0)
+        });
+        Some(model.scene(at))
     }
 }
 
@@ -224,13 +231,23 @@ impl Outline {
         }
     }
 
-    /// The words under the one heading `name` that stands in the section `at`.
-    pub(crate) fn inside(&self, at: usize, name: &str) -> Option<Range<usize>> {
-        let [one] = self.order.places.get(&HeadingKey::of(name))?[..] else {
+    /// The other tile owns this heading even before the DM writes the first line.
+    fn log_in_tile(&self, root: &SplatRoot) -> Option<usize> {
+        let log = HeadingKey::of(sessions::WHAT_HAPPENED);
+        let [one] = self.order.places.get(&log)?[..] else {
             return None;
         };
+        log_in_sight(root).then_some(one)
+    }
+
+    /// The log words of this section that a separate tile already shows.
+    pub(crate) fn separate_log(&self, root: &SplatRoot, at: usize) -> Option<Range<usize>> {
+        let one = self.log_in_tile(root)?;
         let (section, part) = (self.body(at), self.body(one));
-        (one != at && section.start <= part.start && part.end <= section.end).then_some(part)
+        (section.start <= part.start
+            && part.end <= section.end
+            && !self.note.words[part.clone()].trim().is_empty())
+        .then_some(part)
     }
 
     /// Only a locked Current section needs these offsets. The log can be in its own tile.
@@ -914,19 +931,16 @@ pub(crate) fn follow_play(root: &mut SplatRoot) {
     if sessions.gv_selected() == Some(id)
         && let Some(note) = sessions.gv_shown_snapshot(id)
     {
-        follow_section(state, sessions, &note, id);
+        follow_section(root, &note, id);
     }
 }
 
 /// The outline of the note in play, with its section kept for a later visit.
-fn follow_section(
-    state: &mut State,
-    sessions: &mut sessions::page::Sessions,
-    note: &Snapshot,
-    id: Uuid,
-) -> (Rc<Outline>, Option<usize>) {
-    let model = state.outline(id, note);
-    state.live = state.shown_section(sessions, &model);
+fn follow_section(root: &mut SplatRoot, note: &Snapshot, id: Uuid) -> (Rc<Outline>, Option<usize>) {
+    let model = root.pages.sessions.planner.outline(id, note);
+    let live = root.pages.sessions.planner.shown_section(root, &model);
+    let state = &mut root.pages.sessions.planner;
+    state.live = live;
     state.preview = None;
     let at = model.find(state.live.as_ref());
     if let Some(at) = at {
@@ -934,7 +948,7 @@ fn follow_section(
             words: model.headings.as_slice()[at].words.clone(),
             repeated: model.twins(at).len() > 1,
         };
-        sessions.keep_section(id, section);
+        root.app.sessions.keep_section(id, section);
     }
     (model, at)
 }
@@ -946,7 +960,7 @@ pub(crate) fn began(root: &mut SplatRoot, session: Uuid) {
     let look = state.preview.take_if(|look| look.session == session);
     state.live = look.or(state.live.take());
     if let Some(note) = sessions.gv_shown_snapshot(session) {
-        follow_section(state, sessions, &note, session);
+        follow_section(root, &note, session);
     }
 }
 
@@ -1094,12 +1108,12 @@ fn live_at(root: &mut SplatRoot) -> Result<(Rc<Outline>, usize), LiveIssue> {
             Some(_) => "The session note could not be opened",
         }));
     };
-    let state = &mut root.pages.sessions.planner;
     let (model, at) = if on == OnScreen::Playing(id) && !open {
-        follow_section(state, sessions, &note, id)
+        follow_section(root, &note, id)
     } else {
-        let model = state.outline(id, &note);
-        let at = model.find(state.shown_section(sessions, &model).as_ref());
+        let model = root.pages.sessions.planner.outline(id, &note);
+        let scene = root.pages.sessions.planner.shown_section(root, &model);
+        let at = model.find(scene.as_ref());
         (model, at)
     };
     match at {
