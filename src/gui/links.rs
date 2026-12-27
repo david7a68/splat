@@ -713,16 +713,36 @@ impl<T> Default for ImageImport<T> {
     }
 }
 
+/// An inline image belongs to its editor in this place. A portrait follows the field itself.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum ImagePlace {
+    Page(Page),
+    Panel,
+    LookupTile,
+    Portrait,
+}
+
+impl ImagePlace {
+    fn lookup_moved(self, now: Self) -> bool {
+        matches!(
+            (self, now),
+            (Self::LookupTile, Self::Panel) | (Self::Panel, Self::LookupTile)
+        )
+    }
+}
+
 #[derive(Default, Clone, Copy)]
 struct Skipped {
     busy: usize,
     changed: usize,
+    moved: usize,
 }
 
 pub(crate) struct Waiting<T> {
     campaign: Uuid,
     note: PathBuf,
     count: usize,
+    pub(crate) place: ImagePlace,
     pub(crate) target: T,
     /// A retry at a changed target takes the report. Only the last request can show it.
     skipped: Cell<Option<Skipped>>,
@@ -733,6 +753,7 @@ impl<T: PartialEq> ImageImport<T> {
         &mut self,
         campaign: Uuid,
         note: &Path,
+        place: ImagePlace,
         target: T,
         count: usize,
     ) -> Result<Rc<Waiting<T>>, String> {
@@ -743,17 +764,21 @@ impl<T: PartialEq> ImageImport<T> {
             && let Some(prior) = first.skipped.take()
         {
             skipped = prior;
-            if first.target == target {
+            if first.place.lookup_moved(place) {
+                skipped.moved += first.count;
+            } else if first.place == place && first.target == target {
                 skipped.busy += count;
                 first.skipped.set(Some(skipped));
                 return Err(first.busy(skipped.busy));
+            } else {
+                skipped.changed += first.count;
             }
-            skipped.changed += first.count;
         }
         let waiting = Rc::new(Waiting {
             campaign,
             note: note.to_owned(),
             count,
+            place,
             target,
             skipped: Cell::new(Some(skipped)),
         });
@@ -777,13 +802,16 @@ impl<T> Waiting<T> {
 
     /// An editor can disappear. A completed edit can also replace the refusal of a later request
     /// in that pane. Keep the explanation with the window in both cases.
-    pub(crate) fn finish(&self, root: &mut SplatRoot, delivered: bool) {
-        let Some(skipped) = self.skipped.take() else {
+    pub(crate) fn finish(&self, root: &mut SplatRoot, at: Option<ImagePlace>) {
+        let Some(mut skipped) = self.skipped.take() else {
             return;
         };
         let mut messages = Vec::new();
         let note = splat_content::file_fault::shown(&self.note);
-        if !delivered {
+        let moved = at.is_some_and(|now| self.place.lookup_moved(now));
+        if moved {
+            skipped.moved += self.count;
+        } else if at != Some(self.place) {
             let count = crate::design::count(self.count, "image", "images");
             let why = if root.app.campaigns.active_id() == Some(self.campaign) {
                 "The note is no longer open for this import."
@@ -792,6 +820,13 @@ impl<T> Waiting<T> {
             };
             messages.push(format!(
                 "Splat did not add {count} to “{note}”. {why} Open the note and try again."
+            ));
+        }
+        if skipped.moved > 0 {
+            let count = crate::design::count(skipped.moved, "image", "images");
+            let retry = if moved { " Try again." } else { "" };
+            messages.push(format!(
+                "Splat skipped {count} for “{note}”. Lookup moved between its tile and the side panel.{retry}"
             ));
         }
         if skipped.changed > 0 {
@@ -1369,29 +1404,39 @@ impl CampaignLinks {
         &self,
         editor: &kit::NoteHandle,
         cx: &App,
-    ) -> Result<(Campaign, Option<Page>), String> {
+    ) -> Result<(Campaign, ImagePlace), String> {
         use super::pages::{lookup, sessions};
         let root = self.root.upgrade().ok_or(NO_CAMPAIGN)?;
         let root = root.read(cx);
         let campaign = root.app.campaigns.active_campaign().ok_or(NO_CAMPAIGN)?;
-        let panel = if root.lookup_beside() {
-            lookup::reading(root).is_some_and(|id| {
-                let visit = root.app.lookup.here.seen.passage;
-                root.pages
-                    .lookup
-                    .jump
-                    .shows_editor(campaign.id, id, visit, editor)
-            })
+        let lookup = lookup::reading(root).is_some_and(|id| {
+            let visit = root.app.lookup.here.seen.passage;
+            root.pages
+                .lookup
+                .jump
+                .shows_editor(campaign.id, id, visit, editor)
+        });
+        let notes = !root.lookup_beside()
+            && root.notes_beside()
+            && sessions::note::handle(root, sessions::NoteView::Panel).as_ref() == Some(editor);
+        let place = if notes || lookup && root.lookup_beside() {
+            ImagePlace::Panel
+        } else if lookup && root.app.page == Page::Screen {
+            ImagePlace::LookupTile
         } else {
-            root.notes_beside()
-                && sessions::note::handle(root, sessions::NoteView::Panel).as_ref() == Some(editor)
+            ImagePlace::Page(root.app.page)
         };
-        Ok((campaign, (!panel).then_some(root.app.page)))
+        Ok((campaign, place))
     }
 
-    pub(crate) fn finish_images<T>(&self, waiting: &Waiting<T>, delivered: bool, cx: &mut App) {
+    pub(crate) fn finish_images<T>(
+        &self,
+        waiting: &Waiting<T>,
+        at: Option<ImagePlace>,
+        cx: &mut App,
+    ) {
         let _ = self.in_root(cx, |root| {
-            waiting.finish(root, delivered);
+            waiting.finish(root, at);
             Ok(())
         });
     }

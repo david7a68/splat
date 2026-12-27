@@ -1,6 +1,7 @@
 //! The picture of a note from a file, the clipboard or a drop. The text of a note takes images the same
 //! way (`links::prepare_images`): a file from outside the campaign is copied in, one from inside is named.
 use super::{Host, SplatRoot};
+use crate::gui::links::ImagePlace::Portrait;
 use crate::gui::{kit, links, theme};
 use crate::lookup::{Changed, ContentIndex, Item};
 use crate::persistence::Campaign;
@@ -143,11 +144,8 @@ fn set(
         before,
         words,
     };
-    let waiting = match host
-        .jump(root)
-        .picture
-        .start(campaign.id, Path::new(&note), target, 1)
-    {
+    let picture = &mut host.jump(root).picture;
+    let waiting = match picture.start(campaign.id, Path::new(&note), Portrait, target, 1) {
         Ok(waiting) => waiting,
         Err(why) => return host.reader(root).acts.refuse(why),
     };
@@ -162,10 +160,10 @@ fn set(
                 || !host.jump(root).picture.owns(&waiting)
                 || root.app.campaigns.active_id() != Some(campaign.id)
             {
-                return waiting.finish(root, false);
+                return waiting.finish(root, None);
             }
             let Some((now, index, at)) = destination(root, host, id) else {
-                return waiting.finish(root, false);
+                return waiting.finish(root, None);
             };
             let entry = &index.items[at].entry;
             let ready = accepts(root, host).and_then(|()| {
@@ -184,7 +182,7 @@ fn set(
                 Ok(attached) => attached,
                 Err(why) => {
                     host.reader(root).acts.refuse(why);
-                    return waiting.finish(root, true);
+                    return waiting.finish(root, Some(Portrait));
                 }
             };
             let target =
@@ -209,7 +207,7 @@ fn set(
                     .lookup
                     .files_written(Changed::note(campaign.id, &inside));
             }
-            waiting.finish(root, true);
+            waiting.finish(root, Some(Portrait));
         });
     })
     .detach();
