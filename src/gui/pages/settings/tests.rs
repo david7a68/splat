@@ -1612,6 +1612,9 @@ fn campaign_copy_registered() {
     )
     .unwrap();
     fs::write(&manifest, &repaired).unwrap();
+    let note = copy.join("Lore/Guard.md");
+    let words = crate::library::note_text("Guard", "rule", None);
+    splat_campaign::file_batch::outside::create(&note, &words).unwrap();
     shell.click("Add as a new campaign");
     assert!(shell.read_app(|app| app.campaigns.all().iter().any(|c| c.name == NAME)));
     shell.expect_no_target("Campaign name", "registering a copy closes Add");
@@ -1625,6 +1628,35 @@ fn campaign_copy_registered() {
     shell.choose_menu(&more, "Rename…");
     shell.type_text("Escaped name");
     shell.press("escape");
+    // Sync added a campaign under Lore after the copy got its new IDs.
+    let changed = fs::read_to_string(&note).unwrap();
+    assert_ne!(changed, words);
+    let saved = fs::read(&manifest).unwrap();
+    let game = note.with_file_name("Game.md");
+    let other = crate::library::note_text("Other", "campaign", Some("other"));
+    fs::write(&game, &other).unwrap();
+    let list = |shell: &mut Shell| shell.read_app(|app| app.campaigns.all().to_vec());
+    let added = list(&mut shell);
+    if !shell.has_target("Undo add campaign") {
+        shell.click("Recent actions");
+    }
+    shell.click("Undo add campaign");
+    assert_eq!(
+        fs::read_to_string(&note).unwrap(),
+        changed,
+        "Undo changed another campaign’s note"
+    );
+    assert_eq!(fs::read(&manifest).unwrap(), saved);
+    assert_eq!(shell.campaign(), registered);
+    assert_eq!(list(&mut shell), added);
+    assert_eq!(fs::read_to_string(&game).unwrap(), other);
+    shell.expect_contains("Lore/Guard.md");
+    shell.capture_step("campaign-copy__other-campaign");
+    // Lorebook belongs to the same parent but has no files in this Undo.
+    let safe = copy.join("Lorebook");
+    fs::create_dir(&safe).unwrap();
+    let away = safe.join("Game.md");
+    fs::rename(&game, &away).unwrap();
     if !shell.has_target("Undo add campaign") {
         shell.click("Recent actions");
     }
@@ -1632,6 +1664,9 @@ fn campaign_copy_registered() {
     assert_eq!(shell.campaign().id, active.id);
     assert_eq!(shell.campaign().name, "Emberfall revised");
     assert_eq!(fs::read(&manifest).unwrap(), repaired.as_bytes());
+    assert_eq!(fs::read(&note).unwrap(), words.as_bytes());
+    assert_eq!(fs::read_to_string(away).unwrap(), other);
+    assert!(!list(&mut shell).iter().any(|c| c.id == registered.id));
 }
 #[test]
 fn archive_cleanup_in_the_campaign_menu() {

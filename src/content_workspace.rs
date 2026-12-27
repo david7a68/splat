@@ -466,12 +466,16 @@ impl PackageCopy {
         })
     }
 
-    pub fn undo(&self) -> Result<(), String> {
-        self.notes.edits.undo()
+    pub(crate) fn undo_campaign(&self, campaigns: &Campaigns) -> Result<(), String> {
+        campaigns.still_open(&Some((self.module.id, self.module.path.clone())))?;
+        let edits = &self.notes.edits;
+        let paths = edits.files.iter().map(|(_, path)| Path::new(path));
+        content::check_campaign_files(&self.module.path, self.module.id, paths)?;
+        edits.undo()
     }
 
     pub fn roll_back(&self, error: String) -> String {
-        match self.undo() {
+        match self.notes.edits.undo() {
             Ok(()) => error,
             Err(words) => format!("{error} {words}"),
         }
