@@ -871,16 +871,22 @@ fn row_element(
             .lookup
             .index()
             .and_then(|index| index.place_named(&place.to_lowercase()).map(|e| e.id));
-        first = if let Some(to) = found {
+        let place = if let Some(to) = found {
             let key = ElementId::Name(format!("timeline-place-{id}").into());
-            first.child(control(
+            control(
                 super::detail::place_link(key, place.to_owned(), to, cx)
                     .small()
-                    .cut(),
-            ))
+                    .wrap(),
+            )
         } else {
-            first.child(kit::text::one_line(Type::Small, c.muted, place.to_owned()).min_w_0())
+            kit::secondary_text(place.to_owned())
         };
+        // Keep the place together. If the title needs the line, let the place start the next.
+        first = kit::wrapping_row()
+            .max_w_full()
+            .gap_x(S)
+            .child(first)
+            .child(place.flex_none().max_w_full());
     }
     let edges = root.pages.timeline.gaps.edges.clone();
     let body = kit::v_flex()

@@ -133,6 +133,14 @@ pub(super) fn body_term<'a>(note: &Note, query: &'a str) -> Option<&'a str> {
 /// bytes of `body` that show the match. When only the target of a link holds the match, the line
 /// names the target too: `Reeds (ferryman)`. A match in a comment gives the words of the comment.
 pub fn excerpt(body: &str, needle: &str) -> Option<(Range<usize>, String)> {
+    excerpt_up_to(body, needle, 120)
+}
+
+pub(crate) fn excerpt_up_to(
+    body: &str,
+    needle: &str,
+    limit: usize,
+) -> Option<(Range<usize>, String)> {
     // The list finds a part of a number too.
     let first = |words: &str| {
         let mut places = find_ignoring_case(words, 0..words.len(), needle).into_iter();
@@ -143,7 +151,7 @@ pub fn excerpt(body: &str, needle: &str) -> Option<(Range<usize>, String)> {
     let end = body[hit.end..].find('\n');
     let end = end.map_or(body.len(), |end| hit.end + end);
     // The narrowest row still has room for the match after so few letters.
-    let cut = |words: &str, at| cut_from(words, at, 8, 120);
+    let cut = |words: &str, at| cut_from(words, at, 8, limit);
     let read = |targets| {
         let line = plain_words(body, start..end, targets);
         let found = first(&line.shown)?;

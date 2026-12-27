@@ -4778,8 +4778,10 @@ list and **Events** goes back.
 **Reading the story.** A day heads its events with its number, title and session. A row repeats the day and
 session when they change. A line above the list says the day and session of the row at the top, once the list
 has scrolled. A row shows the same words at each place on screen, so nothing comes or goes during a scroll. A
-major event or fight shows the opening line of its notes under its title. A search shows the line it found.
-Links in the notes and places with a World note open in Lookup. Travel and rests take one quiet line. A long
+major event or fight shows the opening line of its notes under its title. A search shows the line it found,
+including the day of a matching journey check. Let the row width decide how much of the result to show.
+Links in the notes and places with a World note open in Lookup. Put the place on the next line when it
+does not fit beside the title. Travel and rests otherwise take one quiet line. A long
 rest shows **Full starting HP** only when it counts. Show due day marks under their day or the journey or rest
 that crossed it. Show the next mark at the end. A press opens Trackers at the notice or the upcoming mark.
 
@@ -4820,8 +4822,9 @@ the next visible row or the last one left takes the keyboard.
 Enter in Title, How long or Where takes the keyboard to the open row, or to the
 event menu when the list is hidden. Choosing a place returns the keyboard to Where.
 
-**The form.** Title, kind, length, start and end, notes, place, session, and the event that it comes after. Days
-number themselves. **How long** accepts figures, number words (one through twelve, fifteen, twenty,
+**The form.** Title, kind, length, start and end, notes, place, session, and the event that it comes after.
+When Notes share the column with the other fields, let a long note use the height left over after the
+other fields. Days number themselves. **How long** accepts figures, number words (one through twelve, fifteen, twenty,
 thirty, forty, fifty, sixty and ninety), halves and short units (`3h`, `2 hr`, `90 min`, `1d`).
 Add parts with their own units in any order, separated by spaces, a comma or *and*.
 Ignore an opening *about*, *around*, *roughly* or `~`. *Overnight* and *all night* count as eight hours.
@@ -4883,7 +4886,9 @@ While the DM types the code, stop at the end of the Markdown block. Leave separa
 
 Before saving, read the file back with the session links resolved. An unchanged Session link with
 no saved ID can find a new session or become unresolved when its session is deleted. Keep the link
-and flag it while the session is missing. Change the owner in memory only after the write succeeds.
+and flag it while the session is missing. Name the unresolved link and say that no session is linked.
+Change the owner in memory only after the write succeeds. When a save resolves a handwritten link,
+Undo and Redo of an edit that kept those same words also keep the new owner.
 Stop if a file rename would break a link or if the link would switch to another session.
 Also stop if the words or the lines that belong to a field would change.
 Keep the draft and start the next edit from the last words that read back. Name the event and the

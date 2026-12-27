@@ -1822,9 +1822,14 @@ impl Book {
     }
 
     /// The place of an event that still is as its act left it.
-    fn as_left(&self, piece: &formats::Piece) -> Result<usize, &'static str> {
+    fn as_left(
+        &self,
+        piece: &formats::Piece,
+        restore: Option<&formats::Piece>,
+    ) -> Result<usize, &'static str> {
         let at = self.position(&piece.event.id).ok_or(EVENT_GONE)?;
-        (self.story.pieces[at] == *piece)
+        let now = &self.story.pieces[at];
+        (now == piece || restore.is_some_and(|before| now.just_resolved(piece, before)))
             .then_some(at)
             .ok_or(EVENT_CHANGED)
     }
@@ -1893,8 +1898,13 @@ impl Book {
         let mut after = self.story.pieces[at].clone();
         let mut links = self.detached_sessions(&before.event, Some(&after.event));
         self.swap_event(after.event.id.clone(), words, label, move |book, _| {
-            let at = book.as_left(&after)?;
+            let at = book.as_left(&after, Some(&before))?;
             book.check_event_links(links.iter().copied())?;
+            let owner = book.events[at].session;
+            if after.event.session != owner {
+                // Only the resolution of the same handwritten link can differ here.
+                (before.event.session, after.event.session) = (owner, owner);
+            }
             links = book.detached_sessions(&after.event, Some(&before.event));
             if here.is_none() {
                 here = book.hold_rest(&after.event);
@@ -2166,7 +2176,7 @@ impl Book {
                     if let Some(why) = book.delete_blocked(&piece.event.id) {
                         return Err(why.into());
                     }
-                    let at = book.as_left(piece)?;
+                    let at = book.as_left(piece, None)?;
                     let (removed, hole) = if added.is_some() {
                         book.undo_add(at)?
                     } else {
@@ -3164,6 +3174,48 @@ mod tests {
             book.reload();
             assert_eq!(get(&book, "a").session, session);
         }
+    }
+
+    #[test]
+    fn undo_kind_keeps_the_session_an_unchanged_link_found() {
+        let file = "---\ntimeline_version: 3\n---\n- Travel: **Ford** ^a\n  - Session: [[Session 2]]\n- Event: **Inn** ^b\n  - Notes: Before.\n";
+        let campaign = Campaign::new(Some(file));
+        let mut book = campaign.book();
+        assert_eq!(get(&book, "a").session, None);
+        book.set_kind("a", Kind::Event);
+        let order = book.acts.of("a").unwrap().id;
+        book.save();
+        assert_eq!(book.error, None);
+        let owner = Uuid::from_u128(2);
+        book.session_links.insert(owner, "Session 2".into());
+        assert!(book.edit_event("b", |event| event.notes = "Kept.".into()));
+        book.save();
+        assert_eq!(book.error, None);
+        assert_eq!(get(&book, "a").session, Some(owner));
+        let changed = campaign.read();
+        for kind in [Kind::Travel, Kind::Event] {
+            assert!(book.undo(order), "the handwritten link did not change");
+            assert_eq!(get(&book, "a").kind, kind);
+            assert_eq!(get(&book, "a").session, Some(owner));
+            assert_eq!(get(&book, "b").notes, "Kept.");
+            book.save();
+            assert_eq!(book.error, None);
+            let expected = if kind == Kind::Travel {
+                file.replace("Before.", "Kept.")
+            } else {
+                changed.clone()
+            };
+            assert_eq!(campaign.read(), expected);
+        }
+        // A later read gives the same words a different owner. Undo must refuse.
+        book.session_links.clear();
+        let other = Uuid::from_u128(3);
+        book.session_links.insert(other, "Session 2".into());
+        let synced = campaign.replace("Kept.", "Later.");
+        assert!(!book.undo(order));
+        assert_eq!(get(&book, "a").session, Some(other));
+        assert_eq!(get(&book, "b").notes, "Later.");
+        assert_eq!(campaign.read(), synced);
     }
 
     #[test]
