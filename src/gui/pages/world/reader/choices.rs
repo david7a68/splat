@@ -102,7 +102,7 @@ impl ValueChoices {
             "member" => return (&lists.members, None),
             _ => return (&lists.notes, None),
         };
-        (&two.notes, Some((two.first, others)))
+        (two, Some((two.first_len(), others)))
     }
 
     /// The campaign's notes that match the words: the first part of the list before the other,
@@ -126,7 +126,7 @@ impl ValueChoices {
                 continue;
             };
             let id = item.entry.id;
-            if let Some(place) = list.place(&id).filter(|_| !left_out.contains(&id)) {
+            if let Some(place) = list.rank(&id).filter(|_| !left_out.contains(&id)) {
                 let other = parts.is_some_and(|(first, _)| place >= first);
                 ranked.push((other, tier, place, at));
             }
@@ -206,7 +206,7 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
         if words.trim().is_empty() {
             let (list, parts) = self.parts(&index);
             let left_out = self.left_out(&index);
-            let out: BTreeSet<_> = left_out.iter().filter_map(|id| list.place(id)).collect();
+            let out: BTreeSet<_> = left_out.iter().filter_map(|id| list.rank(id)).collect();
             let left = |first| first - out.range(..first).count();
             matches.second_part = parts.map(|(first, others)| (left(first), others));
             matches.listed = Some(list.find("", &left_out));

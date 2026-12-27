@@ -342,7 +342,16 @@ impl ContentIndex {
     }
 
     pub fn filter_options(&self, op: Op) -> &ChoiceList<usize> {
-        &self.world_lists.filters[op as usize]
+        let lists = &self.world_lists;
+        match op {
+            Op::In => &lists.in_filter,
+            Op::Mentions => &lists.mentions_filter,
+            Op::Type => lists.types_filter.get_or_init(|| {
+                let types = self.world_choices.get(&Facet::WorldType);
+                let types = types.into_iter().flatten().enumerate();
+                ChoiceList::new(types.map(|(i, (name, _))| (i, name.clone(), None)))
+            }),
+        }
     }
 
     /// The campaign's notes that have this name or alias.
@@ -381,12 +390,19 @@ impl ContentIndex {
         self.filter_target(op, value).is_some() || op == Op::Type && typed()
     }
 
+    pub(super) fn type_option(&self, kind: &world::WorldType) -> Option<(usize, usize)> {
+        let name = world::type_label(kind);
+        let types = self.world_choices.get(&Facet::WorldType)?;
+        let at = types.binary_search_by(|(label, _)| label.cmp(&name)).ok()?;
+        Some((at, types[at].1))
+    }
+
     /// The one choice that a filter's value names.
     pub fn filter_target(&self, op: Op, value: &str) -> Option<usize> {
         if op == Op::Type {
-            let name = world::type_label(&world::WorldType::from_words(value));
-            let types = self.world_choices.get(&Facet::WorldType)?;
-            return types.binary_search_by(|(label, _)| label.cmp(&name)).ok();
+            return self
+                .type_option(&world::WorldType::from_words(value))
+                .map(|(at, _)| at);
         }
         let lower = value.trim().to_lowercase();
         let path = lower.strip_suffix(".md");

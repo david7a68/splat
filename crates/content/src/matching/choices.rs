@@ -1,5 +1,4 @@
-use super::NameList;
-pub use super::Shown as Found;
+use super::{NameList, Shown};
 use imbl::{HashMap, Vector};
 use std::hash::Hash;
 
@@ -28,6 +27,7 @@ pub struct ChoiceList<K> {
     by_key: HashMap<K, usize>,
     count: HashMap<String, usize>,
     names: NameList,
+    groups: Option<Found>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -44,13 +44,70 @@ impl<K> Default for ChoiceList<K> {
             by_key: HashMap::new(),
             count: HashMap::new(),
             names: NameList::default(),
+            groups: None,
         }
     }
 }
 
+/// A picker can put the choices it prefers before the others, or omit a choice.
+/// Moving a choice between groups keeps its place in the shared name index.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceGroup {
+    First,
+    Other,
+    Hidden,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    first: Shown,
+    other: Shown,
+}
+
 impl Found {
+    fn all(first: Shown) -> Self {
+        Self {
+            first,
+            other: Shown::default(),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.first.len() + self.other.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.first.is_empty() && self.other.is_empty()
+    }
+
     pub fn place(&self, row: usize) -> Option<usize> {
-        self.at(row)
+        match row.checked_sub(self.first.len()) {
+            None => self.first.at(row),
+            Some(row) => self.other.at(row),
+        }
+    }
+
+    pub fn places(&self) -> impl Iterator<Item = usize> + '_ {
+        self.first.places().chain(self.other.places())
+    }
+
+    fn row_of(&self, place: usize) -> Option<usize> {
+        self.first
+            .row_of(place)
+            .or_else(|| self.other.row_of(place).map(|row| self.first.len() + row))
+    }
+
+    fn remove(&mut self, place: usize) -> bool {
+        self.first.remove(place) || self.other.remove(place)
+    }
+}
+
+fn subtract(count: &mut HashMap<String, usize>, word: &str) {
+    if let Some(n) = count.get_mut(word) {
+        *n -= 1;
+        if *n == 0 {
+            count.remove(word);
+        }
     }
 }
 
@@ -75,6 +132,7 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
             by_key,
             count,
             names,
+            groups: None,
         }
     }
 
@@ -97,14 +155,63 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.groups
+            .as_ref()
+            .map_or_else(|| self.entries.is_empty(), Found::is_empty)
     }
 
+    pub fn first_len(&self) -> usize {
+        self.groups
+            .as_ref()
+            .map_or(self.entries.len(), |groups| groups.first.len())
+    }
+
+    pub fn set_group(&mut self, key: &K, group: ChoiceGroup) {
+        let Some(&place) = self.by_key.get(key) else {
+            return;
+        };
+        if self.groups.is_none() && group == ChoiceGroup::First {
+            return;
+        }
+        let groups = self
+            .groups
+            .get_or_insert_with(|| Found::all(self.names.holding("")));
+        let was_shown = groups.remove(place);
+        match group {
+            ChoiceGroup::First => groups.first.insert(place),
+            ChoiceGroup::Other => groups.other.insert(place),
+            ChoiceGroup::Hidden => {}
+        }
+        let shown = group != ChoiceGroup::Hidden;
+        if was_shown != shown {
+            let word = self.entries[place].words.to_lowercase();
+            if shown {
+                *self.count.entry(word).or_default() += 1;
+            } else {
+                subtract(&mut self.count, &word);
+            }
+        }
+    }
+
+    fn row_of(&self, place: usize) -> Option<usize> {
+        self.groups
+            .as_ref()
+            .map_or(Some(place), |groups| groups.row_of(place))
+    }
+
+    /// The row in display order before a search or exclusions.
+    pub fn rank(&self, key: &K) -> Option<usize> {
+        self.row_of(*self.by_key.get(key)?)
+    }
+
+    /// The place in the name index, kept across changes to the display order.
     pub fn place(&self, key: &K) -> Option<usize> {
-        self.by_key.get(key).copied()
+        let place = *self.by_key.get(key)?;
+        self.row_of(place).map(|_| place)
     }
 
     pub fn key_at(&self, place: usize) -> Option<&K> {
+        self.row_of(place)?;
         Some(&self.entries.get(place)?.key)
     }
 
@@ -121,7 +228,7 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
             words: entry.words.clone(),
             detail: shared.then(|| match &entry.file {
                 Some(file) => ChoiceDetail::File(file.clone()),
-                None => ChoiceDetail::Place(place + 1),
+                None => ChoiceDetail::Place(self.row_of(place).unwrap_or(place) + 1),
             }),
         }
     }
@@ -134,26 +241,32 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
         let Some(&place) = self.by_key.get(key) else {
             return;
         };
-        let entry = &mut self.entries[place];
+        let entry = &self.entries[place];
         if entry.words == words {
             return;
         }
-        let old = entry.words.to_lowercase();
-        if let Some(n) = self.count.get_mut(&old) {
-            *n -= 1;
-            if *n == 0 {
-                self.count.remove(&old);
-            }
+        if self.row_of(place).is_some() {
+            subtract(&mut self.count, &entry.words.to_lowercase());
+            *self.count.entry(words.to_lowercase()).or_default() += 1;
         }
-        *self.count.entry(words.to_lowercase()).or_default() += 1;
         self.names.rename(place, &words);
-        entry.words = words;
+        self.entries[place].words = words;
     }
 
     pub fn find(&self, words: &str, leave_out: &[K]) -> Found {
         #[cfg(any(test, feature = "test-support"))]
         SEARCHES.with(|count| count.set(count.get() + 1));
-        let mut found = self.names.holding(words);
+        let mut found = match &self.groups {
+            None => Found::all(self.names.holding(words)),
+            Some(groups) if words.is_empty() => groups.clone(),
+            Some(groups) => {
+                let names = self.names.holding(words);
+                Found {
+                    first: groups.first.intersection(&names),
+                    other: groups.other.intersection(&names),
+                }
+            }
+        };
         for place in leave_out.iter().filter_map(|key| self.place(key)) {
             found.remove(place);
         }
@@ -165,10 +278,12 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
         if words.is_empty() {
             return (!found.is_empty()).then_some(0);
         }
-        self.names
-            .starting_at(0, words)
-            .iter()
-            .find_map(|at| found.row_of(at as usize))
+        let starts = self.names.starting_at(0, words);
+        let at = found
+            .first
+            .first_in(&starts)
+            .or_else(|| found.other.first_in(&starts))?;
+        found.row_of(at)
     }
 
     pub fn rows(&self, found: &Found, range: std::ops::Range<usize>) -> Vec<ChoiceRow<K>> {
@@ -251,5 +366,27 @@ mod tests {
         assert_eq!(keys(&after), [1, 2]);
         assert_eq!(list.starting(&after, words), None);
         assert_eq!(keys(&list.find("", &[2])), [0, 1, 3, 4]);
+
+        // The renamed pair have the same label. Hiding one removes the other's
+        // disambiguator, and a preferred match comes before an earlier match.
+        let original = list.clone();
+        list.set_group(&1, ChoiceGroup::Other);
+        list.set_group(&2, ChoiceGroup::Hidden);
+        let all = list.find("", &[]);
+        assert_eq!(keys(&all), [0, 3, 4, 1]);
+        assert_eq!(list.rank(&1), Some(3));
+        assert_eq!(list.starting(&all, "old é"), Some(3));
+        assert_eq!(list.get(&1).unwrap().detail, None);
+        assert!(list.get(&2).is_none());
+
+        list.set_group(&2, ChoiceGroup::First);
+        let matches = list.find(words, &[]);
+        assert_eq!(keys(&matches), [2, 1]);
+        assert_eq!(list.position(&matches, &1), Some(1));
+        assert_eq!(list.starting(&matches, "old"), Some(0));
+        assert_eq!(list.get(&1).unwrap().detail, Some(ChoiceDetail::Place(5)));
+        assert_eq!(keys(&list.find(words, &[2])), [1]);
+        assert_eq!(keys(&original.find(words, &[])), [1, 2]);
+        assert_eq!(keys(&all), [0, 3, 4, 1]);
     }
 }

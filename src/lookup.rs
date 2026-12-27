@@ -11,7 +11,7 @@ use crate::{
 };
 use serde_yaml_ng::Value;
 use splat::content::{Entry, Reference, creature_filter, links::Inside};
-use splat_content::matching::choices::ChoiceList;
+use splat_content::matching::choices::{ChoiceGroup, ChoiceList};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
@@ -2219,46 +2219,31 @@ impl splat_campaign::trackers::RuleSource for ContentIndex {
 /// The choices that the pages offer, in the order that they show.
 #[derive(Clone, Default)]
 pub struct WorldLists {
-    /// The choices of `in:`, `type:` and `mentions:`.
-    filters: [ChoiceList<usize>; 3],
+    in_filter: ChoiceList<usize>,
+    mentions_filter: ChoiceList<usize>,
+    types_filter: std::sync::OnceLock<ChoiceList<usize>>,
     type_folders: world::TypeFolders,
-    pub custom_types: ChoiceList<world::WorldType>,
-    /// The template names of `custom_types`.
-    pub(crate) own_templates: HashSet<String>,
+    custom: std::sync::OnceLock<Arc<CustomTypes>>,
     pub notes: Arc<ChoiceList<Uuid>>,
     pub members: Arc<ChoiceList<Uuid>>,
     /// Locations, then the notes of the campaign's own types.
-    pub places: Parted,
+    pub places: Arc<ChoiceList<Uuid>>,
     /// Organizations, then the other notes.
-    pub groups: Parted,
+    pub groups: Arc<ChoiceList<Uuid>>,
     pub parents: Arc<ChoiceList<Uuid>>,
     pub creatures: Arc<ChoiceList<Uuid>>,
 }
 
-/// The choices of a value: the notes of the type that it asks for, then the others.
-#[derive(Clone, Default)]
-pub struct Parted {
-    pub notes: Arc<ChoiceList<Uuid>>,
-    /// The count of notes before the others.
-    pub first: usize,
+struct CustomTypes {
+    choices: ChoiceList<world::WorldType>,
+    templates: HashSet<String>,
 }
 
 impl WorldLists {
     fn follow(before: &Self, index: &ContentIndex) -> Self {
-        use world::WorldType;
-        let kind = |at: usize| world::world_type(&index.items[at].entry);
         let mut notes: Vec<usize> = index.world_pages().iter().copied().collect();
         notes.retain(|&at| index.items[at].is_private() && index.items[at].entry.kind == "world");
         index.sort_positions(&mut notes);
-        let first = |asked: &dyn Fn(&WorldType) -> bool| {
-            let mut notes = notes.clone();
-            notes.sort_by_key(|&at| !asked(&kind(at)));
-            let first = notes.partition_point(|&at| asked(&kind(at)));
-            (notes, first)
-        };
-        let (places, locations) = first(&|kind| *kind == WorldType::LOCATION);
-        let (groups, organizations) = first(&world::is_group);
-        let can_hold = |at: &usize| world::can_be_place(&kind(*at));
         let list = |before: &ChoiceList<Uuid>, rows: &mut dyn Iterator<Item = usize>| {
             let rows = rows.map(|at| {
                 let item = &index.items[at];
@@ -2277,61 +2262,99 @@ impl WorldLists {
             };
             rows.map(|at| (at, words(at), None)).collect()
         };
-        let types = index.world_choices.get(&creature_filter::Facet::WorldType);
-        let types = types.into_iter().flatten().enumerate();
-        let mut filters = [
-            named(&mut places.iter().copied()),
-            types
-                .map(|(i, (name, _))| (i, name.clone(), None))
-                .collect(),
-            named(&mut index.world_pages().iter().copied()),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(op, rows)| ChoiceList::follow(&before.filters[op], rows));
-        let type_folders = world::type_folders(
-            notes
-                .iter()
-                .map(|&at| (index.items[at].entry.path.as_str(), kind(at))),
-        );
-        let custom: Vec<_> = type_folders
-            .kinds()
-            .filter(|kind| !kind.is_none() && kind.definition().is_none())
-            .collect();
-        let own_templates = custom.iter().map(|kind| world::template_name(kind));
-        let own_templates = own_templates.collect();
-        let custom = custom
-            .iter()
-            .map(|&kind| (kind.clone(), kind.as_str().to_owned(), None));
-        let custom = custom.collect();
-        let mut npcs = notes
-            .iter()
-            .copied()
-            .filter(|&at| kind(at) == WorldType::NPC);
-        let parent = |at: &usize| world::SuggestedPlace::eligible(index, *at);
-        Self {
-            own_templates,
-            filters: std::array::from_fn(|_| filters.next().unwrap_or_default()),
-            custom_types: ChoiceList::follow(&before.custom_types, custom),
-            notes: list(&before.notes, &mut notes.iter().copied()),
-            members: list(&before.members, &mut npcs),
-            parents: list(&before.parents, &mut notes.iter().copied().filter(parent)),
-            places: Parted {
-                notes: list(
-                    &before.places.notes,
-                    &mut places.iter().copied().filter(can_hold),
-                ),
-                first: locations,
-            },
-            groups: Parted {
-                notes: list(&before.groups.notes, &mut groups.iter().copied()),
-                first: organizations,
-            },
+        // All of the note pickers share the same names. Only the visible rows and
+        // the group shown first depend on a note's type.
+        let all = list(&before.notes, &mut notes.iter().copied());
+        let mut lists = Self {
+            in_filter: ChoiceList::follow(&before.in_filter, named(&mut notes.iter().copied())),
+            mentions_filter: ChoiceList::follow(
+                &before.mentions_filter,
+                named(&mut index.world_pages().iter().copied()),
+            ),
+            type_folders: world::type_folders(notes.iter().map(|&at| {
+                let entry = &index.items[at].entry;
+                (entry.path.as_str(), world::world_type(entry))
+            })),
+            notes: all.clone(),
+            members: all.clone(),
+            parents: all.clone(),
+            places: all.clone(),
+            groups: all.clone(),
             creatures: list(
                 &before.creatures,
                 &mut index.tables.creatures.iter().copied(),
             ),
-            type_folders,
+            ..Self::default()
+        };
+        for at in notes {
+            lists.group(index, at, &world::world_type(&index.items[at].entry));
         }
+        lists
+    }
+
+    fn group(&mut self, index: &ContentIndex, at: usize, kind: &world::WorldType) {
+        use ChoiceGroup::{First, Hidden, Other};
+        let id = &index.items[at].entry.id;
+        let location = *kind == world::WorldType::LOCATION;
+        let only = |included| if included { First } else { Hidden };
+        self.in_filter
+            .set_group(&at, if location { First } else { Other });
+        Arc::make_mut(&mut self.groups)
+            .set_group(id, if world::is_group(kind) { First } else { Other });
+        let place = if location {
+            First
+        } else if world::can_be_place(kind) {
+            Other
+        } else {
+            Hidden
+        };
+        Arc::make_mut(&mut self.places).set_group(id, place);
+        Arc::make_mut(&mut self.members).set_group(id, only(*kind == world::WorldType::NPC));
+        Arc::make_mut(&mut self.parents)
+            .set_group(id, only(world::SuggestedPlace::eligible(index, at)));
+    }
+
+    fn retype(&mut self, index: &ContentIndex, at: usize, old: world::WorldType) {
+        let item = &index.items[at];
+        let new = world::world_type(&item.entry);
+        // Only a label entering or leaving the menu changes its ordered choices.
+        if (!old.is_none() && index.type_option(&old).is_none())
+            || index.type_option(&new).is_some_and(|(_, count)| count == 1)
+        {
+            self.types_filter.take();
+        }
+        if !item.is_private() || item.entry.kind != "world" {
+            return;
+        }
+        self.group(index, at, &new);
+        for (kind, add) in [(old, false), (new, true)] {
+            let custom = kind.definition().is_none();
+            if self.type_folders.change(&item.entry.path, kind, add) && custom {
+                self.custom.take();
+            }
+        }
+    }
+
+    fn own(&self) -> &CustomTypes {
+        self.custom.get_or_init(|| {
+            let mut templates = HashSet::new();
+            let own = self
+                .type_folders
+                .kinds()
+                .filter(|kind| kind.definition().is_none());
+            let choices = ChoiceList::new(own.map(|kind| {
+                templates.insert(world::template_name(kind));
+                (kind.clone(), kind.as_str().to_owned(), None)
+            }));
+            Arc::new(CustomTypes { choices, templates })
+        })
+    }
+
+    pub fn custom_types(&self) -> &ChoiceList<world::WorldType> {
+        &self.own().choices
+    }
+
+    pub(crate) fn own_template(&self, name: &str) -> bool {
+        self.own().templates.contains(&name.to_ascii_lowercase())
     }
 }
