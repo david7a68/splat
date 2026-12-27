@@ -72,16 +72,15 @@ enum Choose {
 /// A package with an Undo history, and the words of its task that Splat last read or wrote.
 struct Past {
     package: (Option<Uuid>, String),
+    /// A later reading can lose the alias in the task. Only the words in Campaign.md end
+    /// the history. An Undo or Redo still checks the current owner before it writes.
+    names: Readable,
     words: String,
 }
 
 impl Past {
-    fn words(
-        package: &(Option<Uuid>, String),
-        file: &CampaignDocument,
-        packages: &Readable,
-    ) -> String {
-        file.words((package.0, &package.1), packages)
+    fn words(&self, file: &CampaignDocument) -> String {
+        file.words((self.package.0, &self.package.1), &self.names)
     }
 
     /// The name of its acts.
@@ -616,7 +615,7 @@ pub struct CampaignContent {
     pub search: String,
     pub kind: Section,
     pub choices_written: bool,
-    pasts: Vec<Past>,
+    pasts: HashMap<String, Past>,
     active: Option<Campaign>,
     pending: Option<mpsc::Receiver<Result<Snapshot, String>>>,
     snapshot: Option<Snapshot>,
@@ -683,7 +682,7 @@ impl CampaignContent {
             Err(error) => (self.error, self.snapshot) = (Some(error), None),
             Ok(new) => {
                 campaigns.remember_campaign_document(&new.file);
-                self.compare(&new.file, new.catalogue.packages());
+                self.compare(&new.file);
                 // The page starts at a package. The needed entries come after all packages.
                 let known = |id: &Uuid| new.counts.contains_key(id);
                 let first = |module: &&ModuleIndex| !module.private;
@@ -731,21 +730,20 @@ impl CampaignContent {
 
     /// Splat read the file. The history of a package ends when its task has other words than
     /// Splat last read or wrote.
-    fn compare(&mut self, file: &CampaignDocument, packages: &Readable) {
+    fn compare(&mut self, file: &CampaignDocument) {
         let acts = &mut self.acts;
-        self.pasts.retain(|past| {
-            let same = Past::words(&past.package, file, packages) == past.words;
+        self.pasts.retain(|object, past| {
+            let same = past.words(file) == past.words;
             if !same {
-                acts.end(Past::object(&past.package));
+                acts.end(object);
             }
             same
         });
     }
 
     fn read_again(&mut self) -> Result<CampaignDocument, String> {
-        let snapshot = self.current()?;
-        let (now, catalogue) = (snapshot.file.again()?, Arc::clone(&snapshot.catalogue));
-        self.compare(&now, catalogue.packages());
+        let now = self.current()?.file.again()?;
+        self.compare(&now);
         Ok(now)
     }
 
@@ -779,7 +777,7 @@ impl CampaignContent {
             now.take(package, take, catalogue.links(), names)
         });
         match &written {
-            Ok(write) => self.wrote(&write.text.clone(), tick.filter(|_| same)),
+            Ok(write) => self.wrote(&write.text, tick.filter(|_| same)),
             Err(_) => self.refresh_pending = true,
         }
         written
@@ -790,13 +788,22 @@ impl CampaignContent {
         self.refresh_pending |= self.pending.take().is_some();
         if let Some(snapshot) = &mut self.snapshot {
             self.refresh_pending |= snapshot.wrote(text, tick).is_err();
-            for past in &mut self.pasts {
-                past.words =
-                    Past::words(&past.package, &snapshot.file, snapshot.catalogue.packages());
-            }
         }
         self.review.checked_at = None;
         self.choices_written = true;
+    }
+
+    fn remember(&mut self, package: &(Option<Uuid>, String), names: &PackageNames) {
+        if let Some(snapshot) = &self.snapshot {
+            let names = Readable::new(package.0.and_then(|id| names.known.entry(id)));
+            let words = snapshot.file.words((package.0, &package.1), &names);
+            let past = Past {
+                package: package.clone(),
+                names,
+                words,
+            };
+            self.pasts.insert(Past::object(package), past);
+        }
     }
 
     /// Say what an act on a package did, with its Undo.
@@ -804,27 +811,23 @@ impl CampaignContent {
         &mut self,
         mut write: ChoiceWrite,
         package: (Option<Uuid>, String),
+        names: &PackageNames,
         words: String,
         undo: String,
     ) {
-        let object = Past::object(&package);
-        self.pasts
-            .retain(|past| past.package.0 != package.0 || past.package.1 != package.1);
-        if let Some(snapshot) = &self.snapshot {
-            let words = Past::words(&package, &snapshot.file, snapshot.catalogue.packages());
-            self.pasts.push(Past { package, words });
-        }
-        self.acts.swap(object, words, undo, move |page| {
-            let swapped = page.read_again().and_then(|now| {
-                let names = page.current()?.catalogue.package_names();
-                write.swap(now, &names)
+        self.remember(&package, names);
+        self.acts
+            .swap(Past::object(&package), words, undo, move |page| {
+                let swapped = page.read_again().and_then(|now| {
+                    let names = page.current()?.catalogue.package_names();
+                    write.swap(now, &names)?;
+                    page.wrote(&write.text, None);
+                    page.remember(&package, &names);
+                    Ok(())
+                });
+                page.refresh_pending |= swapped.is_err();
+                swapped
             });
-            match &swapped {
-                Ok(()) => page.wrote(&write.text, None),
-                Err(_) => page.refresh_pending = true,
-            }
-            swapped
-        });
     }
 
     pub fn recover(&mut self, drafts: &mut Drafts) {
@@ -954,7 +957,7 @@ impl CampaignContent {
         if stays > 0 {
             words += &format!(" {}", stay_words(stays));
         }
-        self.did(write, (Some(package), name), words, undo);
+        self.did(write, (Some(package), name), &names, words, undo);
     }
 
     pub fn toggle_entry(&mut self, package: Uuid, id: Uuid, checked: bool) {
@@ -1191,6 +1194,7 @@ impl CampaignContent {
             Ok(write) => self.did(
                 write,
                 (id, name.clone()),
+                &names,
                 format!("Removed “{name}” from this campaign."),
                 format!("Undo remove {name}"),
             ),
