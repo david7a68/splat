@@ -2310,6 +2310,7 @@ mod tests {
 
     #[test]
     fn a_deleted_template_waits_for_its_folder() {
+        use std::os::unix::fs::PermissionsExt;
         let (_dirs, [a, b]) = two_campaigns();
         let (mut sessions, mut book) = opened(&a);
         let delete = |sessions: &mut Sessions| {
@@ -2364,6 +2365,35 @@ mod tests {
         let mut late = sessions.editor_draft(true).unwrap().clone();
         typed(&mut late, " Fog.");
         gone(&mut sessions, " Fog.");
+        // The campaign still owns the path while the Templates folder is absent.
+        let mut check = |sessions: &mut Sessions| {
+            sessions.check_files();
+            sessions.poll(&ctx, Some(&a), &mut book);
+            sessions.editor_draft(true).unwrap().problem()
+        };
+        for unreadable in [false, true] {
+            fs::remove_dir(folder).unwrap();
+            act(&mut sessions, DraftAct::SaveAgain);
+            assert!(
+                check(&mut sessions)
+                    .unwrap()
+                    .contains("Session folder is gone.")
+            );
+            assert!(!folder.exists());
+            fs::create_dir(folder).unwrap();
+            if unreadable {
+                let mode = fs::metadata(folder).unwrap().permissions();
+                fs::set_permissions(folder, fs::Permissions::from_mode(0o000)).unwrap();
+                assert!(fs::read_dir(folder).is_err());
+                let why = check(&mut sessions);
+                fs::set_permissions(folder, mode).unwrap();
+                assert!(why.unwrap().contains("no permission to read"));
+            }
+            assert_eq!(check(&mut sessions), None, "the Templates folder is back");
+            let draft = sessions.editor_draft(true).unwrap();
+            assert!(draft.state.is_missing() && draft.body.ends_with(" Fog."));
+            assert!(!path.exists());
+        }
         // One idle save saw the gap in the restore. The other first sees the new folder.
         let mut returned = sessions.editor_draft(true).unwrap().clone();
         fs::copy(b.path.join("Campaign.md"), &manifest).unwrap();

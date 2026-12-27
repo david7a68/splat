@@ -74,6 +74,7 @@ pub enum DraftState {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Failure {
     Read(String),
+    FolderGone(String),
     Write(String),
 }
 
@@ -466,9 +467,14 @@ impl<F: NoteFile> FileDraft<F> {
                 NoteAccessError::Refused(why) => Refused::NotSaved(why),
             });
         }
-        // The folder now accepts the note. Only the refusal to read has expired.
+        // An owner can accept a path even when a nested folder is gone.
         if let DraftState::Missing { problem, .. } = &mut self.state {
-            problem.take_if(|failure| matches!(failure, Failure::Read(_)));
+            let folder = self.path.parent();
+            problem.take_if(|failure| match failure {
+                Failure::Read(_) => true,
+                Failure::FolderGone(_) => folder.is_some_and(|dir| fs::read_dir(dir).is_ok()),
+                Failure::Write(_) => false,
+            });
         }
         let read = OnDisk::read(&self.file, &self.path, self.owner);
         if matches!(read, Err(Refused::OtherNote)) && !self.base.displaced {
@@ -547,7 +553,7 @@ impl<F: NoteFile> FileDraft<F> {
             DraftState::Missing { problem, .. } => problem.as_ref()?,
             _ => return None,
         };
-        let (Failure::Read(words) | Failure::Write(words)) = failure;
+        let (Failure::Read(words) | Failure::FolderGone(words) | Failure::Write(words)) = failure;
         Some(words.clone())
     }
 
