@@ -1617,7 +1617,7 @@ struct PackageTask {
     tick: usize,
 }
 
-const EMPHASIS: [char; 4] = ['*', '_', '~', '='];
+const MARKS: [char; 5] = ['*', '_', '~', '=', '`'];
 
 /// Nested marks close in reverse order, as in `**_Guide_**`.
 fn strip_closing<'a>(words: &'a str, marks: &str) -> Option<&'a str> {
@@ -1626,21 +1626,18 @@ fn strip_closing<'a>(words: &'a str, marks: &str) -> Option<&'a str> {
         .try_fold(words, |text, ch| text.strip_suffix(ch))
 }
 
-fn unemphasized(words: &str) -> Option<&str> {
-    let rest = words.trim_start_matches(EMPHASIS);
-    let marks = &words[..words.len() - rest.len()];
-    if marks.is_empty() {
-        return None;
-    }
-    strip_closing(rest, marks)
+/// Even an unfinished pair of marks can hide the name in a hand edit.
+fn unmarked(words: &str) -> Option<&str> {
+    let plain = words.trim_matches(MARKS);
+    (plain.len() != words.len()).then_some(plain)
 }
 
 /// A box can follow a list mark, a Markdown escape or a stray character,
-/// but not the words of a sentence. Emphasis can end at the box or the name.
-fn misplaced_box(line: &str) -> Option<(&str, &str)> {
+/// but not the words of a sentence. Return whether it is clear and what follows.
+fn misplaced_box(line: &str) -> Option<(bool, &str)> {
     // Only peel the outer marks here if they include the list mark.
     // The tick and name can each have their own pair of marks.
-    let line = unemphasized(line)
+    let line = unmarked(line)
         .and_then(super::written::bullet)
         .unwrap_or(line);
     let (at, _) = line.match_indices('[').find(|&(at, _)| {
@@ -1654,23 +1651,25 @@ fn misplaced_box(line: &str) -> Option<(&str, &str)> {
     if !matches!(tick.trim(), "" | "x" | "X") {
         return None;
     }
-    let emphasis = &prefix[prefix.trim_end_matches(EMPHASIS).len()..];
+    let emphasis = &prefix[prefix.trim_end_matches(MARKS).len()..];
     let name = emphasis
         .chars()
         .rev()
         .try_fold(name, |text, ch| text.strip_prefix(ch))
         .or_else(|| strip_closing(name, emphasis))
         .unwrap_or(name);
-    if !name.starts_with(char::is_whitespace) && !matches!(prefix, "-" | "+" | "*") {
+    // An x just outside the box can be a misplaced tick. A second bullet cannot.
+    let outside = tick == " " && (prefix.ends_with(['x', 'X']) || name.starts_with(['x', 'X']));
+    if !outside && !name.starts_with(char::is_whitespace) && !matches!(prefix, "-" | "+" | "*") {
         return None;
     }
     let mark = prefix.trim_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '-' | '+' | '>' | '\\') || EMPHASIS.contains(&c)
+        c.is_whitespace() || matches!(c, '-' | '+' | '>' | '\\') || MARKS.contains(&c)
     });
     let numbered = mark
         .strip_suffix(['.', ')'])
         .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
-    (numbered || mark.chars().count() <= 1).then_some((tick, name))
+    (numbered || mark.chars().count() <= 1).then_some((tick == " " && !outside, name))
 }
 
 /// In a list item without a tick, a link can be part of a sentence.
@@ -1689,7 +1688,7 @@ fn link_in_prose(label: &str) -> bool {
 }
 
 /// A mark can belong to the package name. Try the literal name before
-/// looking past a repeated box, a second bullet or paired emphasis.
+/// looking past a repeated box, a second bullet or formatting marks.
 fn marked_label<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a str> {
     let name = name.trim();
     let label = if let Some((_, label)) = misplaced_box(name) {
@@ -1697,7 +1696,7 @@ fn marked_label<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a 
     } else if let Some(label) = super::written::bullet(name) {
         label
     } else {
-        unemphasized(name)?
+        unmarked(name)?
     };
     (!known(name)).then_some(label.trim())
 }
@@ -1725,11 +1724,11 @@ fn damaged_task(line: &str, known: impl Fn(&str) -> bool) -> Option<(&str, &str)
     let task = listed.unwrap_or(line).trim();
     let (label, id) = task_name(task);
     let id = id.trim();
-    if let Some((tick, name)) = misplaced_box(task) {
-        if tick == " " {
+    if let Some((clear, name)) = misplaced_box(task) {
+        if clear {
             return None;
         }
-        if !task.starts_with('[') && known(label) {
+        if known(label) {
             return Some((label, id));
         }
         let (name, id) = task_name(after_tick(name, known));
@@ -1780,8 +1779,11 @@ fn clear_label(name: &str, known: &impl Fn(&str) -> bool) -> bool {
     if !target.contains(['[', ']']) || known(name) {
         return !target.is_empty();
     }
-    // A Markdown link can point to a package that the name reader cannot resolve.
-    if super::links::shown(target).is_some() {
+    // Only a leading link puts the target in doubt, even if its end is missing.
+    if let Some((label, after)) = target.split_once(']')
+        && label.starts_with('[')
+        && after.starts_with('(')
+    {
         return false;
     }
     let mut group = false;
