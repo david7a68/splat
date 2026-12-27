@@ -433,6 +433,18 @@ fn a_search_by_keys_and_the_way_back() {
         shell.read_app(|app| app.lookup.current_id()),
         Some(places[0].1)
     );
+    shell.press("ctrl-k");
+    shell.type_text("fire");
+    shell.press("tab");
+    shell.expect_focus("Clear");
+    shell.press("enter");
+    assert_eq!(shell.lookup_query(), "");
+    shell.expect_focus(SEARCH_NAME);
+    shell.replace_in(SEARCH_NAME, "fire");
+    shell.press("tab tab");
+    shell.expect_focus("Filter the results");
+    shell.press("enter");
+    shell.expect_unclipped(Query::menu("Type"));
 }
 
 /// Each way to an entry, and what the DM then sees: the words in the search, the open entry, its

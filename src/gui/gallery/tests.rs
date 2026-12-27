@@ -94,6 +94,12 @@ fn gallery_layouts() {
         shell.expect_accessible_focus("Session 1");
         shell.type_in("Find a session", "96");
         shell.expect_accessible_focus("Find a session");
+        shell.press("tab");
+        shell.expect_accessible_focus("Clear search");
+        shell.press("enter");
+        shell.expect_accessible_focus("Find a session");
+        shell.update_and_notify(|root| assert_eq!(samples(root).selected, 0));
+        shell.type_text("96");
         shell.repeat_key("enter");
         shell.expect_words("Session 1");
         shell.press("enter");

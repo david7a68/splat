@@ -749,6 +749,9 @@ fn controls<V: Host>(
     let level = kit::TextField::new("g-level", gallery.level.clone())
         .name("Spell level")
         .warning(warning.clone())
+        .on_enter(kit::on_act(cx, |root| {
+            root.gallery_mut().record("Submitted spell level")
+        }))
         .on_change(kit::on_edit(cx, |root, level: &str| {
             level.clone_into(&mut root.gallery_mut().level)
         }));
