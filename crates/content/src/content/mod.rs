@@ -1774,12 +1774,11 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
     let mut cache = slot.parsed.lock().unwrap_or_else(|e| e.into_inner());
     let previous = cache.as_deref();
     // Discovery shares the package's parse slot, but never its writer's claims.
-    let old_paths = owner.and_then(|_| slot.paths.lock().unwrap_or_else(|e| e.into_inner()).take());
-    let claims = old_paths
+    let mut paths = owner.map(|_| CampaignPaths::start(root, &slot.paths));
+    let claims = paths
         .as_ref()
         .map(|p| p.other.clone())
         .or_else(|| previous.map(|p| p.other_campaigns.clone()));
-    let mut paths = owner.map(|_| CampaignPaths::start(root, old_paths));
     let mut manifests = BTreeMap::new();
     let mut texts = Vec::new();
     let mut walked = Vec::new();
@@ -1850,19 +1849,18 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
     #[cfg(any(test, feature = "test-support"))]
     count();
     walk.map_err(crate::file_fault::on_read(root))?;
-    let remember = |folder: &Folder| {
-        if let Some(mut paths) = paths {
-            paths.other = folder.other_campaigns.clone();
-            *slot.paths.lock().unwrap_or_else(|e| e.into_inner()) = Some(paths);
-        }
-    };
     if let Some(old) = previous
         && reused.iter().all(Option::is_some)
         && old.texts.len() == texts.len()
         && old.walked == walked
-        && claims.as_ref() == Some(&old.other_campaigns)
+        && let Some(start) = claims.as_ref()
+        && start == &old.other_campaigns
+        && paths.as_mut().is_none_or(|reader| {
+            reader
+                .publish(&slot.paths, start, &old.other_campaigns)
+                .is_ok()
+        })
     {
-        remember(old);
         return Ok(cache.as_ref().unwrap().clone());
     }
     let parse = |(i, (path, text, note)): (usize, &(String, Text, bool))| {
@@ -1923,7 +1921,7 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
             manifests.insert(path.to_owned(), claim);
         }
     }
-    let other_campaigns = Arc::new(if let Some(id) = owner {
+    let mut other_campaigns = Arc::new(if let Some(id) = owner {
         OtherCampaigns::from_manifests(manifests, Some(id))
     } else {
         // A cached read can predate registration. Keep its claims, but show
@@ -1939,6 +1937,12 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
             ..OtherCampaigns::default()
         }
     });
+    if let (Some(reader), Some(owner), Some(mut since)) = (paths.as_mut(), owner, claims) {
+        while let Err(now) = reader.publish(&slot.paths, &since, &other_campaigns) {
+            other_campaigns = other_campaigns.after_saves(root, owner, &since, &now)?;
+            since = now;
+        }
+    }
     let visible = entries
         .iter()
         .filter(|entry| !other_campaigns.contains(&entry.path));
@@ -1998,7 +2002,6 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
         folder.errors.retain(|error| !others.contains(&error.path));
     }
     let folder = Arc::new(folder);
-    remember(&folder);
     *cache = Some(folder.clone());
     Ok(folder)
 }

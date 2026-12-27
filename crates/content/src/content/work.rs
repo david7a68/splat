@@ -28,6 +28,8 @@ const KINDS: usize = EntryWork::FolderNote as usize + 1;
 thread_local! {
     static DONE: Cell<[usize; KINDS]> = const { Cell::new([0; KINDS]) };
     static FOLDERS: Cell<usize> = const { Cell::new(0) };
+    #[cfg(test)]
+    pub(super) static BEFORE_NOTE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
 }
 
 /// Count background work under one test's temporary folder, including its packages.
@@ -74,6 +76,12 @@ pub fn folders_walked() -> usize {
 }
 
 pub fn entry_work(work: EntryWork) {
+    #[cfg(test)]
+    if matches!(work, EntryWork::FolderNote)
+        && let Some(pause) = BEFORE_NOTE.take()
+    {
+        pause();
+    }
     DONE.with(|done| {
         let mut all = done.get();
         all[work as usize] += 1;
