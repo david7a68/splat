@@ -1553,6 +1553,16 @@ pub fn destination(index: &ContentIndex, name: &str, kind: &WorldType) -> Result
     Ok(relative)
 }
 
+/// A failed root read still permits explicit Create at a free path and
+/// the placement of that note. Neither file may be in a nested campaign.
+pub fn check_explicit_create((id, root): (Uuid, &Path), file: &str) -> Result<(), String> {
+    let owners = splat::content::campaign_paths(root, id, file)?;
+    if owners.contains(file) {
+        owners.check_destination(file)?;
+    }
+    Ok(())
+}
+
 pub fn planned_entry(
     campaign: &Campaign,
     index: Option<&ContentIndex>,
@@ -1574,6 +1584,14 @@ pub fn planned_entry(
     }
     if note_path(&campaign.path, &relative)?.exists() {
         return Err(format!("{relative}{TAKEN_ENTRY_NAME}"));
+    }
+    if index.is_some_and(|i| i.campaign.as_ref().map(Campaign::place) == Some(campaign.place())) {
+        check_explicit_create(campaign.place(), &relative)?;
+    } else {
+        campaign
+            .read_folder()?
+            .other_campaigns
+            .check_destination(&relative)?;
     }
     Ok(relative)
 }

@@ -652,6 +652,10 @@ impl Files {
             Some(moved) => moved.back(&links, &stays, plan)?,
             None => plan(&OwnWords::new())?,
         };
+        let folder = campaign.read_folder()?;
+        for path in [from, to].into_iter().chain(edits.paths()) {
+            folder.other_campaigns.check_destination(path)?;
+        }
         let writes = edits.paths().collect();
         let waits = (self.texts).unsaved_file(Some(&links), &index, campaign.id, &writes);
         if let Some(path) = waits {
@@ -688,6 +692,11 @@ impl Files {
 
     /// Recheck references before taking a note off the board and out of World.
     pub fn swap_canvas(&mut self, act: &mut Arc<batch::FileAct>) -> Result<(), String> {
+        let campaign = self
+            .campaign
+            .as_ref()
+            .ok_or("Open the campaign of this canvas first.")?;
+        crate::canvas::check_changes(campaign.place(), act.files())?;
         let Some(note) = act
             .files()
             .iter()
@@ -777,7 +786,9 @@ impl Files {
             before: batch::held(path, Some(after.as_bytes())).map_err(|why| why.words(path))?,
             after: None,
         };
-        batch::apply(&placement.into_iter().chain([removed]).collect::<Vec<_>>())
+        let changes = placement.into_iter().chain([removed]).collect::<Vec<_>>();
+        crate::canvas::check_changes(campaign.place(), &changes)?;
+        batch::apply(&changes)
     }
 
     /// `as_text`: each link to the note becomes the text that it shows. Without it, a note that has
