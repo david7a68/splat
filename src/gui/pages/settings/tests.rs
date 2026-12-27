@@ -826,6 +826,59 @@ fn a_local_campaign_opens_its_steps_and_keeps_the_import_separate() {
         |app| app.campaigns.import_open() && app.campaigns.form_words().0 == "Later import"
     ));
 }
+
+fn expect_settings_controls_clear(shell: &mut Shell) {
+    shell.settle();
+    let result = shell.expect_unclipped("Window results");
+    for button in [
+        "id:settings-keys",
+        "id:settings-report-problem",
+        "id:settings-report-problem-copy",
+        "id:settings-reload",
+        "Less motion",
+    ] {
+        let control = shell.expect_unclipped(button);
+        assert!(
+            !result.intersects(&control),
+            "the rename result {result:?} covers {button} at {control:?}"
+        );
+    }
+}
+
+#[test]
+fn campaign_rename_result_layout() {
+    let sizes = crate::gui::harness::layout(
+        "settings-campaign-rename",
+        Seed::Campaign,
+        |shell| {
+            shell.click("Settings");
+            let more = format!("id:campaign-more-{}", shell.campaign().id);
+            shell.choose_menu(&more, "Rename…");
+            shell.type_text("Emberfall revised");
+            shell.press("enter");
+        },
+        |shell| {
+            assert_eq!(shell.campaign().name, "Emberfall revised");
+            let more = format!("id:campaign-more-{}", shell.campaign().id);
+            let edge = shell.expect_unclipped(&more).right();
+            let beside = shell.expect_unclipped("Connect…").left() > edge;
+            let width = edge - shell.expect_unclipped("Add campaign").left();
+            let visible = shell.whole_rows("settings-keys");
+            if visible == 0 {
+                shell.scroll_into_view("id:settings-keys");
+                shell.capture_step("settings-campaign-rename__about");
+            }
+            expect_settings_controls_clear(shell);
+            (visible, beside, width)
+        },
+    );
+    assert!(sizes.minimum.0 < sizes.narrow.0, "About comes into view");
+    assert!(!sizes.narrow.1 && sizes.compact.1 && sizes.desktop.1);
+    assert!(sizes.compact.2 < sizes.desktop.2, "more room for paths");
+    assert_eq!(sizes.desktop, sizes.tall);
+    assert_eq!(sizes.tall, sizes.full_4k);
+}
+
 #[test]
 fn campaign_and_account_layout() {
     let sizes = crate::gui::harness::layout(
@@ -1612,6 +1665,9 @@ fn campaign_copy_registered() {
     )
     .unwrap();
     fs::write(&manifest, &repaired).unwrap();
+    let note = copy.join("Lore/Guard.md");
+    let words = crate::library::note_text("Guard", "rule", None);
+    splat_campaign::file_batch::outside::create(&note, &words).unwrap();
     shell.click("Add as a new campaign");
     assert!(shell.read_app(|app| app.campaigns.all().iter().any(|c| c.name == NAME)));
     shell.expect_no_target("Campaign name", "registering a copy closes Add");
@@ -1625,6 +1681,36 @@ fn campaign_copy_registered() {
     shell.choose_menu(&more, "Rename…");
     shell.type_text("Escaped name");
     shell.press("escape");
+    // Sync added a campaign under Lore after the copy got its new IDs.
+    let changed = fs::read_to_string(&note).unwrap();
+    assert_ne!(changed, words);
+    let saved = fs::read(&manifest).unwrap();
+    let game = note.with_file_name("Game.md");
+    let other = crate::library::note_text("Other", "campaign", Some("other"));
+    fs::write(&game, &other).unwrap();
+    let list = |shell: &mut Shell| shell.read_app(|app| app.campaigns.all().to_vec());
+    let added = list(&mut shell);
+    if !shell.has_target("Undo add campaign") {
+        shell.click("Recent actions");
+    }
+    shell.click("Undo add campaign");
+    assert_eq!(
+        fs::read_to_string(&note).unwrap(),
+        changed,
+        "Undo changed another campaign’s note"
+    );
+    assert_eq!(fs::read(&manifest).unwrap(), saved);
+    assert_eq!(shell.campaign(), registered);
+    assert_eq!(list(&mut shell), added);
+    assert_eq!(fs::read_to_string(&game).unwrap(), other);
+    shell.expect_contains("Lore/Guard.md");
+    shell.capture_step("campaign-copy__other-campaign");
+    expect_settings_controls_clear(&mut shell);
+    // Lorebook belongs to the same parent but has no files in this Undo.
+    let safe = copy.join("Lorebook");
+    fs::create_dir(&safe).unwrap();
+    let away = safe.join("Game.md");
+    fs::rename(&game, &away).unwrap();
     if !shell.has_target("Undo add campaign") {
         shell.click("Recent actions");
     }
@@ -1632,6 +1718,9 @@ fn campaign_copy_registered() {
     assert_eq!(shell.campaign().id, active.id);
     assert_eq!(shell.campaign().name, "Emberfall revised");
     assert_eq!(fs::read(&manifest).unwrap(), repaired.as_bytes());
+    assert_eq!(fs::read(&note).unwrap(), words.as_bytes());
+    assert_eq!(fs::read_to_string(away).unwrap(), other);
+    assert!(!list(&mut shell).iter().any(|c| c.id == registered.id));
 }
 #[test]
 fn archive_cleanup_in_the_campaign_menu() {

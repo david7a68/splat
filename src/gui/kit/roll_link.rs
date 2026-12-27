@@ -81,11 +81,12 @@ pub(crate) fn show(
     ctx.put(ANSWER, rolled);
 }
 
-/// If the roll goes away while its menu has the keyboard, Enter must not act on
-/// Amount or the roster. The heading of the card takes no action on Enter.
-pub(crate) fn fight_heading(name: gpui::Div, window: &Window, cx: &App) -> gpui::Div {
+/// A roll can give the fight its keys without giving Enter to Amount or the roster.
+pub(crate) fn fight_heading(name: gpui::Div, armed: bool, window: &Window, cx: &App) -> gpui::Div {
     let heading = super::layer::get(window, cx).and_then(|layer| layer.rolls.heading.as_ref());
     let Some(heading) = heading else { return name };
+    // The fight must take Escape before a panel beside it can close.
+    let name = name.when(armed, |name| name.key_context("OwnEscape"));
     // The ring clears the letters without moving them.
     let name = name.relative().mx(-XS).px(XS);
     focus::tab_stop(name, heading, focus::Ring::Border, window, cx)
@@ -247,10 +248,7 @@ impl RenderOnce for Modes {
         // leave the same attack in view. Neither inherits the previous menu.
         let rolls = &super::layer::of(window, cx).rolls;
         if rolls.opened != Some(rolls.offer(&self.ask)) {
-            // In a fight, let the menu vanish just as if the attack left the sheet.
-            if rolls.heading.is_none() {
-                super::menu::close_open_popup(window, cx);
-            }
+            // The menu vanishes just as if the attack left the sheet.
             return gpui::Empty.into_any_element();
         }
         let mut menu = super::LayerMenu::new(self.id);
@@ -366,7 +364,7 @@ pub(crate) fn modes<E: InteractiveElement + ParentElement>(
         let rolls = &mut super::layer::of(window, cx).rolls;
         rolls.opened = Some(rolls.offer(&opening));
         rolls.heading = heading.clone();
-        super::menu::open_with_fallback(menu.clone(), heading, window, cx);
+        super::menu::open_roll(menu.clone(), heading, opening.roller.is_some(), window, cx);
     });
     element.child(Modes {
         id,

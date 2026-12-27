@@ -8,6 +8,7 @@ use splat::content::{
     Entry,
     links::{Inside, title_line},
 };
+pub use splat_campaign::campaign::CampaignFolders;
 use splat_campaign::campaign::StorageFolder;
 pub use splat_content::{properties_yaml, split_note};
 use std::{
@@ -108,8 +109,12 @@ pub fn unreadable_note(path: &Path, text: &str) -> bool {
 }
 
 pub fn list_notes(folder: &Path) -> Vec<Note> {
+    notes_in(folder, None)
+}
+
+pub fn notes_in(folder: &Path, campaign: Option<&Campaign>) -> Vec<Note> {
     let mut notes = Vec::new();
-    each_note_path(folder, &mut |found| {
+    each_note_path(folder, &mut CampaignFolders::new(campaign), &mut |found| {
         let note = |path: PathBuf| parse_note(&path, &fs::read_to_string(&path).ok()?);
         notes.extend(found.ok().and_then(note));
     });
@@ -152,12 +157,17 @@ pub fn note_entry(name: &std::ffi::OsStr) -> bool {
 /// Gives each note file of a session folder, and each folder in it that cannot be read.
 pub fn each_note_path(
     folder: &Path,
+    folders: &mut CampaignFolders<'_>,
     found: &mut dyn FnMut(Result<PathBuf, (PathBuf, std::io::Error)>),
 ) {
     let files = match fs::read_dir(folder) {
         Ok(files) => files,
         Err(error) => return found(Err((folder.to_owned(), error))),
     };
+    // Preserve directory errors, then check once before reading or grouping notes.
+    if !folders.owns_folder(folder) {
+        return;
+    }
     for file in files.flatten() {
         let path = file.path();
         if !note_entry(&file.file_name()) {
@@ -165,7 +175,7 @@ pub fn each_note_path(
         }
         let kind = file.file_type();
         if kind.as_ref().is_ok_and(|kind| kind.is_dir()) {
-            each_note_path(&path, found);
+            each_note_path(&path, folders, found);
         } else if kind.is_ok_and(|kind| kind.is_file()) && splat::content::is_note_file(&path) {
             found(Ok(path));
         }

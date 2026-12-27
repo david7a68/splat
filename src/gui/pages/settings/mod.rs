@@ -131,7 +131,8 @@ pub(crate) fn render_account(
 ) -> AnyElement {
     let (_, session) = root.app.settings.campaign_session();
     let dialog = archives::dialog(root, window, cx).or_else(|| account::dialog(root, window, cx));
-    let split = root.page_width(window, cx) >= (READER_MEASURE + SCROLL_BAR_WIDTH) * 2. + XL;
+    let width = root.page_width(window, cx);
+    let split = width >= (READER_MEASURE + SCROLL_BAR_WIDTH) * 2. + XL;
     let list = campaign_list::list(root, session, window, cx);
     let account = account::render(root, split, window, cx);
     let results = footer(root, true, cx);
@@ -151,17 +152,15 @@ pub(crate) fn render_account(
         .child(about(root, cx));
     let pane = kit::Pane::new("settings-campaigns").scroll(&root.pages.settings.scroll);
     let body = if split {
+        let left = ((width - XL) / 2.).min(FORM_WIDTH + SCROLL_BAR_WIDTH);
+        kit::results::beside_editor(left, window, cx);
         let half = || div().flex_1().min_w_0().h_full();
         let side = kit::Pane::new("settings-account").child(account);
         kit::flex_row()
             .size_full()
             .pt(L)
             .gap(XL)
-            .child(
-                half()
-                    .max_w(FORM_WIDTH + SCROLL_BAR_WIDTH)
-                    .child(pane.child(campaigns)),
-            )
+            .child(half().max_w(left).child(pane.child(campaigns)))
             .child(half().child(side))
     } else {
         let column = kit::v_flex().w_full().max_w(FORM_WIDTH).pt(L);
@@ -265,6 +264,8 @@ fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                         crate::gui::keys::toggle(root, window, cx);
                     })),
             )
+            .relative()
+            .child(kit::results::keep_clear())
             .flex_wrap()
             .items_start()
             .gap(L)

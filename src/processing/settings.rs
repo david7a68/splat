@@ -1512,6 +1512,7 @@ mod tests {
         fn sent(&self, slot: KeySlot) -> Option<String> {
             let (context, codex_program) = Default::default();
             let mut request = Request {
+                campaign: None,
                 recording: PathBuf::new(),
                 config: self.in_use().clone(),
                 context,

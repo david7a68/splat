@@ -14,6 +14,8 @@ pub enum EntryWork {
     Closure,
     /// The name of an entry that needs another one.
     User,
+    /// One directory listed to compare a campaign's file stamps.
+    OwnershipFolder,
     /// One note read while walking a content folder, including a cached note.
     FolderNote,
 }

@@ -652,6 +652,13 @@ impl Files {
             Some(moved) => moved.back(&links, &stays, plan)?,
             None => plan(&OwnWords::new())?,
         };
+        // A session folder outside this campaign has its own root.
+        let local = edits
+            .changes()
+            .filter(|(file, _)| file.root == campaign.path)
+            .map(|(file, _)| file.relative());
+        let paths = [from, to].into_iter().chain(local).map(Path::new);
+        splat::content::check_campaign_files(&campaign.path, campaign.id, paths)?;
         let writes = edits.paths().collect();
         let waits = (self.texts).unsaved_file(Some(&links), &index, campaign.id, &writes);
         if let Some(path) = waits {
@@ -688,6 +695,11 @@ impl Files {
 
     /// Recheck references before taking a note off the board and out of World.
     pub fn swap_canvas(&mut self, act: &mut Arc<batch::FileAct>) -> Result<(), String> {
+        let campaign = self
+            .campaign
+            .as_ref()
+            .ok_or("Open the campaign of this canvas first.")?;
+        crate::canvas::check_changes(campaign.place(), act.files())?;
         let Some(note) = act
             .files()
             .iter()
@@ -777,7 +789,9 @@ impl Files {
             before: batch::held(path, Some(after.as_bytes())).map_err(|why| why.words(path))?,
             after: None,
         };
-        batch::apply(&placement.into_iter().chain([removed]).collect::<Vec<_>>())
+        let changes = placement.into_iter().chain([removed]).collect::<Vec<_>>();
+        crate::canvas::check_changes(campaign.place(), &changes)?;
+        batch::apply(&changes)
     }
 
     /// `as_text`: each link to the note becomes the text that it shows. Without it, a note that has
@@ -1437,7 +1451,7 @@ fn outside_notes(
     edits: &mut PlannedEdits,
 ) {
     use crate::session_notes::{
-        FolderFault, each_note_path, folder_typed, parse_note, unreadable_note,
+        CampaignFolders, FolderFault, each_note_path, folder_typed, parse_note, unreadable_note,
     };
     if let Err(FolderFault::Missing(folder)) = folder_typed(campaign) {
         let path = folder.to_string_lossy().into_owned();
@@ -1446,7 +1460,8 @@ fn outside_notes(
     if folder.starts_with(&campaign.path) {
         return;
     }
-    each_note_path(folder, &mut |found| {
+    let mut folders = CampaignFolders::new(Some(campaign));
+    each_note_path(folder, &mut folders, &mut |found| {
         let (file, read) = match found {
             Ok(file) => {
                 let relative = file.strip_prefix(folder).unwrap_or(&file).to_string_lossy();

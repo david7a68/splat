@@ -149,7 +149,7 @@ impl Owner {
     }
 }
 
-/// The first Enter after a roll menu vanishes may still be for that menu.
+/// The first Enter when a roll returns the keyboard may still be for the roll.
 #[derive(Default)]
 enum ReplaceEnter {
     #[default]
@@ -1366,7 +1366,7 @@ pub(super) fn roll_input<'a>(
 }
 
 impl Target {
-    pub(super) fn roll_gone(&self) {
+    pub(super) fn protect_enter(&self) {
         if let Self::Replace(_, handle) = self {
             handle.state().enter = ReplaceEnter::ForRoll;
         }

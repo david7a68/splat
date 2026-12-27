@@ -466,12 +466,16 @@ impl PackageCopy {
         })
     }
 
-    pub fn undo(&self) -> Result<(), String> {
-        self.notes.edits.undo()
+    pub(crate) fn undo_campaign(&self, campaigns: &Campaigns) -> Result<(), String> {
+        campaigns.still_open(&Some((self.module.id, self.module.path.clone())))?;
+        let edits = &self.notes.edits;
+        let paths = edits.files.iter().map(|(_, path)| Path::new(path));
+        content::check_campaign_files(&self.module.path, self.module.id, paths)?;
+        edits.undo()
     }
 
     pub fn roll_back(&self, error: String) -> String {
-        match self.undo() {
+        match self.notes.edits.undo() {
             Ok(()) => error,
             Err(words) => format!("{error} {words}"),
         }
@@ -782,8 +786,29 @@ pub fn destinations(
     let empty = content::formats::Readable::default();
     let names = catalogue.map_or(&empty, Catalogue::packages);
     let (selections, missing) = resolve_packages(&document.selections, names);
+    let mut answers = faults.ids;
+    // CampaignDocument rejects duplicate task IDs and duplicate name-only labels.
+    let mut uncertain = |id: Uuid, name: &str, why: String| {
+        let line = faults
+            .only_lines
+            .get(&id.to_string())
+            .or_else(|| faults.only_lines.get(name));
+        let file = &document.path;
+        let at = line.map_or_else(|| file.clone(), |line| format!("{file}, line {line}"));
+        answers
+            .entry(id)
+            .or_default()
+            .get_or_insert_with(|| format!("{at}. {why}"));
+    };
     let enabled: Option<Vec<Reference>> = catalogue.map(|catalogue| {
         let closure = catalogue.closure(&selections, document.campaign.id);
+        for (id, (name, entry)) in closure.unresolved {
+            uncertain(
+                id,
+                &name,
+                format!("Check “{entry}” under Only for “{name}”."),
+            );
+        }
         closure
             .direct
             .iter()
@@ -801,6 +826,14 @@ pub fn destinations(
             let only = match &selection.selection {
                 Selection::All => None,
                 Selection::Selected { entries } => Some(enabled.clone().unwrap_or_else(|| {
+                    if !entries.is_empty() {
+                        uncertain(
+                            module.id,
+                            selection.display_name(),
+                            "Splat could not check the entries under Only. Reload the packages."
+                                .into(),
+                        );
+                    }
                     entries
                         .iter()
                         .filter_map(|entry| entry.reference().ok())
@@ -836,7 +869,6 @@ pub fn destinations(
     };
     // An ID takes precedence even if unticked. Only a real manifest can rule out
     // an alias, even if another package has that name too.
-    let mut answers = faults.ids;
     for id in document.selections.iter().flat_map(|choice| &choice.not) {
         answers.entry(*id).or_default();
     }
@@ -1707,11 +1739,16 @@ impl Catalogue {
                             Ok(id) if self.entries[&id].owner == module.id => {
                                 result.direct.insert(id);
                             }
-                            _ => result.errors.push(format!(
-                                "Selected entry unavailable in {}: {}",
-                                module.name,
-                                reference.label()
-                            )),
+                            _ => {
+                                let label = reference.label();
+                                result.errors.push(format!(
+                                    "Selected entry unavailable in {}: {label}",
+                                    module.name,
+                                ));
+                                result.unresolved.entry(module.id).or_insert_with(|| {
+                                    (selection.display_name().to_owned(), label)
+                                });
+                            }
                         }
                     }
                 }
@@ -1879,6 +1916,8 @@ impl Edges {
 #[derive(Default)]
 pub struct Closure {
     selection_errors: usize,
+    /// The first unresolved choice in each package, as named in the campaign.
+    unresolved: BTreeMap<Uuid, (String, String)>,
     faults: BTreeMap<Uuid, Vec<LinkFault>>,
     broken: HashMap<Uuid, BTreeSet<String>>,
     pub missing_dependencies: Vec<MissingDependency>,
@@ -4710,9 +4749,46 @@ mod tests {
             "- [x [[Guide]]".to_owned(),
             "- [ x [[Guide]]".to_owned(),
             "- [x]P".to_owned(),
+            // A checked box can still have a broken link or a damaged separator.
+            "- [x] [[P]".to_owned(),
+            "- [x] [Guide]]".to_owned(),
+            "- [x] ] P".to_owned(),
+            "- [x] [[Guide|Shown]".to_owned(),
+            "- [x] [[P]]]".to_owned(),
+            "- [x] [[P]]~".to_owned(),
+            r"- [x]\ P".to_owned(),
+            "- [x]x P".to_owned(),
+            "* [X]é Guide".to_owned(),
+            "- [x]$ [[Guide]]".to_owned(),
+            "- [x]~P".to_owned(),
+            // A second mark or an escaped box is still a damaged choice.
+            "- - [x] P".to_owned(),
+            "[- [x] P".to_owned(),
+            "-[ [x] [[Guide]]".to_owned(),
+            "- .[x] P".to_owned(),
+            r"- \[x] P".to_owned(),
+            r"- \[x\] [[Guide]]".to_owned(),
+            "- a[X] [[P]]".to_owned(),
+            "- – [X] Guide".to_owned(),
+            ". [x] P".to_owned(),
+            "1. [x] [[Guide]]".to_owned(),
+            "> - [x] P".to_owned(),
+            format!("> - [x] Old label ^{package}"),
+            format!("1) [X] Q ^{package}"),
+            format!(". [x] Q ^{package}"),
             "-[x] P".to_owned(),
             "*\t[X] Guide".to_owned(),
+            "[x] P".to_owned(),
+            "[X] [[Guide]]".to_owned(),
+            format!("[x] Old name ^{package}"),
+            "- (x) P".to_owned(),
+            "- {x} P".to_owned(),
+            "* (X) [[Guide]]".to_owned(),
+            "+ {X} Guide".to_owned(),
             "- [x] P^bad".to_owned(),
+            format!("- [x] P {package}"),
+            format!("- [x] Old name {package}"),
+            format!("- [x] [[Guide]] {package}"),
             format!("- [x] P^{package}"),
             format!("- [x] Old name^{package}"),
             "- [x P".to_owned(),
@@ -4723,6 +4799,12 @@ mod tests {
             format!("- [?] Old name ^{package}"),
             format!("- [x] Q ^{q}\n- [?] Guide"),
             format!("- [x] P ^{package}\n  - Only: [[unclosed"),
+            // A valid link can still be missing or in another package.
+            format!("- [x] P ^{package}\n  - Only: [[Neded]]"),
+            "- [x] Guide\n  - Only: [[Other]], [[Neded]]".to_owned(),
+            format!("- [x] P ^{package}\n  - Only: [[{q}]]"),
+            format!("- [x] P ^{package}\n  - Only: [[{}]]", Uuid::new_v4()),
+            "- [x] P\n  - Only: [No such item](splat:p:items/lost)".to_owned(),
         ] {
             choose(&tasks);
             let line = head.lines().count() + 2 + tasks.lines().count();
@@ -4735,6 +4817,11 @@ mod tests {
         for tasks in [
             "- [ ] P ^damaged".to_owned(),
             format!("- [ ] P ^{package}\n  - Only: [[unclosed"),
+            format!("- [ ] P ^{package}\n  - Only: [[Neded]]"),
+            format!("- [x] P ^{package}\n  - Only: [[Other]]"),
+            format!("- [x] P ^{package}\n  - Only:"),
+            format!("- [x] P ^{package}\n  - Only: [[Other]]\n- [x] Q ^{q}\n  - Only: [[Neded]]"),
+            format!("- [x] Guide\n  - Only: [[Neded]]\n- [ ] P ^{package}"),
             "- [?] Q".to_owned(),
             "- [x] Unrelated ^bad".to_owned(),
             "- [x ] Q".to_owned(),
@@ -4744,12 +4831,49 @@ mod tests {
             "- [?] [[Q|[P] guide]]".to_owned(),
             format!("- [[x] [[P]] ^{q}"),
             "- [?] [[Unrelated]]".to_owned(),
+            "- [x] [[Unrelated]]".to_owned(),
+            "- [x] [[Q|[P] guide]]".to_owned(),
+            "- [ ] [[P]".to_owned(),
+            r"- [x]\ Q".to_owned(),
+            "- [x]$ [[Q]]".to_owned(),
+            format!("- [x] [[P] ^{q}"),
+            format!(r"- [x]\ P ^{q}"),
+            format!("- [ ] P ^{package}\n- [x] [[Guide]"),
+            "- See [[Notes]]".to_owned(),
+            "- See [[P]]".to_owned(),
+            "- [[Notes]] today".to_owned(),
+            "- **See** [Notes](P)".to_owned(),
+            "- See [x](P)".to_owned(),
+            "- See [[x]] today".to_owned(),
+            "- - [ ] P".to_owned(),
+            "- - [x] Q".to_owned(),
+            r"- \[x\] [[Q|P]]".to_owned(),
+            r"- \[ \] P".to_owned(),
+            ". [x] Q".to_owned(),
+            "2. [x] Q".to_owned(),
+            "1. [x](P)".to_owned(),
+            "> - [ ] P".to_owned(),
+            format!("- .[x] P ^{q}"),
+            format!("> - [x] P ^{q}"),
+            format!("- [ ] P ^{package}\n- - [x] P"),
             format!("- [x]] P ^{q}"),
             format!("- [ ] P ^{package}\n- [[x] P"),
             "-[x] Q".to_owned(),
             "-[ ] P".to_owned(),
             "See -[x] P".to_owned(),
+            "[x] Q".to_owned(),
+            "- (x) Q".to_owned(),
+            "- {x} [[Q]]".to_owned(),
+            "- (one) P".to_owned(),
+            "[ ] P".to_owned(),
+            "See [x] P".to_owned(),
+            "[x](P)".to_owned(),
+            "## Notes\n[x] P".to_owned(),
+            format!("- [ ] P ^{package}\n[x] Guide"),
+            format!("- (x) P ^{q}"),
             "- [ ] P^bad".to_owned(),
+            format!("- [x] P {q}"),
+            format!("- [ ] P {package}"),
             format!("- [x] P^{q}"),
             format!("- [x] Q^{q}"),
             format!("- [ ] P ^{package}\n- [x ] Guide"),
@@ -4760,18 +4884,99 @@ mod tests {
             assert_eq!(review(&routes(&both)).as_ref(), Some(&back), "{tasks}");
         }
         choose(&format!("- [x] P ^{package}\n- [x] Q ^damaged"));
-        let chosen = routes(&both);
-        assert!(chosen.lists("item:needed"));
-        assert!(review(&chosen).is_none());
+        let active = routes(&both);
+        assert!(active.lists("item:needed"));
+        assert!(review(&active).is_none());
+        choose(&format!("- [x] [[Old name] ^{package}"));
+        assert!(review(&routes(&both)).is_none());
+
+        // Q has the same label on a separate task with its own ID.
+        choose(&format!(
+            "- [x] Absent\n- [x] Guide\n  - Only: [[Neded]]\n- [x] Guide ^{q}\n  - Only: [[Other]]"
+        ));
+        let line = head.lines().count() + 5;
+        held(
+            &both,
+            &format!("Campaign.md, line {line}. Check “[[Neded]]” under Only for “Guide”."),
+        );
+
+        // A real name can begin with a round tick.
+        let book =
+            crate::library::create_module(&root.path().join("round"), "(x) P", "round").unwrap();
+        let books = [both[0].clone(), book];
+        for task in ["- (x) P", "- [x] (x) P"] {
+            choose(task);
+            assert_eq!(review(&routes(&books)).as_ref(), Some(&back), "{task}");
+        }
+
+        // The unavailable entry does not undo a valid direct choice or its requirements.
+        for entry in ["Needed", "Chosen"] {
+            choose(&format!(
+                "- [x] P ^{package}\n  - Only: [[{entry}]], [[Neded]]"
+            ));
+            let to = routes(&both);
+            assert!(to.lists("item:needed"));
+            assert!(review(&to).is_none());
+        }
+
+        // A replaced folder can stop the catalogue from checking Chosen's requirements.
+        #[cfg(unix)]
+        {
+            let path = root.path().join("linked");
+            std::os::unix::fs::symlink(folder, &path).unwrap();
+            let linked = [Module {
+                path,
+                ..modules[0].clone()
+            }];
+            choose(&format!("- [x] P ^{package}\n  - Only: [[{chosen}]]"));
+            held(&linked, "could not check the entries under Only");
+            choose(&format!("- [x] P ^{package}\n  - Only: [[{needed}]]"));
+            assert!(routes(&linked).lists("item:needed"));
+            choose(&format!("- [x] P ^{package}\n  - Only:"));
+            assert_eq!(review(&routes(&linked)).as_ref(), Some(&back));
+        }
+
+        // A second match for the same name puts the route in doubt until the DM clarifies it.
+        let copy = both[1].path.join("Needed.md");
+        let duplicate = Uuid::new_v4();
+        fs::write(
+            copy,
+            fixture(&format!(
+                "splat_id: {duplicate}\nsplat_kind: item\nsplat_name: Needed\nsplat_item:\n  category: gear\n"
+            )),
+        )
+        .unwrap();
+        choose(&format!("- [x] P ^{package}\n  - Only: [[Needed]]"));
+        held(&both, "Campaign.md, line");
+        choose(&format!("- [x] P ^{package}\n  - Only: [[{needed}]]"));
+        assert!(review(&routes(&both)).is_none());
 
         // Brackets can be part of a real name, even after a damaged tick.
         let book = crate::library::create_module(&root.path().join("folio"), "Book [II]", "folio")
             .unwrap();
         let books = [both[0].clone(), book];
-        for task in ["- [?] Book [II]", "- [?] [[Book [II]]]"] {
+        for task in [
+            "- [?] Book [II]",
+            "- [?] [[Book [II]]]",
+            "- [x] Book [II]",
+            "- [x] [[Book [II]]]",
+            "- [x]Book [II]",
+        ] {
             choose(task);
             assert_eq!(review(&routes(&books)).as_ref(), Some(&back), "{task}");
+            // P is still unrelated if this campaign's other book is not registered here.
+            assert_eq!(review(&routes(&modules)).as_ref(), Some(&back), "{task}");
         }
+
+        // A real package name can end in another package’s ID.
+        let name = format!("Book {package}");
+        let edition =
+            crate::library::create_module(&root.path().join("edition"), &name, "edition").unwrap();
+        choose(&format!("- [x] {name}"));
+        assert_eq!(
+            review(&routes(&[both[0].clone(), edition])).as_ref(),
+            Some(&back)
+        );
 
         // A caret can be part of a real package name.
         let literal =

@@ -27,12 +27,24 @@ struct MenuRow {
     bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
 }
 
+#[derive(PartialEq)]
+enum Exit {
+    Chosen,
+    Dismissed,
+    Gone,
+}
+
+struct Roll {
+    /// Present only during combat, including for a preview in Lookup.
+    heading: Option<FocusHandle>,
+    participant: bool,
+}
+
 #[derive(Default)]
 pub(super) struct OpenPopup {
     open: Option<ElementId>,
     opener: Option<FocusHandle>,
-    /// Where to put the keyboard if the trigger disappears while this menu is open.
-    when_gone: Option<FocusHandle>,
+    roll: Option<Roll>,
     /// The opener is a `Button::no_return`.
     no_return: bool,
     focus_in: bool,
@@ -223,14 +235,18 @@ pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
     open_layer(id.into(), window, cx);
 }
 
-pub(super) fn open_with_fallback(
+pub(super) fn open_roll(
     id: ElementId,
-    fallback: Option<FocusHandle>,
+    heading: Option<FocusHandle>,
+    participant: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
     open_layer(id, window, cx);
-    state(window, cx).when_gone = fallback;
+    state(window, cx).roll = Some(Roll {
+        heading,
+        participant,
+    });
 }
 
 pub(super) fn open_row(id: ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) {
@@ -282,22 +298,46 @@ pub fn takes_keyboard(window: &Window, cx: &mut App) -> bool {
     std::mem::take(&mut state(window, cx).focus_in)
 }
 
+impl OpenPopup {
+    fn return_to(&self, exit: Exit, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let from = self
+            .opener
+            .as_ref()
+            .filter(|from| !self.no_return && from.is_rendered(window));
+        let Some(roll) = &self.roll else {
+            return from.filter(|_| exit != Exit::Gone).cloned();
+        };
+        if exit == Exit::Dismissed {
+            return from.cloned();
+        }
+        // A chosen combat roll gives the DM the fight's keys to aim or cancel.
+        // A preview or a lost roll can give a field its keyboard back. An Enter
+        // still meant for that roll must leave the note alone.
+        if let Some(field) = from.and_then(|from| super::find::roll_input(from, window, cx)) {
+            if exit == Exit::Chosen
+                && roll.participant
+                && let Some(heading) = roll.heading.as_ref().filter(|h| h.is_rendered(window))
+            {
+                return Some(heading.clone());
+            }
+            field.protect_enter();
+        } else if exit == Exit::Gone
+            && let Some(heading) = &roll.heading
+        {
+            // Never let Enter intended for a vanished menu act on Amount.
+            return heading.is_rendered(window).then(|| heading.clone());
+        }
+        from.cloned()
+    }
+}
+
 /// The focused element left the window. A visible layer keeps the keyboard.
-/// When the trigger disappears, a menu with a fallback first gives the keyboard
-/// back to the search or Find bar that lent it. Other menus use the page's return target.
 pub fn take_lost_focus(page: &FocusHandle, window: &mut Window, cx: &mut App) {
     let to = open(window, cx).and_then(|popup| {
         if popup.drawn {
             return popup.frame_focus.clone();
         }
-        let fallback = popup.when_gone.as_ref()?;
-        if let Some(from) = opener(window, cx).filter(|from| from.is_rendered(window))
-            && let Some(field) = super::find::roll_input(&from, window, cx)
-        {
-            field.roll_gone();
-            return Some(from);
-        }
-        fallback.is_rendered(window).then(|| fallback.clone())
+        popup.return_to(Exit::Gone, window, cx)
     });
     window.focus(to.as_ref().unwrap_or(page), cx);
 }
@@ -309,13 +349,16 @@ pub(crate) fn keyboard_inside(window: &Window, cx: &App) -> bool {
 }
 
 pub fn close_open_popup(window: &mut Window, cx: &mut App) -> bool {
+    close_popup(Exit::Dismissed, window, cx)
+}
+
+fn close_popup(exit: Exit, window: &mut Window, cx: &mut App) -> bool {
     let popup = state(window, cx);
     if popup.open.is_none() {
         return false;
     }
     let old = std::mem::take(popup);
-    let opener = old.opener.filter(|_| !old.no_return);
-    if let Some(opener) = opener.filter(|opener| opener.is_rendered(window)) {
+    if let Some(opener) = old.return_to(exit, window, cx) {
         super::focus::restored(&opener, window, cx);
         window.focus(&opener, cx);
     }
@@ -795,7 +838,7 @@ impl MenuItem {
             row = row.cursor_pointer().on_click(move |event, window, cx| {
                 let opener = opener(window, cx);
                 let place = super::layer::trigger_of(&menu, window, cx);
-                close_open_popup(window, cx);
+                close_popup(Exit::Chosen, window, cx);
                 super::results::menu_pressed(window, cx);
                 click(event, window, cx);
                 let popup = state(window, cx);
