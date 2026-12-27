@@ -189,6 +189,7 @@ pub struct Library {
     pub lookup_match: Option<(FileId, ReaderMatch)>,
     forms_editor: Editor,
     draft_slot: recovery::Slot,
+    recovered_move: Option<entry::MoveId>,
     /// The drafts that the DM left, by their files.
     left_drafts: std::collections::BTreeMap<FileId, recovery::Left>,
     /// The places of drafts that are saved or discarded.
@@ -755,6 +756,7 @@ impl Library {
             _ => false,
         };
         self.open = Some(at);
+        self.recovered_move = None;
         self.opened_by = by;
         self.best_opens = false;
         self.source = false;

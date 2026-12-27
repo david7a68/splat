@@ -387,7 +387,7 @@ enum What {
     Link,
     /// The heading that it is under in its book.
     Under,
-    /// What it needs cannot be read.
+    /// The empty key lists all unread files. A readable ID also indexes an invalid note.
     Unread,
 }
 
@@ -450,6 +450,9 @@ fn keys_of(note: &Note) -> HashSet<(What, String)> {
     }
     let Some(entry) = &note.entry else {
         keys.insert((What::Unread, String::new()));
+        if let Some(id) = crate::content_workspace::note_id(&note.text) {
+            keys.insert((What::Unread, id.to_string()));
+        }
         return keys;
     };
     keys.extend(own_names(entry).map(|name| (What::Is, name)));
@@ -651,13 +654,10 @@ impl Loaded {
 
     /// The files that hold this id, also those that cannot be read as an entry.
     pub fn files_with_id(&self, id: Uuid) -> Vec<usize> {
-        let unread = self.at(What::Unread, "").iter().filter(|&&at| {
-            let note = &self.notes[at];
-            note.entry.is_none() && crate::content_workspace::note_id(&note.text) == Some(id)
-        });
-        self.entries_with_id(id)
+        let id = id.to_string();
+        self.at(What::Is, &id)
             .iter()
-            .chain(unread)
+            .chain(self.at(What::Unread, &id))
             .copied()
             .collect()
     }

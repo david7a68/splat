@@ -27,6 +27,24 @@ pub enum Then {
     SaveAgain,
 }
 
+/// A campaign and a package may each have their own copy of a rule.
+/// A draft follows an ID across sources only if it had no other copy.
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub(super) enum MoveId {
+    Unique(Uuid),
+    InCampaign { campaign_entry: Uuid },
+}
+
+impl MoveId {
+    pub(super) fn unique(self) -> Option<Uuid> {
+        match self {
+            Self::Unique(id) => Some(id),
+            Self::InCampaign { .. } => None,
+        }
+    }
+}
+
 /// Editing can end a write error. Only another file check can clear a change of owner.
 pub(super) enum Failure {
     /// The draft and its menu stay in place during a search for a move.
@@ -565,6 +583,36 @@ impl Library {
         }
     }
 
+    /// A restored draft can be listed beside its moved file. Use the identity
+    /// from before the move until the editor takes a new baseline.
+    pub(super) fn move_id(&self) -> Option<MoveId> {
+        if let Some(id) = self.recovered_move {
+            return Some(id);
+        }
+        let (loaded, at) = (self.loaded.as_ref()?, self.open?);
+        let note = &loaded.notes[at];
+        let id = note
+            .entry
+            .as_ref()
+            .map(|entry| entry.id)
+            .or_else(|| note_id(&note.text))?;
+        let files = loaded.files_with_id(id);
+        if files == [at] {
+            return Some(MoveId::Unique(id));
+        }
+        let owner = note.owner.key();
+        (matches!(owner, OwnerKey::Campaign(_))
+            && files
+                .iter()
+                .all(|&i| i == at || loaded.notes[i].owner.key() != owner))
+        .then_some(MoveId::InCampaign { campaign_entry: id })
+    }
+
+    fn can_follow(&self, note: &Note) -> bool {
+        // A file with no ID can return at its path.
+        self.move_id().is_some() || note.entry.is_none() && note_id(&note.text).is_none()
+    }
+
     /// The new load says where the file of the draft is now.
     pub(super) fn follow_file(&mut self, new: &Loaded) {
         let Some(then) = self.looking() else { return };
@@ -585,13 +633,14 @@ impl Library {
         let moved = || id.map(|id| new.files_with_id(id)).unwrap_or_default();
         let mut files = here.map_or_else(moved, |here| vec![here]);
         files.retain(|&at| !new.notes[at].manifest_gone);
-        // A copy in a package cannot stand in for a campaign file whose
-        // original folder now belongs to another campaign.
-        if matches!(note.owner, Owner::Campaign(_))
-            && let Err(why) = note.owner.checked_file(&note.path)
-        {
-            files.retain(|&at| new.notes[at].owner.key() == note.owner.key());
-            if files.len() != 1 {
+        if matches!(note.owner, Owner::Campaign(_)) {
+            let refusal = note.owner.checked_file(&note.path).err();
+            if refusal.is_some() || matches!(self.move_id(), Some(MoveId::InCampaign { .. })) {
+                files.retain(|&at| new.notes[at].owner.key() == note.owner.key());
+            }
+            if files.len() != 1
+                && let Some(why) = refusal
+            {
                 return self.set_disk(Err(why));
             }
         }
@@ -698,17 +747,14 @@ impl Library {
     /// Keep the refusal visible while the next load looks for the note by ID.
     fn check_move(&mut self, disk: Disk, then: Then) {
         self.set_disk(disk);
-        let (Some(at), Some(loaded)) = (self.open, &self.loaded) else {
-            return;
-        };
-        let note = &loaded.notes[at];
-        let single = || loaded.duplicates(at).is_empty();
-        if matches!(self.disk, Some(DiskChange::Missing)) && single() {
+        let Some(note) = self.open_note() else { return };
+        if matches!(self.disk, Some(DiskChange::Missing)) && self.can_follow(note) {
             self.disk = Some(DiskChange::Looking(then));
-        } else if let Some(Failure::Owner(_, pending)) = &mut self.failed
+        } else if self.owner_refused()
             && matches!(note.owner, Owner::Campaign(_))
             && note.entry.is_some()
-            && single()
+            && self.move_id().is_some()
+            && let Some(Failure::Owner(_, pending)) = &mut self.failed
         {
             *pending = Some(then);
         }
@@ -826,8 +872,7 @@ impl Library {
             }
             // A sync can have put the file in another folder.
             DiskChange::Missing => {
-                let mut loaded = self.loaded.iter();
-                if loaded.any(|loaded| !loaded.duplicates(at).is_empty()) {
+                if !self.can_follow(&note) {
                     return self.write(true);
                 }
                 self.disk = Some(DiskChange::Looking(Then::SaveAgain));
@@ -919,7 +964,7 @@ impl Library {
         };
         let absent =
             note.manifest_gone || note_path(&root, &note.path).is_ok_and(|path| !path.exists());
-        if absent && !gone && loaded.duplicates(at).is_empty() {
+        if absent && !gone && self.can_follow(&note) {
             self.disk = Some(DiskChange::Looking(Then::Save));
             self.stale = true;
             return;
@@ -970,6 +1015,7 @@ impl Library {
         let text = self.draft.as_str().to_owned();
         self.rebase(at, Note::from_entry(entry, text, old.owner.clone()));
         self.fields.saved(self.draft.shared());
+        self.recovered_move = None;
         // A load that began before this write does not have it.
         self.stale |= self.pending.is_some();
         if package && let (Some(id), Some(note)) = (id, self.note(at)) {

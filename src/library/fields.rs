@@ -202,6 +202,7 @@ impl Library {
     /// The draft starts again from these words.
     pub(super) fn start_draft(&mut self, words: impl Into<String>) {
         self.failed = None;
+        self.recovered_move = None;
         self.fields.refused.clear();
         self.draft.replace(words);
     }

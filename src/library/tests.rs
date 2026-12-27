@@ -412,6 +412,27 @@ fn a_draft_follows_its_file_to_one_place_only() {
     assert_eq!(fs::read_to_string(&moved).unwrap(), draft, "another folder");
     assert!(!bench.file("Wolf.md").exists() && !bench.file("Grey.md").exists());
 
+    // If the id belonged to only this file, a move to a package still works after a restart.
+    {
+        let mut bench = Bench::new(&[]);
+        let old = bench.campaign.path.join("Oath.md");
+        fs::write(&old, rule("Oath")).unwrap();
+        bench.watch();
+        let draft = bench.draft("Oath.md", "A promise.");
+        let mut drafts = Drafts::new(Some(bench.campaign.id));
+        let new = bench.file("Shared.md");
+        restart(&mut bench, &mut drafts, |_| fs::rename(&old, &new).unwrap());
+        assert_eq!(
+            bench.library.open_file().as_ref(),
+            Some(&new),
+            "one move across sources"
+        );
+        assert_eq!(bench.library.draft_text(), draft);
+        bench.library.save();
+        assert_eq!(bench.read("Shared.md"), draft);
+        assert!(!old.exists());
+    }
+
     // Two files with the id: the search has no one answer. A file that cannot be read stops
     // only itself.
     bench.frame();
@@ -1529,6 +1550,107 @@ fn a_campaign_draft_stays_put_when_its_folder_changes_campaign() {
     assert_eq!(fs::read(&old).unwrap(), NOT_TEXT);
     assert!(!bench.library.dirty());
     assert_eq!(bench.library.failure(), None);
+
+    // A copy in a package is not a second file in this campaign.
+    let with_copy = |twin, broken| {
+        let mut bench = Bench::new(&["Oath"]);
+        let path = "House/Oath.md";
+        let old = bench.campaign.path.join(path);
+        let moved = bench.campaign.path.join("Shrine.md");
+        let original = bench.read("Oath.md");
+        outside::create(&old, &original).unwrap();
+        let package = if broken {
+            let torn = original.replace("splat_rule: {}", "splat_rule: 1");
+            assert!(Entry::parse("Oath.md", &torn).is_err());
+            assert_eq!(note_id(&torn), note_id(&original));
+            bench.write("Oath.md", &torn);
+            torn
+        } else {
+            original
+        };
+        if twin {
+            fs::write(&moved, &package).unwrap();
+        }
+        bench.watch();
+        let draft = bench.draft(path, "Our promise.");
+        assert!(bench.library.can_save_and_close());
+        assert_eq!(bench.library.open_file().as_ref(), Some(&old));
+        fs::remove_file(&old).unwrap();
+        (bench, old, moved, package, draft)
+    };
+
+    for foreign in [false, true] {
+        let (mut bench, old, moved, package, draft) = with_copy(false, false);
+        fs::write(&moved, &package).unwrap();
+        if foreign {
+            let game = old.with_file_name("Campaign.md");
+            fs::write(game, note_text("Other", "campaign", Some("other"))).unwrap();
+            fs::write(&old, NOT_TEXT).unwrap();
+        }
+        bench.library.save();
+        bench.frame();
+        assert_eq!(
+            fs::read_to_string(&moved).unwrap(),
+            draft,
+            "one campaign move"
+        );
+        assert!(!bench.library.dirty());
+        assert_eq!(bench.read("Oath.md"), package);
+        if foreign {
+            assert_eq!(fs::read(&old).unwrap(), NOT_TEXT);
+        } else {
+            assert!(!old.exists());
+        }
+    }
+
+    for reopen in [false, true] {
+        let (mut bench, old, moved, package, draft) = with_copy(false, false);
+        fs::write(&moved, format!("{package}\nNew words.\n")).unwrap();
+        let before = bench.files();
+        if reopen {
+            let mut drafts = Drafts::new(Some(bench.campaign.id));
+            restart(&mut bench, &mut drafts, |_| {});
+            assert_eq!(bench.disk(), "moved");
+            restart(&mut bench, &mut drafts, |_| {});
+        } else {
+            bench.library.refresh_destination(&bench.campaign.path);
+            bench.frame();
+        }
+        assert_eq!(bench.disk(), "moved");
+        assert_eq!(bench.library.draft_text(), draft);
+        assert_eq!(bench.files(), before, "wait for a choice");
+        bench.library.keep_draft();
+        assert_eq!(fs::read_to_string(&moved).unwrap(), draft);
+        assert_eq!(bench.read("Oath.md"), package);
+        assert!(!old.exists());
+
+        // A deleted file must not pass its words to either pre-existing copy.
+        for (twin, broken) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (mut bench, old, other, package, draft) = with_copy(twin, broken);
+            let before = bench.files();
+            if reopen {
+                let mut drafts = Drafts::new(Some(bench.campaign.id));
+                restart(&mut bench, &mut drafts, |_| {});
+            } else {
+                bench.library.save();
+                bench.frame();
+            }
+            assert_eq!(
+                bench.disk(),
+                "missing",
+                "reopen={reopen} twin={twin} broken={broken}"
+            );
+            assert_eq!(bench.files(), before);
+            assert_eq!(bench.library.draft_text(), draft);
+            bench.library.keep_draft();
+            bench.frame();
+            assert_eq!(fs::read_to_string(&old).unwrap(), draft);
+            assert_eq!(bench.read("Oath.md"), package);
+            if twin {
+                assert_eq!(fs::read_to_string(&other).unwrap(), package);
+            }
+        }
+    }
 }
 
 #[test]
