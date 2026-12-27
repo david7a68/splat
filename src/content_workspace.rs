@@ -397,18 +397,31 @@ pub struct PackageCopy {
 impl PackageCopy {
     pub fn register(campaigns: &mut Campaigns, root: &Path, name: &str) -> Result<Self, String> {
         campaigns.check_package(root, None)?;
-        let copy = Self::write_owner(root, name, "package")?;
+        let copy = Self::write_owner(root, name, None)?;
         if let Err(error) = campaigns.register_module(copy.module.clone()) {
             return Err(copy.roll_back(error));
         }
         Ok(copy)
     }
 
-    pub(crate) fn write_campaign(root: &Path, name: &str) -> Result<Self, String> {
-        Self::write_owner(root, name, "campaign")
+    pub(crate) fn write_campaign(
+        chosen: &Path,
+        source: &Campaign,
+        name: &str,
+        seen: &mut content::SeenCampaigns,
+    ) -> Result<Self, String> {
+        Self::write_owner(chosen, name, Some((source, seen)))
     }
 
-    fn write_owner(root: &Path, name: &str, kind: &str) -> Result<Self, String> {
+    fn write_owner(
+        chosen: &Path,
+        name: &str,
+        mut source: Option<(&Campaign, &mut content::SeenCampaigns)>,
+    ) -> Result<Self, String> {
+        let (root, kind) = match &source {
+            Some((campaign, _)) => (campaign.path.as_path(), "campaign"),
+            None => (chosen, "package"),
+        };
         let name = name.trim();
         if name.is_empty() || name.contains(['\n', '\r']) {
             return Err(format!("Type a {kind} name first."));
@@ -416,10 +429,9 @@ impl PackageCopy {
         let root = root
             .canonicalize()
             .map_err(splat_content::file_fault::on_read(root))?;
-        let folder = if kind == "package" {
-            package_without_campaign(&root)?
-        } else {
-            content::read_folder(&root)?
+        let folder = match &mut source {
+            Some((_, seen)) => seen.read(&root)?,
+            None => package_without_campaign(&root)?,
         };
         let entries = &folder.entries;
         if let Some(error) = folder.errors.first() {
@@ -436,7 +448,14 @@ impl PackageCopy {
             };
             return Err(format!("The copied folder must have one {manifest} file."));
         };
-        if kind == "campaign" {
+        if let Some((source, seen)) = source {
+            if &campaign_metadata(manifest, &root)? != source {
+                return Err(format!(
+                    "{} changed. Check the copied campaign again.",
+                    manifest.path
+                ));
+            }
+            seen.check_copy(chosen, &root, &manifest.path)?;
             check_copy_storage(&root, manifest)?;
         }
         let ids: BTreeMap<_, _> = entries
@@ -2252,8 +2271,12 @@ impl CampaignDocument {
     /// The campaign in this folder or below it: the one with this ID, else the only one. Its folder
     /// is the one of its file when this folder has no other note of Splat, so nothing is written
     /// above it.
-    pub(crate) fn find(root: &Path, id: Option<Uuid>) -> Result<Option<Campaign>, String> {
-        let folder = content::read_folder(root)?;
+    pub(crate) fn find(
+        root: &Path,
+        id: Option<Uuid>,
+        seen: &mut content::SeenCampaigns,
+    ) -> Result<Option<Campaign>, String> {
+        let folder = seen.read(root)?;
         if let Some((path, why)) = folder_faults(&folder).find(|(path, _)| path == "Campaign.md") {
             return Err(format!("{path}: {why}"));
         }
@@ -3511,7 +3534,7 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         let path = folder.join("Broken.md");
         fs::write(&path, "---\nsplat_id: [\n---\n").unwrap();
-        let copy = PackageCopy::write_owner(temp.path(), "Copy", "package");
+        let copy = PackageCopy::write_owner(temp.path(), "Copy", None);
         assert!(copy.is_err_and(|why| why.contains("Broken.md")));
         let kept = fs::read_to_string(temp.path().join("Package.md")).unwrap();
         assert_eq!(kept, manifest);
@@ -3519,7 +3542,7 @@ mod tests {
         // A campaign can arrive after Add folder and before Add package.
         let other = note_text("Other", "campaign", Some("other"));
         fs::write(&path, &other).unwrap();
-        let copy = PackageCopy::write_owner(temp.path(), "Copy", "package");
+        let copy = PackageCopy::write_owner(temp.path(), "Copy", None);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             other,

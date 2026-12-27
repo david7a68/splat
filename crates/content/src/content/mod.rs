@@ -1350,6 +1350,73 @@ impl Text {
     }
 }
 
+/// The campaign files seen by one Add form. The DM can choose a parent
+/// and then the copy itself. Keep only the absolute paths and claims.
+#[derive(Default)]
+pub struct SeenCampaigns(BTreeMap<PathBuf, Manifest>);
+
+impl SeenCampaigns {
+    /// Remember all campaigns, even when finding more than one stops Add.
+    pub fn read(&mut self, root: &Path) -> Result<Arc<Folder>, String> {
+        let folder = read_folder(root)?;
+        self.remember(root, &folder.other_campaigns);
+        Ok(folder)
+    }
+
+    fn remember(&mut self, root: &Path, known: &OtherCampaigns) {
+        self.0.extend(
+            known
+                .manifests
+                .iter()
+                .map(|(path, &claim)| (root.join(path), claim)),
+        );
+    }
+
+    pub fn extend(&mut self, found: Self) {
+        self.0.extend(found.0);
+    }
+
+    /// Recheck only the files inside the copy. Allow just its own campaign.
+    pub fn check_copy(&mut self, chosen: &Path, copy: &Path, manifest: &str) -> Result<(), String> {
+        let subfolder = copy
+            .strip_prefix(chosen)
+            .map_err(|_| "Check the copied folder again.")?;
+        let found = self
+            .0
+            .iter()
+            .filter_map(|(path, &claim)| Some((path.strip_prefix(copy).ok()?.to_owned(), claim)));
+        let known = checked_campaigns(copy, found.collect(), None)?;
+        self.0.retain(|path, _| !path.starts_with(copy));
+        self.remember(copy, &known);
+        if let Some(file) = known.files.iter().find(|file| *file != manifest) {
+            return Err(format!(
+                "Check {}. Move the other campaign out of the copy, then try again.",
+                subfolder.join(file).display()
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn checked_campaigns(
+    root: &Path,
+    found: BTreeMap<PathBuf, Manifest>,
+    target: Option<&Path>,
+) -> Result<Arc<OtherCampaigns>, String> {
+    let slot = folder_slot(root, None);
+    let mut paths = slot.paths.lock().unwrap_or_else(|e| e.into_inner());
+    let writer = paths.get_or_insert_with(|| CampaignPaths::cold(root));
+    // A cached read may predate this writer. Keep both the campaigns in
+    // that read and those it can no longer parse. Check for real removals.
+    writer.discovered(found);
+    let known = writer.other.clone();
+    let owners = known.manifests.keys().filter_map(|path| path.parent());
+    let target = target.into_iter().flat_map(|path| path.ancestors().skip(1));
+    writer
+        .refresh(None, owners.chain(target), false)
+        .map(|owners| owners.expect("discovery uses file stamps without a watch"))
+}
+
 impl Folder {
     /// Discovery includes every note. When checking a package's identity, a nested
     /// campaign and its private package belong together.
@@ -1358,18 +1425,7 @@ impl Folder {
         root: &Path,
         target: Option<&Path>,
     ) -> Result<Arc<OtherCampaigns>, String> {
-        let slot = folder_slot(root, None);
-        let mut paths = slot.paths.lock().unwrap_or_else(|e| e.into_inner());
-        let writer = paths.get_or_insert_with(|| CampaignPaths::cold(root));
-        // A cached read may predate this writer. Keep both the campaigns in
-        // that read and those it can no longer parse. Check for real removals.
-        writer.discovered(self.other_campaigns.manifests.clone());
-        let known = writer.other.clone();
-        let owners = known.manifests.keys().filter_map(|path| path.parent());
-        let target = target.into_iter().flat_map(|path| path.ancestors().skip(1));
-        writer
-            .refresh(None, owners.chain(target), false)
-            .map(|owners| owners.expect("a package uses file stamps without a watch"))
+        checked_campaigns(root, self.other_campaigns.manifests.clone(), target)
     }
 
     pub fn generation(&self) -> u64 {

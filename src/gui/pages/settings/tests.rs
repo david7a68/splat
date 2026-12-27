@@ -1602,6 +1602,8 @@ fn signed_in_remote_list_and_link() {
 }
 #[test]
 fn campaign_copy_registered() {
+    use crate::content_workspace::{note_id, patch_fields};
+    use crate::library::note_text;
     use std::fs;
     const NAME: &str = "Emberfall Again";
     let mut shell = settings("campaign-copy-registered", Seed::Campaign);
@@ -1666,8 +1668,48 @@ fn campaign_copy_registered() {
     .unwrap();
     fs::write(&manifest, &repaired).unwrap();
     let note = copy.join("Lore/Guard.md");
-    let words = crate::library::note_text("Guard", "rule", None);
+    let words = note_text("Guard", "rule", None);
     splat_campaign::file_batch::outside::create(&note, &words).unwrap();
+    let ward = note.with_file_name("Ward.md");
+    let needs = vec![note_id(&words).unwrap().to_string()].into();
+    let link = patch_fields(
+        &note_text("Ward", "rule", None),
+        &[("splat_requires", Some(needs))],
+    )
+    .unwrap();
+    fs::write(&ward, &link).unwrap();
+    let game = note.with_file_name("Game.md");
+    let other = note_text("Other", "campaign", Some("other"));
+    let list = |shell: &mut Shell| shell.read_app(|app| app.campaigns.all().to_vec());
+    let before = list(&mut shell);
+    let kept = |shell: &mut Shell, current: &str| {
+        let read = |file| fs::read_to_string(file).unwrap();
+        assert_eq!(
+            [read(&note), read(&ward)],
+            [words.clone(), link.clone()],
+            "adding the copy changed another campaign’s notes"
+        );
+        assert_eq!(read(&game), current);
+        assert_eq!(read(&manifest), repaired);
+        assert_eq!(read(&original), original_manifest);
+        assert_eq!(shell.campaign(), active);
+        assert_eq!(list(shell), before);
+        shell.expect_contains("Lore/Game.md");
+    };
+    // Sync adds a campaign between the copy offer and the write, then empties its file.
+    fs::write(&game, &other).unwrap();
+    shell.click("Add as a new campaign");
+    kept(&mut shell, &other);
+    fs::write(&game, "").unwrap();
+    shell.click_through(&[
+        "id:campaign-add",
+        "id:campaign-add",
+        "Add as a new campaign",
+    ]);
+    kept(&mut shell, "");
+    shell.expect_unclipped("Add as a new campaign");
+    shell.capture_step("campaign-copy__empty-manifest");
+    fs::remove_file(&game).unwrap();
     shell.click("Add as a new campaign");
     assert!(shell.read_app(|app| app.campaigns.all().iter().any(|c| c.name == NAME)));
     shell.expect_no_target("Campaign name", "registering a copy closes Add");
@@ -1684,11 +1726,15 @@ fn campaign_copy_registered() {
     // Sync added a campaign under Lore after the copy got its new IDs.
     let changed = fs::read_to_string(&note).unwrap();
     assert_ne!(changed, words);
+    let new_id = note_id(&changed).unwrap();
+    assert_ne!(Some(new_id), note_id(&words));
+    assert!(
+        fs::read_to_string(&ward)
+            .unwrap()
+            .contains(&new_id.to_string())
+    );
     let saved = fs::read(&manifest).unwrap();
-    let game = note.with_file_name("Game.md");
-    let other = crate::library::note_text("Other", "campaign", Some("other"));
     fs::write(&game, &other).unwrap();
-    let list = |shell: &mut Shell| shell.read_app(|app| app.campaigns.all().to_vec());
     let added = list(&mut shell);
     if !shell.has_target("Undo add campaign") {
         shell.click("Recent actions");
@@ -1719,6 +1765,7 @@ fn campaign_copy_registered() {
     assert_eq!(shell.campaign().name, "Emberfall revised");
     assert_eq!(fs::read(&manifest).unwrap(), repaired.as_bytes());
     assert_eq!(fs::read(&note).unwrap(), words.as_bytes());
+    assert_eq!(fs::read(&ward).unwrap(), link.as_bytes());
     assert_eq!(fs::read_to_string(away).unwrap(), other);
     assert!(!list(&mut shell).iter().any(|c| c.id == registered.id));
 }
