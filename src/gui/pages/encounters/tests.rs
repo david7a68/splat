@@ -3181,6 +3181,16 @@ fn a_members_changes_and_its_replacement() {
     shell.click("Clear replacement search");
     shell.click_through(&["Next replacements", "Previous replacements"]);
     shell.type_in("Replacement creature", "Ember");
+    shell.press("tab");
+    shell.expect_focus("Clear replacement search");
+    shell.press("enter");
+    shell.expect_focus("Replacement creature");
+    assert_eq!(
+        shell.group_members().unwrap(),
+        members,
+        "Clear keeps the member"
+    );
+    shell.type_in("Replacement creature", "Ember");
     shell.expect_bounds("Use Ember Cultist", "the picker offers it");
     shell.press("down up enter");
     let replaced = shell.group_members().unwrap_or_default();
@@ -4028,6 +4038,12 @@ fn an_encounters_own_groups() {
     shell.expect_bounds("Undo copy Rival Team", "the new copy still has Undo");
     shell.click(&format!("id:roster-edit:{member}"));
     shell.click_starting("More changes");
+    shell.type_in("Other effect", "silver-mark");
+    shell.press("tab");
+    shell.expect_focus("Clear effect");
+    shell.press("enter");
+    shell.expect_no_target("Remove silver-mark", "Clear adds no effect");
+    shell.expect_focus("Other effect");
     shell.type_in("Other effect", "A silver mark");
     shell.expect_no_target("Undo copy Rival Team", "Undo cannot lose the typed effect");
     shell.press("escape");
@@ -4280,6 +4296,12 @@ fn the_loot_field_says_what_its_keys_do() {
     open_encounter(&mut shell, crate::fixtures::RUN);
     shell.click("Roll on a table for the encounter");
     shell.expect_focus("Find a roll table");
+    shell.type_text("gem");
+    shell.press("tab");
+    shell.expect_focus("Clear table search");
+    shell.press("enter");
+    shell.expect_focus("Find a roll table");
+    shell.expect_no_target("Clear table search", "the query is empty");
     let column = shell.expect_unclipped("Find a roll table");
     let row = shell.expect_unclipped("Choose gems");
     assert_eq!(row.left(), column.left(), "the row starts at its column");
@@ -4344,6 +4366,12 @@ fn the_encounters_loot_list() {
     reads_done(&mut shell);
     open_encounter(&mut shell, crate::fixtures::RUN);
     let before = loot(&mut shell);
+    shell.type_in("Add loot to the encounter", "A bell");
+    shell.press("tab");
+    shell.expect_focus("Clear item");
+    shell.press("enter");
+    assert_eq!(loot(&mut shell), before, "Clear adds no loot");
+    shell.expect_focus("Add loot to the encounter");
     // Enter empties the field, and that is no edit after the act.
     shell.type_in("Add loot to the encounter", "Veilglass");
     shell.press("enter");

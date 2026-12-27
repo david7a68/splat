@@ -531,6 +531,13 @@ fn world_list_and_new_npc() {
     shell.expect_no_target("id:world-new-0", "the header has no duplicate New menu");
     shell.click_through(&["New ▾", "Note…"]);
     shell.type_text("The guild");
+    shell.click("Type (optional)");
+    shell.press("tab");
+    shell.expect_focus("Choose note type");
+    shell.press("enter");
+    assert!(!shell.campaign().path.join("Notes/The guild.md").exists());
+    shell.expect_unclipped(Query::menu("Plain note"));
+    shell.press("escape");
     shell.type_in("Type (optional)", "quest");
     assert!(shell.read_app(|app| new_fields(app) == ("The guild", "quest")));
     shell.click("Create note");

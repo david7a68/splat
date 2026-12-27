@@ -793,12 +793,43 @@ impl RenderOnce for TextField {
                 });
         }
         frame = replays(frame.key_context(context), &state);
-        let words = div()
+        // Clear and the trailing control take their own keys. Only the input submits
+        // or chooses a row. Escape still leaves or clears the whole field.
+        let mut words = div()
             .relative()
             .flex_1()
             .min_w_0()
             .child(element)
             .child(super::on_prepaint(super::menu::passes));
+        if let Some(keys) = set.list_keys {
+            let (input, state) = (input.clone(), state.clone());
+            words = words.capture_key_down(move |event, window, cx| {
+                if !input.read(cx).is_composing() {
+                    state.update(cx, |state, _| state.page_key = set.keys_edit);
+                    keys(event, window, cx);
+                }
+            });
+        }
+        let on_key = |target: Div, key: &'static str, act: Option<super::OnAct>| {
+            // The input can finish composing before this key reaches the field.
+            let Some(act) = act.filter(|_| !composing) else {
+                return target;
+            };
+            let (input, state) = (input.clone(), state.clone());
+            target.on_key_down(move |event, window, cx| {
+                if event.keystroke.key == key
+                    && !event.keystroke.modifiers.modified()
+                    && !input.read(cx).is_composing()
+                {
+                    if takes_step(&act, window, cx) {
+                        state.update(cx, |state, cx| state.end_edits(window, cx));
+                    }
+                    cx.stop_propagation();
+                }
+            })
+        };
+        words = on_key(words, "enter", set.on_enter);
+        frame = on_key(frame, "escape", escape);
         #[cfg(test)]
         let words = target(words, format!("{name} words"));
         frame = frame
@@ -817,15 +848,6 @@ impl RenderOnce for TextField {
             Some(width) => frame.w(width),
             None => frame.w_full(),
         };
-        if let Some(keys) = set.list_keys {
-            let (input, state) = (input.clone(), state.clone());
-            frame = frame.capture_key_down(move |event, window, cx| {
-                if !input.read(cx).is_composing() {
-                    state.update(cx, |state, _| state.page_key = set.keys_edit);
-                    keys(event, window, cx);
-                }
-            });
-        }
         if let Some(copy) = set.list_copy {
             let input = input.clone();
             frame = frame.capture_action(move |_: &gpui_component::input::Copy, window, cx| {
@@ -833,23 +855,6 @@ impl RenderOnce for TextField {
                     cx.stop_propagation();
                 }
             });
-        }
-        for (key, act) in [("enter", set.on_enter), ("escape", escape)] {
-            // The input can finish composing before this key reaches the field.
-            if let Some(act) = act.filter(|_| !composing) {
-                let (input, state) = (input.clone(), state.clone());
-                frame = frame.on_key_down(move |event, window, cx| {
-                    if event.keystroke.key == key
-                        && !event.keystroke.modifiers.modified()
-                        && !input.read(cx).is_composing()
-                    {
-                        if takes_step(&act, window, cx) {
-                            state.update(cx, |state, cx| state.end_edits(window, cx));
-                        }
-                        cx.stop_propagation();
-                    }
-                });
-            }
         }
         let frame =
             super::row_control(frame).children(super::focus::field_ask(&keyboard, window, cx));

@@ -3551,6 +3551,14 @@ fn a_failed_canvas_search_needs_an_explicit_create() {
     shell.expect_contains("Press Enter to create");
     let original = read(&mut shell, BOARD);
     let campaign = shell.campaign();
+    shell.press("tab");
+    shell.expect_focus("Clear search");
+    shell.press("enter");
+    assert!(!campaign.path.join("Notes/Beacon.md").exists());
+    assert_eq!(read(&mut shell, BOARD), original, "Clear adds no card");
+    shell.expect_focus("Find or create a note");
+    shell.type_text("Beacon");
+    shell.expect_contains("Press Enter to create");
     // Another campaign's file in the place of this one stops the whole read.
     let manifest = read(&mut shell, "Campaign.md").replace(
         &campaign.id.to_string(),

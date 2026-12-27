@@ -96,6 +96,12 @@ fn entry_tabs_show_replace_and_close_their_pins() {
     shell.expect_painted("Already pinned here", "the words and choice remain");
     shell.press("ctrl-a");
     shell.type_text("wolf");
+    shell.press("tab");
+    shell.expect_focus("Clear search");
+    shell.press("enter");
+    file.expect_bytes(&original, "Clear keeps the missing pin");
+    shell.expect_focus("Search for a replacement entry");
+    shell.type_text("wolf");
     shell.press("enter");
     file.expect_pins(
         &["Gate Mechanics", "Setting", "Wolf", "Goblin Boss"],

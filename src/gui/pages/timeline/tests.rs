@@ -2718,6 +2718,11 @@ fn a_place_in_world_completes_where_and_outside_words_stay() {
         "North",
         "typing continues past the first match"
     );
+    shell.press("tab");
+    shell.expect_focus("Similar places");
+    shell.press("enter");
+    shell.expect_unclipped(Query::menu("North ford bridge"));
+    shell.press("escape");
     shell.click_through(&["Similar places", "North ford bridge"]);
     assert_eq!(place(&mut shell), "North ford bridge");
     shell.capture("timeline-where__completed__1200x800");
