@@ -576,6 +576,16 @@ impl Sessions {
         self.select(Some(waits));
     }
 
+    fn recovered_draft(&self, path: &Path, owner: Option<Uuid>, backup: Backup) -> Draft {
+        Draft::from_core(FileDraft::recover(
+            self.campaign.as_ref(),
+            path,
+            crate::sessions::SessionNote,
+            owner,
+            backup,
+        ))
+    }
+
     fn recover_note(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
         let (copy, work) =
             drafts.claim::<(Uuid, PathBuf, Backup)>(&self.draft_editor, DraftKind::SESSION_NOTE);
@@ -585,9 +595,8 @@ impl Sessions {
             if !path.starts_with(folder) || self.has_unsaved_words() {
                 return;
             }
-            let file = FileDraft::recover(&path, crate::sessions::SessionNote, Some(id), backup);
+            let draft = self.recovered_draft(&path, Some(id), backup);
             self.select(Some(id));
-            let draft = Draft::from_core(file).in_campaign(self.campaign.as_ref());
             if draft.needs_attention() {
                 self.gv_cancel_note_jump();
             }
@@ -605,9 +614,8 @@ impl Sessions {
             if path.parent() != Some(folder) || self.template_unsaved() {
                 return;
             }
-            let file = FileDraft::recover(&path, crate::sessions::SessionNote, None, backup);
             self.template = Some(name);
-            self.template_draft = Some(Draft::from_core(file).in_campaign(self.campaign.as_ref()));
+            self.template_draft = Some(self.recovered_draft(&path, None, backup));
         }
         let open = self.template.clone().zip(self.template_draft.as_ref());
         capture(&mut self.template_copy, copy, drafts, open, folder);

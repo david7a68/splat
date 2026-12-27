@@ -225,7 +225,9 @@ impl Sessions {
         if !holds {
             let at = self.place_of(selected);
             let previous = at.and_then(|at| self.notes.get(at + 1));
-            let found = previous.map(|note| self.read_last_time(note, with, book, plan));
+            let found = previous
+                .filter(|note| self.owns_note(&note.path))
+                .map(|note| self.read_last_time(note, with, book, plan));
             self.last_time = Some((selected, found));
         }
         Some(selected)

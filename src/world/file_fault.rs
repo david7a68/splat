@@ -10,10 +10,16 @@ pub fn read_note(root: &Path, relative: &str) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|error| FileFault::read(relative, &error).message())
 }
 
+/// A cached path can belong to another campaign before the next index update.
+pub fn read_campaign_note(campaign: &Campaign, relative: &str) -> Result<String, String> {
+    splat::content::check_campaign_note(&campaign.path, campaign.id, relative)?;
+    read_note(&campaign.path, relative)
+}
+
 pub fn read_indexed_note(campaign: &Campaign, path: &str) -> Result<String, String> {
     let file = Path::new(path);
     if !file.is_absolute() {
-        return read_note(&campaign.path, path);
+        return read_campaign_note(campaign, path);
     }
     let folder = crate::session_notes::folder(campaign)?;
     let relative = file
@@ -21,6 +27,7 @@ pub fn read_indexed_note(campaign: &Campaign, path: &str) -> Result<String, Stri
         .ok()
         .and_then(Path::to_str)
         .ok_or_else(|| format!("{} is outside the current session folder.", shown(file)))?;
+    campaign.check_note(file)?;
     read_note(&folder, relative)
 }
 

@@ -269,6 +269,8 @@ impl Sessions {
         let Some(draft) = draft.as_mut().filter(|draft| draft.revision() == revision) else {
             return;
         };
+        let same_conflict =
+            |draft: &Draft| draft.state.is_conflict() && draft.revision() == revision;
         let mut left = None;
         match act {
             DraftAct::Overwrite => match draft.overwrite() {
@@ -276,13 +278,11 @@ impl Sessions {
                     let words = "Replaced the file with your draft.";
                     left = Some((Left::Overwrote(write), words, "overwrite"));
                 }
-                Err(why) if draft.state.is_conflict() && draft.revision() == revision => {
-                    self.acts.refuse(why);
-                }
+                Err(why) if same_conflict(draft) => self.acts.refuse(why),
                 _ => {}
             },
-            DraftAct::Reload => {
-                if draft.reload_keeping_undo().is_ok() {
+            DraftAct::Reload => match draft.reload_keeping_undo() {
+                Ok(()) => {
                     let words = match template {
                         true => {
                             "Reloaded from disk. Undo before you edit or open another template."
@@ -291,7 +291,9 @@ impl Sessions {
                     };
                     left = Some((Left::Dropped, words, "reload"));
                 }
-            }
+                Err(why) if same_conflict(draft) => self.acts.refuse(why),
+                _ => {}
+            },
             DraftAct::Discard => {
                 if draft.discard() {
                     left = Some((Left::Dropped, "Draft discarded.", "discard of"));
@@ -808,6 +810,7 @@ impl Sessions {
             return true;
         }
         self.template_draft = path
+            .filter(|path| self.owns_note(path))
             .and_then(|path| Draft::without_id(&path).ok())
             .map(|draft| draft.in_campaign(self.campaign.as_ref()));
         self.template = Some(name.to_owned());

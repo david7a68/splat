@@ -2669,7 +2669,7 @@ mod tests {
             assert_eq!(draft.unsaved(), tick < 20, "half-second {tick}");
         }
         assert!(draft.state == DraftState::Saved && draft.deadline().is_none());
-        let recovered = FileDraft::recover(&note.path, SessionNote, Some(note.id), backup);
+        let recovered = FileDraft::recover(None, &note.path, SessionNote, Some(note.id), backup);
         assert!(!recovered.unsaved(), "the write already reached disk");
         let text = fs::read_to_string(&note.path).unwrap();
         assert!(text.starts_with("---\nsession_id:") && text.ends_with("\nStart\nMore\n"));
@@ -2734,7 +2734,8 @@ mod tests {
         draft.save();
         assert_eq!(draft.disk(), Some(&*outside), "Undo gives back the choice");
         let backup = draft.backup();
-        let mut recovered = FileDraft::recover(&note.path, SessionNote, Some(note.id), backup);
+        let mut recovered =
+            FileDraft::recover(None, &note.path, SessionNote, Some(note.id), backup);
         drop(recovered.save());
         assert_eq!(recovered.disk(), Some(&*outside), "also after a crash");
         assert_eq!(read(), outside);
@@ -3483,7 +3484,7 @@ mod tests {
         dropped.save();
         assert!(dropped.state.is_conflict());
         let backup = dropped.backup();
-        let mut recovered = FileDraft::recover(&moved, SessionNote, Some(note.id), backup);
+        let mut recovered = FileDraft::recover(None, &moved, SessionNote, Some(note.id), backup);
         drop(recovered.save());
         assert_eq!(recovered.disk(), Some(later.as_str()), "also after a crash");
         assert_eq!(read(&moved), later);

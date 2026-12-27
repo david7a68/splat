@@ -1150,10 +1150,10 @@ impl Sessions {
         self.draft.as_mut().filter(|_| self.selected == Some(note))
     }
 
-    /// `note` was written while it was not open.
+    /// A link update or reward checked this note's campaign while the note was closed.
     pub(super) fn read_note_again(&mut self, note: Uuid, path: &Path) {
         if self.gv_note_of(note).is_some_and(|note| note.path == path) {
-            self.read_files_again([path]);
+            self.read_checked_file(path);
         } else {
             self.refresh();
         }

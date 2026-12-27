@@ -7,8 +7,9 @@ use crate::{
     content_workspace::patch_fields,
     design,
     sessions::{
-        ActFault, Headings, Kind, Note, PlanLink, add_below, bare, body_of, headings, inserted_in,
-        properties_yaml, section, section_text, split_note, task_parts, ticked,
+        ActFault, CampaignFolders, Headings, Kind, Note, PlanLink, add_below, bare, body_of,
+        headings, inserted_in, properties_yaml, section, section_text, split_note, task_parts,
+        ticked,
     },
     timeline::Book,
 };
@@ -893,6 +894,7 @@ impl Sessions {
         if let Some(index) = index
             && body.contains("![[")
         {
+            let mut folders = CampaignFolders::new(self.campaign.as_ref());
             let comments = Commented::of(body);
             for block in found.blocks(start..body.len()) {
                 if let Kind::Words(line) = block.kind
@@ -902,7 +904,9 @@ impl Sessions {
                     let line = line.trim_end();
                     let content = embeds.entry(line.to_owned()).or_insert_with(|| {
                         let kept = previous.and_then(|(_, old)| old.get(line)).cloned();
-                        kept.unwrap_or_else(|| self.embed_preview(index, open, name, heading))
+                        kept.unwrap_or_else(|| {
+                            self.embed_preview(index, open, name, heading, &mut folders)
+                        })
                     });
                     if let Some(content) = content {
                         show(block.lines, content.clone());
@@ -938,6 +942,7 @@ impl Sessions {
         open: Option<&Note>,
         name: &str,
         heading: Option<&str>,
+        folders: &mut CampaignFolders<'_>,
     ) -> Option<PreviewContent> {
         use crate::{lookup::NoteFile, world::Go};
         let gone = |heading: &str| {
@@ -946,7 +951,8 @@ impl Sessions {
             ))
         };
         let fault = |fault: EmbedFault| PreviewContent::Warning(fault.words(name));
-        let part = |path: &Path| {
+        let mut part = |path: &Path| {
+            folders.check_note(path).ok()?;
             let text = fs::read_to_string(path).ok()?;
             Some(crate::lookup::embed::part(body_of(&text), heading))
         };
@@ -1180,6 +1186,51 @@ mod tests {
         for words in "A twin.|The Recent session.|Secret|%%|hidden line".split('|') {
             assert!(!shown.contains(words), "{words}: {shown}");
         }
+        // All three readers still have the archive's path when a campaign arrives.
+        let archive = root.path().join("Sessions/Archive");
+        let file = archive.join("Same.md");
+        let before = fs::read_to_string(&file).unwrap();
+        let linked = format!("{before}\n[[Gate|Old gate]]\n");
+        fs::write(&file, &linked).unwrap();
+        page.refresh();
+        let index = load();
+        let recent = page
+            .gv_notes()
+            .iter()
+            .find(|note| note.number == 6)
+            .unwrap()
+            .id;
+        let last_time = |page: &mut Sessions| {
+            page.select(Some(recent));
+            with_plan(&[], |plan| page.gv_last_time(&Book::default(), plan))
+        };
+        let preview = last_time(&mut page).unwrap().preview;
+        assert!(preview.contains("The Archive session."), "{preview}");
+        let notice = |page: &Sessions| page.links_that_show(&index, "Gate", "Old gate").0;
+        assert!(notice(&page).contains("Archive/Same.md"));
+        page.select(Some(tonight.id));
+        page.refresh();
+        let other = crate::persistence::Campaign::local(Uuid::new_v4(), "Other", &archive);
+        crate::content_workspace::CampaignDocument::new(&other)
+            .unwrap()
+            .save()
+            .unwrap();
+        fs::write(
+            &file,
+            linked.replace("The Archive session.", "Their words."),
+        )
+        .unwrap();
+        let shown = read(&mut page, &index);
+        assert!(!shown.contains("Their words."), "{shown}");
+        assert!(last_time(&mut page).is_none());
+        assert!(notice(&page).is_empty());
+        assert!(
+            shown.contains("source is gone: Sessions/Archive/Same"),
+            "{shown}"
+        );
+        fs::remove_file(archive.join("Campaign.md")).unwrap();
+        fs::write(&file, before).unwrap();
+        page.select(Some(tonight.id));
         // The files change: the embed reads them now, also with an old index.
         write("Gate.md", "The gate is bronze.\n");
         fs::rename(&last.path, last.path.with_file_name("The Old Road.md")).unwrap();
@@ -1265,6 +1316,7 @@ mod tests {
         fs::write(&tonight.path, &before).unwrap();
         let saved = serde_json::to_value(draft.backup()).unwrap();
         let mut resumed = splat_content_ui::note_draft::FileDraft::recover(
+            None,
             &tonight.path,
             crate::sessions::SessionNote,
             Some(tonight.id),

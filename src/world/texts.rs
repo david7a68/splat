@@ -187,15 +187,29 @@ struct Text {
 }
 
 impl Text {
-    fn open(campaign: &Campaign, item: &Item, place: Place) -> Result<Self, String> {
+    fn open(
+        campaign: &Campaign,
+        item: &Item,
+        place: Place,
+        created: Option<&super::MadeNote>,
+    ) -> Result<Self, String> {
         let entry = &item.entry;
-        let text = super::file_fault::read_note(&campaign.path, &entry.path)?;
+        let path = campaign.path.join(&entry.path);
+        let text = if let Some(made) = created
+            && made.id == entry.id
+            && made.relative == entry.path
+            && made.act.files()[0].path == path
+        {
+            made.text().to_owned()
+        } else {
+            super::file_fault::read_campaign_note(campaign, &entry.path)?
+        };
         let file = WorldFile {
             root: campaign.path.clone(),
             name: entry.name.clone(),
         };
-        let path = campaign.path.join(&entry.path);
-        let draft = FileDraft::of_text(&path, file, Some(entry.id), text)?;
+        let mut draft = FileDraft::of_text(&path, file, Some(entry.id), text)?;
+        draft.campaign = Some(campaign.clone());
         Ok(Self::with_draft(
             campaign,
             entry.id,
@@ -210,9 +224,8 @@ impl Text {
         id: Uuid,
         relative: String,
         place: Place,
-        mut draft: FileDraft<WorldFile>,
+        draft: FileDraft<WorldFile>,
     ) -> Self {
-        draft.campaign = Some(campaign.clone());
         Self {
             read_only: ReadOnly::of(&campaign.path, &draft.path),
             draft,
@@ -480,7 +493,7 @@ impl Texts {
                 root: campaign.path.clone(),
                 name: item.name,
             };
-            let draft = FileDraft::recover(&path, file, Some(id), item.backup);
+            let draft = FileDraft::recover(Some(campaign), &path, file, Some(id), item.backup);
             let text = Text::with_draft(campaign, id, item.relative, item.place, draft);
             store.texts.push(text);
         }
@@ -519,13 +532,25 @@ impl Texts {
     }
 
     pub fn view(&self, campaign: &Campaign, item: &Item, place: Place) -> Result<TextView, String> {
+        self.view_with_creation(campaign, item, place, None)
+    }
+
+    /// Canvas can explicitly create a note after a failed read. Its first view can
+    /// use the words just written. Every read and save still checks the campaign.
+    pub fn view_with_creation(
+        &self,
+        campaign: &Campaign,
+        item: &Item,
+        place: Place,
+        created: Option<&super::MadeNote>,
+    ) -> Result<TextView, String> {
         let mut store = self.store.borrow_mut();
         let draw = store.draw;
         let at = match store.position(campaign.id, item.entry.id) {
             Some(at) => at,
             None => {
                 let previous = store.take_recent(campaign.id, item.entry.id);
-                let mut text = Text::open(campaign, item, place)?;
+                let mut text = Text::open(campaign, item, place, created)?;
                 if let Some(saved) = previous
                     && saved.draft.path == text.draft.path
                     && saved.draft.file.name == text.draft.file.name
@@ -942,8 +967,7 @@ impl Texts {
         baseline: &str,
         draft: &str,
     ) -> Result<Written, String> {
-        check_campaign_note(&campaign.path, campaign.id, relative)?;
-        let before = super::file_fault::read_note(&campaign.path, relative)?;
+        let before = super::file_fault::read_campaign_note(campaign, relative)?;
         if before != baseline {
             return Err(crate::library::NOTE_CHANGED.into());
         }
@@ -1249,6 +1273,19 @@ mod tests {
         );
         assert!(refused.is_err_and(|why| why.contains(relative)));
         assert!(restored.comparison(campaign.id, id).is_some());
+        // The old index still names the file when the other campaign arrives.
+        let fresh = Texts::default();
+        let opened = fresh.view(&campaign, item, Place::World);
+        assert!(opened.is_err_and(|why| why.contains(relative)));
+        assert!(
+            restored
+                .reload(campaign.id, id)
+                .is_err_and(|why| why.contains(relative))
+        );
+        assert_eq!(
+            restored.words(campaign.id, id).as_deref(),
+            Some("My draft. More.")
+        );
         fs::remove_file(game).unwrap();
         let change = restored.overwrite(&campaign, id).unwrap();
         assert_eq!(
