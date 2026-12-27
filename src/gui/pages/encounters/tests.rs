@@ -925,6 +925,157 @@ fn encounter_list() {
     }
 }
 
+/// A loot link and Ctrl+K both open Lookup over the session's Notes.
+#[test]
+fn undo_waits_while_lookup_covers_notes() {
+    use crate::gui::pages::sessions::tests::{
+        new_session_on_page, note_has_keyboard, session_file,
+    };
+    use std::fs;
+
+    let mut shell = Shell::sized("loot-over-notes", Seed::Campaign, 1920., 1080.);
+    ready(&mut shell);
+    let encounter = shell.note("Encounters/Shrine of Cinders.md");
+    let before = fs::read_to_string(&encounter).unwrap();
+    let loot = format!("{before}\n## Loot\n\n- 2× Veilglass Lantern\n");
+    fs::write(&encounter, &loot).unwrap();
+    reload(&mut shell);
+    new_session_on_page(&mut shell, "Ford");
+    let file = session_file(&mut shell);
+    let copy = file.with_file_name("Second.md");
+    let third = file.with_file_name("Third.md");
+    let original = fs::read(&file).unwrap();
+    fs::copy(&file, &copy).unwrap();
+    shell.refresh_sessions();
+    shell.click("Make Second.md a separate session");
+    let split = fs::read(&copy).unwrap();
+    assert_ne!(split, original);
+    shell.click("Encounters");
+    shell.press("ctrl-j");
+    shell.expect_unclipped("Close Notes");
+    shell.expect_unclipped("Note text");
+    let selected = shell.selected_session().unwrap();
+    let link = "Open 2 × Veilglass Lantern in Lookup";
+    let refused = "The session files changed. Check the files and try again.";
+    // Closing Lookup gives the keyboard back to its opener, even when Notes comes back.
+    assert!(note_has_keyboard(&mut shell, true));
+    shell.press("ctrl-k");
+    shell.expect_unclipped("Close Lookup");
+    shell.expect_focus(crate::lookup::SEARCH_NAME);
+    shell.press("ctrl-w");
+    assert!(note_has_keyboard(&mut shell, true));
+    shell.click(link);
+    shell.expect_unclipped("Close Lookup");
+    shell.expect_unclipped(link);
+    shell.press("ctrl-w");
+    shell.expect_unclipped("Note text");
+    shell.capture("loot-over-notes__opener__1920x1080");
+    assert!(
+        !note_has_keyboard(&mut shell, true),
+        "the waiting note took the keyboard from the loot link"
+    );
+    shell.expect_focus(link);
+    shell.press("enter");
+    shell.expect_unclipped("Close Lookup");
+    shell.press("escape");
+    shell.expect_unclipped("Note text");
+    shell.expect_focus(link);
+    for by_key in [false, true] {
+        shell.click("Note text");
+        shell.click(link);
+        if by_key {
+            shell.press("f6");
+            shell.tab_into("Close Lookup", 6);
+            shell.expect_focus("Close Lookup");
+            shell.press("enter");
+        } else {
+            shell.click("Close Lookup");
+        }
+        shell.expect_unclipped("Note text");
+        shell.expect_focus(link);
+    }
+    // A deliberate move to the search survives the close.
+    shell.press("enter");
+    shell.expect_unclipped("Close Lookup");
+    let search = "Search encounters, groups and fights by name";
+    shell.click(search);
+    shell.expect_focus(search);
+    shell.press("ctrl-w");
+    shell.expect_unclipped("Note text");
+    shell.expect_focus(search);
+    // Asking for waiting Notes directly still puts the caret in the note.
+    shell.click(link);
+    shell.press("ctrl-j");
+    assert!(note_has_keyboard(&mut shell, true));
+    // A sync removes the opener while the DM is searching. The note is still there.
+    shell.click(link);
+    shell.click(crate::lookup::SEARCH_NAME);
+    fs::write(&encounter, &before).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.expect_no_target(link, "the loot line went away");
+    shell.expect_focus(crate::lookup::SEARCH_NAME);
+    shell.press("ctrl-w");
+    assert!(note_has_keyboard(&mut shell, true));
+    fs::write(&encounter, &loot).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.expect_unclipped(link);
+    for from_loot in [false, true] {
+        if from_loot {
+            shell.scroll_into_view(link);
+            shell.click(link);
+            assert_eq!(
+                shell.lookup_entry_name().as_deref(),
+                Some("Veilglass Lantern")
+            );
+        } else {
+            shell.press("ctrl-k");
+        }
+        shell.click("Select Shrine of Cinders");
+        shell.expect_unclipped("Close Lookup");
+        shell.expect_no_target("Close Notes", "Lookup covers Notes");
+        assert!(!shell.read_window(|window, _| crate::gui::kit::field::typing(window)));
+        shell.press("ctrl-z");
+        shell.settle();
+        if from_loot {
+            shell.capture("loot-over-notes__undo__1920x1080");
+        }
+        assert!(
+            fs::read(&copy).unwrap() == split,
+            "first press changed the hidden session"
+        );
+        shell.expect_contains("Second.md is now a separate session.");
+        shell.expect_contains("Press again to undo.");
+        shell.expect_unclipped("Notes (waiting)");
+        if from_loot {
+            // A sync copy arrives before the second press. The reply comes on the next poll.
+            fs::copy(&copy, &third).unwrap();
+            shell.press("ctrl-z");
+            shell.settle();
+            shell.expect_words(refused);
+            shell.expect_unclipped("Close Lookup");
+            shell.expect_no_target("Close Notes", "the refusal stays on the current page");
+            shell.capture("loot-over-notes__refused__1920x1080");
+            assert_eq!(fs::read(&copy).unwrap(), split);
+            assert_eq!(fs::read(&third).unwrap(), split);
+        }
+        shell.press("escape");
+        shell.expect_unclipped("Close Notes");
+        shell.expect_no_target("Close Lookup", "Escape closes the visible panel");
+        assert_eq!(shell.selected_session(), Some(selected));
+    }
+    // After the sync copy is removed, one press outside the editor retries the visible action.
+    shell.expect_contains(refused);
+    shell.expect_unclipped("Note text");
+    shell.capture("loot-over-notes__visible__1920x1080");
+    fs::remove_file(&third).unwrap();
+    shell.click("Select Shrine of Cinders");
+    shell.press("ctrl-z");
+    shell.settle();
+    assert_eq!(fs::read(&copy).unwrap(), original);
+    assert_eq!(fs::read(&file).unwrap(), original);
+    assert_eq!(fs::read_to_string(&encounter).unwrap(), loot);
+}
+
 /// What `Now` tells of the two wolves of Bridge Ambush, in the order of the fight.
 fn wolves_now(shell: &mut Shell) -> [String; 2] {
     shell.settle();

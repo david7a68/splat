@@ -2250,6 +2250,7 @@ fn the_kit_parts_work() {
     shell.expect_primary("Save and close");
     shell.press("enter");
     assert!(!open(&mut shell));
+    shell.expect_focus("Open dialog");
     shell.click("Open dialog");
     let focused = |shell: &mut Shell| shell.read_window(gpui::Window::focused).unwrap();
     let start = focused(&mut shell);

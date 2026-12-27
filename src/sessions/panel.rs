@@ -260,11 +260,12 @@ impl Sessions {
         }
     }
 
-    pub fn notes_come_back(&mut self) {
+    /// Ctrl+J asks for the keyboard. Closing Lookup only uncovers Notes.
+    pub fn notes_come_back(&mut self, take_keyboard: bool) {
         self.gv_cancel_note_jump();
         if self.selected.is_some() && self.notes_session() == self.selected {
             self.notes_open = true;
-            self.refocus_note = true;
+            self.refocus_note |= take_keyboard;
         } else if !self.on_page {
             self.toggle_notes(false);
         }

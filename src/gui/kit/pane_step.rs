@@ -526,7 +526,10 @@ pub(crate) fn before_form(closed: bool, window: &Window, cx: &mut App) -> Option
             _ => return None,
         };
         let mut held = (0..before.len()).rev().flat_map(|at| {
-            let words = before[..at].last().filter(|_| before[at].lent);
+            // A link can keep the keyboard until the DM walks into the panel. In that
+            // case the link is the opener, even when the DM was writing before the click.
+            let moved = closed && before.get(at + 1).is_some_and(|next| next.walked);
+            let words = before[..at].last().filter(|_| before[at].lent && !moved);
             words.into_iter().chain([&before[at]])
         });
         held.find(|held| d.stays(held, window))

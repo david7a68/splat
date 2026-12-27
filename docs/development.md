@@ -417,6 +417,8 @@ window to clear the samples. You can leave Splat running.
 - **Controls** shows actions, fields, values, choices, pickers, menus, messages, Undo and a dialog.
   Try Tab, Space and Escape. The action label shows which sample you pressed.
   In **Name**, type `Mi`. Tab hides **Mira**. Return to **Name** and press Enter or click **Mira**.
+  With the keyboard in **Name**, click **Open dialog**. Press Enter on **Go back**. The keyboard
+  returns to **Open dialog**. Press Enter to open it again.
   In **Sample code**, type a long example. Press Tab then Space to show it.
   Use Left and Right to scroll. Home and End go to the ends. Tab again to hide it.
   Compare the completed action for Ash with the refused Undo for Rook. The second message labels the

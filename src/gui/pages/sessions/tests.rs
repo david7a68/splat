@@ -851,7 +851,7 @@ fn note_handle(shell: &mut Shell) -> crate::gui::kit::NoteHandle {
     shell.read(page_note_handle)
 }
 
-fn note_has_keyboard(shell: &mut Shell, panel: bool) -> bool {
+pub(crate) fn note_has_keyboard(shell: &mut Shell, panel: bool) -> bool {
     shell.read_root_window(|root, window, cx| {
         let note = match panel {
             true => panel_note_handle(root),
