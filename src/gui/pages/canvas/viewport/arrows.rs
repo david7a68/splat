@@ -196,15 +196,19 @@ impl Line {
     pub(super) fn edge<'a>(&self, board: &'a Board) -> &'a Edge {
         &board.edges()[self.route.edge]
     }
-    /// Hidden labels keep the small target on the curve until the arrow lights up.
+    /// The curve stays clickable when hovering reveals a label away from it.
+    fn curve_target(&self) -> Rect {
+        Rect::centered_at(
+            self.route.points[8],
+            size(theme::MIN_TARGET, theme::MIN_TARGET),
+        )
+    }
+
     fn target(&self) -> Rect {
         if self.show {
             self.label
         } else {
-            Rect::centered_at(
-                self.route.points[8],
-                size(theme::MIN_TARGET, theme::MIN_TARGET),
-            )
+            self.curve_target()
         }
     }
 }
@@ -759,7 +763,7 @@ pub(super) fn hit(lines: &[Line], at: P) -> Option<usize> {
         .enumerate()
         .filter_map(|(i, line)| {
             let distance = line.route.distance(at);
-            (distance <= 6. || line.target().contains(&at)).then_some((i, distance))
+            (distance <= 6. || line.curve_target().contains(&at)).then_some((i, distance))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)

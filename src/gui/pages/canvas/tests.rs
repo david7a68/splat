@@ -579,6 +579,32 @@ fn arrows_on_the_board() {
                 );
                 shell.press("escape");
                 file["nodes"].as_array_mut().unwrap().truncate(2);
+                // The label of a short arrow moves clear of the titles on hover.
+                let mut short = file.clone();
+                short["nodes"][0]["height"] = json!(86);
+                short["nodes"][1]["height"] = json!(86);
+                short["nodes"][1]["x"] = json!(312);
+                short["edges"] =
+                    json!([{"id":"trip","fromNode":"mara","toNode":"reach","label":"Goes home?"}]);
+                write(shell, BOARD, &short.to_string());
+                shell.focus_window_again();
+                let name = "Mara Venn → Fallow Reach, Goes home?";
+                let away = shell.expect_unclipped("Canvas card Mara Venn").center();
+                hover(shell, away);
+                let centre = shell.expect_unclipped(name).center();
+                for dy in [-9., 11.] {
+                    assert!(!shell.shows_text("Goes home?"));
+                    let at = centre + point(px(0.), px(dy));
+                    hover(shell, at);
+                    shell.expect_contains("Goes home?");
+                    assert!(!shell.expect_unclipped(name).contains(&at));
+                    shell.click_at(at);
+                    shell.expect_unclipped("Edit label");
+                    shell.click_at_count(at, 2);
+                    shell.expect_unclipped("Save label");
+                    shell.press("ctrl-escape shift-escape");
+                    hover(shell, away);
+                }
                 file["edges"] = json!([{"id":"up","fromNode":"mara","toNode":"reach","fromSide":"top","toSide":"top","label":"Travels"}]);
                 write(shell, BOARD, &file.to_string());
                 shell.focus_window_again();

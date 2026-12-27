@@ -2806,7 +2806,8 @@ parallel arrows. Centre the label on the curve in Small at every zoom, including
 a card title, try nearby points on the curve, then just above or below it. Move the target with the
 words. When the curve is shorter than the label and arrowhead together, show the label only on hover
 or selection.
-Every arrow has a 24 px target, even without a label. Click the line or press Space to select it.
+Keep a 24 px target on the curve, even when a label appears elsewhere on hover.
+Click the line or press Space to select it.
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
 **Reverse** in the menu swaps the ends with their sides and keeps the label.
 Delete removes the selected arrow. An arrow keeps its identity only while its ID and both ends match, in either direction.
