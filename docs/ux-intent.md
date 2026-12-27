@@ -190,8 +190,9 @@ open for the next session. Play tonight’s market scene.
    words intact. Check that the previous session did not change.
 
 Name the **session being played**. Start it with **Play session**, a live
-fight or a recording. On the DM screen, **Start fight** can also choose
-the session named there before setup opens. Dates only suggest a session.
+fight or a recording. From the plan or the DM screen, **Start fight**
+can choose the named session before setup opens. Setup shows where new
+work will go, even when there is no session. Dates only suggest a session.
 Reading Prep, setup or History and adding a single Timeline event must
 leave play alone. Before switching to a different session, show where
 new work will go and ask the DM to confirm. Cancel must leave both notes
@@ -452,7 +453,7 @@ judging the timings. A count of rows drawn cannot establish speed.
 | T10.3 | Connect states: busy, error, keyring warning, connected, each with words |
 | T11.1 | A titled session from a template in ≤ 4, or 2 with no title. The note holds the filled template |
 | T11.2 | From Session, record a long rest on the Timeline in ≤ 2. Count opening Events if needed. Recording alone leaves HP unchanged. Separately test applying the rest now and confirming before sending it to D&D Beyond |
-| T11.3 | Prepare one session while playing another. Opening setup from Encounters adds no event. `Start round 1` adds the fight to the Timeline for the session in play. From the DM screen test `Start fight`, a different destination, cancellation and resume after restart. Only the chosen session gets the fight |
+| T11.3 | Prepare one session while playing another. Opening setup from Encounters adds no event. `Start round 1` adds the fight to the Timeline for the session in play. From the plan and the DM screen test `Start fight`, a different destination, a past played session, cancellation and resume after restart. Only the chosen session gets the new fight and notes |
 | T11.4 | An event has a reference. A note can link it, reads as its words, and the event lists the note |
 | T11.5 | Each start or restart asks for everyone’s agreement in one confirmation that names the microphone. Not now has focus when the question opens. The state stays visible on every page, including silence with elapsed time, a stall or a stop. Stop takes one action and keeps the file |
 | T11.6 | Process states what is missing, and where audio and words go, before anything is sent. A failure stays in view on every page |

@@ -337,7 +337,7 @@ fn taken<T>(root: &mut SplatRoot, result: Result<T, String>) -> Option<T> {
 
 /// A refusal stands at the foot of the page. The one that play ends lies over the grid as a result
 /// does and leads to play, so no tile moves under the pointer.
-fn refuse(root: &mut SplatRoot, why: String) {
+pub(super) fn refuse(root: &mut SplatRoot, why: String) {
     match root.app.sessions.on_screen() {
         OnScreen::Next(session)
             if matches!(
@@ -828,21 +828,19 @@ fn play_bar(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
 fn start_fight(
     root: &mut SplatRoot,
     planned: Option<Uuid>,
-    open: impl FnOnce(&mut Encounters, &Campaign),
+    open: impl FnOnce(&mut Encounters, &Campaign) + 'static,
 ) -> Result<(), String> {
-    let Some((session, started)) = root.app.fight_on_screen(planned, open)? else {
-        return Ok(());
-    };
-    planner::began(root, session);
-    let page = match root.app.page {
-        crate::Page::Screen => crate::Page::Run,
-        page => page,
-    };
+    let session = root.app.sessions.on_screen().session();
+    super::sessions::fight::start(root, session, planned, move |root, _| {
+        root.app.fight_on_screen(open)
+    })
+}
+
+pub(super) fn play_started(root: &mut SplatRoot, started: String) {
     root.pages.screen.pinned = Some(Pinned {
-        from: (page, root.app.screen.revision()),
+        from: (crate::Page::Run, root.app.screen.revision()),
         chose: Some((crate::design::ResultOrder::issue(), started, Leads::Nowhere)),
     });
-    Ok(())
 }
 
 fn listed_fight(
@@ -858,8 +856,9 @@ pub(crate) fn fight_with(root: &mut SplatRoot, fight: &StartFight) {
     if root.app.page != crate::Page::Screen {
         return root.app.start_fight_with(fight);
     }
-    let started = start_fight(root, None, |page, active| {
-        page.start_fight_with(fight, active)
+    let fight = fight.clone();
+    let started = start_fight(root, None, move |page, active| {
+        page.start_fight_with(&fight, active)
     });
     taken(root, started);
 }

@@ -3,6 +3,7 @@
 mod banner;
 pub(crate) use banner::render as render_banner;
 mod comparison;
+pub(crate) mod fight;
 mod form;
 mod header;
 mod list;
@@ -39,6 +40,7 @@ const TWO_COLUMNS_FROM: Pixels = px(640.0);
 
 #[derive(Default)]
 pub struct State {
+    fight: Option<fight::Pending>,
     pub(crate) planner: planner::State,
     /// The reason the selected note blocked other sessions on the last frame.
     waiting: Option<&'static str>,

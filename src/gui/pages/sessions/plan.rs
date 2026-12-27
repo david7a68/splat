@@ -53,7 +53,9 @@ impl Drawn {
 type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 fn go(cx: &Context<SplatRoot>, to: PlanAct) -> Press {
-    Box::new(kit::clicked(cx, move |root| root.app.plan_act(to.clone())))
+    Box::new(kit::clicked(cx, move |root| {
+        super::fight::plan(root, to.clone())
+    }))
 }
 
 /// A click that changes the plan.
@@ -1222,9 +1224,13 @@ fn fight_block(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let (fight, party, path) = with_plan(root, |sessions, _, _, plan| {
-        let path = plan.saved_runs.unique(run).map(|row| row.path.clone());
-        (sessions.played_fight(run, plan), plan.party.to_vec(), path)
+    let (fight, party, action) = with_plan(root, |sessions, _, _, plan| {
+        let action = plan.saved_runs.unique(run).map(|row| match row.standing {
+            Standing::Unfinished => PlanAct::Resume(row.target(), None),
+            Standing::Ended => PlanAct::WholeRun(row.path.clone()),
+        });
+        let fight = sessions.played_fight(run, plan);
+        (fight, plan.party.to_vec(), action)
     })?;
     let fight = match &*fight {
         Ok(fight) => fight,
@@ -1284,8 +1290,8 @@ fn fight_block(
         .on_toggle(kit::on_edit(cx, |root: &mut SplatRoot, open: &bool| {
             root.app.sessions.plan_view().show_log = *open;
         }));
-    let whole = kit::Link::new(id(format!("plan-fight-run-{key}")), "Whole run")
-        .on_click(go(cx, PlanAct::WholeRun(path?)));
+    let whole =
+        kit::Link::new(id(format!("plan-fight-run-{key}")), "Whole run").on_click(go(cx, action?));
     let line = kit::Link::new(id(format!("plan-fight-timeline-{key}")), "Timeline")
         .on_click(go(cx, PlanAct::OpenEventOnTimeline(key.to_owned())));
     let links = [log.into_any_element(), whole.into_any_element()];

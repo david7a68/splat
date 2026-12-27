@@ -388,9 +388,14 @@ fn head(
 fn start_buttons(start: &Start, changed: bool, cx: &mut Context<SplatRoot>) -> Div {
     let press = |cx: &mut Context<SplatRoot>, another: bool| {
         press(cx, move |root| {
-            if let Some(active) = root.app.campaigns.active_campaign() {
-                root.app.encounters.start(another, &active);
-            }
+            let Some(id) = root.app.encounters.open.id() else {
+                return;
+            };
+            crate::gui::pages::sessions::fight::draft(root, id, another, move |root| {
+                if let Some(active) = root.app.campaigns.active_campaign() {
+                    root.app.encounters.start(another, &active);
+                }
+            });
         })
     };
     let first = kit::Button::secondary("encounter-start", start.word)

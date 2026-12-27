@@ -1494,6 +1494,10 @@ fn the_first_free_fight_stays_with_its_directions() {
 #[test]
 fn a_planned_fight_keeps_its_day() {
     play_on_day_two("plan-fight-on-day-two", FightRoute::Plan);
+    play_on_day_two(
+        "encounters-day-after-restart",
+        FightRoute::EncountersAfterRestart,
+    );
     play_on_day_two("encounters-first-free-day", FightRoute::Encounters);
     play_on_day_two("encounters-delete-setup", FightRoute::DeleteSetup);
 }
@@ -1502,6 +1506,7 @@ fn a_planned_fight_keeps_its_day() {
 enum FightRoute {
     Plan,
     Encounters,
+    EncountersAfterRestart,
     DeleteSetup,
 }
 
@@ -1562,7 +1567,7 @@ fn play_on_day_two(window: &str, from: FightRoute) {
     };
     assert_eq!(shell.page(), Page::Run);
     let id = ready_planned_fight(&mut shell);
-    if from != FightRoute::Plan {
+    if matches!(from, FightRoute::Encounters | FightRoute::DeleteSetup) {
         assert_eq!(shell.read_app(|app| app.sessions.in_play()), Some(session));
     } else {
         shell = shell.reopen(window);
@@ -1571,6 +1576,24 @@ fn play_on_day_two(window: &str, from: FightRoute) {
     assert_eq!(shell.read_run(|run| run.id()), id);
     shell.click("Start round 1");
     shell.settle();
+    if from == FightRoute::EncountersAfterRestart {
+        assert!(
+            !timeline_events(&mut shell)
+                .iter()
+                .any(|event| event.run == Some(id)),
+            "the fight must wait for the session choice"
+        );
+        shell.expect_focus("id:fight-session-cancel");
+        shell.expect_unclipped("Resume session");
+        shell.click("Resume session");
+        shell.settle();
+        assert_eq!(shell.explicit_play(), Some(session));
+    }
+    let taken = shell.read_app(|app| {
+        let runs = app.encounters.saved_runs();
+        runs.open().unwrap().plan.clone().expect("the Day 2 line")
+    });
+    assert_eq!(taken.session, session);
     let fought = |shell: &mut Shell| {
         let events = timeline_events(shell);
         let fight = events.iter().find(|event| event.run == Some(id)).unwrap();
@@ -1633,9 +1656,18 @@ fn play_on_day_two(window: &str, from: FightRoute) {
     let carried = note_words(&mut shell);
     assert!(carried.contains(plan.lines().next().unwrap()), "{carried}");
     assert!(!carried.contains(plan.lines().nth(1).unwrap()), "{carried}");
-    if from == FightRoute::Encounters {
+    if matches!(
+        from,
+        FightRoute::Encounters | FightRoute::EncountersAfterRestart
+    ) {
         let id = waiting.expect("the Day 1 setup");
+        let next = shell.selected_session().unwrap();
+        assert_ne!(next, session);
         shell.click(action);
+        shell.expect_focus("id:fight-session-cancel");
+        assert!(!shell.read_app(|app| app.encounters.has_run()));
+        shell.click("Use Session 2");
+        assert_eq!(shell.explicit_play(), Some(next));
         assert_eq!(shell.read_run(|run| run.id()), id);
     }
 }
@@ -1804,6 +1836,12 @@ fn undo_of_a_split_checks_only_the_open_setups_session() {
         }
         let session = shell.selected_session();
         shell.click_through(&["Events", "Start fight: 2 · Shrine of Cinders"]);
+        if !owner {
+            // The new copy is the default. Keep the setup on the original plan.
+            shell.expect_focus("id:fight-session-cancel");
+            shell.click("id:fight-session-use");
+            assert_eq!(shell.explicit_play(), session);
+        }
         let run = ready_planned_fight(&mut shell);
         shell.click_through(&["Session", "Recent actions", "Undo separating Second.md"]);
         shell.settle();
@@ -1827,7 +1865,11 @@ fn undo_of_a_split_waits_for_a_fight_played_elsewhere() {
     shell.click_through(&["Events", "Start fight: 2 · Shrine of Cinders"]);
     let run = ready_planned_fight(&mut shell);
     shell.play_shown(original);
-    shell.click_through(&["Start round 1", "Fight menu", "Pause fight", "Session"]);
+    shell.click("Start round 1");
+    shell.expect_focus("id:fight-session-cancel");
+    shell.click("id:fight-session-other");
+    assert_eq!(shell.explicit_play(), Some(original));
+    shell.click_through(&["Fight menu", "Pause fight", "Session"]);
     assert!(timeline_events(&mut shell).iter().any(|event| {
         event.played_run() == Some(run)
             && event.session == Some(original)
@@ -1843,6 +1885,9 @@ fn undo_of_a_split_waits_for_a_fight_played_elsewhere() {
         "the paused fight needs this plan"
     );
     shell.click("Resume fight: 2 · Shrine of Cinders");
+    shell.expect_focus("id:fight-session-cancel");
+    shell.click("id:fight-session-other");
+    assert_eq!(shell.explicit_play(), Some(original));
     assert_eq!(shell.read_run(Run::id), run);
     shell.click_through(&[
         "Fight menu",
@@ -2014,6 +2059,40 @@ fn check_carried_setup(mut shell: Shell, setup: Uuid, other: bool) {
     check_files(&mut shell);
     shell.click("Resume fight for Shrine of Cinders");
     assert_eq!(shell.read_run(Run::id), setup);
+}
+
+#[test]
+fn a_carried_setup_waits_for_the_same_links_while_choosing_a_session() {
+    let (mut shell, setup) = carried_setup("carry-changed-choice");
+    let river = shell.selected_session();
+    let note = session_file(&mut shell);
+    let before = saved(&mut shell);
+    new_session_today(&mut shell, "Landing");
+    let landing = shell.selected_session().unwrap();
+    shell.play_shown(landing);
+    shell.open_session(river);
+    let resume = "Resume fight: Shrine of Cinders";
+    shell.click(resume);
+    shell.expect_focus("id:fight-session-cancel");
+    // A synced copy has the same plan words but no longer names this setup.
+    let changed =
+        crate::content_workspace::patch_fields(&before, &[("carried_fights", None)]).unwrap();
+    assert_ne!(before, changed);
+    fs::write(&note, &changed).unwrap();
+    check_files(&mut shell);
+    shell.click("Use Session 2");
+    assert_eq!(shell.page(), Page::Sessions, "the offered setup changed");
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    assert_eq!(shell.explicit_play(), Some(landing));
+    shell.expect_contains("Check the plan again.");
+    assert_eq!(fs::read_to_string(&note).unwrap(), changed);
+    shell.expect_no_target(resume, "this copy no longer has a carried setup");
+    shell.expect_unclipped("Start fight: Shrine of Cinders");
+    fs::write(&note, before).unwrap();
+    check_files(&mut shell);
+    shell.click_through(&[resume, "Use Session 2"]);
+    assert_eq!(shell.read_run(Run::id), setup);
+    assert_eq!(shell.explicit_play(), river);
 }
 
 #[test]
@@ -2988,6 +3067,397 @@ fn storyline_copy_keeps_the_task_destinations() {
     let task = destinations(original, &session_file(shell));
     assert_eq!(destinations(&text, &story), task);
     shell.undo_to_note(original, "Undo gives the task back");
+}
+
+fn waiting_rest(shell: &mut Shell, session: Option<Uuid>) -> String {
+    let rest = shell.update_app(|app| {
+        let rest = app.timeline.add(crate::timeline::Kind::LongRest, session);
+        app.sessions.count_rest(&mut app.timeline, &rest, true);
+        app.timeline.save();
+        rest
+    });
+    shell.settle();
+    rest
+}
+
+fn iselle_hp(shell: &mut Shell) -> i64 {
+    crate::gui::pages::run::tests::hp(shell, "Iselle Marrowind")
+}
+
+fn fight_order(shell: &mut Shell, run: Uuid) -> u64 {
+    timeline_events(shell)
+        .into_iter()
+        .find(|event| event.run == Some(run))
+        .expect("the fight is on the Timeline")
+        .played_order
+}
+
+/// The fight waits too, until the DM says which session will take new work.
+#[test]
+fn a_fight_after_restart_offers_the_waiting_session() {
+    for (name, resume) in [("fight-resume", true), ("fight-switch", false)] {
+        let mut shell = Shell::new(name, Seed::Campaign);
+        new_session_on_page(&mut shell, "Harbor");
+        let first = session_file(&mut shell);
+        let harbor = shell.selected_session();
+        shell.click_through(&["Play session", "Prep"]);
+        new_session_today(&mut shell, "Landing");
+        let second = session_file(&mut shell);
+        let landing = shell.selected_session();
+        let rest = waiting_rest(&mut shell, landing);
+        let mut shell = shell.reopen(name);
+        let files = || [&first, &second].map(|path| fs::read(path).unwrap());
+        let before = files();
+        let events = timeline_events(&mut shell);
+        let waiting =
+            |shell: &mut Shell| shell.read_app(|app| app.sessions.resume_offer().cloned());
+        let place = waiting(&mut shell).unwrap();
+        assert_eq!(Some(place.session), harbor);
+        shell.click_through(&["Encounters", "Start fight for Shrine of Cinders"]);
+        assert_eq!(shell.explicit_play(), None);
+        assert_eq!(shell.read_app(|app| app.sessions.current()), landing);
+        assert_eq!(iselle_hp(&mut shell), 38, "Landing previews the rest");
+        assert_eq!(event(&mut shell, &rest).hp_order, 0);
+        shell.expect_unclipped(Query::under("run-setup-session", "Session 2: Landing"));
+        shell.expect_contains("Session 2");
+        ready_planned_fight(&mut shell);
+        shell.click("Start round 1");
+        shell.expect_unclipped("Use Session 2");
+        shell.expect_unclipped("id:fight-session-other");
+        shell.expect_contains("Session 1: Harbor");
+        if resume {
+            shell.capture_step("plan-fight-resume__01-ask");
+        }
+        shell.press("escape");
+        assert_eq!(waiting(&mut shell), Some(place));
+        assert_eq!(timeline_events(&mut shell), events);
+        assert_eq!(files(), before);
+        assert!(shell.read_app(|app| app.running_fight().is_none()));
+        assert_eq!(iselle_hp(&mut shell), 38);
+        let (press, owner, expected) = if resume {
+            ("id:fight-session-other", harbor, 27)
+        } else {
+            ("Use Session 2", landing, 38)
+        };
+        shell.click_through(&["Start round 1", press]);
+        let fight = shell.read_run(Run::id);
+        assert_eq!(shell.explicit_play(), owner);
+        assert_eq!(shell.read_app(|app| app.timeline.run_session(fight)), owner);
+        assert_eq!(iselle_hp(&mut shell), expected);
+        let order = event(&mut shell, &rest).hp_order;
+        let started = fight_order(&mut shell, fight);
+        assert_eq!(order > 0, !resume);
+        assert!(order < started);
+        shell.press("ctrl-j");
+        shell.type_text("On the ferry.");
+        flush(&mut shell);
+        let after = files();
+        let chosen = usize::from(!resume);
+        assert!(String::from_utf8_lossy(&after[chosen]).contains("On the ferry."));
+        assert_eq!(after[1 - chosen], before[1 - chosen]);
+        assert_eq!(event(&mut shell, &rest).hp_order, order);
+        assert_eq!(timeline_events(&mut shell).len(), events.len() + 1);
+    }
+}
+
+/// A new note can become the default while a planned fight is still in Setup.
+#[test]
+fn a_planned_setup_keeps_its_session_until_round_one() {
+    let name = "plan-setup-restart";
+    let mut shell = Shell::new(name, Seed::Campaign);
+    plan_open(&mut shell, "Harbor");
+    set_plan_text(&mut shell, "- [[Shrine of Cinders]]\n");
+    let harbor = shell.selected_session();
+    let first = session_file(&mut shell);
+    shell.click("Start fight: Shrine of Cinders");
+    assert_eq!(shell.explicit_play(), None);
+    ready_planned_fight(&mut shell);
+    shell.click("Session");
+    new_session_today(&mut shell, "Landing");
+    let landing = shell.selected_session();
+    let second = session_file(&mut shell);
+    let rest = waiting_rest(&mut shell, landing);
+    assert_eq!(
+        iselle_hp(&mut shell),
+        27,
+        "Hidden setup still belongs to Harbor"
+    );
+    shell.open_session(harbor);
+    shell.click("Back to setup: Shrine of Cinders");
+    assert_eq!(iselle_hp(&mut shell), 27);
+    let mut shell = shell.reopen(name);
+    assert_eq!(shell.page(), Page::Run);
+    assert_eq!(shell.read_app(|app| app.sessions.current()), landing);
+    let before = fs::read(&first).unwrap();
+    shell.expect_unclipped(Query::under("run-setup-session", "Session 1: Harbor"));
+    shell.capture("plan-setup-preview__harbor__1200x800");
+    assert_eq!(iselle_hp(&mut shell), 27, "Harbor has no long rest");
+    shell.expect_contains("HP 27/38");
+    assert_eq!(event(&mut shell, &rest).hp_order, 0);
+    shell.click("Start round 1");
+    shell.expect_unclipped("Use Session 1");
+    shell.press("escape");
+    assert_eq!(iselle_hp(&mut shell), 27);
+    assert_eq!(event(&mut shell, &rest).hp_order, 0);
+    shell.click_through(&["Start round 1", "Use Session 2"]);
+    let run = shell.read_run(Run::id);
+    assert_eq!(shell.explicit_play(), landing);
+    assert_eq!(shell.read_app(|app| app.timeline.run_session(run)), landing);
+    assert_eq!(iselle_hp(&mut shell), 38, "Landing has a long rest");
+    let order = event(&mut shell, &rest).hp_order;
+    assert!(order > 0);
+    assert!(order < fight_order(&mut shell, run));
+    shell.press("ctrl-j");
+    shell.type_text("At the dock.");
+    flush(&mut shell);
+    assert_eq!(fs::read(first).unwrap(), before);
+    assert!(fs::read_to_string(second).unwrap().contains("At the dock."));
+
+    // Whole run is another way to resume this fight, even from the expanded event.
+    shell.click_through(&["Fight menu", "Pause fight"]);
+    // The long rest changed HP while the sheets were offline.
+    shell.expect_contains("Sync has not finished");
+    shell.capture_step("plan-setup-preview__pause");
+    shell.click("Pause now");
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    shell.click("Session");
+    shell.play_shown(harbor.unwrap());
+    shell.open_session(landing);
+    let events = timeline_events(&mut shell);
+    let event = events.iter().find(|event| event.run == Some(run)).unwrap();
+    if !shell.read_app(|app| app.sessions.agenda_open()) {
+        shell.click("Events");
+    }
+    shell.update_and_notify(|root| {
+        read_fights(&mut root.app);
+        root.app.sessions.toggle_row(event.id.clone());
+    });
+    shell.click("Whole run");
+    shell.expect_unclipped("Use Session 2");
+    shell.press("escape");
+    assert_eq!(shell.explicit_play(), harbor);
+    assert_eq!(timeline_events(&mut shell), events);
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+}
+
+/// The same two lines in two notes. The choice in Setup must not consume either plan.
+#[test]
+fn a_planned_fight_can_be_logged_in_another_session() {
+    const NAME: &str = "plan-line-in-another-session";
+    const PLAN: &str = "- [[Shrine of Cinders]] at dawn\n- [[Shrine of Cinders]] at dusk\n";
+    let mut shell = Shell::new(NAME, Seed::Campaign);
+    plan_open(&mut shell, "Harbor");
+    set_plan_text(&mut shell, PLAN);
+    let harbor = shell.selected_session();
+    let first = session_file(&mut shell);
+    new_session_today(&mut shell, "Landing");
+    set_plan_text(&mut shell, PLAN);
+    flush(&mut shell);
+    let landing = shell.selected_session();
+    let second = session_file(&mut shell);
+    let before = fs::read(&first).unwrap();
+    shell.open_session(harbor);
+    shell.click("Start fight: 2 · Shrine of Cinders");
+    shell.expect_unclipped("Use Session 1");
+    shell.click("Use Session 2");
+    let run = shell.read_run(|run| run.id());
+    ready_planned_fight(&mut shell);
+    shell.click("Session");
+    shell.open_session(harbor);
+    shell.expect_unclipped("Start fight: 1 · Shrine of Cinders");
+    shell.click("Back to setup: 2 · Shrine of Cinders");
+    let mut shell = shell.reopen(NAME);
+    assert_eq!(shell.read_run(|run| run.id()), run);
+    shell.expect_unclipped(Query::under("run-setup-session", "Session 2: Landing"));
+    shell.click_through(&["Start round 1", "Resume session"]);
+    assert_eq!(shell.read_app(|app| app.timeline.run_session(run)), landing);
+    assert!(!shell.has_text(|line| line.contains("cannot find the chosen plan line")));
+    shell.press("ctrl-j");
+    shell.type_text("A lantern on the dock.");
+    flush(&mut shell);
+    assert_eq!(fs::read(&first).unwrap(), before);
+    let logged = fs::read_to_string(second).unwrap();
+    assert!(logged.contains("A lantern on the dock.") && logged.contains(PLAN));
+    shell.click("Session");
+    for id in [harbor, landing] {
+        shell.open_session(id);
+        if !shell.read_app(|app| app.sessions.agenda_open()) {
+            shell.click("Events");
+        }
+        for n in [1, 2] {
+            shell.expect_unclipped(&format!("Start fight: {n} · Shrine of Cinders"));
+        }
+    }
+}
+
+#[test]
+fn a_plan_draft_asks_before_its_first_save() {
+    let mut shell = Shell::new("plan-draft-save", Seed::Campaign);
+    plan_open(&mut shell, "Harbor");
+    let harbor = shell.selected_session();
+    let first = session_file(&mut shell);
+    new_session_today(&mut shell, "Landing");
+    let second = session_file(&mut shell);
+    shell.open_session(harbor);
+    let files = || [&first, &second].map(|path| fs::read(path).unwrap());
+    let before = files();
+    let draft = shell.campaign().path.join("Encounters/Inner court.md");
+    shell.click_through(&["Add a fight", "New encounter"]);
+    shell.replace_in("Encounter name", "Inner court");
+    for held in [false, true] {
+        if held {
+            shell.click_through(&["Back to session", "Encounters"]);
+        }
+        shell.click("Save and start");
+        shell.expect_unclipped("Use Session 1");
+        shell.expect_unclipped("Use Session 2");
+        shell.press("escape");
+        assert_eq!(files(), before);
+        assert!(!draft.exists());
+        assert_eq!(shell.explicit_play(), None);
+        shell.expect_unclipped("Save and start");
+    }
+}
+
+/// A planned fight can belong to a different session from today's default or the one in play.
+#[test]
+fn choose_the_session_before_starting_a_planned_fight() {
+    let start = "Start fight: Shrine of Cinders";
+    let views = crate::gui::harness::layouts("plan-fight-owner", Seed::Campaign, |shell| {
+        plan_open(shell, "Harbor");
+        set_plan_text(shell, "- [[Shrine of Cinders]]\n");
+        shell.replace_in_note(
+            "## What happened\n",
+            "## What happened\n\nWe lit the lantern.\n",
+        );
+        flush(shell);
+        let harbor = shell.selected_session();
+        let first = session_file(shell);
+        new_session_today(shell, "Landing");
+        let landing = shell.selected_session();
+        let second = session_file(shell);
+        assert_ne!(harbor, landing);
+        shell.open_session(harbor);
+        assert_eq!(shell.read_app(|app| app.sessions.current()), landing);
+        let files = || [&first, &second].map(|path| fs::read(path).unwrap());
+        let before = files();
+        let events = timeline_events(shell);
+        let ask = |shell: &mut Shell| {
+            shell.click(start);
+            assert_eq!(
+                shell.page(),
+                Page::Sessions,
+                "choose the destination before opening"
+            );
+            shell.expect_focus("id:fight-session-cancel");
+            for name in ["Use Session 1", "Use Session 2"] {
+                shell.expect_unclipped(name);
+            }
+            shell.expect_contains("Session 1: Harbor");
+            shell.expect_contains("Session 2: Landing");
+        };
+        ask(shell);
+        shell.capture_layout("plan-fight-choice");
+        shell.press("escape");
+        let note = shell.expect_bounds("Note text", "the plan is still open");
+        assert_eq!(shell.explicit_play(), None);
+        assert_eq!(files(), before);
+        assert_eq!(timeline_events(shell), events);
+        assert!(!shell.read_app(|app| app.encounters.has_run()));
+        shell.play_shown(landing.unwrap());
+        shell.open_session(harbor);
+        ask(shell);
+        shell.click("id:fight-session-cancel");
+        assert_eq!(shell.explicit_play(), landing);
+        assert_eq!(files(), before);
+        ask(shell);
+        let bad = bad_fight_links(std::str::from_utf8(&before[0]).unwrap());
+        fs::write(&first, &bad).unwrap();
+        shell.click("Use Session 1");
+        assert_eq!(
+            shell.page(),
+            Page::Sessions,
+            "check the plan after the answer"
+        );
+        assert_eq!(shell.explicit_play(), landing);
+        assert!(!shell.read_app(|app| app.encounters.has_run()));
+        shell.expect_contains("carried_fights");
+        assert_eq!(timeline_events(shell), events);
+        assert_eq!(files(), [bad.into_bytes(), before[1].clone()]);
+        fs::write(&first, &before[0]).unwrap();
+        check_files(shell);
+        ask(shell);
+        shell.click("Use Session 1");
+        assert_eq!((shell.page(), shell.explicit_play()), (Page::Run, harbor));
+        assert_eq!(timeline_events(shell), events, "Setup adds nothing");
+        shell.expect_unclipped(Query::under("run-setup-session", "Session 1: Harbor"));
+        shell.expect_contains("Session 1");
+        shell.capture_layout("plan-fight-chosen");
+        let roster = shell.expect_unclipped("Initiative for Brannoch Vale");
+        ready_planned_fight(shell);
+        shell.click("Start round 1");
+        let fight = shell.read_run(Run::id);
+        assert_eq!(
+            shell.read_app(|app| app.timeline.run_session(fight)),
+            harbor
+        );
+        shell.press("ctrl-j");
+        shell.type_text("The lantern is out.");
+        flush(shell);
+        let after = files();
+        assert!(String::from_utf8_lossy(&after[0]).contains("The lantern is out."));
+        assert!(String::from_utf8_lossy(&after[0]).contains("We lit the lantern."));
+        assert_eq!(
+            after[1], before[1],
+            "the other session keeps its exact words"
+        );
+        (roster.left(), note.size.height)
+    });
+    assert!(views.compact.0 < views.desktop.0 && views.desktop.0 <= views.full_4k.0);
+    assert!(views.minimum.1 < views.narrow.1 && views.desktop.1 < views.tall.1);
+}
+
+#[test]
+fn the_fight_choice_distinguishes_identically_named_sessions() {
+    let mut shell = Shell::sized("plan-fight-folders", Seed::Campaign, 960., 640.);
+    plan_open(&mut shell, "Harbor");
+    set_plan_text(&mut shell, "- [[Shrine of Cinders]]\n");
+    flush(&mut shell);
+    let first = shell.selected_session().unwrap();
+    let other = Uuid::from_u128(701);
+    let file = session_file(&mut shell);
+    let name = crate::sessions::path_name(&file);
+    let folder = file.parent().unwrap().join("South");
+    fs::create_dir(&folder).unwrap();
+    let note = saved(&mut shell).replacen(&first.to_string(), &other.to_string(), 1);
+    let target = folder.join(&name);
+    fs::write(&target, note).unwrap();
+    shell.refresh_sessions();
+    shell.play_shown(first);
+    shell.open_session(Some(other));
+    shell.click("Start fight: Shrine of Cinders");
+    shell.expect_focus("id:fight-session-cancel");
+    shell.expect_contains(&format!("Plan · South/{name}"));
+    shell.expect_contains(&format!("Session in play · {name}"));
+    shell.capture("plan-fight-folders__choice__960x640");
+    let before = fs::read(&file).unwrap();
+    shell.click("Use plan");
+    assert_eq!(shell.explicit_play(), Some(other));
+    let run = ready_planned_fight(&mut shell);
+    shell.click("Start round 1");
+    assert_eq!(
+        shell.read_app(|app| app.timeline.run_session(run)),
+        Some(other)
+    );
+    shell.press("ctrl-j");
+    shell.type_text("The southern gate.");
+    flush(&mut shell);
+    assert!(
+        fs::read_to_string(target)
+            .unwrap()
+            .contains("The southern gate.")
+    );
+    assert_eq!(fs::read(file).unwrap(), before);
 }
 
 /// A planned fight from its setup to the first turn, with the players' totals typed in order.
