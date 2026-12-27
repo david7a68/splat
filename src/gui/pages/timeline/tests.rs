@@ -972,6 +972,14 @@ fn a_session_rename_during_an_edit_keeps_the_timeline_draft() {
     let file = format!(
         "---\ntimeline_version: 3\n---\n- Travel: **Ferry** ^a\n  - Notes: Go\n  - Session: [[{link}]]\n"
     );
+    let missing = file.replace(&format!("[[{link}]]"), "[[Session 2]]");
+    fs::write(&path, &missing).unwrap();
+    shell.update_and_notify(|root| root.app.timeline.reload());
+    shell.settle();
+    assert_eq!(event(&mut shell, "a").session, None);
+    shell.expect_contains("[[Session 2]] has no unique match. No session is linked.");
+    shell.capture("timeline-session-link__missing__1200x800");
+
     fs::write(&path, &file).unwrap();
     shell.update_and_notify(|root| root.app.timeline.reload());
     shell.settle();
@@ -1335,6 +1343,22 @@ fn journey_form_layout() {
         shell.capture_step("timeline-hits__dated-check");
 
         shell.click("Close details");
+        let watch = "7 · Nothing stirs. The watch from the old stone bridge stays on the road at night while the harbour bells call the sailors home and the last carts make their way across the marshes to the ferry at the western watchtower.";
+        edit(shell, id, |event| event.checks[1].words = watch.into());
+        shell.settle();
+        let preview = shell
+            .drawn_words()
+            .into_iter()
+            .find(|(text, _)| text.starts_with("Day 3 · 7 · Nothing stirs."))
+            .expect("the result from the matching day")
+            .0;
+        shell.capture_layout("timeline-hits__long-check");
+        shell.click(&row(id));
+        shell.expect_unclipped("Clear the check for Day 3");
+        shell.click("Close details");
+        edit(shell, id, |event| {
+            event.checks[1].words = "7 · Nothing stirs.".into()
+        });
         shell.replace_in("Search the timeline", "");
         new_session_on_page(shell, "The Crossing");
         let session = shell.selected_session().unwrap();
@@ -1367,8 +1391,16 @@ fn journey_form_layout() {
             view.size.height,
             beside && fits,
             scroll,
+            preview.chars().count(),
+            preview.ends_with("western watchtower."),
         )
     });
+    let shown = sizes.map(|view| view.6);
+    assert!(
+        shown.compact < shown.desktop && shown.desktop < shown.full_4k,
+        "{shown:?}"
+    );
+    assert!(sizes.full_4k.7, "the whole result on the widest screen");
     assert!(sizes.compact.0 < sizes.compact.1, "Roll all fits its words");
     assert!(sizes.compact.1 < sizes.desktop.1);
     assert!(sizes.minimum.2 > sizes.narrow.2 && sizes.compact.2 > sizes.desktop.2);
@@ -2921,6 +2953,22 @@ fn the_timeline_at_each_window_size() {
             event.notes = "- A watch by the [[Well of gravel|well]].\n".repeat(100);
         });
         shell.capture_layout("timeline-layout");
+        if shell.size().width >= px(1920.) {
+            shell.expect_unclipped("Place this event after");
+        }
+        let places = |shell: &mut Shell| {
+            let drawn = shell.drawn_words();
+            [(5, "Low Quay"), (4, "The bell tower"), (3, "Low Quay")]
+                .into_iter()
+                .all(|(from_end, place)| {
+                    let key = row(&events[events.len() - from_end]);
+                    let at = shell.expect_bounds(&key, "the event with a place");
+                    drawn
+                        .iter()
+                        .any(|(words, text)| words == place && at.contains(&text.center()))
+                })
+        };
+        let mut complete = places(shell);
         let facts = [
             "8 hours".to_owned(),
             format!("{} Full starting HP", crate::design::icons::OK),
@@ -2964,6 +3012,7 @@ fn the_timeline_at_each_window_size() {
             let (_, title) = title.unwrap_or_else(|| panic!("a title: {drawn:?}"));
             assert!(title.size.width > px(150.), "the title has room: {drawn:?}");
             shell.capture_step("timeline-length__beside-lookup");
+            complete &= places(shell);
             shell.click("Close Lookup");
             shell.resize(1200., 800.);
         }
@@ -2981,6 +3030,7 @@ fn the_timeline_at_each_window_size() {
             reading,
             search,
             whole,
+            complete,
         );
         // The last row fits exactly until a press on the row above adds the warning.
         shell.press("enter");
@@ -3019,6 +3069,25 @@ fn the_timeline_at_each_window_size() {
     assert!(views.minimum.1 < views.narrow.1);
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.tall.1);
     assert!(views.full_4k.0 > views.compact.0);
+    let notes = views.map(|view| view.0);
+    let places = views.map(|view| view.7);
+    assert!(
+        notes.compact < notes.desktop && notes.desktop < notes.tall,
+        "long Notes use the free height, {notes:?}, places {places:?}"
+    );
+    assert!(
+        [
+            places.minimum,
+            places.narrow,
+            places.compact,
+            places.desktop,
+            places.tall,
+            places.full_4k
+        ]
+        .into_iter()
+        .all(|whole| whole),
+        "linked and plain places, also beside Lookup, {places:?}"
+    );
 }
 
 /// The DM or a sync moves Timeline.md while the page asks which version to keep.

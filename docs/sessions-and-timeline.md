@@ -638,7 +638,8 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
 - When you edit `Timeline.md` by hand, line up the field markers under each event. Splat keeps their
   indent. A new field lines up with the first one. If you delete a session, a hand-written
   **Session** link stays in the event. You can still save other edits. Restore the session and
-  the link can find it on the next save. If you rename the file and break the link, or the link
+  the link can find it on the next save. Undo of an edit that kept that link also keeps the
+  session it found. If you rename the file and break the link, or the link
   points to a different session during an edit, Splat keeps your draft. Check the link and the
   file name before you retry.
 - **Notes** can hold code between code marks (three backticks). Splat keeps the indent and empty
