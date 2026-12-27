@@ -340,6 +340,7 @@ Read the part's doc comment and its callers. See
 | Show matches beside a search on the page | [`Hosted::suggestions`](../src/gui/kit/picker.rs) for picker rows or [`layer::suggestions`](../src/gui/kit/layer.rs) for a list with its own commands. The list yields to menus and dialogs | Supply the search or its group as the focus owner. Keep the words and selected row while the list is hidden |
 | Drag an object | [`drag::source`](../src/gui/kit/drag.rs) shows a chip. `drag::in_place` leaves the moving object visible on its own | Choose the payload and draw the object where it will land |
 | Add a result from a list | [`Button::row_add`](../src/gui/kit/button.rs) keeps a quiet plus and Add visible on every row | Name the target and handle the press |
+| Check that a whole control is visible | [`kit::fully_visible`](../src/gui/kit/mod.rs) checks all four edges against the current view, including at fractional display scales | Measure the part that must be visible during prepaint |
 | Restore a visible control | [`focus::restore_if_visible`](../src/gui/kit/focus.rs) gives a Tab stop the keyboard only when the whole control is in view | Set the fallback focus and request the stop for one frame |
 | Jump by letters | [`focus::type_ahead`](../src/gui/kit/focus.rs) goes to the row that starts with the letters typed within a second (`pr` for Prone), or whose name after its kind does (`ash` for `Package · Ashen Marches`). One letter again and again cycles through its rows. A choice, a move or another list starts a new word. It consumes unmatched letters and digits | Supply each row’s words and focus handle |
 | Record a physical roll | [`field::roll`](../src/gui/kit/field.rs) names the field and `field::roll_label` changes Roll to Use roll when filled | Supply the table or check, range, typed result and press |
@@ -537,7 +538,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Reveal (`reveal`) | `reveal::revealed(element, Option<Align::{Least, Top}>)`, `reveal::reveal(align)`, `reveal::ask(bounds, align, window, cx)` | Bring a row into view, for one frame, in the kit scroll around it. See [Motion and scrolling](#motion-and-scrolling) |
 | Die (`d20`) | `d20::turn(id, Option<Natural>, window, cx)`, `d20::die(face, turn)`, `d20::color(face)` | A line icon of 24 px with the number in it: gold for a natural 20, muted for a natural 1. Its outline starts at the text edge. The accessible name of the line says `Natural 20` |
 | Motion (`motion`) | `motion::follow(id, &who, place, Length, begin, window, cx)`, `motion::tint(id, &what, sign, window, cx)`, `motion::entries(id, owner, keys, window, cx)`, `motion::less(bool, cx)` | Where to draw a thing on its way to its place, how strong the tint of a change still is, and how far each new row of a small list is open. See [Motion and scrolling](#motion-and-scrolling) |
-| Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)`, `focus::restore_if_visible(&FocusHandle, window, cx)`, `focus::cut_past_ring(element)` | A Tab stop draws the ring and brings the control into view. Restore a visible stop to keep the scroll position. The ring of a link starts `XS` before its words, and that of a quiet button `S`. A scroll column and a list of the kit leave this room (`scroll::EDGE_ROOM`). A box of your own that cuts wide content uses `cut_past_ring`, with links and `flush` buttons only |
+| Focus (`focus`) | `kit::fully_visible(bounds, window)`, `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)`, `focus::restore_if_visible(&FocusHandle, window, cx)`, `focus::cut_past_ring(element)` | A Tab stop draws the ring and brings the control into view. Restore a visible stop to keep the scroll position. A whole control can touch any edge. An empty or partly hidden control cannot take focus on return. The ring of a link starts `XS` before its words, and that of a quiet button `S`. A scroll column and a list of the kit leave this room (`scroll::EDGE_ROOM`). A box of your own that cuts wide content uses `cut_past_ring`, with links and `flush` buttons only |
 | Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button takes back its named step. Both keys compare the next steps in the store table. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
 | Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `NoteEditor::find`, or with `find::searched(find, reader)` around all that a reader draws. In it, `find::line(row)` makes the labels of a row one line, and `find::fold(find, id, open, text)` holds a text that opens while `FindHandle::holds(id)` | Share a `FindHandle` across the documents of one pane. Keep no list of words for Find: in `searched`, each label and each document gives Find the words that it draws, and marks them where they stand. A marked passage skips blank lines. A selection includes the line breaks. Find draws a heavier line with short ends below each match within a passage. The current match has a line above it instead of the short ends. Both show through a selection. Two copies of one reader need a fold key of their own. While the input method composes text in either field, Escape and Enter issue no Find or Replace command. If a roll changes or disappears, the menu returns the keyboard to the field that had it. So does choosing a preview or a roll outside combat. In Replace with, the first Enter leaves the note alone unless the DM edits the field or leaves it first. Escape from the menu leaves Replace ready to use. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
@@ -5738,9 +5739,11 @@ the banner, the rail and the session list draw their icon and words from it.
   next step. When Splat cannot check the file, say so on every page and tell the DM where to look.
 - `Recording saved` and `Processed` leave the rail once their row is on screen. A failure, a stop and a cancel
   stay until the DM acts on that recording, dismisses the message or starts its next job. An act on one
-  recording ends only its own messages.
+  recording ends only its own messages. Opening a text or a marked event hides that recording’s temporary
+  success. It stays in **Recent actions**.
 - Below every page, one banner holds what cannot wait: a stopped recorder or job whose row is not on screen, and
-  drafts that need a choice. It takes at most a third of the window and then scrolls.
+  drafts that need a choice. A recording alert stays until the row shows its status and recovery controls.
+  The banner leaves the list where the DM put it. It takes at most a third of the window and then scrolls.
 
 ### Processing and results
 
@@ -5772,8 +5775,9 @@ the banner, the rail and the session list draw their icon and words from it.
   keeps the time of the part. Earlier and Later step through the parts. Find (Ctrl+F) searches all parts. The
   summary offers `Add to notes`. Say that the text was written automatically and needs a check against the DM's
   memory. While that recording is processing, show `Processing` and block `Add to notes`. When the job
-  ends, even after a failure, refresh its open result near the same time. If that result is gone, show its
-  row. Keep other recordings’ places. Check the summary again before adding it.
+  ends, even after a failure, refresh its open result near the same time. When the DM returns to another
+  result, restore its own time even if the parts changed. If the open result is gone, show its row.
+  Keep other recordings’ places. Check the summary again before adding it.
 
 ## Settings
 
@@ -5855,8 +5859,9 @@ apply](#how-settings-apply) for saving.
   input applies to the next recording. While recording, say beside `Check input` that the DM must stop
   before testing or switching the input.
 - **Speech service** and **Transcript and summary** each have a service, an address, a model and a key, side by
-  side when both columns fit. For a service that Splat knows, the address and the model stay closed in one line
-  that gives both. The line is open for another service and while one of the two is blank.
+  side when both columns fit. For a known service, **Address and model** starts closed and shows the
+  host and model. For Codex, **Model** shows the model alone. The section opens for **Another service**
+  or a missing required address or model.
   Keep the address and model of each service while the DM changes the choice. A
   field that processing needs says so below itself.
 - **Keys.** Keep one key for each purpose, service and address in the system's key store, never in the settings

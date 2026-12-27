@@ -88,7 +88,7 @@ pub use recap::LastTimeView;
 use recap::{excerpt_source, recorded_events, words_to_read};
 pub(in crate::sessions) use recap::{plain_words, written_prose};
 pub use recordings::{
-    Live, Notice, ProcessBlock, Reading, RecordRequest, clock, processing_llm,
+    Live, Notice, ProcessBlock, Reading, ReadingScroll, RecordRequest, clock, processing_llm,
     recording_destination,
 };
 pub use rewards::{RewardOffer, RewardRow, RewardStatus, RunRewards};
@@ -281,6 +281,8 @@ pub struct Sessions {
     timeline_links: Option<links::TimelineLinks>,
 
     pub recordings: Vec<Recording>,
+    /// Recording rows whose status and recovery controls were in the last frame.
+    pub recording_rows: Rc<std::cell::RefCell<HashSet<PathBuf>>>,
     pub recordings_error: Option<String>,
     pub live: Option<Live>,
     pub asks_to_record: bool,
@@ -1636,6 +1638,23 @@ mod tests {
         // Reprocessing may drop a previous review entirely.
         let review = Made::Review.path(&recording);
         fs::write(&review, "Old review.").unwrap();
+        page.read_made(&recording, Made::Review);
+        // A new review and transcript arrive together. The hidden transcript
+        // keeps its own time, even when the old part number no longer exists.
+        fs::write(&review, "New review.").unwrap();
+        write(
+            3,
+            "## 00:00:00\nDusk.\n## 00:04:00\nRain.\n## 00:10:00\nNight.",
+        );
+        ends(&mut page, &recording, Ok(None));
+        assert_eq!(&*page.reading.as_ref().unwrap().body, "New review.");
+        page.read_made(&recording, Made::Transcript);
+        assert_eq!(page.reading.as_ref().unwrap().part, 2);
+        page.read_made(&recording, Made::Review);
+        write(3, "## 00:00:00\nDusk.\n## 00:09:00\nNight.");
+        ends(&mut page, &recording, Ok(None));
+        page.read_made(&recording, Made::Transcript);
+        assert_eq!(page.reading.as_ref().unwrap().part, 1);
         page.read_made(&recording, Made::Review);
         fs::remove_file(&review).unwrap();
         ends(&mut page, &recording, Ok(None));

@@ -81,7 +81,8 @@ fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot
                 words.push_str("Record again starts a new file.");
                 let label = "Record again";
                 let button = kit::Button::primary(id(0, label), label).density(Density::Read);
-                restart = Some(super::session::restart(root, live, button, cx));
+                let menu = "banner-record-again";
+                restart = Some(super::session::restart(root, live, menu, button, cx));
             }
             Err(reason) => {
                 words.push_str(reason);

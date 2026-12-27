@@ -469,6 +469,7 @@ fn question(message: kit::Message) -> gpui::Div {
 pub(super) fn restart(
     root: &SplatRoot,
     live: &Live,
+    menu: &'static str,
     button: kit::Button,
     cx: &Context<SplatRoot>,
 ) -> kit::MenuButton {
@@ -492,7 +493,7 @@ pub(super) fn restart(
             cx.notify();
         }));
     let message = consent(kit::Tone::Warning, words, cx).action(start);
-    kit::MenuButton::popover("record-again", button, question(message))
+    kit::MenuButton::popover(menu, button, question(message))
 }
 
 fn record_question(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {

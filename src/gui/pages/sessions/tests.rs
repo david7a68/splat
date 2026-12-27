@@ -5285,6 +5285,141 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
     assert_eq!(note_words(&mut shell), draft);
 }
 
+/// The list can be open while its recording is out of sight. Only the DM moves the list.
+#[test]
+fn hidden_recordings_keep_recovery_in_reach() {
+    let start = |shell: &mut Shell| {
+        new_session_on_page(shell, "Night watch");
+        shell.update_app(|app| app.processing.simulate_keys());
+        shell.click_through(&["Record", "Start recording"]);
+        let (recording, menu) = first_recording(shell);
+        for day in 1..=18 {
+            let other = recording.with_file_name(format!("2000-11-{day:02} 19-00.wav"));
+            std::fs::write(other, crate::recording::wav_bytes(&[100])).unwrap();
+        }
+        shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
+        shell.choose_menu("Left panel view", "Recordings");
+        menu
+    };
+    let scroll_away = |shell: &mut Shell, menu: &str| {
+        let at = shell.expect_unclipped(menu).center();
+        let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-640.)));
+        shell.scroll(at, down, gpui::Modifiers::control());
+        let (row, view) = Query::from(menu).control();
+        assert!(
+            row.bottom() < view.top(),
+            "the first recording is above the view"
+        );
+        row.top()
+    };
+    let visible = crate::gui::harness::layouts("recording-away", Seed::Campaign, |shell| {
+        let menu = start(shell);
+        let top = scroll_away(shell, &menu);
+        recorder_health(shell, Health::Stalled);
+        let again = "id:banner-0-Record again";
+        shell.capture_layout("recording-away-stalled");
+        shell.expect_unclipped(again);
+        let (row, view) = Query::from(menu.as_str()).control();
+        assert_eq!(row.top(), top, "the stall did not scroll the list");
+        let rows = crate::gui::kit::probe::whole_targets("id:recording-menu-button-", view);
+        shell.click(again);
+        expect_consent(shell);
+        if shell.size().width == px(960.) && shell.size().height == px(640.) {
+            shell.capture_step("recording-away__consent");
+        }
+        shell.press("escape");
+        shell.click("id:rail-recording");
+        shell.capture_layout("recording-away-revealed");
+        shell.expect_unclipped(&menu);
+        let restart = shell.target_starting("Record again:");
+        shell.expect_unclipped(&restart);
+        shell.expect_no_target(again, "the row now offers recovery");
+        shell.press("ctrl-shift-r");
+        let (_, menu) = first_recording(shell);
+        let top = scroll_away(shell, &menu);
+        fail_recording_review(shell, "The service is busy.");
+        shell.capture_layout("recording-away-failed");
+        shell.expect_unclipped("Open in Session");
+        assert_eq!(Query::from(menu.as_str()).control().0.top(), top);
+        shell.click("Open in Session");
+        shell.expect_unclipped(&menu);
+        shell.expect_no_target("Open in Session", "the failed row is back in view");
+        rows
+    });
+    assert!(
+        visible.minimum > 0 && visible.minimum < visible.narrow,
+        "{visible:?}"
+    );
+    assert!(
+        visible.compact < visible.desktop && visible.desktop < visible.full_4k,
+        "{visible:?}"
+    );
+
+    // At fractional display scales a whole row can have a fractional height.
+    let partly_hide = |shell: &mut Shell, menu: &str, control: &str| {
+        let at = shell.expect_unclipped(control).center();
+        let (_, view) = Query::from(menu).control();
+        let down = gpui::ScrollDelta::Pixels(gpui::point(px(0.), view.top() - at.y));
+        shell.scroll(at, down, gpui::Modifiers::control());
+        let (button, _) = Query::from(control).control();
+        let (_, view) = Query::from(menu).control();
+        assert!(
+            button.top() < view.top() && view.top() < button.bottom(),
+            "{button:?} must cross the top of {view:?}"
+        );
+    };
+    // The rail retires successes on the next disk check. The test clock
+    // stands still between actions, including while the list scrolls.
+    let refresh = |shell: &mut Shell| {
+        shell.advance_clock(std::time::Duration::from_secs(1));
+        shell.settle();
+    };
+    for percent in [150, 125] {
+        let mut shell = Shell::new("recording-away", Seed::Campaign);
+        shell.zoom(percent as f32 / 100.);
+        let menu = start(&mut shell);
+        partly_hide(&mut shell, &menu, &menu);
+        shell.press("ctrl-shift-r");
+        let (_, menu) = first_recording(&mut shell);
+        let (button, view) = Query::from(menu.as_str()).control();
+        assert!(button.top() < view.top() && view.top() < button.bottom());
+        let rail = "id:rail-recording";
+        refresh(&mut shell);
+        shell.expect_unclipped(rail);
+        let status = shell.read_app(|app| app.sessions.clip_line().unwrap().1);
+        assert_eq!(status, "Recording saved");
+        shell.capture_step(&format!("recording-scale-{percent}__saving-partial"));
+        shell.click(rail);
+        refresh(&mut shell);
+        shell.expect_unclipped(&menu);
+        shell.capture_step(&format!("recording-scale-{percent}__saved"));
+        shell.expect_no_target(rail, "the whole saved row is visible");
+
+        scroll_away(&mut shell, &menu);
+        shell.expect_no_target(rail, "leaving the row does not bring the success back");
+        fail_recording_review(&mut shell, "The service is busy.");
+        shell.expect_unclipped("Open in Session");
+        shell.click("Open in Session");
+        shell.expect_unclipped(&menu);
+        let resume = shell.target_starting("Continue processing:");
+        shell.expect_unclipped(&resume);
+        shell.capture_step(&format!("recording-scale-{percent}__failed"));
+        shell.expect_no_target("Open in Session", "the recovery control is visible");
+
+        // The banner returns if only part of the recovery button is visible.
+        shell.resize(960., 640.);
+        partly_hide(&mut shell, &menu, &resume);
+        shell.expect_unclipped("Open in Session");
+        shell.capture_step(&format!("recording-scale-{percent}__partial"));
+        shell.click("Open in Session");
+        shell.expect_unclipped(&menu);
+        let (button, _) = Query::from(resume.as_str()).control();
+        let (_, view) = Query::from(menu.as_str()).control();
+        assert!(crate::gui::kit::probe::layout::unclipped(button, view));
+        shell.expect_no_target("Open in Session", "the complete recovery control is back");
+    }
+}
+
 /// The note, its folder or the WAV changes: Stop stays in reach and no byte is lost.
 #[test]
 fn a_live_recording_survives_outside_changes() {
@@ -5602,6 +5737,40 @@ fn process_read_and_add_markers() {
     std::fs::write(&summary, good).unwrap();
     shell.click("Try again");
     shell.expect_unclipped("Add to notes");
+
+    // Reprocessing can split a part while the DM is reading a different result.
+    shell.click("Back to recordings");
+    shell.update_and_notify(|root| review_job(root, 5));
+    shell.click_through(&["Transcript", "Go to a time", "2 of 2 · 00:10:00"]);
+    shell.expect_contains("First watch.");
+    shell.click_through(&["Recording view", "Raw transcript"]);
+    shell.expect_contains("The party held the bridge.");
+    let revised =
+        "## 00:00:00\nBefore.\n## 00:04:00\nAt the ford.\n## 00:11:00\nThe watch changed.\n";
+    std::fs::write(&marked, revised).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.simulate_job_end(Ok(None)));
+    shell.expect_contains("The party held the bridge.");
+    shell.click_through(&["Recording view", "Transcript"]);
+    shell.capture("recording__11-return-to-time__1200x800");
+    shell.expect_contains("The watch changed.");
+    shell.expect_contains("3 of 3 · 00:11:00");
+
+    // Returning to the same part keeps the scroll and ends the new success.
+    shell.click("Back to recordings");
+    write(&mill, ford);
+    shell.update_and_notify(|root| review_job(root, 5));
+    shell.click("Transcript");
+    shell.type_in("Find in recording", "ferry");
+    shell.click("Go to match");
+    assert!(drawn(&mut shell, "The ferry arrived."));
+    shell.click_through(&["Recording view", "Raw transcript"]);
+    shell.expect_contains("The party held the bridge.");
+    shell.update_and_notify(|root| root.app.sessions.simulate_job_end(Ok(None)));
+    shell.expect_contains("is processed.");
+    shell.click_through(&["Recording view", "Transcript"]);
+    assert!(drawn(&mut shell, "The ferry arrived."));
+    shell.capture("recording__12-return-to-line__1200x800");
+    assert!(!shell.has_text(|words| words.contains("is processed.")));
 }
 
 /// Process again and Delete take only the files that the DM saw.
@@ -5618,10 +5787,26 @@ fn a_synced_summary_survives_process_again_and_delete() {
     let summary = crate::processing::summary_path(&recording);
     let read = || std::fs::read_to_string(&summary).unwrap();
     shell.expect_contains("“Session 1: The Bridge” is processed.");
+    // Reading another recording leaves this result and its history alone.
+    let other = recording.with_file_name("Earlier.wav");
+    let previous = crate::processing::summary_path(&other);
+    std::fs::write(&previous, "At the old crossing.").unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
+    let view = crate::sessions::Made::Summary as usize;
+    shell.click(&format!("id:recording-read-{}-{view}", other.display()));
+    shell.expect_contains("At the old crossing.");
+    shell.expect_contains("“Session 1: The Bridge” is processed.");
+    shell.click("Back to recordings");
+    std::fs::remove_file(previous).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
     // The DM can read the previous result while the new one is being made.
     let draft = note_words(&mut shell);
     shell.update_and_notify(|root| review_job(root, 5));
     shell.click("Summary");
+    assert!(!shell.has_text(|words| words.contains("is processed.")));
+    shell.click("Recent actions");
+    shell.expect_contains("“Session 1: The Bridge” is processed.");
+    shell.press("escape");
     shell.click("Add to notes");
     shell.expect_note(&draft, "an earlier result cannot be added while processing");
     let revised = "The revised recap.";
@@ -5687,6 +5872,9 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     shell.capture("recording__06-failed-elsewhere__1200x800");
     shell.click("Open in Session");
     assert_eq!(shell.selected_session(), Some(first));
+    shell.click("Raw transcript");
+    shell.expect_contains("Processing “Session 1: Failed processing” failed.");
+    shell.click("Back to recordings");
     // The DM wrote a summary while the job waited. It stays.
     let summary = crate::processing::summary_path(&clip);
     let own = "---\nsummary_model: \"test\"\n---\n\nThe DM’s own recap.\r\n";
@@ -7003,10 +7191,13 @@ fn the_page_uses_the_window() {
         shell.press("escape");
         shell.choose_menu("Left panel view", "Recordings");
         shell.click(&process);
+        shell.expect_contains("is processed.");
         let (recording, _) = first_recording(shell);
         shell.click(&format!("id:marker-at-{}-0", recording.display()));
         shell.expect_unclipped("Add to Timeline: Wolves at the bridge (0)");
         shell.capture_layout("session-marker");
+        let success = |shell: &mut Shell| shell.has_text(|words| words.contains("is processed."));
+        let covered = success(shell);
         shell.click("Back to recordings");
         let files = shell.target_starting("Working files of ");
         shell.expect_unclipped(&files);
@@ -7017,6 +7208,10 @@ fn the_page_uses_the_window() {
         shell.click("Transcript");
         shell.expect_unclipped("Recording text");
         shell.capture_layout("session-transcript");
+        assert!(
+            !covered && !success(shell),
+            "opening a marked event ends its recording’s temporary success"
+        );
         let rows = shell
             .visible_words()
             .filter(|text| text.starts_with("Lantern line"))
