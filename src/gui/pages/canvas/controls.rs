@@ -649,12 +649,26 @@ fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<Strin
     let state = &root.pages.canvas;
     let tab = state.tab()?;
     let &(id, ref display) = tab.compact.as_ref()?;
-    let act = state.active.acts.of(tab.key())?;
-    if act.id != id || act.refused.is_some() || tab.acted != Some(tab.board.revision()) {
+    let acts = &state.active.acts;
+    let act = if matches!(display, super::Compact::Discard(_)) {
+        // Outside the toolbar the draft stays in Recent actions, without a new message.
+        if matches!(state.mode, Mode::Form(_) | Mode::Destination { .. })
+            || acts.changed_since(&tab.key(), id)
+        {
+            return None;
+        }
+        acts.newest_first().find(|act| act.id == id)?
+    } else {
+        if tab.acted != Some(tab.board.revision()) {
+            return None;
+        }
+        acts.of(tab.key())?
+    };
+    if act.id != id || act.refused.is_some() {
         return None;
     }
     match display {
-        super::Compact::Move => Some((id, Some(act.undo.clone()?))),
+        super::Compact::Move | super::Compact::Discard(_) => Some((id, Some(act.undo.clone()?))),
         super::Compact::Created(card, creation) => {
             // The placement already knows the card while World is indexing its new file.
             let files = &root.app.world_page.files;
@@ -692,11 +706,11 @@ fn card_controls(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div
     row.children((!picking).then(|| card_picker(root, false, cx)))
 }
 
-fn undo_move(root: &SplatRoot, narrow: bool, cx: &Context<SplatRoot>) -> Option<kit::Button> {
+fn toolbar_undo(root: &SplatRoot, narrow: bool, cx: &Context<SplatRoot>) -> Option<kit::Button> {
     let (id, Some(label)) = compact(root)? else {
         return None;
     };
-    let button = kit::Button::quiet("canvas-undo-move", if narrow { "" } else { "Undo" })
+    let button = kit::Button::quiet("canvas-toolbar-undo", if narrow { "" } else { "Undo" })
         .compact()
         .name(label.clone())
         .hint(label);
@@ -902,7 +916,7 @@ pub(super) fn render(
         index_cards(root);
     }
     let cards = card_controls(root, cx);
-    let undo = undo_move(root, narrow, cx);
+    let undo = toolbar_undo(root, narrow, cx);
     let scale = root.pages.canvas.viewport().scale();
     let controls = kit::v_flex().gap(XS).flex_none();
     let head = head.child(menu);

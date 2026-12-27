@@ -2759,7 +2759,12 @@ The note card menu has **Copy note** (the full Markdown with unsaved edits), **C
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Give the card name or
 the number of cards and count the arrows in the result. Show only the last result for each canvas.
-For a move, put Undo beside **Find a card** or the zoom controls so the board keeps its height. When a new note and its
+For a move or a discarded text card draft, put Undo beside **Find a card** or the zoom controls.
+Keep the board’s height and the words on a selected card clear while the DM compares cards in the list.
+When a form takes the place of the toolbar, show the draft action in a message. After a change to
+this canvas or a switch to another one, keep the draft in **Recent actions** without showing its
+message again. The named Undo restores the draft without undoing later edits.
+When a new note and its
 card share an Undo, show the creation result once. Keep the separate card Undo after an edit.
 Ctrl+Z and Ctrl+Shift+Z step through the campaign history, including earlier moves on the same board.
 Undo and Redo exchange the whole canvas file. Check each path for the expected words or absence,

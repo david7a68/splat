@@ -648,6 +648,13 @@ impl<W: ?Sized> Acts<W> {
         self.here.iter().find(|a| a.id == id).map(Step::applied)
     }
 
+    /// A dismissed or replaced result can still be the latest change to an object.
+    pub fn changed_since(&self, object: &str, id: ResultOrder) -> bool {
+        self.here
+            .iter()
+            .any(|act| act.id > id && act.object == object && act.applied())
+    }
+
     /// A draft step already changed the words. Keep its named result in step without
     /// running the action again or giving the same Redo to the window.
     pub fn draft_stepped(&mut self, id: ResultOrder, back: bool) {
