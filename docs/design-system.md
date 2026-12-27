@@ -2261,8 +2261,8 @@ and Undo. Name the file, block `Save tracker` and make `Open note` the main acti
 the form opens. Offer the same link when Delete or Undo cannot change the block.
 With notes but none in play, also offer `Campaign → Rules and runs`.
 Name unsaved switches in Trackers and point to `Save run settings`. Keep the saved rules in play until Save.
-When `Campaign.md` or `Trackers.md` cannot be read, name the file, show no tracker and offer `Try again` and
-`Show file` for the second. If the warning hides an edited value, show the tracker, the number as
+When the campaign file, its list of house rules in play or `Trackers.md` cannot be read, name the file
+and show no tracker. Offer `Try again` and `Show file` for `Trackers.md`. If the warning hides an edited value, show the tracker, the number as
 entered and whether closing Trackers will try to save it. `Try again` reads the file. A refused
 write still needs Enter in the field.
 When the ledger contains invalid UTF-8, ask the DM to save it as UTF-8. Leave the whole file unchanged.
@@ -2554,19 +2554,30 @@ applies only without a campaign party, but the DM can edit it at any time. Its s
 disabled while the box is off, and keep the last size and level when the DM switches it off and on. While it is
 on, both numbers must be valid to save.
 
-Say once above the fields why the page is locked. Choices in `Campaign.md` that Splat could not read show above
-both columns, and Save replaces them when it can. If `Rules/Encounter Initiative.md` holds another note,
-has a duplicate ID or cannot be read or repaired, name the affected files. Save keeps the initiative choice
-and the files as they are. The DM can save other settings. An initiative edit keeps the whole draft pending
-until the DM fixes the rule. For an empty file, plain Markdown or another note, ask the DM to restore the
-rule or move the file. For a damaged rule or duplicate ID, point to Library.
+Say once above the fields why the page is locked. Choices that Splat could not read from the campaign
+file show above both columns. Save replaces them when it can. If `Rules/Encounter Initiative.md` belongs
+to another campaign, holds another note, has a duplicate ID or cannot be read or repaired, name the
+affected files. Save keeps the initiative choice and the files as they are. The DM can save other settings.
+An initiative edit keeps the whole draft pending until the DM fixes the rule. For an empty file, plain
+Markdown or another note, ask the DM to restore the rule or move the file. For a damaged rule or duplicate
+ID, point to Library.
 Compare the draft with the rule once Splat can read it again. When the file
 changed the same rule after the DM's edit, Save waits for `Keep my changes` or Discard. The reason that a
 house rule note cannot be made stands beside its button.
 
+In a conflict, name the sources of the current values. For initiative, name the selected rule note and
+its package when it has one, or say when the default rule applies. For other settings, name the current
+campaign file. Name both sources if both conflict. Use the campaign file name in the link to edit an
+unread choice and any refusal to change the list of house rules in play.
+If Splat cannot read `splat_in_play`, name the field and show dashes in the locked switches.
+Keep the list as written and block making a house rule note. The DM can save other settings.
+An unsaved switch keeps the whole draft pending until the list can be read again.
+When both fallback party numbers have duplicate properties, name both in one message.
+
 If a selected initiative rule has a bad parameter, name the file, the parameter and its value. Keep the
 choice. Show `Unavailable` and dashes in the locked initiative controls. The DM can still change other
-settings. Starting a new fight or carrying over a plan line that can name a fight waits for the repair.
+settings. If an initiative edit is pending, say that the rule needs a repair before Save.
+Starting a new fight or carrying over a plan line that can name a fight waits for the repair.
 A saved fight keeps its own initiative and can resume. Show the current choices after the next read.
 
 ### Link and folder
@@ -2576,7 +2587,7 @@ D&D Beyond, then Session folder. The second holds the folders for runs, encounte
 comes after both. Each block has its heading with its state and one action, its field with help, its save row,
 and its own messages below. So a refusal or a warning never moves the field that it is about. The reason of a
 failed change of the session folder stays until the DM changes the field, presses again or discards. A read of
-the folder does not clear it.
+the folder does not clear it. Technical details, folder errors and conflicts name the current campaign file.
 
 `Rename` acts in place, as in [Settings](#campaigns). Ctrl+S saves the form that has the focus. Only the form
 that owns the key has a primary Save. An unsaved folder or rule leaves the other forms open, but the campaign

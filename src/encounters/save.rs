@@ -51,8 +51,7 @@ impl Doc<Team> {
             if let Some(path) = files.claiming(self.id).first() {
                 return Err(format!("{path} already uses this group’s identity."));
             }
-            let folder = snapshot.options.group_folder.as_str();
-            let folder = CombatFolder::Groups.note_directory(campaign, folder)?;
+            let folder = snapshot.note_directory(campaign, CombatFolder::Groups)?;
             self.path = note_path_for(&campaign.path, &folder, &self.name, but)?;
         }
         snapshot.check_destination(&self.path)
@@ -89,8 +88,7 @@ impl Encounter {
             if let Some(path) = files.claiming(self.id).first() {
                 return Err(format!("{path} already uses this encounter’s identity."));
             }
-            let folder = snapshot.options.encounter_folder.as_str();
-            let folder = CombatFolder::Encounters.note_directory(campaign, folder)?;
+            let folder = snapshot.note_directory(campaign, CombatFolder::Encounters)?;
             self.path = note_path_for(root, &folder, &self.name, &BTreeSet::new())?;
         }
         snapshot.check_destination(&self.path)?;
@@ -151,6 +149,15 @@ thread_local! {
 }
 
 impl Snapshot {
+    pub(super) fn note_directory(
+        &self,
+        campaign: &Campaign,
+        kind: CombatFolder,
+    ) -> Result<String, String> {
+        let words = kind.value(&self.options).as_str();
+        kind.note_directory(campaign, &self.campaign_path, words)
+    }
+
     pub(super) fn check_destination(&self, path: impl AsRef<Path>) -> Result<(), String> {
         let folder = self
             .catalogue
@@ -227,6 +234,7 @@ impl Encounters {
         let (document, catalogue) = Catalogue::load_with_document(&modules, &campaign)?;
         let same = self.snapshot.as_ref().is_some_and(|snapshot| {
             snapshot.catalogue.revision() == catalogue.revision()
+                && snapshot.campaign_path == document.path
                 && snapshot.campaign_text == document.text
         });
         if !same {

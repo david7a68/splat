@@ -827,6 +827,25 @@ fn each_write_path_of_the_ledger_holds() {
     let manifest = folder.join("Campaign.md");
     let words = fs::read_to_string(&manifest).unwrap();
     let before = race.file();
+    // The tracker was on screen before sync damaged the rule list.
+    let wrong = words.replacen(
+        "splat_in_play:",
+        "splat_in_play: Renown\nsplat_old_list:",
+        1,
+    );
+    assert_ne!(wrong, words);
+    fs::write(&manifest, &wrong).unwrap();
+    press(&mut race.trackers, "favor", None, "Crowd loves it");
+    let why = race.trackers.fault().unwrap_or_default();
+    assert!(
+        why.contains("Campaign.md") && why.contains("splat_in_play"),
+        "{why}"
+    );
+    assert_eq!(race.file(), before);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), wrong);
+    fs::write(&manifest, &words).unwrap();
+    race.read_again();
+    assert!(race.trackers.fault().is_none());
     fs::write(&manifest, "---\nbroken: [\n---\n").unwrap();
     press(&mut race.trackers, "favor", None, "Crowd loves it");
     let t = &race.trackers;
@@ -1252,7 +1271,7 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
 fn put_in_play(campaign: &Campaign, ids: &[Uuid]) {
     let catalogue = Catalogue::load(&[], Some(campaign)).unwrap();
     let mut options = Options::load(campaign, &catalogue).unwrap();
-    options.rules.in_play = ids.to_vec();
+    options.rules.in_play = Ok(ids.to_vec());
     let document = CampaignDocument::load(campaign).unwrap();
     options.save(campaign, &document.text).unwrap();
 }

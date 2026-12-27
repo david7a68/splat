@@ -78,15 +78,17 @@ pub(crate) fn render(
         let body = body.child(acts.child(copy)).children(refusal);
         block("Campaign folder", Some((status, rename)), true, body)
     };
+    root.app.encounters.poll(&root.ctx, &root.app.campaigns);
     let details = kit::QuietSection::new("link-technical", "Technical details")
         .child(kit::body_text(format!("ID: {}", campaign.id)))
-        .child(kit::help("Splat keeps these settings in Campaign.md."));
+        .when_some(root.app.encounters.settings_file(), |section, path| {
+            section.child(kit::help(format!("Splat keeps these settings in {path}.")))
+        });
     let overview = kit::v_flex()
         .child(identity)
         .child(dndbeyond(root, &campaign, lock, cx))
         .child(kit::gap(S))
         .child(folder(root, &campaign, None, lock, cx));
-    root.app.encounters.poll(&root.ctx, &root.app.campaigns);
     let folders = CombatFolder::ALL.map(|kind| folder(root, &campaign, Some(kind), lock, cx));
     let folders = kit::v_flex().children(folders);
     let groups = kit::FormLayout::new(root.page_width(window, cx)).groups(overview, folders);

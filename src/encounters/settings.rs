@@ -39,7 +39,7 @@ pub struct RunForm {
     pub dead_leave: bool,
     pub inspiration: Option<InspirationChoices>,
     pub inspiration_unset: bool,
-    pub house_rules: Vec<(Uuid, String, bool)>,
+    pub house_rules: Vec<(Uuid, String, Option<bool>)>,
     pub weigh_for: Option<(u64, u64)>,
     pub previous_party: Option<(u64, u64)>,
     rejected: BTreeMap<String, String>,
@@ -101,9 +101,10 @@ impl Edits {
         }
     }
 
-    fn clash(&self, file: impl Fn(&str) -> Option<Value>) -> bool {
-        self.0.iter().any(|(field, edit)| {
-            file(field).is_some_and(|value| edit.was != value && edit.now != value)
+    fn clashes(&self, file: impl Fn(&str) -> Option<Value>) -> impl Iterator<Item = &str> {
+        self.0.iter().filter_map(move |(field, edit)| {
+            let value = file(field)?;
+            (edit.was != value && edit.now != value).then_some(field.as_str())
         })
     }
 
@@ -131,20 +132,25 @@ const INITIATIVE_FIELDS: [&str; 3] = [GROUPING, TIES, DEAD];
 /// A missing value cannot settle or conflict with an edit.
 fn saved_rules(file: &crate::encounter_settings::Options) -> impl Fn(&str) -> Option<Value> {
     let unread = file.unread_initiative();
-    move |field| (!unread || !INITIATIVE_FIELDS.contains(&field)).then(|| rule(&file.rules, field))
+    move |field| {
+        if unread && INITIATIVE_FIELDS.contains(&field) {
+            return None;
+        }
+        rule(&file.rules, field)
+    }
 }
 
 /// The value before edits. A field with another name is a house rule in play.
-fn rule(rules: &Rules, field: &str) -> Value {
+fn rule(rules: &Rules, field: &str) -> Option<Value> {
     let value = match field {
         GROUPING => serde_yaml_ng::to_value(rules.initiative.grouping),
         TIES => Ok(rules.initiative.roster_ties.into()),
         DEAD => Ok(rules.initiative.dead_keep_turns.into()),
         INSPIRATION => serde_yaml_ng::to_value(rules.inspiration_choice),
         PARTY => serde_yaml_ng::to_value(rules.weigh_for),
-        id => Ok(rules.in_play.iter().any(|on| on.to_string() == id).into()),
+        id => Ok(rules.switched_on(Uuid::parse_str(id).ok()?)?.into()),
     };
-    value.unwrap_or_default()
+    value.ok()
 }
 
 fn put<T: serde::de::DeserializeOwned>(to: &mut T, value: &Value) {
@@ -168,6 +174,26 @@ impl RulesDraft {
             .any(|&field| self.edits.0.contains_key(field))
     }
 
+    fn edits_house_rules(&self) -> bool {
+        self.edits
+            .0
+            .keys()
+            .any(|field| Uuid::parse_str(field).is_ok())
+    }
+
+    /// The locked controls and Save explain the same pending edit.
+    fn selected_rule_wait(
+        &self,
+        file: &crate::encounter_settings::Options,
+    ) -> Option<&'static str> {
+        let fault = file.initiative().err()?;
+        Some(if self.edits_initiative() {
+            "Fix the selected initiative rule before saving."
+        } else {
+            fault.repair
+        })
+    }
+
     fn over(&self, file: &Rules) -> Rules {
         let mut rules = file.clone();
         for (field, edit) in &self.edits.0 {
@@ -178,9 +204,12 @@ impl RulesDraft {
                 INSPIRATION => put(&mut rules.inspiration_choice, &edit.now),
                 PARTY => put(&mut rules.weigh_for, &edit.now),
                 id => {
-                    rules.in_play.retain(|on| on.to_string() != *id);
+                    let (Ok(list), Ok(id)) = (&mut rules.in_play, Uuid::parse_str(id)) else {
+                        continue;
+                    };
+                    list.retain(|on| *on != id);
                     if edit.now == Value::Bool(true) {
-                        rules.in_play.extend(Uuid::parse_str(id));
+                        list.push(id);
                     }
                 }
             }
@@ -206,6 +235,7 @@ pub(super) struct Settings {
 
 const RULES: &str = "Run settings";
 const HOUSE_RULE: &str = "house rule";
+const FIX_LIST_TO_SAVE: &str = "Fix the house rule list before saving.";
 const CHOOSE_CONFLICT: &str = "Keep your changes below, or discard them.";
 const CHOOSE_MOVE: &str = "Choose below to move the fights or not.";
 
@@ -404,11 +434,7 @@ impl Encounters {
         let numbers = |party: crate::difficulty::Stated| (party.count, party.level);
         let house = now.house_rules.iter();
         Some(RunForm {
-            initiative_wait: snapshot
-                .options
-                .initiative()
-                .err()
-                .map(|fault| fault.repair),
+            initiative_wait: draft.selected_rule_wait(&snapshot.options),
             grouping: now.initiative.grouping,
             roster_ties: now.initiative.roster_ties,
             dead_leave: !now.initiative.dead_keep_turns,
@@ -418,7 +444,7 @@ impl Encounters {
                 chosen: now.inspiration_choice,
             }),
             house_rules: house
-                .map(|(id, name)| (*id, name.clone(), now.in_play.contains(id)))
+                .map(|(id, name)| (*id, name.clone(), now.switched_on(*id)))
                 .collect(),
             weigh_for: now.weigh_for.map(numbers),
             rejected: draft.typed.clone(),
@@ -430,8 +456,8 @@ impl Encounters {
     fn set_rule(&mut self, field: &str, value: impl Serialize) {
         if let (Some(snapshot), Ok(value)) = (&self.snapshot, serde_yaml_ng::to_value(value))
             && (!INITIATIVE_FIELDS.contains(&field) || snapshot.options.initiative().is_ok())
+            && let Some(file) = rule(&snapshot.options.rules, field)
         {
-            let file = rule(&snapshot.options.rules, field);
             self.settings.rules.edits.set(field, file, value);
             self.settings.edited(RULES);
         }
@@ -533,8 +559,19 @@ impl Encounters {
         } else if let Some(fault) = snapshot.options.blocked_initiative()
             && draft.edits_initiative()
         {
-            Some(fault.repair)
-        } else if draft.edits.clash(saved_rules(&snapshot.options)) {
+            Some(
+                draft
+                    .selected_rule_wait(&snapshot.options)
+                    .unwrap_or(fault.repair),
+            )
+        } else if snapshot.options.rules.in_play.is_err() && draft.edits_house_rules() {
+            Some(FIX_LIST_TO_SAVE)
+        } else if draft
+            .edits
+            .clashes(saved_rules(&snapshot.options))
+            .next()
+            .is_some()
+        {
             Some(CHOOSE_CONFLICT)
         } else {
             (!draft.typed.is_empty()).then_some("Correct the fallback party numbers first.")
@@ -584,7 +621,11 @@ impl Encounters {
         self.settings.failed.insert(RULES, error);
     }
 
-    /// What is wrong with the rules in `Campaign.md`.
+    pub fn settings_file(&self) -> Option<&str> {
+        Some(&self.snapshot.as_ref()?.campaign_path)
+    }
+
+    /// What is wrong with the rules in the campaign file.
     pub fn rule_warnings(&self, active: &Campaign) -> Vec<Note> {
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
@@ -597,7 +638,12 @@ impl Encounters {
             .collect();
         if let Some(last) = notes.last_mut() {
             last.words += " Save replaces it with the settings here.";
-            last.file = Some(active.path.join("Campaign.md"));
+        }
+        if let Err(why) = &snapshot.options.rules.in_play {
+            notes.push(problem(why));
+        }
+        if let Some(last) = notes.last_mut() {
+            last.file = Some(active.path.join(&snapshot.campaign_path));
         }
         let edited = self.settings.rules.edits_initiative();
         if let Some(fault) = snapshot.options.blocked_initiative()
@@ -621,14 +667,32 @@ impl Encounters {
 
     pub fn run_settings_notes(&self) -> Vec<Note> {
         let mut notes = Vec::new();
-        let edits = &self.settings.rules.edits;
-        if let Some(snapshot) = &self.snapshot
-            && edits.clash(saved_rules(&snapshot.options))
-        {
+        // Choosing a different rule can change initiative without editing either rule note.
+        // Name the current sources of the conflicting values, each once.
+        let mut sources = Vec::new();
+        if let Some(snapshot) = &self.snapshot {
+            let options = &snapshot.options;
+            for field in self.settings.rules.edits.clashes(saved_rules(options)) {
+                let source = if INITIATIVE_FIELDS.contains(&field) {
+                    options
+                        .initiative_source()
+                        .unwrap_or("the default initiative rule")
+                } else {
+                    &snapshot.campaign_path
+                };
+                if !sources.contains(&source) {
+                    sources.push(source);
+                }
+            }
+        }
+        if !sources.is_empty() {
             notes.push(Note {
                 tone: Tone::Warning,
                 choices: vec![("Keep my changes", NoteAct::KeepMine(None))],
-                ..problem("A rule you changed was changed in Campaign.md too, after your edit.")
+                ..problem(format!(
+                    "Your changes conflict with the settings in {}.",
+                    splat_campaign::and_list(&sources)
+                ))
             });
         }
         notes.extend(self.settings.failed.get(RULES).map(problem));
@@ -657,10 +721,12 @@ impl Encounters {
             })
             .collect::<Vec<_>>();
         (!switches.is_empty()).then(|| {
-            format!(
-                "{} Choose Save run settings to apply the changes.",
-                switches.join(" ")
-            )
+            let next = if rules.in_play.is_err() {
+                FIX_LIST_TO_SAVE
+            } else {
+                "Choose Save run settings to apply the changes."
+            };
+            format!("{} {next}", switches.join(" "))
         })
     }
 
@@ -669,8 +735,11 @@ impl Encounters {
     }
 
     pub fn make_house_rule_blocked(&self) -> Option<&'static str> {
-        if self.snapshot.is_none() {
+        let Some(snapshot) = &self.snapshot else {
             return Some("Wait for the campaign’s settings to be read.");
+        };
+        if snapshot.options.rules.in_play.is_err() {
+            return Some("Fix the house rule list before making a note.");
         }
         let rules = self.settings_unsaved();
         let rules = rules.then_some("Save or discard the changes in Rules and runs first.");
@@ -899,7 +968,8 @@ impl Encounters {
                 tone: Tone::Warning,
                 choices: vec![("Keep my changes", NoteAct::KeepMine(Some(kind)))],
                 ..problem(format!(
-                    "{label} changed in Campaign.md after your edit. {now}"
+                    "{label} changed in {} after your edit. {now}",
+                    snapshot.campaign_path
                 ))
             });
         }

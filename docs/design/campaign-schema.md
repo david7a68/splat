@@ -73,8 +73,8 @@ Write these numbers and the D&D Beyond campaign ID and name at the same level as
 `splat_name`. Splat also reads them directly inside `splat_payload` in the properties
 or a marked YAML block. It changes each setting where it read it. A top-level
 property takes precedence and Splat reports the line of the duplicate. Splat
-stops a removal that would make the duplicate take effect. It names the file
-and the property to check. Keep one copy of the property before trying again.
+stops a removal that would make a duplicate take effect. It names the file and
+all affected properties. Keep one copy of each property before trying again.
 
 `splat_party` is `{members: [PartyMember,...]}`. A member requires stable `id`
 (UUID) and local `key`, plus exactly one source:

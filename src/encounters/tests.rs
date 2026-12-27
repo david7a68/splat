@@ -1657,6 +1657,15 @@ fn a_new_note_takes_a_free_name_in_the_folder_of_campaign_md() {
     desk.alone().name = "Relief".into();
     desk.page.add_creature(Roster::Group, scout, true);
     assert!(!desk.page.save());
+    desk.rename("Campaign.md", "Winter.md");
+    assert!(!desk.page.save());
+    let why = desk.page.save_error().unwrap();
+    assert!(why.contains("Winter.md"), "{why}");
+    let notes = desk.page.folder_notes(CombatFolder::Groups, &active);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].words.contains("Winter.md"), "{}", notes[0].words);
+    desk.rename("Winter.md", "Campaign.md");
+    desk.read();
     desk.page.set_folder(CombatFolder::Groups, "Combat/Groups");
     desk.page.save_folder(CombatFolder::Groups, &active);
     assert!(desk.page.save() && desk.holds("Combat/Groups/Relief.md"));
@@ -3797,6 +3806,14 @@ fn settings_are_the_edited_fields_over_the_file() {
     desk.write("Campaign.md", &other);
     desk.read();
     assert_eq!(desk.page.run_settings_notes().len(), 1);
+    desk.rename("Campaign.md", "Winter.md");
+    desk.read();
+    let clash = desk.page.run_settings_notes();
+    assert_eq!(clash.len(), 1);
+    assert!(clash[0].words.contains("Winter.md"), "{}", clash[0].words);
+    assert!(!clash[0].words.contains(rule), "{}", clash[0].words);
+    desk.rename("Winter.md", "Campaign.md");
+    desk.read();
     desk.page.note_act(NoteAct::KeepMine(None));
     assert!(desk.page.run_settings_notes().is_empty());
     assert!(!desk.page.run_save(&active).unwrap().can_save());
@@ -3806,9 +3823,50 @@ fn settings_are_the_edited_fields_over_the_file() {
     desk.read();
     assert_eq!(desk.page.run_form().unwrap().grouping, Grouping::BySide);
     assert_eq!(desk.page.run_settings_notes().len(), 1);
+    let conflict = |desk: &Desk| {
+        let notes = desk.page.run_settings_notes();
+        assert_eq!(notes.len(), 1);
+        notes[0].words.clone()
+    };
+    let words = conflict(&desk);
+    assert!(
+        words.contains(rule) && !words.contains("Campaign.md"),
+        "{words}"
+    );
     desk.page.save_run_settings(&active);
     assert_eq!(desk.text(rule), repaired);
     assert_eq!(manifest(&desk), other);
+    // A change of choice can give the same conflict without changing either rule.
+    let slot = "dnd2024:rules/combat_initiative";
+    let package = content::definitions::entries()
+        .unwrap()
+        .iter()
+        .find(|entry| entry.key.as_deref() == Some(slot))
+        .unwrap();
+    let row = other
+        .lines()
+        .find(|line| line.contains("| Campaign initiative %%"))
+        .unwrap();
+    let pick = format!(
+        "| Combat initiative | Initiative %% splat rule={slot} id={} %% |",
+        package.id
+    );
+    desk.write("Campaign.md", &other.replace(row, &pick));
+    desk.read();
+    let words = conflict(&desk);
+    assert!(
+        words.contains("D&D 2024") && words.contains(&package.path) && !words.contains(rule),
+        "{words}"
+    );
+    desk.write("Campaign.md", &other.replace(row, ""));
+    desk.read();
+    let words = conflict(&desk);
+    assert!(
+        words.contains("initiative") && !words.contains(".md"),
+        "{words}"
+    );
+    desk.write("Campaign.md", &other);
+    desk.read();
     desk.page.note_act(NoteAct::KeepMine(None));
     assert!(desk.page.run_save(&active).unwrap().can_save());
     desk.page.discard_run_settings();
@@ -3882,6 +3940,29 @@ fn settings_are_the_edited_fields_over_the_file() {
     assert_ne!(personal, hand);
     desk.write(moved, &personal);
     desk.read();
+    // One decision covers both the DM's own rule and the renamed campaign file.
+    desk.page.set_grouping(Grouping::BySide);
+    desk.page.set_weigh_for(Some((4, 6)));
+    let saved = manifest(&desk);
+    let outside = saved.replace("splat_weigh_for_level: 5", "splat_weigh_for_level: 7");
+    assert_ne!(outside, saved);
+    desk.rename("Campaign.md", "Winter.md");
+    desk.write("Winter.md", &outside);
+    desk.write(moved, &hand);
+    desk.read();
+    let words = conflict(&desk);
+    assert!(
+        words.contains("Winter.md") && words.contains(moved) && !words.contains(rule),
+        "{words}"
+    );
+    desk.page.save_run_settings(&active);
+    assert_eq!(desk.text("Winter.md"), outside);
+    assert_eq!(desk.text(moved), hand);
+    desk.page.discard_run_settings();
+    desk.rename("Winter.md", "Campaign.md");
+    desk.write("Campaign.md", &saved);
+    desk.write(moved, &personal);
+    desk.read();
     desk.page.set_grouping(Grouping::Identical);
     let before = manifest(&desk);
     let bad = personal.replace("grouping: individual", "grouping: later");
@@ -3917,6 +3998,19 @@ fn settings_are_the_edited_fields_over_the_file() {
     desk.page.close_shown_run(&active, false);
     // When both notes are gone, Save can repair the choice by creating a new one.
     desk.remove(moved);
+    // An absent note is not a free path if its folder belongs to another campaign.
+    let game = "Rules/Game.md";
+    let other = before.replacen(&active.id.to_string(), &Uuid::new_v4().to_string(), 1);
+    assert_ne!(other, before);
+    desk.write(game, &other);
+    desk.read();
+    let save = desk.page.run_save(&active).unwrap();
+    assert!(save.repair.is_none() && !save.can_save());
+    desk.page.save_run_settings(&active);
+    assert!(!desk.holds(rule));
+    assert_eq!(desk.text(game), other);
+    assert_eq!(manifest(&desk), before);
+    desk.remove(game);
     desk.read();
     let save = desk.page.run_save(&active).unwrap();
     assert!(save.repair.is_some() && save.can_save());
@@ -3941,6 +4035,42 @@ fn settings_are_the_edited_fields_over_the_file() {
         assert_eq!(desk.page.folder(CombatFolder::Groups), Some("Mine"));
         desk.page.discard_folder(CombatFolder::Groups);
     }
+    // The unread list is no evidence that the switch was saved on another machine.
+    desk.page.make_house_rule_note(&active).unwrap();
+    desk.read();
+    let id = desk.page.run_form().unwrap().house_rules[0].0;
+    let saved = manifest(&desk);
+    let row = format!("- id: {id}");
+    let wrong = saved.replacen(&row, "- id: Renown", 1);
+    assert_ne!(wrong, saved);
+    desk.page.set_in_play(id, false);
+    desk.page.set_weigh_for(Some((4, 11)));
+    desk.write("Campaign.md", &wrong);
+    desk.read();
+    assert!(!desk.page.run_save(&active).unwrap().can_save());
+    desk.page.set_in_play(id, true);
+    desk.page.save_run_settings(&active);
+    assert_eq!(manifest(&desk), wrong);
+    let mut drafts = Drafts::new(Some(active.id));
+    desk.page.recover_settings(&mut drafts);
+    drafts.restart();
+    desk.page = Encounters::default();
+    desk.read();
+    desk.page.recover_settings(&mut drafts);
+    assert!(
+        desk.page
+            .pending_house_rules()
+            .unwrap()
+            .contains("switched off")
+    );
+    assert!(!desk.page.run_save(&active).unwrap().can_save());
+    desk.write("Campaign.md", &saved);
+    desk.read();
+    assert!(desk.page.run_save(&active).unwrap().can_save());
+    desk.page.save_run_settings(&active);
+    assert!(!desk.page.settings_unsaved());
+    assert!(!manifest(&desk).contains(&row));
+    assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 11)));
 }
 
 #[test]

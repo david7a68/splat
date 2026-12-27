@@ -61,7 +61,7 @@ pub(crate) fn write_race(campaign: &crate::persistence::Campaign) {
     .unwrap();
     let catalogue = crate::content_workspace::Catalogue::load(&[], Some(campaign)).unwrap();
     let mut options = crate::encounter_settings::Options::load(campaign, &catalogue).unwrap();
-    options.rules.in_play.push(id);
+    options.rules.in_play.as_mut().unwrap().push(id);
     let document = crate::content_workspace::CampaignDocument::load(campaign).unwrap();
     options.save(campaign, &document.text).unwrap();
 }
@@ -358,6 +358,67 @@ fn the_first_house_rule() {
     shell.click("House rules");
     shell.expect_contains("“House rules” is switched off but not saved.");
     shell.expect_unclipped("Good deed");
+    shell.click("House rules");
+    // A duplicated switch stops only the change to the list. Name the actual file.
+    let manifest = root.join("Campaign.md");
+    let winter = root.join("Winter.md");
+    let original = fs::read_to_string(&note).unwrap();
+    let id = splat::content::Entry::parse("House rules.md", &original)
+        .unwrap()
+        .id;
+    let saved = fs::read_to_string(&manifest).unwrap();
+    let row = format!("- id: {id}");
+    let duplicate = saved.replacen(&row, &format!("{row}\n{row}"), 1);
+    assert_ne!(saved, duplicate);
+    fs::rename(&manifest, &winter).unwrap();
+    fs::write(&winter, &duplicate).unwrap();
+    shell = shell.reopen("trackers-empty");
+    run_settings(&mut shell);
+    shell.wait_until("the house rule", |root| {
+        root.app.encounters.house_rule_notes() == Some(1)
+    });
+    shell.settle();
+    shell.click_through(&["House rules", "Save run settings"]);
+    shell.expect_contains("Winter.md");
+    shell.expect_contains("twice");
+    assert!(!shell.has_text(|words| words.contains("Campaign.md")));
+    shell.capture("trackers__duplicate-rule__1200x800");
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(fs::read_to_string(&winter).unwrap(), duplicate);
+    assert!(!manifest.exists());
+    fs::write(&winter, &saved).unwrap();
+    shell.focus_window_again();
+    shell.click("Save run settings");
+    assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert!(!shell.read_app(|app| app.trackers.in_play()));
+    assert!(!fs::read_to_string(&winter).unwrap().contains(&row));
+    assert_eq!(fs::read_to_string(&note).unwrap(), original);
+    assert!(!manifest.exists());
+    // A damaged reference cannot settle a pending switch to off.
+    fs::write(&winter, &saved).unwrap();
+    shell.focus_window_again();
+    shell.click("House rules");
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    let wrong = saved.replacen(&row, "- id: Renown", 1);
+    assert_ne!(wrong, saved);
+    fs::write(&winter, &wrong).unwrap();
+    shell.focus_window_again();
+    shell.press("ctrl-s");
+    shell.expect_contains("splat_in_play");
+    shell.expect_contains("Winter.md");
+    shell.expect_contains("Fix the house rule list before saving");
+    shell.expect_unclipped("Save run settings");
+    shell.capture("trackers__unread-rule-switch__1200x800");
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(fs::read_to_string(&winter).unwrap(), wrong);
+    shell.click_through(&["Discard", "Undo discard of Run settings"]);
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    fs::write(&winter, &saved).unwrap();
+    shell.focus_window_again();
+    shell.click("Save run settings");
+    assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert!(!fs::read_to_string(&winter).unwrap().contains(&row));
+    assert_eq!(fs::read_to_string(&note).unwrap(), original);
 }
 
 #[test]
@@ -544,6 +605,22 @@ fn change_a_tracker() {
     assert_eq!(read(), original);
     shell.choose_menu("More actions for Suspicion", "Edit tracker…");
     shell.type_text("Alarm");
+    // A sync can damage the campaign list while the tracker draft is open.
+    let campaign = shell.campaign().path.join("Campaign.md");
+    let saved = fs::read_to_string(&campaign).unwrap();
+    let wrong = saved.replacen(
+        "splat_in_play:",
+        "splat_in_play: Renown\nsplat_old_list:",
+        1,
+    );
+    assert_ne!(wrong, saved);
+    fs::write(&campaign, &wrong).unwrap();
+    shell.press("enter");
+    shell.expect_contains("splat_in_play");
+    shell.expect_contains("Campaign.md");
+    assert_eq!(read(), original);
+    assert_eq!(fs::read_to_string(&campaign).unwrap(), wrong);
+    fs::write(&campaign, &saved).unwrap();
     shell.press("enter");
     assert_eq!(
         read(),

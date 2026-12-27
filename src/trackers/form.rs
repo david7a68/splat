@@ -383,6 +383,9 @@ impl Splat {
 
     fn checked_rules(&self) -> Result<Rules, String> {
         let rules = self.trackers.rules_now();
+        if let Some(why) = rules.unreadable {
+            return Err(why);
+        }
         if !rules.same_definitions(&self.trackers.rules) {
             return Err(CHANGED.into());
         }
