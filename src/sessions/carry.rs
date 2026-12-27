@@ -860,7 +860,7 @@ struct ReadKey {
     embeds: EmbedKey,
 }
 
-// An external session can embed another session or a note inside the campaign.
+// A plain note can live in either folder. The path decides who owns it.
 struct EmbedFolders {
     sessions: CampaignFolders,
     campaign: CampaignFolders,
@@ -960,22 +960,23 @@ impl Sessions {
             ))
         };
         let fault = |fault: EmbedFault| PreviewContent::Warning(fault.words(name));
-        let part = |folders: &mut CampaignFolders, path: &Path| {
-            folders.check_note(path).ok()?;
+        let root = self.campaign_root()?;
+        let mut part = |path: &Path| {
+            let owner = if path.starts_with(&root) {
+                &mut folders.campaign
+            } else {
+                &mut folders.sessions
+            };
+            owner.check_note(path).ok()?;
             let text = fs::read_to_string(path).ok()?;
             Some(crate::lookup::embed::part(body_of(&text), heading))
         };
-        let root = self.campaign_root()?;
         let source = open.map(|note| NoteFile::session(&root, &note.path));
         Some(match index.resolve_link(name, source.as_ref()) {
             Go::Missing(_) => match (self.sessions_named(name).as_slice(), heading) {
                 ([], Some(heading)) => gone(heading),
                 ([], None) => fault(EmbedFault::Missing),
-                ([note], Some(heading))
-                    if part(&mut folders.sessions, &note.path).flatten().is_none() =>
-                {
-                    gone(heading)
-                }
+                ([note], Some(heading)) if part(&note.path).flatten().is_none() => gone(heading),
                 _ => return None,
             },
             Go::Item(at, _) => {
@@ -986,13 +987,12 @@ impl Sessions {
                 } else if !item.is_private() {
                     return None;
                 }
-                let (owner, session) = if item.note_role() == Some(crate::world::Role::Session) {
-                    let note = self.notes.iter().find(|note| note.path == path)?;
-                    (&mut folders.sessions, Some(note))
+                let session = if item.note_role() == Some(crate::world::Role::Session) {
+                    Some(self.notes.iter().find(|note| note.path == path)?)
                 } else {
-                    (&mut folders.campaign, None)
+                    None
                 };
-                let words = match (part(owner, &path), session) {
+                let words = match (part(&path), session) {
                     (Some(Some(words)), _) => words,
                     (_, Some(_)) => return Some(gone(heading.unwrap_or_default())),
                     (None, _) => return Some(fault(EmbedFault::Unreadable)),
@@ -1271,13 +1271,19 @@ mod tests {
         fs::create_dir_all(&east).unwrap();
         let road = note(&east, 7, "On the road", LAST);
         fs::write(root.path().join("Harbor Gate.md"), gate).unwrap();
+        fs::write(dir.join("Harbor Handout.md"), "The ferry sails at dawn.\n").unwrap();
+        fs::write(
+            east.join("Toll Book.md"),
+            "## Price\n\nThe toll is three silver.\n",
+        )
+        .unwrap();
         splat_campaign::file_batch::outside::create(
             root.path().join("North/Inn.md"),
             "The inn is warm.\n",
         )
         .unwrap();
         let body = format!(
-            "![[Harbor Gate]]\n\n![[{}#What happened]]\n\n![[Harbor Gate#Guards]]\n\n![[Inn]]\n",
+            "![[Harbor Gate]]\n\n![[{}#What happened]]\n\n![[Harbor Gate#Guards]]\n\n![[Inn]]\n\n![[Harbor Handout]]\n\n![[Toll Book#Price]]\n",
             road.link()
         );
         let night = note(&dir, 8, "At the inn", &body);
@@ -1298,6 +1304,8 @@ mod tests {
         );
         assert!(shown.contains("Wolves at the ford."), "{shown}");
         assert!(shown.contains("The inn is warm."), "{shown}");
+        assert!(shown.contains("The ferry sails at dawn."), "{shown}");
+        assert!(shown.contains("The toll is three silver."), "{shown}");
 
         // Sync claims one branch in each tree after the last scan.
         page.refresh();
@@ -1319,11 +1327,38 @@ mod tests {
             "{shown}"
         );
         assert!(!shown.contains("The inn is warm."), "{shown}");
+        assert!(shown.contains("The ferry sails at dawn."), "{shown}");
+        assert!(!shown.contains("The toll is three silver."), "{shown}");
+        assert!(shown.contains("Toll Book cannot be read now"), "{shown}");
         assert_eq!(
             shown.matches("Two guards stand watch.").count(),
             2,
             "{shown}"
         );
+
+        // An old index must not let the new folder read the previous one.
+        let next = tempfile::tempdir().unwrap();
+        let dir = crate::sessions::save_folder(&campaign, next.path().to_str().unwrap()).unwrap();
+        let next_night = note(
+            &dir,
+            9,
+            "At the ferry",
+            "![[Harbor Handout]]\n\n![[Harbor Gate]]\n",
+        );
+        let mut page = Sessions {
+            folder: Some(dir),
+            campaign: Some(campaign),
+            ..Sessions::default()
+        };
+        page.refresh();
+        page.select(Some(next_night.id));
+        let shown = read(&mut page, &index);
+        assert!(
+            shown.contains("Harbor Handout cannot be read now"),
+            "{shown}"
+        );
+        assert!(!shown.contains("The ferry sails at dawn."), "{shown}");
+        assert!(shown.contains("The gate is iron."), "{shown}");
     }
 
     #[test]
