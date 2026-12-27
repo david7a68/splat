@@ -40,6 +40,15 @@ pub fn today(book: &Clock<'_>) -> Today {
     }
 }
 
+/// The same reason can end a refusal or precede the steps to repair the file.
+fn file_reason(mut words: String) -> String {
+    words.truncate(words.trim_end().len());
+    if !words.ends_with(['.', '?', '!', '…']) {
+        words.push('.');
+    }
+    words
+}
+
 pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource) -> Rules {
     let read = |path: &str| {
         std::fs::read_to_string(campaign.path.join(path)).map_err(|error| {
@@ -60,7 +69,7 @@ pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource
     let ids = match campaign_note.and_then(|entry| rules_in_play(&entry)) {
         Ok(ids) if ids.is_empty() => return Rules::default(),
         Ok(ids) => ids,
-        Err(error) => return Rules::cannot_read(error),
+        Err(error) => return Rules::cannot_read(file_reason(error)),
     };
     let mut broken = Vec::new();
     let notes = ids
@@ -171,11 +180,11 @@ pub struct Trackers {
     pub wants_review: Option<Rc<history::Deletion>>,
 }
 
-enum Finish {
+enum Finish<'a> {
     Cancel,
     Enter,
     Leave,
-    Lost(&'static str),
+    Lost(&'a str),
 }
 
 impl Trackers {
@@ -340,16 +349,20 @@ impl Trackers {
     }
 
     pub fn fault(&self) -> Option<String> {
-        match (&self.unreadable, &self.rules.unreadable) {
-            (Some(error), _) => Some(format!(
-                "{} cannot be read: {error} The history in the file is safe. Splat writes nothing to it until it can be read.",
-                ledger::FILE
-            )),
-            (None, Some(error)) => Some(format!(
-                "{error} Splat shows no tracker and records nothing until it can be read. It reads the notes again when its window gets focus."
-            )),
-            (None, None) => None,
-        }
+        let (mut message, recovery) = match (&self.unreadable, &self.rules.unreadable) {
+            (Some(error), _) => (
+                file_reason(format!("{} cannot be read: {error}", ledger::FILE)),
+                "The history in the file is safe. Splat writes nothing to it until it can be read.",
+            ),
+            (None, Some(error)) => (
+                error.clone(),
+                "Splat shows no tracker and records nothing until it can be read. It reads the notes again when its window gets focus.",
+            ),
+            (None, None) => return None,
+        };
+        message.push(' ');
+        message.push_str(recovery);
+        Some(message)
     }
 
     fn replace_rules(&mut self, rules: Rules) {
@@ -358,7 +371,11 @@ impl Trackers {
             .as_ref()
             .is_some_and(|ask| !ask.still_shown(&rules))
         {
-            self.finish(Finish::Lost("The house rule note changed."));
+            let why = rules
+                .unreadable
+                .as_deref()
+                .unwrap_or("The house rule note changed.");
+            self.finish(Finish::Lost(why));
         }
         self.rules = rules;
     }
@@ -437,7 +454,9 @@ impl Trackers {
         };
         match index.manifest(campaign) {
             Ok(manifest) => rules_on_disk(campaign, manifest, index.as_ref()),
-            Err(error) => Rules::cannot_read(format!("The campaign file cannot be read: {error}")),
+            Err(error) => Rules::cannot_read(file_reason(format!(
+                "The campaign file cannot be read: {error}"
+            ))),
         }
     }
 
@@ -453,13 +472,8 @@ impl Trackers {
         let changed = !rules.same_definitions(&self.rules);
         let today = &self.today;
         let result = ledger::commit(&path, undone, |ledger| {
-            if rules.unreadable.is_some() {
-                let file = self
-                    .index
-                    .as_ref()
-                    .and_then(|index| index.manifest(self.campaign.as_ref()?).ok())
-                    .unwrap_or("The campaign file");
-                return Err(format!("{file} cannot be read."));
+            if let Some(why) = &rules.unreadable {
+                return Err(why.clone());
             }
             if changed {
                 return Err(RULES_CHANGED.into());
@@ -492,10 +506,10 @@ impl Trackers {
         now: Option<Clock<'_>>,
         act: Act<'_>,
     ) -> bool {
-        match self.try_act((object, name), now, act) {
+        match self.try_act(object, now, act) {
             Ok(()) => true,
             Err(why) => {
-                self.acts.refuse(why);
+                self.acts.refuse(view::not_recorded(name, &why));
                 false
             }
         }
@@ -503,7 +517,7 @@ impl Trackers {
 
     fn try_act(
         &mut self,
-        (object, name): (String, &str),
+        object: String,
         now: Option<Clock<'_>>,
         act: Act<'_>,
     ) -> Result<(), String> {
@@ -513,18 +527,16 @@ impl Trackers {
         }
         let (session, next_id) = (self.played, self.next_id.unwrap_or(Uuid::new_v4));
         let mut notice = None;
-        let done = self.commit(None, |rules, ledger, today| match (&seen, today) {
+        let (op, swap) = self.commit(None, |rules, ledger, today| match (&seen, today) {
             (Today::Day(seen), Today::Day(now)) if seen != now => Err(DAY_CHANGED.into()),
             _ => {
                 let (op, due) = act.build(rules, ledger, today, session, next_id)?;
                 notice = due;
                 Ok(op)
             }
-        });
-        let (entries, swap) = match done {
-            Ok((Op::Append(entries), swap)) => (entries, swap),
-            Ok(_) => return Ok(()),
-            Err(why) => return Err(format!("Nothing was recorded for {name}. {why}")),
+        })?;
+        let Op::Append(entries) = op else {
+            return Ok(());
         };
         let label = label(&self.rules, &self.ledger, &entries);
         let outcome = view::outcome(&self.rules, &self.ledger, &self.state, &entries);
@@ -766,7 +778,7 @@ impl Trackers {
 
     /// Only this function removes a field. A refusal belongs to the field while it is
     /// visible, then to the results. Only Enter retries a refused write.
-    fn finish(&mut self, end: Finish) {
+    fn finish(&mut self, end: Finish<'_>) {
         let Some(mut asking) = self.asking.take() else {
             return;
         };
@@ -799,18 +811,23 @@ impl Trackers {
                         value,
                     };
                     let object = view::line_object(key, instance);
-                    let Err(why) = self.try_act((object, &name), None, act) else {
+                    let Err(why) = self.try_act(object, None, act) else {
                         return;
                     };
-                    view::InputState::Refused(why)
+                    let reason = if why == RULES_CHANGED && !asking.still_shown(&self.rules) {
+                        "The house rule note changed. Check it. When the tracker returns, enter the value again."
+                    } else {
+                        &why
+                    };
+                    view::InputState::Refused(view::not_recorded(&name, reason))
                 }
             };
         }
         if enter && asking.still_shown(&self.rules) {
             self.focus_asking = true;
             self.asking = Some(asking);
-        } else if let Asked::Value(line) = asking.asked {
-            let words = match asking.state {
+        } else if let Asked::Value(line) = &asking.asked {
+            let words = match &asking.state {
                 view::InputState::Refused(why) => format!("You entered “{}”. {why}", asking.typed),
                 _ => {
                     let name = place_name(&self.rules, &line.tracker, line.line.as_deref());
@@ -818,7 +835,10 @@ impl Trackers {
                         Finish::Lost(why) if amount.is_some() => why,
                         _ => "Type a whole number.",
                     };
-                    format!("“{}” was not set for {name}. {why}", asking.typed)
+                    match asking.entered() {
+                        Some(typed) => format!("“{typed}” was not set for {name}. {why}"),
+                        None => format!("The value for {name} was empty. {why}"),
+                    }
                 }
             };
             self.acts.refuse(words);

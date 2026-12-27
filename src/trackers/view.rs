@@ -56,7 +56,11 @@ impl Asking {
         matches!(self.asked, Asked::Value(_)) && self.warning().is_none()
     }
 
-    /// A file warning can hide the field before it loses focus, or after a write failed.
+    pub fn entered(&self) -> Option<&str> {
+        (!self.typed.trim().is_empty()).then_some(&self.typed)
+    }
+
+    /// A ledger warning can hide the field before it loses focus, or after a write failed.
     pub fn hidden_value(&self, rules: &Rules) -> Option<String> {
         let Asked::Value(line) = &self.asked else {
             return None;
@@ -67,24 +71,35 @@ impl Asking {
         }
         let name = place_name(rules, &line.tracker, line.line.as_deref());
         let typed = &self.typed;
+        let repair = "Fix the file and choose Try again.";
         Some(if amount.is_none() {
-            format!(
-                "“{typed}” is not valid for {name}. Splat will not save it when you close Trackers."
-            )
+            let problem = match self.entered() {
+                Some(words) => format!("“{words}” is not valid for {name}."),
+                None => format!("The value for {name} is empty."),
+            };
+            format!("{problem} Closing Trackers will not save it. {repair}")
         } else if self.applies_on_leave() {
             format!(
                 "“{typed}” is pending for {name}. Splat will try to save it when you close Trackers."
             )
         } else {
             format!(
-                "“{typed}” was not saved for {name}. Closing Trackers will not retry. Press Enter in the field to try again."
+                "“{typed}” was not saved for {name}. Closing Trackers will not retry. {repair} Then press Enter in the field."
             )
         })
     }
 
     pub fn warning(&self) -> Option<&str> {
+        self.warning_for("Type a whole number. Enter applies it. Escape cancels.")
+    }
+
+    pub fn hidden_warning(&self) -> Option<&str> {
+        self.warning_for("When the field returns, type a whole number.")
+    }
+
+    fn warning_for(&self, invalid: &'static str) -> Option<&str> {
         match &self.state {
-            InputState::Invalid => Some("Type a whole number. Enter applies it. Escape cancels."),
+            InputState::Invalid => Some(invalid),
             InputState::Refused(why) => Some(why),
             _ => None,
         }
@@ -130,6 +145,10 @@ impl Asked {
 pub struct TrackerLine {
     pub tracker: String,
     pub line: Option<String>,
+}
+
+pub(super) fn not_recorded(name: &str, why: &str) -> String {
+    format!("Nothing was recorded for {name}. {why}")
 }
 
 /// The identity shared by a tracker row and the results of its actions.

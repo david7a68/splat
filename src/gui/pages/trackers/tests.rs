@@ -66,6 +66,17 @@ pub(crate) fn write_race(campaign: &crate::persistence::Campaign) {
     options.save(campaign, &document.text).unwrap();
 }
 
+/// A sync leaves a readable manifest with a name in place of the rule list.
+pub(crate) fn wrong_rule_list(saved: &str) -> String {
+    let wrong = saved.replacen(
+        "splat_in_play:",
+        "splat_in_play: Renown\nsplat_old_list:",
+        1,
+    );
+    assert_ne!(wrong, saved);
+    wrong
+}
+
 pub(crate) fn race_in_play(shell: &mut Shell) {
     shell.update_app(|app| {
         write_race(&app.campaigns.active_campaign().expect("a campaign"));
@@ -204,6 +215,16 @@ pub(crate) fn typed(shell: &mut Shell) -> Option<String> {
 
 fn ledger_file(shell: &mut Shell) -> std::path::PathBuf {
     shell.read_app(|app| app.trackers.ledger_path().unwrap())
+}
+
+/// Try again reads the restored file without submitting the number.
+fn repair_ledger(shell: &mut Shell, before: &[u8], expected: &str) {
+    let ledger = ledger_file(shell);
+    assert_eq!(fs::read(&ledger).unwrap(), b"unreadable ledger");
+    fs::write(&ledger, before).unwrap();
+    shell.click("Try again");
+    assert_eq!(typed(shell).as_deref(), Some(expected));
+    assert_eq!(fs::read(&ledger).unwrap(), before);
 }
 
 /// Entries that another session or a sync wrote.
@@ -608,12 +629,7 @@ fn change_a_tracker() {
     // A sync can damage the campaign list while the tracker draft is open.
     let campaign = shell.campaign().path.join("Campaign.md");
     let saved = fs::read_to_string(&campaign).unwrap();
-    let wrong = saved.replacen(
-        "splat_in_play:",
-        "splat_in_play: Renown\nsplat_old_list:",
-        1,
-    );
-    assert_ne!(wrong, saved);
+    let wrong = wrong_rule_list(&saved);
     fs::write(&campaign, &wrong).unwrap();
     shell.press("enter");
     shell.expect_contains("splat_in_play");
@@ -1238,6 +1254,20 @@ fn quick_actions_amounts_and_values() {
     shell.press("tab");
     shell.expect_contains("Type a whole number");
     assert_eq!(typed(&mut shell).as_deref(), Some("7x"));
+    fs::write(&ledger, "unreadable ledger").unwrap();
+    shell.update_and_notify(|root| root.app.trackers.read_disk());
+    shell.expect_no_target(field, "the file hides the invalid field");
+    shell.expect_text(Query::under(
+        "trackers-scroll",
+        "“7x” is not valid for Crowd Favor. Closing Trackers will not save it. Fix the file and choose Try again.",
+    ));
+    shell.expect_text(Query::under(
+        "trackers-scroll",
+        "When the field returns, type a whole number.",
+    ));
+    shell.capture_step("trackers__hidden-invalid");
+    repair_ledger(&mut shell, &before, "7x");
+    press_in_view(&mut shell, field);
     shell.press("escape");
     assert_eq!(typed(&mut shell), None);
     press_in_view(&mut shell, field);
@@ -1275,29 +1305,41 @@ fn quick_actions_amounts_and_values() {
         }
     }
 
-    // Tab reaches the field before the next check. A failed write needs an explicit retry,
-    // even after the file is repaired.
-    press_in_view(&mut shell, field);
-    shell.type_text("9");
-    fs::write(&ledger, "unreadable ledger").unwrap();
-    shell.press("tab");
-    shell.settle();
+    // Tab reaches the field before the next check. Only Enter retries the write.
     let why = "Nothing was recorded for Crowd Favor. Trackers.md cannot be read: Trackers.md has no properties block at its top.";
-    shell.expect_text(Query::under("trackers-scroll", why));
-    shell.capture_step("trackers__refused-before-check");
-    shell.expect_text(Query::under(
-        "trackers-scroll",
-        "“9” was not saved for Crowd Favor. Closing Trackers will not retry. Press Enter in the field to try again.",
-    ));
-    assert_eq!(fs::read(&ledger).unwrap(), b"unreadable ledger");
-    fs::write(&ledger, &before).unwrap();
-    shell.click("Try again");
-    assert_eq!(typed(&mut shell).as_deref(), Some("9"));
-    assert_eq!(fs::read(&ledger).unwrap(), before);
-    shell.press("ctrl-t");
-    assert_eq!(fs::read(&ledger).unwrap(), before);
-    shell.press("ctrl-t");
-    assert_eq!(value(&mut shell, "favor", None), 1);
+    let count = |bytes: &[u8]| ledger::parse_bytes(Some(bytes)).unwrap().changes.len();
+    for retry in [false, true] {
+        press_in_view(&mut shell, field);
+        shell.type_text("9");
+        fs::write(&ledger, "unreadable ledger").unwrap();
+        shell.press("tab");
+        shell.settle();
+        shell.expect_no_target(field, "the unreadable ledger hides the field");
+        shell.expect_text(Query::under("trackers-scroll", why));
+        if !retry {
+            shell.capture_step("trackers__refused-before-check");
+        }
+        shell.expect_text(Query::under(
+            "trackers-scroll",
+            "“9” was not saved for Crowd Favor. Closing Trackers will not retry. Fix the file and choose Try again. Then press Enter in the field.",
+        ));
+        repair_ledger(&mut shell, &before, "9");
+        if retry {
+            press_in_view(&mut shell, field);
+            shell.expect_text(Query::under("trackers-scroll", why));
+            shell.expect_focus(field);
+            shell.capture_step("trackers__retry-restored");
+            shell.press("enter");
+            assert_eq!(count(&fs::read(&ledger).unwrap()), count(&before) + 1);
+            assert_eq!(value(&mut shell, "favor", None), 9);
+            shell.click("Undo: Crowd Favor change");
+        } else {
+            shell.press("ctrl-t");
+            assert_eq!(fs::read(&ledger).unwrap(), before);
+            shell.press("ctrl-t");
+        }
+        assert_eq!(value(&mut shell, "favor", None), 1);
+    }
 
     // The check runs on Tab's frame, or has already hidden the field when Tab arrives.
     // In both cases closing makes the first attempt.
@@ -1318,18 +1360,76 @@ fn quick_actions_amounts_and_values() {
             "“9” is pending for Crowd Favor. Splat will try to save it when you close Trackers.",
         ));
         assert!(!shell.shows_text(why));
-        assert_eq!(fs::read(&ledger).unwrap(), b"unreadable ledger");
-        fs::write(&ledger, &before).unwrap();
-        shell.click("Try again");
-        assert_eq!(typed(&mut shell).as_deref(), Some("9"));
-        assert_eq!(fs::read(&ledger).unwrap(), before);
+        repair_ledger(&mut shell, &before, "9");
         shell.press("ctrl-t");
-        let count = |bytes: &[u8]| ledger::parse_bytes(Some(bytes)).unwrap().changes.len();
         assert_eq!(count(&fs::read(&ledger).unwrap()), count(&before) + 1);
         shell.press("ctrl-t");
         assert_eq!(value(&mut shell, "favor", None), 9);
         shell.click("Undo: Crowd Favor change");
         assert_eq!(value(&mut shell, "favor", None), 1);
+    }
+
+    // Losing the definition ends the edit. Reading the ledger cannot help.
+    for (file, reason) in [
+        (
+            "Tournament.md",
+            "The house rule note changed. Check it. When the tracker returns, enter the value again.",
+        ),
+        (
+            "Campaign.md",
+            "Campaign.md cannot be read: Splat cannot read the properties: did not find expected node content at line 2 column 1, while parsing a flow node.",
+        ),
+        (
+            "Winter.md",
+            "Winter.md: “splat_in_play” must be a list of house rules. Give each rule a valid “id”.",
+        ),
+    ] {
+        let path = shell.campaign().path.join(file);
+        if file == "Winter.md" {
+            fs::rename(shell.campaign().path.join("Campaign.md"), &path).unwrap();
+            shell.focus_window_again();
+        }
+        let original = fs::read_to_string(&path).unwrap();
+        let before = fs::read(&ledger).unwrap();
+        press_in_view(&mut shell, field);
+        shell.type_text("+09");
+        let broken = if file == "Winter.md" {
+            wrong_rule_list(&original)
+        } else {
+            "---\nname: [\n---\n".to_owned()
+        };
+        fs::write(&path, &broken).unwrap();
+        shell.press("tab");
+        shell.settle();
+        let refusal = format!("You entered “+09”. Nothing was recorded for Crowd Favor. {reason}");
+        shell.expect_words(&refusal);
+        shell.expect_unclipped(Query::under("lookup-panel", "Dismiss this message"));
+        shell.expect_no_target(field, "the tracker is no longer defined");
+        shell.expect_no_target("Try again", "this button reads only Trackers.md");
+        if file == "Tournament.md" {
+            shell.expect_contains("Tournament.md cannot be read");
+            shell.expect_unclipped("Open note");
+            shell.capture_step("trackers__rule-unreadable");
+        } else {
+            shell.expect_text(Query::under("trackers-scroll", &format!(
+                "{reason} Splat shows no tracker and records nothing until it can be read. It reads the notes again when its window gets focus."
+            )));
+            if file == "Winter.md" {
+                assert!(!shell.has_text(|words| words.contains("Winter.md cannot be read")));
+                shell.capture_step("trackers__invalid-rule-list");
+            } else {
+                shell.capture_step("trackers__campaign-unreadable");
+            }
+        }
+        assert_eq!(fs::read(&path).unwrap(), broken.as_bytes());
+        assert_eq!(fs::read(&ledger).unwrap(), before);
+        fs::write(&path, &original).unwrap();
+        shell.focus_window_again();
+        shell.expect_target(field, "the rule is back");
+        shell.expect_words(&refusal);
+        assert_eq!(typed(&mut shell), None);
+        assert_eq!(value(&mut shell, "favor", None), 1);
+        assert_eq!(fs::read(&ledger).unwrap(), before);
     }
 }
 
@@ -1345,16 +1445,14 @@ pub(crate) fn pending_team_value(shell: &mut Shell, capture: &str) -> gpui::Pixe
     fs::write(&ledger, "unreadable ledger").unwrap();
     shell.update_and_notify(|root| root.app.trackers.read_disk());
     shell.capture_layout(capture);
+    shell.expect_contains("at its top. The history in the file is safe.");
     let status = shell.expect_text(Query::under(
         "trackers-scroll",
         "“+09” is pending for Seals (Party). Splat will try to save it when you close Trackers.",
     ));
     shell.expect_unclipped("Try again");
     shell.expect_unclipped("Show file");
-    fs::write(&ledger, &before).unwrap();
-    shell.click("Try again");
-    assert_eq!(typed(shell).as_deref(), Some("+09"));
-    assert_eq!(fs::read(&ledger).unwrap(), before);
+    repair_ledger(shell, &before, "+09");
     shell.expect_unclipped(Query::from(field).role(gpui::Role::TextInput));
     // Escape in the search clears the filter. Escape in the number cancels the edit.
     shell.click(field);
@@ -1362,7 +1460,32 @@ pub(crate) fn pending_team_value(shell: &mut Shell, capture: &str) -> gpui::Pixe
     shell.press("escape");
     assert_eq!(typed(shell), None);
     assert_eq!(fs::read(&ledger).unwrap(), before);
+    // A cleared value can be hidden before it loses focus.
+    shell.click(field);
+    shell.expect_focus(field);
+    shell.press("ctrl-a delete");
+    assert_eq!(typed(shell).as_deref(), Some(""));
+    fs::write(&ledger, "unreadable ledger").unwrap();
+    shell.update_and_notify(|root| root.app.trackers.read_disk());
+    shell.expect_no_target(field, "the file hides the empty field");
+    shell.capture_layout(&format!("{capture}-empty"));
+    shell.expect_text(Query::under(
+        "trackers-scroll",
+        "The value for Seals (Party) is empty. Closing Trackers will not save it. Fix the file and choose Try again.",
+    ));
+    shell.expect_unclipped("Try again");
+    shell.expect_unclipped("Show file");
+    repair_ledger(shell, &before, "");
+    shell.click(field);
+    shell.press("enter");
+    shell.expect_text(Query::under(
+        "trackers-scroll",
+        "The value is empty. Current value · 0",
+    ));
+    shell.expect_contains("Type a whole number.");
     shell.click("Clear tracker search");
+    shell.expect_contains("The value for Seals (Party) was empty. Type a whole number.");
+    assert_eq!(fs::read(&ledger).unwrap(), before);
     status.size.height
 }
 
@@ -2018,7 +2141,11 @@ fn tracker_panel_layout() {
             refused(shell, 0);
             shell.replace_in(field, "3");
             shell.press("escape");
-            pending_team_value(shell, "tracker-panel-pending");
+            let pending = pending_team_value(shell, "tracker-panel-pending");
+            if shell.size().width >= px(1920.) {
+                use crate::gui::theme::{Type, TypeFace as _};
+                assert_eq!(pending, Type::Small.line_px());
+            }
             shell.press("ctrl-t");
             let path = shell.campaign().path.join("Tournament.md");
             let note = fs::read_to_string(path).unwrap();
