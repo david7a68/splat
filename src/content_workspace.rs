@@ -4899,6 +4899,12 @@ mod tests {
         let q = other.id;
         let both = [modules[0].clone(), other];
         for tasks in [
+            "- [x] [ ]P".to_owned(),
+            "- [x] [ ] **P**".to_owned(),
+            "- [x]x **P**".to_owned(),
+            "- [x]x`Guide`".to_owned(),
+            "- [x] [Homebrew]: [P](P.md)".to_owned(),
+            "- [x] [P] (P.md)".to_owned(),
             "- [ ]x **P**".to_owned(),
             "- [ ]X `Guide`".to_owned(),
             "- [x] [Homebrew] [P](P.md)".to_owned(),
@@ -5060,6 +5066,11 @@ mod tests {
             "- [x] [Homebrew] See [Tome](url)".to_owned(),
             "- [x] [Homebrew] Monsters (2014)".to_owned(),
             "- [x] [Homebrew] [DM] Monsters".to_owned(),
+            "- [x] [ ]Q".to_owned(),
+            "- [x] [ ] **[[Q|P]]**".to_owned(),
+            "- [x]X `[[Q|P]]`".to_owned(),
+            "- [x] [Homebrew]: See [P](P.md)".to_owned(),
+            format!("- [x] [P] (P.md) ^{q}"),
             "- [ ] [Homebrew] [P](P.md)".to_owned(),
             "- [ ]x **Q**".to_owned(),
             "- [ ]x `[[Q|P]]`".to_owned(),
@@ -5162,6 +5173,9 @@ mod tests {
             ("title", "[Homebrew] P"),
             ("markdown", "[P](P.md)"),
             ("tagged", "[Homebrew] [P](P.md)"),
+            ("double", "[ ]P"),
+            ("colon", "[Homebrew]: [P](P.md)"),
+            ("space", "[P] (P.md)"),
             ("target", "[P]P.md)"),
             ("highlight", "==Guide=="),
             ("destination", "[P](P.md"),
@@ -5268,6 +5282,15 @@ mod tests {
         let renamed = [crate::library::local_module(folder).unwrap()];
         choose("- [x] Xanathar");
         assert!(routes(&renamed).lists("item:needed"));
+        choose("- [x] [ ]Xanathar");
+        held(&renamed, "Campaign.md, line");
+
+        // Settings keeps the registered name even if the package file is missing.
+        let saved = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        choose(&format!("- [ ]Xanathar ^{package}"));
+        assert_eq!(review(&routes(&renamed)).as_ref(), Some(&back));
+        fs::write(&path, saved).unwrap();
         choose("- [ ]Xanathar");
         let words = fs::read(&manifest).unwrap();
         let to = routes(&renamed);

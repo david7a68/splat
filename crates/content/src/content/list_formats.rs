@@ -1652,6 +1652,12 @@ fn unmarked(words: &str) -> Option<&str> {
     (plain.len() != words.len()).then_some(plain)
 }
 
+/// A known name can touch a box or a stray character, even with formatting.
+fn name_follows(tail: &str, known: &impl Fn(&str) -> bool) -> bool {
+    let (name, _) = task_name(tail);
+    tail.starts_with(char::is_whitespace) || known(name) || unmarked(name).is_some_and(known)
+}
+
 /// A box can follow a list mark, a Markdown escape or a stray character,
 /// but not the words of a sentence. Return whether it is clear and what follows.
 fn misplaced_box<'a>(line: &'a str, known: &impl Fn(&str) -> bool) -> Option<(bool, &'a str)> {
@@ -1678,14 +1684,14 @@ fn misplaced_box<'a>(line: &'a str, known: &impl Fn(&str) -> bool) -> Option<(bo
         .try_fold(name, |text, ch| text.strip_prefix(ch))
         .or_else(|| strip_closing(name, emphasis))
         .unwrap_or(name);
-    // Keep the X in a name like Xanathar. Otherwise take a misplaced tick
-    // off the box before looking for marks around the name.
+    // In [ ]Xanathar the X belongs to the name, even after a second box.
+    let separated = name_follows(name, known);
     let without_tick = name
         .strip_prefix(['x', 'X'])
-        .filter(|_| tick == " " && !known(task_name(name).0));
+        .filter(|_| tick == " " && !separated);
     let outside = without_tick.is_some() || tick == " " && prefix.ends_with(['x', 'X']);
     let name = without_tick.unwrap_or(name);
-    if !outside && !name.starts_with(char::is_whitespace) && !matches!(prefix, "-" | "+" | "*") {
+    if !outside && !separated && !matches!(prefix, "-" | "+" | "*") {
         return None;
     }
     let mark = prefix.trim_matches(|c: char| {
@@ -1716,31 +1722,26 @@ fn link_in_prose(label: &str) -> bool {
 /// looking past a repeated box, a second bullet or formatting marks.
 fn marked_label<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a str> {
     let name = name.trim();
-    let label = if let Some((_, label)) = misplaced_box(name, known) {
-        label
-    } else if let Some(label) = super::written::bullet(name) {
-        label
-    } else {
-        unmarked(name)?
-    };
-    (!known(name)).then_some(label.trim())
+    let label = misplaced_box(name, known)
+        .map(|(_, words)| words)
+        .or_else(|| super::written::bullet(name))
+        .filter(|_| !known(name))
+        .unwrap_or(name)
+        .trim();
+    let plain = unmarked(label).filter(|_| !known(label)).unwrap_or(label);
+    (plain != name).then_some(plain.trim())
 }
 
-/// Without a space, try the whole name before removing one stray character.
-/// Leave square brackets for the link check.
+/// Remove a stray character before stripping marks around the name.
+/// A literal name takes priority. Leave square brackets for the link check.
 fn after_tick(tail: &str, known: impl Fn(&str) -> bool) -> &str {
-    if let Some(label) = marked_label(tail, &known) {
-        return label;
-    }
     let stray = |c: char| !c.is_whitespace() && !matches!(c, '[' | ']');
-    if let Some(rest) = tail.strip_prefix(stray)
-        && !known(tail)
-        && (rest.starts_with(char::is_whitespace) || known(rest))
-    {
-        return rest;
-    }
+    let tail = tail
+        .strip_prefix(stray)
+        .filter(|rest| !known(tail) && name_follows(rest, &known))
+        .unwrap_or(tail);
     // Keep the space before ^ until task_name has read a possible ID.
-    tail
+    marked_label(tail, &known).unwrap_or(tail)
 }
 
 /// A rejected task can still name its package. A clear box never chooses it.
@@ -1809,20 +1810,21 @@ fn clear_label(name: &str, known: &impl Fn(&str) -> bool) -> bool {
     for (at, c) in target.char_indices() {
         match c {
             '[' if !group => group = true,
-            // Tags can precede a link. Ordinary title words end the search.
+            // Tags and separators can precede a link. Title words end the search.
             ']' if group && !title && starts_destination(&target[at + 1..]) => return false,
             ']' if group => group = false,
             '[' | ']' => return false,
-            _ if !group && !c.is_whitespace() => title = true,
+            _ if !group && c.is_alphanumeric() => title = true,
             _ => {}
         }
     }
     title && !group
 }
 
-/// A Markdown destination touches the label. Either parenthesis can be missing.
+/// A space can split a link. If the destination still touches its label,
+/// either parenthesis can be missing.
 fn starts_destination(after: &str) -> bool {
-    after.starts_with('(')
+    after.trim_start().starts_with('(')
         || !after.starts_with(char::is_whitespace)
             && after.chars().find(|&c| matches!(c, '(' | ')' | '[' | ']')) == Some(')')
 }
