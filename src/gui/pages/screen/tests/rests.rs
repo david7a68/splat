@@ -64,6 +64,10 @@ fn rests(shell: &mut Shell) -> usize {
     count(shell, Event::LongRest) + count(shell, Event::ShortRest)
 }
 
+fn receipt(shell: &mut Shell) -> (crate::design::ResultOrder, String) {
+    shell.read_app(|app| app.rest_said(&crate::rests::AskedIn::Party).words.unwrap())
+}
+
 /// Each sheet takes the rest on its way, but not `failing`.
 fn answer(shell: &mut Shell, failing: &[&str]) {
     for (id, _) in members(shell) {
@@ -157,9 +161,6 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
         assert_eq!(said(&mut shell, &fault), left, "after the rest of {name}");
     }
     // The plan that kept a tick needs the reason, even after a different player's rest.
-    let receipt = |shell: &mut Shell| {
-        shell.read_app(|app| app.rest_said(&crate::rests::AskedIn::Party).words.unwrap())
-    };
     let individual = receipt(&mut shell);
     assert!(individual.1.contains(&name));
     let original = shell.explicit_play().unwrap();
@@ -255,6 +256,52 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     answer(&mut shell, &[]);
     shell.click("Undo add Long rest");
     shell.expect_absent(why, "it was the reason of an older rest");
+}
+
+#[test]
+fn a_rest_in_another_campaign_leaves_the_sheet_and_plan_warnings_alone() {
+    use crate::fixtures::{CAMPAIGN, QUIET_CAMPAIGN};
+    let mut shell = resting("screen-rest-campaigns");
+    load_note(&mut shell, "## Plan for tonight\n\n- [ ] Long rest\n");
+    let file = session_file(&mut shell);
+    let (id, name) = members(&mut shell)[0].clone();
+    shell.click_through(&[LONG, "Take long rest"]);
+    answer(&mut shell, &[&id]);
+    let ticked = fs::read_to_string(&file).unwrap();
+    assert!(ticked.contains("- [x] Long rest"));
+    let mine = ticked.replace("- [x] Long rest", "- [x] Long rest at the tower");
+    fs::write(&file, &mine).unwrap();
+    shell.click("Undo add Long rest");
+    let failed = format!("{name}’s sheet did not take the long rest: {REFUSED}");
+    let kept = "The plan keeps “Long rest” as it is.";
+    shell.expect_painted(&failed, "the sheet refused the rest");
+    shell.expect_painted(kept, "the reminder changed");
+
+    for rest in [false, true] {
+        shell.click_through(&["id:active-campaign", QUIET_CAMPAIGN, "Party"]);
+        shell.expect_absent(&failed, "another campaign's sheet");
+        shell.expect_absent(kept, "another campaign's plan");
+        if rest {
+            shell.new_member("Ana", "15", "22");
+            shell.press("ctrl-s");
+            new_session(&mut shell);
+            shell.click_through(&["Party", "Rest party", "Rest party (short, no Hit Dice)"]);
+            assert_eq!(count(&mut shell, Event::ShortRest), 1);
+        }
+        shell.click_through(&["id:active-campaign", CAMPAIGN, "Party"]);
+        shell.expect_painted(&failed, "the sheet has not been asked again");
+        shell.expect_painted(kept, "the first plan still needs attention");
+        shell.expect_no_target("Undo add Short rest", "Undo ends with the campaign");
+        assert_eq!(rests(&mut shell), 0);
+        assert_eq!(fs::read_to_string(&file).unwrap(), mine);
+    }
+    shell.expect_painted(&format!("Session 1 · {kept}"), "Party names the first plan");
+    let buttons = crate::gui::kit::probe::find_all("Dismiss this message");
+    assert_eq!(buttons.len(), 2, "each reason has its own Dismiss");
+    shell.capture("screen-rest-campaigns__returned__1920x1080");
+    shell.click_at(buttons[1].center());
+    shell.expect_absent(kept, "only the plan message was dismissed");
+    shell.expect_painted(&failed, "the player still needs help");
 }
 
 #[test]
@@ -396,6 +443,47 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     assert_eq!(rests(&mut shell), 0);
     shell.expect_absent(why, "Undo ends the warning with its rest");
     fs::write(&played, &before).unwrap();
+    // Redo brings the unchecked event back. One player's rest does not check the plan.
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    assert_eq!(rests(&mut shell), 1);
+    shell.expect_painted(why, "Redo brought the unchecked event back");
+    let original = shell.explicit_play().unwrap();
+    connect(&mut shell);
+    let row = row_press(&mut shell, "table", "narrow", 0);
+    shell.right_click(&row);
+    shell.click_through(&[&short, "Take short rest"]);
+    answer(&mut shell, &[]);
+    let individual = receipt(&mut shell);
+    assert!(individual.1.contains(&name));
+    assert_eq!(rests(&mut shell), 1, "the party rest is still there");
+    shell.expect_painted(why, "the player did not check the reminder");
+    shell.click("Party");
+    shell.expect_painted(&format!("Session 1 · {why}"), "Party names the plan");
+    shell.click("Session");
+    shell.update_and_notify(|root| root.app.sessions.open(read));
+    shell.expect_absent(why, "the other plan was not checked");
+    shell.update_and_notify(|root| root.app.sessions.open(original));
+    shell.expect_painted(why, "the failed check belongs to the original plan");
+    shell.capture("screen-rest-one__08-unchecked-plan__1920x1080");
+    let dismiss = || Query::under("session-rests", "Dismiss this message");
+    let button = shell.expect_unclipped(dismiss());
+    shell.hint_at(button.center(), "Dismiss the plan message for Session 1");
+    shell.click(dismiss());
+    shell.expect_absent(why, "dismissed on Session");
+    shell.click("DM screen");
+    shell.expect_absent(why, "dismissed on the DM screen too");
+    assert_eq!(receipt(&mut shell), individual);
+    assert_eq!(files(), [before.clone(), unread.clone()]);
+    shell.click_through(&[
+        "Timeline",
+        "Recent actions",
+        "Undo add Long rest",
+        "DM screen",
+    ]);
+    assert_eq!(rests(&mut shell), 0);
+    assert_eq!(receipt(&mut shell), individual);
+    assert_eq!(files(), [before.clone(), unread.clone()]);
+    shell.update_app(|app| app.settings.simulate(NotConnected));
     shell.click(LONG);
     assert_eq!(rests(&mut shell), 1, "no ask: nothing leaves Splat");
     assert!(!shell.read_app(|app| app.rests.waiting()));

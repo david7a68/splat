@@ -176,8 +176,25 @@ fn play_goes_on_while_a_note_waits() {
         assert_eq!(said, waits != Another, "{of}");
         if waits == Changed && way == "DM screen" {
             shell.capture("screen-waits__02-rest__1920x1080");
-            shell.click("id:screen-tile-table-party-pane-rest-dismiss");
+            shell.click_starting("id:screen-tile-table-party-pane-rest-dismiss");
             shell.expect_absent(not_ticked, "the DM read it");
+        } else if waits == Changed && way == "Session" {
+            shell.update_and_notify(|root| {
+                let book = &mut root.app.timeline;
+                let rest = book.events().iter().find(|e| e.kind == Event::LongRest);
+                let id = rest.unwrap().id.clone();
+                assert!(book.edit_event(&id, |event| event.notes = "At the tower".into()));
+            });
+            shell.expect_absent(not_ticked, "the event changed");
+        } else if waits == Moved && way == "Session" {
+            shell.click(in_table("party", "Short rest"));
+            assert!(shell.read_app(|app| {
+                app.timeline
+                    .events()
+                    .iter()
+                    .any(|e| e.kind == Event::ShortRest)
+            }));
+            shell.expect_absent(not_ticked, "a new rest in the same plan");
         }
         let after = [&file, &held].map(|file| fs::read_to_string(file).unwrap());
         let ticked = before[0].replace("[ ] Long", "[x] Long");
