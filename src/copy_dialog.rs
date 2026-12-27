@@ -5,7 +5,7 @@ use crate::{
         CampaignDocument, Catalogue, Closure, CopyPlan, CopyRefusal, CopySource, EntryUse, Made,
         WholePackages, check_destination, note_id,
     },
-    library::{OwnerKey, copy_folder, read_disk},
+    library::{CheckedFile, OwnerKey, copy_folder},
     lookup::EntryFile,
     persistence::Campaign,
     state_context::StateContext,
@@ -49,8 +49,12 @@ impl CopyDraft {
         if self.campaign.is_some() && campaigns.active_id() != self.campaign {
             return None;
         }
-        let file = self.root.as_deref();
-        let file = file.and_then(|root| read_disk(root, &self.path).ok()?);
+        let file = self.root.as_deref().and_then(|root| {
+            CheckedFile::new(root, self.campaign, &self.path)
+                .ok()?
+                .read()
+                .ok()?
+        });
         let file = file.filter(|text| note_id(text) == note_id(&self.text));
         let read = |text: String| Some((Entry::parse(&self.path, &text).ok()?, text));
         let (entry, text) = file.and_then(read).or_else(|| read(self.text.clone()))?;
@@ -605,6 +609,9 @@ impl CopyDialog {
         let written = to
             .ok_or_else(|| "The place to copy to is no longer in Splat.".to_owned())
             .and_then(|to| {
+                if let (Some(root), Some(owner)) = (&self.source.root, &self.source.campaign) {
+                    CheckedFile::new(root, Some(owner.id), &self.source.entry.path)?;
+                }
                 // The copy and all entries coming with it share the chosen folder.
                 check_destination(&to.path, to.id, to.campaign, &plan.relative)?;
                 if to.path != plan.root {

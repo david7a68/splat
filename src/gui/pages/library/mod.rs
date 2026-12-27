@@ -257,6 +257,13 @@ pub(crate) fn page_keys(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
     area.key_context("Library")
+        // A menu built before the sync can still hold the old file link.
+        .on_action(cx.listener(|root, file: &kit::OpenFile, _, cx| {
+            let library = &root.app.library;
+            if !library.owner_refused() || library.open_file().as_deref() != Some(file.path()) {
+                cx.propagate();
+            }
+        }))
         .on_action(cx.listener(|root, command: &kit::ListCommand, window, cx| {
             list_key(root, *command, window, cx);
         }))

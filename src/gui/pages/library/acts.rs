@@ -413,9 +413,11 @@ pub(super) fn commands(
     let offers = offers(root, at);
     let target = target(note);
     let mut common = vec![link];
-    if let Some(folder) = note.owner.root() {
-        let library = &root.app.library;
-        let shown = library.selected() == Some(at);
+    let library = &root.app.library;
+    let shown = library.selected() == Some(at);
+    if let Some(folder) = note.owner.root()
+        && !(shown && library.owner_refused())
+    {
         let obsidian = if shown {
             library.obsidian && library.disk.is_none()
         } else {

@@ -27,6 +27,14 @@ pub enum Then {
     SaveAgain,
 }
 
+/// Editing can end a write error. Only another file check can clear a change of owner.
+pub(super) enum Failure {
+    Owner(String),
+    Write(Revision, String, bool),
+}
+
+pub(super) type Disk = Result<Option<DiskChange>, String>;
+
 /// What happened to the file under the draft.
 #[derive(Clone, PartialEq)]
 pub enum DiskChange {
@@ -48,8 +56,8 @@ impl DiskChange {
     }
 
     /// A file that no load lists can be there without an entry in it.
-    pub(super) fn in_place(owner: &Owner, path: &str) -> Self {
-        Self::at_path(owner.root().and_then(|root| read_disk(root, path).ok()?))
+    pub(super) fn in_place(file: CheckedFile<'_>) -> Self {
+        file.read().map_or_else(Self::Unreadable, Self::at_path)
     }
 
     /// The buttons: the one that keeps the draft, and the one that loses it.
@@ -360,28 +368,32 @@ impl Library {
 
     pub fn save_state(&self) -> design::Save<'_> {
         let changed = self.dirty();
-        let failed = self.failed.as_ref();
         design::Save {
             changed,
             wrong: self.wrong().filter(|_| changed).map(Into::into),
             waits: None,
             conflict: self.disk.is_some(),
-            failed: failed.is_some_and(|(at, ..)| *at == self.draft.revision()),
+            failed: self.failure().is_some(),
             saved: self.just_saved && !changed,
             repair: None,
         }
     }
 
-    /// Why the last Save of this draft failed.
+    /// Why the file check or last save of this draft failed.
     pub fn failure(&self) -> Option<&str> {
-        let (at, why, _) = self.failed.as_ref()?;
-        (*at == self.draft.revision()).then_some(why)
+        match self.failed.as_ref()? {
+            Failure::Owner(why) => Some(why),
+            Failure::Write(at, why, _) => (*at == self.draft.revision()).then_some(why),
+        }
+    }
+
+    /// A known change of owner also stops external links to the open file.
+    pub fn owner_refused(&self) -> bool {
+        matches!(self.failed, Some(Failure::Owner(_)))
     }
 
     fn read_only(&self) -> bool {
-        self.failed
-            .as_ref()
-            .is_some_and(|(at, _, locked)| *locked && *at == self.draft.revision())
+        matches!(self.failed, Some(Failure::Write(at, _, true)) if at == self.draft.revision())
     }
 
     pub fn editable(&self) -> bool {
@@ -528,6 +540,22 @@ impl Library {
         self.just_saved = false;
     }
 
+    /// An inaccessible path leaves an ordinary draft. The DM can still work
+    /// on another entry and try this one again when its folder is back.
+    pub(super) fn set_disk(&mut self, disk: Disk) {
+        match disk {
+            Ok(change) => {
+                self.failed.take_if(|why| matches!(why, Failure::Owner(_)));
+                self.disk = change;
+            }
+            Err(why) => {
+                self.stale = true;
+                self.disk = None;
+                self.failed = Some(Failure::Owner(why));
+            }
+        }
+    }
+
     /// The new load says where the file of the draft is now.
     pub(super) fn follow_file(&mut self, new: &Loaded) {
         let Some(DiskChange::Looking(then)) = self.disk.take() else {
@@ -550,9 +578,16 @@ impl Library {
             [] if then == Then::SaveAgain || then == Then::Save && note.manifest_gone => {
                 self.write(true);
             }
-            [] => self.disk = Some(DiskChange::in_place(&note.owner, &note.path)),
+            [] => self.set_disk(
+                note.owner
+                    .checked_file(&note.path)
+                    .map(|file| Some(DiskChange::in_place(file))),
+            ),
             [file] => {
                 let Note { owner, path, .. } = new.notes[file].clone();
+                if let Err(why) = owner.checked_file(&path) {
+                    return self.set_disk(Err(why));
+                }
                 let text = Arc::from(&*new.notes[file].text);
                 if note.manifest_gone || *text != *note.text {
                     self.disk = Some(match here {
@@ -588,19 +623,29 @@ impl Library {
             .open
             .zip(self.loaded.as_ref())
             .is_some_and(|(at, loaded)| loaded.duplicates(at).is_empty());
-        self.disk = match read_disk(root, &note.path) {
-            Err(fault) => Some(DiskChange::Unreadable(fault)),
-            Ok(text) if text.as_deref() == baseline => None,
-            Ok(None) if single => Some(DiskChange::Looking(then)),
-            Ok(text) => Some(DiskChange::at_path(text)),
-        };
+        let disk = note
+            .owner
+            .checked_file(&note.path)
+            .map(|file| match file.read() {
+                Err(fault) => Some(DiskChange::Unreadable(fault)),
+                Ok(text) if text.as_deref() == baseline => None,
+                Ok(None) if single => Some(DiskChange::Looking(then)),
+                Ok(text) => Some(DiskChange::at_path(text)),
+            });
+        self.set_disk(disk);
     }
 
     /// Why nothing can add the entry: its file is not as the Library read it.
     pub fn add_refused(&self, at: usize) -> Option<String> {
         let note = self.note(at)?;
-        let now = read_disk(note.owner.root()?, &note.path);
-        let same = now.is_ok_and(|text| text.as_deref() == Some(note.text.as_str()));
+        note.owner.root()?;
+        let file = match note.owner.checked_file(&note.path) {
+            Ok(file) => file,
+            Err(why) => return Some(why),
+        };
+        let same = file
+            .read()
+            .is_ok_and(|text| text.as_deref() == Some(note.text.as_str()));
         (!same).then(|| {
             let (name, path) = (note.name(), &note.path);
             format!("Could not add “{name}”. Check {path} and try again, or reload the Library.")
@@ -663,15 +708,32 @@ impl Library {
         })
     }
 
+    /// A sync can claim the file after the comparison opened. Check before
+    /// either choice replaces the draft or the text it started from.
+    fn checked_choice(&mut self) -> Option<(usize, Note, DiskChange)> {
+        let at = self.open?;
+        let note = self.note(at)?;
+        let change = self.disk.as_ref()?;
+        change.choices()?;
+        let (owner, path) = match change {
+            DiskChange::Moved { owner, path, .. } => (owner, path),
+            _ => (&note.owner, &note.path),
+        };
+        if let Err(why) = owner.checked_file(path) {
+            self.set_disk(Err(why));
+            return None;
+        }
+        Some((at, note.clone(), change.clone()))
+    }
+
     /// Keep the draft: write it over the file as the DM saw it.
     pub fn keep_draft(&mut self) {
-        let (Some(change), Some(at)) = (self.disk.take(), self.open) else {
+        let Some((at, note, change)) = self.checked_choice() else {
             return;
         };
+        self.disk = None;
         // The reason that Ctrl+S gave was about this choice.
         self.acts.take_refusal();
-        let Some(note) = self.note(at) else { return };
-        let note = note.clone();
         match change {
             DiskChange::Unreadable(_) => {
                 if let Some(root) = note.owner.root() {
@@ -706,15 +768,10 @@ impl Library {
 
     /// Take the disk version, or close the entry when its file is gone.
     pub fn lose_draft(&mut self) {
-        let (Some(change), Some(at)) = (self.disk.clone(), self.open) else {
+        let Some((at, note, change)) = self.checked_choice() else {
             return;
         };
-        let (Some(note), Some(loaded)) = (self.note(at).cloned(), &self.loaded) else {
-            return;
-        };
-        if change.choices().is_none() {
-            return;
-        }
+        let Some(loaded) = &self.loaded else { return };
         let name = note.name().to_owned();
         let (words, label) = match &change {
             DiskChange::Missing => {
@@ -792,19 +849,18 @@ impl Library {
         if self.refusal().is_some() {
             return;
         }
-        if let Owner::Campaign(campaign) = &note.owner
-            && let Err(why) = content::check_campaign_note(&root, campaign.id, &note.path)
-        {
-            self.failed = Some((self.draft.revision(), why, false));
-            return;
-        }
+        let file = match note.owner.checked_file(&note.path) {
+            Ok(file) => file,
+            Err(why) => return self.set_disk(Err(why)),
+        };
+        self.set_disk(Ok(None));
         let baseline = (!gone).then_some(note.text.as_str());
         #[allow(clippy::disallowed_methods, reason = "the Library owns this draft")]
         let written =
             splat_content_ui::file_act::save_entry(&root, &note.path, baseline, &self.draft);
         match written {
             Ok((entry, _)) => self.saved(at, &root, &note, entry),
-            Err(why) => match read_disk(&root, &note.path) {
+            Err(why) => match file.read() {
                 Err(fault) => self.disk = Some(DiskChange::Unreadable(fault)),
                 Ok(text) if text.as_deref() != baseline => {
                     self.disk = Some(DiskChange::at_path(text));
@@ -812,7 +868,7 @@ impl Library {
                 Ok(_) => {
                     let locked = note_path(&root, &note.path)
                         .is_ok_and(|path| ReadOnly::of(&root, &path).is_some());
-                    self.failed = Some((self.draft.revision(), why, locked));
+                    self.failed = Some(Failure::Write(self.draft.revision(), why, locked));
                 }
             },
         }
@@ -1280,7 +1336,8 @@ impl Library {
         if let Some(DiskChange::Moved { owner, .. }) = &self.disk {
             return tone(Tone::Warning, format!("{} · Moved on disk", owner.source()));
         }
-        let unreadable = matches!(self.disk, Some(DiskChange::Unreadable(_)));
+        let unreadable =
+            self.owner_refused() || matches!(self.disk, Some(DiskChange::Unreadable(_)));
         let about = note
             .entry
             .as_ref()

@@ -312,13 +312,44 @@ pub(crate) fn note_path_rule(relative: &str) -> Option<&'static str> {
     (relative.is_empty() || !normal).then_some("Use a relative note path within the package.")
 }
 
-/// The text of a note's file now, or nothing when the file is gone.
-pub fn read_disk(root: &Path, relative: &str) -> Result<Option<String>, FileFault> {
-    let Ok(path) = note_path(root, relative) else {
-        return Ok(None);
-    };
-    file_fault::if_there(fs::read_to_string(path))
-        .map_err(|error| FileFault::read(relative, &error))
+/// The campaign of a cached path can change before the Library loads again.
+/// Check it when using the file, including when the words have not changed.
+pub struct CheckedFile<'a> {
+    root: &'a Path,
+    relative: &'a str,
+}
+
+impl Owner {
+    pub fn checked_file<'a>(&'a self, relative: &'a str) -> Result<CheckedFile<'a>, String> {
+        let root = self.root().ok_or("Built-in entries have no file.")?;
+        let campaign = match self {
+            Self::Campaign(campaign) => Some(campaign.id),
+            _ => None,
+        };
+        CheckedFile::new(root, campaign, relative)
+    }
+}
+
+impl<'a> CheckedFile<'a> {
+    pub(crate) fn new(
+        root: &'a Path,
+        campaign: Option<Uuid>,
+        relative: &'a str,
+    ) -> Result<Self, String> {
+        if let Some(id) = campaign {
+            content::check_campaign_note(root, id, relative)?;
+        }
+        Ok(Self { root, relative })
+    }
+
+    /// The text of the file now, or nothing when it is gone.
+    pub fn read(&self) -> Result<Option<String>, FileFault> {
+        let Ok(path) = note_path(self.root, self.relative) else {
+            return Ok(None);
+        };
+        file_fault::if_there(fs::read_to_string(path))
+            .map_err(|error| FileFault::read(self.relative, &error))
+    }
 }
 
 pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
