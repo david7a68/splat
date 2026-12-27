@@ -1575,17 +1575,24 @@ impl Splat {
         let root = open.as_ref().map(|campaign| &*campaign.path);
         self.screen
             .follow(root, self.page == Page::Screen, activated, ctx);
-        self.lookup.poll(ctx, &self.campaigns);
+        let check_drafts = self.lookup.poll(ctx, &self.campaigns);
         let index = self.lookup.index();
         let generation = index.as_ref().map(|index| index.generation());
         let members = &mut self.party.by_hand;
         members.find_portraits(generation, |text| index.as_ref()?.portrait(text));
-        if std::mem::take(&mut self.lookup.files_changed) {
+        // A plain World note has no Library row. Still check an open draft
+        // immediately, including a missing file that the Library has to find.
+        let reload = std::mem::take(&mut self.lookup.files_changed);
+        if reload || check_drafts && self.library.needs_file_check() {
             let modules = self.campaigns.modules().iter();
             for root in modules.map(|module| &*module.path).chain(root) {
                 self.library.refresh_destination(root);
             }
+        }
+        if reload || check_drafts && self.campaign_content.needs_file_check() {
             self.campaign_content.refresh_destination();
+        }
+        if reload || check_drafts && self.encounters.needs_file_check() {
             self.encounters.refresh_content(&self.campaigns);
         }
         ctx.put(requests::LINK_INDEX, index);

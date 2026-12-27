@@ -1,4 +1,7 @@
 use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 #[derive(Clone, Copy, Debug)]
 pub enum EntryWork {
@@ -27,8 +30,43 @@ thread_local! {
     static FOLDERS: Cell<usize> = const { Cell::new(0) };
 }
 
-pub(super) fn walk_folder() {
+/// Count background work under one test's temporary folder, including its packages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reads {
+    pub folders: usize,
+    pub notes: usize,
+    pub catalogues: usize,
+}
+
+static READS: Mutex<BTreeMap<PathBuf, Reads>> = Mutex::new(BTreeMap::new());
+
+pub fn reads_in(root: &Path, run: impl FnOnce()) -> Reads {
+    READS.lock().unwrap().insert(root.into(), Reads::default());
+    run();
+    READS.lock().unwrap().remove(root).unwrap()
+}
+
+fn record(root: &Path, add: impl FnOnce(&mut Reads)) {
+    let mut reads = READS.lock().unwrap();
+    if let Some((_, work)) = reads.iter_mut().find(|(path, _)| root.starts_with(path)) {
+        add(work);
+    }
+}
+
+pub fn build_catalogue(root: &Path) {
+    record(root, |reads| reads.catalogues += 1);
+}
+
+pub(super) fn walk_folder(root: &Path) -> impl FnOnce() + '_ {
     FOLDERS.set(FOLDERS.get() + 1);
+    let notes = || DONE.get()[EntryWork::FolderNote as usize];
+    let before = notes();
+    move || {
+        record(root, |reads| {
+            reads.folders += 1;
+            reads.notes += notes() - before;
+        });
+    }
 }
 
 pub fn folders_walked() -> usize {

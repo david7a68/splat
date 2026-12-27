@@ -98,6 +98,246 @@ impl Shell {
     }
 }
 
+/// An outside editor saves one plain World note while all three catalogue readers are warm.
+#[cfg(target_os = "linux")]
+#[test]
+fn one_outside_body_edit_keeps_the_catalogues() {
+    use crate::content::work::{Reads, reads_in};
+    use crate::library::OwnerKey;
+    use std::fs;
+
+    let measured = [128, 20_000].map(|count| {
+        crate::hermetic::closed::repeatable_uuids(1);
+        let name = format!("outside-body-{count}");
+        let (home, world) = super::harness::open_fixture(&name, Seed::Campaign);
+        let root = home.path().to_owned();
+        let app = world.app();
+        let campaign = app.campaigns.active_campaign().unwrap();
+        let place = |at| campaign.path.join(format!("Notes/Place {at}.md"));
+        for at in 1..count {
+            fs::write(place(at), format!("The ferry stops here at hour {at}.")).unwrap();
+        }
+        let path = "Notes/Greybank Ferry.md";
+        let ferry = campaign.path.join(path);
+        let words = |at| format!("---\ntags: [river]\n---\nThe boat waits at [[Place {at}]].\n");
+        fs::write(&ferry, words(1)).unwrap();
+        let mut shell = Shell::over(app, home, size(px(1200.), px(800.)));
+        let check = |shell: &mut Shell, at| {
+            shell.expect_index();
+            shell.read_app(|app| {
+                let index = app.lookup.index().unwrap();
+                assert_eq!(index.world_pages().len(), count);
+                let note = index.at_path(path).unwrap();
+                assert!(
+                    index.items[note]
+                        .entry
+                        .body
+                        .contains(&format!("Place {at}"))
+                );
+                for target in [1, 2] {
+                    let dest = index.at_path(&format!("Notes/Place {target}.md")).unwrap();
+                    let pages = index.mentions_of(index.items[dest].entry.id);
+                    assert_eq!(pages.contains(&note), at == target);
+                }
+                assert!(app.encounters.searchable_creature("Cinder Wolf"));
+                let library = app.library.loaded.as_ref().unwrap();
+                let owner = OwnerKey::Campaign(campaign.id);
+                assert!(library.file(owner, "Notes/Captain Varra.md").is_some());
+                assert!(library.file(owner, path).is_none());
+                let rows = app.campaign_content.package_rows();
+                let package = rows
+                    .iter()
+                    .find(|row| row.name == crate::fixtures::MODULE)
+                    .unwrap();
+                assert!(package.chosen && package.ticked >= 4);
+                (package.total, package.ticked, package.required)
+            })
+        };
+        let read = |shell: &mut Shell| {
+            let activation = reads_in(&root, || shell.focus_window_again());
+            let library = reads_in(&root, || shell.show_page(Page::Library));
+            let campaign = reads_in(&root, || shell.show_page(Page::Campaign));
+            shell.show_page(Page::Sessions);
+            [activation, library, campaign]
+        };
+        read(&mut shell);
+        let choices = check(&mut shell, 1);
+        let control = read(&mut shell);
+        assert_eq!(
+            control,
+            [Reads::default(); 3],
+            "the unchanged readers stay warm"
+        );
+        let old = shell.index_generation().unwrap();
+        let staged = campaign.path.join("Notes/sync.tmp");
+        fs::write(&staged, words(2)).unwrap();
+        fs::rename(staged, &ferry).unwrap();
+        let body = read(&mut shell);
+        assert_ne!(shell.index_generation(), Some(old));
+        assert_eq!(choices, check(&mut shell, 2));
+        // Verify the counter on a change the catalogue readers do need.
+        if count == 128 {
+            fs::write(&ferry, words(2).replace("tags:", "aliases: [Jetty]\ntags:")).unwrap();
+            let [encounters, library, campaign] = read(&mut shell);
+            assert!(encounters.catalogues > 0 && encounters.notes >= count);
+            assert!(library.notes >= count && campaign.notes >= count);
+        }
+        (control, body)
+    });
+    let [(small, edited_small), (large, edited_large)] = measured;
+    assert_eq!(
+        [edited_small, edited_large],
+        [small, large],
+        "extra reads after changing one World note among 128 and 20,000"
+    );
+}
+
+/// A sync adds a session and updates an existing rule while the Library is open.
+#[test]
+fn a_session_scan_keeps_the_library_current() {
+    use crate::content::work::{Reads, reads_in};
+    use crate::library::OwnerKey;
+    use std::fs;
+
+    let mut shell = Shell::new("outside-session-rule", Seed::World);
+    let campaign = shell.campaign();
+    shell.show_page(Page::Campaign);
+    shell.show_page(Page::Library);
+    let path = "Notes/Emberfall Rumours.md";
+    let file = campaign.path.join(path);
+    let saved = fs::read_to_string(&file).unwrap();
+    let words = "A ship sails south.";
+    let read = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let entry = &index.items[index.at_path(path).unwrap()].entry;
+            let library = app.library.loaded.as_ref().unwrap();
+            let at = library.file(OwnerKey::Campaign(campaign.id), path).unwrap();
+            (
+                entry.body.contains(words),
+                library.notes[at].text.contains(words),
+            )
+        })
+    };
+    assert_eq!(read(&mut shell), (false, false));
+    fs::write(file, format!("{saved}\n{words}\n")).unwrap();
+    let folder = crate::sessions::folder(&campaign).unwrap();
+    let id = uuid::Uuid::from_u128(0x5e55_0001);
+    let session = format!(
+        "---\nsession_id: {id}\nsession_number: 1\nsession_title: Harbour\nsession_date: 2026-01-01\n---\n\nNotes.\n"
+    );
+    splat_campaign::file_batch::outside::create(folder.join("Harbour.md"), session).unwrap();
+    shell.advance_clock(std::time::Duration::from_secs(6));
+    shell.settle();
+    let after_scan = read(&mut shell);
+    let control = reads_in(&campaign.path, || shell.focus_window_again());
+    assert_eq!(control, Reads::default(), "the unchanged activation");
+    let after_focus = read(&mut shell);
+    fs::write(campaign.path.join("Setting.md"), "A frozen sea.").unwrap();
+    shell.focus_window_again();
+    let after_note = read(&mut shell);
+    assert_eq!(
+        [after_scan, after_focus, after_note],
+        [(true, true); 3],
+        "Lookup and the Library after the Session scan, focus and another outside edit"
+    );
+
+    // A new plain template changes a preview without replacing the catalogue.
+    shell.show_page(Page::Campaign);
+    shell.show_page(Page::Library);
+    let before = shell.index_generation().unwrap();
+    let template = folder.join("Templates/NPC.md");
+    splat_campaign::file_batch::outside::create(template, "## Rumour\n").unwrap();
+    let preview = reads_in(&campaign.path, || {
+        shell.advance_clock(std::time::Duration::from_secs(6));
+        shell.settle();
+        shell.show_page(Page::Campaign);
+    });
+    assert_ne!(shell.index_generation(), Some(before));
+    assert_eq!(preview, Reads::default(), "the template preview");
+}
+
+/// A different scan can update Lookup's stamps before the drafts see an outside edit.
+#[test]
+fn an_outside_body_edit_still_checks_the_open_and_parked_drafts() {
+    use crate::library::OwnerKey;
+    use std::fs;
+
+    let mut shell = Shell::new("outside-body-drafts", Seed::World);
+    let campaign = shell.campaign();
+    shell.show_page(Page::Encounters);
+    super::pages::encounters::tests::open_encounter(&mut shell, "Shrine of Cinders");
+    shell.replace_in("Encounter name", "My encounter");
+    shell.click("Back to encounters");
+    shell.show_page(Page::Library);
+    let path = "Notes/Emberfall Rumours.md";
+    let file = campaign.path.join(path);
+    let saved = fs::read_to_string(&file).unwrap();
+    let draft = format!("{saved}\nMy rumour.\n");
+    shell.update_app(|app| {
+        let page = &mut app.library;
+        let owner = OwnerKey::Campaign(campaign.id);
+        let at = page.loaded.as_ref().unwrap().file(owner, path).unwrap();
+        page.edit(at);
+        page.edit_draft(&draft);
+    });
+    let encounter = campaign.path.join("Encounters/Shrine of Cinders.md");
+    let changed = fs::read_to_string(&encounter).unwrap() + "\nAnother enemy.\n";
+    let other = saved + "\nAnother rumour.\n";
+    fs::write(&encounter, &changed).unwrap();
+    fs::write(&file, &other).unwrap();
+    // A named change updates Lookup in place. A full read also informs
+    // the other readers as soon as it accepts a new catalogue.
+    let before = shell.index_generation().unwrap();
+    shell.update_app(|app| {
+        let mut changed = crate::lookup::Changed::note(campaign.id, path);
+        changed.add(crate::lookup::Changed::note(
+            campaign.id,
+            "Encounters/Shrine of Cinders.md",
+        ));
+        app.lookup.files_written(changed);
+    });
+    shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        assert!(index.changed_since(before).is_some());
+        assert!(
+            index.items[index.at_path(path).unwrap()]
+                .entry
+                .body
+                .contains("Another rumour")
+        );
+    });
+    let checked = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            assert_eq!(app.library.draft_text(), draft);
+            let disk = app.library.disk.as_ref().and_then(|change| change.text());
+            let mut editors = app.encounters.editors();
+            let parked = editors
+                .find(|open| open.title().is_some_and(|(_, name)| name == "My encounter"))
+                .unwrap();
+            (disk.map(|text| text.to_string()), parked.not_saved())
+        })
+    };
+    assert_eq!(checked(&mut shell), (None, false));
+    // The only path the new check finds is a healthy plain World note.
+    shell.synced_change_of("Setting.md", b"# Setting\nFlying boats.\n", |root| {
+        let index = root.app.lookup.index().unwrap();
+        index.items[index.at_path("Setting.md").unwrap()]
+            .entry
+            .body
+            .contains("Flying boats")
+    });
+    assert_eq!(checked(&mut shell), (Some(other.clone()), true));
+    assert_eq!(fs::read_to_string(&file).unwrap(), other);
+    assert_eq!(fs::read_to_string(encounter).unwrap(), changed);
+    // A full load can be the first to see still newer words during this comparison.
+    let latest = format!("{other}The scout returns.\n");
+    fs::write(&file, &latest).unwrap();
+    shell.reload_index(None);
+    assert_eq!(checked(&mut shell), (Some(latest.clone()), true));
+    assert_eq!(fs::read_to_string(file).unwrap(), latest);
+}
+
 /// The second press of a double click acts only on the control that took the first press.
 #[test]
 fn a_double_click_belongs_to_one_control() {

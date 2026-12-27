@@ -167,6 +167,53 @@ fn walk_stamps(modules: &[Module], campaign: Option<&Campaign>) -> HashMap<PathB
     stamps
 }
 
+/// The one plain World note a complete set of watches found. The other
+/// readers use its name and properties. Only Lookup uses the body.
+pub(super) struct WatchedNote {
+    since: u64,
+    at: usize,
+    properties: Option<Arc<world::properties::Cached>>,
+}
+
+impl WatchedNote {
+    fn single(index: &ContentIndex, changed: &Changed) -> Option<Self> {
+        let Changed::Notes(files) = changed else {
+            return None;
+        };
+        if files.len() != 1 {
+            return None;
+        }
+        let (OwnerKey::Campaign(id), path) = files.first()? else {
+            return None;
+        };
+        let at = index.campaign_file(*id, path)?;
+        let item = &index.items[at];
+        (item.is_private() && item.is_world_note() && item.property_fault().is_none()).then(|| {
+            Self {
+                since: index.generation,
+                at,
+                properties: item.properties.clone(),
+            }
+        })
+    }
+
+    pub(super) fn only_body(&self, next: &ContentIndex) -> bool {
+        // Only an in-place replacement reports its position at this generation.
+        if next.changed_since(self.since) != Some(&[self.at]) {
+            return false;
+        }
+        let item = &next.items[self.at];
+        // Cached::read reuses the properties only for identical front matter.
+        item.is_world_note()
+            && item.is_private()
+            && match (&self.properties, &item.properties) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
+}
+
 impl ContentIndex {
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Self, String> {
         Self::load_after(modules, campaign, None)
@@ -320,6 +367,7 @@ impl ContentIndex {
             errors,
             generation,
             last_full_read: generation,
+            catalogue: Some(catalogue.revision()),
             link_generation: generation,
             images: Arc::new(images),
             canvases: Arc::new(canvases),
@@ -450,7 +498,7 @@ impl ContentIndex {
 
     pub fn checked(self: &Arc<Self>) -> Result<Arc<Self>, String> {
         // A check before a write or Undo is independent of the window's watcher.
-        match self.changed_on_disk(None) {
+        match self.changed_on_disk(None).0 {
             Changed::Nothing => Ok(Arc::clone(self)),
             Changed::Notes(files) => self.follow_files(&files).map(Arc::new),
             Changed::Everything => {
@@ -504,8 +552,9 @@ impl ContentIndex {
             && self.template_hints != crate::note_template::hints(&campaign.path, folder, files)
     }
 
-    fn moved_files(&self, mut watches: Option<&mut watch::Watches>) -> Vec<PathBuf> {
+    fn moved_files(&self, mut watches: Option<&mut watch::Watches>) -> (Vec<PathBuf>, bool) {
         let mut moved = Vec::new();
+        let mut watched = true;
         for root in roots(&self.modules, self.campaign.as_ref()) {
             if let Some(paths) = watches.as_mut().and_then(|watch| watch.paths(root)) {
                 for path in paths.into_iter().filter(|path| world::tracked(path)) {
@@ -520,6 +569,7 @@ impl ContentIndex {
                 }
                 continue;
             }
+            watched = false;
             let mut now = HashMap::new();
             world::stamps(root, &mut now);
             // A folder without a watch need not visit another folder's entries.
@@ -531,12 +581,16 @@ impl ContentIndex {
             }
             moved.extend(now.into_keys());
         }
-        moved
+        (moved, watched)
     }
 
-    pub(super) fn changed_on_disk(&self, watches: Option<&mut watch::Watches>) -> Changed {
+    pub(super) fn changed_on_disk(
+        &self,
+        watches: Option<&mut watch::Watches>,
+    ) -> (Changed, Option<WatchedNote>) {
         let mut changed = Changed::Nothing;
-        for file in self.moved_files(watches) {
+        let (moved, watched) = self.moved_files(watches);
+        for file in moved {
             let own = self.campaign.iter();
             let modules = self.modules.iter();
             let mut roots = own
@@ -544,13 +598,13 @@ impl ContentIndex {
                 .chain(modules.map(|m| (OwnerKey::Package(m.id), &m.path)))
                 .filter_map(|(owner, root)| Some((owner, file.strip_prefix(root).ok()?)));
             let (Some((owner, path)), None) = (roots.next(), roots.next()) else {
-                return Changed::Everything;
+                return (Changed::Everything, None);
             };
             let Some(path) = path
                 .to_str()
                 .filter(|_| splat::content::is_note_file(&file))
             else {
-                return Changed::Everything;
+                return (Changed::Everything, None);
             };
             let path = path.replace(std::path::MAIN_SEPARATOR, "/");
             changed.add(Changed::file(owner, &path));
@@ -564,7 +618,12 @@ impl ContentIndex {
                 changed.add(Changed::canvases(campaign.id));
             }
         }
-        changed
+        let plain = if watched {
+            WatchedNote::single(self, &changed)
+        } else {
+            None
+        };
+        (changed, plain)
     }
 
     pub fn followed(&self, paths: &BTreeSet<String>) -> Result<Self, String> {

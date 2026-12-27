@@ -714,6 +714,10 @@ impl CampaignContent {
         self.refresh_pending = self.active.is_some();
     }
 
+    pub fn needs_file_check(&self) -> bool {
+        self.pending.is_some() || self.error.is_some()
+    }
+
     pub fn apply_package_change(&mut self, campaigns: &mut Campaigns) -> Option<PathBuf> {
         let path = campaigns.package_refresh.take()?;
         self.refresh_pending = true;

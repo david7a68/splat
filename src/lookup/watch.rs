@@ -72,7 +72,7 @@ mod linux {
         assert_eq!(watches.paths(root), Some(HashSet::new()));
         send(&source, b"!", SendFlags::OOB).unwrap();
         assert_eq!(
-            index.changed_on_disk(Some(&mut watches)),
+            index.changed_on_disk(Some(&mut watches)).0,
             Changed::note(campaign.id, note),
             "a newly mounted folder can expose notes without an inotify event"
         );

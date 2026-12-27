@@ -1660,7 +1660,7 @@ fn cached_slot(slots: &FolderCache, root: &Path, owner: Option<Uuid>) -> Arc<Fol
 /// a second campaign is named but its notes cannot supply links or take an identity.
 pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, String> {
     #[cfg(any(test, feature = "test-support"))]
-    work::walk_folder();
+    let count = work::walk_folder(root);
     let slot = folder_slot(root, owner);
     let mut cache = slot.parsed.lock().unwrap_or_else(|e| e.into_inner());
     let previous = cache.as_deref();
@@ -1681,7 +1681,7 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
             .to_string_lossy()
             .into_owned()
     };
-    walk_files(root, &mut |file| {
+    let walk = walk_files(root, &mut |file| {
         let mut report = |WalkFault { path, message }| {
             walked.push(Diagnostic {
                 path: relative(path),
@@ -1738,8 +1738,10 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
             texts.push((name, stored, note));
             reused.push(None);
         }
-    })
-    .map_err(crate::file_fault::on_read(root))?;
+    });
+    #[cfg(any(test, feature = "test-support"))]
+    count();
+    walk.map_err(crate::file_fault::on_read(root))?;
     let remember = |folder: &Folder| {
         if let Some(mut paths) = paths {
             paths.other = folder.other_campaigns.clone();
