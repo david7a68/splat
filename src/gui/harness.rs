@@ -467,6 +467,11 @@ impl Shell {
             .clone()
     }
 
+    pub(crate) fn expect_accessible_toggle(&mut self, role: &str, label: &str, state: &str) {
+        let control = self.accessible(role, label);
+        assert_eq!(control["toggled"], state, "{role} {label}");
+    }
+
     /// The control a screen reader announces, including a list's active item.
     pub(crate) fn expect_accessible_focus(&mut self, label: &str) {
         let tree = self.accessibility_tree();

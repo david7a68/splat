@@ -188,11 +188,11 @@ fn conditions(
         // Off and on again gives the words of the note, with the level of Exhaustion.
         let words = saved.iter().find(is).unwrap_or(&name).clone();
         let shown = splat_content::combat::condition_label(&name, level);
-        kit::Checkbox::new(named(&format!("condition-{name}"), place), shown, on)
-            .name(name)
-            .on_click(kit::clicked(cx, move |root| {
+        kit::Checkbox::new(named(&format!("condition-{name}"), place), shown, on).on_click(
+            kit::clicked(cx, move |root| {
                 root.app.party.by_hand.set_condition(&words, !on)
-            }))
+            }),
+        )
     });
     let boxes = super::sync_editor::condition_boxes(boxes.collect(), window);
     let level = level.map(|level| {
