@@ -482,7 +482,7 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
         let (heading, host) = if codex {
             ("Model", "")
         } else {
-            ("Other service", host)
+            ("Address and model", host)
         };
         let parts = [heading, host, value(model)];
         let title = if open {

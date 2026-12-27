@@ -960,6 +960,10 @@ fn recording_tab() {
     let mut shell = settings("settings-recording", Seed::Campaign);
     shell.block_draft_writes(None);
     shell.click("Recording and processing");
+    shell.click_starting("Model · ");
+    shell.expect_unclipped("Transcript and summary model");
+    shell.expect_no_target("Transcript and summary address", "Codex needs no address");
+    shell.click("id:llm_service-other");
     shell.update_app(|app| app.processing.simulate_no_recorder());
     shell.expect_no_target("Recording input", "no input before the rescan");
     shell.update_app(|app| app.processing.simulate_recorder_plugged_in());
@@ -1003,8 +1007,9 @@ fn recording_tab() {
     shell.type_text("temporary");
     assert_eq!(needed(&mut shell), 0);
     assert!(!shell.has_target("Speech model"));
-    shell.click_starting("Other service · api.openai.com · ");
+    shell.click_starting("Address and model · api.openai.com · ");
     shell.expect_unclipped("Speech model");
+    shell.expect_unclipped("Speech address");
     shell.capture("settings-recording__14-other-service__1200x800");
     shell.click_through(&["Discard", "Discard changes"]);
     use crate::processing::settings::Prompt;
@@ -1083,7 +1088,7 @@ fn process_opens_the_missing_service_field() {
     shell.click("Save an OpenAI key in Settings");
     shell.expect_focus("Speech API key");
     // Closing a section must not hide the field that the repair link names.
-    shell.click_through(&["Speech service", "Groq", "Other service"]);
+    shell.click_through(&["Speech service", "Groq", "Address and model"]);
     shell.expect_no_target("Speech model", "the DM closed the section");
     shell.press("ctrl-s");
     shell.click_through(&["Session", "Enter the speech model’s name in Settings."]);
@@ -1140,6 +1145,11 @@ fn recording_keys_and_conflicts() {
     assert_eq!(local_keys, 2);
     shell.click("Discard");
     shell.click_through(&["Transcript and summary service", "Anthropic"]);
+    shell.click_starting("Address and model · api.anthropic.com · ");
+    shell.expect_unclipped("Transcript and summary address");
+    shell.expect_unclipped("Transcript and summary model");
+    shell.capture("settings-recording__15-anthropic__1200x800");
+    shell.click("id:llm_service-other");
     let long = expect_long_paste(
         &mut shell,
         "Transcript and summary API key",

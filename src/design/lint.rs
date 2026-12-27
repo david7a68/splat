@@ -157,6 +157,26 @@ const RULES: &[Rule] = &[
         ],
         good: &["fn f() { barred(div(), &id, &handle, Axis::Vertical); }"],
     },
+    Rule {
+        name: "visibility-by-intersection",
+        within: GUI,
+        except: &[],
+        find: Any(&[
+            ". intersect ( & _ . content_mask ( ) . bounds ) = =",
+            ". intersect ( & _ . content_mask ( ) . bounds ) ! =",
+            ". intersect ( & _ ) = =",
+            ". intersect ( & _ ) ! =",
+        ]),
+        fix: "Use `kit::fully_visible` to check all four edges at any display scale",
+        bad: &[
+            "fn f() { b.intersect(&window.content_mask().bounds) == b }",
+            "fn f() { b.intersect(&mask) != b }",
+        ],
+        good: &[
+            "fn f() { kit::fully_visible(b, window) }",
+            "fn f() { b.intersect(&mask).is_empty() }",
+        ],
+    },
     // Which part draws it.
     Rule {
         name: "password-toggle",

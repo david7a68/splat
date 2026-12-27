@@ -2,7 +2,7 @@
 use super::id;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::{Replace, without_retry_advice};
-use crate::sessions::page::{Reading, recording_destination};
+use crate::sessions::page::{Reading, ReadingScroll, recording_destination};
 use crate::sessions::{Clip, Made, Recording, Suggestion};
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, IntoElement, ParentElement, Styled, Window,
@@ -101,7 +101,11 @@ pub(super) fn render(
         .or_else(|| rows.iter().position(ready))
         .filter(|_| !quiet);
     let action_width = action_width(width, window);
-    let mut column = kit::v_flex().max_w(LIST_MEASURE).pr(theme::M);
+    let seen = sessions.recording_rows.clone();
+    let mut column = kit::v_flex()
+        .max_w(LIST_MEASURE)
+        .pr(theme::M)
+        .child(kit::on_prepaint(move |_, _, _| seen.borrow_mut().clear()));
     if let Some(words) = error {
         let retry = kit::Button::secondary("retry-recordings", "Retry")
             .on_click(kit::clicked(cx, |root| {
@@ -185,9 +189,8 @@ fn row(
         .min_h(Density::Read.control())
         .children(icon)
         .child(title.min_w_0().flex_1())
-        .child(menu(root, recording, live.is_some(), &key, cx))
-        .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Top)));
-    let mut column = kit::v_flex().gap(XS).pt(S).child(head);
+        .child(menu(root, recording, live.is_some(), &key, cx));
+    let mut column = kit::v_flex().gap(XS).child(head);
     let sentence = |words: String| kit::secondary_text(words).max_w(READER_MEASURE);
     let job = sessions.job_of(path);
     let finished = live.is_none() && job.is_none();
@@ -286,7 +289,8 @@ fn row(
             why = blocked.clone();
             let again = again.blocked(blocked);
             line.push(match live {
-                Some(live) => super::session::restart(root, live, again, cx).into_any_element(),
+                Some(live) => super::session::restart(root, live, "record-again", again, cx)
+                    .into_any_element(),
                 None => again
                     .on_click(kit::clicked(cx, |root| {
                         root.app.sessions.asks_to_record = true
@@ -336,7 +340,28 @@ fn row(
     if !line.is_empty() {
         column = column.child(kit::wrapping_row().gap(S).children(line));
     }
-    column = column.children(details);
+    // The list and the banner read the previous frame. Measure through the controls,
+    // leaving out the disclosure and the events, which may be longer than the view.
+    let seen = sessions.recording_rows.clone();
+    let before = seen.borrow().contains(path);
+    let watched = path.clone();
+    let watch = kit::on_prepaint(move |bounds, window, _| {
+        let shown = kit::fully_visible(bounds, window);
+        if shown {
+            seen.borrow_mut().insert(watched);
+        }
+        if shown != before {
+            kit::refresh_next_frame(window);
+        }
+    });
+    column = kit::v_flex()
+        .gap(XS)
+        .pt(S)
+        // Reveal from the row's top padding. Aligning the title itself can
+        // leave its first device pixel above the view after a fractional scroll.
+        .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Top)))
+        .child(column.relative().child(watch))
+        .children(details);
     let replace = sessions.confirm_again.as_ref();
     if let Some(shown) = replace.filter(|replace| replace.recording() == path) {
         let words = sessions.replace_question(shown, &root.app.processing);
@@ -564,16 +589,22 @@ fn show_in_folder(root: &mut SplatRoot, audio: &Path, cx: &mut Context<SplatRoot
 fn reading(
     root: &mut SplatRoot,
     width: gpui::Pixels,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let c = colors();
-    let opened = std::mem::take(&mut root.app.sessions.reading.as_mut()?.fresh);
+    let opening = root.app.sessions.reading.as_mut()?.opening.take();
     let sessions = &root.app.sessions;
     let reading = sessions.reading.as_ref()?;
     let (path, made, part) = (reading.recording.clone(), reading.made, reading.part);
     let page = &mut root.pages.sessions;
-    if opened {
+    if opening.is_some()
+        && let Some(done) = sessions.acts.of(path.display())
+    {
+        kit::results::end(done.id, window, cx);
+    }
+    let reset_scroll = matches!(opening, Some(ReadingScroll::Reset));
+    if reset_scroll {
         let scroll = &mut page.reading[made as usize];
         *scroll = gpui::ScrollHandle::new();
         page.recording_find.leave();
@@ -677,7 +708,7 @@ fn reading(
         let text = text("recording-search-text".into(), &reading.full_text, scroll);
         (scroll, text.find(&find).into_any_element())
     } else if let Some(([before, after], found)) = row.and_then(|row| reading.marked(row)) {
-        let top = opened.then_some(kit::reveal::Align::Top);
+        let top = reset_scroll.then_some(kit::reveal::Align::Top);
         let line = marked_event(root, &path, found, false, action_width(width, window), cx);
         let line = div().child(kit::reveal::revealed(line, top));
         let text = kit::v_flex()

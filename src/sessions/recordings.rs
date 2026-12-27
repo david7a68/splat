@@ -52,6 +52,12 @@ pub struct RecordRequest {
 /// Why a recording cannot be processed, and the setting to change.
 pub type ProcessBlock = (String, Option<SettingsLink>);
 
+/// How to place the text when the reader opens a result or changes part.
+pub enum ReadingScroll {
+    Reset,
+    Keep,
+}
+
 pub struct Reading {
     pub recording: PathBuf,
     pub title: String,
@@ -65,25 +71,37 @@ pub struct Reading {
     pub body: Arc<str>,
     /// Words to show in `body`, after a jump.
     pub passage: Option<std::ops::Range<usize>>,
-    pub fresh: bool,
+    pub opening: Option<ReadingScroll>,
     markers: Vec<(std::ops::Range<usize>, timeline::Marker)>,
     /// The marker that the DM jumped to, and the words of `body` before and after its own.
     marked: Option<(usize, [Arc<str>; 2])>,
-    places: [Option<usize>; 5],
+    places: [Option<ReadingPlace>; Made::ALL.len()],
+}
+
+#[derive(Clone, Copy)]
+struct ReadingPlace {
+    part: usize,
+    time: Option<u32>,
 }
 
 impl Reading {
-    fn near(&mut self, left: &Self) {
-        if let Some(time) = part_seconds(&left.parts[left.part].0) {
+    fn place(&self) -> ReadingPlace {
+        let part = self.part;
+        let time = part_seconds(&self.parts[part].0);
+        ReadingPlace { part, time }
+    }
+
+    fn near(&mut self, time: Option<u32>) {
+        if let Some(time) = time {
             let parts = self.parts.iter().enumerate();
             let near = parts
                 .filter_map(|(part, (at, _))| Some((part_seconds(at)?.abs_diff(time), part)))
                 .min();
-            self.show(near.map_or(0, |(_, part)| part));
+            self.show(near.map_or(0, |(_, part)| part), ReadingScroll::Reset);
         }
     }
 
-    fn show(&mut self, part: usize) {
+    fn show(&mut self, part: usize, scroll: ReadingScroll) {
         let (time, text) = &self.parts[part];
         let mut body = text.replace(DRAFT_WARNING, "");
         if self.parts.len() > 1
@@ -93,7 +111,7 @@ impl Reading {
             body = rest.trim_start().to_owned();
         }
         (self.part, self.body) = (part, body.into());
-        (self.passage, self.marked, self.fresh) = (None, None, true);
+        (self.passage, self.marked, self.opening) = (None, None, Some(scroll));
     }
 
     fn show_byte(&mut self, byte: usize) {
@@ -102,7 +120,7 @@ impl Reading {
         let Some((part, offset)) = self.part_at(words.start) else {
             return;
         };
-        self.show(part);
+        self.show(part, ReadingScroll::Reset);
         let rest = &self.parts[part].1[offset..];
         let hidden = rest.matches(DRAFT_WARNING).count() * DRAFT_WARNING.len();
         let at = self.body.len().saturating_sub(rest.len() - hidden);
@@ -272,7 +290,9 @@ impl Sessions {
     }
 
     fn row_here(&self, session: Uuid, path: &Path) -> bool {
-        self.recordings_here(session) && self.recordings.iter().any(|row| row.path == path)
+        self.recordings_here(session)
+            && self.recording_rows.borrow().contains(path)
+            && self.recordings.iter().any(|row| row.path == path)
     }
 
     /// What `row` does now, else what its files say.
@@ -867,13 +887,16 @@ impl Sessions {
         let mut reading = Self::load_reading(path, made);
         if let Some(left) = left {
             reading.places = left.places;
-            reading.places[left.made as usize] = Some(left.part);
-            if let Some(kept) = reading.places[made as usize].filter(|at| *at < reading.parts.len())
+            let last = left.place();
+            reading.places[left.made as usize] = Some(last);
+            let kept = reading.places[made as usize];
+            if let Some(place) = kept
+                && let Some((at, _)) = reading.parts.get(place.part)
+                && part_seconds(at) == place.time
             {
-                reading.show(kept);
-                reading.fresh = false;
+                reading.show(place.part, ReadingScroll::Keep);
             } else {
-                reading.near(&left);
+                reading.near(kept.unwrap_or(last).time);
             }
         }
         self.reading = Some(reading);
@@ -904,7 +927,8 @@ impl Sessions {
         if old.full_text == new.full_text && old.markers == new.markers && old.error == new.error {
             old.short_of = new.short_of;
         } else {
-            new.near(old);
+            new.places = old.places;
+            new.near(old.place().time);
             *old = new;
         }
     }
@@ -933,12 +957,12 @@ impl Sessions {
             part: 0,
             body: "".into(),
             passage: None,
-            fresh: true,
+            opening: None,
             markers,
             marked: None,
             places: Default::default(),
         };
-        reading.show(0);
+        reading.show(0, ReadingScroll::Reset);
         reading
     }
 
@@ -946,7 +970,7 @@ impl Sessions {
         if let Some(reading) = &mut self.reading
             && part < reading.parts.len()
         {
-            reading.show(part);
+            reading.show(part, ReadingScroll::Reset);
         }
     }
 

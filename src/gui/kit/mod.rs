@@ -202,6 +202,17 @@ pub(crate) fn refresh_next_frame(window: &gpui::Window) {
     window.on_next_frame(|window, _| window.refresh());
 }
 
+/// A whole control may touch any edge. Rebuilding its size from an intersection
+/// can lose a fraction of a pixel at display scales such as 125%.
+pub(crate) fn fully_visible(bounds: gpui::Bounds<gpui::Pixels>, window: &gpui::Window) -> bool {
+    let view = window.content_mask().bounds;
+    !bounds.is_empty()
+        && bounds.left() >= view.left()
+        && bounds.top() >= view.top()
+        && bounds.right() <= view.right()
+        && bounds.bottom() <= view.bottom()
+}
+
 pub(crate) fn on_prepaint(
     observe: impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::Canvas<()> {

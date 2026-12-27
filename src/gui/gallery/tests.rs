@@ -157,4 +157,15 @@ fn gallery_layouts() {
     // The picker stops growing at one page of choices.
     assert!(views.minimum.2 <= views.compact.2 && views.compact.2 <= views.desktop.2);
     assert_eq!(views.desktop.2, views.full_4k.2);
+
+    // Return to a whole control even when its edges fall between logical pixels.
+    let mut shell = harness::Shell::new("gallery-controls", Seed::Campaign);
+    shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
+    shell.screen_reader();
+    for scale in [1.25, 1.5] {
+        shell.zoom(scale);
+        shell.click_through(&["List and editor", "Controls"]);
+        shell.expect_unclipped("id:g-primary");
+        shell.expect_accessible_focus("Start fight");
+    }
 }
