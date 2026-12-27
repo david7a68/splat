@@ -318,12 +318,16 @@ pub struct Recorder {
 /// Ask the child to finish its file if this process dies. It must not go on listening.
 fn stop_with_parent(command: &mut Command) {
     use std::os::unix::process::CommandExt;
-    // SAFETY: signal and prctl are async-signal-safe, and nothing else runs between fork and exec.
+    // SAFETY: only async-signal-safe calls in the single thread between fork and exec.
     unsafe {
         command.pre_exec(|| {
-            // Splat can start with this signal ignored, as from `splat &` in a script. A child
-            // inherits that, and a shell cannot change it.
+            // A launcher can ignore or block SIGINT. Both settings survive exec.
+            // The recorder needs SIGINT for Stop and when Splat exits.
+            let mut stop = std::mem::MaybeUninit::uninit();
             if libc::signal(libc::SIGINT, libc::SIG_DFL) != libc::SIG_ERR
+                && libc::sigemptyset(stop.as_mut_ptr()) == 0
+                && libc::sigaddset(stop.as_mut_ptr(), libc::SIGINT) == 0
+                && libc::sigprocmask(libc::SIG_UNBLOCK, stop.as_ptr(), std::ptr::null_mut()) == 0
                 && libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGINT) == 0
             {
                 Ok(())
@@ -961,10 +965,28 @@ mod tests {
 
     /// A script in place of the recorder: `$OUT` is the private file.
     fn script(dir: &Path, body: &str) -> Recorder {
+        use std::os::unix::process::CommandExt;
         let file = RecordingFile::new(dir.join("out.wav")).unwrap();
         let path = write(dir, "recorder.sh", body.as_bytes());
         let mut command = Command::new("sh");
         command.arg(path).env("OUT", &*file.private);
+        // Model a launch with SIGINT blocked and ignored before the recorder prepares the child.
+        // SAFETY: only async-signal-safe calls in the child. The test process keeps its signals.
+        unsafe {
+            command.pre_exec(|| {
+                let mut blocked = std::mem::MaybeUninit::uninit();
+                if libc::sigemptyset(blocked.as_mut_ptr()) == 0
+                    && libc::sigaddset(blocked.as_mut_ptr(), libc::SIGINT) == 0
+                    && libc::sigprocmask(libc::SIG_BLOCK, blocked.as_ptr(), std::ptr::null_mut())
+                        == 0
+                    && libc::signal(libc::SIGINT, libc::SIG_IGN) != libc::SIG_ERR
+                {
+                    Ok(())
+                } else {
+                    Err(io::Error::last_os_error())
+                }
+            });
+        }
         Recorder::spawn(command, file).unwrap()
     }
 
@@ -976,25 +998,26 @@ mod tests {
 
     #[test]
     fn the_recorder_finishes_its_file_and_a_fault_is_said() {
+        fn wait_for(mut ready: impl FnMut() -> bool) {
+            let start = Instant::now();
+            while !ready() {
+                assert!(start.elapsed() < STOP_WAIT, "the recorder did not respond");
+                std::thread::yield_now();
+            }
+        }
         let dir = tempfile::tempdir().unwrap();
         let sound = wav_bytes(&[7; 4]);
         let whole = write(dir.path(), "whole", &sound);
         let ready = dir.path().join("ready");
         let body = format!(
-            "trap 'cp \"{}\" \"$OUT\"; exit 0' INT\ntouch '{}'\nwhile :; do sleep 0.02; done",
+            "trap 'cp \"{}\" \"$OUT\"; exit 0' INT\n: >'{}'\nwhile :; do sleep 0.02; done",
             whole.display(),
             ready.display()
         );
         for stop in [true, false] {
-            // SAFETY: this changes only what the program does at an interrupt, until the next line.
-            let before = unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) };
             let recorder = script(dir.path(), &body);
-            // SAFETY: `before` is what the first call gave.
-            unsafe { libc::signal(libc::SIGINT, before) };
             let path = recorder.destination().to_owned();
-            while !ready.exists() {
-                std::thread::yield_now();
-            }
+            wait_for(|| ready.exists());
             fs::remove_file(&ready).unwrap();
             if stop {
                 assert_eq!(recorder.stop(), path);
@@ -1004,9 +1027,7 @@ mod tests {
             assert_eq!(fs::read(&path).unwrap(), sound);
         }
         let mut gone = script(dir.path(), "echo 'no such device' >&2\nexit 3");
-        while check(&mut gone) == &Health::Starting {
-            std::thread::yield_now();
-        }
+        wait_for(|| check(&mut gone) != &Health::Starting);
         assert_eq!(gone.health(), &Health::Stopped("no such device".into()));
 
         let mut quiet = script(dir.path(), "exec sleep 30");
