@@ -37,12 +37,12 @@ impl CampaignFiles {
 
     pub fn check_note(&self, path: &Path) -> Result<(), String> {
         let relative = self.relative(path)?;
+        // A failed folder read or a claim on the root names the folder or its manifest.
+        let for_note = |why| format!("{}: {why}", relative.display());
+        let parents = relative.ancestors().skip(1);
         let claims =
-            crate::content::campaign_ancestors(&self.root, self.id, relative.ancestors().skip(1))?;
-        // A claim on the root names its manifest. Also name the affected note.
-        claims
-            .check_destination("")
-            .map_err(|why| format!("{}: {why}", relative.display()))?;
+            crate::content::campaign_ancestors(&self.root, self.id, parents).map_err(for_note)?;
+        claims.check_destination("").map_err(for_note)?;
         claims.check_destination(relative)
     }
 

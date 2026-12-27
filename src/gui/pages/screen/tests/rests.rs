@@ -162,6 +162,25 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
         shell.expect_painted(&fault, "the reason of each sheet");
     }
     shell.capture("screen-rests__04-two-refused__960x640");
+    let dismiss = crate::gui::kit::probe::find_all("Dismiss this message");
+    assert_eq!(dismiss.len(), 2, "each sheet has its own Dismiss");
+    assert!(dismiss[0].bottom() <= dismiss[1].top());
+    let refused = |i: usize| {
+        format!(
+            "{}’s sheet did not take the long rest: {REFUSED}",
+            party[i].1
+        )
+    };
+    shell.click_at(dismiss[0].center());
+    shell.expect_absent(&refused(0), "the first refusal was dismissed");
+    shell.expect_painted(&refused(1), "the other player still needs help");
+    shell.expect_painted(
+        "D&D Beyond took the long rest for 3 of 5 sheets.",
+        "same receipt",
+    );
+    shell.click("Undo add Long rest");
+    shell.expect_painted(&refused(1), "Undo only removes the Timeline event");
+    shell.expect_absent(&refused(0), "Undo does not revive a dismissed refusal");
     shell.resize(1920., 1080.);
     // The reason of a refused Undo ends with the next rest.
     shell.click_through(&[LONG, "Take long rest"]);
@@ -177,6 +196,39 @@ fn a_party_rest_asks_and_undo_takes_only_its_event() {
     answer(&mut shell, &[]);
     shell.click("Undo add Long rest");
     shell.expect_absent(why, "it was the reason of an older rest");
+}
+
+#[test]
+fn rest_refusals_layout() {
+    let views = crate::gui::harness::layouts("rest-refusals", Seed::Campaign, |shell| {
+        connect(shell);
+        new_session(shell);
+        write_screen(shell, FILE);
+        let party = members(shell);
+        shell.click_through(&[LONG, "Take long rest"]);
+        answer(shell, &[&party[0].0, &party[1].0]);
+        shell.capture_layout("rest-refusals-screen");
+        let footer = shell.expect_unclipped("DM screen results");
+        assert_eq!(
+            crate::gui::kit::probe::find_all("Dismiss this message").len(),
+            2
+        );
+        shell.click("Party");
+        shell.capture_layout("rest-refusals-party");
+        assert_eq!(shell.whole_rows("party-page-rest-dismiss"), 2);
+        let sheet = shell.expect_unclipped("party-sheet-body");
+        shell.click("Session");
+        shell.capture_layout("rest-refusals-plan");
+        assert_eq!(shell.whole_rows("session-plan-rest-dismiss"), 2);
+        (footer.top(), sheet.size)
+    });
+    assert!(views.minimum.0 < views.narrow.0 && views.desktop.0 < views.tall.0);
+    assert!(views.narrow.1.width < views.desktop.1.width);
+    assert!(
+        views.compact.1.height < views.desktop.1.height
+            && views.desktop.1.height < views.tall.1.height
+    );
+    assert!(views.tall.1.width < views.full_4k.1.width);
 }
 
 #[test]
@@ -270,6 +322,21 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.update_and_notify(move |root| root.app.sessions.select(Some(read)));
     let files = || [&played, &other].map(|file| fs::read_to_string(file).unwrap());
     let [before, unread] = files();
+    // The note in play becomes unreadable after the list was drawn.
+    fs::write(&played, [0xff]).unwrap();
+    assert_eq!(shell.selected_session(), Some(read));
+    shell.click(LONG);
+    assert_eq!(rests(&mut shell), 1, "the party still rested");
+    assert_eq!(fs::read(&played).unwrap(), [0xff]);
+    assert_eq!(fs::read_to_string(&other).unwrap(), unread);
+    let why = "Splat could not check “Long rest” in the plan.";
+    shell.expect_painted(&crate::sessions::path_name(&played), "the note to check");
+    shell.expect_painted(why, "the reminder was not checked");
+    shell.capture("screen-rest-one__07-unreadable__1920x1080");
+    shell.click("Undo add Long rest");
+    assert_eq!(rests(&mut shell), 0);
+    shell.expect_absent(why, "Undo ends the warning with its rest");
+    fs::write(&played, &before).unwrap();
     shell.click(LONG);
     assert_eq!(rests(&mut shell), 1, "no ask: nothing leaves Splat");
     assert!(!shell.read_app(|app| app.rests.waiting()));
@@ -479,9 +546,14 @@ fn chosen_hit_dice_open_after_the_first_read_of_the_sheet() {
     // The editor of a sheet does not start while Combat sync is off.
     shell.update_app(|app| app.party.request_combat_sync(false));
     ask(&mut shell, 3);
-    let dice = shell.expect_unclipped("Choose Hit Dice…").center();
-    shell.hint_at(dice, "Turn on Combat sync in Party to choose Hit Dice.");
+    let dice = shell.expect_unclipped("Choose Hit Dice…");
+    let why = "Turn on Combat sync in Party to choose Hit Dice.";
+    shell.hint_at(dice.center(), why);
     shell.capture("screen-rest-dice__02-sync-off__1920x1080");
+    let hint = shell.expect_text(why.into());
+    for action in [dice, shell.expect_unclipped("Take short rest")] {
+        assert!(!hint.intersects(&action), "{hint:?} over {action:?}");
+    }
     shell.click("Choose Hit Dice…");
     assert_eq!(shell.page(), Page::Screen);
 

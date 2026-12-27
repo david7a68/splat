@@ -704,6 +704,65 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
 }
 
 #[test]
+fn a_rest_checks_its_file_before_ticking_a_draft_or_a_closed_plan() {
+    let mut page = Page::new(&["- [ ] Long rest\n", "- [ ] Long rest\n"]);
+    let (played, other) = (page.notes[0].id, page.notes[1].id);
+    let folder = page.dir.path().join("East");
+    fs::create_dir(&folder).unwrap();
+    let path = folder.join("Tonight.md");
+    fs::rename(&page.notes[0].path, &path).unwrap();
+    page.it.play_shown(played, &Book::default()).unwrap();
+    page.it.select(Some(other));
+    assert_eq!(page.it.gv_selected(), Some(other));
+    assert_eq!(page.it.gv_played(), Some(played));
+    let before = fs::read(&path).unwrap();
+    let selected = page.file(1);
+
+    // The folder of the note can itself become unreadable between scans.
+    let mode = fs::metadata(&folder).unwrap().permissions();
+    let shut = std::os::unix::fs::PermissionsExt::from_mode(0o000);
+    fs::set_permissions(&folder, shut).unwrap();
+    let refused = page.it.complete_rest(played, "Long rest");
+    fs::set_permissions(&folder, mode).unwrap();
+    let why = refused.unwrap_err();
+    assert_eq!(why.matches("East/Tonight.md").count(), 1, "{why}");
+
+    let owner = Campaign::local(Uuid::from_u128(2), "East", &folder);
+    let document = crate::content_workspace::CampaignDocument::new(&owner);
+    document.unwrap().save().unwrap();
+    let why = page.it.complete_rest(played, "Long rest").unwrap_err();
+    assert_eq!(why.matches("East/Tonight.md").count(), 1, "{why}");
+    assert!(why.contains("another campaign"), "{why}");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(page.file(1), selected);
+    page.it.read_folder();
+    assert_eq!(
+        page.it.gv_played(),
+        None,
+        "the other session cannot take the rest"
+    );
+
+    fs::remove_file(folder.join("Campaign.md")).unwrap();
+    page.it.read_folder();
+    page.it.select(Some(played));
+    let draft = "## Plan for tonight\n- [ ] Short rest\n";
+    page.it.gv_note_set(draft);
+    assert_eq!(page.it.complete_rest(played, "Long rest"), Ok(None));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    fs::write(&path, [0xff]).unwrap();
+    let why = page.it.complete_rest(played, "Short rest").unwrap_err();
+    assert!(why.contains("East/Tonight.md"), "{why}");
+    assert_eq!(page.words(), draft);
+    assert_eq!(fs::read(&path).unwrap(), [0xff]);
+    fs::write(&path, before).unwrap();
+    let tick = page.it.complete_rest(played, "Short rest").unwrap();
+    assert!(tick.is_some());
+    assert_eq!(page.words(), draft.replace("[ ]", "[x]"));
+    assert!(fs::read_to_string(path).unwrap().ends_with(page.words()));
+    assert_eq!(page.file(1), selected);
+}
+
+#[test]
 fn editing_a_plan_visits_only_its_session() {
     let mut road = Road::new("- [[Wolves]]\n- [[Bridge]]\n");
     road.open(0);

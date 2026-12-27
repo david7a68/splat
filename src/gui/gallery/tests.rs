@@ -11,6 +11,14 @@ fn gallery_layouts() {
     let views = harness::layouts("gallery-controls", Seed::Campaign, |shell| {
         shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
         shell.capture_layout("gallery-controls");
+        let connect = shell.expect_unclipped("id:g-blocked");
+        let why = "Paste your sign-in cookie first.";
+        shell.hint_at(connect.center(), why);
+        shell.capture_layout("gallery-button-hint");
+        let hint = shell.expect_text(why.into());
+        for action in [connect, shell.expect_unclipped("id:g-effect")] {
+            assert!(hint.top() >= action.bottom(), "{hint:?} over {action:?}");
+        }
         shell.expect_contains(
             "Save or discard the open note first. Earlier result (Undo failed) · Removed “Rook”.",
         );
