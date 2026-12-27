@@ -221,6 +221,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
 
 #[test]
 fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
+    use crate::content::work::{EntryWork, entry_work_done};
     use creature_filter::{FACT_NOTES, FACT_VISITS, Facet, Filter};
     use splat::content::work::folders_walked;
 
@@ -320,13 +321,19 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
         assert_eq!(moved.place_suggestions(&typed).next(), Some(exact.as_str()));
         for words in ["k", "ke", "keeper"] {
             matching::POSTINGS_READ.set(0);
+            let rows = entry_work_done()[EntryWork::SearchRow as usize];
             let suggestions = moved.place_suggestions(words).take(5);
             let expected = (1..10).step_by(2).map(|n| format!("Keeper {n}"));
             assert!(suggestions.eq(expected));
             let reads = matching::POSTINGS_READ.get();
             assert!(
                 reads <= 16,
-                "{reads} places read for five suggestions in {count} notes"
+                "{reads} postings read for five suggestions in {count} notes"
+            );
+            assert_eq!(
+                entry_work_done()[EntryWork::SearchRow as usize] - rows,
+                5,
+                "rows read for five suggestions of {words:?} in {count} notes"
             );
         }
         check(&after, Facet::WorldType, "NPC", count / 2, true);
