@@ -1924,6 +1924,12 @@ fn a_new_encounter_is_built_saved_and_removed() {
     let party = roster_len(&mut shell);
     shell.click("Remove Brannoch Vale from roster");
     shell.expect_bounds("Add Brannoch Vale", "the member can return");
+    nearby(
+        &mut shell,
+        "Matching party members",
+        "Brannoch Vale",
+        "Add Brannoch Vale",
+    );
     assert_eq!(roster_len(&mut shell), party - 1);
     shell.click("Undo remove Brannoch Vale");
     assert_eq!(roster_len(&mut shell), party);
@@ -3185,6 +3191,41 @@ fn a_members_changes_and_its_replacement() {
     assert_eq!(back, members, "Undo puts the old creature back");
 }
 
+#[test]
+fn a_local_party_starts_with_a_new_character() {
+    let mut shell = Shell::small("encounter-local-party", Seed::Campaign);
+    shell.update_app(|app| {
+        app.campaigns.link(None).unwrap();
+    });
+    ready(&mut shell);
+    shell.click_through(&["New encounter", "id:participant-party"]);
+    shell.capture("encounter-local-party__empty__960x640");
+    shell.expect_words("No party members yet. In Party, choose New character…");
+    assert!(!shell.has_text(|words| words.contains("Connect to D&D Beyond")));
+    shell.type_in("Find a party member", "Mara");
+    shell.settle();
+    shell.expect_words("No party members match “Mara”.");
+}
+
+/// The name and the action belong to one row, even when that row has a second line.
+fn nearby(shell: &mut Shell, list: &str, name: &str, action: &str) {
+    let panel = shell.expect_unclipped(list);
+    let button = shell.expect_unclipped(action);
+    let (_, title) = shell
+        .unique_text(|words, at| words == name && panel.contains(&at.center()))
+        .unwrap_or_else(|| panic!("no {name} in {list}"));
+    // Brannoch has a longer second line and the In roster mark before Remove.
+    let distance = button.left() - title.left();
+    assert!(
+        panel.contains(&button.center())
+            && button.top() <= title.bottom()
+            && button.bottom() >= title.top()
+            && distance >= px(0.)
+            && distance <= px(272.),
+        "{action} far from its name: {title:?} and {button:?}"
+    );
+}
+
 /// The Groups tab of the finder shows more as the window grows.
 #[test]
 fn group_finder_with_eligibility_and_members() {
@@ -3206,6 +3247,7 @@ fn group_finder_with_eligibility_and_members() {
             shell.click("id:participant-groups");
         },
         |shell| {
+            nearby(shell, "Matching groups", "Lost Patrol", "Add Lost Patrol");
             shell.expect_unclipped("Add Lost Patrol");
             shell.expect_unclipped("Keep Lost Patrol as a later wave");
             shell.screen_reader();
@@ -3248,6 +3290,9 @@ fn group_finder_with_eligibility_and_members() {
             && views.desktop.height < views.tall.height
             && views.full_4k.height >= views.tall.height,
         "{views:?}"
+    );
+    assert!(
+        views.compact.width < views.desktop.width && views.desktop.width <= views.full_4k.width
     );
 }
 
@@ -4278,6 +4323,17 @@ fn a_list_of_loot_takes_the_place_of_the_stat_block() {
     assert_eq!(said.count(), 1, "the scale does not repeat the word");
 }
 
+fn one_lantern_source(shell: &mut Shell) {
+    shell.expect_unclipped("Add Veilglass Lantern to loot");
+    let items = shell.expect_unclipped("Loot items");
+    let source = shell
+        .texts()
+        .into_iter()
+        .filter(|(words, at)| words.contains("Ashen Marches") && items.contains(&at.center()))
+        .count();
+    assert_eq!(source, 1, "the lantern has one source");
+}
+
 /// The encounter's loot: words, items and rolls, each with Undo, and unfinished text that stays.
 #[test]
 fn the_encounters_loot_list() {
@@ -4331,6 +4387,8 @@ fn the_encounters_loot_list() {
     shell.press("ctrl-a backspace");
     shell.click_through(&["All items for the encounter", "Increase loot quantity"]);
     shell.type_in("Add loot to the encounter", "Veilglass");
+    shell.capture_step("run-loot__lantern");
+    one_lantern_source(&mut shell);
     shell.press("enter");
     let link = loot(&mut shell).last().unwrap().clone();
     assert!(loot_editor::single_target(&link).is_some());
@@ -4697,6 +4755,13 @@ fn browse_loot_sources() {
         |shell| {
             shell.expect_unclipped("Add loot to the encounter");
             let rows = shell.whole_rows("loot-suggest-item:");
+            let width = shell.expect_unclipped("Loot items").size.width;
+            nearby(
+                shell,
+                "Loot items",
+                "Adamantine Armor",
+                "Add Adamantine Armor to loot",
+            );
             shell.click("Filter loot by rarity");
             shell.expect_words("Counts include all items.");
             shell.capture_layout("encounter-item-rarity");
@@ -4828,9 +4893,11 @@ fn browse_loot_sources() {
                 );
             }
             shell.capture_layout("creature-table-browser");
-            rows
+            (rows, width)
         },
     );
+    assert!(visible.compact.1 < visible.desktop.1 && visible.desktop.1 <= visible.full_4k.1);
+    let visible = visible.map(|v| v.0);
     assert!(
         visible.minimum > 0
             && visible.narrow > visible.minimum
@@ -4862,6 +4929,8 @@ fn browse_loot_sources() {
         shell.click("Clear rarity");
         shell.click("Increase loot quantity");
         shell.scroll_into_view("Add Veilglass Lantern to loot");
+        shell.capture_step("loot-sources__02-lantern");
+        one_lantern_source(shell);
         shell.click("Add Veilglass Lantern to loot");
         let lines = loot(shell);
         let line = lines.last().expect("an item in the draft");
@@ -5926,6 +5995,13 @@ fn creature_finder_layout() {
         let now = shell.expect_unclipped("Find a party member");
         assert_eq!(now.left(), before.left(), "the column stays in its place");
         shell.capture_layout("creature-finder-party");
+        nearby(
+            shell,
+            "Matching party members",
+            "Brannoch Vale",
+            "Remove Brannoch Vale from roster",
+        );
+        let party = shell.expect_unclipped("Matching party members").size;
         shell.click("id:participant-creatures");
         let adds = shell.whole_rows("add:");
         shell.replace_in(SEARCH, "goblin");
@@ -6230,8 +6306,16 @@ fn creature_finder_layout() {
                 }
             }
         }
-        (adds, search.size.width)
+        (adds, search.size.width, party)
     });
+    assert!(
+        sizes.minimum.2.height < sizes.narrow.2.height
+            && sizes.desktop.2.height < sizes.tall.2.height
+    );
+    assert!(
+        sizes.compact.2.width < sizes.desktop.2.width
+            && sizes.desktop.2.width <= sizes.full_4k.2.width
+    );
     assert!(sizes.minimum.0 < sizes.narrow.0 && sizes.desktop.0 < sizes.tall.0);
     assert!(sizes.minimum.1 < sizes.compact.1 && sizes.desktop.1 < sizes.full_4k.1);
 }
@@ -6895,6 +6979,19 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
                 .collect::<Vec<_>>()
         })
     };
+    shell.screen_reader();
+    shell.replace_in(FIELD, "101");
+    if shell.has_target("Show the results") {
+        shell.click("Show the results");
+    }
+    shell.right_click("id:lookup-result-0");
+    shell.capture_step("creature-to-encounter__00-fix-count");
+    shell.accessible(
+        "MenuItem",
+        "Add to encounter…. Correct the creature count first.",
+    );
+    shell.press("escape");
+    shell.replace_in(FIELD, "1");
     if shell.has_target("Show the results") {
         shell.click("Show the results");
     }

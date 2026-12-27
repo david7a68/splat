@@ -6786,6 +6786,10 @@ fn reader_more_follows_the_open_file() {
                 "MenuItem",
                 "Start a fight with Cinder Wolf. Correct the creature count first.",
             );
+            shell.accessible(
+                "MenuItem",
+                "Add Cinder Wolf to an encounter…. Correct the creature count first.",
+            );
             shell.press("escape");
             shell.replace_in(count, "3");
         }

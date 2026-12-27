@@ -406,6 +406,7 @@ pub struct Picker<V: 'static, S: PickerSource<V>> {
     frame: ChoiceFrame,
     choices: Choices<V, S>,
     search_name: SharedString,
+    search_heading: Option<SharedString>,
     initial_search: SharedString,
     open_search: bool,
     choices_width: Option<Pixels>,
@@ -422,6 +423,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         let (id, name) = (id.into(), name.into());
         Self {
             search_name: format!("Find in {name}").into(),
+            search_heading: None,
             initial_search: SharedString::default(),
             open_search: false,
             frame: ChoiceFrame::new(id.clone(), name.clone()),
@@ -475,6 +477,8 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
 
     properties! {
         search_name(impl Into<SharedString>),
+        /// Name the subject when the choices can cover it.
+        search_heading(text),
         initial_search(impl Into<SharedString>),
         /// Give the search the keyboard as its form opens. Escape returns to this choice.
         open_search(bool),
@@ -825,7 +829,14 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         } else {
             None
         };
+        let heading = self.search_heading.map(|words| {
+            super::text::one_line(Type::Strong, colors().text, words)
+                .flex_none()
+                .px(S)
+                .pt(XS)
+        });
         let content = v_flex()
+            .children(heading)
             .child(div().flex_none().py(XS).child(field))
             .children(line);
         // The list gives way inside the frame, so that the search and the ends of the rows stay in view.

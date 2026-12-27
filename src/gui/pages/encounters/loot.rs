@@ -649,11 +649,8 @@ impl Suggestion {
             let id = name_id(format!("loot-read:{}", self.id));
             linked(id, &self.line, catalogue, Label::Item, cx)
         };
-        let words = kit::v_flex()
-            .min_w_0()
-            .flex_1()
-            .child(title)
-            .child(kit::secondary_text(self.detail.clone()).truncate());
+        let words =
+            kit::list::two_lines(title, kit::secondary_text(self.detail.clone()).truncate());
         let line = self.line.clone();
         let label = if list.in_cell {
             format!("Add {} to {}", self.title, list.name)
@@ -666,7 +663,7 @@ impl Suggestion {
             .blocked(blocked)
             .selected(selected)
             .on_click(list.press(cx, move |root, list| submit(root, list, Some(line.clone()))));
-        kit::h_flex().gap(S).child(words).child(add)
+        kit::list::with_actions(words, add)
     }
 }
 
@@ -1350,7 +1347,8 @@ fn linked(
         link.wrap()
     };
     let own = splat_content_ui::library::BUILTIN_NAME;
-    let source = item.filter(|item| item.source != own);
+    // An item suggestion already gives the source in its detail line.
+    let source = item.filter(|item| !matches!(style, Label::Item) && item.source != own);
     let source = source.map(|item| kit::secondary_text(item.source.clone()).truncate());
     row.child(div().min_w_0().child(link)).children(source)
 }

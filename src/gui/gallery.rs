@@ -423,6 +423,7 @@ fn controls<V: Host>(
             gallery.fight,
         )
         .search_name("Find a fight")
+        .search_heading("Fight for Session 3")
         .choices_width(theme::FORM_WIDTH)
         .clear("No fight")
         .create("Create")
@@ -750,6 +751,15 @@ fn controls<V: Host>(
         .child(value)
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx))
         .child(v_flex().child(bar).child(reason))
+        .child(kit::list::with_actions(
+            kit::list::two_lines(
+                kit::body_text("Lina"),
+                kit::secondary_text("Level 5 · AC 16"),
+            ),
+            kit::Button::row_add("g-roster-add")
+                .name("Add Lina to the roster")
+                .on_click(press(cx, "Add Lina to the roster")),
+        ))
         .child(
             div().h(px(160.)).child(
                 kit::DraftComparison::new(

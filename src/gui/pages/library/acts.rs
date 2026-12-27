@@ -43,12 +43,6 @@ enum Fight {
     Draft(Uuid),
 }
 
-/// The number beside `Start fight` needs a correction.
-fn miscounted(root: &SplatRoot, creature: Uuid) -> Option<String> {
-    let count = add_to::count(root, add_to::From::Library, creature);
-    count.err().map(str::to_owned)
-}
-
 /// What the creature can join, the words of the act, and why it waits.
 fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Option<String>)> {
     let app = &root.app;
@@ -66,11 +60,10 @@ fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Opt
     let index = app.lookup.index()?;
     let place = index.position(entry.id)?;
     let unsaved = library.entry_locked(at).map(str::to_owned);
+    let from = add_to::From::Library;
     if draft {
         let (key, name) = app.encounters.library_destination()?;
-        let waits = unsaved
-            .or_else(|| app.encounters.cannot_add_from_library(entry.id))
-            .or_else(|| miscounted(root, entry.id));
+        let waits = unsaved.or_else(|| add_to::direct_blocked(root, from, entry.id));
         return Some((Fight::Draft(key), format!("Add to {name}"), waits));
     }
     let fight = crate::world::start_fight(&index.items[place], &index)?;
@@ -83,7 +76,7 @@ fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Opt
         None => {
             let waits = unsaved
                 .or_else(|| app.encounters.unplanned_blocked(&fight))
-                .or_else(|| miscounted(root, entry.id));
+                .or_else(|| add_to::miscounted(root, from, entry.id));
             (Fight::Start(fight), "Start fight".into(), waits)
         }
     })
@@ -146,7 +139,8 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
         return offers;
     };
     let (kind, name) = (entry.kind.as_str(), &entry.name);
-    let copies = add_to::copies(root, add_to::From::Library, entry.id);
+    let from = add_to::From::Library;
+    let copies = add_to::copies(root, from, entry.id);
     for (act, draft) in [(Act::AddToDraft, true), (Act::Fight, false)] {
         let Some((fight, label, blocked)) = fight(root, at, draft) else {
             continue;
@@ -154,7 +148,7 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
         let (icon, name) = match fight {
             Fight::Draft(_) => (
                 icons::ADD,
-                add_to::menu_label(root, add_to::From::Library, entry.id, &label).to_string(),
+                add_to::menu_label(root, from, entry.id, &label).to_string(),
             ),
             Fight::Start(_) => (icons::RUN, format!("Start a fight with {copies}{name}")),
             Fight::Add(_) => (icons::ADD, format!("Add {name} to the fight")),
@@ -162,8 +156,9 @@ pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
         offers.push(Offer::new(act, label, blocked).named(icon, name));
     }
     if offers.iter().any(|offer| offer.act == Act::Fight) {
-        let waits = held.map(str::to_owned);
-        let waits = waits.or_else(|| add_to::blocked(root, entry.id));
+        let waits = held
+            .map(str::to_owned)
+            .or_else(|| add_to::blocked(root, from, entry.id));
         let add = Offer::new(Act::AddToEncounter, add_to::LABEL, waits);
         offers.push(add.named(icons::ADD, format!("Add {copies}{name} to an encounter…")));
     }
