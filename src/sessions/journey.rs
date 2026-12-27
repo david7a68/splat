@@ -2,7 +2,7 @@
 //! with a mark, and starts at its place on the road.
 use super::{
     Plan, Sessions,
-    plan::{AddFile, Files, Reveal, Rows, Targets, Words, plan_link_to},
+    plan::{AddFile, Files, Reveal, Rows, Targets, Words, plan_link_to, read_plan_file},
     play::Stage,
 };
 use crate::{
@@ -199,13 +199,14 @@ impl Sessions {
         before: Option<Uuid>,
     ) -> Option<(Rows, usize)> {
         let session = session?;
-        let path = self.gv_note_of(session)?.path.clone();
-        let disk = std::fs::read_to_string(&path).ok()?;
+        let at = *self.note_places().get(&session)?;
+        let note = &self.notes[at];
+        let disk = read_plan_file(note, self.campaign.as_ref()).ok()?;
         // A fresh choice can still be waiting for autosave. Use the open note
         // only while the file still has the words that the DM edited.
         let draft = self.draft.as_ref().filter(|draft| {
             draft.note_id() == Some(session)
-                && draft.path == path
+                && draft.path == note.path
                 && draft.autosaves()
                 && draft.file_text() == Some(&disk)
         });
@@ -217,7 +218,7 @@ impl Sessions {
             read: [None; 2],
         };
         let body = crate::sessions::body_of(&text);
-        let links = super::carry::fights(&text, session, self.relative_file(&path));
+        let links = super::carry::fights(&text, session, self.relative_file(&note.path));
         let rows = read(links, body, session, book, before, files);
         Some((rows, at))
     }

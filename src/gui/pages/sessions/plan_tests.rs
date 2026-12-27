@@ -2142,28 +2142,61 @@ fn a_bad_carry_link_stops_a_stale_start() {
         (Page::Sessions, "Resume fight: Shrine of Cinders", true),
         (Page::Screen, "Resume fight for Shrine of Cinders", true),
     ] {
-        let name = format!("plan-stale-{button}");
-        let mut shell = if resume {
-            carried_setup(&name).0
-        } else {
-            let mut shell = Shell::new(&name, Seed::Campaign);
-            plan_open(&mut shell, TITLE);
-            set_plan_text(&mut shell, DUSK);
-            flush(&mut shell);
-            shell
-        };
-        let session = shell.explicit_play();
-        shell.show_page(page);
-        shell.expect_unclipped(button);
-        let file = session_file(&mut shell);
-        let bad = bad_fight_links(&saved(&mut shell));
-        fs::write(&file, &bad).unwrap();
-        shell.click(button);
-        assert_eq!(shell.page(), page);
-        assert!(!shell.read_app(|app| app.encounters.has_run()));
-        assert_eq!(shell.explicit_play(), session);
-        shell.expect_contains("carried_fights");
-        assert_eq!(fs::read_to_string(&file).unwrap(), bad);
+        for foreign in [false, true] {
+            let name = if foreign {
+                format!("plan-owner-{button}")
+            } else {
+                format!("plan-stale-{button}")
+            };
+            let mut shell = if resume {
+                carried_setup(&name).0
+            } else {
+                let mut shell = Shell::new(&name, Seed::Campaign);
+                plan_open(&mut shell, TITLE);
+                set_plan_text(&mut shell, DUSK);
+                flush(&mut shell);
+                shell
+            };
+            let session = shell.explicit_play();
+            shell.show_page(page);
+            shell.expect_unclipped(button);
+            let file = session_file(&mut shell);
+            let text = saved(&mut shell);
+            let (changed, words, reason) = if foreign {
+                // The note can change owners even when every fight link still matches.
+                let manifest = file.with_file_name("Campaign.md");
+                assert!(!manifest.exists());
+                (
+                    manifest,
+                    crate::library::note_text("Other", "campaign", Some("other")),
+                    "belongs to another campaign",
+                )
+            } else {
+                (file.clone(), bad_fight_links(&text), "carried_fights")
+            };
+            fs::write(&changed, &words).unwrap();
+            shell.click(button);
+            assert_eq!(shell.page(), page);
+            assert!(!shell.read_app(|app| app.encounters.has_run()));
+            shell.expect_contains(reason);
+            assert_eq!(fs::read_to_string(&changed).unwrap(), words);
+            if foreign {
+                // The play did not change. The note is no longer ours to show.
+                assert_eq!(shell.read_app(|app| app.sessions.explicit_play()), session);
+                assert_eq!(shell.explicit_play(), None);
+                assert_eq!(fs::read_to_string(&file).unwrap(), text);
+                shell.expect_contains(file.file_name().unwrap().to_str().unwrap());
+                let place = if page == Page::Screen {
+                    "screen"
+                } else {
+                    "events"
+                };
+                let act = if resume { "resume" } else { "start" };
+                shell.capture_step(&format!("planned-fight-owner__{place}-{act}"));
+            } else {
+                assert_eq!(shell.explicit_play(), session);
+            }
+        }
     }
 }
 
@@ -3441,6 +3474,26 @@ fn the_fight_choice_distinguishes_identically_named_sessions() {
     shell.expect_contains(&format!("Session in play · {name}"));
     shell.capture("plan-fight-folders__choice__960x640");
     let before = fs::read(&file).unwrap();
+
+    // A sync claims the offered plan before the DM chooses the session still in play.
+    let manifest = folder.join("Campaign.md");
+    let words = crate::library::note_text("Other", "campaign", Some("other"));
+    let plan = fs::read(&target).unwrap();
+    fs::write(&manifest, &words).unwrap();
+    shell.click("id:fight-session-other");
+    assert_eq!(shell.page(), Page::Sessions);
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    assert_eq!(shell.explicit_play(), Some(first));
+    shell.expect_contains(&format!("South/{name} belongs to another campaign"));
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), words);
+    assert_eq!(fs::read(&target).unwrap(), plan);
+    assert_eq!(fs::read(&file).unwrap(), before);
+    shell.capture("plan-fight-folders__changed-owner__960x640");
+
+    fs::remove_file(manifest).unwrap();
+    shell.refresh_sessions();
+    shell.open_session(Some(other));
+    shell.click("Start fight: Shrine of Cinders");
     shell.click("Use plan");
     assert_eq!(shell.explicit_play(), Some(other));
     let run = ready_planned_fight(&mut shell);

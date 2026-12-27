@@ -1105,6 +1105,62 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
     assert!(road.page.it.road_at_begin(book, session, &fight).is_none());
     fs::remove_file(&road.page.notes[0].path).unwrap();
     assert!(road.page.it.road_at_begin(book, session, &fight).is_none());
+
+    // A sync can bring a campaign into a subfolder between two scans of the sessions.
+    let mut road = Road::new("");
+    road.plan("Bridge").unwrap();
+    let other = road.page.dir.path().join("Other");
+    fs::create_dir(&other).unwrap();
+    let note = &road.page.notes[0];
+    let path = other.join(note.path.file_name().unwrap());
+    fs::rename(&note.path, &path).unwrap();
+    let before = fs::read(&path).unwrap();
+    let (page, book) = (&mut road.page.it, &mut road.book);
+    page.play_shown(note.id, book).unwrap();
+    page.select(Some(road.page.notes[1].id));
+    let session = page.current();
+    assert_eq!(session, Some(note.id));
+    assert_eq!(page.run_destination(), session);
+    let rows = page.plan_rows(note.id, book, shown.files(), None).unwrap();
+    let expected = checks::RoadMark::new(&road.journey, &road.check).unwrap();
+    assert_eq!(rows.plans("Bridge", Some(&expected)), Some(true));
+    let (mark, within) = page.road_at_begin(book, session, &fight).unwrap().unwrap();
+    assert_eq!(mark, expected);
+    book.record_change(Some(&setup), &running, session, Some(&within));
+
+    let campaign = Campaign::local(Uuid::from_u128(2), "Other", &other);
+    let document = crate::content_workspace::CampaignDocument::new(&campaign);
+    document.unwrap().save().unwrap();
+    let at_begin = page.road_at_begin(book, session, &fight);
+    page.disk_checks += 1;
+    let fault = page.plan_rows(note.id, book, shown.files(), None).err();
+    let why = page.confirm_road(book, session, running.id, &fight, &mark);
+    let at = book.of_run(running.id).next().unwrap().0;
+    assert_eq!(
+        (
+            at_begin.is_none(),
+            fault.is_some(),
+            why,
+            timeline::clock(book.events())[at]
+        ),
+        (true, true, Some(checks::ROAD_CHANGED), Some(2 * 1440)),
+    );
+    let name = path.strip_prefix(road.page.dir.path()).unwrap();
+    assert!(fault.unwrap().words.contains(&name.display().to_string()));
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    // A separate sessions folder can still give a fight its place on the road.
+    fs::remove_file(other.join("Campaign.md")).unwrap();
+    let external = tempfile::tempdir().unwrap();
+    page.campaign = Some(Campaign::local(
+        Uuid::from_u128(1),
+        "Marches",
+        external.path(),
+    ));
+    page.disk_checks += 1;
+    let rows = page.plan_rows(note.id, book, shown.files(), None).unwrap();
+    assert_eq!(rows.plans("Bridge", Some(&mark)), Some(true));
+    assert_eq!(page.road_mark(session, &fight, book, None), Some(mark));
 }
 
 #[test]

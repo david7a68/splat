@@ -1,7 +1,7 @@
 //! The plan of a session: its rows, read once for each change of the note, and the DM's acts on
 //! them. Each act edits the note's words as typing does and leaves one Undo.
 use super::{
-    OpenFight, Plan, Sessions,
+    Campaign, Note, OpenFight, Plan, Sessions,
     plan_order::{Item, RowId, item_span},
 };
 use crate::{
@@ -903,45 +903,54 @@ pub(super) fn two_files(path: &Path, also: &[PathBuf], root: Option<&Path>) -> S
 }
 
 impl Watched {
-    fn look(
-        id: Uuid,
-        path: &Path,
-        also: &[PathBuf],
-        root: Option<&Path>,
-    ) -> Result<(String, FightLinks), PlayedFault> {
-        let name = |path: &Path| named(path, root);
-        let fault = |words, next| Err(PlayedFault { words, next });
-        const CHECK: &str = "Check the file, then open it in Session.";
-        if !also.is_empty() {
-            return fault(
-                two_files(path, also, root),
-                "Merge the notes and keep one copy in the campaign.",
-            );
-        }
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => splat_content_ui::note_editor::normalise_line_endings(&text).into_owned(),
-            Err(error) => {
-                let why = splat_content::file_fault::cause(&error);
-                let words = format!(
-                    "Splat cannot read this session’s note, {}: {why}",
-                    name(path)
-                );
-                return fault(words, CHECK);
-            }
-        };
-        let note = splat_content_ui::session_notes::parse_note(path, &text);
-        if note.is_none_or(|note| note.id != id) {
-            let words = format!(
-                "Splat cannot read the properties of this session’s note, {}.",
-                name(path)
-            );
-            return fault(words, CHECK);
-        }
+    fn look(note: &Note, campaign: Option<&Campaign>) -> Result<(String, FightLinks), PlayedFault> {
+        let text = read_plan_file(note, campaign)?;
+        let text = splat_content_ui::note_editor::normalise_line_endings(&text);
+        let root = campaign.map(|campaign| campaign.path.as_path());
         Ok((
             crate::sessions::body_of(&text).to_owned(),
-            super::carry::fights(&text, id, name(path)),
+            super::carry::fights(&text, note.id, named(&note.path, root)),
         ))
     }
+}
+
+/// A sync can change the campaign or the session at this path between folder scans.
+/// Keep the original bytes for comparison with the open draft.
+pub(super) fn read_plan_file(
+    note: &Note,
+    campaign: Option<&Campaign>,
+) -> Result<String, PlayedFault> {
+    let path = &note.path;
+    let root = campaign.map(|campaign| campaign.path.as_path());
+    if !note.also.is_empty() {
+        return Err(PlayedFault {
+            words: two_files(path, &note.also, root),
+            next: "Merge the notes and keep one copy in the campaign.",
+        });
+    }
+    let fault = |words| PlayedFault {
+        words,
+        next: "Check the file, then open it in Session.",
+    };
+    if let Some(campaign) = campaign {
+        campaign.check_note(path).map_err(fault)?;
+    }
+    let name = || named(path, root);
+    let text = std::fs::read_to_string(path).map_err(|error| {
+        let why = splat_content::file_fault::cause(&error);
+        fault(format!(
+            "Splat cannot read this session’s note, {}: {why}",
+            name()
+        ))
+    })?;
+    let disk = crate::sessions::parse_note(path, &text);
+    if disk.is_none_or(|disk| disk.id != note.id) {
+        return Err(fault(format!(
+            "Splat cannot read the properties of this session’s note, {}.",
+            name()
+        )));
+    }
+    Ok(text)
 }
 
 #[derive(PartialEq)]
@@ -1084,28 +1093,28 @@ impl Sessions {
         if let Some(draft) = self.session_draft(id) {
             return draft.revision();
         }
-        let (check, root) = (self.disk_checks, self.campaign_root());
-        let Some(note) = self.gv_note_of(id) else {
+        let check = self.disk_checks;
+        let Some(&at) = self.note_places().get(&id) else {
             self.reads.notes.remove(&id);
             return 0;
         };
-        let (path, also) = (note.path.clone(), note.also.clone());
+        let note = &self.notes[at];
         let kept = self.reads.notes.get_mut(&id);
-        let kept = kept.filter(|kept| kept.path == path && kept.also == also);
+        let kept = kept.filter(|kept| kept.path == note.path && kept.also == note.also);
         if let Some(kept) = &kept
             && kept.check == check
         {
             return kept.read;
         }
-        let body = Watched::look(id, &path, &also, root.as_deref());
+        let body = Watched::look(note, self.campaign.as_ref());
         if let Some(kept) = kept.filter(|kept| kept.body == body) {
             kept.check = check;
             return kept.read;
         }
         let read = splat_content_ui::note_draft::next_revision();
         let watched = Watched {
-            path,
-            also,
+            path: note.path.clone(),
+            also: note.also.clone(),
             check,
             read,
             body,
@@ -1241,21 +1250,25 @@ impl Sessions {
         session: Uuid,
         shown: Option<&Carried>,
     ) -> Result<(), String> {
-        let root = self.campaign_root();
-        let note = self
-            .gv_note_of(session)
+        let &at = self
+            .note_places()
+            .get(&session)
             .ok_or("This session’s note is gone.")?;
-        let file = named(&note.path, root.as_deref());
-        let links = Watched::look(session, &note.path, &note.also, root.as_deref())
+        let note = &self.notes[at];
+        let links = Watched::look(note, self.campaign.as_ref())
             .map_err(|fault| fault.words)
             .and_then(|(_, links)| links);
         if links.as_ref().is_ok_and(|now| Some(now) == shown) {
             return Ok(());
         }
-        self.check_files();
-        Err(links
-            .err()
-            .unwrap_or_else(|| format!("The fight links in {file} changed. Check the plan again.")))
+        let why = links.err().unwrap_or_else(|| {
+            let file = named(&note.path, self.campaign_root().as_deref());
+            format!("The fight links in {file} changed. Check the plan again.")
+        });
+        // Follow the selection before the page assigns its refusal to a missing note.
+        self.last_check = None;
+        self.scan_folder();
+        Err(why)
     }
 
     /// The plan of the open note.
