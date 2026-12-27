@@ -4894,7 +4894,7 @@ mod tests {
         fs::write(&path, &readable).unwrap();
         assert!(review(&routes(&modules)).is_none());
 
-        // Even with a damaged ID, the X can belong to the name.
+        // The X or the underscores can belong to the name, even after a paste or a bad ID.
         let rename = |name: &str| {
             fs::write(
                 &path,
@@ -4905,8 +4905,16 @@ mod tests {
             .unwrap();
             [crate::library::local_module(folder).unwrap()]
         };
-        choose("- [x] X Marks the Spot ^bad");
-        held(&rename("X Marks the Spot"), "Campaign.md, line");
+        let line = head.lines().count() + 3;
+        for (title, task) in [
+            ("X Marks the Spot", "- [x] X Marks the Spot ^bad"),
+            ("_Q_", "- [x] **- [x] _Q_**"),
+            ("Field Guide", "- [x] **x Field _Guide_**"),
+            ("Field Guide Book", "- [x] Field _Guide_ Book"),
+        ] {
+            choose(task);
+            held(&rename(title), &format!("Campaign.md, line {line}."));
+        }
         fs::write(&path, readable).unwrap();
 
         // A bad task is not a decision to give up its package.
@@ -4914,6 +4922,10 @@ mod tests {
         let q = other.id;
         let both = [modules[0].clone(), other];
         for tasks in [
+            "- [x] **x P**".to_owned(),
+            "- [x] **- P**".to_owned(),
+            "- [x] **x _Guide_**".to_owned(),
+            "- [x] **- P** ^bad".to_owned(),
             "- [x] x **P**".to_owned(),
             "- [x] **P** ^bad".to_owned(),
             "- [x]x[P](P.md)".to_owned(),
@@ -5085,6 +5097,8 @@ mod tests {
             "- [x] [Homebrew] See [Tome](url)".to_owned(),
             "- [x] [Homebrew] Monsters (2014)".to_owned(),
             "- [x] [Homebrew] [DM] Monsters".to_owned(),
+            "- [x] **x [[Q|P]]**".to_owned(),
+            "- [x] **- [[Q|P]]**".to_owned(),
             "- [x] x **[[Q|P]]**".to_owned(),
             "- [x] [ ] - [[Q|P]]".to_owned(),
             "- [ ] - [x] P".to_owned(),

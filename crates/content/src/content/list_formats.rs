@@ -1650,6 +1650,17 @@ fn strip_closing<'a>(words: &'a str, marks: &str) -> Option<&'a str> {
         .try_fold(words, |text, ch| text.strip_suffix(ch))
 }
 
+/// Keep marks that belong to the title inside a pasted line.
+fn inside_marks(words: &str) -> impl Iterator<Item = &str> {
+    [2, 1].into_iter().filter_map(move |len| {
+        let (open, body) = words.split_at_checked(len)?;
+        if !open.chars().all(|c| MARKS.contains(&c)) {
+            return None;
+        }
+        strip_closing(body, open).map(str::trim)
+    })
+}
+
 /// Even an unfinished pair of marks can hide the name in a hand edit.
 fn unmarked(words: &str) -> Option<&str> {
     let plain = words.trim_matches(MARKS);
@@ -1667,8 +1678,8 @@ fn name_follows(tail: &str, known: &impl Fn(&str) -> bool) -> bool {
 fn misplaced_box<'a>(line: &'a str, known: &impl Fn(&str) -> bool) -> Option<(bool, &'a str)> {
     // Only peel the outer marks here if they include the list mark.
     // The tick and name can each have their own pair of marks.
-    let line = unmarked(line)
-        .and_then(super::written::bullet)
+    let line = inside_marks(line)
+        .find_map(super::written::bullet)
         .unwrap_or(line);
     let (at, _) = line.match_indices('[').find(|&(at, _)| {
         line[at + 1..]
@@ -1729,30 +1740,40 @@ fn past_mark<'a>(name: &'a str, rest: Option<&'a str>, known: &impl Fn(&str) -> 
     if known(name) {
         return name;
     }
-    for len in [2, 1] {
-        if let Some((open, body)) = name.split_at_checked(len)
-            && open.chars().all(|c| MARKS.contains(&c))
-            && let Some(inner) = strip_closing(body, open).map(str::trim)
-            && known(inner)
-        {
-            return inner;
-        }
-    }
-    rest.trim()
+    inside_marks(name)
+        .find(|inner| known(inner))
+        .unwrap_or(rest.trim())
 }
 
-/// A pasted task can have its own tick, bullet and formatting.
+/// A paste can include a tick, a bullet and a marked title. A pair of marks
+/// already on the line can surround that whole paste.
 fn marked_label<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a str> {
-    let tick = misplaced_box(name, known)
+    let pasted = past_mark(name, inside_marks(name).next(), known);
+    let tick = misplaced_box(pasted, known)
         .map(|(_, words)| words)
         .or_else(|| {
-            name.strip_prefix(['x', 'X'])
+            pasted
+                .strip_prefix(['x', 'X'])
                 .filter(|rest| rest.starts_with(char::is_whitespace) || rest.starts_with('['))
         });
-    let label = past_mark(name, tick, known);
+    let label = past_mark(pasted, tick, known);
     let label = past_mark(label, super::written::bullet(label), known);
     let plain = past_mark(label, unmarked(label), known);
     (plain != name).then_some(plain)
+}
+
+/// Emphasis on one word can be the only sign of a damaged choice.
+/// A literal title or a link to a known package still takes priority.
+fn title_hint(name: &str, known: &impl Fn(&str) -> bool) -> Option<String> {
+    if !name.contains(MARKS) || !name.contains(char::is_whitespace) || known(name) {
+        return None;
+    }
+    let title = name
+        .split_whitespace()
+        .map(|word| word.trim_matches(MARKS))
+        .collect::<Vec<_>>()
+        .join(" ");
+    known(&title).then_some(title)
 }
 
 /// Only a character touching the box can be stray. Leave brackets for the link check.
@@ -1853,6 +1874,7 @@ fn starts_destination(after: &str) -> bool {
 
 /// Hints for a return never choose a package, change its warnings or make a task editable.
 pub fn package_faults(text: &str, path: &str, known: impl Fn(&str) -> bool) -> PackageFaults {
+    const CHECK_MARKS: &str = "Check the marks around the package name.";
     let mut result = PackageFaults::default();
     let mut inspect = |line, message: Option<&str>, (name, id): (&str, &str)| {
         // An extra mark or an ID without its separator becomes part of the name.
@@ -1879,12 +1901,18 @@ pub fn package_faults(text: &str, path: &str, known: impl Fn(&str) -> bool) -> P
         } else if message.is_none()
             && let Some(label) = marked_label(name, &known)
         {
-            (label, id, Some("Check the marks around the package name."))
+            (label, id, Some(CHECK_MARKS))
         } else {
             (name, id, message)
         };
         let id = Uuid::parse_str(id).ok();
         let clear = id.is_some() || clear_label(name, &known);
+        let title = if id.is_none() && clear {
+            title_hint(name, &known)
+        } else {
+            None
+        };
+        let message = message.or(title.as_ref().map(|_| CHECK_MARKS));
         if clear && message.is_none() {
             return;
         }
@@ -1893,7 +1921,7 @@ pub fn package_faults(text: &str, path: &str, known: impl Fn(&str) -> bool) -> P
         if let Some(id) = id {
             result.ids.insert(id, Some(why));
         } else {
-            let name = clear.then(|| name.to_owned());
+            let name = clear.then(|| title.unwrap_or_else(|| name.to_owned()));
             result.names.push((name, why));
         }
     };

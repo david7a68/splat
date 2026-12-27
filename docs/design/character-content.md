@@ -222,6 +222,9 @@ anything by themselves. `campaign_package::apply` carries out the ticked changes
   but cannot say whether a stray `x` was meant as a tick. In `[x] [ ]Xanathar`
   the two boxes put the choice in doubt. A pasted choice can have a tick
   before a link or a second box before a bullet, as in `[x] [ ] - Guide`.
+  Bold marks can surround the whole paste, as in `[x] **x Guide**` or
+  `[x] **- Guide**`. A word in the middle can have its own emphasis, as in
+  `[x] Field _Guide_ Book`, even without marks around the whole name.
   Inline code or unfinished formatting can hide a name.
   A name can include bracketed words, as in `[Homebrew] Monsters` or `Book [II]`.
   A Markdown link can start the name or follow a tag, as in
