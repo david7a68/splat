@@ -298,20 +298,13 @@ impl SessionFolder {
         kept.found.whole().and(kept.print)
     }
 
-    pub fn read_again<'a>(
-        &mut self,
-        paths: impl IntoIterator<Item = &'a Path>,
-        now: SystemTime,
-    ) -> bool {
-        let mut changed = false;
-        for path in paths {
-            let (Some(stamp), Some(kept)) = (Stamp::at(path), self.files.get(path)) else {
-                continue;
-            };
-            if kept.stamp != stamp || !kept.settled {
-                changed |= self.take(path.to_owned(), stamp, now);
-            }
-        }
+    /// A single file after its editor, link update or reward has checked the campaign.
+    pub(super) fn read_checked(&mut self, path: &Path, now: SystemTime) -> bool {
+        let (Some(stamp), Some(kept)) = (Stamp::at(path), self.files.get(path)) else {
+            return false;
+        };
+        let changed =
+            (kept.stamp != stamp || !kept.settled) && self.take(path.to_owned(), stamp, now);
         if changed && let Some(folder) = self.folder.clone() {
             self.list(&folder, None);
         }

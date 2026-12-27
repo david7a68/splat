@@ -478,7 +478,9 @@ impl Sessions {
             at.is_some_and(|at| index.items[at].entry.path.trim_end_matches(".md") == file)
         };
         let says = |words: &str| same_name(words.trim(), old);
+        let mut folders = CampaignFolders::new(self.campaign.as_ref());
         let shown = self.notes.iter().filter_map(|note| {
+            folders.check_note(&note.path).ok()?;
             let open = self.open_draft(note.id).map(|draft| draft.body.to_string());
             let text = open.or_else(|| std::fs::read_to_string(&note.path).ok())?;
             // Most notes do not hold the name, and the parser is slow for all of them.

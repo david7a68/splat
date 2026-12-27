@@ -420,7 +420,10 @@ fn create(
             root.pages.canvas.search().placed();
             super::choose_card(root, &id);
             root.pages.canvas.viewport().added(&id);
-            root.pages.canvas.set_editor(Some(super::note::State::New));
+            let created = failed.then(|| made.clone());
+            root.pages
+                .canvas
+                .set_editor(Some(super::note::State::New(created)));
             card.map(|placement| (id, placement))
         }
         Err(why) => {

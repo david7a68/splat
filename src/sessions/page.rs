@@ -608,17 +608,32 @@ impl Sessions {
         if self.followed_write.as_ref() == Some(&now) {
             return;
         }
-        self.followed_write = Some(now.clone());
-        if now.1 > 0 {
-            self.read_files_again([now.0.as_path()]);
+        self.followed_write = Some(now);
+        if draft.writes() > 0 {
+            self.read_draft_again();
         }
     }
 
-    fn read_files_again<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) {
+    fn read_draft_again(&mut self) {
+        if let Some(draft) = &self.draft
+            && self.owns_note(&draft.path)
+        {
+            self.read_checked_file(&draft.path.clone());
+        }
+    }
+
+    fn read_checked_file(&mut self, path: &Path) {
         let now = std::time::SystemTime::now();
-        if self.folder_read.read_again(paths, now) {
+        if self.folder_read.read_checked(path, now) {
             self.take_folder_read();
         }
+    }
+
+    /// A folder can change hands between the Session scan and an editor or preview read.
+    fn owns_note(&self, path: &Path) -> bool {
+        self.campaign
+            .as_ref()
+            .is_none_or(|campaign| campaign.check_note(path).is_ok())
     }
 
     pub fn save_pending(&mut self) {
@@ -788,9 +803,7 @@ impl Sessions {
         if self.gv_editing_details() && self.selected != session {
             self.leave_form();
         }
-        if let Some(path) = self.draft.as_ref().map(|draft| draft.path.clone()) {
-            self.read_files_again([path.as_path()]);
-        }
+        self.read_draft_again();
         if self.notes_open && session != self.notes_session() {
             self.notes_open = false;
         }
@@ -810,6 +823,7 @@ impl Sessions {
         self.gv_cancel_note_jump();
         self.draft = session
             .and_then(|id| self.notes.iter().find(|note| note.id == id))
+            .filter(|note| self.owns_note(&note.path))
             .and_then(|note| self.rewards.open(note).ok())
             .map(|draft| draft.in_campaign(self.campaign.as_ref()));
         self.reading = None;
@@ -1765,6 +1779,72 @@ mod tests {
                 .ends_with(b"A note in progress.\n")
         );
         assert_eq!(fs::read(&template).unwrap(), b"Mine in progress.");
+
+        // Before the next folder scan the editor still knows both paths.
+        let (mut active, mut book) = opened(&campaign);
+        active.select_template("Mine");
+        let file = fs::read_to_string(&note.path).unwrap();
+        let theirs = file.replace("A note in progress.", "Another campaign's words.");
+        assert_ne!(file, theirs);
+        let host = active.draft.as_ref().unwrap().body.revision();
+        assert!(active.gv_check_link(host).is_ok());
+        fs::copy(other.path.join("Campaign.md"), &manifest).unwrap();
+        assert!(
+            matches!(active.gv_check_link(host), Err(crate::world::UnmakeError::Retry(why)) if why.contains(&note.link()))
+        );
+        fs::write(&note.path, &theirs).unwrap();
+        fs::write(&template, "Another template.").unwrap();
+        active.last_check = None;
+        active.last_scan = Some(crate::frame_clock::now());
+        active.poll(&StateContext::new(), Some(&campaign), &mut book);
+        assert_eq!(
+            active.draft.as_ref().unwrap().body.as_str(),
+            "A note in progress.\n"
+        );
+        assert_eq!(
+            active.template_draft.as_ref().unwrap().body.as_str(),
+            "Mine in progress."
+        );
+        active.select(None);
+        assert_eq!(
+            active.gv_compare(&note).as_deref(),
+            Some("A note in progress.\n")
+        );
+        active.select(Some(note.id));
+        active.select_template("Standard session");
+        active.select_template("Mine");
+        assert!(active.draft.is_none());
+        assert!(active.template_draft.is_none());
+
+        // Recovery must compare with this campaign's files. An identical copy
+        // elsewhere does not mean that the DM's words have been saved here.
+        resumed.gv_note_set("My unsaved words.\n");
+        typed(resumed.template_draft.as_mut().unwrap(), " More.");
+        let mut pending = splat_content::recovery::Drafts::new(Some(campaign.id));
+        resumed.recover(&mut pending);
+        pending.restart();
+        let copy = resumed.draft.as_ref().unwrap().text();
+        fs::write(&note.path, &copy).unwrap();
+        let (mut back, _) = opened(&campaign);
+        back.recover(&mut pending);
+        let recovered = back.draft.as_ref().unwrap();
+        assert_eq!(recovered.body.as_str(), "My unsaved words.\n");
+        assert!(recovered.unsaved());
+        let mine = back.template_draft.as_ref().unwrap();
+        assert_eq!(mine.body.as_str(), "Mine in progress. More.");
+        assert!(mine.disk().is_none());
+        back.flush();
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), copy);
+        assert_eq!(fs::read_to_string(&template).unwrap(), "Another template.");
+        fs::write(&note.path, file).unwrap();
+        fs::write(&template, "Mine in progress.").unwrap();
+        fs::remove_file(manifest).unwrap();
+        back.flush();
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), copy);
+        assert_eq!(
+            fs::read_to_string(&template).unwrap(),
+            "Mine in progress. More."
+        );
     }
 
     #[test]
@@ -1789,7 +1869,7 @@ mod tests {
 
     #[test]
     fn undo_of_reload_and_overwrite_puts_back_the_exact_words() {
-        let (_dirs, [campaign, _]) = two_campaigns();
+        let (_dirs, [campaign, other]) = two_campaigns();
         let (mut sessions, mut book) = opened(&campaign);
         sessions.select_template("Mine");
         for (is_template, name) in [(false, "Session 1: One"), (true, "Mine")] {
@@ -1820,6 +1900,13 @@ mod tests {
             open(&mut sessions, &|draft| typed(draft, "Mine alone.\n"));
             outside(&mut sessions, &theirs);
             let mine = words(&mut sessions);
+            let manifest = path.with_file_name("Campaign.md");
+            fs::copy(other.path.join("Campaign.md"), &manifest).unwrap();
+            press(&mut sessions, DraftAct::Reload);
+            assert_eq!(words(&mut sessions), mine);
+            assert!(says(&sessions, path.file_name().unwrap().to_str().unwrap()));
+            assert_eq!(open(&mut sessions, &|_| ()).disk(), Some(theirs.as_str()));
+            fs::remove_file(manifest).unwrap();
             press(&mut sessions, DraftAct::Reload);
             assert!(words(&mut sessions).contains("Outside"));
             // A template does not keep this Undo when another one opens.

@@ -1583,7 +1583,7 @@ impl Reader {
         let (campaign, index, at) = self.shown().ok_or(NOT_SHOWN)?;
         let entry = &index.items[at].entry;
         let path = &entry.path;
-        let text = file_fault::read_note(&campaign.path, path)?;
+        let text = file_fault::read_campaign_note(&campaign, path)?;
         texts::check_owner(path, &text, entry.id)?;
         let now = Entry::parse(path, &text).map_err(|why| format!("{path}: {why}"))?;
         if let Some(why) = details::unread(&now, field.key()) {

@@ -3381,6 +3381,17 @@ fn a_failed_canvas_search_needs_an_explicit_create() {
     assert_eq!(card.words, "Keep this draft");
     assert!(open.move_card("mara", 16, 24).is_err());
     assert_eq!(read(&mut shell, BOARD), saved);
+
+    // The editor can keep words locally. Creating the note did not permit a second write.
+    let beacon = "Notes/Beacon.md";
+    let initial = read(&mut shell, beacon);
+    shell.insert_text("The lantern is green.");
+    shell.update_app(|app| app.world_notes.save_pending());
+    let id = crate::world::note_id(beacon);
+    let kept = shell.read_app(|app| app.world_notes.words(campaign.id, id));
+    assert_eq!(kept.as_deref(), Some("The lantern is green."));
+    assert_eq!(read(&mut shell, beacon), initial);
+    assert_eq!(read(&mut shell, other), note);
 }
 
 #[test]

@@ -683,6 +683,12 @@ fn a_field_and_a_file_that_disagree_wait_for_the_dm() {
         assert_eq!(desk.reader.field_words(status), Some("missing"));
         desk.reader.save_field(status);
         assert_eq!(desk.read(HOB), with("wounded"));
+        // A copy can still have the same field and note ID in another campaign.
+        desk.put("NPCs/Campaign.md", &other_campaign());
+        desk.reader.close_field(status);
+        assert_eq!(desk.reader.field_words(status), Some("missing"));
+        assert_eq!(shown(&desk).as_deref(), Some("wounded"));
+        fs::remove_file(desk.dir.path().join("NPCs/Campaign.md")).unwrap();
         desk.put(HOB, &with("hiding"));
         desk.reader.close_field(status);
         assert_eq!(

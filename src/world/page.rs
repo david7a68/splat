@@ -9,7 +9,7 @@ use crate::{
     world::{
         self, MadeNote, Nav, Passage, Reader, SuggestedPlace, WorldType,
         checks::{self, Checks, Found, put_task, reopening},
-        file_fault::{FileFault, read_note},
+        file_fault::{FileFault, read_campaign_note},
         files::{Files, SavedCard, Went, act_parts},
         lines::Task,
         repair::Repair,
@@ -468,7 +468,7 @@ impl DiscardedAnswer {
             let at = index.position(tick.note).ok_or_else(changed)?;
             let entry = &index.items[at].entry;
             let campaign = page.reader.campaign.as_ref().ok_or_else(changed)?;
-            let text = read_note(&campaign.path, &entry.path)?;
+            let text = read_campaign_note(campaign, &entry.path)?;
             put_task(&text, &entry.name, &tick.task, &tick.task.words).ok_or_else(changed)?;
             tick.task.which = self.tick.task.which;
         }
@@ -769,6 +769,12 @@ impl WorldPage {
             .collect();
         // Test each Undo on the text it will see after the later ones.
         // A note that cannot be read now ends nothing.
+        let mut folders = splat_content_ui::session_notes::CampaignFolders::new(Some(campaign));
+        let mut read = |path: &str| -> Result<_, String> {
+            let file = crate::library::note_path(&campaign.path, path)?;
+            folders.check_note(&file)?;
+            Ok(std::fs::read_to_string(file).map_err(|error| FileFault::read(path, &error)))
+        };
         self.ticks.retain(|group, changes| {
             changes.retain(|change| live.contains(&change.object));
             if changes.is_empty() {
@@ -778,7 +784,7 @@ impl WorldPage {
                 return true;
             };
             let entry = &index.items[at].entry;
-            let Ok(mut text) = read_note(&campaign.path, &entry.path) else {
+            let Ok(Ok(mut text)) = read(&entry.path) else {
                 return true;
             };
             changes.retain(|change| {
@@ -796,10 +802,7 @@ impl WorldPage {
             .broken_world
             .iter()
             .map(|(path, problem)| {
-                let read = crate::library::note_path(&campaign.path, path).map(|file| {
-                    std::fs::read_to_string(file).map_err(|error| FileFault::read(path, &error))
-                });
-                let (cause, whole) = match read {
+                let (cause, whole) = match read(path) {
                     Ok(Err(fault)) => (Some(fault.cause().to_owned()), fault.headline()),
                     Ok(Ok(text)) => {
                         let cause = crate::content_workspace::repair_problem(path, &text).0;
