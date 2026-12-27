@@ -209,15 +209,15 @@ pub(crate) fn may_reference(
 /// Check each file the batch will write, including one restored by Undo.
 /// This also works before the campaign index is ready.
 pub fn check_changes((id, root): (Uuid, &Path), files: &[Change]) -> Result<(), String> {
-    let folder = splat::content::read_campaign(root, Some(id))?;
+    let mut paths = Vec::with_capacity(files.len());
     for file in files {
         let path = file
             .path
             .strip_prefix(root)
             .map_err(|_| format!("{} is outside the campaign folder.", file.path.display()))?;
-        folder.other_campaigns.check_destination(path)?;
+        paths.push(path);
     }
-    Ok(())
+    splat::content::check_campaign_files(root, id, paths.into_iter())
 }
 
 /// A conversion also holds the Markdown file, in the opposite order after Undo.

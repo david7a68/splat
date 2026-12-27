@@ -652,10 +652,13 @@ impl Files {
             Some(moved) => moved.back(&links, &stays, plan)?,
             None => plan(&OwnWords::new())?,
         };
-        let folder = campaign.read_folder()?;
-        for path in [from, to].into_iter().chain(edits.paths()) {
-            folder.other_campaigns.check_destination(path)?;
-        }
+        // A session folder outside this campaign has its own root.
+        let local = edits
+            .changes()
+            .filter(|(file, _)| file.root == campaign.path)
+            .map(|(file, _)| file.relative());
+        let paths = [from, to].into_iter().chain(local).map(Path::new);
+        splat::content::check_campaign_files(&campaign.path, campaign.id, paths)?;
         let writes = edits.paths().collect();
         let waits = (self.texts).unsaved_file(Some(&links), &index, campaign.id, &writes);
         if let Some(path) = waits {

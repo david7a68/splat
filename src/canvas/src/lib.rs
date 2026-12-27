@@ -1351,12 +1351,16 @@ mod tests {
 
     #[test]
     fn removal_and_undo_wait_for_the_canvas_folder_to_come_back() {
+        use content::work::folders_walked;
+
         let root = tempfile::tempdir().unwrap();
         let campaign = Campaign::local(Uuid::from_u128(77), "Sample", root.path());
         let mut files = Files::default();
         files.follow(Some(&campaign), None, false);
         let mut board = Board::create(campaign.place(), "Votes").unwrap();
         let mut created = board.wrote.take().unwrap().act;
+        campaign.read_folder().unwrap();
+        let walks = folders_walked();
         let restore = take_folder(root.path());
         let refused = files.swap_canvas(&mut created);
         assert!(
@@ -1385,6 +1389,13 @@ mod tests {
         restore();
         files.swap_canvas(&mut removed).unwrap();
         assert_eq!(fs::read(&board.path).unwrap(), board.bytes);
+        files.swap_canvas(&mut removed).unwrap();
+        assert!(!board.path.exists(), "Redo removes the board");
+        assert_eq!(
+            folders_walked(),
+            walks,
+            "Remove, Undo and Redo must not walk the campaign again"
+        );
     }
 
     #[test]
