@@ -424,6 +424,8 @@ window to clear the samples. You can leave Splat running.
   returns to **Open dialog**. Press Enter to open it again.
   In **Sample code**, type a long example. Press Tab then Space to show it.
   Use Left and Right to scroll. Home and End go to the ends. Tab again to hide it.
+  In **Spell level**, leave the value empty. Hover over the arrow, then Tab to it.
+  Its hint leaves the warning below the field in view. Choose **1** to clear the warning.
   Compare the completed action for Ash with the refused Undo for Rook. The second message labels the
   earlier result. Try the Undo buttons. Each button identifies its own action.
   Under **The campaign folder is missing**, compare the left edge of **Choose the new folder…**

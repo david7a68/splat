@@ -1126,10 +1126,14 @@ fn a_new_note_keeps_its_place_and_its_undo() {
         reader.open_log((campaign, id), name, "Keep my line", None);
     });
     let path = folder.join(format!("NPCs/{name}.md"));
+    let before = std::fs::read(&path).unwrap();
     shell.click(&undo_create(name));
     assert!(path.exists() && shell.read_app(|app| app.world_page.reader.unsaved(id)));
     shell.expect_contains("unsaved changes");
     shell.capture("lookup-new__03-undo-refused__960x1080");
+    shell.expect_contains("Open the note in World to add or discard the Log line.");
+    shell.expect_contains("Earlier result (Undo failed)");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
     shell.update_app(|app| {
         let index = app.lookup.index().unwrap();
         let reader = &mut app.world_page.reader;

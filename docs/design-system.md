@@ -364,7 +364,7 @@ Read the part's doc comment and its callers. See
 | Measure text or an action | [`measure::width`](../src/gui/kit/measure.rs) uses the widest line when text includes a line break. [`Button::width`](../src/gui/kit/button.rs) and [`Link::width`](../src/gui/kit/link.rs) measure the configured control | Supply the type and words as drawn, or which actions to show |
 | Change a value where the page shows it | [`Value`](../src/gui/kit/value.rs) underlines the value and gives it a press. [`MenuButton::value`](../src/gui/kit/menu.rs) opens its numbers under it | Say what the press does. `Stepper::in_layer` closes the layer on Enter and Escape. When nobody can change the value now, `Value::waits(why)` takes the line away and gives the reason as the hint. Say in the layer who holds the value |
 | Edit a required number | [`Stepper::review`](../src/gui/kit/stepper.rs) keeps incomplete input in the same field while the DM corrects it. A click that gives the field the keyboard selects the number | Give the accepted value and any rejected words. Use `on_escape` when the form owns Escape |
-| Suggest a completion | [`MenuButton::in_field`](../src/gui/kit/menu.rs) puts a menu of names inside a text field | Which names fit and what a choice writes |
+| Suggest a completion | [`MenuButton::in_field`](../src/gui/kit/menu.rs) puts a menu of names inside a text field. Its hint leaves the warning below the field in view | Which names fit and what a choice writes |
 | Edit a name at the head of a page | [`TextField::text_type`](../src/gui/kit/field.rs) gives the type its full line height | The name and type |
 | Send typing to a field from another control | [`TextField::focus_typed`](../src/gui/kit/field.rs) gives the field focus and lets it undo the edit. The input method keeps Enter while composing | Which keys to send and the new value |
 | Browse for a folder | [`TextField::with_browse`](../src/gui/kit/field.rs) keeps a quiet Browse beside the field | When to block Browse and how to use the path |
@@ -498,7 +498,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.of(note).well(px).change().signed().beside().blocked(Option<reason>).on_escape(f).in_layer().focus_selected(bool).amounts(bool)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Plain labels wrap beside the mark and the press target grows with them. A counted filter keeps the count on one line and cuts the label with a hint. A switch shown as a mark alone keeps the words in its hint. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `.fit(room, window)` for tabs that share one line with another control in a narrow list: the row, or a drop-down when `room` is too small, and whether that form fits, `.toggle(IconButton)` for a view toggle after the row, which is the last choice of the drop-down, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. With `on_rename`, F2 on the chosen tab or a double-click on a tab asks to rename it. With `menus`, a right-click, Shift+F10 or the Menu key opens the menu of the tab. When the choice changes, the keyboard goes to the segment that is chosen now, also when a narrow header draws the row as a drop-down. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. With the keyboard in no scope, they step the first row of the page, also when a menu or a picker replaces it. If a picker replaces the tabs, use `Segmented::in_menu` or register `tabs::menu_row` by count for a long list. A small exclusive choice gets no scope, because it heads nothing |
-| Menu (`menu`) | `MenuButton::new(id, Button)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. When items need the app, build them when `is_open(window, cx)` is true. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
+| Menu (`menu`) | `MenuButton::new(id, Button)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. When items need the app, build them when `is_open(window, cx)` is true. `match_width` makes the menu at least as wide as its button. With a field warning, the button hint goes above the field for both focus and hover. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Value (`value`) | `Value::new(id, name, shown)`, then `.on_click(f)` | A value that a press changes. It keeps its look, with a line under its words, and it is at least 24 px high. `name` says what the press does (`Change HP`) |
 | Popover (`menu`) | `MenuButton::popover(id, Button, content)`, `MenuButton::details(id, StatusLink, make)`, `MenuButton::value(id, Value, make)` | Content in a raised layer under a button, a status or a value. As it opens, its first Tab stop takes the keyboard. `menu::takes_keyboard(window, cx)` is true once while the layer opens, for a field that takes the keyboard with its text selected (`Stepper::focus_selected`). Down and Up move between its Tab stops and wrap; with no other stop, they scroll it by a line. Page Up, Page Down, Home and End scroll it. A text field and a key list keep their own keys. A press outside closes it, and a field that has the keyboard acts as when the DM leaves it. Escape closes it and gives the keyboard back to its button |
 | Drop-down (`menu`) | `Dropdown::keyed(id, name, rows, chosen)`, then `.placeholder(..).blocked(Option<reason>).blocked_choice(key, reason).group_at(n).letters().command(MenuItem).trigger_label(key, label).one_line().small().width(px).density(..).focus(bool).track(&handle).on_select(\|&key, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings). Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs: the value, the keyboard and the press follow the key. Give equal package and campaign names distinct folder labels. `letters()` is for a form, where a choice only fills the form: a letter then chooses in the closed menu too. A list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices come from data (`dropdown-from-data`): a new one is a reviewed raise that says what its list grows with. `small()` is for the rail's campaign switcher, which takes two lines, and with `one_line()` for the menus that say what a list shows |
@@ -951,6 +951,7 @@ save row in place through the first write so that it stays in reach on long form
 - The form takes the width of its column, never past the clip.
 - A text field may offer a menu of names inside its end (`MenuButton::in_field`). It holds the names
   that contain the field's words, and a press fills the field. The DM may still type anything.
+  Pass the warning to the field too. The hint for its button then leaves the warning in view.
 - Enter in a field presses Create when nothing blocks it. A typed name or folder keeps a draft for
   this campaign. A change of kind or destination alone does not. `Discard` or a successful
   Create ends the draft. During composition the input method takes Enter and Escape.
@@ -2026,7 +2027,9 @@ faults: the error icon with the cause or `Line 4` for a file that cannot be read
 
 A file that cannot be read has the file name as its title, and its message says `this file`, because the
 file line has the path. Offer `Try again` when the disk refused the file, and `Fix in editor` when its words
-are at fault. The editor opens with the caret on the line to fix. In the editor, name up to three broken
+are at fault. The editor opens with the caret on the line to fix. If `splat_kind` opens a list or a group,
+show a valid single kind at the first error. For a campaign or package file, show its kind.
+When only the namespace identifies it as one of the two, give both examples. In the editor, name up to three broken
 links, each with `Go to line <N>`. The state of a repair draft comes from the draft, checked as Save checks
 it: `Unsaved` means that Save would take it. A draft that Save would refuse (another UUID, kind or key)
 gives Save's reason and blocks Save. A read-only file says `This file is read only. Make it writable, then
@@ -2123,6 +2126,7 @@ Discard names the new entry and leaves an Undo. Show `Created “<name>”.` wit
 entry's reader. A new creature starts in its empty Armor Class. While a creature of the DM lacks its Armor
 Class, its Hit Points or its actions, its reader says so (`Not set yet: Armor Class, Hit Points, actions.`),
 and `Add Armor Class` opens the form at the first of them (`Add in Markdown` for a DM who chose the Markdown).
+Check the Actions section itself. A later Notes section leaves the reminder in place.
 Every reader shows `—` for an Armor Class or Hit Points that are not set.
 
 **Manage packages.** `Add folder` adds a package folder to Splat. A folder with the id of a package that Splat
@@ -2347,7 +2351,8 @@ write. The folder starts as the kind's own, as for a new entry, and holds each e
 along. It checks what the entry needs. A copy to a package takes the campaign's own entries along that it
 links to (`Also copies <entry>, because <source> links to it.`) and points the links at the copies. `Review
 files and fields` shows each file. Name the entries that directly need each copy. Where names repeat, include
-the original package or campaign and path. List the other required entries separately. The button says
+the original package or campaign and path. For a package, check the name of each file that will be copied.
+Put a matching name beside the affected file. List the other required entries separately. The button says
 `Copy`, or `Copy <N> entries`. For a campaign, check names, files and aliases at the destination. A copy
 takes the place of its own original in name links. Say when other matches still require a choice, both here
 and in `Make it yours`. A link by ID keeps its target. If the folder already has that file, say so. The next
@@ -2362,11 +2367,15 @@ so (`Your copy of “<name>” is not made yet.`). The drafts menu lists each ke
 destination. To open one again checks it again, with the words that the original has now, and never submits
 it.
 
-A copy closes the dialog and opens in the editor. The page has the one result: it names the copies and the
-folder, with Undo, and `Show the original` while the Library has it. For a copy in another campaign the
-original stays open, and the result names the campaign to open. When the campaign's choice could not be saved,
-the copy stays and the result says where to choose it. Undo opens the original again. It waits while a roster
+A copy closes the dialog and opens in the editor. The result names the copies and their folder. It has
+Undo and `Show the original` while the Library has it. For a copy in another campaign the original stays
+open, and the result names the campaign to open. Undo opens the original again. It waits while a roster
 uses the creature.
+
+If the campaign could not choose a new entry or a copy, the saved file keeps its result and Undo.
+Put a warning beside the entry. `Try choosing again` retries only the campaign choice. It never writes
+another copy. The choice has its own Undo. Undo of the file waits for the Library to check the
+choice. From another page, tell the DM to open the Library and try again.
 
 A package entry with a link that only this campaign can follow says so, and offers `Copy <name> to
 <package>`: one press copies that entry and links it. The Undo removes the copy and puts the link back.
@@ -2517,7 +2526,9 @@ waits while choices are unsaved. Recovery and removal have Undo. Only Technical 
 `Remove from Splat` keeps the files: `Removed “<package>” from Splat. Its files stay in <folder>.` It names
 the campaigns that lose its entries, and the encounters and groups of the open campaign that have one of its
 creatures, saved or in an editor: `2 encounters lose creatures: Bridge Ambush and Shrine of Cinders.` Two of
-one name have their folders. Its Undo checks that the folder still holds the same package.
+one name have their folders. Name up to three in each list. When a list is longer, **Show all names**
+opens the complete lists as they were at removal, including drafts. Keep that action in **Recent
+actions**. Offer Undo in the result and in the list. Undo checks that the folder still holds the same package.
 
 **A broken or deleted manifest** leaves the entries available. Campaign lists it as a content issue with
 `Open <package> in Library`. Library offers `Write the manifest again` for a missing file and
@@ -3010,6 +3021,7 @@ when a sync puts another session at the old link, the line takes the session and
 writes the line at the end of `## Log` and makes the heading when there is none. Escape closes an empty line
 only. A line that the DM did not add waits through a page change and a restart. A new line opens in front of it
 and **Next Log draft** goes to the next one. The same reminder opens once.
+When an unfinished Log line blocks Undo, name its file and the reader that holds it, World or Lookup.
 
 **Type.** The first value is a menu that acts at once and has an Undo: **Change type**, or **Give this note a
 type** on a plain note. Keep the ID, the path, the text and the other values, also those that the new type does

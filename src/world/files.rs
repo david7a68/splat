@@ -290,8 +290,8 @@ impl Target {
         card: Option<Arc<batch::FileAct>>,
     ) -> Result<Option<batch::Change>, String> {
         let unsaved = texts.unsaved_file(Some(self), index, campaign.id, &HashSet::new());
-        if let Some(path) = unsaved {
-            return Err(self.draft_refusal(&path));
+        if let Some(draft) = unsaved {
+            return Err(self.draft_refusal(&draft));
         }
         self.single(index)?;
         let skip = |path: &str| path == self.path || host == Some(path);
@@ -379,21 +379,23 @@ impl Target {
         }
         let writes = writes.iter().copied().collect();
         match texts.unsaved_file(Some(self), index, campaign.id, &writes) {
-            Some(path) if path.is_empty() => Err(self.draft_refusal(&path)),
-            Some(path) => Err(unsaved(&path)),
+            Some(draft) if draft.path.is_empty() => Err(self.draft_refusal(&draft)),
+            Some(draft) => Err(draft.refusal()),
             None => Ok(()),
         }
     }
 
-    fn draft_refusal(&self, path: &str) -> String {
+    fn draft_refusal(&self, draft: &texts::Unsaved) -> String {
+        let path = draft.path.as_str();
         let place = if path.is_empty() || path == self.path {
             String::new()
         } else {
             format!(" in {path}")
         };
         format!(
-            "{} stays because you have unsaved changes{place}. Save or discard them first.",
-            self.path
+            "{} stays because you have unsaved changes{place}. {}",
+            self.path,
+            draft.next_step()
         )
     }
 
@@ -422,8 +424,18 @@ impl texts::Named for Target {
     }
 }
 
-fn unsaved(path: &str) -> String {
-    format!("{path} has unsaved words. Save or discard them first.")
+impl texts::Unsaved {
+    fn next_step(&self) -> &'static str {
+        match self.log {
+            Some(texts::Place::World) => "Open the note in World to add or discard the Log line.",
+            Some(texts::Place::Lookup) => "Open the note in Lookup to add or discard the Log line.",
+            None => "Save or discard them first.",
+        }
+    }
+
+    fn refusal(&self) -> String {
+        format!("{} has unsaved words. {}", self.path, self.next_step())
+    }
 }
 
 /// Undo can restore an exact link in the original Session folder even when
@@ -696,10 +708,10 @@ impl Files {
         )?;
         let writes = edits.paths().collect();
         let waits = (self.texts).unsaved_file(Some(&links), &index, campaign.id, &writes);
-        if let Some(path) = waits {
-            return Err(match path.is_empty() {
-                true => format!("Unsaved words link to {from}. Save or discard them first."),
-                false => unsaved(&path),
+        if let Some(draft) = waits {
+            return Err(match draft.path.is_empty() {
+                true => format!("Unsaved words link to {from}. {}", draft.next_step()),
+                false => draft.refusal(),
             });
         }
         let saved = save()?;
@@ -927,8 +939,8 @@ impl Files {
             }
             let writes = links.iter().map(|(file, _)| &*file.path).collect();
             let waits = files.texts.unsaved_file(None, &index, campaign.id, &writes);
-            if let Some(path) = waits {
-                return Err(unsaved(&path));
+            if let Some(draft) = waits {
+                return Err(draft.refusal());
             }
             let mut changes = vec![batch::Change {
                 path: file.clone(),

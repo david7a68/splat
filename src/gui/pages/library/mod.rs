@@ -240,7 +240,9 @@ pub(crate) fn render(
     let index = root.ctx.get(crate::requests::LINK_INDEX);
     let header = header::render(root, index.as_ref(), window, cx);
     let body = body(root, index.as_ref(), width, window, cx);
-    let rename = index.and_then(|index| super::world::files::dialog(root, &index, window, cx));
+    let dialog = index
+        .and_then(|index| super::world::files::dialog(root, &index, window, cx))
+        .or_else(|| forms::removal(root, window, cx));
     div()
         .id("library-page")
         .flex()
@@ -248,7 +250,7 @@ pub(crate) fn render(
         .size_full()
         .child(header)
         .child(div().flex_1().min_h_0().child(body))
-        .children(rename)
+        .children(dialog)
         .into_any_element()
 }
 

@@ -37,6 +37,10 @@ impl Desk for Bench {
     fn library(&mut self) -> (&mut Library, &mut Campaigns) {
         (&mut self.library, &mut self.campaigns)
     }
+
+    fn library_is_open(&self) -> bool {
+        true
+    }
 }
 
 fn rule(name: &str) -> String {
@@ -1801,6 +1805,65 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     assert!(bench.read(path).contains(&copied.to_string()));
     bench.undo_package_after_sync("Undo copy Wolf", path);
     assert_eq!(bench.files(), before);
+}
+
+#[test]
+fn choosing_a_new_package_entry_again_changes_only_the_campaign() {
+    let mut bench = Bench::new(&["Ash"]);
+    let destination = OwnerKey::Package(bench.module.id);
+    bench.library.open_new_entry();
+    bench.library.edit_new_entry(|form| {
+        form.set_kind("rule");
+        form.set_folder("House");
+        form.name = "Oath".into();
+        form.destination = Some(destination);
+    });
+    let manifest = bench.campaign.path.join("Campaign.md");
+    let campaign = fs::read(&manifest).unwrap();
+    fs::write(&manifest, "Campaign under repair.").unwrap();
+    bench.library.create_entry(&bench.campaigns);
+    let file = "House/Oath.md";
+    let saved = bench.read(file);
+    let warning = |library: &Library| {
+        library
+            .acts
+            .shown(|owner| library.shows_act(owner))
+            .any(|act| act.attention == Some(design::Tone::Warning) && act.words.contains("Oath"))
+    };
+    assert!(warning(&bench.library));
+    assert_eq!(bench.undos(), ["Undo create Oath"]);
+    fs::write(&manifest, &campaign).unwrap();
+    bench.frame();
+    bench.open("Ash.md");
+    assert!(!warning(&bench.library));
+    bench.open(file);
+    assert!(warning(&bench.library));
+    bench.press_offer();
+    let selected = fs::read(&manifest).unwrap();
+    assert_ne!(selected, campaign);
+    // The named Undo can run while the Library still shows the previous choice.
+    bench.library.begin(&bench.ctx, &mut bench.campaigns, None);
+    assert!(bench.library.loading());
+    let waiting = bench.undo("Undo create Oath");
+    assert!(
+        bench.file(file).exists(),
+        "Undo deleted Oath while the campaign still chose it"
+    );
+    assert_eq!(waiting.as_deref(), Some("Wait for the Library to load."));
+    assert_eq!(fs::read(&manifest).unwrap(), selected);
+    assert!(!warning(&bench.library));
+    assert_eq!(bench.read(file), saved);
+    let reason = bench
+        .undo("Undo create Oath")
+        .expect("the campaign still chooses Oath");
+    assert!(reason.contains("Undo the package choice"));
+    assert_eq!(bench.read(file), saved);
+    assert_eq!(fs::read(&manifest).unwrap(), selected);
+    assert_eq!(bench.undo("Undo package choice"), None);
+    assert_eq!(fs::read(&manifest).unwrap(), campaign);
+    assert!(!warning(&bench.library));
+    assert_eq!(bench.undo("Undo create Oath"), None);
+    assert!(!bench.file(file).exists());
 }
 
 #[test]

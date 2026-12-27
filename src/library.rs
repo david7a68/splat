@@ -29,7 +29,7 @@ use crate::{
 use entry::CampaignLink;
 pub use entry::{DiskChange, OPEN_NEEDS_ONE_FILE, Parsed};
 pub use fields::{FormFocus, Mode};
-pub use forms::{NewEntry, NewPackage, PackageFocus, Packages};
+pub use forms::{NewEntry, NewPackage, PackageFocus, PackageRemoval, Packages};
 pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, SeenAround, View};
 pub use presentation::Section;
 pub use recovery::WaitingSource;
@@ -54,6 +54,12 @@ const RECENT: usize = 5;
 const COPY_KEPT: &str = "copy draft";
 const WIDENED: &str = "Splat changed the list to everything on this computer, to show";
 const SAVE_ENTRY_FIRST: &str = "Save or discard the changes to this entry first.";
+const LOADING: &str = "Wait for the Library to load.";
+const FAILED_CHOICE: &str = "failed choice ";
+
+fn failed_choice(package: Uuid, id: Uuid) -> String {
+    format!("{FAILED_CHOICE}{package} {id}")
+}
 
 fn save_first(name: &str) -> String {
     format!("Save or discard the changes to “{name}” first.")
@@ -66,9 +72,19 @@ pub type World = dyn Desk;
 
 pub trait Desk {
     fn library(&mut self) -> (&mut Library, &mut Campaigns);
+    fn library_is_open(&self) -> bool;
     /// The open encounter or group draft holds this creature.
     fn draft_uses(&self, _creature: Uuid) -> bool {
         false
+    }
+}
+
+/// Only the Library page starts a catalogue load and takes its reply.
+fn load_advice(desk: &World) -> &'static str {
+    if desk.library_is_open() {
+        LOADING
+    } else {
+        "Open the Library, then try again."
     }
 }
 
@@ -189,6 +205,8 @@ pub struct Library {
     /// The path that the form will write, and whether a file is there.
     new_file: Option<(PathBuf, bool)>,
     pub package: Packages,
+    /// The removal result owns its list. Undo or the end of the visit releases it.
+    pub removal: std::rc::Weak<PackageRemoval>,
     pub focus_new_name: bool,
     pub focus_package: Option<PackageFocus>,
 
@@ -375,11 +393,34 @@ impl Library {
     fn made(
         &mut self,
         object: String,
+        (id, name): (Uuid, &str),
         made: Made,
         (words, label): (String, String),
         original: Option<EntryFile>,
     ) {
         self.leave(&object);
+        if let Some((campaign, package, why)) = made.failed_choice() {
+            let owner = failed_choice(package, id);
+            let words =
+                format!("“{name}” is saved. Splat could not choose it for this campaign. {why}");
+            self.acts.warn(&owner, words);
+            self.acts
+                .offer("Try choosing again", move |desk: &mut World| {
+                    let waiting = load_advice(desk);
+                    let (library, campaigns) = desk.library();
+                    if matches!(library.wanted, Some(Wanted::Edit { .. })) {
+                        return library.acts.refuse(waiting);
+                    }
+                    let Some(at) = library.selected() else { return };
+                    if campaigns.active_id() != Some(campaign) || !library.shows_act(&owner) {
+                        return;
+                    }
+                    if let Some(why) = library.entry_locked(at) {
+                        return library.acts.refuse(why);
+                    }
+                    library.choose(at, campaigns);
+                });
+        }
         self.acts.done(object.clone(), words, label, move |desk: &mut World| {
             let files = made.act().files();
             let changing: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
@@ -390,6 +431,7 @@ impl Library {
             if new.iter().any(|&id| desk.draft_uses(id)) {
                 return Err("The open roster uses this creature. Undo the addition or remove the creature from the roster first.".into());
             }
+            let waiting = load_advice(desk);
             let (library, campaigns) = desk.library();
             library.may_undo(&changing)?;
             let used = library
@@ -399,7 +441,16 @@ impl Library {
             if let Some(path) = used {
                 return Err(format!("The saved roster in {path} uses this creature. Remove it from that roster and save before trying again."));
             }
+            if made.failed_choice().is_some() {
+                let loaded = library.current_catalogue(waiting)?;
+                if loaded.only_entry(id).is_some_and(|at| loaded.chose(at)) {
+                    return Err("Undo the package choice before removing this entry.".into());
+                }
+            }
             made.undo(campaigns)?;
+            if let Some((_, package, _)) = made.failed_choice() {
+                library.acts.changed(failed_choice(package, id));
+            }
             library.wanted = None;
             library.wrote();
             let open = library.open_file().map(|file| entry::file_object(&file));
@@ -418,7 +469,13 @@ impl Library {
         let object = entry::file_object(&copied.path);
         let label = format!("Undo copy {} to {}", copied.name, copied.place);
         let original = copied.original.clone();
-        self.made(object, copied.made, (copied.words, label), original);
+        self.made(
+            object,
+            (copied.id, &copied.name),
+            copied.made,
+            (copied.words, label),
+            original,
+        );
         if !copied.opens || !self.leave_draft() {
             return;
         }
@@ -443,6 +500,17 @@ impl Library {
     pub fn copy_kept(&mut self, name: &str) {
         let words = format!("Your copy of “{name}” is not made yet. Copy to… goes on with it.");
         self.acts.say(COPY_KEPT, words);
+    }
+
+    /// An act that depends on the last write must wait for its catalogue.
+    fn current_catalogue(&self, waiting: &'static str) -> Result<&Loaded, &str> {
+        if let Some(why) = self.load_error.as_deref() {
+            return Err(why);
+        }
+        self.loaded
+            .as_ref()
+            .filter(|_| !self.stale && !self.loading())
+            .ok_or(waiting)
     }
 
     pub fn loading(&self) -> bool {
@@ -701,7 +769,7 @@ impl Library {
         let waits = self.loaded.is_none() && self.pending.is_some();
         match () {
             () if self.disk.is_some() => Some(CHANGED_FILE_FIRST),
-            () => waits.then_some("Wait for the Library to load."),
+            () => waits.then_some(LOADING),
         }
     }
 

@@ -37,14 +37,26 @@ pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>)
         let Some(error) = serde_yaml_ng::from_str::<Value>(&yaml).err() else {
             return (Some(problem), None);
         };
-        if let Some((bracket, line)) = open_bracket(&yaml) {
+        if let Some((bracket, line, row)) = open_bracket(&yaml) {
             let (thing, end) = match bracket {
                 '[' => ("list", ']'),
                 _ => ("group", '}'),
             };
-            let words = format!(
-                "Line {line} opens a {thing} with {bracket} that never closes. Add {end} at its end."
-            );
+            let key = row.split_once(':');
+            let repair = if key.is_some_and(|(name, _)| name.trim() == "splat_kind") {
+                match path {
+                    "Campaign.md" => "For a campaign, use splat_kind: campaign.",
+                    "Package.md" => "For a package, use splat_kind: package.",
+                    _ if note_property(text, "splat_namespace:").is_some() => {
+                        "Use splat_kind: campaign for a campaign or splat_kind: package for a package."
+                    }
+                    _ => "Use one kind, for example splat_kind: rule.",
+                }
+                .to_owned()
+            } else {
+                format!("Add {end} at its end.")
+            };
+            let words = format!("Line {line} opens a {thing} with {bracket} that never closes. {repair}");
             return (Some(words), Some(line));
         }
         let Some(line) = error.location().map(|at| at.line() + 1) else {
@@ -68,7 +80,7 @@ pub fn folder_faults(folder: &content::Folder) -> impl Iterator<Item = (String, 
 }
 
 /// The first bracket of the properties that never closes, and its line in the note.
-fn open_bracket(yaml: &str) -> Option<(char, usize)> {
+fn open_bracket(yaml: &str) -> Option<(char, usize, &str)> {
     let mut open = Vec::new();
     for (at, line) in yaml.lines().enumerate() {
         let mut quote = None;
@@ -77,7 +89,7 @@ fn open_bracket(yaml: &str) -> Option<(char, usize)> {
                 (Some(end), _) if end == c => quote = None,
                 (None, '\'' | '"') => quote = Some(c),
                 (None, '#') => break,
-                (None, '[' | '{') => open.push((c, at + 2)),
+                (None, '[' | '{') => open.push((c, at + 2, line)),
                 (None, ']' | '}') => drop(open.pop()),
                 _ => {}
             }
@@ -2971,6 +2983,8 @@ pub struct SharedCopy {
     pub relative: String,
     pub text: String,
     pub name: String,
+    /// A name link could reach another entry when this package is in use.
+    pub name_warning: Option<String>,
     /// The original file and the entries whose links require this copy.
     pub source: String,
     pub required_by: Vec<String>,
@@ -3300,6 +3314,7 @@ impl CopyPlan {
                 relative,
                 text,
                 name,
+                name_warning: None,
                 source: String::new(),
                 required_by: Vec::new(),
             },
@@ -3393,7 +3408,7 @@ pub struct Made {
     /// A copy may go to a different campaign than the one that is open.
     destination: RepairKey,
     campaign: OpenAt,
-    choice: Option<ChoiceWrite>,
+    usage: EntryUse,
 }
 
 impl Made {
@@ -3406,6 +3421,7 @@ impl Made {
         root: &Path,
         owner: OwnerKey,
         campaigns: &Campaigns,
+        usage: EntryUse,
     ) -> Self {
         Self {
             act,
@@ -3414,13 +3430,17 @@ impl Made {
                 root: root.to_owned(),
             },
             campaign: campaigns.open_at(),
-            choice: None,
+            usage,
         }
     }
 
-    pub fn with_choice(mut self, choice: ChoiceWrite) -> Self {
-        self.choice = Some(choice);
-        self
+    pub fn failed_choice(&self) -> Option<(Uuid, Uuid, &str)> {
+        match (&self.usage, self.destination.owner) {
+            (EntryUse::ChoiceFailed(campaign, why), OwnerKey::Package(package)) => {
+                Some((*campaign, package, why))
+            }
+            _ => None,
+        }
     }
 
     pub fn undo(&self, campaigns: &Campaigns) -> Result<(), String> {
@@ -3434,7 +3454,7 @@ impl Made {
             paths.push(Path::new(relative));
         }
         self.destination.check_undo(campaigns, paths.into_iter())?;
-        let Some(choice) = &self.choice else {
+        let EntryUse::Active(_, Some(choice)) = &self.usage else {
             return self.act.undo();
         };
         self.act.verify()?;
@@ -5503,6 +5523,20 @@ mod tests {
                 expected,
                 "{editor}: the DM reads which line to correct, and how"
             );
+        }
+        for (path, kind) in [("Package.md", "package"), ("Campaign.md", "campaign")] {
+            let manifest = note_text("Harbour", kind, Some("harbour"));
+            let field = format!("splat_kind: {kind}");
+            for start in ["[", "{"] {
+                let broken = manifest.replace(&field, &format!("splat_kind: {start}"));
+                for file in [path, "Harbour.md"] {
+                    let (why, line) = repair_problem(file, &broken);
+                    let why = why.expect("the kind has no closing bracket");
+                    assert!(why.contains(&field), "{file}: {why}");
+                    assert!(!why.contains("splat_kind: rule"), "{file}: {why}");
+                    assert_eq!(line, Some(4));
+                }
+            }
         }
     }
 

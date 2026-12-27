@@ -133,9 +133,16 @@ pub enum DraftPart {
     /// A proposed link needs a note's identity, without edits to the file.
     Identity,
     Field(super::InlineField),
+    Log(Place),
     Scene(Uuid),
     /// The label of an arrow. It is no link, also when it is the name of a note.
     Label(String),
+}
+
+/// The file an act must leave alone. Each reader has its own unfinished Log line.
+pub(super) struct Unsaved {
+    pub path: String,
+    pub log: Option<Place>,
 }
 
 /// What an act takes away or renames, asked of each unsaved text.
@@ -852,7 +859,7 @@ impl Texts {
         index: &ContentIndex,
         campaign: Uuid,
         writes: &HashSet<&str>,
-    ) -> Option<String> {
+    ) -> Option<Unsaved> {
         let store = self.store.borrow();
         let drafts = store.drafts.iter().filter_map(|draft| {
             let note = draft.note.filter(|_| draft.path.is_empty());
@@ -860,7 +867,11 @@ impl Texts {
             let path = at.map_or(&*draft.path, |at| &index.items[at].entry.path);
             let written = draft.edits_file() && writes.contains(path);
             let target = target.filter(|_| !matches!(draft.part, DraftPart::Label(_)));
-            (written || target.is_some_and(|target| target.in_draft(draft))).then_some(path)
+            let log = match draft.part {
+                DraftPart::Log(place) => Some(place),
+                _ => None,
+            };
+            (written || target.is_some_and(|target| target.in_draft(draft))).then_some((path, log))
         });
         let texts = store.unsaved(campaign).filter(|text| {
             writes.contains(&*text.relative)
@@ -868,8 +879,11 @@ impl Texts {
                     target.in_text(text.id, &text.relative, text.draft.body.as_str())
                 })
         });
-        let mut paths = drafts.chain(texts.map(|text| &*text.relative));
-        paths.next().map(str::to_owned)
+        let mut paths = drafts.chain(texts.map(|text| (&*text.relative, None)));
+        paths.next().map(|(path, log)| Unsaved {
+            path: path.to_owned(),
+            log,
+        })
     }
 
     /// The canvases with an unsaved label that is this name.

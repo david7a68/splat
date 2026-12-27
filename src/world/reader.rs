@@ -666,7 +666,10 @@ impl Reader {
                 part: texts::DraftPart::Field(d.field),
                 ..draft(d.note, &d.words)
             })
-            .chain(logs.map(|log| draft(log.note, &log.words)))
+            .chain(logs.map(|log| texts::DraftUse {
+                part: texts::DraftPart::Log(self.place()),
+                ..draft(log.note, &log.words)
+            }))
             .chain(self.adding.iter().map(|form| draft(form.entry, "")))
             .collect()
     }

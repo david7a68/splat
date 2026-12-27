@@ -13,7 +13,7 @@ use crate::{
 use splat::content::{Entry, links};
 use splat_content::recovery;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
@@ -573,8 +573,8 @@ impl CopyDialog {
                 contents,
             );
             self.review = match plan {
-                Ok(plan) => {
-                    let warning = self.name_warning(to.campaign, &plan);
+                Ok(mut plan) => {
+                    let warning = self.name_warning(to.campaign, &mut plan);
                     self.plan = Some(plan);
                     Review::Ready(warning)
                 }
@@ -644,7 +644,8 @@ impl CopyDialog {
                 return None;
             }
         };
-        let mut made = Made::new(act, &plan.root, to.owner(), campaigns);
+        let opens = !to.campaign || !matches!(usage, EntryUse::Elsewhere);
+        let made = Made::new(act, &plan.root, to.owner(), campaigns, usage);
         let two_kinds = destinations
             .iter()
             .any(|other| other.campaign != to.campaign && other.label == to.label);
@@ -661,18 +662,8 @@ impl CopyDialog {
             .map(|name| format!("“{name}”"))
             .collect();
         let mut words = format!("Copied {} to {place}.", names.join(", "));
-        let mut opens = true;
-        match usage {
-            EntryUse::Active(_, Some(choice)) => made = made.with_choice(*choice),
-            EntryUse::Active(..) => {}
-            EntryUse::ChoiceFailed(_, why) => words.push_str(&format!(
-                " Splat could not choose it for this campaign. {why} Choose it in Campaign → Packages."
-            )),
-            EntryUse::Elsewhere if to.campaign => {
-                opens = false;
-                words.push_str(&format!(" Open {} to edit it.", to.label));
-            }
-            EntryUse::Elsewhere => {}
+        if !opens {
+            words.push_str(&format!(" Open {} to edit it.", to.label));
         }
         Some(Copied {
             id: entry.id,
@@ -708,7 +699,7 @@ impl CopyDialog {
         }
     }
 
-    fn name_warning(&self, campaign: bool, plan: &CopyPlan) -> Option<String> {
+    fn name_warning(&self, campaign: bool, plan: &mut CopyPlan) -> Option<String> {
         let Loading::Ready(contents) = &self.contents else {
             return None;
         };
@@ -717,19 +708,42 @@ impl CopyDialog {
             let names = contents.names.as_ref()?;
             return names.campaign_warning(&self.name, Some(self.source.entry.id), "", &required);
         }
-        let lower = links::fold(self.name.trim());
         let catalogue = contents
             .names
             .as_ref()
             .map_or(&contents.catalogue, |names| &names.catalogue);
-        let matches = catalogue.links().files_named(&lower);
-        let other = contents
-            .names
-            .as_ref()
-            .is_some_and(|names| names.other.contains(&lower));
-        (other || matches.into_iter().any(crate::lookup::is_content)).then(|| {
-            name_taken_warning("If a campaign uses both, a link by name asks which one to open.")
-        })
+        let taken = |name: &str| {
+            let lower = links::fold(name.trim());
+            let matches = catalogue.links().files_named(&lower);
+            let other = contents
+                .names
+                .as_ref()
+                .is_some_and(|names| names.other.contains(&lower));
+            other || matches.into_iter().any(crate::lookup::is_content)
+        };
+        let required: HashMap<_, _> = plan
+            .dependencies
+            .iter()
+            .filter_map(|(label, id)| {
+                let entry = contents.catalogue.entries.get(id)?;
+                Some((links::fold(&entry.entry.name), label))
+            })
+            .collect();
+        for file in &mut plan.shared {
+            file.name_warning = match required.get(&links::fold(&file.name)) {
+                Some(other) => Some(format!("Same name as {other}.")),
+                None => {
+                    taken(&file.name).then(|| format!("Another entry is named “{}”.", file.name))
+                }
+            };
+        }
+        let why = "If a campaign uses both, a link by name asks which one to open.";
+        if taken(&self.name) {
+            return Some(name_taken_warning(why));
+        }
+        let conflict = plan.shared.iter().any(|file| file.name_warning.is_some());
+        conflict
+            .then(|| format!("A copied entry shares a name. {why} Links with an id do not change."))
     }
 }
 
