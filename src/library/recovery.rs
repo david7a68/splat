@@ -40,6 +40,28 @@ impl Source {
         all_words(&self.words, &self.refused)
     }
 
+    /// Follow a missing entry by ID first. The old path can belong to a
+    /// different campaign even when the draft moved to a valid new one.
+    fn compare(&self, owner: &Owner, note: Option<&Note>) -> entry::Disk {
+        if note.is_none() && self.unique_id.is_some() {
+            return Ok(Some(DiskChange::Looking(entry::Then::Ask)));
+        }
+        let file = owner.checked_file(&self.file.1)?;
+        Ok(match note {
+            Some(Note {
+                fault: Some(fault), ..
+            }) => Some(DiskChange::Unreadable(fault.clone())),
+            Some(note) if !note.manifest_gone && *note.text == *self.words => None,
+            Some(note)
+                if note.manifest_gone == self.manifest_gone && *note.text == *self.baseline =>
+            {
+                None
+            }
+            Some(note) if !note.manifest_gone => Some(DiskChange::Changed((&*note.text).into())),
+            _ => Some(DiskChange::in_place(file)),
+        })
+    }
+
     /// The file says all that the draft says.
     fn is_saved(&self, note: &Note) -> bool {
         self.refused.is_empty() && !note.manifest_gone && *note.text == *self.words
@@ -462,7 +484,9 @@ impl Library {
             }
             let note = self.file_at(saved.file.0, &saved.file.1);
             let note = note.and_then(|at| self.note(at));
-            if note.is_some_and(|note| saved.is_saved(note)) {
+            if note.is_some_and(|note| {
+                saved.is_saved(note) && note.owner.checked_file(&note.path).is_ok()
+            }) {
                 waiting.resolved(drafts);
                 continue;
             }
@@ -501,7 +525,7 @@ impl Library {
         }
         let owner = self.source_owner(&source)?;
         let (at, disk) = self.over_file(&source)?;
-        if disk.is_none() && self.note(at).is_some_and(|note| source.is_saved(note)) {
+        if matches!(disk, Ok(None)) && self.note(at).is_some_and(|note| source.is_saved(note)) {
             return Some(());
         }
         if let Some(package) = owner.package_id() {
@@ -514,41 +538,26 @@ impl Library {
     }
 
     /// The open entry shows its draft in the editor.
-    fn take_words(&mut self, at: usize, disk: Option<DiskChange>, source: Source) {
+    fn take_words(&mut self, at: usize, disk: entry::Disk, source: Source) {
         self.open = Some(at);
         self.source = true;
-        self.disk = disk;
         self.parsed.take();
         self.start_draft(source.words);
+        self.set_disk(disk);
         self.fields.refused = source.refused;
     }
 
     /// The entry of a draft, with the text that the draft started from, and what happened to its
     /// file since then.
-    fn over_file(&mut self, source: &Source) -> Option<(usize, Option<DiskChange>)> {
+    fn over_file(&mut self, source: &Source) -> Option<(usize, entry::Disk)> {
         let owner = self.source_owner(source)?;
         let loaded = self.loaded.as_mut()?;
         let (key, path) = &source.file;
         let at = loaded.file(*key, path);
-        let disk = match at.map(|at| loaded.notes[at].clone()) {
-            Some(Note {
-                fault: Some(fault), ..
-            }) => Some(DiskChange::Unreadable(fault)),
-            Some(note) if !note.manifest_gone && *note.text == *source.words => None,
-            Some(note)
-                if note.manifest_gone == source.manifest_gone && *note.text == *source.baseline =>
-            {
-                None
-            }
-            Some(note) if !note.manifest_gone => Some(DiskChange::Changed((&*note.text).into())),
-            None if source.unique_id.is_some() => {
-                self.stale = true;
-                Some(DiskChange::Looking(entry::Then::Ask))
-            }
-            _ => Some(DiskChange::in_place(&owner, path)),
-        };
+        let disk = source.compare(&owner, at.map(|at| &loaded.notes[at]));
+        self.stale |= matches!(disk, Ok(Some(DiskChange::Looking(_))));
         let at = match at {
-            Some(at) if disk.is_none() => at,
+            Some(at) if matches!(disk, Ok(None)) => at,
             at => {
                 let mut original = Note::read(owner, path, source.baseline.clone());
                 original.manifest_gone = source.manifest_gone;

@@ -425,6 +425,32 @@ fn a_choice_for_an_older_change_does_not_touch_the_newer_one() {
     );
     bench.watch();
     assert_eq!(bench.disk(), "none", "the words that Splat read are back");
+
+    // The comparison was correct when it opened. The folder changed campaign
+    // while the DM was deciding. Even an exact copy cannot count as a save.
+    for choose in [Library::keep_draft, Library::lose_draft] {
+        let (mut bench, path, game) = stale_campaign_entry();
+        fs::remove_file(&game).unwrap();
+        let file = bench.campaign.path.join(path);
+        let original = fs::read_to_string(&file).unwrap();
+        let draft = bench.draft(path, "My draft.");
+        fs::write(&file, &draft).unwrap();
+        bench.library.refresh_destination(&bench.campaign.path);
+        assert_eq!(bench.disk(), "changed");
+        fs::write(&game, note_text("Other", "campaign", Some("other"))).unwrap();
+        let files = bench.files();
+        choose(&mut bench.library);
+        assert!(bench.library.dirty(), "a refused choice lost the draft");
+        assert_eq!(bench.library.draft_text(), draft);
+        assert_eq!(&*bench.library.open_note().unwrap().text, original);
+        assert_eq!(bench.files(), files);
+        let mut drafts = Drafts::new(Some(bench.campaign.id));
+        bench.library.recover(&mut drafts, &bench.campaigns);
+        assert!(
+            !drafts.is_empty(),
+            "the local copy still belongs to this campaign"
+        );
+    }
 }
 
 #[test]
@@ -959,6 +985,36 @@ fn a_copy_stays_out_of_another_campaign() {
             .is_some_and(|why| why.contains("Old/Birch.md"))
     );
     assert!(!old.join("Birch.md").exists());
+
+    // A resumed copy must not take the words of the new campaign, even
+    // when a sync has kept the entry ID.
+    let (bench, path, game) = stale_campaign_entry();
+    let note = bench.library.open_note().unwrap();
+    let source = CopySource {
+        root: Some(bench.campaign.path.clone()),
+        campaign: Some(bench.campaign.clone()),
+        entry: note.entry.clone().unwrap(),
+        text: note.text.to_string(),
+    };
+    let mut dialog = CopyDialog::new(source, &bench.campaigns, &bench.ctx);
+    dialog.destination = Some((false, bench.module.id));
+    let places = destinations(&bench.campaigns);
+    while dialog
+        .prepare(&places, &bench.campaigns, &bench.ctx)
+        .is_some()
+    {
+        std::thread::yield_now();
+    }
+    assert!(dialog.plan().is_some());
+    assert!(dialog.create(&bench.campaigns).is_none());
+    assert!(dialog.error().is_some_and(|why| why.contains(path)));
+    let newer = format!("{}\nOther words.\n", note.text);
+    fs::write(bench.campaign.path.join(path), &newer).unwrap();
+    dialog.retry(&bench.campaigns, &bench.ctx);
+    assert_eq!(dialog.source.text, note.text.as_str());
+    fs::remove_file(&game).unwrap();
+    dialog.retry(&bench.campaigns, &bench.ctx);
+    assert_eq!(dialog.source.text, newer);
 }
 
 #[test]
@@ -1038,6 +1094,51 @@ fn a_campaign_draft_stays_put_when_its_folder_changes_campaign() {
         fs::read_to_string(bench.campaign.path.join(path)).unwrap(),
         draft
     );
+
+    // The file watcher and recovery also consult the path after ownership changes.
+    let (mut bench, path, game) = stale_campaign_entry();
+    let draft = bench.draft(path, "My draft.");
+    let file = bench.campaign.path.join(path);
+    let other = fs::read_to_string(&file).unwrap() + "\nOther campaign.\n";
+    fs::write(&file, &other).unwrap();
+    let elsewhere = bench.campaign.path.join("Elsewhere.md");
+    fs::write(&elsewhere, rule("Elsewhere")).unwrap();
+    let files = bench.files();
+    bench.library.refresh_destination(&bench.campaign.path);
+    bench.frame();
+    let kept = |bench: &Bench| {
+        assert_eq!(bench.library.draft_text(), draft);
+        assert!(bench.library.dirty());
+        assert_eq!(bench.files(), files);
+        assert_eq!(bench.disk(), "none", "showed the other campaign’s words");
+        assert!(
+            bench
+                .library
+                .failure()
+                .is_some_and(|why| why.contains(path))
+        );
+    };
+    kept(&bench);
+    let mut drafts = Drafts::new(Some(bench.campaign.id));
+    restart(&mut bench, &mut drafts, |_| {});
+    kept(&bench);
+    bench.library.discard();
+    bench.frame();
+    bench.open("Elsewhere.md");
+    let words = bench.draft("Elsewhere.md", "Still mine.");
+    bench.library.save();
+    assert_eq!(bench.undo("Undo discard of Oath"), None);
+    assert_eq!(bench.library.draft_text(), draft);
+    assert!(bench.library.dirty());
+    assert_eq!(fs::read_to_string(&file).unwrap(), other);
+    assert_eq!(fs::read_to_string(&elsewhere).unwrap(), words);
+
+    fs::remove_file(&game).unwrap();
+    bench.library.refresh_destination(&bench.campaign.path);
+    assert_eq!(bench.disk(), "changed");
+    bench.library.keep_draft();
+    assert_eq!(fs::read_to_string(&file).unwrap(), draft);
+    assert_eq!(fs::read_to_string(&elsewhere).unwrap(), words);
 }
 
 #[test]

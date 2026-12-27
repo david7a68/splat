@@ -1588,6 +1588,72 @@ fn library_scope() {
 }
 
 #[test]
+fn the_library_watcher_keeps_a_draft_when_its_folder_changes_campaign() {
+    let mut shell = Shell::small("library-other-campaign", Seed::Campaign);
+    let file = shell.campaign().path.join("House/Oath.md");
+    let original = crate::library::note_text("Oath", "rule", None);
+    outside::create(&file, &original).unwrap();
+    library(&mut shell);
+    reload(&mut shell);
+    search(&mut shell, "Oath");
+    open_row(&mut shell, "Oath · Rule");
+    shell.click_through(&["Markdown", "Markdown editor"]);
+    shell.press("ctrl-end");
+    shell.insert_text(DRAFT_WORDS);
+    let draft = shell.library_draft();
+    assert!(draft.contains(DRAFT_WORDS.trim()));
+    let game = file.with_file_name("Campaign.md");
+    let other = crate::library::note_text("Other", "campaign", Some("other"));
+    // A row menu can stay open while a sync changes the file.
+    let row = shell.target_starting("Oath · Rule");
+    shell.right_click(&row);
+    shell.expect_unclipped(Query::menu("Show file"));
+    let changed = format!("{original}\nAnother campaign’s oath.\n");
+    std::fs::write(&file, &changed).unwrap();
+    shell.synced_change_of("House/Campaign.md", other.as_bytes(), |root| {
+        let library = &root.app.library;
+        library.disk.is_some() || library.failure().is_some()
+    });
+    shell.expect_no_target("Use disk version", "the file belongs to another campaign");
+    shell.click(Query::menu("Show file"));
+    assert!(
+        shell.read(|root| root.opened_files.is_empty()),
+        "an old menu opened the wrong file"
+    );
+    shell.focus_window_again();
+    shell.expect_contains("House/Oath.md belongs to another campaign.");
+    shell.expect_unclipped("Markdown editor");
+    assert_eq!(shell.library_draft(), draft);
+    assert!(shell.library_dirty());
+    assert_eq!(read(&file), changed);
+    for action in ["Edit in Obsidian", "Show file"] {
+        shell.expect_no_target(action, "the reader has no link to another campaign");
+    }
+    shell.capture("library-other-campaign__draft__960x640");
+    shell.click("Markdown editor");
+    shell.press("ctrl-end");
+    shell.insert_text(" More words.");
+    let draft = shell.library_draft();
+    assert!(draft.ends_with(" More words."));
+    shell.right_click(&row);
+    let menu = menu_items(&mut shell, "Copy link");
+    assert!(
+        !menu
+            .iter()
+            .any(|it| it == "Show file" || it == "Edit in Obsidian")
+    );
+    shell.press("escape");
+
+    std::fs::remove_file(game).unwrap();
+    shell.focus_window_again();
+    shell.expect_unclipped("Library file comparison");
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
+    assert_eq!(read(&file), draft);
+    shell.click("Show file");
+    assert_eq!(shell.read(|root| root.opened_files.len()), 1);
+}
+
+#[test]
 fn library_file_fault() {
     let mut shell = Shell::small("library-file-fault", Seed::Campaign);
     let path = package_folder(&mut shell).join("Creatures/Cinder Wolf.md");

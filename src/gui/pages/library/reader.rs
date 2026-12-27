@@ -270,6 +270,7 @@ fn file_line(
     let (icon, words, color) = library.status(&root.app.campaigns);
     let link = |text| kit::measure::exact_width(window, Type::Body, text) + S;
     let gone = note.manifest_gone
+        || library.owner_refused()
         || matches!(
             library.disk,
             Some(DiskChange::Missing | DiskChange::Looking(_))

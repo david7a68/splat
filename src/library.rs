@@ -164,8 +164,8 @@ pub struct Library {
     pub draft: TextDraft,
     parsed: RefCell<Option<(Revision, Arc<Parsed>)>>,
     pub disk: Option<DiskChange>,
-    /// The last Save failed: the draft, why, and whether the file is read only.
-    failed: Option<(Revision, String, bool)>,
+    /// The last failed check or save of this draft.
+    failed: Option<entry::Failure>,
     just_saved: bool,
     repairs: Kept<(usize, Revision), Arc<Vec<Repair>>>,
     broken_lines: Kept<(Revision, u64), Vec<usize>>,
@@ -739,7 +739,7 @@ impl Library {
         self.best_opens = false;
         self.source = false;
         self.fields.leave_line();
-        self.disk = None;
+        self.set_disk(Ok(None));
         self.parsed.take();
         self.just_saved = false;
         self.link_choices = None;
