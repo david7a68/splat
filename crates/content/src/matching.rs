@@ -2,12 +2,14 @@ pub mod asked;
 pub mod choices;
 pub mod fts;
 mod index;
+mod labels;
 mod names;
 mod postings;
 pub mod shelf;
 #[cfg(any(test, feature = "test-support"))]
 pub use index::DOCUMENTS_TOKENISED;
 pub use index::{LiteralIndex, SearchIndex};
+pub use labels::Labels;
 pub use names::{KeyedNames, NameList, Shown};
 #[cfg(any(test, feature = "test-support"))]
 pub use names::{NAMES_INDEXED, NAMES_TESTED};

@@ -377,7 +377,7 @@ pub struct ContentIndex {
     pub stories: world::stories::Stories,
     spell_cache: Arc<crate::library::spells::SpellCache>,
     images: Arc<world::Images>,
-    canvases: Arc<Vec<String>>,
+    canvases: Arc<Canvases>,
     mentions: imbl::HashMap<Uuid, Vec<Mention>>,
     mention_matcher: Arc<MentionMatcher>,
     groups: imbl::HashMap<Uuid, Vec<(String, Option<usize>)>>,
@@ -403,8 +403,9 @@ pub struct ContentIndex {
     texts: matching::SearchIndex,
     facets: imbl::Vector<Option<creature_filter::Facets>>,
     link_words: std::sync::OnceLock<matching::LiteralIndex>,
-    /// The name and the aliases of each item, each on a line that starts with a line break.
-    name_words: matching::LiteralIndex,
+    /// The titles and aliases that can name a link.
+    name_words: matching::Labels,
+    locations: Arc<matching::shelf::RoaringBitmap>,
     bodies: Arc<crate::body_search::Bodies>,
     pub world_choices: Arc<creature_filter::Choices>,
 }
@@ -522,6 +523,12 @@ impl Item {
 
     pub fn matched_alias(&self, words: &str) -> Option<&str> {
         self.literal_name(words)?.1
+    }
+
+    fn location(&self) -> Option<&Entry> {
+        let entry = &self.entry;
+        (entry.kind == "world" && world::world_type(entry) == world::WorldType::LOCATION)
+            .then_some(entry)
     }
 
     pub fn in_world(&self) -> bool {
@@ -930,13 +937,30 @@ fn text_words(item: &Item, add: &mut dyn FnMut(&str)) {
 }
 
 /// The names that a link can use. A transcript has none.
-fn name_words(item: &Item, add: &mut dyn FnMut(&str)) {
+fn name_words(item: &Item) -> Vec<String> {
     if item.note_role() == Some(Role::Transcript) {
-        return;
+        return Vec::new();
     }
-    add(&format!("\n{}", item.lower));
-    for alias in item.aliases() {
-        add(&alias.to_lowercase());
+    let aliases = item.aliases().into_iter().map(str::to_lowercase);
+    std::iter::once(item.lower.clone()).chain(aliases).collect()
+}
+
+#[derive(Default)]
+struct Canvases {
+    names: Vec<String>,
+    labels: matching::Labels,
+}
+
+impl Canvases {
+    fn new(names: Vec<String>) -> Self {
+        let labels = matching::Labels::new(names.iter().map(|name| {
+            if world::canvas::link(name, None).is_none() {
+                return Vec::new();
+            }
+            let lower = name.to_lowercase();
+            vec![lower.clone(), format!("{lower}.canvas")]
+        }));
+        Self { names, labels }
     }
 }
 
@@ -1243,7 +1267,7 @@ impl ContentIndex {
         use splat::content::links::RelativePath;
         if let Some(link) = RelativePath::canvas(destination) {
             let placed = self.placed(&link, from);
-            let canvas = world::canvas::linked(&self.canvases, &link.path, placed.as_deref());
+            let canvas = world::canvas::linked(&self.canvases.names, &link.path, placed.as_deref());
             return Some(match canvas {
                 Some(name) => RelativeLink::Canvas(name.clone()),
                 None => RelativeLink::Missing(link.path, link.section),
@@ -1587,13 +1611,24 @@ impl ContentIndex {
     }
 
     fn canvas_or_missing(&self, placed: Option<&str>, name: &str) -> Go {
-        let canvas = world::canvas::linked(&self.canvases, name, placed);
+        let canvas = world::canvas::linked(&self.canvases.names, name, placed);
         canvas.map_or_else(|| Go::Missing(name.into()), |name| Go::Canvas(name.clone()))
     }
 
     /// The names of the canvases, in order.
     pub fn canvases(&self) -> &[String] {
-        &self.canvases
+        &self.canvases.names
+    }
+
+    /// A canvas name takes precedence over a match in its file extension.
+    pub fn canvases_named(
+        &self,
+        words: &str,
+    ) -> impl Iterator<Item = ((u8, usize), usize)> + use<> {
+        let ranked = self.canvases.labels.with_fallback(words);
+        ranked
+            .into_iter()
+            .flat_map(|(fit, rows)| rows.into_iter().map(move |at| (fit, at as usize)))
     }
 
     pub fn link_to(&self, position: usize) -> String {
@@ -1863,11 +1898,6 @@ impl ContentIndex {
             .filter(|&at| own(&self.items[at]))
             .collect()
     }
-    fn location(&self, at: usize) -> Option<&Entry> {
-        let entry = &self.items[at].entry;
-        (entry.kind == "world" && world::world_type(entry) == world::WorldType::LOCATION)
-            .then_some(entry)
-    }
 
     pub(crate) fn location_names(entry: &Entry) -> impl Iterator<Item = &str> {
         std::iter::once(entry.name.as_str()).chain(world::aliases(entry))
@@ -1882,18 +1912,22 @@ impl ContentIndex {
         let mut found = self
             .named_items(lower)
             .filter(|&at| Some(at) != gone)
-            .filter_map(|at| self.location(at))
+            .filter_map(|at| self.items[at].location())
             .filter(|entry| Self::location_names(entry).any(|name| name.to_lowercase() == lower));
         let entry = found.next()?;
         found.next().is_none().then_some(entry)
     }
 
     pub fn place_suggestions<'a>(&'a self, lower: &'a str) -> impl Iterator<Item = &'a str> {
-        let mut named = self.name_words.holding_phrase(lower);
-        self.sort_positions(&mut named);
-        named
-            .into_iter()
-            .filter_map(|at| self.location(at))
+        let mut named = (*self.locations).clone();
+        if !lower.is_empty() {
+            named &= self.name_words.holding(lower);
+        }
+        self.tables
+            .by_name
+            .select(named)
+            .positions()
+            .filter_map(|at| self.items[at].location())
             .filter_map(move |entry| {
                 Self::location_names(entry).find(|name| name.to_lowercase().contains(lower))
             })

@@ -313,6 +313,22 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
         assert!(Arc::ptr_eq(&after.tables, &moved.tables));
         assert!(Arc::ptr_eq(&after.mention_matcher, &moved.mention_matcher));
         assert_eq!(moved.changed_since(after.generation()), None);
+
+        let typed = format!("keeper {middle}");
+        let exact = format!("Keeper {middle}");
+        assert!(!after.place_suggestions(&typed).any(|name| name == exact));
+        assert_eq!(moved.place_suggestions(&typed).next(), Some(exact.as_str()));
+        for words in ["k", "ke", "keeper"] {
+            matching::POSTINGS_READ.set(0);
+            let suggestions = moved.place_suggestions(words).take(5);
+            let expected = (1..10).step_by(2).map(|n| format!("Keeper {n}"));
+            assert!(suggestions.eq(expected));
+            let reads = matching::POSTINGS_READ.get();
+            assert!(
+                reads <= 16,
+                "{reads} places read for five suggestions in {count} notes"
+            );
+        }
         check(&after, Facet::WorldType, "NPC", count / 2, true);
         check(&after, Facet::WorldType, "Location", count / 2, false);
         check(&moved, Facet::WorldType, "NPC", count / 2 - 1, false);
@@ -1501,6 +1517,7 @@ fn a_link_leads_to_the_one_note_that_it_names() {
         ("Room.md", "A room.\n\n## 3\n"),
         ("Canvases/Low water.canvas", "{}"),
         ("Bestiary.html.md", "# Bestiary.html\n"),
+        ("Canvases/Low #1.canvas", "{}"),
         ("Room #3.md", "The third room.\n"),
         ("Harbour.md", &new_world("Harbour", docks, "")),
         (
@@ -1637,6 +1654,14 @@ fn a_link_leads_to_the_one_note_that_it_names() {
     let link = shelved.relative_link("A/Twin.md", Some(&dock));
     let twin = shelved.at_path("A/Twin.md").unwrap();
     assert_eq!(link, Some(RelativeLink::Note(twin, String::new())));
+    let canvases = |index: &ContentIndex, words: &str| {
+        index
+            .canvases_named(words)
+            .map(|(_, at)| index.canvases()[at].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(canvases(&index, "low"), ["Low water"]);
+    assert_eq!(canvases(&index, ".canvas"), ["Low water"]);
     // A canvas that comes or goes changes its links, also when another app does it.
     put(root, "Canvases/Neap.canvas", "{}");
     std::fs::remove_file(root.join("Canvases/Low water.canvas")).unwrap();
@@ -1646,6 +1671,8 @@ fn a_link_leads_to_the_one_note_that_it_names() {
     let gone = leads(&now, "Low water.canvas", None);
     assert_eq!(gone, "no Low water.canvas");
     assert!(now.link_generation > index.link_generation);
+    assert_eq!(canvases(&now, ".canvas"), ["Neap"]);
+    assert_eq!(canvases(&index, ".canvas"), ["Low water"]);
     // Bold words are a whole name. With two notes of that name they are a search.
     let mut lookup = lookup_in(index.clone(), &campaign);
     lookup.open_words("Room #3");
@@ -2205,6 +2232,17 @@ fn a_common_name_needs_only_the_shown_rows_in_lookup() {
                 POSTINGS_READ.get(),
             );
             eprintln!("Lookup {size} {words}: {cost:?} in {elapsed:?}");
+
+            POSTINGS_READ.set(0);
+            let rows = entry_work_done()[EntryWork::SearchRow as usize];
+            let named = index.named_with(words, &[8], 9);
+            assert_eq!(named, [8, 0, 1, 2, 3, 4, 5, 6, 7]);
+            let rows = entry_work_done()[EntryWork::SearchRow as usize] - rows;
+            let visits = POSTINGS_READ.get();
+            assert!(
+                rows <= 9 && visits <= 16,
+                "{rows} rows and {visits} positions to find nine links in {size} notes"
+            );
             cost
         })
     });

@@ -404,7 +404,7 @@ impl ContentIndex {
             catalogue: Some(catalogue.revision()),
             link_generation: generation,
             images: Arc::new(images),
-            canvases: Arc::new(canvases),
+            canvases: Arc::new(Canvases::new(canvases)),
             spelling,
             broken_world,
             session_names: Arc::new(session_names),
@@ -432,9 +432,13 @@ impl ContentIndex {
 
     pub(super) fn index_words(&mut self) {
         let items = &self.items;
-        self.name_words = matching::LiteralIndex::new(items.len(), |at, add| {
-            name_words(&items[at], add);
-        });
+        self.name_words = matching::Labels::new(items.iter().map(|item| name_words(item)));
+        self.locations = Arc::new(
+            (0..items.len())
+                .filter(|&at| self.items[at].location().is_some())
+                .map(number)
+                .collect(),
+        );
         self.facets = items.iter().map(|item| facets_of(item)).collect();
         let facets = &self.facets;
         let known = facets.iter().enumerate();
@@ -662,7 +666,7 @@ impl ContentIndex {
             if self.read_templates() != self.template_hints {
                 changed.add(Changed::templates(campaign.id));
             }
-            if world::canvas::list(&campaign.path).is_ok_and(|now| now != *self.canvases) {
+            if world::canvas::list(&campaign.path).is_ok_and(|now| now != self.canvases.names) {
                 changed.add(Changed::canvases(campaign.id));
             }
         }
@@ -726,7 +730,7 @@ impl ContentIndex {
                 && path == world::canvas::FOLDER
             {
                 if let Ok(names) = world::canvas::list(&campaign.path) {
-                    next.canvases = Arc::new(names);
+                    next.canvases = Arc::new(Canvases::new(names));
                     canvases = true;
                 }
                 continue;
@@ -1026,7 +1030,20 @@ impl ContentIndex {
             self.errors.retain(|error| !error.starts_with(&prefix));
             self.errors.extend(item.property_fault());
         }
-        self.name_words.replace(at, |add| name_words(&item, add));
+        let old = self
+            .items
+            .get(at)
+            .map_or_else(Vec::new, |item| name_words(item));
+        self.name_words.replace(at, &old, &name_words(&item));
+        let location = item.location().is_some();
+        if location != self.locations.contains(number(at)) {
+            let locations = Arc::make_mut(&mut self.locations);
+            if location {
+                locations.insert(number(at));
+            } else {
+                locations.remove(number(at));
+            }
+        }
         let facets = facets_of(&item);
         let (lines, new) = (&mut self.shelf.lines, facets.as_ref());
         lines.replace(at, |add| shelf_words(&item, new, add));
