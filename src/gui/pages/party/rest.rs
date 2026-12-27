@@ -57,14 +57,14 @@ pub(crate) fn lines(
     asked_in: &AskedIn,
     scope: &kit::PaneStop,
     cx: &Context<SplatRoot>,
-) -> Vec<(String, AnyElement)> {
+) -> Vec<AnyElement> {
     let id = |part: &str| SharedString::from(format!("{}-rest-{part}", scope.name()));
     let mut lines = Vec::new();
     if let Some(ask) = root.app.rests.asked(asked_in) {
         let cancel = kit::Button::secondary(id("cancel"), "Cancel")
             .on_click(kit::clicked(cx, |root| root.app.rests.cancel()));
         let words = ask.refused.clone().unwrap_or_else(|| ask.words());
-        let message = |tone| kit::Message::new(tone, words.clone()).action(cancel);
+        let message = |tone| kit::Message::new(tone, words).action(cancel);
         let message = if ask.refused.is_some() {
             message(Tone::Warning)
         } else {
@@ -83,12 +83,11 @@ pub(crate) fn lines(
                     .on_click(cx.listener(|root, _, _, cx| answer(root, false, cx))),
             )
         };
-        lines.push((words, message.into_any_element()));
+        lines.push(message.into_any_element());
     }
     let said = root.app.rest_said(asked_in);
     if let Some((_, why)) = said.undo_refused {
-        let message = kit::Message::new(Tone::Warning, why.clone());
-        lines.push((why, message.into_any_element()));
+        lines.push(kit::Message::new(Tone::Warning, why).into_any_element());
     }
     if let Some((receipt, words)) = said.words {
         let order = said.undo.as_ref().map_or(receipt, |(order, _)| *order);
@@ -109,14 +108,28 @@ pub(crate) fn lines(
             false,
         );
     }
-    if let Some(fault) = said.fault {
-        let from = asked_in.clone();
-        let dismiss = kit::IconButton::new(id("dismiss"), icons::CLOSE, "Dismiss this message")
+    let fault = |part, order, words: String, hint: String| {
+        let dismiss = kit::IconButton::new(part, icons::CLOSE, "Dismiss this message")
+            .hint(hint)
             .on_click(kit::clicked(cx, move |root| {
-                root.app.dismiss_rest_fault(&from)
+                root.app.dismiss_rest_fault(order)
             }));
-        let message = kit::Message::new(Tone::Error, fault.clone()).dismiss(dismiss);
-        lines.push((fault, message.into_any_element()));
+        kit::Message::new(Tone::Error, words)
+            .dismiss(dismiss)
+            .into_any_element()
+    };
+    if let Some((order, why)) = said.not_ticked {
+        lines.push(fault(
+            id("dismiss"),
+            order,
+            why,
+            "Dismiss the plan message".into(),
+        ));
+    }
+    for refusal in root.app.rest_refusals(asked_in) {
+        let part = id(&format!("dismiss-{}", refusal.id.number()));
+        let hint = format!("Dismiss the rest message for {}", refusal.name);
+        lines.push(fault(part, refusal.id, refusal.words.clone(), hint));
     }
     lines
 }

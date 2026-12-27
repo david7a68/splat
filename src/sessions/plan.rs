@@ -1506,8 +1506,18 @@ impl Sessions {
 
     /// A rest of the party ticks its reminder in the plan. The error says why it did not.
     pub fn complete_rest(&mut self, session: Uuid, rest: &str) -> Result<Option<NoteUndo>, String> {
-        self.words_revision(session);
-        let words = self.words_of(session).unwrap_or_default();
+        let unchecked = |why: &str| format!("Splat could not check “{rest}” in the plan. {why}");
+        let Some(&at) = self.note_places().get(&session) else {
+            return Err(unchecked(ActFault::Missing.words()));
+        };
+        let note = &self.notes[at];
+        let text = read_plan_file(note, self.campaign.as_ref(), self.folder.as_deref())
+            .map_err(|fault| unchecked(&fault.words))?;
+        let text = splat_content_ui::note_editor::normalise_line_endings(&text);
+        let words = match self.session_draft(session) {
+            Some(draft) if draft.unsaved() => draft.body.as_str(),
+            _ => crate::sessions::body_of(&text),
+        };
         let mut tasks = crate::sessions::plan_lines(words).into_iter().flatten();
         let task = tasks.find(|task| !task.done && task.words == rest);
         let Some(task) = task else { return Ok(None) };

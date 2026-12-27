@@ -517,7 +517,7 @@ pub(super) fn form(
         .on_escape(close)
         .child(fields)
         .child(kit::help(blocker.unwrap_or(note)))
-        .children(blocker.is_none().then(|| kit::help(question)))
+        .child(kit::help(question))
         .action(
             Button::secondary(host.id("cancel-rest"), "Cancel")
                 .on_click(host.press(cx, |sync| sync.form = None)),

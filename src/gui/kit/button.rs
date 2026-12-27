@@ -1,6 +1,6 @@
 use super::focus::Ring;
 use super::message::{Choices, MessageAction};
-use super::{OnClick, WithTooltip as _, target, target_as};
+use super::{OnClick, target, target_as};
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, M, MIN_TARGET, RADIUS_CONTROL, S, Type,
@@ -331,9 +331,8 @@ impl From<Button> for super::MenuItem {
 type Control = gpui::Stateful<gpui::Div>;
 
 pub(super) fn with_hint(control: Control, hint: SharedString, focused: bool) -> Control {
-    control
+    super::tooltip::on_control(control, hint.clone())
         .aria_description(hint.clone())
-        .with_tooltip(hint.clone())
         .when(focused, |button| {
             button
                 .relative()
