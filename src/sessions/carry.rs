@@ -247,7 +247,8 @@ impl Source {
         let played = plan::finished_in(book, note.id, &carried, plan.saved_runs);
         let paused = Paused::new(Some(note.id), &carried, plan.saved_runs);
         let found = headings(body_of(&text));
-        let (lines, unread) = to_come(&found, &plan.targets, played, &paused, plan.group_blocked);
+        let waits = plan.group_blocked.or(plan.initiative_blocked);
+        let (lines, unread) = to_come(&found, &plan.targets, played, &paused, waits);
         let mut threads = units(&found, found.section(threads_heading(&found)), "threads");
         threads.retain(|unit| !task_parts(unit).is_some_and(|(done, _)| done));
         Ok(Self {

@@ -3122,6 +3122,29 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         shell.expect_unclipped(Query::menu(action));
     }
     shell.press("escape");
+
+    // The Library offers the same reason as the start of a fight from a note.
+    shell.click_through(&[
+        "Campaign",
+        "Rules and runs",
+        "Roll NPC initiative",
+        "Individually",
+        "Save run settings",
+    ]);
+    let rule = shell.campaign().path.join("Rules/Encounter Initiative.md");
+    let right = read(&rule);
+    let wrong = right.replace("grouping: individual", "grouping: later");
+    assert_ne!(wrong, right);
+    outside::write(&rule, &wrong).unwrap();
+    shell.focus_window_again();
+    shell.resize(960., 640.);
+    library(&mut shell);
+    search(&mut shell, "Captain Varra");
+    let varra = row(&mut shell, "Captain Varra");
+    shell.right_click(&varra);
+    shell.expect_contains("Rules/Encounter Initiative.md");
+    shell.expect_contains("later");
+    shell.capture("library-acts__04-initiative-rule__960x640");
 }
 
 #[test]

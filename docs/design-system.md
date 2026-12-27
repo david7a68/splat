@@ -2520,6 +2520,11 @@ Compare the draft with the rule once Splat can read it again. When the file
 changed the same rule after the DM's edit, Save waits for `Keep my changes` or Discard. The reason that a
 house rule note cannot be made stands beside its button.
 
+If a selected initiative rule has a bad parameter, name the file, the parameter and its value. Keep the
+choice. Show `Unavailable` and dashes in the locked initiative controls. The DM can still change other
+settings. Starting a new fight or carrying over a plan line that can name a fight waits for the repair.
+A saved fight keeps its own initiative and can resume. Show the current choices after the next read.
+
 ### Link and folder
 
 The first column holds the campaign's name and folder with `Rename`, `Open folder` and `Copy path`, then

@@ -3877,6 +3877,44 @@ fn settings_are_the_edited_fields_over_the_file() {
     assert!(!desk.holds(rule));
     assert_eq!(desk.page.run_form().unwrap().weigh_for, Some((4, 5)));
     assert!(!desk.page.settings_unsaved());
+    // One hand edit cannot settle a pending change to the default or start a new fight.
+    let personal = hand.replace("grouping: identical", "grouping: individual");
+    assert_ne!(personal, hand);
+    desk.write(moved, &personal);
+    desk.read();
+    desk.page.set_grouping(Grouping::Identical);
+    let before = manifest(&desk);
+    let bad = personal.replace("grouping: individual", "grouping: later");
+    desk.write(moved, &bad);
+    let why = desk.page.run_path(ARENA, &active).unwrap_err();
+    assert!(
+        why.contains(moved) && why.contains("grouping") && why.contains("later"),
+        "{why}"
+    );
+    assert!(!desk.page.has_run() && !desk.holds("Fights"));
+    assert!(desk.page.settings_unsaved());
+    assert!(!desk.page.run_save(&active).unwrap().can_save());
+    assert!(desk.page.run_settings_notes().is_empty());
+    desk.page.save_run_settings(&active);
+    assert_eq!(manifest(&desk), before);
+    assert_eq!(desk.text(moved), bad);
+    assert!(!desk.holds(rule));
+    desk.write(moved, &personal);
+    desk.read();
+    assert!(desk.page.run_save(&active).unwrap().can_save());
+    desk.page.discard_run_settings();
+    // A paused fight keeps its own initiative. Only another fight needs the current rule.
+    let (_, id) = desk.paused();
+    desk.write(moved, &bad);
+    desk.read();
+    let start = desk.page.start_button().unwrap();
+    assert!(start.blocked().is_none());
+    assert_eq!(start.another(), Some(Some(why.as_str())));
+    desk.page.start(false, &active);
+    let run = desk.page.run().unwrap();
+    assert_eq!(run.id(), id);
+    assert_eq!(run.initiative().grouping, Grouping::Individual);
+    desk.page.close_shown_run(&active, false);
     // When both notes are gone, Save can repair the choice by creating a new one.
     desk.remove(moved);
     desk.read();
