@@ -1129,6 +1129,18 @@ fn obsidian_canvas_layout() {
                     clear_clue(shell, "right");
                 }
             }
+            if shell.size().width == px(1200.) {
+                // A move takes the toolbar. The earlier discard must not return over the clues.
+                let before = read(shell, BOARD);
+                shell.click("Card Setting");
+                shell.press("right");
+                shell.settle();
+                assert_ne!(read(shell, BOARD), before);
+                shell.expect_unclipped("Undo move card");
+                shell.expect_no_target("Window results", "the discard was already shown");
+                shell.click("Undo move card");
+                assert_eq!(read(shell, BOARD), before);
+            }
             doc["nodes"].as_array_mut().unwrap().truncate(1);
             let report = "Reports from the lighthouse on the northern shore of the island";
             for folder in ["West", "East"] {
@@ -2530,7 +2542,47 @@ fn pasted_text_survives_sync_and_restart() {
             shell.expect_contains("Text draft kept for Ebb.canvas.");
         }
     }
+    // Moving a card before discarding a draft must leave the board clear too.
+    let before = read(&mut shell, BOARD);
+    pick_card(&mut shell, "Mara Venn");
+    let start = shell.expect_unclipped("Card Mara Venn").center();
+    shell.drag(start, start + point(px(32.), px(0.)));
+    let moved = read(&mut shell, BOARD);
+    assert_ne!(moved, before);
+    shell.expect_unclipped("Undo move card");
     shell.click("Review text");
+    shell.click(crate::design::RELOAD_DRAFT);
+    shell.settle();
+    shell.expect_unclipped("Undo discard text");
+    shell.expect_no_target("Window results", "the move was already shown");
+    shell.click("Undo discard text");
+    assert_eq!(read(&mut shell, BOARD), moved);
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), before);
+
+    shell.click("Review text");
+    shell.click(crate::design::RELOAD_DRAFT);
+    // A later edit owns Undo. The discard stays in history after the edit result fades.
+    let saved = read(&mut shell, BOARD);
+    shell.expect_unclipped("Undo discard text");
+    pick_card(&mut shell, "From the river");
+    shell.press("enter ctrl-a");
+    shell.expect_unclipped("Text card editor");
+    shell.insert_text("Upper river");
+    shell.press("escape");
+    assert!(read(&mut shell, BOARD).contains("Upper river"));
+    shell.wait(SECOND * 9);
+    shell.settle();
+    shell.expect_no_target(
+        "Undo discard text",
+        "the edit took the place of the discard",
+    );
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), saved);
+    shell.press("ctrl-z");
+    shell.click("Review text");
+    shell.click("Copy my draft");
+    shell.expect_clipboard("The other bank", "Undo still restores the discarded draft");
     shell.click(crate::design::RELOAD_DRAFT);
     shell.click("Canvas item From the river");
     shell.press("enter");

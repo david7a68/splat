@@ -733,8 +733,20 @@ impl State {
         let Some(key) = self.tab().map(|tab| display.object(tab)) else {
             return;
         };
-        if let Some(id) = self.active.acts.of(key).map(|act| act.id) {
-            self.tab_mut().unwrap().compact = Some((id, display));
+        let Some(id) = self.active.acts.of(key).map(|act| act.id) else {
+            return;
+        };
+        // The toolbar already showed the old step. Keep it in Recent actions without
+        // announcing it over the board when another step takes its place.
+        let old = self.tab_mut().unwrap().compact.replace((id, display));
+        if let Some((previous, _)) = old
+            && self
+                .active
+                .acts
+                .newest_first()
+                .any(|act| act.id == previous && act.refused.is_none())
+        {
+            self.active.acts.dismiss(previous);
         }
     }
 

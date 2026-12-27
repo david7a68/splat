@@ -650,14 +650,18 @@ fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<Strin
     let tab = state.tab()?;
     let &(id, ref display) = tab.compact.as_ref()?;
     let act = state.active.acts.of(display.object(tab))?;
-    let available = match display {
-        // The name form and destination picker replace the toolbar. Keep Undo in the message then.
-        super::Compact::Discard(_) => {
-            !matches!(state.mode, Mode::Form(_) | Mode::Destination { .. })
+    if act.id != id || act.refused.is_some() {
+        return None;
+    }
+    if matches!(display, super::Compact::Discard(_)) {
+        // The draft has its own history. A later canvas change takes priority until undone.
+        if state.active.acts.changed_since(&tab.key(), id) {
+            return Some((id, None));
         }
-        _ => tab.acted == Some(tab.board.revision()),
-    };
-    if act.id != id || act.refused.is_some() || !available {
+        if matches!(state.mode, Mode::Form(_) | Mode::Destination { .. }) {
+            return None;
+        }
+    } else if tab.acted != Some(tab.board.revision()) {
         return None;
     }
     match display {

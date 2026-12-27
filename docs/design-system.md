@@ -2748,6 +2748,8 @@ Clear the selection and give the keyboard to the board. A second Delete does not
 the number of cards and count the arrows in the result. Show only the last result for each canvas.
 For a move or a discarded text card draft, put Undo beside **Find a card** or the zoom controls.
 Keep the board’s height and the words on a selected card clear while the DM compares cards in the list.
+The next change to this canvas takes the toolbar Undo away. Keep the discarded draft in
+**Recent actions** without showing its message again.
 When a new note and its
 card share an Undo, show the creation result once. Keep the separate card Undo after an edit.
 Ctrl+Z and Ctrl+Shift+Z step through the campaign history, including earlier moves on the same board.
