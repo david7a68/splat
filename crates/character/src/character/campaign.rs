@@ -43,7 +43,7 @@ impl From<CampaignCopyError> for String {
     }
 }
 pub(super) enum Mode {
-    Package(campaign_package::PackageOwner),
+    Package(std::sync::Arc<campaign_package::PackageOwner>),
     Manifest,
     Generated(bool),
 }
@@ -54,18 +54,23 @@ pub(super) struct Note {
     pub mode: Mode,
 }
 impl Note {
+    pub(super) fn check_packages<'a>(notes: impl Iterator<Item = &'a Self>) -> Result<(), String> {
+        campaign_package::PackageOwner::check_files(notes.filter_map(|note| match &note.mode {
+            Mode::Package(owner) => Some((owner.as_ref(), note.path.as_path())),
+            _ => None,
+        }))
+    }
+
     pub(super) fn publish(
         &self,
         saving: &mut Saving,
     ) -> Result<splat_campaign::file_batch::Written, String> {
+        let previous = self.previous.as_deref().map(str::as_bytes);
+        let text = self.text.as_bytes();
         if let Mode::Package(owner) = &self.mode {
-            owner.check()?
+            return saving.write_shared(owner, &self.path, previous, text);
         }
-        Ok(saving.write(
-            &self.path,
-            self.previous.as_deref().map(str::as_bytes),
-            self.text.as_bytes(),
-        ))
+        Ok(saving.write(&self.path, previous, text))
     }
 }
 impl EntitySnapshot {
@@ -195,14 +200,10 @@ impl EntitySnapshot {
     ) -> Result<(PathBuf, Vec<PathBuf>), CampaignCopyError> {
         let mut archived = vec![];
         let manifest = campaign_package::Manifest::read(saving, campaign)?;
-        let plan = self.plan(campaign, destinations, overwrite, manifest)?;
+        let plan = self.plan(campaign, destinations, overwrite, manifest, shared)?;
         let character_path = plan.last().unwrap().path.clone();
+        Note::check_packages(plan.iter())?;
         for n in plan {
-            if matches!(n.mode, Mode::Package(_))
-                && shared.is_some_and(|paths| !paths.contains(&n.path))
-            {
-                continue;
-            }
             if let Mode::Generated(edited) = n.mode
                 && let Some(previous) = &n.previous
             {
@@ -230,13 +231,19 @@ impl EntitySnapshot {
         destinations: &Destinations,
         overwrite: bool,
         manifest: campaign_package::Manifest,
+        shared: Option<&BTreeSet<PathBuf>>,
     ) -> Result<Vec<Note>, CampaignCopyError> {
         if !campaign.is_absolute() || !campaign.is_dir() {
             return Err("Campaign folder is unavailable; character copy was not saved.".into());
         }
         let folder = destinations.campaign_folder(campaign)?;
-        let routed =
-            campaign_package::route(manifest, campaign, destinations, self.content_notes()?)?;
+        let routed = campaign_package::route(
+            manifest,
+            campaign,
+            destinations,
+            self.content_notes()?,
+            shared,
+        )?;
         let character_path = self.current_campaign_path(campaign, &folder, &routed.notes)?;
         let mut staged = routed.updates;
         for (path, markdown) in &routed.notes {
@@ -331,6 +338,7 @@ mod tests {
             campaign,
             &Destinations::default(),
             notes,
+            None,
         )
         .unwrap()
         .notes

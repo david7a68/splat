@@ -172,6 +172,11 @@ splat_dndbeyond_ids:
 - action:5119104
 ```
 
+An absent or blank field means the note lists no IDs. Put even a single ID in a
+list of text values. If a sheet save or move needs to change a note with a malformed
+list, Splat names the file and field and keeps the original bytes. A sheet can still
+use a complete rule without changing the note.
+
 The IDs are `feature:ID`, `action:ID`, `item:KEY`, and `spell:ID`, the same identities as the
 [conversion registry](character-rule-conversion.md). A species note can list every trait it
 holds. An ID says where a definition's text lives. It does not prove what the rule does:
@@ -244,11 +249,19 @@ An unreadable file may refer to any note. It blocks moves and removals until Spl
 check the references. A note whose fields are readable but fail validation blocks only
 the checks that depend on it.
 
-A package whose
-manifest is not the one registered takes no routes or writes, and a route's note takes no writes
-while the campaign does not select it. A save does not overwrite a note of another ID at a new
-note's path: it stops with a conflict, and Replace archives that note first. A partial selection counts the entries that its chosen entries require. One save
-at a time reads and replaces the manifest, within the app.
+A new route needs the registered package and a note that belongs to it. Before the first
+write, a sheet save checks the owners of the shared notes it will change. Each write
+checks the owner, package ID and original bytes again. An unchanged rule can stay linked
+while the DM updates the character's hit points. Apply can update only the shared
+rules selected for the move. If the sheet also needs a new link, Splat checks the
+owner of that note before saving.
+Undo checks the owners of the shared notes that Apply changed. If the check fails,
+the DM can repair the folder and try Undo again.
+
+An unselected note takes no writes. A partial selection includes the entries its chosen
+entries require. If another note occupies a new campaign note's path, a save stops with
+a conflict. Replace archives the other note first. Within the app, only one save at a
+time reads and replaces the manifest.
 
 To map a definition that the check cannot suggest, add its ID to the right note by hand. An ID on
 two notes is blocked until one note has it.

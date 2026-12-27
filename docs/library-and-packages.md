@@ -126,6 +126,11 @@ Apply archives and removes the unused notes you tick. Removing an unused import
 link alone leaves the notes in place. If Apply skips a change, check the named
 file before you try again. For a change on hold, open the note in Library and use
 Alt+Left to return to the review.
+
+If Splat names `splat_dndbeyond_ids`, open the named note. Keep each ID on
+its own line under the field, with a dash and a space before it. Put quotes
+around a number so it stays text. Keep the other IDs and try the change again.
+
 [Imported character content](design/character-content.md)
 
 ## Repair an entry or recover a draft
