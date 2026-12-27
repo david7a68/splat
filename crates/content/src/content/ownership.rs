@@ -20,6 +20,16 @@ pub(super) struct CampaignPaths {
 }
 
 impl CampaignPaths {
+    /// Until a full read starts the watch, check just the ancestors of
+    /// each requested note. An absent directory has no known stamps.
+    pub(super) fn cold(root: &Path) -> Self {
+        Self {
+            root: root.to_owned(),
+            changes: Changes::Compare(HashMap::new()),
+            other: Arc::default(),
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn compare_files(&mut self) {
         self.changes = Changes::Compare(HashMap::new());
@@ -37,19 +47,14 @@ impl CampaignPaths {
         } else {
             crate::watch::Watch::start(root)
         };
-        let changes = if watch.covered() {
-            Changes::Watched {
+        let mut paths = Self::cold(root);
+        if watch.covered() {
+            paths.changes = Changes::Watched {
                 watch,
                 written: Stamps::new(),
-            }
-        } else {
-            Changes::Compare(HashMap::new())
-        };
-        Self {
-            root: root.to_owned(),
-            changes,
-            other: Arc::default(),
+            };
         }
+        paths
     }
 
     pub(super) fn require_read(&mut self) {

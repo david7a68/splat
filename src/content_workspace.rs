@@ -4,7 +4,7 @@ use crate::{
     campaigns::Campaigns,
     file_act::{Wrote, save_entry, writable},
     file_batch::{Change, FileAct, held},
-    library::{OwnerKey, note_path, note_path_rule, note_text},
+    library::{OwnerKey, note_path, note_path_rule, note_text, package_without_campaign},
     persistence::{Campaign, Module, old_names_after},
 };
 use petgraph::graphmap::DiGraphMap;
@@ -302,12 +302,12 @@ impl NewIdentities {
         campaign: &Campaign,
         may_change: impl FnOnce(&[PathBuf]) -> Result<(), String>,
     ) -> Result<(ContentEdits, Vec<String>, Vec<String>), String> {
-        let copy = content::read_folder(copy)?;
+        let copy = package_without_campaign(copy)?;
         let there: BTreeSet<_> = copy.entries.iter().map(|entry| entry.id).collect();
         let made = self.edits.files.iter().zip(&self.redirects.replacements);
         let gone = made.filter(|(_, id)| !there.contains(id));
         let gone: Vec<_> = gone.map(|((_, path), id)| (path, id.to_string())).collect();
-        let folder = content::read_folder(&campaign.path)?;
+        let folder = campaign.read_folder()?;
         let (mut files, mut names) = (Vec::new(), Vec::new());
         for entry in &folder.entries {
             if ["encounter", "encounter_group"].contains(&&*entry.kind) {
@@ -326,8 +326,12 @@ impl NewIdentities {
             }
         }
         let unread = folder.errors.iter().map(|error| error.path.clone());
-        let paths = files.iter().map(|(root, path, ..)| root.join(path));
-        may_change(&paths.collect::<Vec<_>>())?;
+        let paths: Vec<_> = files
+            .iter()
+            .map(|(root, path, ..)| root.join(path))
+            .collect();
+        may_change(&paths)?;
+        campaign.check_files(paths.iter().map(PathBuf::as_path))?;
         Ok((ContentEdits::write(files)?, names, unread.collect()))
     }
 }
@@ -393,7 +397,11 @@ impl PackageCopy {
         let root = root
             .canonicalize()
             .map_err(splat_content::file_fault::on_read(root))?;
-        let folder = content::read_folder(&root)?;
+        let folder = if kind == "package" {
+            package_without_campaign(&root)?
+        } else {
+            content::read_folder(&root)?
+        };
         let entries = &folder.entries;
         if let Some(error) = folder.errors.first() {
             return Err(format!(
@@ -3439,6 +3447,17 @@ mod tests {
         assert!(copy.is_err_and(|why| why.contains("Broken.md")));
         let kept = fs::read_to_string(temp.path().join("Package.md")).unwrap();
         assert_eq!(kept, manifest);
+
+        // A campaign can arrive after Add folder and before Add package.
+        let other = note_text("Other", "campaign", Some("other"));
+        fs::write(&path, &other).unwrap();
+        let copy = PackageCopy::write_owner(temp.path(), "Copy", "package");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            other,
+            "the copy changed a campaign ID"
+        );
+        assert!(copy.is_err_and(|why| why.contains("campaign")));
     }
 
     fn test_module(path: &Path) -> (Module, String) {

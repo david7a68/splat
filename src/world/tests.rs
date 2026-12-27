@@ -508,9 +508,26 @@ fn a_note_goes_to_a_place_whose_places_are_in_a_loop() {
 
 #[test]
 fn the_text_stays_in_the_draft_if_its_folder_changes_campaign() {
+    // The first successful autosave needs no further read of unrelated notes.
+    {
+        use splat::content::work::{EntryWork, entry_work_done, folders_walked};
+        let desk = Desk::hob(&[("NPCs/Rook.md", "On the hill.")]);
+        let work = || {
+            (
+                folders_walked(),
+                entry_work_done()[EntryWork::FolderNote as usize],
+            )
+        };
+        let before = work();
+        desk.type_text(HOB, "Ready.");
+        desk.reader.texts().save_pending();
+        assert!(desk.read(HOB).ends_with("Ready."));
+        assert_eq!(work(), before, "the first save reread unchanged notes");
+    }
     let desk = Desk::hob(&[]);
     let texts = desk.reader.texts();
     let (owner, id) = (desk.campaign().id, desk.item(HOB).entry.id);
+    let loaded = splat::content::work::folders_walked();
     desk.type_text(HOB, "My draft.");
     desk.put("NPCs/Campaign.md", &other_campaign());
     texts.save_pending();
@@ -528,6 +545,11 @@ fn the_text_stays_in_the_draft_if_its_folder_changes_campaign() {
     fs::remove_file(desk.dir.path().join("NPCs/Campaign.md")).unwrap();
     texts.save_now(owner, id);
     assert!(desk.read(HOB).ends_with("My draft."));
+    assert_eq!(
+        splat::content::work::folders_walked(),
+        loaded,
+        "the first World edit must not walk the campaign"
+    );
     // Saving by rename changes the parent directory too. Repeated edits must
     // not walk the campaign on each save.
     let before = splat::content::work::folders_walked();

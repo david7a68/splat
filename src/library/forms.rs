@@ -616,6 +616,7 @@ impl Library {
                 "{name} uses this package. Remove it from {name} first, then undo."
             ));
         }
+        package_without_campaign(&module.path)?;
         let mut files = copied.copy.notes.edits.inverse_files()?;
         if let Some(choice) = &copied.choice {
             files.push(choice.undone()?);

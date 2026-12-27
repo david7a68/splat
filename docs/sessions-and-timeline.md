@@ -4,12 +4,20 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 ## Play at the table
 
-- Choose **Play session** on the Session page. Check the session named
-  on the **DM screen** before you choose **Start fight** there. It starts
-  play in that session as soon as the fight opens, even in setup.
-  From **Encounters**, setup waits for **Start round 1**. Resuming a live
-  fight or starting a recording also starts play. Reading History leaves
-  play alone.
+- Choose **Play session** on the Session page. **Start fight** from the
+  plan or the **DM screen** can also start play in the session shown there.
+  If another session would take the new notes and events, choose which
+  session to use. If their numbers match, check the file paths.
+  Press Escape to cancel. For a past session you already
+  played, choose **Play again** or **New session**.
+- Check the session in the setup header. **No session** means the fight can
+  start without one. From **Encounters** or a plan for the suggested session,
+  setup waits for **Start round 1**. Resuming a live fight or starting a recording also
+  starts play. Reading History leaves play alone.
+- If the session file is missing, you can keep writing in an open draft.
+  If there is no draft, choose **Open Session** under the play bar or in
+  **Notes**. Use **Open folder** to see where to restore the note.
+  Press F5 to read the files again.
 - The **DM screen** shows the party, scene and notes together. Before play it
   shows the next session to read, and **Play session** in its bar lets you
   write in the same tiles. Splat keeps
@@ -248,7 +256,9 @@ For the whole party it gives the age of the oldest sheet.
   It lasts until a later fight or counted rest gives that player HP.
   A change to HP leaves a separate correction to temporary HP intact.
 
-Setup follows Party, even after you switch sessions or reopen setup.
+Setup uses the same rules as Party for the session in the setup header.
+If you choose another session at **Start round 1**, Splat checks HP again
+using that session’s rests.
 A value you set there stays until a newer fight, rest or change to that
 value on Party.
 A sheet change counts when Party uses the sheet for that value. With
@@ -578,6 +588,8 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   If you have no tables, open a table in World and choose **Add to roll tables**.
   If a roll links to an encounter or group, use **Assign session** to choose a
   session for the journey. Then you can plan the encounter without rolling again.
+  You can plan the same fight on different days. In **Events**, **Plan** keeps the
+  journey open and moves the keyboard to the new row's main action.
 - Use **Add to** to file manual entries in another session or choose **No session**.
   A session filter sets **Add to** for as long as the filter is on. Clear it to return to your choice.
   This choice lasts until you leave Timeline or use the link beside it. Play stays in the same session.

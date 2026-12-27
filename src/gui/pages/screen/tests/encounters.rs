@@ -5,6 +5,7 @@ use crate::encounters::Reveal;
 use crate::fixtures::{GROUP_GOBLINS, GROUP_RIVALS, RUN};
 use crate::gui::pages::sessions::tests::bad_fight_links;
 use crate::gui::pages::sessions::with_plan;
+use crate::gui::pages::timeline::tests::events as timeline_events;
 
 const SHRINE: &str = "Shrine of Cinders";
 const TILE: &str = "fights-and-groups";
@@ -493,9 +494,14 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
             let shown = (shell.page(), shell.selected_session());
             assert_eq!(shown, (Page::Sessions, session), "not the other note");
             shell.expect_contains(gone);
+            shell.expect_contains("then press F5");
+            shell.expect_unclipped("Open folder");
+            shell.expect_unclipped("Back to DM screen");
             shell.capture("screen-fight-plays__04-open-session__1920x1080");
+            shell.click("Back to DM screen");
             fs::rename(&away, &path).unwrap();
-            shell.refresh_sessions();
+            shell.press("f5");
+            shell.expect_words("The ropes were cut.");
         }
 
         // Splat reads no session file while a form is open: the press finds what a sync did.
@@ -606,6 +612,11 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
                 let run = shell.read_run(|run| run.id());
                 let owner = shell.read_app(|app| app.timeline.run_session(run));
                 assert_eq!(owner, session, "it started in the first session");
+                assert!(shell.read_app(|app| app.timeline.run_is_in(run, second)));
+                shell.click("Fight menu");
+                shell.expect_contains("The ford");
+                shell.capture_step("screen-fight-plays__08-later-session");
+                shell.press("escape");
                 pause(&mut shell);
                 assert_eq!(rows(&mut shell)[0], format!("Read fight: {RUN}"));
                 shell.expect_unclipped(&format!("Resume fight for {RUN}"));
@@ -623,12 +634,28 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
                     fs::remove_file(&other).unwrap();
                 }
                 shell.refresh_sessions();
+                if !only {
+                    shell.click("id:run-strip-back");
+                    shell.press("ctrl-j");
+                    shell.expect_unclipped("id:notes-panel-sessions");
+                    shell.capture_step("screen-fight-plays__09-panel");
+                    shell.click("id:notes-panel-sessions");
+                    assert_eq!(shell.selected_session(), session, "the fight's note");
+                    shell.expect_contains("then press F5");
+                    shell.update_and_notify(|root| root.app.sessions.open(newer));
+                }
                 shell.click("DM screen");
-                click_in(&mut shell, TILE, "Open Session");
+                shell.expect_unclipped("id:play-repair");
+                let links = crate::gui::kit::probe::find_all("Open Session");
+                assert_eq!(links.len(), 1, "one route for the missing session");
+                shell.click("Open Session");
                 let shown = (shell.page(), shell.selected_session());
                 assert_eq!(shown, (Page::Sessions, session), "in play too");
                 let lost = "Splat cannot find the note of “Session 1: Ash on the Road”.";
                 shell.expect_contains(lost);
+                shell.expect_contains("then press F5");
+                shell.expect_unclipped("Open folder");
+                shell.expect_unclipped("Back to DM screen");
                 shell.capture(match only {
                     false => "screen-fight-plays__05-in-play__1920x1080",
                     true => "screen-fight-plays__06-only-session__1920x1080",
@@ -648,6 +675,137 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
         assert_eq!(now(&mut shell), (Page::Run, None), "{way} with no session");
         shell.expect_absent("Play of “", "no play starts");
         pause(&mut shell);
+    }
+}
+
+#[test]
+fn a_missing_session_has_one_way_to_repair_and_return() {
+    let size = crate::gui::harness::layouts("screen-session-away", Seed::Campaign, |shell| {
+        harbour(shell);
+        let played = shell.explicit_play().unwrap();
+        let file = session_file(shell);
+        let away = file.with_extension("away");
+        let (newer, _) = synced_session(shell);
+        shell.click("Session");
+        shell.update_and_notify(|root| root.app.sessions.open(newer));
+        fs::rename(&file, &away).unwrap();
+        shell.refresh_sessions();
+        shell.click("DM screen");
+        shell.expect_unclipped("id:play-repair");
+        assert_eq!(crate::gui::kit::probe::find_all("Open Session").len(), 1);
+        let space = tile_box(shell, "what-happened").size;
+        shell.capture_layout("screen-session-away");
+        assert_eq!(shell.selected_session(), Some(newer));
+        shell.click("Open Session");
+        assert_eq!(shell.selected_session(), Some(played));
+        shell.expect_contains("The harbour");
+        let folder = shell.expect_unclipped("Open folder");
+        shell.expect_unclipped("Back to DM screen");
+        shell.capture_layout("screen-session-restore");
+        let message = shell
+            .text_bounds(|s| s.starts_with("Splat cannot find the note of"))
+            .unwrap();
+        let advice = shell.text_bounds(|s| s.contains("then press F5")).unwrap();
+        assert_eq!(advice.left(), message.left());
+        // A Link extends the hit area by XS on each side of the words.
+        assert_eq!(folder.left() + XS, message.left());
+        shell.hint_at(
+            folder.center(),
+            &file.parent().unwrap().display().to_string(),
+        );
+        shell.click("Back to DM screen");
+        assert_eq!(shell.page(), Page::Screen);
+
+        // The same choice in Notes replaces the one under the bar.
+        shell.update_and_notify(|root| root.app.sessions.open(newer));
+        shell.press("ctrl-j");
+        shell.expect_unclipped("id:notes-panel-sessions");
+        assert_eq!(crate::gui::kit::probe::find_all("Open Session").len(), 1);
+        shell.capture_layout("screen-session-panel");
+        shell.click("id:notes-panel-sessions");
+        assert_eq!(shell.selected_session(), Some(played), "the missing note");
+        assert!(!shell.notes_open());
+        shell.expect_contains("then press F5");
+        space
+    });
+    assert!(size.minimum.height < size.narrow.height && size.desktop.height < size.tall.height);
+    assert!(size.compact.width < size.desktop.width && size.desktop.width < size.full_4k.width);
+}
+
+#[test]
+fn a_fight_asks_before_reopening_a_past_session() {
+    for way in WAYS {
+        let name = format!("screen-fight-past-{way}");
+        let size = if way == "bar" {
+            SIZES[1]
+        } else {
+            crate::gui::WINDOW_MIN_SIZE
+        };
+        let mut shell = tonight(&name, size);
+        one_paused(&mut shell);
+        shell.click("End play");
+        let session = shell.selected_session();
+        let path = session_file(&mut shell);
+        change_note_outside(&mut shell, |_, file| {
+            let date = file
+                .lines()
+                .find(|s| s.starts_with("session_date:"))
+                .unwrap();
+            file.replacen(date, "session_date: 2025-12-24", 1)
+        });
+        let before = fs::read(&path).unwrap();
+        shell.click("DM screen");
+        let events = timeline_events(&mut shell);
+        fight_by(&mut shell, way);
+        assert_eq!(shell.page(), Page::Screen, "{way} must wait before opening");
+        shell.expect_contains("2025-12-24");
+        shell.expect_unclipped("Play again");
+        shell.expect_unclipped("id:fight-session-new");
+        shell.expect_focus("id:fight-session-cancel");
+        if way == "Start" {
+            shell.capture_step("screen-fight-past__01-ask");
+        }
+        shell.press("escape");
+        assert_eq!(play_places(&mut shell), [None, None]);
+        assert!(!shell.read_app(|app| app.encounters.has_run()));
+        assert_eq!(timeline_events(&mut shell), events, "{way} adds no event");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        if way == "Start" {
+            fight_by(&mut shell, way);
+            shell.click("id:fight-session-new");
+            shell.expect_focus("Session title");
+            assert_eq!(play_places(&mut shell), [None, None]);
+            assert_eq!(timeline_events(&mut shell), events);
+            assert_eq!(fs::read(&path).unwrap(), before);
+            shell.press("escape");
+            shell.click("DM screen");
+
+            // The planned fight can change while the question is open.
+            fight_by(&mut shell, way);
+            shell.expect_focus("id:fight-session-cancel");
+            let bad = bad_fight_links(std::str::from_utf8(&before).unwrap());
+            fs::write(&path, &bad).unwrap();
+            shell.click("Play again");
+            assert_eq!(
+                shell.page(),
+                Page::Screen,
+                "check the plan after the answer"
+            );
+            assert_eq!(play_places(&mut shell), [None, None]);
+            assert!(!shell.read_app(|app| app.encounters.has_run()));
+            shell.expect_contains("carried_fights");
+            assert_eq!(timeline_events(&mut shell), events);
+            assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+            fs::write(&path, &before).unwrap();
+            shell.update_and_notify(|root| root.app.sessions.check_files());
+        }
+        fight_by(&mut shell, way);
+        shell.click("Play again");
+        assert_eq!(
+            (shell.page(), shell.explicit_play()),
+            (Page::Run, session),
+            "{way}"
+        );
     }
 }
 

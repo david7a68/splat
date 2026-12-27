@@ -28,11 +28,6 @@ pub trait MessageAction: IntoElement + Sized {
         px(0.)
     }
 
-    /// It has no frame, so its words start after its padding.
-    fn is_quiet(&self) -> bool {
-        false
-    }
-
     fn is_undo(&self) -> bool {
         false
     }
@@ -49,10 +44,6 @@ impl MessageAction for Button {
 
     fn hang(&self) -> Pixels {
         Button::hang(self)
-    }
-
-    fn is_quiet(&self) -> bool {
-        Button::is_quiet(self)
     }
 
     fn is_undo(&self) -> bool {
@@ -72,10 +63,6 @@ impl MessageAction for MenuButton {
     fn hang(&self) -> Pixels {
         self.button_trigger().map_or(px(0.), Button::hang)
     }
-
-    fn is_quiet(&self) -> bool {
-        self.button_trigger().is_some_and(Button::is_quiet)
-    }
 }
 
 impl MessageAction for Link {}
@@ -84,12 +71,9 @@ impl MessageAction for CopyDraft {}
 /// Choices after a message or in a dialog: the safe ones first, then `L`, then the one that
 /// loses something.
 pub(super) struct Choices<T> {
-    pub(super) safe: Vec<T>,
+    /// Each choice keeps its own reach into the gutter, even when Undo moves away.
+    safe: Vec<(T, Pixels)>,
     destructive: Vec<T>,
-    /// The first safe choice hangs left of the text edge.
-    hangs: bool,
-    /// The first one hung when it came, and no other one has a frame.
-    at_edge: bool,
     /// Where the Undo stands in `safe`. The callers can add it in any order.
     undo: Option<usize>,
 }
@@ -99,56 +83,56 @@ impl<T: IntoElement> Choices<T> {
         Self {
             safe: Vec::new(),
             destructive: Vec::new(),
-            hangs: false,
-            at_edge: false,
             undo: None,
         }
     }
 
     pub(super) fn push<A: MessageAction>(&mut self, action: A, draw: impl FnOnce(A) -> T) {
-        let group = match action.is_destructive() {
-            true => &mut self.destructive,
-            false => {
-                if action.is_undo() {
-                    self.undo = Some(self.safe.len());
-                }
-                if self.safe.is_empty() {
-                    self.hangs = action.hang() > px(0.);
-                    self.at_edge = self.hangs;
-                }
-                self.at_edge &= action.is_quiet();
-                &mut self.safe
-            }
-        };
-        group.push(draw(action));
+        if action.is_destructive() {
+            self.destructive.push(draw(action));
+            return;
+        }
+        if action.is_undo() {
+            self.undo = Some(self.safe.len());
+        }
+        let hang = action.hang();
+        self.safe.push((draw(action), hang));
     }
 
     fn is_empty(&self) -> bool {
         self.safe.is_empty() && self.destructive.is_empty()
     }
 
+    pub(super) fn safe(&self) -> impl DoubleEndedIterator<Item = &T> {
+        self.safe.iter().map(|(action, _)| action)
+    }
+
+    pub(super) fn map_safe(&mut self, at: usize, change: impl FnOnce(T) -> T) {
+        let (action, hang) = self.safe.remove(at);
+        self.safe.insert(at, (change(action), hang));
+    }
+
     /// The Undo, for a place away from the others.
-    fn take_undo(&mut self) -> Option<T> {
+    fn take_undo(&mut self) -> Option<(T, Pixels)> {
         let at = self.undo.take()?;
-        self.hangs &= at > 0;
         Some(self.safe.remove(at))
     }
 
     /// The gap is between the groups: a losing choice that wraps starts at the text edge.
     pub(super) fn row(self) -> Div {
         let any = !self.safe.is_empty();
-        let mut safe = self.safe.into_iter();
-        let row = wrapping_row().gap(S);
-        let row = match self.at_edge {
-            // The words of each line that wraps start at the text edge too.
-            true => {
-                let first = self.hangs.then(|| safe.next()).flatten();
-                let first = first.map(|first| div().flex().min_w_0().ml(S).child(first));
-                row.ml(-S).children(first)
-            }
-            false => row,
-        };
-        let row = row.children(safe);
+        let mut safe = self.safe.into_iter().peekable();
+        let mut row = wrapping_row().gap(S);
+        while let Some((choice, _)) = safe.next() {
+            // Leave room for the next button’s padding here. On one line the gap stays S.
+            // When it wraps, the padding hangs in the gutter instead.
+            let next = safe.peek().map_or(px(0.), |(_, hang)| *hang);
+            row = if next > px(0.) {
+                row.child(div().flex().min_w_0().mr(next).child(choice))
+            } else {
+                row.child(choice)
+            };
+        }
         if self.destructive.is_empty() {
             return row;
         }
@@ -171,7 +155,6 @@ pub struct Message {
     after: Vec<AnyElement>,
     dismiss: Option<AnyElement>,
     whole: Option<(ElementId, SharedString)>,
-    hang: Pixels,
     stacked: bool,
     /// The words have their middle in a row as high as the controls.
     centred: bool,
@@ -189,7 +172,6 @@ impl Message {
             after: Vec::new(),
             dismiss: None,
             whole: None,
-            hang: px(0.),
             stacked: false,
             centred: false,
         }
@@ -215,14 +197,8 @@ impl Message {
     }
 
     pub fn action(mut self, action: impl MessageAction) -> Self {
-        let action = if self.choices.safe.is_empty() && !action.is_destructive() {
-            let first = action.at_text_edge();
-            self.hang = first.hang();
-            first
-        } else {
-            action
-        };
-        self.choices.push(action, IntoElement::into_any_element);
+        self.choices
+            .push(action.at_text_edge(), IntoElement::into_any_element);
         let losing = self.choices.destructive.len();
         assert!(losing <= 1, "a message has one losing choice");
         self
@@ -358,11 +334,13 @@ impl RenderOnce for Message {
         // The controls are taller than the line of words, so they reach above it.
         let overhang = (Density::Read.control() - ty.line_px()) / 2.0;
         let undo = self.stacked.then(|| self.choices.take_undo()).flatten();
+        let first = undo.as_ref().or_else(|| self.choices.safe.first());
+        let gap = L + first.map_or(px(0.), |(_, hang)| *hang);
         let under = self.actions_under || undo.is_some();
         let text = match undo {
-            Some(undo) => flex_row()
+            Some((undo, _)) => flex_row()
                 .items_start()
-                .gap_x(L + self.hang)
+                .gap_x(gap)
                 .child(div().flex_1().min_w_0().child(text))
                 .child(div().flex_none().mt(-overhang).child(undo))
                 .into_any_element(),
@@ -383,7 +361,7 @@ impl RenderOnce for Message {
                 flex_row()
                     .flex_wrap()
                     .items_start()
-                    .gap_x(L + self.hang)
+                    .gap_x(gap)
                     .gap_y(XS + overhang)
                     .child(text)
                     .children(band.map(|band| band.min_w_0().mt(-overhang))),
@@ -472,6 +450,7 @@ impl RenderOnce for CopyDraft {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gui::theme::ICON_SLOT;
 
     /// A caller can add the Undo in any order. It leaves the others in theirs.
     #[test]
@@ -485,11 +464,14 @@ mod tests {
                     true => super::super::undo_button(button, |_, _| ()),
                     false => button,
                 };
-                choices.push(button, |_| label);
+                choices.push(button.at_text_edge(), |_| label);
             }
-            assert_eq!(choices.take_undo(), Some(labels[at]));
-            let left = labels.iter().filter(|label| **label != labels[at]);
-            assert!(choices.safe.iter().eq(left), "{:?}", choices.safe);
+            assert_eq!(choices.take_undo(), Some((labels[at], S + ICON_SLOT)));
+            let left = labels.into_iter().filter(|label| *label != labels[at]);
+            assert_eq!(
+                choices.safe,
+                left.map(|label| (label, S)).collect::<Vec<_>>()
+            );
             assert_eq!(choices.take_undo(), None);
         }
     }

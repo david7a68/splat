@@ -72,15 +72,6 @@ fn read(
     Rows::read(&words, book, before, files, None)
 }
 
-/// The link of the planned fight, with a mark of the journey and the check it is for.
-fn plan_line(book: &Book, journey: &str, chosen: &checks::Planned) -> String {
-    let event = book.position(journey).map(|at| &book.events()[at]);
-    let check = event.and_then(|event| event.checks.iter().find(|check| **check == chosen.check));
-    let mark = check.and_then(|check| checks::RoadMark::new(journey, check));
-    let mark = mark.map_or_else(String::new, |mark| format!(" {}", mark.comment()));
-    format!("- [[{}]]{mark}", chosen.name)
-}
-
 /// The words with `line` before the first fight still to come, else at the end of the plan.
 fn plan_first(body: &str, line: &str, rows: &Rows) -> Result<String, NotShown> {
     let mut words = body.to_owned();
@@ -88,7 +79,15 @@ fn plan_first(body: &str, line: &str, rows: &Rows) -> Result<String, NotShown> {
         insert_in_plan(&mut words, line)?;
         return Ok(words);
     };
-    let at = first.line.start;
+    // Insert before the outermost list item. Otherwise a nested fight and its directions
+    // would become children of the new fight.
+    let parent = crate::sessions::plan_items(body).find(|span| span.contains(&first.link.start));
+    let (at, prefix) = parent.map_or((first.line.start, ""), |span| {
+        let at = body[..span.start].rfind('\n').map_or(0, |start| start + 1);
+        (at, &body[at..span.start])
+    });
+    // Match the outer bullet's column so its whole list cannot nest under the new fight.
+    let line = format!("{prefix}{line}");
     words.insert_str(at, &format!("{line}\n"));
     inserted_in(&words, plan_section, at..at + line.len())?;
     Ok(words)
@@ -334,7 +333,7 @@ impl Sessions {
     }
 
     /// `Plan “…”` on a check result: the line goes into the note of the journey's session, open
-    /// or not. A fight that is still to come there gets no second line.
+    /// or not. A second press on the same result adds no second line.
     pub fn plan_check(
         &mut self,
         book: &Book,
@@ -347,15 +346,25 @@ impl Sessions {
         let note = event.session.ok_or(gone)?;
         let path = self.gv_note_of(note).ok_or(gone)?.path.clone();
         let file = self.relative_file(&path);
-        let line = plan_line(book, journey, chosen);
+        let same = book
+            .file_unchanged()
+            .map_err(|why| format!("Plan line not added. {why}"))?;
+        let current = same
+            && !book.conflict()
+            && event.session == chosen.session
+            && event.checks.contains(&chosen.check);
+        let Some(mark) = checks::RoadMark::new(journey, &chosen.check).filter(|_| current) else {
+            return Err("Plan line not added. Check the journey in Timeline.md first.".into());
+        };
         let name = &chosen.name;
+        let line = format!("- [[{name}]] {}", mark.comment());
         let mut said = String::new();
         let mut there = false;
         let written = self.with_note(note, |draft| {
             draft.change(note, false, |head, body| {
                 let links = super::carry::fights(head, note, &file);
                 let rows = read(links, body, note, book, None, files);
-                there = rows.plans(name).ok_or_else(|| {
+                there = rows.plans(name, Some(&mark)).ok_or_else(|| {
                     rows.fight_problem()
                         .map(|why| ActFault::Why(why.to_owned()))
                         .unwrap_or(ActFault::LineChanged)
@@ -398,6 +407,10 @@ impl Sessions {
         }
         if let Err(why) = done {
             self.travel.block.failed(&act, why);
+        } else if let checks::Act::Plan(chosen) = act
+            && let Some(mark) = checks::RoadMark::new(id, &chosen.check)
+        {
+            self.scenes.reveal = Some(Reveal::Check(chosen.name, mark));
         }
     }
 }

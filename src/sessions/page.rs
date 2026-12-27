@@ -723,6 +723,11 @@ impl Sessions {
         self.notes.get(self.place_of(self.selected?)?)
     }
 
+    /// Where to restore the missing note, including a folder outside the campaign.
+    pub fn note_folder(&self) -> Option<&Path> {
+        self.folder.as_deref().filter(|_| !self.folder_missing())
+    }
+
     pub fn note_name(&self) -> Option<String> {
         let draft = self.draft.as_ref()?;
         let name = || draft.path.file_stem().unwrap_or_default().to_string_lossy();

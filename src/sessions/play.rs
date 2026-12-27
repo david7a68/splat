@@ -600,14 +600,16 @@ impl Sessions {
         Ok(())
     }
 
-    /// A fight on the DM screen takes the session of the screen in play with it. This only asks:
-    /// the error says why neither starts, and `None` that no play starts.
-    pub fn play_with_fight(&mut self) -> Result<Option<FightPlays>, String> {
-        let OnScreen::Next(id) = self.on_screen() else {
+    /// The same session for the setup header, starting HP and the question before play.
+    pub fn fight_destination(&self, chosen: Option<Uuid>) -> Option<Uuid> {
+        chosen.or_else(|| self.current()).or_else(|| self.in_play())
+    }
+
+    /// Check the chosen session before opening a fight. Keep the old play until it opens.
+    pub fn play_with_fight(&mut self, id: Uuid) -> Result<Option<FightPlays>, String> {
+        if self.explicit_play() == Some(id) {
             return Ok(None);
-        };
-        // A sync can change the folder at any time.
-        self.refresh();
+        }
         let label = self.can_play(id);
         let label = label.map_err(|why| format!("The fight did not start. {why}"))?;
         Ok(Some(FightPlays(self.start_of(id, label))))

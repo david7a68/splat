@@ -317,6 +317,7 @@ Read the part's doc comment and its callers. See
 | Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs) | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. Use `reason_line` for a reason in a fixed header. The window can show a short result in that space when it is empty. See [The save row](#the-save-row) |
 | Set a yes or no choice | [`Checkbox` and `Switch`](../src/gui/kit/checkbox.rs) wrap the words inside the press target | Supply the label, state and action. Use a switch when the change takes effect at once |
+| Offer choices after a message | [`Message::action`](../src/gui/kit/message.rs) puts safe choices first and starts each new line at the message text, including a quiet button after a framed one | Supply the actions and say which one loses work |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. For a moved file, `DraftRisk::WriteTo` names the new path again. Use `Message::confirm_replace` for the same question when the other choice saves a copy. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
 | Ask before an action without Undo | [`Message::confirm_action`](../src/gui/kit/message.rs) opens a menu that puts the keyboard on Cancel | Supply the button and the menu item that explains the effect and performs the action |
 | Choose where to start or continue | [`pane_step::home`, `home_action` and `request`](../src/gui/kit/pane_step.rs) give a new control priority over a return, then use the page’s first choice | Give the page’s focus handle, its action to focus an editor, or the unique ID of a new control for this draw |
@@ -505,7 +506,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Quiet section (`section`) | `QuietSection::new(id, title)`, a `Section` | A caret and muted `Small` words, closed at first, that open what most readers skip (Technical details), at a page's end |
 | Fold heading (`fold`) | `FoldHeading::new(id, name, open).small().blocked(..).on_toggle(\|&bool, window, cx\|).child(..)` | The heading of a part that a page folds itself. Every fold heading has one height. Left closes it and Right opens it |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(button).lead(button).wide(px).review_height(px).initial_focus(&handle).on_save(f).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. The kit leaves `L` before a destructive action, last. `lead` is a quiet action at the start of the line that can come and go: the others keep their places. The title and actions stay visible while long content scrolls. Keep platform dialogs native. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
-| Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)` with `.confirm_action(button, item)` for an action without Undo, or `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` and `.confirm_replace(button, file, replace)` for a changed file | Use `DraftRisk::WriteTo(path)` to repeat a moved file’s destination beside `Replace file`. `whole` gives the fitted words their full name and hover. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. A destructive menu button stays after the safe choices. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
+| Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)` with `.confirm_action(button, item)` for an action without Undo, or `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` and `.confirm_replace(button, file, replace)` for a changed file | Use `DraftRisk::WriteTo(path)` to repeat a moved file’s destination beside `Replace file`. `whole` gives the fitted words their full name and hover. Actions on the same line start `L` after the message. Each new line starts with a frame or quiet words at the text edge. A destructive menu button stays after the safe choices. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `searching()`, `reading(words)`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; `reading` stands for the content of a page or a tile until its read ends; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp, whole)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line. A line can end at a dot, and none starts with one. In a compact summary, keep the first word of each value with its label, each quantity with its unit, and a measure such as `30-ft` in one piece |
@@ -1294,10 +1295,12 @@ Use `Acts::wait` and `Acts::answered` for an Undo that must wait for a reply.
 During conversion the one-way actions have no Redo. Those recorded by `done`
 end on `changed`. A `checked` action checks its own saved values and can follow another on the same object.
 
-**Choices.** Safe choices come first, then `L`, then the one that loses something, in red. A message has at
-most one losing choice. A choice names the object when two could be meant. Put what a choice does, or why
-it is blocked, on a line at the message's words, never only on hover. A write that has no Undo asks in a
-menu: `You cannot undo this.`, **Cancel**, **Replace file**.
+**Choices.** Put safe choices first, with `S` between them. Put the one that loses something last, in red,
+with `L` before it. On each new line, align the frame or the words of a quiet button with the message text.
+A message has at most one losing choice. A choice names the object when two could be meant.
+Explain what a choice does or why it is blocked on a line at the message text. Keep this information
+visible without a hover. A write that has no Undo asks in a menu with `You cannot undo this.`, **Cancel**
+and **Replace file**.
 
 **A file that does not parse.** Each page says the same sentence with the line:
 `<file>: The properties at the top of this note cannot be read (line 4).` (`unread_properties`), with
@@ -3427,6 +3430,7 @@ two large rosters and the widest panel (2,080 px), so AC, PP and HP stay near th
 The way out has the name of the page where the fight began (`View encounters`, `View session`,
 `View DM screen`) and keeps the fight open. It is in the `Fight` menu in each phase. The fight's name has its
 session beside it (`Bridge Ambush · Session 12`, `header::fight_name`), in the second row of the header.
+While the fight runs, show where new notes go, even when the fight began in an earlier session.
 Ordinary saving is silent.
 
 ### Roster and setup
@@ -3562,6 +3566,11 @@ when several present rows have one roll. Keep every slot when it is empty, so no
   step (`Run::heal_in_setup`).
 - `Start round 1` and the ready line use one check (`Run::setup_blocked`). An unread roster line blocks the
   start with `Fix the unread row first.` and shows its file above the list.
+- Setup shows the session for new notes and events, or `No session`, beside the title or on the ready line.
+  Hover for the full name. Preview HP for that session. A different session on another page
+  cannot change the hidden setup’s preview.
+  Opening setup from Encounters or a plan that matches the default leaves play alone. **Start round 1**
+  checks the destination again, even after a restart. Starting HP uses the rests of the chosen session.
 - When party HP comes from an earlier fight or a long rest, a message gives the values and offers
   `Use the starting HP` or `Use the saved HP`. It acts on each row that still has the carried HP.
 
@@ -4182,6 +4191,12 @@ When the open note waits for a choice, that note stays.
 **Play again**; a session without a readable date asks nothing), or the play of another session waits
 (**Resume session** or **Play this session**).
 
+Starting, resuming or continuing a fight uses the same checks. A start from the DM screen or an explicit
+choice puts the named session in play as soon as setup opens. When the plan and the destination differ,
+name both and ask which takes new notes and events. Show the paths from the session folder when both
+sessions have the same number. Ask before opening the fight. Cancel and Escape
+leave play, both notes and the Timeline as they were. Setup adds no event.
+
 The campaign keeps the last session and live section. After a restart that session opens, still **In play**,
 on the Session page, the DM screen and in the Notes panel. It comes before a form that the last run left open:
 the form stays a draft, and a line at the foot of the page leads back to it. When no play waits, the three
@@ -4701,9 +4716,11 @@ Size **Roll all** to its words. Explain that earlier rolls stay only once there 
 The form and the **Events** row show one line for each check. Before the first day, use
 `At departure` or `After 8 hours`. Once the clock starts, use `Day 3` or `Day 3, 08:00`. The DM rolls it,
 types a roll, or rolls all empty lines. A result that links an encounter or a group offers **Plan “<name>”**,
-which adds it to the plan of the journey's session. Splat rolls and offers; it never plans or starts a fight
-itself. After a change of the length, a result with no line stays under `Outside this journey now` until the DM
-clears it. A journey of more than 31 checks must be split.
+which adds it to the plan of the journey's session. Each check can have one pending line for that fight.
+A group has one row. Add a fight before the first one still to come, ahead of its whole scene when nested.
+In **Events**, keep the journey open and give the new row's main action the keyboard.
+Splat only plans or starts a fight when the DM asks. After a change of the length, a result with no line
+stays under `Outside this journey now` until the DM clears it. Split a journey with more than 31 checks.
 
 **Order and delete.** **Move up** and **Move down** (Alt+Up, Alt+Down) or **Place after** change the
 order. While filters hide the next event, the act waits and says so. Text that the DM indented below an event in
@@ -4784,7 +4801,8 @@ one session that every tile reads:
   waits. In play it shows only while it has one of these. Under 640 px, beside a panel, the bar leaves out the date. The section of
   play stands in the [Current section tile](#current-section-tile), not in the bar.
 - When play cannot start, a line under the bar says why, with **Open Session**. When two files claim the session,
-  it names both. A note that is gone has no words in the tiles.
+  it names both. When a file goes away, the tiles and Notes keep using that session's open draft.
+  Without a draft the tiles have no words.
 - A note that waits for the DM's choice (its file changed or moved, or cannot be written) stops only what writes in
   that file. Play, a fight and a recording start and end. The tiles show and change the draft, also when they tick
   a task. The message at the foot of each page has the choices. An act of Splat on the note, such as the tick of a
@@ -4793,8 +4811,11 @@ one session that every tile reads:
   section where play ended.
 - **Open note**, **Open Session** and the plan go to the session in the bar, in place of what the Session page
   showed. A form with words stays a draft. While another note waits for a choice, **Open note** says so and stays.
-  The page of a session whose file is gone names the session and says so.
-- The Fights tile, the bar, `⋯` and **Start fight** in Lookup start a fight by one act (`screen::start_fight`). Before
+  When the note and its draft are both missing, **Open Session** appears under the bar or in Notes
+  while that panel is open. Both go to the missing session. A single message names the session and folder,
+  offers **Open folder** and **Back to DM screen**, and says how to refresh.
+- The Fights tile, the bar, `⋯` and **Start fight** in Lookup start a fight by one act (`screen::start_fight`)
+  unless the [session choice](#preparing-a-session) comes first. Before
   play it takes the session of the bar in play, at the section on the screen, and the page of the fight says
   `Play of “…” started.` Splat reads the folder again at the press, and **Continue fight** asks the Timeline.
   When play or the fight cannot start, or the fight stays ended, nothing changes, and the result says why.
@@ -5472,8 +5493,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   their place, and its Undo gives them back. They stay when the DM deletes the fight or takes back the
   rest that they came after. The next fight is still newer: `Book::next_order` starts above each order that a
   number remembers. A counted rest waits while its session is still to come (`Sessions::is_to_come`), and then takes
-  its order (`Book::play`). Party and the setup of a fight count the rests that the play of the session on the page
-  would order (`Sessions::ordered_with`), so both show the number that Play gives. When the sheet can change again, the
+  its order (`Book::play`). Party counts the rests that playing the current session would order
+  (`Sessions::ordered_by`). Setup uses the same rule for the session in its header. When the sheet can change again, the
   layer shows both numbers with `Send Splat’s value` and `Use D&D Beyond’s value`.
 - `Story::start` in `crates/campaign/src/party_hp.rs` gives each player’s
   [starting HP](sessions-and-timeline.md#starting-hp-and-rests). The story has the fights and the rests

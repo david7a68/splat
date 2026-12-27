@@ -199,7 +199,12 @@ fn fight_name(root: &SplatRoot, run: &Run) -> String {
 }
 
 fn session_name(root: &SplatRoot, run: &Run) -> Option<String> {
-    let session = root.app.timeline.run_session(run.id())?;
+    // A paused fight can go on in a later session. The log now belongs to that one.
+    let session = if super::is_running(run) {
+        root.app.sessions.run_destination()
+    } else {
+        root.app.timeline.run_session(run.id())
+    }?;
     root.app.sessions.gv_name_of(session)
 }
 
@@ -242,10 +247,23 @@ pub(super) fn at_rest(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
+    // Give the session the longer line so that the initiative message keeps its room.
+    let narrow = width < px(theme::RUN_REGULAR.max_width);
+    let mut session = (!run.ended()).then(|| super::setup::session(root, run));
+    let after = session.take_if(|_| !narrow);
     let title = kit::text::one_line(Type::Title, colors().text, title);
-    let about = kit::h_flex().h(Type::Small.line_px()).child(about);
+    let title = kit::h_flex()
+        .gap(theme::S)
+        .min_w_0()
+        .child(title)
+        .children(after);
+    let about = kit::h_flex()
+        .h(Type::Small.line_px())
+        .gap(theme::S)
+        .children(session)
+        .child(about);
     // Beside the acts the line keeps the height of the fight's own row. A small list has no room there.
-    let (beside, under) = match width < px(theme::RUN_REGULAR.max_width) {
+    let (beside, under) = match narrow {
         true => (None, Some(about)),
         false => (Some(about), None),
     };

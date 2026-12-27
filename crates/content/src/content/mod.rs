@@ -1525,10 +1525,22 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     read_campaign(root, None)
 }
 
-#[derive(Default)]
 struct FolderRead {
     parsed: Mutex<Option<Arc<Folder>>>,
     paths: Mutex<Option<CampaignPaths>>,
+}
+
+/// The open campaign keeps its ownership history across package reads.
+/// The first read still decides when to scan and start a watch.
+#[must_use]
+pub struct CampaignReader {
+    _slot: Arc<FolderRead>,
+}
+
+pub fn keep_campaign_reader(root: &Path, owner: Uuid) -> CampaignReader {
+    CampaignReader {
+        _slot: folder_slot(root, Some(owner)),
+    }
 }
 
 /// A save checks the files that changed, including a note that became a
@@ -1607,30 +1619,38 @@ pub fn campaign_note_written(root: &Path, owner: Uuid, relative: &str) {
     }
 }
 
-fn folder_slot(root: &Path, owner: Option<Uuid>) -> Arc<FolderRead> {
-    type Slot = Arc<FolderRead>;
-    type Key = (PathBuf, Option<Uuid>);
-    static CACHE: Mutex<Vec<(Key, Slot)>> = Mutex::new(Vec::new());
+type FolderCache = Mutex<Vec<((PathBuf, Option<Uuid>), Arc<FolderRead>)>>;
 
+fn folder_slot(root: &Path, owner: Option<Uuid>) -> Arc<FolderRead> {
+    static CACHE: FolderCache = Mutex::new(Vec::new());
+    cached_slot(&CACHE, root, owner)
+}
+
+fn cached_slot(slots: &FolderCache, root: &Path, owner: Option<Uuid>) -> Arc<FolderRead> {
     // Readers of the same campaign share the parse. Discovery sees all files.
     let key = (
         root.canonicalize().unwrap_or_else(|_| root.to_owned()),
         owner,
     );
     {
-        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = slots.lock().unwrap_or_else(|e| e.into_inner());
         let slot = cache
             .iter()
             .position(|(path, _)| *path == key)
             .map(|i| cache.remove(i).1)
-            .unwrap_or_default();
-        if cache.len() >= 64
-            && let Some(i) = cache
-                .iter()
-                .position(|(_, slot)| Arc::strong_count(slot) == 1)
-        {
-            cache.remove(i);
-        }
+            .unwrap_or_else(|| {
+                Arc::new(FolderRead {
+                    parsed: Mutex::default(),
+                    paths: Mutex::new(owner.map(|_| CampaignPaths::cold(root))),
+                })
+            });
+        // An operation or an open campaign holds its slot. Once they
+        // finish, trim the oldest unused slots in one pass.
+        let excess = (cache.len() + 1).saturating_sub(64);
+        cache
+            .extract_if(.., |(_, slot)| Arc::strong_count(slot) == 1)
+            .take(excess)
+            .for_each(drop);
         cache.push((key, slot.clone()));
         slot
     }

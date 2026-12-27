@@ -1250,6 +1250,9 @@ pub(crate) fn play_bar(
     }
     let mut blocked = None;
     if playing {
+        if !root.app.sessions.notes_open && root.app.sessions.missing_play_note() {
+            blocked = Some("Restore the note to write here.".to_owned());
+        }
         let stop = root.app.sessions.recording().then(|| {
             kit::Button::secondary("play-stop", "Stop recording")
                 .icon(icons::STOP_RECORDING)

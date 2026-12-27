@@ -6343,6 +6343,7 @@ fn a_stopped_save_is_in_view_at_each_line() {
 #[test]
 fn a_thread_draft_belongs_to_its_note() {
     use crate::gui::pages::sessions::tests::{new_session_on_page, session_file};
+    use crate::gui::theme::{HAIRLINE_WIDTH, MIN_TARGET, S};
     const NAME: &str = "world-threads";
     const FOG: &str = "Thread · Ira · Session 1: Fog · World";
     const DAY: &str = "Thread · Ira · Session 2: Daybreak · World";
@@ -6361,7 +6362,7 @@ fn a_thread_draft_belongs_to_its_note() {
         assert!(shell.update_app(|app| app.sessions.play_shown(session, &app.timeline).is_ok()));
         (session, session_file(shell))
     };
-    let side = harness::layouts("world-thread-opener", Seed::Campaign, |shell| {
+    let views = harness::layouts("world-thread-opener", Seed::Campaign, |shell| {
         let id = shell.flat_note("Ira.md", "splat_type: npc", "");
         let (fog, first) = play(shell, "Fog");
         show(shell, id);
@@ -6436,7 +6437,10 @@ fn a_thread_draft_belongs_to_its_note() {
         shell.play_shown(day);
         shell.open_draft(north);
         shell.expect_focus("Copy my draft");
-        shell.expect_unclipped("Copy my draft");
+        // The probe measures inside a button’s frame.
+        let copy = shell
+            .expect_unclipped("Copy my draft")
+            .dilate(HAIRLINE_WIDTH);
         shell.expect_unclipped("Thread");
         shell.expect_contains(&format!(
             "Unfinished thread for Session 1: Fog (North/Fog.md): {thread}"
@@ -6444,7 +6448,23 @@ fn a_thread_draft_belongs_to_its_note() {
         shell.expect_contains("Play Session 1: Fog (North/Fog.md) to edit this thread.");
         shell.expect_unclipped(Query::link("Session 1: Fog (South/Fog.md) · Open threads"));
         shell.capture_layout("world-thread-twins-earlier");
-        shell.click(&format!("id:world-thread-discard-{fog}"));
+        let discard_id = format!("id:world-thread-discard-{fog}");
+        let discard = shell.expect_unclipped(&discard_id);
+        for action in [copy, discard] {
+            assert!(action.size.width >= MIN_TARGET && action.size.height >= MIN_TARGET);
+        }
+        let edge = shell
+            .text_bounds(|line| line.starts_with("Unfinished thread for Session 1: Fog (North/"))
+            .expect("the earlier thread")
+            .left();
+        assert_eq!(copy.left(), edge);
+        // The open thread has a second Discard. Read the words inside the earlier one.
+        let (_, ink) = shell
+            .drawn_words()
+            .into_iter()
+            .find(|(label, at)| label == "Discard" && discard.contains(&at.center()))
+            .expect("Discard on the earlier thread");
+        shell.click(&discard_id);
         let undo = "Undo discard of thread on Ira in Session 1: Fog (North/Fog.md)";
         shell.expect_unclipped(undo);
         shell.capture_layout("world-thread-twins-undo");
@@ -6460,10 +6480,28 @@ fn a_thread_draft_belongs_to_its_note() {
         shell.press("ctrl-a ctrl-c");
         assert_eq!(shell.clipboard_text().as_deref(), Some(later));
         assert_eq!(shell.update_app(|app| app.sessions.gv_played()), Some(day));
-        shell.read(|root| root.pages.world.separate_connections)
+        let side = shell.read(|root| root.pages.world.separate_connections);
+        (side, copy, discard, ink.left())
     });
+    let side = views.map(|view| view.0);
     assert!(!side.minimum && !side.narrow);
     assert!(side.desktop && side.tall && side.full_4k);
+    let wrapped = views.map(|&(_, copy, discard, ink)| {
+        let wraps = discard.top() >= copy.bottom();
+        if wraps {
+            assert_eq!(
+                ink,
+                copy.left(),
+                "wrapped Discard starts at the message text"
+            );
+        } else {
+            assert_eq!(discard.top(), copy.top());
+            assert_eq!(discard.left() - copy.right(), S);
+            assert_eq!(ink - discard.left(), S);
+        }
+        wraps
+    });
+    assert!(wrapped.compact && !wrapped.desktop && !wrapped.full_4k);
     let (fog, first) = play(&mut shell, "Fog");
     let first_words = read_note(&first);
     show(&mut shell, ira);

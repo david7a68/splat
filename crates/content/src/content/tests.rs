@@ -151,6 +151,22 @@ fn parallel_directory_reads_preserve_order_errors_and_external_edits() {
 }
 
 #[test]
+fn the_folder_cache_shrinks_after_a_burst_of_readers() {
+    // Evict only these readers. Another test may be between two saves.
+    let cache = FolderCache::default();
+    let dir = tempfile::tempdir().unwrap();
+    let readers: Vec<_> = (0..66)
+        .map(|n| cached_slot(&cache, &dir.path().join(n.to_string()), None))
+        .collect();
+    let held: Vec<_> = readers.iter().map(Arc::downgrade).collect();
+    drop(readers);
+    cached_slot(&cache, dir.path(), None);
+    let remaining = held.iter().filter(|slot| slot.strong_count() > 0).count();
+    assert_eq!(remaining, 63, "{remaining} old readers and the new one");
+    assert!(held[..3].iter().all(|slot| slot.upgrade().is_none()));
+}
+
+#[test]
 fn a_save_follows_the_campaigns_on_its_path() {
     for compare in [false, true] {
         check_campaign_saves(compare);
@@ -177,6 +193,32 @@ fn check_campaign_saves(compare: bool) {
     fs::create_dir_all(root.join("Archive/Sessions")).unwrap();
     fs::write(&manifest, &own).unwrap();
     fs::write(root.join(path), "At the mill.").unwrap();
+    // A save can be the first request for the owner. Only the folders
+    // on this path can claim the note. Check the others when we reach them.
+    if !compare {
+        let away = root.join("Elsewhere");
+        fs::create_dir(&away).unwrap();
+        fs::write(away.join("Game.md"), &other).unwrap();
+        let work = || {
+            (
+                work::folders_walked(),
+                work::entry_work_done()[work::EntryWork::FolderNote as usize],
+            )
+        };
+        let (walks, notes) = work();
+        check_campaign_note(root, owner, path).unwrap();
+        assert_eq!(
+            work(),
+            (walks, notes + 2),
+            "first save read unrelated folders"
+        );
+        assert!(check_campaign_note(root, owner, "Elsewhere/Two.md").is_err());
+        fs::write(away.join("Game.md"), "").unwrap();
+        read_campaign(root, Some(owner)).unwrap();
+        assert!(check_campaign_note(root, owner, "Elsewhere/Two.md").is_err());
+        fs::remove_file(away.join("Game.md")).unwrap();
+        assert!(check_campaign_note(root, owner, "Elsewhere/Two.md").is_ok());
+    }
     let read = || {
         let folder = read_campaign(root, Some(owner)).unwrap();
         if compare {

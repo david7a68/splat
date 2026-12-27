@@ -196,7 +196,7 @@ fn each_link_of_the_plan_is_read_one_way() {
     let two = "- [[wolf pack]]\n- [[Île]]\n## What happened\n- [[Ash Pack]]\n";
     let mut page = Page::new(&[two]);
     let rows = read(page.words(), &targets);
-    let asked = ["WOLF PACK", "île", "Ash Pack", "Ravens"].map(|name| rows.plans(name));
+    let asked = ["WOLF PACK", "île", "Ash Pack", "Ravens"].map(|name| rows.plans(name, None));
     assert_eq!(asked, [Some(true), Some(true), Some(false), None]);
     let files = Revised::new(()).revision();
     let groups = page.it.tonight_groups(files, || targets.clone());
@@ -470,6 +470,7 @@ impl Road {
         let chosen = checks::Planned {
             name: name.into(),
             check: self.check.clone(),
+            session: Some(self.page.notes[0].id),
         };
         let (page, files) = (&mut self.page.it, self.names.files());
         page.plan_check(&self.book, &self.journey, &chosen, files)
@@ -480,7 +481,8 @@ impl Road {
         self.page.it.disk_checks += 1;
         let (page, files) = (&mut self.page.it, self.names.files());
         let rows = page.journey_plan(&self.book, &self.journey, files);
-        rows.plans(name)
+        let mark = checks::RoadMark::new(&self.journey, &self.check).unwrap();
+        rows.plans(name, Some(&mark))
     }
 }
 
@@ -489,6 +491,15 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
     // `Wolves` was played once: its first line is not to come.
     for (start, next) in [
         ("\n- [[Wolves]]\n", "- [[Bridge]]\n\n"),
+        (
+            "\n- [[Wolves]]\n",
+            "- [ ] Cross the ford\n  - [[Bridge]]\n    - at dusk\n\n",
+        ),
+        (
+            "\n  - [[Wolves]]\n",
+            "  - [ ] Cross the ford\n    - [[Bridge]]\n      - at dusk\n\n",
+        ),
+        ("\n", "  - [[Bridge]]\n    - at dusk\n\n"),
         ("\n- [[Wolves]]\n", "\n"),
         ("\n- [ ] Rest\n- [[Wolves]]\n", "- [[Wolves]]\n"),
     ] {
@@ -501,7 +512,13 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
         let journey = &road.journey;
         let after = road.page.file(0);
         let line = after.lines().find(|line| line.contains("Shrine")).unwrap();
-        let mark = checks::marked(line.strip_prefix("- [[Shrine]]").unwrap()).1;
+        let indent = if next.starts_with("  ") { "  " } else { "" };
+        let expected = format!("{indent}- [[Shrine]]");
+        assert!(
+            line.starts_with(&expected),
+            "the new fight needs its own place beside the next item: {line:?}"
+        );
+        let mark = checks::marked(line.strip_prefix(&expected).unwrap()).1;
         assert_eq!(mark, checks::RoadMark::new(journey, &road.check));
         let added = [start, line, "\n", next].concat();
         assert_eq!(after, before.replacen(plan, &added, 1));
@@ -562,6 +579,19 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
 }
 
 #[test]
+fn a_check_plans_nothing_if_the_journey_changed_on_disk() {
+    let mut road = Road::new("");
+    let before = road.page.file(0);
+    let mut outside = Book::default();
+    outside.open(Some(road.page.dir.path()));
+    outside.edit_event(&road.journey, |event| event.checks.clear());
+    outside.save();
+    let why = road.plan("Shrine").expect_err("the check is gone");
+    assert!(why.contains("Timeline.md"), "{why}");
+    assert_eq!(road.page.file(0), before);
+}
+
+#[test]
 fn a_check_plans_into_its_session_and_the_open_one_stays() {
     // A stale check offer also reads the session that receives the fight.
     let mut road = Road::new("- [[Bridge]]\n");
@@ -599,6 +629,25 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
     let with_line = road.page.file(0);
     road.plan("shrine").unwrap();
     assert_eq!(road.page.file(0), with_line, "one line for one fight");
+    let later = road.check.clone();
+    road.check = road.book.event_mut(&road.journey).unwrap().checks[0].clone();
+    road.plan("Shrine").unwrap();
+    let both = road.page.file(0);
+    assert_eq!(both.matches("[[Shrine]]").count(), 2, "one fight per check");
+    for check in [&road.check, &later] {
+        let mark = checks::RoadMark::new(&road.journey, check).unwrap();
+        assert_eq!(both.matches(&mark.comment()).count(), 1);
+    }
+    assert_eq!(road.page.undo("to the plan"), None);
+    assert_eq!(road.page.file(0), with_line);
+    let first = road.page.it.acts.next(false).unwrap().id;
+    assert_eq!(
+        acts::undo(&mut road.page.it, |it| &mut it.acts, first),
+        None
+    );
+    assert_eq!(road.page.file(0), before);
+    road.check = later;
+    road.plan("Shrine").unwrap();
     assert_eq!(road.page.it.selected, Some(open));
     assert_eq!(road.page.words(), typed);
     let unsent = Some((open, "Unsent scene"));
@@ -614,6 +663,7 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
         let chosen = checks::Planned {
             name: "Shrine".into(),
             check: road.check.clone(),
+            session: Some(mine),
         };
         let files = road.names.files();
         page.it

@@ -6701,6 +6701,14 @@ fn many_notes_of_a_vault_become_sessions() {
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     assert_eq!(shell.read_app(|app| app.sessions.in_play()), None);
     shell.capture("vault-many__fight-waits__1200x800");
+    shell.click_through(&["Encounters", "Resume fight for Bridge Ambush"]);
+    assert_eq!(shell.read_app(|app| app.sessions.in_play()), None);
+    assert!(
+        !shell.read_app(|app| app.encounters.has_run()),
+        "the ledger must wait too"
+    );
+    shell.expect_contains(WAIT_FOR_UNDO);
+    shell.capture_step("vault-many__ledger-waits");
     shell.show_page(Page::Sessions);
     finish(&mut shell);
     assert_eq!(sessions(&mut shell), 0);

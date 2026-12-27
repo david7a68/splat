@@ -137,12 +137,20 @@ fn top(
         .when(width >= header::NARROW, |button| button.key("Ctrl+R"))
         .hint(format!("Campaign default: {}", grouping.label()))
         .on_click(roll(cx, grouping));
+    let session = run.page.setup_session;
     let begin = kit::Button::primary("run-begin-combat", "Start round 1")
         .density(Density::Glance)
         .when_some(begin_focus, |button, handle| button.focus_handle(handle))
         .blocked(blocked.clone())
-        .on_click(kit::clicked(cx, |root| {
-            root.app.begin_round_one(root.app.sessions.current());
+        .on_click(kit::clicked(cx, move |root| {
+            crate::gui::pages::sessions::fight::launch(root, session, |root, chosen| {
+                root.app.begin_round_one(chosen);
+                if let Some(run) = root.app.encounters.run_mut()
+                    && super::is_running(run)
+                {
+                    run.page.setup_session = None;
+                }
+            });
         }));
     let acts = kit::h_flex()
         .gap(theme::S)
@@ -184,6 +192,27 @@ fn top(
         false => format!("Setup: {}", run.name),
     };
     header::at_rest(root, run, (title, ready, acts), width, window, cx)
+}
+
+/// The number fits even beside a long encounter name. Keep the full name for hover and speech.
+pub(super) fn session(root: &SplatRoot, run: &Run) -> impl IntoElement + use<> {
+    let sessions = &root.app.sessions;
+    let to = sessions.fight_destination(run.page.setup_session);
+    let absent = if to.is_some() {
+        "Note missing"
+    } else {
+        "No session"
+    };
+    let which = sessions
+        .added_to_name(to)
+        .unwrap_or_else(|| absent.to_owned());
+    let name = to
+        .and_then(|id| sessions.gv_name_of(id))
+        .unwrap_or_else(|| which.clone());
+    let label = kit::secondary_text(which)
+        .id("run-setup-session")
+        .flex_none();
+    kit::named_target(label.with_tooltip(name.clone()), gpui::Role::Label, name)
 }
 
 fn rows(run: &Run, window: &mut Window, cx: &mut Context<SplatRoot>) -> gpui::Div {

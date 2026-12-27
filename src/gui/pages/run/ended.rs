@@ -121,7 +121,9 @@ fn top(
             .icon(icons::RUN)
             .density(Density::Glance)
             .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-                root.app.continue_run()
+                crate::gui::pages::sessions::fight::launch(root, None, |root, _| {
+                    root.app.continue_run()
+                })
             }))
     });
     let close = super::footer::close_button(run, cx).density(Density::Glance);
