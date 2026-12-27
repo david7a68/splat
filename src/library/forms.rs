@@ -114,6 +114,14 @@ pub enum PackageFocus {
     Name,
 }
 
+/// The names as they were when the package left Splat. Reloading the Library loses the
+/// connection to the missing creatures, including those in unsaved rosters.
+pub struct PackageRemoval {
+    pub id: design::ResultOrder,
+    pub label: String,
+    pub names: [Vec<String>; 3],
+}
+
 fn package_object(id: Uuid) -> String {
     format!("package {id}")
 }
@@ -357,18 +365,17 @@ impl Library {
                 return Err(why);
             }
         };
-        let mut made = Made::new(wrote.into_act(), &root, owner.key(), campaigns);
-        let mut words = format!("Created “{}”.", entry.name);
         let active = matches!(usage, EntryUse::Active(..));
-        match usage {
-            EntryUse::Active(_, Some(choice)) => made = made.with_choice(*choice),
-            EntryUse::ChoiceFailed(_, why) => {
-                words = format!("{words} Splat could not use it in this campaign. {why}");
-            }
-            _ => {}
-        }
+        let made = Made::new(wrote.into_act(), &root, owner.key(), campaigns, usage);
+        let words = format!("Created “{}”.", entry.name);
         let (file, label) = (root.join(&path), format!("Undo create {}", entry.name));
-        self.made(entry::file_object(&file), made, (words, label), None);
+        self.made(
+            entry::file_object(&file),
+            (entry.id, &entry.name),
+            made,
+            (words, label),
+            None,
+        );
         self.wrote();
         let creature = self.new_entry.kind == "creature";
         self.new_entry = NewEntry::default();
@@ -753,7 +760,9 @@ impl Library {
         self.view.scope = Scope::default();
         self.stale = true;
         let module = module.clone();
-        self.acts.done(
+        let id = design::ResultOrder::step(design::HasUndo::Now);
+        self.acts.done_at(
+            id,
             package_object(module.id),
             words,
             format!("Undo remove {label}"),
@@ -772,5 +781,13 @@ impl Library {
                 Ok(())
             },
         );
+        let [encounters, groups] = losing;
+        let names = [users, encounters, groups];
+        if names.iter().any(|list| list.len() > LISTED_NAMES) {
+            let removal = Rc::new(PackageRemoval { id, label, names });
+            self.acts.offer("Show all names", move |desk: &mut World| {
+                desk.library().0.removal = Rc::downgrade(&removal);
+            });
+        }
     }
 }

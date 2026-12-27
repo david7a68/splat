@@ -2075,6 +2075,8 @@ fn remove_package_in_use() {
             .next()
             .map(|act| act.words.clone()))
     );
+    shell.expect_unclipped("Show all names");
+    shell.expect_unclipped("Undo remove Ashen Marches");
     shell.capture("remove-package-in-use__02-package-unregistered-with-undo__1200x800");
     // The list scrolls its last row clear of the result, and nothing moves when the result goes.
     let bar = shell.expect_unclipped("Window results");
@@ -2096,11 +2098,26 @@ fn remove_package_in_use() {
     shell.wait(std::time::Duration::from_secs(9));
     shell.expect_no_target("Window results", "its time is over");
     assert_eq!(shell.expect_unclipped(&menu), last);
+    shell.click("id:library-package-name");
     shell.click("Recent actions");
+    shell.tab_into("Show all names", 80);
+    shell.press("enter");
+    shell.expect_focus("id:library-removal-close");
+    shell.expect_unclipped(Query::under("library-removal", "Undo remove Ashen Marches"));
+    shell.expect_words("The Emberfall Marches");
+    for name in encounters {
+        shell.expect_words(name);
+    }
+    shell.expect_words("Wisps");
+    assert!(!shell.shows_text("Shrine of Cinders · Night"));
+    shell.capture("remove-package-in-use__all-names__1200x800");
+    shell.press("escape");
+    shell.expect_focus("Show all names");
     shell.click("Undo remove Ashen Marches");
     loaded(&mut shell);
     assert_eq!(shell.read_app(|app| app.campaigns.modules().len()), 1);
     shell.expect_no_target("Undo remove Ashen Marches", "the Undo ran once");
+    shell.expect_no_target("Show all names", "the list belongs to the removal");
 
     // The Campaign page follows the removal and its Undo.
     shell.click("Campaign");
@@ -2115,6 +2132,76 @@ fn remove_package_in_use() {
     shell.press("ctrl-z ctrl-z");
     shell.settle();
     shell.expect_unclipped("Use Ashen Marches");
+}
+
+#[test]
+fn remove_package_names_layout() {
+    let long = "Ambush · East bank of the River of Ashes between the two ruined keeps of High Fell";
+    let groups = || (1..=100).map(|n| format!("Watch {n}")).collect::<Vec<_>>();
+    let rows = crate::gui::harness::layout(
+        "remove-package-names",
+        Seed::Campaign,
+        |shell| {
+            library(shell);
+            shell.update_and_notify(|root| {
+                let app = &mut root.app;
+                let module = app.campaigns.modules()[0].clone();
+                let losing = [vec![long.into()], groups()];
+                app.library.unregister(&module, losing, &mut app.campaigns);
+            });
+            loaded(shell);
+            shell.expect_unclipped("Show all names");
+            shell.expect_unclipped("Undo remove Ashen Marches");
+            shell.capture_layout("remove-package-summary");
+            shell.click("Show all names");
+        },
+        |shell| {
+            shell.expect_words(long);
+            shell.expect_words("Watch 1");
+            let undo = || Query::under("library-removal", "Undo remove Ashen Marches");
+            shell.expect_unclipped(undo());
+            shell.expect_unclipped("id:library-removal-close");
+            shell.expect_unclipped("Next");
+            let shown =
+                |shell: &mut Shell| shell.visible_words().filter(|s| s.starts_with("Watch "));
+            let rows = shown(shell).count();
+            shell.click("Next");
+            shell.expect_words(&format!("Watch {}", rows + 1));
+            shell.click("Previous");
+            shell.expect_words("Watch 1");
+            if shell.size().width == px(1200.) {
+                let mut all = shown(shell).collect::<Vec<_>>();
+                while all.len() < 100 {
+                    shell.click("Next");
+                    let before = all.len();
+                    all.extend(shown(shell));
+                    assert!(all.len() > before);
+                }
+                assert_eq!(all, groups());
+                shell.click("id:library-removal-close");
+                // A later, unrelated Undo must survive Undo of the removal.
+                manage_packages(shell);
+                shell.type_in("id:library-package-name", "Winter");
+                shell.click_through(&["Discard new package", "Recent actions", "Show all names"]);
+                shell.expect_words("Watch 1");
+                shell.click(undo());
+                loaded(shell);
+                assert_eq!(shell.read_app(|app| app.campaigns.modules().len()), 1);
+                shell.click("Recent actions");
+                shell.expect_no_target("Show all names", "that removal was undone");
+                shell.click("Undo discard of New package");
+                assert_eq!(
+                    shell.read_app(|app| app.library.package.creation.name.clone()),
+                    "Winter"
+                );
+            }
+            rows
+        },
+    );
+    assert!(rows.minimum < rows.compact && rows.compact < rows.desktop);
+    assert!(rows.desktop < rows.tall);
+    assert_eq!(rows.narrow, rows.desktop, "one reading width");
+    assert_eq!(rows.tall, rows.full_4k);
 }
 
 /// While `Searching…` shows, Enter is for the words, and a row that the DM chose is for itself.
@@ -4676,6 +4763,11 @@ fn package_file_changed() {
     });
     assert!(place.is_some_and(|place| editor.contains(&place.center())));
     shell.capture("package-file-changed__07-package-yaml-repair-editor__1200x800");
+    assert!(
+        reader_shows(&mut shell, "splat_kind: rule"),
+        "the first correction gives a valid kind"
+    );
+    assert!(!reader_shows(&mut shell, "Add ] at its end."));
     shell.type_text("repair ");
     let unsent = broken.replacen("splat_kind: [", "repair splat_kind: [", 1);
     assert_eq!(shell.library_draft(), unsent);
@@ -4905,6 +4997,15 @@ fn library_navigation() {
         shell.accessible("MenuItem", &format!("Ashfall · Library. {source}"));
     }
     shell.press("escape");
+    shell.resize(960., 640.);
+    shell.right_click("Go back");
+    shell.capture_step("library-navigation__02-visits-to-the-spell");
+    for heading in ["Recovery", "Embers"] {
+        let source = format!("{heading} · Ashen Marches · Spells");
+        assert!(shell.drawn_words().iter().any(|(line, _)| line == &source));
+    }
+    shell.press("escape");
+    shell.resize(1200., 800.);
     search(&mut shell, "ash exposure");
     shell.click(Query::link("Watch by id"));
     shell.expect_library_entry("Ashfall");
@@ -5208,6 +5309,13 @@ fn share_to_package() {
     );
     shell.expect_words("Patrol · Ashen Marches/Patrol.md");
     shell.capture("share-to-package__05-private-chain__1200x800");
+    shell.expect_contains("Same name as Patrol · Ashen Marches/Patrol.md.");
+    shell.replace_in("Copy name", "Night rounds");
+    wait_for_copy_plan(&mut shell);
+    shell.expect_contains("Same name as Patrol · Ashen Marches/Patrol.md.");
+    shell.expect_contains("a link by name asks which one to open.");
+    shell.expect_contains("Links with an id do not change.");
+    shell.capture_step("share-to-package__06-new-name-keeps-warning");
     shell.press("escape");
 
     // The new entry makes an unchosen package requirement available by name.
@@ -5666,12 +5774,88 @@ fn copy_retries() {
     shell.expect_library_entry("River Watch");
     expect_editor_keyboard(&mut shell);
     shell.capture("copy-retries__01-choice-failed__1200x800");
+    let rows = [
+        (960., 640.),
+        (960., 1080.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+        (1200., 800.),
+    ]
+    .map(|(width, height)| {
+        shell.resize(width, height);
+        if width != 1200. {
+            shell.capture_step("copy-retries__01-choice-failed");
+        }
+        let name = shell.expect_unclipped("id:library-field-Name");
+        let text = shell.bounds("Traits, actions and other text");
+        (
+            name.size.width,
+            text.filter(|at| at.left() >= name.right()),
+            shell.has_target("Try choosing again")
+                && shell.expect_unclipped("Try choosing again").size.width > px(0.),
+        )
+    });
+    assert!(
+        rows.iter().all(|row| row.2),
+        "the retry stays with the saved file"
+    );
+    let [small, _, desktop, _, tall, default] = &rows;
+    assert!(small.0 < default.0);
+    assert!(default.1.is_none());
+    assert!(desktop.1.unwrap().size.height < tall.1.unwrap().size.height);
+    shell.expect_words("Copied “River Watch” to Ashen Marches.");
+    shell.expect_unclipped("Try choosing again");
+    shell.expect_unclipped("Undo copy River Watch to Ashen Marches");
+    assert!(
+        shell.read_app(|app| app.library.acts.newest_first().any(|act| {
+            act.attention == Some(crate::design::Tone::Warning)
+                && act.words.contains("River Watch")
+                && act
+                    .words
+                    .contains("Splat could not choose it for this campaign.")
+        }))
+    );
     std::fs::write(&manifest, &campaign).unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), written);
     reload(&mut shell);
     assert_eq!(shell.read_app(|app| app.library.total()), before);
     shell.click("Undo copy River Watch to Ashen Marches");
     assert!(!file.exists());
+    shell.expect_no_target("Try choosing again", "the copy is gone");
+    assert_eq!(std::fs::read(&manifest).unwrap(), campaign);
+
+    // Undo the successful retry from another page. Only the Library loads the new choice.
+    copy_aboleth(&mut shell);
+    shell.click_through(&["Destination", "Package · Ashen Marches"]);
+    wait_for_copy_plan(&mut shell);
+    shell.replace_in("Copy name", "East Watch");
+    wait_for_copy_plan(&mut shell);
+    let east = package.join("Creatures/East Watch.md");
+    std::fs::write(&manifest, "Campaign note under repair.").unwrap();
+    shell.click("Copy");
+    loaded(&mut shell);
+    let written = std::fs::read(&east).unwrap();
+    std::fs::write(&manifest, &campaign).unwrap();
+    shell.focus_window_again();
+    shell.click("Try choosing again");
+    loaded(&mut shell);
+    assert_ne!(std::fs::read(&manifest).unwrap(), campaign);
+    shell.click("Encounters");
+    shell.press("ctrl-z ctrl-z");
+    shell.settle();
+    assert_eq!(std::fs::read(&manifest).unwrap(), campaign);
+    shell.press("ctrl-z ctrl-z");
+    shell.settle();
+    assert_eq!(std::fs::read(&east).unwrap(), written);
+    shell.capture_step("copy-retries__02-undo-away");
+    shell.expect_contains("Open the Library, then try again.");
+    library(&mut shell);
+    shell.capture_step("copy-retries__03-undo-here");
+    let undo = "Undo copy East Watch to Ashen Marches/Creatures";
+    shell.expect_unclipped(undo);
+    shell.click(undo);
+    assert!(!east.exists());
     assert_eq!(std::fs::read(&manifest).unwrap(), campaign);
 }
 
@@ -6255,6 +6439,29 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     shell.scroll_into_view(field("Concentration").as_str());
     shell.expect_unclipped("Save entry");
     shell.capture("library-form__04-protection-duration__1200x800");
+    let tip = "Suggestions for Concentration";
+    let button = shell.expect_unclipped(tip);
+    let clear = |shell: &mut Shell| {
+        let warning = shell
+            .unique_text(|line, at| {
+                line.contains("Duration says Concentration") && at.top() >= button.bottom()
+            })
+            .expect("the error under Concentration")
+            .1;
+        let hint = shell
+            .text_bounds(|words| words == tip)
+            .expect("the suggestion hint");
+        hint.bottom() <= warning.top()
+    };
+    let focus = clear(&mut shell);
+    shell.click(field("Concentration").as_str());
+    shell.hint_at(button.center(), tip);
+    shell.capture_step("library-form__04a-hover-concentration");
+    let hover = clear(&mut shell);
+    assert!(
+        focus && hover,
+        "the warning must stay clear of the hint with focus ({focus}) or hover ({hover})"
+    );
 }
 
 /// A wide window puts the words beside the values, and a higher one shows more of both.
@@ -6388,6 +6595,17 @@ fn package_to_table() {
     loaded(&mut shell);
     assert!(read(&file).contains("| Armor Class | 15 |"));
     shell.expect_words("Not set yet: Hit Points, actions.");
+    // A later section must not stand in for a missing action.
+    let saved = read(&file);
+    let notes = format!("{saved}\n\n## Notes\n\nLook for the nest.\n");
+    shell.update_and_notify(move |root| root.app.library.edit_draft(&notes));
+    shell.capture_step("package-to-table__03c-notes-after-actions");
+    shell.expect_words("Not set yet: Hit Points, actions.");
+    let bite = format!("{saved}\n\nBite. Roll damage.\n\n## Notes\n\nLook for the nest.\n");
+    shell.update_and_notify(move |root| root.app.library.edit_draft(&bite));
+    shell.expect_words("Not set yet: Hit Points.");
+    shell.update_and_notify(move |root| root.app.library.edit_draft(&saved));
+    assert_eq!(shell.library_draft(), read(&file));
     shell.click("id:nav-Encounters");
     shell.type_in("Find a creature or party member", "Copper Drake");
     assert!(shell.poll_until(100, |shell| shell.has_target("Add Copper Drake")));

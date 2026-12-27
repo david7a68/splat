@@ -55,6 +55,7 @@ pub(crate) struct Gallery {
     receipt: Option<gpui::SharedString>,
     pub name: String,
     sample_code: Option<String>,
+    level: String,
     pub remember: bool,
     pub sync: bool,
     filter: Filter,
@@ -741,6 +742,21 @@ fn controls<V: Host>(
     let task = kit::TileProse::new("g-task".into(), words, Default::default())
         .on_task_press(Some(hint), move |_, window, cx| answer(window, cx))
         .section(0..words.len(), &Default::default(), |_, _, _| {});
+    let warning = gallery
+        .level
+        .is_empty()
+        .then(|| "Enter a spell level.".into());
+    let level = kit::TextField::new("g-level", gallery.level.clone())
+        .name("Spell level")
+        .warning(warning.clone())
+        .on_change(kit::on_edit(cx, |root, level: &str| {
+            level.clone_into(&mut root.gallery_mut().level)
+        }));
+    let choose = kit::IconButton::new("g-level-choose", icons::DOWN, "Suggestions for spell level");
+    let set = kit::clicked(cx, |root: &mut V| root.gallery_mut().level = "1".into());
+    let levels = kit::MenuButton::new("g-level-list", choose)
+        .item(kit::MenuItem::new("1").on_click(set))
+        .in_field(level);
     let controls = v_flex()
         .gap(S)
         .child(kit::field(
@@ -771,7 +787,8 @@ fn controls<V: Host>(
                 )
                 .file_first(),
             ),
-        );
+        )
+        .child(kit::field("Spell level", None, warning, levels));
     let mut page = v_flex().gap(L).child(fields).child(choices).child(
         kit::flex_row()
             .gap(L)

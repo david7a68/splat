@@ -132,22 +132,27 @@ pub struct Parsed {
 pub(super) const ARMOR_CLASS: &str = "Armor Class";
 const ACTIONS: &str = "actions";
 
+fn actions(text: &str) -> Option<std::ops::Range<usize>> {
+    let document = content::layout::Document::new(text);
+    document.section(ACTIONS).map(|section| section.range())
+}
+
 fn gaps(entry: &Entry) -> Vec<&'static str> {
     let vitals = super::creature::empty_vitals(entry).map(|label| match label {
         "ARMOR CLASS" => ARMOR_CLASS,
         _ => "Hit Points",
     });
-    let actions = entry.body.trim_end().ends_with("## Actions");
-    vitals.chain(actions.then_some(ACTIONS)).collect()
+    let empty = actions(&entry.body).is_some_and(|range| entry.body[range].trim().is_empty());
+    vitals.chain(empty.then_some(ACTIONS)).collect()
 }
 
 /// Where the DM writes what is missing: in the row of the stat table, or under `## Actions`.
 fn gap_place(text: &str, gap: &str) -> Option<usize> {
+    if gap == ACTIONS {
+        return actions(text).map(|range| range.start);
+    }
     let short = if gap == ARMOR_CLASS { "AC" } else { "HP" };
     let in_line = |line: &str| {
-        if gap == ACTIONS {
-            return (line.trim() == "## Actions").then_some(line.len());
-        }
         let (label, value) = line.strip_prefix('|')?.split_once('|')?;
         let mut names = [gap, short].into_iter();
         let named = names.any(|name| content::layout::same_label(label, name));
@@ -1059,15 +1064,30 @@ impl Library {
             format!("Change links from “{old}” to “{new}”."),
         );
         self.acts.offer("Update links", move |desk: &mut World| {
+            let waiting = load_advice(desk);
             let (library, _) = desk.library();
-            if let Err(why) = library.update_links(&renamed) {
+            if let Err(why) = library.update_links(&renamed, waiting) {
                 library.acts.refuse(why);
             }
         });
     }
 
-    /// The offer to update links shows with its entry only.
+    /// A failed choice and the offer to update links stay with their entries.
     pub fn shows_act(&self, owner: &str) -> bool {
+        if owner.starts_with(FAILED_CHOICE) {
+            // Show both parts of the result together, even while the copy loads.
+            if let Some(Wanted::Edit { id, .. }) = self.wanted {
+                return owner.ends_with(&id.to_string());
+            }
+            let (Some(loaded), Some(at), Some(id)) = (&self.loaded, self.open, self.open_id())
+            else {
+                return false;
+            };
+            let package = loaded.notes[at].owner.package_id();
+            return package.is_some_and(|package| owner == failed_choice(package, id))
+                && loaded.only_entry(id) == Some(at)
+                && !loaded.chose(at);
+        }
         let Some(path) = owner.strip_prefix("links ") else {
             return true;
         };
@@ -1075,7 +1095,7 @@ impl Library {
             .is_some_and(|open| file_object(&open) == path)
     }
 
-    fn update_links(&mut self, renamed: &Rc<Renamed>) -> Result<(), String> {
+    fn update_links(&mut self, renamed: &Rc<Renamed>, waiting: &'static str) -> Result<(), String> {
         let Renamed {
             path,
             file: (owner, relative),
@@ -1086,11 +1106,7 @@ impl Library {
         if let Some(why) = self.open_locked() {
             return Err(why.into());
         }
-        let loaded = self
-            .loaded
-            .as_ref()
-            .filter(|_| !self.stale && self.pending.is_none());
-        let loaded = loaded.ok_or("Wait for the Library to load.")?;
+        let loaded = self.current_catalogue(waiting)?;
         let at = loaded.file(*owner, relative);
         let unchanged = || std::fs::read_to_string(path).is_ok_and(|text| text == *saved);
         let at = at.filter(|_| unchanged()).ok_or(LINKS_NOT_CHANGED)?;
@@ -1625,6 +1641,9 @@ impl Library {
         let words = format!("{what} is now chosen for this campaign.");
         match campaigns.choose_in_campaign(campaign.id, package, chosen) {
             Ok(choice) => {
+                if let Some(id) = chosen {
+                    self.acts.changed(failed_choice(package, id));
+                }
                 let open = campaigns.open_at();
                 self.wrote();
                 self.did(

@@ -451,6 +451,10 @@ impl TextField {
         on_blur(fn()),
     }
 
+    pub(super) fn has_warning(&self) -> bool {
+        self.set.warning.is_some()
+    }
+
     pub(super) fn list_copy(
         mut self,
         copy: impl Fn(&mut Window, &mut App) -> bool + 'static,

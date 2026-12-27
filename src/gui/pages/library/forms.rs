@@ -1,6 +1,6 @@
 //! The forms of the Library, in the reader's place: a new entry, and the packages.
 use crate::gui::pages::save::{self, Single};
-use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, XS, colors};
+use crate::gui::theme::{DIALOG_INSET, Density, FORM_WIDTH, L, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::{
     self, Form, Library, NewEntry, Owner, OwnerKey, PackageFocus,
@@ -468,4 +468,86 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
             cx.notify();
         }));
     form.child(kit::button::line([close])).into_any_element()
+}
+
+/// A roster may be one of thousands. Only build the names on this page, and let the
+/// dialog scroll if a long name wraps.
+pub(super) fn removal(
+    root: &SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let removal = root.app.library.removal.upgrade()?;
+    let id = removal.id;
+    let close = |root: &mut SplatRoot| root.app.library.removal = Default::default();
+    // A result can open above a form. Return to the control that had the keyboard,
+    // which a pointer press on the result leaves in place.
+    let key = kit::acts::control("library-removal", "opener", id);
+    let opener = window.use_keyed_state(key, cx, |window, cx| kit::pane_step::holder(window, cx));
+    let leave = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
+        close(root);
+        if let Some(control) = opener.read(cx).clone().filter(|f| f.is_rendered(window)) {
+            kit::focus::restored(&control, window, cx);
+            window.focus(&control, cx);
+        }
+        cx.notify();
+    };
+    let escape = kit::on_window_act(cx, leave.clone());
+    let back = kit::Button::quiet("library-removal-close", "Close")
+        .on_click(cx.listener(move |root, _, window, cx| leave(root, window, cx)));
+    let label = format!("Undo remove {}", removal.label);
+    let undo = kit::Button::quiet("library-removal-undo", "Undo")
+        .name(label.clone())
+        .hint(label);
+    let press = kit::on_act(cx, move |root| {
+        close(root);
+        super::super::world::protect(root);
+        crate::design::acts::undo(
+            &mut root.app as &mut library::World,
+            |desk| &mut desk.library().0.acts,
+            id,
+        );
+    });
+    let title = format!("Where you used “{}”", removal.label);
+    let mut dialog = kit::Dialog::new("library-removal", title)
+        .on_escape(escape)
+        .action(back)
+        .action(kit::undo_button(undo, press));
+    let total = removal.names.iter().map(Vec::len).sum::<usize>();
+    let room = window.viewport_size().height - (DIALOG_INSET + L) * 2.;
+    let controls = Type::Section.line_px() + Density::Scan.control() * 2. + S * 3.;
+    let headings = (Type::Group.line_px() + L + XS * 2.) * 3.;
+    let size = ((room - controls - headings) / (Type::Body.line_px() + XS)).max(1.) as usize;
+    let key = kit::acts::control("library-removal", "start", id);
+    let page = window.use_keyed_state(key, cx, |_, _| 0_usize);
+    let start = *page.read(cx) / size * size;
+    let end = (start + size).min(total);
+    if total > size {
+        let next = (end < total).then_some(end);
+        let turn = window.listener_for(&page, |start, &to, _, cx| {
+            *start = to;
+            cx.notify();
+        });
+        let pager = kit::Pager::new("library-removal-page", start.checked_sub(size), next)
+            .count(format!("{}–{end} of {total}", start + 1))
+            .on_turn(turn);
+        dialog = dialog.child(pager);
+    }
+    let mut offset = 0;
+    let headings = [
+        "Campaigns",
+        "Encounters in this campaign",
+        "Groups in this campaign",
+    ];
+    for (heading, names) in headings.into_iter().zip(&removal.names) {
+        let from = start.saturating_sub(offset);
+        let to = end.saturating_sub(offset).min(names.len());
+        if from < to {
+            dialog = dialog
+                .child(kit::group_heading(heading, names.len(), offset <= start))
+                .children(names[from..to].iter().cloned().map(kit::body_text));
+        }
+        offset += names.len();
+    }
+    Some(dialog.present(window, cx))
 }

@@ -161,7 +161,7 @@ impl Button {
 
     /// Keep the values under a heading visible when the keyboard reaches this button.
     pub fn hint_above(mut self) -> Self {
-        self.press.hint_side = Side::Above;
+        self.press.hint_position = HintPosition::Focus(Side::Above);
         self
     }
 
@@ -338,17 +338,30 @@ impl From<Button> for super::MenuItem {
 type Control = gpui::Stateful<gpui::Div>;
 
 pub(super) fn with_hint(control: Control, hint: SharedString, focused: bool) -> Control {
-    hint_at(control, hint, focused.then_some(Side::Below))
+    HintPosition::Focus(Side::Below).show(control, hint, focused)
 }
 
-fn hint_at(control: Control, hint: SharedString, side: Option<Side>) -> Control {
-    super::tooltip::on_control(control, hint.clone())
-        .aria_description(hint.clone())
-        .when_some(side, |button, side| {
-            button
-                .relative()
-                .child(super::tooltip::anchored_at("button-hint", hint, "", side))
-        })
+pub(super) enum HintPosition {
+    /// The keyboard prefers this side. A pointer hint follows the control.
+    Focus(Side),
+    /// Keep the warning below a field visible for both inputs.
+    Above,
+}
+
+impl HintPosition {
+    fn show(self, control: Control, hint: SharedString, focused: bool) -> Control {
+        let (control, side) = match self {
+            Self::Focus(side) => (super::tooltip::on_control(control, hint.clone()), side),
+            Self::Above => (super::tooltip::above(control, hint.clone()), Side::Above),
+        };
+        control
+            .aria_description(hint.clone())
+            .when(focused, |button| {
+                button
+                    .relative()
+                    .child(super::tooltip::anchored_at("button-hint", hint, "", side))
+            })
+    }
 }
 
 /// What every control has: a stop for the keyboard with its ring, a hint or the reason why it is
@@ -362,7 +375,7 @@ pub(super) struct Press {
     /// The page moves the keyboard here, so the ring also shows after a mouse press.
     pub ring_always: bool,
     pub hint: Option<SharedString>,
-    pub hint_side: Side,
+    pub hint_position: HintPosition,
     pub blocked: Option<SharedString>,
     pub on_click: Option<OnClick>,
     /// [`Button::of_line`].
@@ -379,7 +392,7 @@ impl Press {
             ring: Ring::Border,
             ring_always: false,
             hint: None,
-            hint_side: Side::Below,
+            hint_position: HintPosition::Focus(Side::Below),
             blocked: None,
             on_click: None,
             line: None,
@@ -420,7 +433,7 @@ impl Press {
             .role(self.role)
             .aria_label(self.name.clone())
             .when_some(self.blocked.or(self.hint), |element, words| {
-                hint_at(element, words, focused.then_some(self.hint_side))
+                self.hint_position.show(element, words, focused)
             })
             .when(blocked && !focused, |element| {
                 element.opacity(DISABLED_OPACITY)

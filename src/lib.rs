@@ -164,6 +164,10 @@ impl library::Desk for Splat {
         (&mut self.library, &mut self.campaigns)
     }
 
+    fn library_is_open(&self) -> bool {
+        self.page == Page::Library
+    }
+
     fn draft_uses(&self, creature: Uuid) -> bool {
         self.encounters.draft_uses_creature(creature)
     }

@@ -74,7 +74,9 @@ On a package’s About page, **Use whole package now** saves the choice immediat
 that you add later. **Undo package choice** puts the earlier choices back.
 
 Splat writes a package manifest to `Package.md`. **Remove from Splat** keeps the files,
-names the encounters that lose creatures, and has an Undo.
+names the encounters that lose creatures, and has an Undo. If the result gives
+a count of more names, choose **Show all names** to see the campaigns, encounters
+and groups that used the package. You can reopen the list from **Recent actions**.
 If a package moves, use **Find the folder…** from Campaign to locate it. If
 you copied the folder, use **Add as a new package** to keep both packages.
 
