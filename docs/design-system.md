@@ -381,7 +381,7 @@ Read the part's doc comment and its callers. See
 | Search a `ChoiceList` | [`picker::Indexed`](../src/gui/kit/picker.rs) searches the index and reads visible rows. `Picker::initial_search` resumes a search after creating an object. `Picker::open_search` opens a form’s first choice for typing | Index, revision, exclusions and optional action preview. Use `Detail::Suffix` to keep a distinguishing folder or number visible |
 | Choose a World type or parent | [`world_type`](../src/gui/kit/world_type.rs) lists the built-in types, searches campaign types and checks locations | Field or creation action, current choice including any unavailable place, and destination |
 | Offer another way to create from the same search | [`create_alternate`](../src/gui/kit/picker.rs) of a `Picker` or a `Hosted` adds a choice after Create. `create_kind` of a `Hosted` adds another type for the typed name | Label and action for the typed words. `alternate_detail` of the source shows where each one leads |
-| Keep a hint clear of a control | [`tooltip::anchored`](../src/gui/kit/tooltip.rs) handles placement and wrapping | When to show the hint |
+| Keep a hint clear of a control | [`Button::hint`](../src/gui/kit/button.rs) and `Button::blocked` leave the button row clear on hover. [`tooltip::anchored`](../src/gui/kit/tooltip.rs) places and wraps a keyboard hint | The words and when to show them |
 | Fill the remaining editor width | [`Pane::note_column`](../src/gui/kit/panes.rs) fills the available space | The pane's padding (`inset`) |
 
 When the shared part almost fits, separate the varying choice from the shared rule.
@@ -476,7 +476,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | Words that are cut with `…` give their own hint with the whole words, in a `Button`, a `Link` and a drop-down too. Add none by hand, and put no raw words in a `.truncate()` box. When the row has its own hint, one hint shows with both. During a selection that rests on the words, no hint covers it. `text::still_line` cuts with no hint, for an object that the DM is moving. `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows each search term as typed. It also marks each word in a term, because the search finds those words apart: `ferry-man` marks `ferry man` and `ferry` alone. It leaves out a word of one letter and the words of a term with a space. A session row opens at the first word of the search that its title and date do not hold |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
-| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.no_return()`, `.suffix(Option<words>)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.glyph(icon)`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. `glyph` shows an icon in place of the words where they have no room, and the words stay the name. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
+| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.no_return()`, `.suffix(Option<words>)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.glyph(icon)`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. On hover a hint or blocked reason stays clear of the button row. `glyph` shows an icon in place of the words where they have no room, and the words stay the name. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
 | Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `flush_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)`, `create_untried(cancel, create, (folder, reason))` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. `on_row_hover` shows it only under the pointer. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
@@ -548,7 +548,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Pager (`pager`) | `Pager::new(section, previous, next).count(words).on_turn(f)` or `.icons(name, f)` | Previous and next for a part that shows one page of a list |
 | Rail item (`nav`) | `NavItem::new(id, glyph, words).selected(bool).key(words).waiting(bool).count(Option<Button>, room).hint(..).on_click(f)` | The rail only. A page is selected with the fill and an accent bar. A press hides the hint until the pointer leaves the item, so the hint never covers the page that the press opened. With a key, the item is a panel beside the page: its accessible name is its word alone, and open is its expanded state |
 | NPC card (`npc_card`) | `npc_card::npc_parts(..)`, `npc_card::controls(..)`, `npc_card::actions(..)` | The rolled NPC and its rerolls, for a note's command and the DM screen's tile |
-| Tooltip (`tooltip`) | `.with_tooltip(words)` on an element with an id (`WithTooltip`), `tooltip::above(element, words)`, `tooltip::anchored(id, words)`, `tooltip::anchored_named(id, words, name)` | Hints and blocked reasons. `above` keeps the element and the text below it in view. `anchored` shows without the pointer and stays clear of its control; the caller decides when to show it. `anchored_named` lets a test check its bounds |
+| Tooltip (`tooltip`) | `.with_tooltip(words)` on an element with an id (`WithTooltip`), `tooltip::above(element, words)`, `tooltip::anchored(id, words)`, `tooltip::anchored_named(id, words, name)` | Hints and blocked reasons. The kit measures the visible part of a button to leave it clear when its pointer hint opens below or above it. `above` keeps the element and the text below it in view. `anchored` shows without the pointer and stays clear of its control; the caller decides when to show it. `anchored_named` lets a test check its bounds |
 | Target | `named_target(element, role, label)`, `target(element, test_name)` | Give a custom control a role and a label the harness can also find. Use `target` only for test names, such as ids or layout markers |
 
 ### Menus, drop-downs and choices
@@ -2232,7 +2232,8 @@ entered and whether closing Trackers will try to save it. `Try again` reads the 
 write still needs Enter in the field.
 When the ledger contains invalid UTF-8, ask the DM to save it as UTF-8. Leave the whole file unchanged.
 If a tracker repeats a mark value, name the note, tracker and value. Use the first mark only.
-If a value or day mark repeats a table key, stop that tracker or day mark and explain how to combine the names.
+If a value or day mark repeats a table key, stop that tracker or day mark and ask the DM to keep one entry.
+Explain how to combine the names only when an entry for that table has names.
 
 **Due notices.** A notice is due when its value reaches its mark. Keep the count with the notices.
 Name the first notice whose first line is out of view, including one hidden by a search.
@@ -2272,6 +2273,7 @@ for each name, `XS` under its heading. Fit its actions between the name and the 
 Reserve a sign and three digits, or more for a longer goal or value, so the actions stay in place.
 Omit the Enter hint in this shorter field.
 A tracker with one value has its name, actions and value on one line in the same way, with History and its menu at the end.
+Keep the value beside the name when there are no actions. Leave no gap for absent buttons.
 When a button would lose its label beside the value, put the value with the name and give the actions
 the full width below. Include the tracker in the spoken names of repeated actions in the panel and tiles.
 An action that asks for an amount ends with
@@ -2288,16 +2290,20 @@ name the value, tracker and reason in the results. Never retry on close.
 When a press on a value or an action in Trackers, or its Undo, changes the notices above the list, the list
 keeps its place under a still pointer. Where the scroll cannot do this, leave blank room above the notices or
 below the list. The room ends as the DM scrolls, searches or presses Ctrl+T.
+When there is room above them, keep the result clear of the focused tile’s tab strip and of the tracker
+line that holds the focused action. This applies after a resize or a change of tile width too.
 
 Ctrl+Z takes back one tracker press. Ctrl+Shift+Z restores the same entries, rolls and result.
 An event made with `Add to Timeline` has its own Undo. Taking back the press leaves that event in place.
 An act's result says what changed (`Bell for Party changed to 1. First bell is due.`) and has its Undo.
-A reminder without words of its own is one sentence: `Hunger reached 2.` It
-offers `Show notice` when it raised one, and `Add to Timeline`, then `Show event` and `Undo add` while the
-event is there. An act records nothing when the rule note, `Trackers.md` or the campaign day changed since
+Use one sentence for a reminder without words of its own, such as `Hunger reached 2.`
+Keep the original values in the result. Say which notices are due and offer `Show notice` only while
+the Due list has them. If a rule repair brings one back, restore its link.
+Offer `Add to Timeline`, then `Show event` and `Undo add` while the event is there. The event keeps
+the original result. An act records nothing when the rule note, `Trackers.md` or the campaign day changed since
 the DM saw it, and says so (`Nothing was recorded for <action>.`). A failed save records nothing and nothing
 waits: the DM presses again. When a later change needs the act, Undo is refused, and the result offers
-`Review delete…`.
+`Review delete…`. If the entry itself changed on disk, explain why Undo stopped and name its history.
 
 **A tracker's history.** The clock icon, `History of <tracker>`, opens the house rule note in Lookup at that
 history. Back or Escape returns to the button in the panel or Lookup tile, even with Notes open.
@@ -5310,8 +5316,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   can take it. A party rest also needs players, a session in play and a readable Timeline.
 - The result says what went on the Timeline and what each sheet answered. `Undo add Long rest` removes the event
   only. A sheet that did not take the rest is a fault line of its own with its reason. The line stays through the
-  rests of other members, until the DM closes it or that sheet is asked again. Dismissing that line does
-  not change the count of sheets. The DM screen and Party show the last rest until the next one. Its line ends
+  rests of other members, until the DM closes it or that sheet is asked again. Each line has its own
+  Dismiss, including the warning when the plan cannot tick the rest. The count of sheets stays the same.
+  The DM screen and Party show the last rest until the next one. Its line ends
   when its event has a newer act.
 
 ### Encounter tile
@@ -5576,7 +5583,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   D&D Beyond itself does what the sheet says (`CombatSync::follow_own_maximum`). A value that D&D
   Beyond sends in a wrong form has no control and is named.
 - `Short rest…`, `Long rest…` and, at 0 HP, `Restore to life…` open one dialog. It names the character and says
-  that D&D Beyond cannot undo it. `Cancel` comes first. A short rest offers Hit Dice; a restore has one button
+  that D&D Beyond cannot undo it. Keep both in view while the DM corrects a value. `Cancel` comes first.
+  A short rest offers Hit Dice. A restore has one button
   for 1 HP and one for full HP. Send each once. After a lost reply, tell the DM to check the sheet, and never
   repeat it.
 - Keep unsent values in a local draft with their campaign and character through a stop, a sign-out, a close and
@@ -5698,7 +5706,8 @@ apply](#how-settings-apply) for saving.
   campaign`. Before changing any file, check that the copy holds only the campaign the DM chose and that
   the session and run folders stay inside the copy without symbolic links. If a check fails, name the file
   or setting and keep the form open. If sync empties a second campaign file, keep protecting its folder
-  until the other campaign moves out or the file holds an ordinary note again. `Cancel` closes an empty
+  even when the DM chooses a different folder in the same form. Release it when the other campaign moves
+  out, the file holds an ordinary note again or the form ends. `Cancel` closes an empty
   form. After `Discard`, `Undo clear` brings back the name and folder with the same protection. It starts
   no copy.
 - **The first campaign.** Before it, each page that needs a campaign shows one start page without a page header:

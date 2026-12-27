@@ -408,13 +408,18 @@ impl PackageCopy {
         chosen: &Path,
         source: &Campaign,
         name: &str,
+        seen: &mut content::SeenCampaigns,
     ) -> Result<Self, String> {
-        Self::write_owner(chosen, name, Some(source))
+        Self::write_owner(chosen, name, Some((source, seen)))
     }
 
-    fn write_owner(chosen: &Path, name: &str, source: Option<&Campaign>) -> Result<Self, String> {
-        let (root, kind) = match source {
-            Some(campaign) => (campaign.path.as_path(), "campaign"),
+    fn write_owner(
+        chosen: &Path,
+        name: &str,
+        mut source: Option<(&Campaign, &mut content::SeenCampaigns)>,
+    ) -> Result<Self, String> {
+        let (root, kind) = match &source {
+            Some((campaign, _)) => (campaign.path.as_path(), "campaign"),
             None => (chosen, "package"),
         };
         let name = name.trim();
@@ -424,10 +429,9 @@ impl PackageCopy {
         let root = root
             .canonicalize()
             .map_err(splat_content::file_fault::on_read(root))?;
-        let folder = if kind == "package" {
-            package_without_campaign(&root)?
-        } else {
-            content::read_folder(&root)?
+        let folder = match &mut source {
+            Some((_, seen)) => seen.read(&root)?,
+            None => package_without_campaign(&root)?,
         };
         let entries = &folder.entries;
         if let Some(error) = folder.errors.first() {
@@ -444,14 +448,14 @@ impl PackageCopy {
             };
             return Err(format!("The copied folder must have one {manifest} file."));
         };
-        if let Some(source) = source {
+        if let Some((source, seen)) = source {
             if &campaign_metadata(manifest, &root)? != source {
                 return Err(format!(
                     "{} changed. Check the copied campaign again.",
                     manifest.path
                 ));
             }
-            folder.check_campaign_copy(chosen, &root, &manifest.path)?;
+            seen.check_copy(chosen, &root, &manifest.path)?;
             check_copy_storage(&root, manifest)?;
         }
         let ids: BTreeMap<_, _> = entries
@@ -2267,8 +2271,12 @@ impl CampaignDocument {
     /// The campaign in this folder or below it: the one with this ID, else the only one. Its folder
     /// is the one of its file when this folder has no other note of Splat, so nothing is written
     /// above it.
-    pub(crate) fn find(root: &Path, id: Option<Uuid>) -> Result<Option<Campaign>, String> {
-        let folder = content::read_folder(root)?;
+    pub(crate) fn find(
+        root: &Path,
+        id: Option<Uuid>,
+        seen: &mut content::SeenCampaigns,
+    ) -> Result<Option<Campaign>, String> {
+        let folder = seen.read(root)?;
         if let Some((path, why)) = folder_faults(&folder).find(|(path, _)| path == "Campaign.md") {
             return Err(format!("{path}: {why}"));
         }

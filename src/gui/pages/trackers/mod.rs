@@ -1054,15 +1054,22 @@ impl View<'_> {
         }
         for line in lines {
             let (value, width, problem) = self.value(key, def, *line, window, cx);
-            let (buttons, widest) = self.actions(key, *line, window, cx);
-            let actions = kit::wrapping_row()
-                .gap_x(if grouped { XS } else { S })
-                .gap_y(XS)
-                .children(buttons);
+            let (buttons, widest, focused) = self.actions(key, *line, window, cx);
+            let actions = (!buttons.is_empty()).then(|| {
+                kit::wrapping_row()
+                    .gap_x(if grouped { XS } else { S })
+                    .gap_y(XS)
+                    .children(buttons)
+            });
+            let keep_clear = |row: gpui::Div| {
+                row.when(focused, |row| {
+                    row.relative().child(kit::results::keep_clear())
+                })
+            };
             let name = title(line.unwrap_or(&def.name)).min_w_0();
             // When even one action would lose its name beside the value, let the actions
             // wrap across the full line. Keep the value and history with the heading.
-            if widest + XS + width + aside > self.room {
+            if actions.is_none() || widest + XS + width + aside > self.room {
                 let head = row()
                     .gap(XS)
                     .child(name.flex_1())
@@ -1071,9 +1078,10 @@ impl View<'_> {
                 let line = kit::v_flex()
                     .gap(XS)
                     .child(head)
-                    .child(actions.w_full())
+                    .children(actions.map(|buttons| buttons.w_full()))
                     .children(problem);
-                block = block.child(line.when(grouped, |line| line.pl(XS).pb(XS)));
+                let line = line.when(grouped, |line| line.pl(XS).pb(XS));
+                block = block.child(keep_clear(line));
                 continue;
             }
             // The number stands beside its buttons. Long buttons go under the name with it.
@@ -1081,7 +1089,7 @@ impl View<'_> {
                 .items_start()
                 .max_w_full()
                 .gap(XS)
-                .child(actions.min_w_0())
+                .children(actions.map(|buttons| buttons.min_w_0()))
                 .child(value);
             let words = kit::wrapping_row()
                 .gap(XS)
@@ -1096,7 +1104,7 @@ impl View<'_> {
                     .child(words.flex_1().min_w_0())
                     .children(history.take())
             };
-            block = block.child(line_row);
+            block = block.child(keep_clear(line_row));
         }
         block
     }
@@ -1197,8 +1205,9 @@ impl View<'_> {
         line: Option<&str>,
         window: &mut Window,
         cx: &mut Context<SplatRoot>,
-    ) -> (Vec<AnyElement>, Pixels) {
+    ) -> (Vec<AnyElement>, Pixels, bool) {
         let mut widest = px(0.);
+        let mut focused = false;
         let one = |action: &crate::trackers::view::QuickAction| {
             let reference = action.reference.clone();
             // By its name: a sync can change the order, and the keyboard comes back to this id.
@@ -1227,6 +1236,7 @@ impl View<'_> {
                 );
             }
             let focus = self.state.stop(&id, window, cx);
+            focused |= focus.is_focused(window);
             let hint = format!("{label} · {}", action.effects);
             let button = if line.is_empty() {
                 kit::Button::secondary(id, label).density(Density::Read)
@@ -1246,7 +1256,7 @@ impl View<'_> {
             quick_button(button, width)
         };
         let buttons = self.trackers.actions_of(key, line).map(one).collect();
-        (buttons, widest)
+        (buttons, widest, focused)
     }
 }
 

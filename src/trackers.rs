@@ -118,9 +118,20 @@ pub struct Made {
     /// The file before the act and after it.
     swap: ledger::Swap,
     pub session: Option<Uuid>,
-    /// The title and the notes of the event that `Add to Timeline` makes.
+    /// The title of the event that `Add to Timeline` makes.
     pub title: String,
-    pub words: String,
+    outcome: view::Outcome,
+}
+
+impl Made {
+    /// The Timeline keeps the original result even after a notice ends.
+    pub fn words(&self) -> String {
+        self.outcome.words()
+    }
+}
+
+fn due_ids(rows: &[DueRow]) -> HashSet<&NoticeRef> {
+    rows.iter().map(|row| &row.notice.id).collect()
 }
 
 #[derive(Default)]
@@ -410,6 +421,12 @@ impl Trackers {
             self.rolls.retain(|key, _| open.contains(key));
             self.keep_choices();
         }
+        let due = due_ids(&self.due_rows);
+        for act in self.acts.current_mut() {
+            if let Some(made) = self.made.get(&act.object).filter(|made| made.id == act.id) {
+                made.outcome.follow(act, &due);
+            }
+        }
     }
 
     /// The actions of one line of a tracker.
@@ -513,7 +530,7 @@ impl Trackers {
             Err(why) => return Err(format!("Nothing was recorded for {name}. {why}")),
         };
         let label = label(&self.rules, &self.ledger, &entries);
-        let words = view::result_words(&self.rules, &self.ledger, &self.state, &entries);
+        let outcome = view::outcome(&self.rules, &self.ledger, &self.state, &entries);
         let line = head(&entries).and_then(|entry| entry.change()?.instance.clone());
         let title = line.map_or_else(|| label.clone(), |line| format!("{label}: {line}"));
         let made = Rc::new(Made {
@@ -525,22 +542,20 @@ impl Trackers {
             swap,
             session,
             title,
-            words,
+            outcome,
         });
         let press = made.clone();
         let mut removed = None;
         let undo = format!("Undo: {}", made.label);
         self.acts
-            .swap_at(made.id, &made.object, &made.words, undo, move |trackers| {
+            .swap_at(made.id, &made.object, made.words(), undo, move |trackers| {
                 if let Err(why) = trackers.swap_entries(&press.entries, &mut removed, Some(&press))
                 {
                     if removed.is_none() {
-                        if why == LEDGER_CHANGED && trackers.entry_missing(&press.entries) {
-                            trackers.acts.forget(press.id);
-                            let why = "Trackers.md changed. An entry is missing. Check the tracker’s history.";
-                            return Err(crate::design::acts::refused_undo(why, &press.words));
-                        }
                         trackers.refused_undo(&press, &why);
+                        if why == LEDGER_CHANGED {
+                            return Err(trackers.changed_press(&press));
+                        }
                     }
                     return Err(why);
                 }
@@ -578,34 +593,12 @@ impl Trackers {
             return;
         };
         act.offers.clear();
-        let raised = self.state.due.iter().map(|notice| &notice.id).find(|id| {
-            let mut entries = made.entries.iter();
-            entries.any(|entry| id.change() == Some(&entry.id))
-        });
-        if let Some(notice) = raised.cloned() {
-            let show = move |trackers: &mut Self| trackers.wants_notice = Some(notice.clone());
-            act.offers.push(("Show notice".into(), Rc::new(show)));
-        }
+        made.outcome.follow(act, &due_ids(&self.due_rows));
         if !added {
             let made = made.clone();
             let add = move |trackers: &mut Self| trackers.wants_timeline = Some(made.clone());
             act.offers.push(("Add to Timeline".into(), Rc::new(add)));
         }
-    }
-
-    /// After a refused write, commit has read the file again. Only a readable file
-    /// can show that an entry is gone. A moved file can still be put back.
-    fn entry_missing(&self, entries: &[Entry]) -> bool {
-        if !matches!(self.baseline, Some(Some(_))) || self.unreadable.is_some() {
-            return false;
-        }
-        let own = ids(entries);
-        let present = self
-            .ledger
-            .changes
-            .iter()
-            .filter(|e| own.contains(e.id.as_str()));
-        present.count() < own.len()
     }
 
     /// When later changes need this press, offer to review what would go with it.

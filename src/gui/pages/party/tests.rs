@@ -2233,6 +2233,37 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell = reopened(shell, "signed-in-hand");
     shell.expect_bounds("Delete Cid Hand", "the member of the Undo is open again");
 }
+
+#[test]
+fn invalid_hit_dice_layout() {
+    let views = crate::gui::harness::layouts("rest-hit-dice", Seed::Campaign, |shell| {
+        shell.open_linked_party();
+        read_sheet(shell);
+        shell.click_through(&[STATE, "Short rest…"]);
+        shell.replace_in("Fighter (d10)", "12");
+        shell.capture_layout("rest-hit-dice");
+        shell.expect_words("Enter 0 to 4.");
+        let question = "Send this rest for Brannoch Vale to D&D Beyond? You cannot undo it.";
+        let target = shell.expect_text(question.into());
+        let send = shell.expect_unclipped("Take short rest");
+        assert!(target.bottom() <= send.top());
+        shell.expect_unclipped("Cancel");
+        shell.expect_unclipped("Fighter (d10)").size
+    });
+    for size in [
+        views.narrow,
+        views.compact,
+        views.desktop,
+        views.tall,
+        views.full_4k,
+    ] {
+        assert_eq!(
+            views.minimum, size,
+            "the whole form fits at the minimum size"
+        );
+    }
+}
+
 /// Every value of the sheet changes where it stands, and the sync has the change: HP, Inspiration,
 /// a condition, a coin, an item's charges, and a short rest that is set up and cancelled.
 #[test]
@@ -2265,6 +2296,7 @@ fn party_sync_editor_edits() {
     shell.click("Take short rest");
     shell.expect_words("Enter 0 to 4.");
     shell.capture("signed-in-edits__invalid-hit-dice__1200x2400");
+    shell.expect_contains("Send this rest for Brannoch Vale to D&D Beyond?");
     assert!(shell.read_app(|app| app.party.combat().unwrap().form_blocker().is_some()));
     shell.click("Cancel");
     // A malformed number and one beyond the limit queue no edit, also after a step, Enter and

@@ -45,6 +45,8 @@ its own identity. The new campaign cannot resume fights saved with the original
 campaign ID. If its session or run folder points outside the copy, update
 `splat_session_folder` or `splat_run_folder` in the copied `Campaign.md`.
 Choose folders inside the copy and use paths without symbolic links.
+If Splat names another campaign inside the copy, move that campaign out
+before you try again. If sync emptied its file, restore it before you move it.
 The result offers **Undo add campaign**.
 
 ## D&D Beyond connection

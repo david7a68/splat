@@ -6,7 +6,7 @@ use crate::{
     file_batch::Change,
     persistence::{Campaign, FolderKind, Module, Store, UserData, old_names_after},
 };
-use splat::content::CampaignReader;
+use splat::content::{CampaignReader, SeenCampaigns};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -23,8 +23,8 @@ struct Fields {
     suggested: bool,
     /// Splat gave the name of the folder. Another folder gives another name.
     named_by_folder: bool,
-    /// Keep the campaigns seen in the chosen folder through a refusal, a pause or Undo clear.
-    reader: Option<CampaignReader>,
+    /// Keep the files seen by this form through a refusal, a pause or Undo clear.
+    seen: SeenCampaigns,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
@@ -34,7 +34,7 @@ enum FormOwner {
     Import(String),
 }
 
-type FolderRead = (CampaignReader, Result<Option<Campaign>, String>);
+type FolderRead = (SeenCampaigns, Result<Option<Campaign>, String>);
 
 #[derive(Default)]
 enum Folder {
@@ -367,7 +367,6 @@ impl Campaigns {
         self.form_edited();
         self.form_error = None;
         self.fields.path = words.to_owned();
-        self.fields.reader = None;
         self.fields.suggested = false;
         if std::mem::take(&mut self.fields.named_by_folder) {
             self.fields.name.clear();
@@ -444,18 +443,18 @@ impl Campaigns {
         self.form_error = None;
         let path = PathBuf::from(self.fields.path.trim());
         self.folder = Folder::Checking(ctx.background(move || {
-            let reader = splat::content::keep_campaign_reader(&path, None);
+            let mut seen = SeenCampaigns::default();
             let found = if matches!(path.try_exists(), Ok(false)) {
                 Ok(None)
             } else {
-                discover_folder(&path, None)
+                inspect(&path, None, &mut seen)
             };
-            (reader, found)
+            (seen, found)
         }));
     }
 
-    fn inspected(&mut self, (reader, found): FolderRead) {
-        self.fields.reader = Some(reader);
+    fn inspected(&mut self, (seen, found): FolderRead) {
+        self.fields.seen.extend(seen);
         self.folder_checked(found);
     }
 
@@ -606,7 +605,7 @@ impl Campaigns {
         let path = PathBuf::from(self.fields.path.trim())
             .canonicalize()
             .map_err(|_| "Choose an existing campaign folder.")?;
-        let found = discover_folder(&path, None);
+        let found = inspect(&path, None, &mut self.fields.seen);
         if found.as_ref().ok().map(Option::as_ref) != Some(self.folder.campaign()) {
             self.folder_checked(found);
             return Err(self.form_error.take().unwrap_or_else(|| {
@@ -752,7 +751,8 @@ impl Campaigns {
         self.data
             .check_folders(Some((path, FolderKind::Campaign)))?;
         self.check_settings(&self.data)?;
-        let copy = PackageCopy::write_campaign(&chosen, source, &self.fields.name)?;
+        let copy =
+            PackageCopy::write_campaign(&chosen, source, &self.fields.name, &mut self.fields.seen)?;
         let campaign = CampaignDocument::discover(path)?.ok_or("Campaign.md is missing.")?;
         let id = campaign.id;
         let mut data = self.data.clone();
@@ -1396,13 +1396,21 @@ fn folder_again(campaign: Campaign, seen: Option<u64>) -> Result<NameRead, Optio
 }
 
 fn discover_folder(path: &Path, id: Option<Uuid>) -> Result<Option<Campaign>, String> {
+    inspect(path, id, &mut SeenCampaigns::default())
+}
+
+fn inspect(
+    path: &Path,
+    id: Option<Uuid>,
+    seen: &mut SeenCampaigns,
+) -> Result<Option<Campaign>, String> {
     let root = path
         .canonicalize()
         .map_err(splat_content::file_fault::on_read(path))?;
     if root.parent().is_none() || !root.is_dir() {
         return Err("Choose a campaign folder inside a drive.".into());
     }
-    CampaignDocument::find(&root, id)
+    CampaignDocument::find(&root, id, seen)
 }
 
 fn make_folder(path: &str, data: &UserData) -> Result<(), String> {
@@ -1600,6 +1608,43 @@ mod tests {
         assert!(campaigns.error().unwrap().contains("Again/NPCs/Game.md"));
         assert_eq!(campaigns.active_id(), None);
         fs::write(&game, "An ordinary note.").unwrap();
+        // A refusal can ask the DM to pick a more specific folder. A later
+        // check of the parent must protect the same files, too.
+        let ward = note.with_file_name("Ward.md");
+        let odo = crate::content_workspace::note_id(&text).unwrap();
+        let link = crate::content_workspace::patch_fields(
+            &crate::library::note_text("Ward", "rule", None),
+            &[("splat_requires", Some(vec![odo.to_string()].into()))],
+        )
+        .unwrap();
+        fs::write(&ward, &link).unwrap();
+        let before = campaigns.all().to_vec();
+        for (from, to, file) in [(&vault, &copy, "One.md"), (&copy, &vault, "Two.md")] {
+            let other = game.with_file_name(file);
+            fs::copy(moved.path.join("Campaign.md"), &other).unwrap();
+            campaigns.set_form_path("");
+            campaigns.set_form_path(&from.to_string_lossy());
+            inspect(&mut campaigns);
+            assert!(campaigns.error().unwrap().contains(file));
+            fs::write(&other, "").unwrap();
+            if from == &copy {
+                campaigns.set_form_path(&temp.path().join("Package 0").to_string_lossy());
+                inspect(&mut campaigns);
+            }
+            packages();
+            campaigns.set_form_path(&to.to_string_lossy());
+            inspect(&mut campaigns);
+            campaigns.commit_form();
+            assert!(campaigns.copy_offer());
+            campaigns.register_copy();
+            assert_eq!(fs::read_to_string(&ward).unwrap(), link, "lost {file}");
+            assert_eq!(fs::read_to_string(&note).unwrap(), text);
+            assert!(fs::read(&other).unwrap().is_empty());
+            assert_eq!(campaigns.all(), before);
+            assert_eq!(campaigns.active_id(), None);
+            assert!(campaigns.error().unwrap().contains(file));
+            fs::remove_file(other).unwrap();
+        }
         // A second campaign beside the copy prevents the choice while both are visible.
         // Once only the copy can be chosen, the sibling's claim stays outside it.
         let beside = vault.join("Again Old/Game.md");

@@ -176,13 +176,11 @@ pub(super) fn head(
     let strip = add_strip(root, width >= ICONS_FROM, window, cx);
     let played = root.app.plan_in_play();
     let scope = kit::PaneStop::new("session-plan");
-    let rests =
-        played.map(|id| crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &scope, cx));
-    let rests = rests.into_iter().flatten().map(|(_, line)| line);
-    let rests: Vec<_> = rests.collect();
-    let rests = (!rests.is_empty()).then(|| {
-        let rests = kit::v_flex().relative().children(rests);
-        rests.child(kit::results::keep_messages_clear())
+    let rests = played.and_then(|id| {
+        let lines = crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &scope, cx);
+        // The Add strip has no fixed height. Limit the messages as for a session notice.
+        let footer = kit::panes::message_footer("session-rests", lines)?;
+        Some(footer.max_h(window.viewport_size().height / 3.0))
     });
     kit::v_flex().flex_none().child(strip).children(rests)
 }
