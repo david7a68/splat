@@ -279,9 +279,13 @@ Open **Rest** in **Events**. Each part has a short and a long rest.
   record a rest on **Timeline**. Recording alone changes no HP. To count
   a long rest, select **Start at full HP** in the result or tick **Party
   starts at full HP** on the event. The rest needs a session. In a future
-  session it waits until you play that session. Once its date has passed,
-  starting a newer session also counts the rest. **Resume play** continues
-  the same session. Clear the tick to keep the event without its effect.
+  session the rest waits until you play that session. After its date passes,
+  starting a newer session can also end the wait and count the rest.
+  If a newer session already shows a fight, a recording or words under
+  **What happened**, starting another session does not apply the old rest
+  to HP you entered after that play.
+  **Resume play** continues the same session. Clear the tick to keep the
+  event without its effect.
   If you restore a rest with **Undo**, it keeps its place in play order.
   Later fights still count. This never changes sheets.
 - **Now** applies the rest to the session in play and adds its event. The heading says whether
@@ -491,11 +495,13 @@ the folder, open **Campaign → Link and folder**. Splat counts the files and
 symbolic links separately. Choose **Move files and save** to move the files.
 If a file already exists at the destination, Splat stops the move.
 
-Splat skips linked files and folders when it lists sessions. If a Markdown
-file or folder is a link, Splat stops before moving any files. For several
-links, it gives the number and a path to start with. Move the links by hand
-and try again, or choose **Save without moving** to leave all files and links
-in the old folder. Splat then shows sessions from the new folder.
+Splat skips linked files and folders when it lists sessions. A symbolic link
+to a folder, Markdown file, template, recording or Timeline file stops the
+move before Splat moves any files. For several links, Splat gives the number
+and a path to start with. Move the links by hand and try again, or choose
+**Save without moving** to leave all files and links in the old folder.
+Splat then reads sessions, templates, recordings and the Timeline from the
+new folder.
 
 ### Link a name as you write
 
