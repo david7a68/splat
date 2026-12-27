@@ -17,7 +17,8 @@ pub(super) struct Stamp {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct Source {
     pub(super) file: FileId,
-    unique_id: Option<Uuid>,
+    /// A bare UUID still means one file across all sources. A local ID names only this campaign’s copy.
+    unique_id: Option<entry::MoveId>,
     baseline: String,
     manifest_gone: bool,
     pub(super) words: String,
@@ -178,7 +179,7 @@ impl WaitingSource {
         let source: Source = drafts.pending_source(self.slot)?;
         let same = drafts.campaign() == self.campaign
             && source.file == self.file
-            && source.unique_id == self.id;
+            && source.unique_id.and_then(entry::MoveId::unique) == self.id;
         same.then_some(source)
     }
 
@@ -211,7 +212,7 @@ impl Library {
             slot,
             campaign: drafts.campaign(),
             file: saved.file,
-            id: saved.unique_id,
+            id: saved.unique_id.and_then(entry::MoveId::unique),
         })
     }
 
@@ -223,17 +224,10 @@ impl Library {
 
     /// The open draft, with the file that it started from.
     pub(super) fn unsaved_source(&self) -> Option<Source> {
-        let (at, note) = (self.open?, self.open_note().filter(|_| self.dirty())?);
-        let loaded = self.loaded.as_ref()?;
-        let id = note.entry.as_ref().map(|entry| entry.id);
-        // A file that moved is listed beside the place that the draft knows.
-        let one = matches!(
-            self.disk,
-            Some(DiskChange::Moved { .. } | DiskChange::Looking(_))
-        );
+        let note = self.open_note().filter(|_| self.dirty())?;
         Some(Source {
             file: note.file(),
-            unique_id: id.filter(|&id| one || loaded.only_entry(id) == Some(at)),
+            unique_id: self.move_id(),
             baseline: note.text.to_string(),
             manifest_gone: note.manifest_gone,
             words: self.draft.as_str().to_owned(),
@@ -543,6 +537,9 @@ impl Library {
         self.source = true;
         self.parsed.take();
         self.start_draft(source.words);
+        if matches!(disk, Ok(Some(DiskChange::Looking(_)))) {
+            self.recovered_move = source.unique_id;
+        }
         self.set_disk(disk);
         self.fields.refused = source.refused;
     }
