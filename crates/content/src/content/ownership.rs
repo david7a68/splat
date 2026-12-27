@@ -1,4 +1,5 @@
 use super::*;
+use crate::stamp::Stamp;
 
 // A discovered campaign has no checked stamp yet. Keep its path even if
 // sync has removed the file since the walk read it.
@@ -21,6 +22,59 @@ pub(super) struct CampaignPaths {
     pub(super) other: Arc<OtherCampaigns>,
 }
 
+/// One reader's settled subfolders with no Markdown. A directory stamp
+/// cannot detect an edit to an existing note, even one with an ordinary name.
+#[derive(Default)]
+pub struct FoldersWithoutNotes(HashMap<PathBuf, Stamp>);
+
+impl FoldersWithoutNotes {
+    /// The caller checked the common parent in this scan. Only the fallback
+    /// listing can give us proof that no note can claim the child folder.
+    pub fn owns_child(
+        &mut self,
+        previous: &Self,
+        root: &Path,
+        owner: Uuid,
+        path: PathBuf,
+        now: std::time::SystemTime,
+    ) -> bool {
+        let Ok(folder) = path.strip_prefix(root) else {
+            return false;
+        };
+        let stamp = std::cell::LazyCell::new(|| {
+            let meta = std::fs::symlink_metadata(&path).ok()?;
+            let stamp = Stamp::of(&meta);
+            (meta.is_dir() && stamp.settled(now)).then_some(stamp)
+        });
+        if let Some(&old) = previous.0.get(&path)
+            && *stamp == Some(old)
+        {
+            self.0.insert(path, old);
+            return true;
+        }
+        let mut empty = None;
+        let owned = with_paths(root, Some(owner), |current| {
+            // Take the stamp before listing. A working watch needs neither.
+            let before = match current.changes {
+                Changes::Compare(_) => *stamp,
+                _ => None,
+            };
+            let claims = current.refresh(Some(owner), std::iter::once(folder), false)?;
+            if let Changes::Compare(folders) = &current.changes
+                && folders.get(&path).is_some_and(HashMap::is_empty)
+            {
+                empty = before;
+            }
+            Ok(claims)
+        })
+        .is_ok_and(|other| other.check_destination(folder).is_ok());
+        if owned && let Some(stamp) = empty {
+            self.0.insert(path, stamp);
+        }
+        owned
+    }
+}
+
 impl CampaignPaths {
     /// Until a full read starts the watch, check just the ancestors of
     /// each requested note. An absent directory has no known stamps.
@@ -30,11 +84,6 @@ impl CampaignPaths {
             changes: Changes::Compare(HashMap::new()),
             other: Arc::default(),
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn compare_files(&mut self) {
-        self.changes = Changes::Compare(HashMap::new());
     }
 
     pub(super) fn start(root: &Path, slot: &Mutex<Option<Self>>) -> Self {
@@ -63,6 +112,10 @@ impl CampaignPaths {
         };
         let mut paths = Self::cold(root);
         paths.other = previous.other;
+        #[cfg(test)]
+        if work::COMPARE_FILES.take() {
+            return paths;
+        }
         if watch.covered() {
             paths.changes = Changes::Watched {
                 watch,
@@ -99,7 +152,8 @@ impl CampaignPaths {
 
     pub(super) fn observe(&mut self, path: &Path) {
         if matches!(self.changes, Changes::Compare(_)) {
-            self.remember(path);
+            // A recheck replaces the walk's stamp even if the file just moved.
+            self.record(path, crate::stamp::Stamp::at(path));
         }
     }
 
@@ -224,7 +278,7 @@ impl OtherCampaigns {
     /// already have changed again or a sync may have left it empty.
     pub(super) fn after_saves(
         &self,
-        root: &Path,
+        reader: &mut CampaignPaths,
         owner: Uuid,
         before: &Self,
         now: &Self,
@@ -235,7 +289,9 @@ impl OtherCampaigns {
             if before.manifests.get(path) != now.manifests.get(path) {
                 let last = manifests.remove(path);
                 let latest = now.manifests.get(path).copied().or(last);
-                if let Some(claim) = checked_manifest(&root.join(path), path, latest)? {
+                let file = reader.root.join(path);
+                reader.observe(&file);
+                if let Some(claim) = checked_manifest(&file, path, latest)? {
                     manifests.insert(path.clone(), claim);
                 }
             }

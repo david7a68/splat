@@ -1644,13 +1644,66 @@ fn the_library_watcher_keeps_a_draft_when_its_folder_changes_campaign() {
     );
     shell.press("escape");
 
-    std::fs::remove_file(game).unwrap();
+    std::fs::remove_file(&game).unwrap();
     shell.focus_window_again();
     shell.expect_unclipped("Library file comparison");
     shell.click_through(&["Overwrite with my draft", "Replace file"]);
     assert_eq!(read(&file), draft);
     shell.click("Show file");
     assert_eq!(shell.read(|root| root.opened_files.len()), 1);
+
+    // A sync can also move the note and restore another campaign at the old path.
+    let moved = shell.campaign().path.join("Elsewhere/Oath.md");
+    let new_version = format!("{draft}\nEdited elsewhere.\n");
+    shell.click("Markdown editor");
+    shell.press("ctrl-end");
+    shell.insert_text(" New vow.");
+    let draft = shell.library_draft();
+    assert!(draft.ends_with(" New vow."));
+    outside::create(&moved, &new_version).unwrap();
+    std::fs::write(&file, &changed).unwrap();
+    std::fs::write(game, other).unwrap();
+    shell.focus_window_again();
+    shell.expect_unclipped("Save my draft to Elsewhere/Oath.md");
+    shell.expect_unclipped("Library file comparison");
+    shell.expect_unclipped("Use disk version");
+    shell.expect_unclipped("Show file");
+    assert!(shell.read_app(|app| app.library.failure().is_none()));
+    assert_eq!(shell.library_draft(), draft);
+    let compared = shell.read_app(|app| app.library.disk.as_ref()?.text().cloned());
+    assert_eq!(compared.as_deref(), Some(new_version.as_str()));
+    shell.capture("library-other-campaign__moved__960x640");
+    shell.click("Show file");
+    let shown = shell.read(|root| root.opened_files.last().cloned());
+    assert!(shown.is_some_and(|url| url.ends_with("Elsewhere/Oath.md")));
+    shell.click_through(&["Save my draft to Elsewhere/Oath.md", "Replace file"]);
+    assert_eq!(read(&moved), draft);
+    assert_eq!(read(&file), changed);
+
+    // Move it once more. This time Save gets there before the watcher.
+    let next = shell.campaign().path.join("Shrine/Oath.md");
+    let version = format!("{draft}\nAnother edit.\n");
+    shell.click("Markdown editor");
+    shell.press("ctrl-end");
+    shell.insert_text(" Last vow.");
+    let draft = shell.library_draft();
+    assert!(draft.ends_with(" Last vow."));
+    outside::create(&next, &version).unwrap();
+    std::fs::write(&moved, &changed).unwrap();
+    std::fs::copy(
+        file.with_file_name("Campaign.md"),
+        moved.with_file_name("Campaign.md"),
+    )
+    .unwrap();
+    shell.press("ctrl-s");
+    shell.settle();
+    shell.expect_unclipped("Save my draft to Shrine/Oath.md");
+    let compared = shell.read_app(|app| app.library.disk.as_ref()?.text().cloned());
+    assert_eq!(compared.as_deref(), Some(version.as_str()));
+    assert_eq!(shell.library_draft(), draft);
+    assert_eq!(read(&moved), changed);
+    assert_eq!(read(&next), version);
+    shell.capture("library-other-campaign__save-moved__960x640");
 }
 
 #[test]
@@ -3069,6 +3122,29 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         shell.expect_unclipped(Query::menu(action));
     }
     shell.press("escape");
+
+    // The Library offers the same reason as the start of a fight from a note.
+    shell.click_through(&[
+        "Campaign",
+        "Rules and runs",
+        "Roll NPC initiative",
+        "Individually",
+        "Save run settings",
+    ]);
+    let rule = shell.campaign().path.join("Rules/Encounter Initiative.md");
+    let right = read(&rule);
+    let wrong = right.replace("grouping: individual", "grouping: later");
+    assert_ne!(wrong, right);
+    outside::write(&rule, &wrong).unwrap();
+    shell.focus_window_again();
+    shell.resize(960., 640.);
+    library(&mut shell);
+    search(&mut shell, "Captain Varra");
+    let varra = row(&mut shell, "Captain Varra");
+    shell.right_click(&varra);
+    shell.expect_contains("Rules/Encounter Initiative.md");
+    shell.expect_contains("later");
+    shell.capture("library-acts__04-initiative-rule__960x640");
 }
 
 #[test]
@@ -5509,6 +5585,146 @@ fn copy_retries() {
 }
 
 #[test]
+fn library_keeps_an_occupied_npc_and_its_draft() {
+    let mut shell = Shell::sized("library-npc-taken", Seed::Campaign, 1920., 1080.);
+    library(&mut shell);
+    search(&mut shell, "Captain Varra");
+    open_row(&mut shell, "Captain Varra · ");
+    let campaign = shell.campaign();
+    let path = "NPCs/Captain Varra.md";
+    let npc = shell.world_entry(path, "npc", "");
+    shell.reload_index(Some(npc));
+    let file = campaign.path.join(path);
+    let original = read(&file);
+    shell.update_and_notify(|root| root.app.lookup.open_id(npc));
+    shell.click("Text");
+    shell.press("ctrl-end");
+    let words = " Remember the tower.";
+    shell.insert_text(words);
+    let draft = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            assert!(app.world_notes.waits(campaign.id, path));
+            app.world_notes.words(campaign.id, npc).unwrap()
+        })
+    };
+    let pending = draft(&mut shell);
+    assert!(pending.contains(words), "{pending:?}");
+    reader_action(&mut shell, "Make NPC note");
+    shell.settle();
+    assert!(shell.page() == Page::Library);
+    shell.expect_contains("NPCs/Captain Varra.md already exists");
+    assert_eq!(draft(&mut shell), pending);
+    assert_eq!(read(&file), original);
+    shell.capture("library-npc-taken__01-held-draft__1920x1080");
+}
+
+#[test]
+fn library_opens_the_new_npc_after_a_failed_read() {
+    make_npc_under_another_campaign(true);
+}
+
+#[test]
+fn library_opens_the_new_npc_before_the_next_read() {
+    make_npc_under_another_campaign(false);
+}
+
+fn make_npc_under_another_campaign(checked: bool) {
+    let name = if checked {
+        "library-npc-failed"
+    } else {
+        "library-npc-unread"
+    };
+    let mut shell = Shell::sized(name, Seed::Campaign, 1200., 800.);
+    library(&mut shell);
+    search(&mut shell, "Captain Varra");
+    open_row(&mut shell, "Captain Varra · ");
+    shell.expect_index();
+    let campaign = shell.campaign();
+    let source = "Notes/Captain Varra.md";
+    let original = read(campaign.path.join(source));
+    let creature = splat::content::Entry::parse(source, &original).unwrap();
+    let file = campaign.path.join("NPCs/Captain Varra.md");
+    assert!(!file.exists());
+    let manifest = campaign.path.join("Campaign.md");
+    let own = read(&manifest);
+    let other = own.replace(
+        &campaign.id.to_string(),
+        &uuid::Uuid::from_u128(42).to_string(),
+    );
+    // A synced campaign inside the destination still blocks creation.
+    if checked {
+        let nested = file.with_file_name("Campaign.md");
+        std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        std::fs::write(&nested, &other).unwrap();
+        reader_action(&mut shell, "Make NPC note");
+        assert!(shell.page() == Page::Library && !file.exists());
+        shell.expect_contains("NPCs/Campaign.md");
+        assert_eq!(read(&nested), other);
+        std::fs::remove_file(nested).unwrap();
+    }
+    show_action(&mut shell, "Make NPC note");
+    shell.expect_unclipped("Make NPC note");
+    std::fs::write(&manifest, &other).unwrap();
+    let failed = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            app.lookup
+                .error
+                .as_deref()
+                .is_some_and(|why| why.contains("different ID"))
+        })
+    };
+    if checked {
+        shell.update_app(|app| app.lookup.check_files());
+        shell.settle();
+    }
+    assert_eq!(failed(&mut shell), checked);
+    reader_action(&mut shell, "Make NPC note");
+    let npc = opened_npc(&mut shell, &creature);
+    assert!(
+        failed(&mut shell),
+        "the new note cannot clear a campaign error"
+    );
+    shell.expect_unclipped("Undo create Captain Varra");
+    assert_eq!(shell.campaign().place(), campaign.place());
+    shell.capture(&format!("{name}__01-new-note__1200x800"));
+    shell.expect_creation_draft(name, &file, npc, &own, &other);
+    assert_eq!(read(campaign.path.join(source)), original);
+}
+
+fn opened_npc(shell: &mut Shell, creature: &splat::content::Entry) -> uuid::Uuid {
+    shell.settle();
+    assert!(shell.page() == Page::World);
+    let campaign = shell.campaign();
+    let relative = format!("NPCs/{}.md", creature.name);
+    let initial = read(campaign.path.join(&relative));
+    let npc = splat::content::Entry::parse(&relative, &initial).unwrap();
+    shell.read_app(|app| {
+        assert_eq!(app.world_page.at.note, Some(npc.id));
+        let index = app.lookup.index().expect("the campaign index");
+        let at = index
+            .position(npc.id)
+            .expect("the new NPC enters the index");
+        let entries = index
+            .items
+            .iter()
+            .filter(|item| item.entry.id == npc.id || item.entry.path == relative);
+        assert_eq!(entries.count(), 1, "one entry for the new note");
+        let item = &index.items[at];
+        assert_eq!(item.entry.path, relative);
+        let fight = crate::world::start_fight(item, &index).expect("an NPC");
+        assert!(fight.npc);
+        assert_eq!(fight.creature, Some(creature.id));
+    });
+    let writing = shell.update(|root, window, cx| root.pages.world.jump.writing(window, cx));
+    assert_eq!(
+        writing,
+        Some((campaign.id, npc.id)),
+        "the new NPC takes the caret"
+    );
+    npc.id
+}
+
+#[test]
 fn copy_to_two_folders() {
     let mut shell = Shell::sized("copy-two-folders", Seed::Campaign, 960., 640.);
     copy_aboleth(&mut shell);
@@ -5586,6 +5802,7 @@ fn copy_to_two_folders() {
     });
     reader_action(&mut shell, "Make NPC note");
     assert!(shell.page() == Page::World && shell.has_target("Undo create Aboleth"));
+    opened_npc(&mut shell, &creature);
 
     // Another copy at the path of one that is gone starts its own history in the editor.
     shell.show_page(Page::Library);

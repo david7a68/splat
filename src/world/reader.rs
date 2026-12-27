@@ -8,7 +8,7 @@ use crate::requests::Ask;
 use crate::{
     design::{Acts, ResultOrder},
     file_act::WriteUndo,
-    lookup::Changed,
+    lookup::{Changed, IndexRead},
     note_draft::SaveDeadline,
     roll_table::TableAct,
 };
@@ -360,6 +360,36 @@ pub struct TitleFacts {
     pub fight: Option<StartFight>,
 }
 
+/// The next text editor that should take the caret. Only an explicit Create
+/// after a failed campaign read supplies the words for its first view.
+pub enum TextFocus {
+    Note(Uuid),
+    Created(MadeNote),
+}
+
+impl TextFocus {
+    pub fn after_create(campaign: &Campaign, note: &MadeNote, read: IndexRead<'_>) -> Self {
+        // Sync can replace Campaign.md while a form still shows the last good index.
+        if matches!(read, IndexRead::Failed(_))
+            || campaign
+                .files()
+                .check_note(&note.act.files()[0].path)
+                .is_err()
+        {
+            Self::Created(note.clone())
+        } else {
+            Self::Note(note.id)
+        }
+    }
+
+    pub fn id(&self) -> Uuid {
+        match self {
+            Self::Note(id) => *id,
+            Self::Created(note) => note.id,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Reader {
     pub acts: Acts<Reader>,
@@ -394,7 +424,7 @@ pub struct Reader {
     pub many: Option<LinkChoice>,
     /// A jump in a note. It can name the note that it is for.
     pub passage: Option<(Option<Uuid>, Passage)>,
-    pub focus_text: Option<Uuid>,
+    pub focus_text: Option<TextFocus>,
     pub form_focused: bool,
     pub compact: bool,
     facts: Option<((Uuid, u64), Arc<NoteFacts>)>,
@@ -449,6 +479,7 @@ impl Reader {
         let generation = |index: Option<&Arc<ContentIndex>>| index.map(|index| index.generation());
         let moved = generation(self.index.as_ref()) != generation(index);
         if self.campaign.as_ref().map(Campaign::place) != place {
+            self.focus_text = None;
             self.campaign = campaign.cloned();
             self.acts.campaign(campaign.map(|campaign| campaign.id));
         }

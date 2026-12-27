@@ -155,18 +155,22 @@ pub fn note_entry(name: &std::ffi::OsStr) -> bool {
 }
 
 /// Gives each note file of a session folder, and each folder in it that cannot be read.
+/// Return a refusal for the requested folder itself. A separate campaign below it is skipped.
 pub fn each_note_path(
     folder: &Path,
     folders: &mut CampaignFolders,
     found: &mut dyn FnMut(Result<PathBuf, (PathBuf, std::io::Error)>),
-) {
+) -> Option<String> {
     let files = match fs::read_dir(folder) {
         Ok(files) => files,
-        Err(error) => return found(Err((folder.to_owned(), error))),
+        Err(error) => {
+            found(Err((folder.to_owned(), error)));
+            return None;
+        }
     };
     // Preserve directory errors, then check once before reading or grouping notes.
-    if !folders.owns_folder(folder) {
-        return;
+    if let Err(why) = folders.check_folder(folder) {
+        return Some(why);
     }
     for file in files.flatten() {
         let path = file.path();
@@ -180,6 +184,7 @@ pub fn each_note_path(
             found(Ok(path));
         }
     }
+    None
 }
 
 pub const NOTE_PATHS: &str = splat_campaign::file_batch::owned::NOTE_PATHS;

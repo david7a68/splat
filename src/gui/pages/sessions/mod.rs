@@ -279,6 +279,7 @@ pub(crate) fn with_plan<R>(
         saved_runs_revision,
         groups,
         group_blocked,
+        initiative_blocked: encounters.initiative_blocked(),
         arrivals_open,
         arrivals_source: encounters.run().map(|run| run.source),
         blocked,

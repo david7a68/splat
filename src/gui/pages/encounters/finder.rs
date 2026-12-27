@@ -9,7 +9,9 @@ use crate::state_context::Slot;
 use gpui::{StatefulInteractiveElement as _, px};
 use splat_content::content::creature_filter::{Facet, Filter, Filtered};
 use splat_content_ui::roster::RunGroup;
-use splat_encounters_ui::encounters::{EditorFocus, Found, HP_NOT_SET, ResultRow, ResultSort};
+use splat_encounters_ui::encounters::{
+    EditorFocus, Found, FoundGroups, HP_NOT_SET, ResultRow, ResultSort,
+};
 use std::sync::Arc;
 
 pub(super) const FILTER: Slot<Filter> = Slot::new("creature_search_filter");
@@ -43,7 +45,7 @@ pub(super) struct State {
     index: kit::KeptIndex,
     /// Only a deliberate press replaces results in a narrow column.
     reading: Option<(Reading, gpui::FocusHandle)>,
-    groups: Option<(GroupKey, Arc<Vec<Arc<RunGroup>>>)>,
+    groups: Option<(GroupKey, Rc<FoundGroups>)>,
     group_rows: Option<gpui::ListState>,
 }
 
@@ -851,11 +853,12 @@ fn other_search(
 }
 
 fn other_keys(
-    index: Rc<kit::RowIndex>,
+    count: usize,
+    index: Rc<impl kit::RowIds + 'static>,
     add: impl Fn(&mut SplatRoot, usize) + 'static,
 ) -> kit::Keys<SplatRoot> {
     kit::Keys::new(
-        index.len(),
+        count,
         PAGE,
         |root: &mut SplatRoot| &mut root.pages.encounters.finder.keys,
         move |_| Rc::clone(&index),
@@ -880,7 +883,7 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
     let picked = Arc::clone(&rows);
     let ids = rows.iter().map(|row| Some(row.id.to_string().into()));
     let index = Rc::new(kit::RowIndex::new(ids));
-    let keys = other_keys(index, move |root, at| {
+    let keys = other_keys(rows.len(), index, move |root, at| {
         if let Some(row) = picked.get(at).filter(|row| row.unavailable.is_none()) {
             root.app.encounters.set_party_member(row.id, true);
         }
@@ -957,18 +960,25 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
     panel.child(div().flex_1().min_h_0().child(list))
 }
 
+impl kit::RowIds for FoundGroups {
+    fn id(&self, row: usize) -> Option<SharedString> {
+        Some(self.get(row)?.id.to_string().into())
+    }
+
+    fn row_of(&self, id: &str) -> Option<usize> {
+        self.position(id.parse().ok()?)
+    }
+}
+
 fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div {
     let words = root.pages.encounters.finder.words.clone();
     let key = (root.app.encounters.plan_revision(), words.clone());
-    let app = &mut root.app.encounters;
-    let find = |(_, words): &GroupKey| Arc::new(app.find_groups(words));
+    let app = &root.app.encounters;
+    let find = |(_, words): &GroupKey| Rc::new(app.find_groups(words));
     let found = kept(&mut root.pages.encounters.finder.groups, key, find).clone();
-    let picked = Arc::clone(&found);
+    let picked = Rc::clone(&found);
     let count = found.len();
-    let id = |group: &Arc<RunGroup>| Some(SharedString::from(group.id.to_string()));
-    let index = &mut root.pages.encounters.finder.index;
-    let index = index.of(&found, |found| found.iter().map(id).collect());
-    let keys = other_keys(index, move |root, at| {
+    let keys = other_keys(count, Rc::clone(&found), move |root, at| {
         if let Some(group) = picked.get(at) {
             root.app.encounters.add_saved_group(group);
         }
@@ -995,8 +1005,8 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
     let state = state.clone();
     let entity = cx.entity();
     let draw = move |at: usize, _: &mut Window, app: &mut gpui::App| {
-        let group = Arc::clone(&found[at]);
-        let row = |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| saved(root, at, &group, cx);
+        let group = found.get(at).expect("a row of these matches");
+        let row = |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| saved(root, at, group, cx);
         entity.update(app, row)
     };
     let list = keys.measured(

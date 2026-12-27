@@ -110,18 +110,7 @@ impl Selection {
 
 enum Compact {
     Move,
-    /// A discarded draft belongs to a card, even when the canvas file changes.
-    Discard(String),
     Created(String, ResultOrder),
-}
-
-impl Compact {
-    fn object(&self, tab: &Tab) -> String {
-        match self {
-            Self::Discard(key) => key.clone(),
-            Self::Move | Self::Created(..) => tab.key(),
-        }
-    }
 }
 
 struct Tab {
@@ -730,23 +719,11 @@ impl State {
     }
 
     fn compact(&mut self, display: Compact) {
-        let Some(key) = self.tab().map(|tab| display.object(tab)) else {
+        let Some(key) = self.tab().map(Tab::key) else {
             return;
         };
-        let Some(id) = self.active.acts.of(key).map(|act| act.id) else {
-            return;
-        };
-        // The toolbar already showed the old step. Keep it in Recent actions without
-        // announcing it over the board when another step takes its place.
-        let old = self.tab_mut().unwrap().compact.replace((id, display));
-        if let Some((previous, _)) = old
-            && self
-                .active
-                .acts
-                .newest_first()
-                .any(|act| act.id == previous && act.refused.is_none())
-        {
-            self.active.acts.dismiss(previous);
+        if let Some(id) = self.active.acts.of(key).map(|act| act.id) {
+            self.tab_mut().unwrap().compact = Some((id, display));
         }
     }
 

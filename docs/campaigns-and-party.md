@@ -47,7 +47,8 @@ campaign ID. If its session or run folder points outside the copy, update
 Choose folders inside the copy and use paths without symbolic links.
 If Splat names another campaign inside the copy, move that campaign out
 before you try again. If sync emptied its file, restore it before you move it.
-The result offers **Undo add campaign**.
+Starting over or switching to a D&D Beyond import in the same window keeps
+that folder protected. After Splat adds the copy, it offers **Undo add campaign**.
 
 ## D&D Beyond connection
 

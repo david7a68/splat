@@ -122,7 +122,7 @@ fn requirements(entry: &Entry) -> Option<Vec<Reference>> {
     }
 }
 
-/// No other note can tell the two apart: the same names, place, groups, type and date.
+/// Links and mentions still lead to the same note, in the same place and groups.
 fn same_identity(a: &Item, b: &Item) -> bool {
     let fields = |item: &Item, key: &str| {
         let world = item.entry.fields.get("splat_world");
@@ -133,8 +133,6 @@ fn same_identity(a: &Item, b: &Item) -> bool {
         && links::copy_origin(x) == links::copy_origin(y)
         && world::aliases(x) == world::aliases(y)
         && world::link_values(x, "part_of") == world::link_values(y, "part_of")
-        && world::world_type(x) == world::world_type(y)
-        && world::when(x) == world::when(y)
         && ["in", "home"]
             .iter()
             .all(|key| fields(a, key) == fields(b, key))
@@ -710,6 +708,7 @@ impl ContentIndex {
         // One note that moves can change what every other read note leads to.
         let in_place = notes.iter().all(|(at, item)| kept(*at, item));
         let (mut read, mut moved) = (BTreeSet::new(), Vec::new());
+        let mut regroup = false;
         for (at, item) in notes {
             let kept = kept(at, &item);
             let old = at.or(gone).map(|at| &self.items[at]);
@@ -717,9 +716,24 @@ impl ContentIndex {
                 let mut same = self.titled(&item.lower);
                 same.any(|at| self.items[at].is_builtin())
             };
+            // Make NPC note links one new note to a creature already in this campaign.
+            // The creature already shares the NPC's name with any built-in namesake.
+            let library_npc = if at.is_none() && !item.is_note() {
+                match requirements(&item.entry)?.as_slice() {
+                    [] => false,
+                    [Reference::Id(id)]
+                        if files.len() == 1 && self.library_npc(&item.entry, *id) =>
+                    {
+                        true
+                    }
+                    _ => return None,
+                }
+            } else {
+                false
+            };
             if !kept
                 && (!item.in_world()
-                    || builtin(&item)
+                    || (!library_npc && builtin(&item))
                     || item.property_fault().is_some()
                     || old.is_some_and(|old| {
                         old.note != item.note
@@ -733,7 +747,17 @@ impl ContentIndex {
             let at = at.or(gone).unwrap_or(next.items.len());
             read.insert(at);
             if in_place {
-                next.patch(at, item);
+                let old = &self.items[at].entry;
+                let kind = world::world_type(old);
+                let retyped = kind != world::world_type(&item.entry);
+                let reordered = retyped || world::when(old) != world::when(&item.entry);
+                regroup |= reordered;
+                next.patch(at, item, reordered);
+                if retyped {
+                    let mut lists = std::mem::take(&mut next.world_lists);
+                    Arc::make_mut(&mut lists).retype(&next, at, kind);
+                    next.world_lists = lists;
+                }
                 continue;
             }
             if !kept {
@@ -755,7 +779,7 @@ impl ContentIndex {
         }
         if in_place {
             read.retain(|&at| next.items[at].in_world());
-            next.change = Some((self.generation, read.into_iter().collect()));
+            next.change = (!regroup).then(|| (self.generation, read.into_iter().collect()));
             if canvases {
                 // Each link to the canvas has another look now.
                 (next.change, next.link_generation) = (None, next.generation);
@@ -803,6 +827,17 @@ impl ContentIndex {
             fields.contains_key("splat_requires") || fields.values().any(has_link_mapping)
         };
         (!pages.iter().any(resolved)).then_some(pages)
+    }
+
+    fn library_npc(&self, entry: &Entry, id: Uuid) -> bool {
+        let [at] = self.files_with_id(id) else {
+            return false;
+        };
+        let source = &self.items[*at];
+        source.is_private()
+            && source.entry.name == entry.name
+            && world::world_type(entry) == world::WorldType::NPC
+            && self.world_target(entry, "creature") == Some(*at)
     }
 
     /// The place of a changed file, and its new item. A file that is gone has none.
@@ -885,8 +920,11 @@ impl ContentIndex {
                 || entry.fields.contains_key("splat_requires")
                 || old.is_some_and(|old| old.entry.fields.contains_key("splat_requires"))
                 || entry.fields.values().any(has_link_mapping)
-                || requirements(&entry)?
-                    != old.map_or(Some(Vec::new()), |o| requirements(&o.entry))?
+            {
+                return None;
+            }
+            if let Some(old) = old
+                && requirements(&entry)? != requirements(&old.entry)?
             {
                 return None;
             }
@@ -969,7 +1007,7 @@ impl ContentIndex {
     }
 
     /// A change that no other note's words can depend on.
-    fn patch(&mut self, at: usize, item: Item) {
+    fn patch(&mut self, at: usize, item: Item, reordered: bool) {
         let before = self.sources_named(at, &self.items[at]);
         let mut targets: Vec<usize> = before.into_keys().collect();
         let ids = targets.iter().map(|&at| self.items[at].entry.id).collect();
@@ -995,7 +1033,7 @@ impl ContentIndex {
         stories.changed(self, at);
         self.stories = stories;
         if let Some(mut faults) = self.note_faults.take() {
-            faults.changed(at, self);
+            faults.changed(at, self, reordered);
             let _ = self.note_faults.set(faults);
         }
     }

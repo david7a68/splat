@@ -11,6 +11,7 @@ use petgraph::graphmap::DiGraphMap;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use splat::character::campaign_package;
+use splat::content::formats::{DNDBEYOND_CAMPAIGN_ID, DNDBEYOND_CAMPAIGN_NAME};
 use splat::content::list_formats::{Take, Taken, package_words, swap_package_row, take_package};
 use splat::content::package_names::{PackageNames, Registered, known_names};
 pub use splat::content::patch_fields;
@@ -483,15 +484,15 @@ impl PackageCopy {
             }
             fields.push(("splat_name", Some(name.into())));
             fields.push(("splat_namespace", Some(namespace.clone().into())));
-            if kind == "campaign" {
-                fields.push(("splat_dndbeyond_campaign_id", Some(Value::Null)));
-                fields.push(("splat_dndbeyond_campaign_name", Some(Value::Null)));
-            }
-            let mut after = patch_fields(seen, &fields)?;
-            if kind == "campaign" {
+            let after = if kind == "campaign" {
+                fields.push((DNDBEYOND_CAMPAIGN_ID, Some(Value::Null)));
+                fields.push((DNDBEYOND_CAMPAIGN_NAME, Some(Value::Null)));
+                let after = content::formats::patch_model(seen, &fields)?;
                 let old = old_names_after(old_names(entry), &entry.name, name);
-                after = with_old_names(&after, &old)?;
-            }
+                with_old_names(&after, &old)?
+            } else {
+                patch_fields(seen, &fields)?
+            };
             Ok(rename_first_heading(after, &entry.name, name))
         })?;
         Ok(Self {
@@ -1686,7 +1687,11 @@ impl Catalogue {
             private: true,
         });
         for path in &folder.other_campaigns.files {
-            self.foreign_file(campaign, path, "another campaign");
+            if folder.other_campaigns.unidentified(path) {
+                self.file_problem(campaign, path, check_campaign_id(path));
+            } else {
+                self.foreign_file(campaign, path, "another campaign");
+            }
         }
         for entry in folder.entries.iter().cloned() {
             if entry.kind == "package" && !campaign_package::is_manifest(&entry) {
@@ -1726,6 +1731,10 @@ impl Catalogue {
         let beside = beside || campaign_package::in_folder(path);
         let it = if beside { "it" } else { "its folder" };
         let words = format!("{path} is the file of {what}. Move {it} out of this campaign folder.");
+        self.file_problem(campaign, path, words);
+    }
+
+    fn file_problem(&mut self, campaign: &Campaign, path: &str, words: String) {
         self.error_files
             .insert(words.clone(), vec![campaign.path.join(path)]);
         self.errors.push(words);
@@ -2018,6 +2027,10 @@ impl Closure {
     }
 }
 
+fn check_campaign_id(path: &str) -> String {
+    format!("Check splat_id in {path}. Splat cannot identify the campaign.")
+}
+
 fn campaign_manifest(root: &Path, expected: Option<Uuid>) -> Result<Option<Entry>, String> {
     campaign_manifest_in(&*content::read_campaign(root, expected)?, expected)
 }
@@ -2032,6 +2045,11 @@ fn campaign_manifest_in(
         return Err(errors.collect::<Vec<_>>().join("\n"));
     }
     let manifests: Vec<_> = entries.iter().filter(|e| e.kind == "campaign").collect();
+    if manifests.is_empty()
+        && let Some(file) = folder.other_campaigns.unidentified_file()
+    {
+        return Err(check_campaign_id(file));
+    }
     // A campaign can contain another package by mistake. A package outside the
     // campaign's own folder is evidence the chosen parent is not that campaign.
     if expected.is_none() && manifests.len() <= 1 {
@@ -2168,8 +2186,8 @@ pub(crate) fn campaign_metadata(entry: &Entry, root: &Path) -> Result<Campaign, 
         }
         None => Ok(None),
     };
-    campaign.dndbeyond_campaign_id = read("splat_dndbeyond_campaign_id")?;
-    campaign.dndbeyond_campaign_name = read("splat_dndbeyond_campaign_name")?;
+    campaign.dndbeyond_campaign_id = read(DNDBEYOND_CAMPAIGN_ID)?;
+    campaign.dndbeyond_campaign_name = read(DNDBEYOND_CAMPAIGN_NAME)?;
     if let Some(id) = &mut campaign.dndbeyond_campaign_id {
         *id = id
             .parse::<u64>()
@@ -2342,11 +2360,11 @@ impl CampaignDocument {
         let fields = [
             ("splat_name", Some(campaign.name.clone().into())),
             (
-                "splat_dndbeyond_campaign_id",
+                DNDBEYOND_CAMPAIGN_ID,
                 optional(&campaign.dndbeyond_campaign_id),
             ),
             (
-                "splat_dndbeyond_campaign_name",
+                DNDBEYOND_CAMPAIGN_NAME,
                 optional(&campaign.dndbeyond_campaign_name),
             ),
         ];
@@ -4241,6 +4259,50 @@ mod tests {
     }
 
     #[test]
+    fn a_copied_campaign_clears_the_link_in_its_payload() {
+        let (temp, campaign) = temp_campaign(campaign);
+        let file = temp.path().join("Campaign.md");
+        let original = fs::read_to_string(&file).unwrap();
+        let linked = "  splat_dndbeyond_campaign_id: '42'\n  splat_dndbeyond_campaign_name: Winter # guests\n";
+        let clear = linked.replace("'42'", "null").replace("Winter", "null");
+        let text = original
+            .replace("splat_dndbeyond_campaign_id: null\n", "")
+            .replace(
+                "splat_dndbeyond_campaign_name: null\n",
+                &format!("splat_payload:\n{linked}  note: Friday\n"),
+            );
+        fs::write(&file, &text).unwrap();
+        let copy = tempfile::tempdir().unwrap();
+        let other = copy.path().join("Campaign.md");
+        fs::copy(&file, &other).unwrap();
+        let source = CampaignDocument::discover(copy.path()).unwrap().unwrap();
+        assert_eq!(source.dndbeyond_campaign_id.as_deref(), Some("42"));
+        let copy =
+            PackageCopy::write_campaign(&source.path, &source, "Copy", &mut Default::default())
+                .unwrap();
+        let saved = fs::read_to_string(&other).unwrap();
+        assert!(
+            saved.contains(&format!("splat_payload:\n{clear}  note: Friday\n")),
+            "{saved}"
+        );
+        assert!(
+            Entry::parse("Campaign.md", &saved)
+                .unwrap()
+                .flags
+                .is_empty()
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        copy.notes.edits.undo().unwrap();
+        assert_eq!(fs::read_to_string(&other).unwrap(), text);
+        let before = CampaignDocument::load(&campaign).unwrap().campaign;
+        CampaignDocument::save_metadata(&campaign, Some(&before)).unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            text.replace(linked, &clear)
+        );
+    }
+
+    #[test]
     fn campaign_selection_save_preserves_notes() {
         let (temp, campaign) = temp_campaign(campaign);
         let mut doc = CampaignDocument::load(&campaign).unwrap();
@@ -4781,6 +4843,22 @@ mod tests {
         let q = other.id;
         let both = [modules[0].clone(), other];
         for tasks in [
+            "- [ ]x **P**".to_owned(),
+            "- [ ]X `Guide`".to_owned(),
+            "- [x] [Homebrew] [P](P.md)".to_owned(),
+            "- [x] [P]P.md)".to_owned(),
+            "- [x] [P](P.md".to_owned(),
+            "- [x] [P](P.md).".to_owned(),
+            "- [x] [P](P.md) core rules".to_owned(),
+            format!("- x[ ] P ^{package}"),
+            format!("- [ ]X Q ^{package}"),
+            "- X[ ] [[Guide|Q]]".to_owned(),
+            "- [ ]x Guide".to_owned(),
+            "- [x] `P`".to_owned(),
+            "- `[x] Guide`".to_owned(),
+            "- [x] **P".to_owned(),
+            "- [x] Guide**".to_owned(),
+            "- [x] **P*".to_owned(),
             "- [x] P ^not-a-uuid".to_owned(),
             "- [?] P".to_owned(),
             "- [x ] P".to_owned(),
@@ -4798,6 +4876,26 @@ mod tests {
             format!("- [x]] Old name ^{package}"),
             "- [x ] P ^bad".to_owned(),
             "- x] P".to_owned(),
+            format!("- [x] **Q ^{package}**"),
+            "- x[] P".to_owned(),
+            "-[ x] P".to_owned(),
+            r"\- \[x\] P".to_owned(),
+            "- [x] - P".to_owned(),
+            "- **[x] P**".to_owned(),
+            "- **[x]** P".to_owned(),
+            "- [x] **P**".to_owned(),
+            "- [x] [P](P.md)".to_owned(),
+            "- [x] [Guide](splat:p)".to_owned(),
+            "- **[x] P**  ".to_owned(),
+            "**- [x] P**".to_owned(),
+            "- [x] **_P_**".to_owned(),
+            "- *[x]* *P*".to_owned(),
+            "- [x] ==Guide==".to_owned(),
+            "- [x] [x] P".to_owned(),
+            format!("- [x] ^{package}"),
+            "- ~~[x] P~~".to_owned(),
+            "- __[X] [[Guide|Shown]]__".to_owned(),
+            format!("- **[x] Q ^{package}**"),
             "- [x [[Guide]]".to_owned(),
             "- [ x [[Guide]]".to_owned(),
             "- [x]P".to_owned(),
@@ -4896,6 +4994,45 @@ mod tests {
             "- [[Notes]] today".to_owned(),
             "- **See** [Notes](P)".to_owned(),
             "- See [x](P)".to_owned(),
+            "- See [x] P".to_owned(),
+            "- [x] [Homebrew] Monsters".to_owned(),
+            "- [x] Import [Tome](url)".to_owned(),
+            "- Read [P](P.md).".to_owned(),
+            "- [x] Import [P](P.md".to_owned(),
+            "- [x] [Homebrew] Monsters [II]".to_owned(),
+            "- [x] [Homebrew] See [Tome](url).".to_owned(),
+            "- [x] [Homebrew] See [Tome](url)".to_owned(),
+            "- [x] [Homebrew] Monsters (2014)".to_owned(),
+            "- [x] [Homebrew] [DM] Monsters".to_owned(),
+            "- [ ] [Homebrew] [P](P.md)".to_owned(),
+            "- [ ]x **Q**".to_owned(),
+            "- [ ]x `[[Q|P]]`".to_owned(),
+            format!("- [ ]x `Guide` ^{q}"),
+            format!("- [x] [Homebrew] [P](P.md) ^{q}"),
+            format!("- [x] [P]P.md) ^{q}"),
+            "- [ ] [P](P.md".to_owned(),
+            format!("- [x] [P](P.md ^{q}"),
+            format!("- [ ] P ^{package}\n- [x] [P](P.md)."),
+            format!("- x[ ] Guide ^{q}"),
+            format!("- [ ]x P ^{q}"),
+            "- [ ]x [[Q|P]]".to_owned(),
+            format!("- [ ] x P ^{package}"),
+            format!("- `[ ] P` ^{package}"),
+            "- [x] `[[Q|P]]`".to_owned(),
+            "- [x] **Q".to_owned(),
+            "- [ ] [P](P.md)".to_owned(),
+            format!("- [x] [P](P.md) ^{q}"),
+            "- [x] **_[[Q|P]]_**".to_owned(),
+            "- ==[x] Q==  ".to_owned(),
+            "- **[x] [[Q|P]]**".to_owned(),
+            "- [x] **[[Q|P]]**".to_owned(),
+            "- [x] [x] Q".to_owned(),
+            format!("- [x] ^{q}"),
+            "- [x] - [[Q|P]]".to_owned(),
+            format!("- ~~[x] P ^{q}~~"),
+            format!("- [x] **P ^{q}**"),
+            format!("- - [ ] P ^{package}"),
+            format!("- [ ] P ^{package}\n- **[x] Guide**"),
             "- See [[x]] today".to_owned(),
             "- - [ ] P".to_owned(),
             "- - [x] Q".to_owned(),
@@ -4959,6 +5096,31 @@ mod tests {
         for task in ["- (x) P", "- [x] (x) P"] {
             choose(task);
             assert_eq!(review(&routes(&books)).as_ref(), Some(&back), "{task}");
+        }
+
+        // An exact name takes priority over a possible marker or emphasis.
+        for (folder, name) in [
+            ("bold", "**[x] P**"),
+            ("name", "**P**"),
+            ("dash", "- P"),
+            ("title", "[Homebrew] P"),
+            ("markdown", "[P](P.md)"),
+            ("tagged", "[Homebrew] [P](P.md)"),
+            ("target", "[P]P.md)"),
+            ("highlight", "==Guide=="),
+            ("destination", "[P](P.md"),
+            ("inline", "`Guide`"),
+            ("open", "**P"),
+            ("early", "x[ ] P"),
+            ("late", "[ ]x P"),
+        ] {
+            let literal =
+                crate::library::create_module(&root.path().join(folder), name, folder).unwrap();
+            let books = [both[0].clone(), literal];
+            for task in [format!("- {name}"), format!("- [x] {name}")] {
+                choose(&task);
+                assert_eq!(review(&routes(&books)).as_ref(), Some(&back), "{task}");
+            }
         }
 
         // The unavailable entry does not undo a valid direct choice or its requirements.
@@ -5038,6 +5200,29 @@ mod tests {
             review(&routes(&[both[0].clone(), literal])).as_ref(),
             Some(&back)
         );
+
+        // The first letter of a name can touch a clear box.
+        fs::write(
+            &path,
+            fixture(&format!(
+                "splat_id: {package}\nsplat_kind: package\nsplat_name: Xanathar\nsplat_namespace: p\n"
+            )),
+        )
+        .unwrap();
+        let renamed = [crate::library::local_module(folder).unwrap()];
+        choose("- [x] Xanathar");
+        assert!(routes(&renamed).lists("item:needed"));
+        choose("- [ ]Xanathar");
+        let words = fs::read(&manifest).unwrap();
+        let to = routes(&renamed);
+        assert_eq!(review(&to).as_ref(), Some(&back));
+        let applied = apply(&campaign_root, &to, &sheets, &[back]);
+        assert_eq!(applied.lines()[0].outcome, campaign_package::Outcome::Moved);
+        assert_eq!(fs::read(&manifest).unwrap(), words);
+        assert!(
+            matches!(applied.undo(), campaign_package::Undone::Done { faults, .. } if faults.is_empty())
+        );
+        assert_eq!(fs::read(&file).unwrap(), before);
     }
 
     #[test]

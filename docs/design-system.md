@@ -2408,7 +2408,9 @@ With more than one `Campaign.md` that fits, or one in the chosen
 folder that Splat cannot read, Splat names them and changes nothing. For a missing `Campaign.md`, `Write Campaign.md again`
 writes the copy that Splat last read. With no copy, `Write a new Campaign.md` makes one with the default
 packages. Both have Undo. When `Campaign.md` cannot be read, offer `Repair Campaign.md in Library` and
-`Try again`.
+`Try again`. If Splat cannot identify a campaign in a subfolder, keep that folder’s notes separate.
+If the open campaign has no other manifest, name the file and ask the DM to check `splat_id`.
+Offer `Try again` and keep `Rename` blocked until Splat can identify the campaign.
 
 **The choices.** The page opens on the first package. A package row shows the box, the name and the count. The
 box includes the whole package, the name shows its entries. Only a whole package has a full tick and
@@ -2509,8 +2511,19 @@ disabled while the box is off, and keep the last size and level when the DM swit
 on, both numbers must be valid to save.
 
 Say once above the fields why the page is locked. Choices in `Campaign.md` that Splat could not read show above
-both columns, and Save replaces them. When the file changed the same rule after the DM's edit, Save waits for
-`Keep my changes` or Discard. The reason that a house rule note cannot be made stands beside its button.
+both columns, and Save replaces them when it can. If `Rules/Encounter Initiative.md` holds another note,
+has a duplicate ID or cannot be read or repaired, name the affected files. Save keeps the initiative choice
+and the files as they are. The DM can save other settings. An initiative edit keeps the whole draft pending
+until the DM fixes the rule. For an empty file, plain Markdown or another note, ask the DM to restore the
+rule or move the file. For a damaged rule or duplicate ID, point to Library.
+Compare the draft with the rule once Splat can read it again. When the file
+changed the same rule after the DM's edit, Save waits for `Keep my changes` or Discard. The reason that a
+house rule note cannot be made stands beside its button.
+
+If a selected initiative rule has a bad parameter, name the file, the parameter and its value. Keep the
+choice. Show `Unavailable` and dashes in the locked initiative controls. The DM can still change other
+settings. Starting a new fight or carrying over a plan line that can name a fight waits for the repair.
+A saved fight keeps its own initiative and can resume. Show the current choices after the next read.
 
 ### Link and folder
 
@@ -2746,11 +2759,7 @@ The note card menu has **Copy note** (the full Markdown with unsaved edits), **C
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Give the card name or
 the number of cards and count the arrows in the result. Show only the last result for each canvas.
-For a move or a discarded text card draft, put Undo beside **Find a card** or the zoom controls.
-Keep the board’s height and the words on a selected card clear while the DM compares cards in the list.
-The next change to this canvas takes the toolbar Undo away. Keep the discarded draft in
-**Recent actions** without showing its message again.
-When a new note and its
+For a move, put Undo beside **Find a card** or the zoom controls so the board keeps its height. When a new note and its
 card share an Undo, show the creation result once. Keep the separate card Undo after an edit.
 Ctrl+Z and Ctrl+Shift+Z step through the campaign history, including earlier moves on the same board.
 Undo and Redo exchange the whole canvas file. Check each path for the expected words or absence,
@@ -5717,11 +5726,11 @@ apply](#how-settings-apply) for saving.
   then. A name in use gives a warning and no lock. A folder that copies a known campaign offers `Add as a new
   campaign`. Before changing any file, check that the copy holds only the campaign the DM chose and that
   the session and run folders stay inside the copy without symbolic links. If a check fails, name the file
-  or setting and keep the form open. If sync empties a second campaign file, keep protecting its folder
-  even when the DM chooses a different folder in the same form. Release it when the other campaign moves
-  out, the file holds an ordinary note again or the form ends. `Cancel` closes an empty
-  form. After `Discard`, `Undo clear` brings back the name and folder with the same protection. It starts
-  no copy.
+  or setting and keep the form open. If sync empties a second campaign file that Add has seen, protect its
+  folder until the other campaign moves out, an ordinary note replaces the file or the window closes.
+  Keep that protection when the DM chooses another folder, discards the form or starts a D&D Beyond
+  import. An empty file alone does not identify a campaign. `Cancel` closes an empty form. After
+  `Discard`, `Undo clear` brings back the name and folder. It starts no copy.
 - **The first campaign.** Before it, each page that needs a campaign shows one start page without a page header:
   `Welcome to Splat`, what Splat is for, and the form without `Cancel`. The form asks for a name only. `Folder`
   comes with the first letter of the name, or with a folder that the DM chose. Three other ways in stand below

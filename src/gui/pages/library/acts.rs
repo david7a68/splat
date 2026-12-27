@@ -80,13 +80,12 @@ fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Opt
             "Add to fight".into(),
             unsaved.or_else(|| run.add_to_fight_reason(entry)),
         ),
-        None => (
-            Fight::Start(fight),
-            "Start fight".into(),
-            unsaved
-                .or_else(|| app.encounters.plan_blocked().map(str::to_owned))
-                .or_else(|| miscounted(root, entry.id)),
-        ),
+        None => {
+            let waits = unsaved
+                .or_else(|| app.encounters.unplanned_blocked(&fight))
+                .or_else(|| miscounted(root, entry.id));
+            (Fight::Start(fight), "Start fight".into(), waits)
+        }
     })
 }
 

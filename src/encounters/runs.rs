@@ -5,6 +5,7 @@ use crate::encounter_run::{
     CarryHp, Participant as Fighter, Phase, PlanPlace, PlannedGroups, Run, RunFolderFault,
     RunTarget, SETUP_HEADING, SavedRunInfo,
 };
+use crate::encounter_settings::Initiative;
 use snapshot::Again;
 use splat::content::list_formats;
 use splat_session_records::saved_runs::SavedParty;
@@ -34,6 +35,7 @@ enum Fight {
 
 struct Participants {
     folder: PathBuf,
+    initiative: Initiative,
     rows: Vec<(Fighter, u64)>,
     automatic_hp: Vec<(usize, CarryHp)>,
 }
@@ -401,18 +403,30 @@ impl Encounters {
         self.saved_blocked(template)
     }
 
-    fn fight_folder(&self) -> Result<PathBuf, String> {
+    pub fn initiative_blocked(&self) -> Option<&str> {
+        self.snapshot
+            .as_ref()?
+            .options
+            .initiative()
+            .err()
+            .map(|fault| fault.reason.as_str())
+    }
+
+    fn fight_setup(&self) -> Result<(PathBuf, &Initiative), String> {
         if let Some(reason) = self.plan_blocked() {
             return Err(reason.into());
         }
-        self.snapshot
-            .as_ref()
-            .ok_or(STILL_READING)?
-            .runs_directory(self.active.as_ref().ok_or(STILL_READING)?)
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        let initiative = snapshot
+            .options
+            .initiative()
+            .map_err(|fault| fault.reason.clone())?;
+        let folder = snapshot.runs_directory(self.active.as_ref().ok_or(STILL_READING)?)?;
+        Ok((folder, initiative))
     }
 
     pub(super) fn saved_blocked(&self, template: &Template) -> Option<String> {
-        self.fight_folder()
+        self.fight_setup()
             .err()
             .or_else(|| template.start_blocked().map(str::to_owned))
     }
@@ -438,7 +452,7 @@ impl Encounters {
             .snapshot
             .as_ref()
             .is_some_and(|s| s.party().next().is_some());
-        self.fight_folder()
+        self.fight_setup()
             .err()
             .or_else(|| (!party && fight.creature.is_none()).then(|| EMPTY.to_owned()))
     }
@@ -460,7 +474,7 @@ impl Encounters {
     fn new_fight(&self, editor: &Open) -> Result<Fight, String> {
         let draft = editor.draft.as_ref().ok_or(STILL_READING)?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        let folder = self.fight_folder()?;
+        let (folder, initiative) = self.fight_setup()?;
         self.check_draft(editor, draft, true)?;
         if draft.rows.is_empty() {
             return Err(EMPTY.into());
@@ -490,6 +504,7 @@ impl Encounters {
         }
         Ok(Fight::New(Participants {
             folder,
+            initiative: initiative.clone(),
             rows,
             automatic_hp,
         }))
@@ -661,6 +676,7 @@ impl Encounters {
         let entry = draft.entry()?;
         let Participants {
             folder,
+            initiative,
             rows,
             automatic_hp,
         } = roster;
@@ -686,7 +702,7 @@ impl Encounters {
         run.set_plan(place);
         run.set_sides(Sides::from_encounter(&draft.more.sides));
         run.inspiration = options.rules.inspiration();
-        run.configure_storage(campaign.id, &folder, options.rules.initiative.clone())?;
+        run.configure_storage(campaign.id, &folder, initiative)?;
         if draft.more.combat_sync && campaign.dndbeyond_campaign_id.is_some() {
             run.keep_party_synced();
         }

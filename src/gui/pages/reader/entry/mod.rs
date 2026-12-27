@@ -981,7 +981,8 @@ pub(crate) fn quiet_frame(
     };
     Err(format!(
         "{host}: a frame where nothing changed did work over an entry's words, in two frames: \
-         {first:?} and {second:?} ([parse, reading, text, compare, scope, rank, closure, user])"
+         {first:?} and {second:?} \
+         ([parse, reading, text, compare, scope, rank, search row, closure, user, folder note])"
     ))
 }
 

@@ -371,12 +371,52 @@ fn bad_values_are_flagged_where_they_were_written() {
             assert_eq!(entry.fields[folder], "Games");
             assert!(entry.flags.is_empty(), "read {folder}: {:?}", entry.flags);
 
+            let direct = direct.replacen("Games", "Games # location\n  extra: pad", 1);
+            let saved = edit(&direct, folder, |v| *v = "Quay".into());
+            assert_eq!(saved, direct.replacen("Games", "Quay", 1), "{folder}");
+            assert!(parse(&saved).flags.is_empty());
+            let change = [
+                ("splat_name", Some("Haven".into())),
+                (folder, Some("Quay".into())),
+            ];
+            let batch = formats::patch_model(&direct, &change).unwrap();
+            assert_eq!(batch, saved.replacen("Fixture", "Haven", 1));
+            assert_eq!(formats::patch_model(&batch, &change).unwrap(), batch);
+
+            let bare = payload.replacen(&format!("{folder}: Home\n"), "", 1);
+            let cleared = formats::patch_model(&bare, &[(folder, None)]).unwrap();
+            assert!(!parse(&cleared).fields.contains_key(folder));
+            assert!(cleared.contains("Keep this prose."));
+
+            let fenced = format!(
+                "{}\n<!-- splat:yaml path=splat_payload -->\n\n```yaml\n{folder}: Games # location\nextra: pad\n```\n",
+                fixture("campaign")
+            );
+            let saved = edit(&fenced, folder, |v| *v = "Quay".into());
+            assert_eq!(saved, fenced.replacen("Games", "Quay", 1));
+            assert!(parse(&saved).flags.is_empty());
+
             let duplicate = parse(&payload);
             assert_eq!(duplicate.fields[folder], "Home");
             let [flag] = duplicate.flags.as_slice() else {
                 panic!("only the duplicate warning: {:?}", duplicate.flags);
             };
             assert!(flag.message.contains("Duplicate payload field") && flag.message.contains(key));
+            assert_eq!(flag.line, 3, "{folder}");
+            let saved = edit(&payload, folder, |v| *v = "Quay".into());
+            assert_eq!(saved, payload.replacen("Home", "Quay", 1));
+            let why = formats::patch_model(&payload, &[(folder, None)]).unwrap_err();
+            assert!(why.contains(folder) && why.contains("twice"), "{why}");
+            let fenced = fenced.replacen("---\n", &format!("---\n{folder}: Home\n"), 1);
+            let line = fenced
+                .lines()
+                .position(|line| line.ends_with("# location"))
+                .unwrap();
+            let entry = parse(&fenced);
+            assert_eq!(entry.fields[folder], "Home");
+            assert_eq!(entry.flags[0].line, line + 1);
+            let saved = edit(&fenced, folder, |v| *v = "Quay".into());
+            assert_eq!(saved, fenced.replacen("Home", "Quay", 1));
             check(&format!("splat_payload:\n  memo:\n  {row}"), 4);
             check(&format!("memo:\n  splat_payload:\n  {row}"), 4);
         } else {
@@ -411,6 +451,115 @@ fn bad_values_are_flagged_where_they_were_written() {
             .iter()
             .any(|w| w.message.contains("splat_odd_folder"))
     );
+    for key in [
+        "splat_weigh_for_characters",
+        "splat_weigh_for_level",
+        "splat_dndbeyond_campaign_id",
+        "splat_dndbeyond_campaign_name",
+    ] {
+        let root = fixture("campaign").replacen("---\n", &format!("---\n{key}: 4\n"), 1);
+        let row = format!("'{key}': 2 # duplicate");
+        let front = format!("splat_payload:\n  memo: |\n    {key}: 1\n  {row}\n");
+        let marked = format!(
+            "{root}\n> <!-- splat:yaml path=splat_payload -->\n>\n> ```yaml\n> other: {{{key}: 1}}\n> {row}\n> ```\n"
+        );
+        for text in [root.replacen("---\n", &format!("---\n{front}"), 1), marked] {
+            let entry = parse(&text);
+            assert_eq!(entry.fields[key], 4);
+            let [flag] = entry.flags.as_slice() else {
+                panic!("expected one warning for {key}: {:?}", entry.flags);
+            };
+            assert!(flag.message.contains("Duplicate payload field") && flag.message.contains(key));
+            assert_eq!(
+                flag.line,
+                text.lines().position(|l| l.ends_with(&row)).unwrap() + 1
+            );
+            let saved = edit(&text, key, |v| *v = 6.into());
+            assert_eq!(
+                saved,
+                text.replace(&format!("{key}: 4"), &format!("{key}: 6"))
+            );
+            assert!(formats::patch_model(&text, &[(key, None)]).is_err());
+            let why = formats::patch_model(&saved, &[(key, None)]).unwrap_err();
+            assert!(why.contains(key) && why.contains("twice"), "{why}");
+        }
+    }
+}
+
+#[test]
+fn campaign_settings_stay_in_the_payload_that_supplied_them() {
+    let root = fixture("campaign");
+    let validate = |rows: &str| {
+        let text = root.replacen("---\n", &format!("---\n{rows}"), 1);
+        let report = super::validate(&[parse(&text)]);
+        assert!(report.errors.is_empty(), "{report:?}");
+        report.warnings
+    };
+    assert!(validate("").is_empty());
+    for (part, other, most) in [("characters", "level", 10), ("level", "characters", 20)] {
+        let key = format!("splat_weigh_for_{part}");
+        let base = format!("splat_weigh_for_{other}: 1\n");
+        let with = |value: &str| format!("{base}splat_payload:\n  {key}: {value}\n");
+        assert!(validate(&with(&most.to_string())).is_empty());
+        let over = (most + 1).to_string();
+        for value in ["", "0", &over, "four", "2.5", "null"] {
+            let (rows, problem) = if value.is_empty() {
+                (base.clone(), "missing")
+            } else {
+                (with(value), "invalid")
+            };
+            let warnings = validate(&rows);
+            let [warning] = warnings.as_slice() else {
+                panic!("expected one warning for {rows:?}, got {warnings:?}");
+            };
+            assert_eq!(warning.path, "Note.md");
+            assert!(
+                warning.message.contains(&format!("“{key}” is {problem}")),
+                "{warning:?}"
+            );
+            assert!(
+                warning.message.contains(&format!("1 to {most}")),
+                "{warning:?}"
+            );
+        }
+    }
+    let party = "splat_weigh_for_characters: 4\nsplat_weigh_for_level: 3\n";
+    let data = format!("{party}memo: 'Friday' # the guests\n");
+    let indented = data.lines().map(|l| format!("  {l}\n")).collect::<String>();
+    let front = root.replacen("---\n", &format!("---\nsplat_payload:\n{indented}"), 1);
+    let marked = format!("{root}\n<!-- splat:yaml path=splat_payload -->\n\n```yaml\n{data}```\n");
+    for text in [front, marked]
+        .into_iter()
+        .flat_map(|text| [text.replace(" # the guests", ""), text])
+    {
+        let changes = [
+            ("splat_weigh_for_characters", Some(5.into())),
+            ("splat_weigh_for_level", Some(6.into())),
+        ];
+        let saved = formats::patch_model(&text, &changes).unwrap();
+        let expected = text
+            .replace("characters: 4", "characters: 5")
+            .replace("level: 3", "level: 6");
+        assert_eq!(saved, expected);
+        let report = super::validate(&[parse(&saved)]);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .all(|w| !w.message.contains("splat_weigh_for")),
+            "{report:?}"
+        );
+        let remove = changes.map(|(key, _)| (key, None));
+        let cleared = formats::patch_model(&saved, &remove).unwrap();
+        let kept: String = text
+            .split_inclusive('\n')
+            .filter(|l| !l.contains("splat_weigh_for"))
+            .collect();
+        assert_eq!(cleared, kept);
+        let comment = text.replace("level: 3", "level: 3 # until spring");
+        let why = formats::patch_model(&comment, &remove).unwrap_err();
+        assert!(why.contains("# until spring"), "{why}");
+    }
 }
 
 #[test]

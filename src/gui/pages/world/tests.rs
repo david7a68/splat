@@ -594,6 +594,153 @@ fn world_list_and_new_npc() {
 }
 
 #[test]
+fn world_opens_its_new_note_after_a_failed_read() {
+    first_words_after_a_failed_read(super::reader::Host::World, ManifestChange::BeforeForm);
+}
+
+#[test]
+fn lookup_opens_its_new_note_after_a_failed_read() {
+    first_words_after_a_failed_read(super::reader::Host::Lookup, ManifestChange::BeforeForm);
+}
+
+#[test]
+fn world_opens_its_new_note_when_sync_replaces_the_open_folder() {
+    first_words_after_a_failed_read(super::reader::Host::World, ManifestChange::WithFormOpen);
+}
+
+#[test]
+fn world_opens_its_new_note_before_the_next_read() {
+    first_words_after_a_failed_read(super::reader::Host::World, ManifestChange::BeforeCheck);
+}
+
+#[test]
+fn lookup_opens_its_new_note_before_the_next_read() {
+    first_words_after_a_failed_read(super::reader::Host::Lookup, ManifestChange::BeforeCheck);
+}
+
+#[derive(PartialEq)]
+enum ManifestChange {
+    BeforeForm,
+    WithFormOpen,
+    BeforeCheck,
+}
+
+fn first_words_after_a_failed_read(host: super::reader::Host, sync: ManifestChange) {
+    use super::reader::Host;
+    let (page, folder, name) = match host {
+        Host::World => ("world", "Notes", "Wind beacon"),
+        Host::Lookup => ("lookup", "NPCs", "Zzyzx Qwerty"),
+    };
+    let when = match sync {
+        ManifestChange::BeforeForm => "failed-read",
+        ManifestChange::WithFormOpen => "failed-during-create",
+        ManifestChange::BeforeCheck => "before-check",
+    };
+    let label = format!("{page}-{when}");
+    let mut shell = world(&label, default_size());
+    let campaign = shell.campaign();
+    let file = campaign.path.join(format!("{folder}/{name}.md"));
+    let manifest = campaign.path.join("Campaign.md");
+    let own = read_note(&manifest);
+    let other = own.replace(&campaign.id.to_string(), &Uuid::from_u128(42).to_string());
+    let failed = |shell: &mut Shell| {
+        assert!(shell.read_app(|app| {
+            app.lookup
+                .error
+                .as_deref()
+                .is_some_and(|why| why.contains("different ID"))
+        }));
+    };
+    let replace = |shell: &mut Shell| {
+        std::fs::write(&manifest, &other).unwrap();
+        if sync == ManifestChange::BeforeCheck {
+            assert!(shell.read_app(|app| matches!(
+                app.lookup.index_read(),
+                crate::lookup::IndexRead::Current
+            )));
+        } else {
+            shell.update_app(|app| app.lookup.check_files());
+            shell.settle();
+            failed(shell);
+        }
+    };
+    if sync == ManifestChange::BeforeForm {
+        replace(&mut shell);
+    }
+    let create = match host {
+        Host::World => {
+            shell.press("ctrl-n");
+            shell.type_text(name);
+            "Create note".to_owned()
+        }
+        Host::Lookup => {
+            shell.press("ctrl-k");
+            shell.type_text(name);
+            shell.press("enter");
+            shell.expect_words(&format!("No entries or notes match “{name}”."));
+            format!("New NPC “{name}”")
+        }
+    };
+    if sync != ManifestChange::BeforeForm {
+        replace(&mut shell);
+    }
+    shell.click(&create);
+    shell.settle();
+    let id = note_id(&mut shell, name);
+    let writing = shell.update(|root, window, cx| host.jump(root).writing(window, cx));
+    assert_eq!(
+        writing,
+        Some((campaign.id, id)),
+        "the new note takes the caret"
+    );
+    shell.capture(&format!("{label}__01-new-note__1200x800"));
+    if sync == ManifestChange::BeforeCheck {
+        shell.update_app(|app| app.lookup.check_files());
+        shell.settle();
+    }
+    failed(&mut shell);
+    shell.expect_creation_draft(&label, &file, id, &own, &other);
+}
+
+impl Shell {
+    pub(crate) fn expect_creation_draft(
+        &mut self,
+        label: &str,
+        file: &Path,
+        id: Uuid,
+        own: &str,
+        other: &str,
+    ) {
+        let campaign = self.campaign();
+        let manifest = campaign.path.join("Campaign.md");
+        let initial = read_note(file);
+
+        // The next save still checks who owns the note.
+        let words = "Meet at the ford.";
+        self.insert_text(words);
+        self.update_and_notify(|root| root.app.world_notes.save_pending());
+        self.settle();
+        self.expect_contains("Campaign.md belongs to another campaign");
+        self.expect_unclipped("Retry save");
+        let kept = self.read_app(|app| app.world_notes.words(campaign.id, id).unwrap());
+        assert!(kept.contains(words), "{kept:?}");
+        expect_disk(file, &initial, "the new file stays as written");
+        expect_disk(&manifest, other, "the other campaign stays intact");
+        self.capture(&format!("{label}__02-held-draft__1200x800"));
+
+        std::fs::write(&manifest, own).unwrap();
+        self.click("Retry save");
+        let saved = read_note(file);
+        assert!(saved.contains(words), "a retry can save the draft");
+        self.press("f5");
+        self.settle();
+        assert!(self.read_app(|app| app.lookup.error.is_none()));
+        expect_disk(file, &saved, "the saved text survives a reload");
+        expect_disk(&manifest, own, "the restored campaign stays intact");
+    }
+}
+
+#[test]
 fn world_location_folds_keep_the_list_in_place() {
     let mut shell = Shell::with_size("world-location-folds", Seed::Campaign, default_size());
     for i in 0..20 {

@@ -163,6 +163,34 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         format!("{:#?}", groups.collect::<Vec<_>>()),
     );
     all.insert("choices".into(), format!("{:?}", index.world_choices));
+    let lists = &index.world_lists;
+    for (name, choices) in [
+        ("members", &lists.members),
+        ("parents", &lists.parents),
+        ("places", &lists.places),
+        ("groups offered", &lists.groups),
+    ] {
+        let matches = choices.find("", &[]);
+        let offered = choices.rows(&matches, 0..matches.len());
+        all.insert(name.into(), format!("{offered:?}"));
+    }
+    for op in [filters::Op::In, filters::Op::Type] {
+        let choices = index.filter_options(op);
+        let matches = choices.find("", &[]);
+        let offered = choices.rows(&matches, 0..matches.len());
+        let labels = offered.iter().map(|row| &row.words).collect::<Vec<_>>();
+        all.insert(format!("filter {op:?}"), format!("{labels:?}"));
+    }
+    let types = lists.custom_types();
+    let matches = types.find("", &[]);
+    let offered = types.rows(&matches, 0..matches.len());
+    let folder = index.type_folder(&world::WorldType::from_words("district"));
+    let own = world::is_own_template(index, "district");
+    let parts = (lists.places.first_len(), lists.groups.first_len());
+    all.insert(
+        "types".into(),
+        format!("{offered:?} {folder:?} {own} {parts:?}"),
+    );
     let wanted = checks
         .requests()
         .iter()
@@ -179,7 +207,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
     let mut errors = index.errors.clone();
     errors.sort();
     all.insert("errors".into(), errors.join("\n"));
-    let faults = paths(index, index.note_faults().listed());
+    let faults = paths(index, index.notes_to_fix().iter().copied());
     all.insert("faults".into(), format!("{faults:?}"));
     for words in words {
         let mut found = paths(index, index.search(words));
@@ -200,7 +228,12 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
         let (dir, campaign) = campaign_with(&[]);
         let middle = count / 2;
         let note = |n: usize, status: &str, tag: &str| {
-            let fields = format!("type: npc\nstatus: {status}\ntags: [coast, {tag}]");
+            let kind = if n.is_multiple_of(2) {
+                "npc"
+            } else {
+                "location"
+            };
+            let fields = format!("type: {kind}\nstatus: {status}\ntags: [coast, {tag}]");
             world_file(
                 Uuid::from_u128(n as u128 + 1),
                 &format!("Keeper {n}"),
@@ -220,7 +253,8 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
         let walks = folders_walked();
         let notes = FACT_NOTES.get();
         let visits = FACT_VISITS.get();
-        let after = before.followed(&[path].into()).unwrap();
+        let changed = [path.clone()].into();
+        let after = before.followed(&changed).unwrap();
         let visits = FACT_VISITS.get() - visits;
         assert_eq!(folders_walked(), walks);
         assert_eq!(after.last_full_read, before.last_full_read);
@@ -246,7 +280,8 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
         };
         for (index, changed) in [(&before, false), (&after, true)] {
             let n = usize::from(changed);
-            check(index, Facet::WorldType, "NPC", count, true);
+            check(index, Facet::WorldType, "NPC", count / 2, true);
+            check(index, Facet::WorldType, "Location", count / 2, false);
             check(index, Facet::WorldStatus, "Missing", count - n, !changed);
             check(index, Facet::WorldStatus, "Found", n, changed);
             check(index, Facet::WorldTag, "Coast", count, true);
@@ -259,6 +294,29 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
             );
             check(index, Facet::WorldTag, "Bridge", n, changed);
         }
+
+        // Both type lists were read above. Moving a note must refresh both, in this snapshot only.
+        let typed = note(middle, "Found", "bridge").replace("type: npc", "type: location");
+        put(dir.path(), &path, &typed);
+        let names = matching::NAMES_TESTED.get();
+        let notes = FACT_NOTES.get();
+        let moved = after.followed(&changed).unwrap();
+        let tested = matching::NAMES_TESTED.get() - names;
+        eprintln!("picker labels read for one type change at {count} notes: {tested}");
+        assert!(
+            tested < 128,
+            "picker labels read for one type change at {count} notes: {tested}"
+        );
+        assert_eq!(folders_walked(), walks);
+        assert_eq!(moved.last_full_read, after.last_full_read);
+        assert_eq!(FACT_NOTES.get() - notes, 1);
+        assert!(Arc::ptr_eq(&after.tables, &moved.tables));
+        assert!(Arc::ptr_eq(&after.mention_matcher, &moved.mention_matcher));
+        assert_eq!(moved.changed_since(after.generation()), None);
+        check(&after, Facet::WorldType, "NPC", count / 2, true);
+        check(&after, Facet::WorldType, "Location", count / 2, false);
+        check(&moved, Facet::WorldType, "NPC", count / 2 - 1, false);
+        check(&moved, Facet::WorldType, "Location", count / 2 + 1, true);
         visits
     });
     eprintln!("fact visits at 128 and 20,000: {work:?}");
@@ -347,6 +405,10 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let (moved, asked) = ("Piers/Lost Pier.md", "Notes/Open.md");
     let (ago, gone) = ("  when: 9 years ago", String::new);
     let found = "  status: Found\n  in: '[[Old Mill]]'";
+    let retyped = |kind: &str| {
+        let body = rook("Rook", found).replace("type: npc", &format!("type: {kind}"));
+        format!("{body}\n## Reminders\n\n- [[Old Mill]]: Check the mill.\n")
+    };
     let prompted = "  when: 3 years ago\n  participants: ['[[Rook]]']\n  relationships: ['Prompted [[Storm]]']";
     let joined = "  when: 3 years ago\n  participants: ['[[Harbour]]']";
     let boats = "Boats.\n\n## Market\n\nFish.\n";
@@ -377,6 +439,12 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             mill("Barrels.\n\n## Cellar\n\nAsk [[Rook]].\n"),
         ),
         ("a status", at, rook("Rook", found)),
+        ("type location", at, retyped("location")),
+        ("type district", at, retyped("district")),
+        ("type faction", at, retyped("faction")),
+        ("type organization", at, retyped("organization")),
+        ("type storyline", at, retyped("storyline")),
+        ("type npc", at, rook("Rook", found)),
         ("relations", raids, raid(prompted)),
         ("other relations", raids, raid(joined)),
         ("a date", raids, raid(ago)),
@@ -486,6 +554,22 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
                 assert_ne!(sunstone_in(&sources).link, sunstone_in(&loot).link)
             }
             _ => {}
+        }
+        if what.starts_with("type ") || matches!(what, "a date" | "a loose date") {
+            assert!(
+                Arc::ptr_eq(&index.tables, &next.tables),
+                "{what}: the names stay"
+            );
+            assert!(
+                Arc::ptr_eq(&index.mention_matcher, &next.mention_matcher),
+                "{what}: the matcher stays"
+            );
+            assert_eq!(
+                next.changed_since(index.generation()),
+                None,
+                "{what}: regroup the list"
+            );
+            assert!(Arc::ptr_eq(&sources, &loot), "{what}: loot stays");
         }
         let (followed, loaded) = (facts(&next, &words), facts(&fresh, &words));
         for (key, expected) in &loaded {
@@ -607,6 +691,28 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     assert!(followed.template_hints.previews["npc"].is_ok());
     assert_eq!(followed.last_full_read, external.last_full_read);
     assert_eq!(followed.errors, external.errors);
+
+    // A new Library NPC needs only its campaign creature, even with a built-in namesake.
+    let path = "Creatures/Aboleth.md";
+    let (_dir, campaign) = campaign_with(&[(path, &creature("Aboleth", ""))]);
+    crate::content_workspace::CampaignDocument::save_metadata(&campaign, None).unwrap();
+    let before = load(&campaign);
+    let source = before.at_path(path).unwrap();
+    let made = world::make_npc_note(&campaign, Some(&before), &before.items[source].entry).unwrap();
+    let next = before.followed(&[made.relative].into()).unwrap();
+    assert_eq!(
+        next.last_full_read, before.last_full_read,
+        "the NPC needs no full read"
+    );
+    let npc = &next.items[next.position(made.id).unwrap()].entry;
+    assert_eq!(next.world_target(npc, "creature"), Some(source));
+    let built_in = next
+        .titled("aboleth")
+        .find(|&at| next.items[at].is_builtin())
+        .unwrap();
+    assert_eq!(next.items[built_in].source_label(), Some(BUILTIN_SHORT));
+    let words = ["aboleth", "type:npc"];
+    assert_eq!(facts(&next, &words), facts(&load(&campaign), &words));
 }
 
 #[test]

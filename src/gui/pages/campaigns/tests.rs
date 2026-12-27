@@ -117,6 +117,53 @@ fn link_and_folder() {
 }
 
 #[test]
+fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
+    use std::fs;
+
+    let mut shell = Shell::new("campaign-admin", Seed::Campaign);
+    let active = shell.campaign();
+    let file = active.path.join("Campaign.md");
+    let admin = active.path.join("Admin/Campaign.md");
+    let original = fs::read_to_string(&file).unwrap();
+    fs::create_dir(admin.parent().unwrap()).unwrap();
+    fs::write(
+        &admin,
+        original.replacen(&active.id.to_string(), "broken", 1),
+    )
+    .unwrap();
+    fs::remove_file(&file).unwrap();
+
+    let mut shell = shell.reopen("campaign-admin");
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    shell.capture("campaign-admin__01-packages__1200x800");
+    let write = shell.has_target("id:content-write-campaign");
+    shell.click("Link and folder");
+    shell.capture("campaign-admin__02-link__1200x800");
+    let missing = shell.shows_text("Campaign.md missing");
+    shell.click("Rename");
+    shell.expect_no_target(
+        &format!("id:campaign-name-{}", active.id),
+        "a rename needs a readable campaign ID",
+    );
+    shell.click("id:nav-settings");
+    shell.capture("campaign-admin__03-settings__1200x800");
+    assert!(!write, "Packages offered to write a second manifest");
+    assert!(!missing, "Link and folder called the file missing");
+    shell.expect_contains("Admin/Campaign.md");
+    assert!(!shell.shows_text("Campaign.md missing"));
+    shell.click_through(&["Campaign", "Packages"]);
+    shell.expect_campaign_content();
+    shell.expect_contains("Admin/Campaign.md");
+    shell.expect_unclipped("Try again");
+    fs::write(&admin, original).unwrap();
+    shell.click("Try again");
+    shell.expect_campaign_content();
+    shell.expect_no_target("Try again", "the repaired manifest now loads");
+    assert!(!file.exists());
+}
+
+#[test]
 fn a_linked_session_folder_needs_a_choice() {
     let mut shell = Shell::sized("session-folder-link", Seed::Campaign, 960., 640.);
     let campaign = shell.campaign();
@@ -771,7 +818,99 @@ fn fallback_party_numbers_survive_a_restart() {
     shell.click_through(&["Campaign", "Rules and runs"]);
     run_settings_read(&mut shell);
     assert!(shell.shows_text("Enter a whole number."));
+    shell.click("Discard");
+    let duplicate = saved.replacen(
+        "---\n",
+        "---\nsplat_payload:\n  splat_weigh_for_level: 8\n",
+        1,
+    );
+    std::fs::write(&path, &duplicate).unwrap();
+    shell = shell.reopen("fallback-party");
+    shell.click_through(&["Campaign", "Rules and runs"]);
+    run_settings_read(&mut shell);
+    shell.click(toggle);
+    shell.press("ctrl-s");
+    assert_eq!(text(), duplicate);
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    shell.expect_contains("Campaign.md");
+    shell.expect_contains("splat_weigh_for_level");
+    shell.expect_contains("twice");
+    shell.capture("fallback-party__02-duplicate-level__1200x800");
 }
+
+#[test]
+fn a_bad_selected_rule_keeps_the_party_editable() {
+    let name = "selected-initiative";
+    let mut shell = campaign(name);
+    shell.click("Rules and runs");
+    run_settings_read(&mut shell);
+    shell.click_through(&[
+        "Use a fallback party",
+        "Roll NPC initiative",
+        "Individually",
+        "Save run settings",
+    ]);
+    let path = shell.campaign().path;
+    let manifest = path.join("Campaign.md");
+    let rule = path.join("Rules/Encounter Initiative.md");
+    let right = std::fs::read_to_string(&rule).unwrap();
+    for (field, wrong, level, capture) in [
+        (
+            "within_group",
+            right.replace("within_group: controller", "within_group: later"),
+            2,
+            "selected-initiative__01-order__1200x800",
+        ),
+        (
+            "parameters",
+            right.replace("parameters:", "settings:"),
+            3,
+            "selected-initiative__02-parameters__960x640",
+        ),
+    ] {
+        assert_ne!(wrong, right);
+        let before = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&rule, &wrong).unwrap();
+        shell = shell.reopen(name);
+        shell.click_through(&["Campaign", "Rules and runs"]);
+        assert!(shell.poll_until(200, |s| !s.read_app(|app| app.encounters.busy())));
+        shell.settle();
+        if field == "parameters" {
+            shell.resize(960.0, 640.0);
+        }
+        shell.expect_contains("Rules/Encounter Initiative.md");
+        shell.expect_contains(field);
+        if field == "within_group" {
+            shell.expect_contains("later");
+        }
+        assert!(!shell.has_text(|s| s.contains("default") || s.contains("Save replaces")));
+        shell.expect_contains("Unavailable");
+        shell.expect_unclipped("Roll NPC initiative");
+        shell.expect_unclipped("Use a fallback party");
+        shell.expect_unclipped("Save run settings");
+        shell.capture(capture);
+        shell.click("Break initiative ties in roster order");
+        assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+        shell.replace_in("Level", &level.to_string());
+        shell.press("ctrl-s");
+        let saved = before.replace(
+            &format!("splat_weigh_for_level: {}", level - 1),
+            &format!("splat_weigh_for_level: {level}"),
+        );
+        assert_ne!(before, saved);
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), saved);
+        assert_eq!(std::fs::read_to_string(&rule).unwrap(), wrong);
+        assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+        shell.expect_contains(field);
+        std::fs::write(&rule, &right).unwrap();
+        shell.focus_window_again();
+        shell.expect_contains("Individually");
+        assert!(!shell.has_text(|s| s.contains("Rules/Encounter Initiative.md")));
+        let form = shell.read_app(|app| app.encounters.run_form().unwrap());
+        assert_eq!(form.weigh_for, Some((4, level)));
+    }
+}
+
 #[test]
 fn rules_and_runs_discard_and_undo() {
     let mut shell = campaign("campaign-rules");
@@ -934,6 +1073,85 @@ fn rules_and_runs_discard_and_undo() {
     assert!(manifest.contains("splat_encounter_folder: Combat/Encounters"));
     assert!(manifest.contains("splat_group_folder: Combat/Groups"));
     assert!(campaign.path.join("Encounters/Bridge Ambush.md").is_file());
+    // Sync damaged the opening line while the DM was changing the grouping.
+    shell.click_through(&["Rules and runs", "Roll NPC initiative", "Individually"]);
+    let right = std::fs::read_to_string(&rule).unwrap();
+    let plain = format!("x{right}");
+    std::fs::write(&rule, &plain).unwrap();
+    shell.update_and_notify(|root| {
+        root.app
+            .encounters
+            .refresh_now(&campaign, root.app.campaigns.modules())
+    });
+    shell.capture("campaign-rules__06b-plain-initiative__1200x800");
+    shell.expect_contains("Rules/Encounter Initiative.md");
+    shell.expect_no_target("Keep my changes", "the rule cannot be compared yet");
+    shell.expect_contains("Restore the rule or move the file");
+    shell.press("ctrl-s");
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(std::fs::read_to_string(&rule).unwrap(), plain);
+    shell.click("Discard");
+    assert!(!shell.has_text(|words| words.contains("Save replaces")));
+    shell.click("Link and folder");
+    std::fs::write(&rule, &right).unwrap();
+    // A duplicate prevents an initiative edit, but the party can still be saved.
+    let copy = campaign.path.join("Rules/Initiative copy.md");
+    let original = std::fs::read(&rule).unwrap();
+    std::fs::write(&copy, &original).unwrap();
+    shell.update_and_notify(|root| {
+        root.app
+            .encounters
+            .refresh_now(&campaign, root.app.campaigns.modules())
+    });
+    shell.click("Rules and runs");
+    run_settings_read(&mut shell);
+    shell.click("Use a fallback party");
+    shell.click("Save run settings");
+    run_settings_read(&mut shell);
+    assert_eq!(std::fs::read(&rule).unwrap(), original);
+    assert_eq!(std::fs::read(&copy).unwrap(), original);
+    let saved = std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap();
+    assert!(saved.contains("splat_weigh_for_level: 1\n"));
+    shell.expect_contains("Rules/Encounter Initiative.md");
+    shell.expect_contains("Rules/Initiative copy.md");
+    shell.capture("campaign-rules__07-duplicate-initiative__1200x800");
+    shell.resize(960.0, 640.0);
+    shell.click(both[0]);
+    shell.press("ctrl-s");
+    shell.expect_unclipped("Save run settings");
+    shell.capture("campaign-rules__08-initiative-waits__960x640");
+    assert!(shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(std::fs::read(&rule).unwrap(), original);
+    assert_eq!(
+        std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap(),
+        saved
+    );
+    shell.click("Discard");
+    std::fs::remove_file(&copy).unwrap();
+    let guest = crate::library::note_text("Guest", "world", None);
+    std::fs::write(&rule, &guest).unwrap();
+    shell.update_and_notify(|root| {
+        root.app
+            .encounters
+            .refresh_now(&campaign, root.app.campaigns.modules())
+    });
+    shell.expect_contains("Rules/Encounter Initiative.md");
+    shell.expect_contains("another note");
+    assert!(!shell.has_text(|words| words.contains("Save replaces")));
+    shell.click("Use a fallback party");
+    shell.press("ctrl-s");
+    run_settings_read(&mut shell);
+    assert!(!shell.read_app(|app| app.encounters.settings_unsaved()));
+    assert_eq!(std::fs::read_to_string(&rule).unwrap(), guest);
+    let kept: String = saved
+        .split_inclusive('\n')
+        .filter(|l| !l.starts_with("splat_weigh_for_"))
+        .collect();
+    assert_eq!(
+        std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap(),
+        kept
+    );
+    shell.capture("campaign-rules__09-other-note__960x640");
 }
 
 #[test]

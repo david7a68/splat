@@ -5,12 +5,12 @@ pub mod body;
 #[path = "note_draft/headings.rs"]
 pub mod headings;
 
-use crate::file_act::{self, Refusal, WriteUndo, Wrote, write_guarded};
+use crate::file_act::{self, WriteUndo, Wrote, write_guarded};
 use crate::file_batch::Print;
 pub use crate::file_batch::not_saved_because;
 use crate::note_editor::{floor_boundary, history::BodyRevision, normalise_line_endings};
 pub use body::NoteBody;
-use splat_campaign::campaign::CampaignFiles;
+use splat_campaign::campaign::{CampaignFiles, NoteAccessError};
 use splat_content::file_fault::FileFault;
 use std::{
     fs, io,
@@ -66,7 +66,7 @@ pub enum DraftState {
     },
     Missing {
         moved_to: Option<PathBuf>,
-        save_again_error: Option<String>,
+        problem: Option<Failure>,
     },
     Failed(Failure),
 }
@@ -74,13 +74,14 @@ pub enum DraftState {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Failure {
     Read(String),
+    FolderGone(String),
     Write(String),
 }
 
 impl DraftState {
     pub const MISSING: Self = Self::Missing {
         moved_to: None,
-        save_again_error: None,
+        problem: None,
     };
 
     pub fn is_conflict(&self) -> bool {
@@ -93,6 +94,9 @@ impl DraftState {
 }
 
 pub trait NoteFile: Clone {
+    /// The editor offers to save a missing draft as a new file or discard it.
+    const CAN_RECREATE: bool = false;
+
     fn split<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)>;
 
     fn join(&self, head: &str, text: &str) -> String {
@@ -116,6 +120,7 @@ pub enum Refused {
     Missing(String),
     OtherNote,
     Unreadable(String),
+    FolderRead(String),
     NotSaved(String),
 }
 
@@ -130,7 +135,10 @@ impl Refused {
         match self {
             Self::Changed => crate::library::NOTE_CHANGED.into(),
             Self::OtherNote => OTHER_NOTE.into(),
-            Self::Missing(words) | Self::Unreadable(words) | Self::NotSaved(words) => words,
+            Self::Missing(words)
+            | Self::Unreadable(words)
+            | Self::FolderRead(words)
+            | Self::NotSaved(words) => words,
         }
     }
 }
@@ -439,17 +447,34 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     fn read_file(&mut self) -> Result<OnDisk, Refused> {
-        if let Err(why) = self.check_owner() {
-            // An absent root stops the ownership check before the idle save
-            // sees a missing file. Keep waiting through later disk checks.
-            if (self.autosaves() || self.state.is_missing())
-                && let Some(root) = self.root()
-                && self.path.starts_with(root)
-                && matches!(root.try_exists(), Ok(false))
-            {
-                return Err(Refused::Missing(why));
+        if let Some(campaign) = &self.campaign
+            && let Err(error) = campaign.note_access(&self.path)
+        {
+            // Keep Discard while the file is still missing, even under a new
+            // owner. A pending save can wait for the folder to be readable.
+            let check = match error {
+                _ if self.state.is_missing() => &self.path,
+                NoteAccessError::Read(_) if self.autosaves() || self.waits_for_file() => {
+                    &campaign.root
+                }
+                _ => return Err(Refused::NotSaved(error.words())),
+            };
+            if matches!(check.try_exists(), Ok(false)) {
+                return Err(Refused::Missing(error.words()));
             }
-            return Err(Refused::NotSaved(why));
+            return Err(match error {
+                NoteAccessError::Read(why) => Refused::FolderRead(why),
+                NoteAccessError::Refused(why) => Refused::NotSaved(why),
+            });
+        }
+        // An owner can accept a path even when a nested folder is gone.
+        if let DraftState::Missing { problem, .. } = &mut self.state {
+            let folder = self.path.parent();
+            problem.take_if(|failure| match failure {
+                Failure::Read(_) => true,
+                Failure::FolderGone(_) => folder.is_some_and(|dir| fs::read_dir(dir).is_ok()),
+                Failure::Write(_) => false,
+            });
         }
         let read = OnDisk::read(&self.file, &self.path, self.owner);
         if matches!(read, Err(Refused::OtherNote)) && !self.base.displaced {
@@ -484,7 +509,19 @@ impl<F: NoteFile> FileDraft<F> {
             Refused::Missing(_) | Refused::OtherNote => self.gone(),
             // A refused reload leaves the same comparison and both sets of words.
             Refused::NotSaved(_) if self.state.is_conflict() => {}
+            // The first save can see the replacement folder before it sees a gap.
+            Refused::NotSaved(why)
+                if F::CAN_RECREATE
+                    && self.can_save()
+                    && matches!(self.path.try_exists(), Ok(false)) =>
+            {
+                self.state = DraftState::Missing {
+                    moved_to: None,
+                    problem: Some(Failure::Read(why)),
+                };
+            }
             Refused::NotSaved(why) => self.state = DraftState::Failed(Failure::Write(why)),
+            Refused::FolderRead(why) => self.state = DraftState::Failed(Failure::Read(why)),
             why => {
                 let mut words = why.words();
                 if !words.starts_with("Not saved. ") {
@@ -495,7 +532,7 @@ impl<F: NoteFile> FileDraft<F> {
         }
     }
 
-    pub fn gone(&mut self) {
+    fn gone(&mut self) {
         if !self.state.is_missing() {
             self.state = DraftState::MISSING;
         }
@@ -511,10 +548,13 @@ impl<F: NoteFile> FileDraft<F> {
     }
 
     pub fn problem(&self) -> Option<String> {
-        match &self.state {
-            DraftState::Failed(Failure::Read(words) | Failure::Write(words)) => Some(words.clone()),
-            _ => None,
-        }
+        let failure = match &self.state {
+            DraftState::Failed(failure) => failure,
+            DraftState::Missing { problem, .. } => problem.as_ref()?,
+            _ => return None,
+        };
+        let (Failure::Read(words) | Failure::FolderGone(words) | Failure::Write(words)) = failure;
+        Some(words.clone())
     }
 
     fn root(&self) -> Option<&Path> {
@@ -759,16 +799,22 @@ impl<F: NoteFile> FileDraft<F> {
         Ok(self.act(Some(head), &words, false))
     }
 
-    pub fn recreate(&mut self, owner: Option<Uuid>, head: &str) -> Result<(), Refusal> {
-        self.check_owner().map_err(Refusal::Reason)?;
+    pub fn recreate(&mut self, owner: Option<Uuid>, head: &str) -> Result<(), Failure> {
+        self.check_owner().map_err(Failure::Read)?;
         let words = Some(self.body.as_str());
         let disk = OnDisk::of(&self.file, &self.path, owner, self.encode(head), words)
-            .map_err(|why| Refusal::Reason(why.words()))?;
+            .map_err(|why| Failure::Write(why.words()))?;
         #[allow(
             clippy::disallowed_methods,
             reason = "save a missing draft in a free file"
         )]
-        write_guarded(self.root(), &self.path, None, disk.as_str())?;
+        write_guarded(self.root(), &self.path, None, disk.as_str()).map_err(|refusal| {
+            Failure::Write(
+                refusal
+                    .save_words()
+                    .unwrap_or_else(|| not_saved(&io::Error::from(io::ErrorKind::AlreadyExists))),
+            )
+        })?;
         self.revision = next_revision();
         self.owner = owner;
         self.published(disk);

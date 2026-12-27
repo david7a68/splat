@@ -3,7 +3,7 @@ use super::arrivals::BlankInitiative;
 use super::command::{ENDED, Joins};
 use super::{Command, Field, FocusTarget, GroupMember, Phase, Run, RunGroup, grouped_number};
 use crate::design::memo::Revised;
-use crate::matching::{LiteralIndex, creature_tier};
+use crate::matching::{NameList, choices::Found};
 use serde_yaml_ng::{Mapping, Value};
 use splat::content::{
     Entry,
@@ -59,14 +59,14 @@ pub struct AdHoc {
 #[derive(Default)]
 pub struct RunCreatures {
     rows: Revised<Vec<Arc<RunCreature>>>,
-    names: LiteralIndex,
+    names: NameList,
     places: HashMap<uuid::Uuid, usize>,
 }
 
 impl RunCreatures {
     pub(crate) fn new(mut rows: Vec<Arc<RunCreature>>) -> Self {
         rows.sort_by(|a, b| a.lower.cmp(&b.lower));
-        let names = LiteralIndex::new(rows.len(), |at, add| add(&rows[at].lower));
+        let names = NameList::new(rows.iter().map(|row| row.lower.as_str()));
         let places = rows.iter().enumerate();
         let places = places.map(|(at, row)| (row.entry.id, at)).collect();
         Self {
@@ -85,10 +85,12 @@ impl RunCreatures {
     }
 
     /// The exact name first, then names that start with the words.
-    pub fn find(&self, words: &str) -> impl Iterator<Item = &Arc<RunCreature>> + use<'_> {
-        let mut found = self.names.holding_phrase(words);
-        found.sort_by_key(|&at| creature_tier(&self.rows[at].lower, words).unwrap_or(u8::MAX));
-        found.into_iter().map(|at| &self.rows[at])
+    pub(super) fn find(&self, words: &str) -> Found {
+        Found::prefixes_first(&self.names, words)
+    }
+
+    pub(super) fn position(&self, found: &Found, id: uuid::Uuid) -> Option<usize> {
+        found.row_of(*self.places.get(&id)?)
     }
 }
 

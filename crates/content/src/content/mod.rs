@@ -42,6 +42,7 @@ pub mod inspiration;
 pub mod overrides;
 mod ownership;
 use ownership::CampaignPaths;
+pub use ownership::FoldersWithoutNotes;
 mod reading;
 pub mod row_count;
 pub mod sides;
@@ -980,8 +981,16 @@ pub fn validate_contents<'a>(
             .collect()
     });
     for entry in entries {
+        if entry.kind == "campaign"
+            && let Err(message) = formats::fallback_party(&entry.fields)
+        {
+            report.warnings.push(Diagnostic {
+                path: entry.path.clone(),
+                message,
+            });
+        }
         for key in entry.fields.keys().filter_map(Value::as_str) {
-            if entry.kind == "campaign" && formats::campaign_folder_key(key) == Some(key) {
+            if entry.kind == "campaign" && formats::campaign_setting_key(key) == Some(key) {
                 continue;
             }
             if let Some(field) = key.strip_prefix("splat_")
@@ -1155,7 +1164,8 @@ pub fn read_directory(root: &Path) -> Result<(Vec<Entry>, Vec<Diagnostic>), Stri
 pub struct Folder {
     pub other_campaigns: Arc<OtherCampaigns>,
     texts: Vec<(String, Text, bool)>,
-    walked: Vec<Diagnostic>,
+    // If a save found different owners, reuse individual notes only.
+    walked: Option<Vec<Diagnostic>>,
     by_path: HashMap<String, usize>,
     pub entries: Vec<Entry>,
     pub errors: Vec<Diagnostic>,
@@ -1293,11 +1303,23 @@ impl OtherCampaigns {
         other
     }
 
+    pub fn unidentified(&self, file: impl AsRef<Path>) -> bool {
+        self.manifests.get(file.as_ref()) == Some(&Manifest::Unknown)
+    }
+
+    /// A hidden campaign file could still belong to the open campaign.
+    pub fn unidentified_file(&self) -> Option<&str> {
+        self.files
+            .iter()
+            .map(String::as_str)
+            .find(|file| self.unidentified(file))
+    }
+
     /// Check the actual destination, including a default path when no note was found.
     pub fn check_destination(&self, relative: impl AsRef<Path>) -> Result<(), String> {
         let path = relative.as_ref();
         if let Some(file) = path.ancestors().find_map(|p| self.folders.get(p))
-            && self.manifests.get(file) == Some(&Manifest::Unknown)
+            && self.unidentified(file)
         {
             return Err(format!(
                 "Check the campaign ID in {} before changing {}.",
@@ -1350,8 +1372,7 @@ impl Text {
     }
 }
 
-/// The campaign files seen by one Add form. The DM can choose a parent
-/// and then the copy itself. Keep only the absolute paths and claims.
+/// Absolute paths let a check of a parent folder protect a copy chosen later.
 #[derive(Default)]
 pub struct SeenCampaigns(BTreeMap<PathBuf, Manifest>);
 
@@ -1505,6 +1526,11 @@ impl Folder {
         self.visible_text(path)?.as_str()
     }
 
+    /// A plain note occupies its path even though `shared_text` has no text for it.
+    pub fn is_plain_note(&self, path: &str) -> bool {
+        matches!(self.visible_text(path), Some(Text::Plain(..)))
+    }
+
     pub fn shared_text(&self, path: &str) -> Option<Arc<str>> {
         match self.visible_text(path)? {
             Text::Kept(text) => Some(Arc::clone(text)),
@@ -1653,6 +1679,16 @@ fn paths_for<'a>(
     parents: impl Iterator<Item = &'a Path>,
     fresh: bool,
 ) -> Result<Arc<OtherCampaigns>, String> {
+    with_paths(root, owner, |current| {
+        current.refresh(owner, parents, fresh)
+    })
+}
+
+fn with_paths(
+    root: &Path,
+    owner: Option<Uuid>,
+    refresh: impl FnOnce(&mut CampaignPaths) -> Result<Option<Arc<OtherCampaigns>>, String>,
+) -> Result<Arc<OtherCampaigns>, String> {
     let slot = folder_slot(root, owner);
     {
         let mut paths = slot.paths.lock().unwrap_or_else(|e| e.into_inner());
@@ -1663,12 +1699,12 @@ fn paths_for<'a>(
                 .take()
                 .filter(|p| p.root == root)
                 .unwrap_or_else(|| CampaignPaths::cold(root));
-            let other = current.refresh(None, parents, fresh);
+            let other = refresh(&mut current);
             *paths = Some(current);
             return other.map(|o| o.expect("a package uses file stamps without a watch"));
         }
         if let Some(current) = paths.as_mut().filter(|p| p.root == root) {
-            let result = current.refresh(owner, parents, fresh);
+            let result = refresh(current);
             if let Ok(Some(other)) = result {
                 return Ok(other);
             }
@@ -1852,7 +1888,7 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
     if let Some(old) = previous
         && reused.iter().all(Option::is_some)
         && old.texts.len() == texts.len()
-        && old.walked == walked
+        && old.walked.as_ref() == Some(&walked)
         && let Some(start) = claims.as_ref()
         && start == &old.other_campaigns
         && paths.as_mut().is_none_or(|reader| {
@@ -1937,12 +1973,14 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
             ..OtherCampaigns::default()
         }
     });
+    let scanned = other_campaigns.clone();
     if let (Some(reader), Some(owner), Some(mut since)) = (paths.as_mut(), owner, claims) {
         while let Err(now) = reader.publish(&slot.paths, &since, &other_campaigns) {
-            other_campaigns = other_campaigns.after_saves(root, owner, &since, &now)?;
+            other_campaigns = other_campaigns.after_saves(reader, owner, &since, &now)?;
             since = now;
         }
     }
+    let walked = (other_campaigns == scanned).then_some(walked);
     let visible = entries
         .iter()
         .filter(|entry| !other_campaigns.contains(&entry.path));

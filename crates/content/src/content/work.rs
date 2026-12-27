@@ -13,6 +13,8 @@ pub enum EntryWork {
     Scope,
     /// How well a note answers the words of a search.
     Rank,
+    /// One result row built by a search.
+    SearchRow,
     /// What a list of choices needs, from the start.
     Closure,
     /// The name of an entry that needs another one.
@@ -28,6 +30,8 @@ const KINDS: usize = EntryWork::FolderNote as usize + 1;
 thread_local! {
     static DONE: Cell<[usize; KINDS]> = const { Cell::new([0; KINDS]) };
     static FOLDERS: Cell<usize> = const { Cell::new(0) };
+    #[cfg(test)]
+    pub(super) static COMPARE_FILES: Cell<bool> = const { Cell::new(false) };
     #[cfg(test)]
     pub(super) static BEFORE_NOTE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
 }

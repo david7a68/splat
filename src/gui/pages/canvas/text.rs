@@ -447,9 +447,8 @@ impl State {
         let words = Print::of(draft.words.as_bytes());
         let tab = self.tab().filter(|tab| tab.board.name() == board);
         let opened = tab.map(|tab| tab.opened);
-        let key = format!("text/{board}/{id}");
         self.active.acts.swap(
-            &key,
+            format!("text/{board}/{id}"),
             format!("Discarded the text card draft from {board}."),
             "Undo discard text",
             move |root| {
@@ -476,9 +475,6 @@ impl State {
                 Ok(())
             },
         );
-        if opened.is_some() {
-            self.compact(super::Compact::Discard(key));
-        }
     }
 }
 

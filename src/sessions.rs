@@ -7,7 +7,7 @@ pub use splat_content_ui::note_draft::DraftState;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use splat_content_ui::note_draft::FAILING_WRITES;
 use splat_content_ui::note_draft::{
-    ActUndo, FileDraft, NoteFile, Refused, ReloadUndo, not_saved, replace_owned_io,
+    ActUndo, Failure, FileDraft, NoteFile, Refused, ReloadUndo, not_saved, replace_owned_io,
 };
 #[path = "sessions/clip.rs"]
 mod clip;
@@ -1418,6 +1418,8 @@ pub fn body_of(text: &str) -> &str {
 pub struct SessionNote;
 
 impl NoteFile for SessionNote {
+    const CAN_RECREATE: bool = true;
+
     fn split<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
         split_note(text)
     }
@@ -1531,6 +1533,9 @@ impl Draft {
     }
 
     pub fn save_again(&mut self) {
+        if !self.state.is_missing() {
+            return;
+        }
         let mut prefix = self.header().to_owned();
         let mut restored = None;
         if self.core.owner().is_some() {
@@ -1545,15 +1550,17 @@ impl Draft {
                     restored = Some(id);
                 }
                 _ => {
-                    self.refuse_save_again("Not saved. Its properties cannot be read.".into());
+                    self.refuse_save_again(Failure::Write(
+                        "Not saved. Its properties cannot be read.".into(),
+                    ));
                     return;
                 }
             }
         }
         if self.path.parent().is_none_or(|parent| !parent.is_dir()) {
-            self.refuse_save_again(
+            self.refuse_save_again(Failure::FolderGone(
                 "Session folder is gone. Edit the session folder before saving.".into(),
-            );
+            ));
             return;
         }
         match self.core.recreate(restored, &prefix) {
@@ -1563,30 +1570,13 @@ impl Draft {
                     self.restored = restored;
                 }
             }
-            Err(refusal) => self.refuse_save_again(refusal.save_words().unwrap_or_else(|| {
-                not_saved(&std::io::Error::from(std::io::ErrorKind::AlreadyExists))
-            })),
+            Err(failure) => self.refuse_save_again(failure),
         }
     }
 
-    fn refuse_save_again(&mut self, error: String) {
-        self.core.gone();
-        if let DraftState::Missing {
-            save_again_error: why,
-            ..
-        } = &mut self.core.state
-        {
-            *why = Some(error);
-        }
-    }
-
-    pub fn save_again_error(&self) -> Option<&str> {
-        match &self.state {
-            DraftState::Missing {
-                save_again_error: why,
-                ..
-            } => why.as_deref(),
-            _ => None,
+    fn refuse_save_again(&mut self, error: Failure) {
+        if let DraftState::Missing { problem, .. } = &mut self.core.state {
+            *problem = Some(error);
         }
     }
 
@@ -1825,7 +1815,7 @@ impl From<Refused> for ActFault {
             Refused::Missing(_) => Self::Missing,
             Refused::OtherNote => Self::OtherNote,
             Refused::Unreadable(_) => Self::Unreadable,
-            Refused::NotSaved(error) => Self::Why(error),
+            Refused::FolderRead(error) | Refused::NotSaved(error) => Self::Why(error),
         }
     }
 }
