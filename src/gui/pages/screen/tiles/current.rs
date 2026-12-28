@@ -73,17 +73,25 @@ pub(super) fn view(room: &mut Room) -> View {
         let words = section::nothing_yet(&label);
         kit::text(theme::Type::Body, colors().muted, words).into_any_element()
     });
+    let log = section.outline.separate_log(room.root, section.at);
+    let size = room.prose_size();
+    let section_prose = |id, words| {
+        let prose = kit::TileProse::new(id, words, size);
+        match log.clone() {
+            Some(part) => prose.leave_out(part, IN_ITS_TILE),
+            None => prose,
+        }
+    };
     if room.arranging {
         if let Some(nothing) = nothing {
             return View::body(Body::Content(nothing));
         }
-        let prose = kit::TileProse::new(room.id("still"), section.words, room.prose_size());
+        let prose = section_prose(room.id("still"), section.words);
         return View::body(Body::Content(prose.still(section.body, false)));
     }
     let actions = actions(room, &section);
     let read_only =
         section::session_here(room.root, section::Access::Read).and_then(|(_, why)| why);
-    let log = section.outline.separate_log(room.root, section.at);
     let locked = read_only.filter(|_| section.outline.has_task(&section.body, log.as_ref()));
     let LiveSection {
         revision,
@@ -97,18 +105,11 @@ pub(super) fn view(room: &mut Room) -> View {
         nothing
     } else {
         let session = scene.session;
-        let mut prose = kit::TileProse::new(
-            room.id(&format!("scene-{session}")),
-            words,
-            room.prose_size(),
-        );
+        let mut prose = section_prose(room.id(&format!("scene-{session}")), words);
         if let Some(note) = room.root.app.sessions.gv_note_of(session)
             && let Some(file) = sessions::note::document(&room.root.app.campaigns, &note.path)
         {
             prose = prose.note(note.label(), file);
-        }
-        if let Some(log) = log {
-            prose = prose.leave_out(log, IN_ITS_TILE);
         }
         let prose = section::on_task(room, prose, read_only, move |root, act, cx| {
             section::tick_scene(root, session, revision, act, cx)

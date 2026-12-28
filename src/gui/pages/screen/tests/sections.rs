@@ -504,6 +504,17 @@ fn the_whole_note_leaves_the_log_to_its_tile() {
         1
     );
     shell.capture("screen-whole-note__01-log-beside__1200x800");
+    shell.click("Arrange");
+    shell.capture_step("screen-whole-note__02-arranged");
+    shell.expect_tile_text("log", "The ropes were cut.", "the log in Arrange");
+    for part in ["Fog.", "The What happened tile has these words.", "Who?"] {
+        shell.expect_tile_text("live", part, "the note in Arrange");
+    }
+    assert!(!words_in(&mut shell, "live").contains("The ropes were cut."));
+    shell.press("ctrl-j");
+    assert!(shell.notes_open(), "a visible log in Arrange is read-only");
+    shell.press("ctrl-j");
+    shell.click("Done");
     // Without that tile, the note is whole.
     write_screen(&mut shell, &grid(live));
     shell.expect_tile_text("live", "The ropes were cut.", "no other tile has it");
