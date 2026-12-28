@@ -4,10 +4,10 @@ use super::{Loaded, Note, Owner, Scope, Section};
 use crate::design::memo::{Revised, Revision};
 use crate::lookup::Origin;
 use crate::lookup::filters::Kind;
+use crate::matching::SearchIndex;
 use crate::matching::asked::Asked;
 use crate::matching::order::{Order, Ordered};
 use crate::matching::shelf::{Answer, RoaringBitmap, Shelf};
-use crate::matching::{Postings, SearchIndex};
 use crate::state_context::StateContext;
 use splat::content::creature_filter::{Choices, Facet, Facets, FactIndex, Filter};
 use std::collections::{BTreeMap, HashMap};
@@ -762,7 +762,7 @@ impl LibraryIndex {
         let asked = Asked::read(&query);
         let words = asked.has_words();
         let by_name = asked.facts.names_facts() || !kinds.is_empty();
-        let facts = asked.facts.clone();
+        let restriction = self.shelf.facts.matching(filter, &asked.facts);
         let answer = words.then(|| match text {
             true => self.shelf.search(asked, &*self.bodies),
             false => self.shelf.search(asked, &()),
@@ -781,26 +781,8 @@ impl LibraryIndex {
                 _ => matches.clear(),
             }
         }
-        let lists = [
-            self.shelf.facts.filter_candidates(filter),
-            self.shelf.facts.term_candidates(&facts),
-        ];
-        if let Some(candidates) = lists.into_iter().flatten().min_by_key(Postings::bound) {
-            let passes = |&at: &u32| {
-                self.passes(at as usize, filter)
-                    && facts.accepts_facts(self.facets[at as usize].as_ref())
-            };
-            matches = if matches.len() < candidates.bound() as u64 {
-                matches.iter().filter(passes).collect()
-            } else {
-                let candidates = candidates.read();
-                candidates
-                    .iter()
-                    .copied()
-                    .filter(|at| matches.contains(*at))
-                    .filter(passes)
-                    .collect()
-            };
+        if let Some(restriction) = restriction {
+            matches &= restriction;
         }
         // The notes with their own page count in the total only. They
         // appear in a search of all kinds and not in a plain list.

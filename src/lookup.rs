@@ -418,7 +418,7 @@ pub struct ContentIndex {
     /// The names and the facts of each item.
     shelf: Shelf,
     /// The text of each note, and the headings of a session. Rules and creatures have `bodies`.
-    texts: matching::SearchIndex,
+    texts: matching::BodyIndex,
     facets: imbl::Vector<Option<creature_filter::Facets>>,
     link_words: std::sync::OnceLock<matching::LiteralIndex>,
     /// The titles and aliases that can name a link.

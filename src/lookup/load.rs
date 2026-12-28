@@ -520,7 +520,7 @@ impl ContentIndex {
             self.headings.replace(at, None, item);
             self.world_order.replace(at, None, item);
         }
-        self.texts = matching::SearchIndex::new(items.len(), |at, add| {
+        self.texts = matching::BodyIndex::new(items.len(), |at, add| {
             text_words(&items[at], add);
         });
         #[cfg(not(feature = "test-support"))]

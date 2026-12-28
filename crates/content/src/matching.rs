@@ -6,16 +6,15 @@ mod labels;
 mod names;
 mod postings;
 pub mod shelf;
+pub use index::{BodyIndex, LiteralIndex, SearchIndex};
 #[cfg(any(test, feature = "test-support"))]
 pub use index::{DOCUMENTS_TOKENISED, LINE_LOOKUPS};
-pub use index::{LiteralIndex, SearchIndex};
 pub use labels::Labels;
 pub use names::{KeyedNames, NameList, Shown};
 #[cfg(any(test, feature = "test-support"))]
 pub use names::{NAMES_INDEXED, NAMES_TESTED};
 #[cfg(any(test, feature = "test-support"))]
 pub use postings::POSTINGS_READ;
-pub use postings::Postings;
 
 pub fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric())

@@ -1,7 +1,10 @@
+mod body;
+
 use super::names::Columns;
 use super::postings::took;
 use super::shelf::{Form, Texts};
 use super::{Labels, fts::Vocabulary, words};
+pub use body::BodyIndex;
 use imbl::{OrdMap, Vector};
 use roaring::{MultiOps, RoaringBitmap};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -188,6 +191,10 @@ pub(super) struct Lines {
     pub line: Columns,
 }
 
+fn plain(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(char::is_alphanumeric)
+}
+
 impl Lines {
     fn names(text: &str) -> Vec<String> {
         let names = text.split('\n').next().unwrap_or_default();
@@ -228,7 +235,6 @@ impl Lines {
 
     fn holding(&self, form: &Form) -> Option<RoaringBitmap> {
         let word = form.words();
-        let plain = |word: &str| !word.is_empty() && word.chars().all(char::is_alphanumeric);
         Some(match form {
             Form::Word(_) if plain(word) => self.line.word(word, true, None),
             Form::Start(_) if plain(word) => self.line.word(word, false, None),
@@ -242,7 +248,7 @@ impl Lines {
 
 impl SearchIndex {
     /// Index the first field as names and the following fields as facts and paths.
-    /// A whole note needs only the text index.
+    /// For the text of whole notes, use [BodyIndex].
     pub fn for_lines(len: usize, texts: impl FnMut(usize, &mut dyn FnMut(&str))) -> Self {
         let mut index = Self::new(len, texts);
         index.fields = Some(Arc::new(Lines {

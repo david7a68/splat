@@ -45,7 +45,7 @@ fn shelf(creatures: &[Arc<Creature>]) -> Shelf {
             facets.for_each(|f| f.texts().for_each(|text| add(&text.to_lowercase())));
             add("creature monster");
         }),
-        facts: FactIndex::for_search(facts.filter_map(|(at, facets)| Some((at as u32, facets?)))),
+        facts: FactIndex::new(facts.filter_map(|(at, facets)| Some((at as u32, facets?)))),
     }
 }
 

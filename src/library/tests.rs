@@ -3525,6 +3525,30 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
     // a row of the list gets a rank.
     let mut wizard = Filter::default();
     wizard.toggle(Facet::SpellClass, "Wizard");
+    let index = bench.library.loaded.as_ref().unwrap().index();
+    let all = (Scope::All, Section::All);
+    for word in ["", "f", "fi"] {
+        use crate::matching::POSTINGS_READ;
+        use splat::content::creature_filter::FACT_VISITS;
+        POSTINGS_READ.set(0);
+        FACT_VISITS.set(0);
+        let named = index.find(all, &format!("class:wizard {word}"), &Filter::default());
+        let menu = index.find(all, word, &wizard);
+        assert!(!named.is_empty());
+        assert_eq!(named.notes(), menu.notes(), "{word}");
+        assert_eq!(
+            FACT_VISITS.get(),
+            0,
+            "facts read for the Wizard menu and class:wizard {word}"
+        );
+        if word.is_empty() {
+            assert_eq!(
+                POSTINGS_READ.get(),
+                0,
+                "a filter alone reads no individual positions"
+            );
+        }
+    }
     let mut found = |words: &str, filter: &Filter, section: Section| {
         bench.library.choose_section(section);
         bench.library.set_search(words);

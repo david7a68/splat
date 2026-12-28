@@ -392,8 +392,7 @@ impl Shelf {
         };
         let mut own_number = None;
         if let Part::Number(number, range, _) = &part {
-            let with = self.facts.in_range(*number, *range).read();
-            let mut with: RoaringBitmap = with.iter().collect();
+            let mut with = self.facts.in_range(*number, *range);
             if let Some(of) = of {
                 with &= of;
             }
