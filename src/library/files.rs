@@ -549,6 +549,8 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
     let mut folders = Vec::with_capacity(modules.len() + 1);
     let (mut whole, mut chosen, mut uses) = Default::default();
     let mut key = None;
+    // A warning about pictures does not make the package notes incomplete.
+    let mut packages_read = true;
     let named = modules.iter().map(|module| (&*module.name, &*module.path));
     for (module, name) in modules.iter().zip(crate::campaigns::folder_labels(named)) {
         let art = splat::content::art::ArtIndex::default().add_package(&module.path);
@@ -559,7 +561,10 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
             .and_then(|folder| package_notes(module, &folder))
         {
             Ok(found) => notes.extend(found),
-            Err(error) => load_errors.push(format!("{name}: {error}")),
+            Err(error) => {
+                packages_read = false;
+                load_errors.push(format!("{name}: {error}"));
+            }
         }
         folders.push(read);
     }
@@ -595,7 +600,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
     notes.sort_by_cached_key(|note| natural_key(note.name()));
     let packages = modules.iter().cloned().map(Owner::Package);
     let mut all = Loaded {
-        catalogue: key.filter(|_| load_errors.is_empty()),
+        catalogue: key.filter(|_| packages_read),
         owners: packages
             .chain(campaign.cloned().map(Owner::Campaign))
             .collect(),
