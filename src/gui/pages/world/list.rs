@@ -1124,7 +1124,7 @@ fn may_leave(root: &mut SplatRoot) -> bool {
     let Some((campaign, index)) = super::world(root) else {
         return false;
     };
-    let held = super::reader::draft_note(root, campaign.id, &index);
+    let held = super::reader::draft_note(root, campaign.id);
     let page = &mut root.app.world_page;
     let pane = page.pane(&index);
     if let Some(id) = held
@@ -1480,11 +1480,11 @@ fn note_row(
         Some(status) if !beside(&status) => (None, Some(status)),
         status => (status, None),
     };
-    // It stands first there, so that `…` cuts the other words.
-    let with_status = |line: String| match &under {
-        Some(status) if line.is_empty() => status.clone(),
-        Some(status) => format!("{status} · {line}"),
-        None => line,
+    // On the second line a fault takes precedence, as it does in the accessible name.
+    let second = match under {
+        Some(_) if second.is_empty() || index.note_faults().of_note(at).is_some() => said,
+        Some(status) => format!("{status} · {second}"),
+        None => second,
     };
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
         // The button of the row covers words that `…` can cut, and never the status at the end.
@@ -1500,9 +1500,8 @@ fn note_row(
         - status
             .as_deref()
             .map_or(gpui::Pixels::ZERO, |words| wide(words) + theme::S);
-    let status = status.map(|words| kit::secondary_text(words).flex_none());
+    let status = status.map(|words| kit::secondary_text(words).flex_none().ml_auto());
     let plain = terms.is_empty() && words.kept.is_empty();
-    let second = with_status(second);
     // With the details, each second line starts at one edge.
     let short = !root.app.world_page.details() && title_width + wide(&second) <= room;
     if second.is_empty() || plain && short {
@@ -1510,10 +1509,18 @@ fn note_row(
         row.height(theme::Density::Read.row())
             .child(title)
             .children(detail)
-            .children(status.map(|status| status.ml_auto()))
+            .children(status)
     } else {
+        // A status beside the name leaves the whole second line for its detail.
+        let title = match status {
+            Some(status) => kit::h_flex()
+                .min_w_0()
+                .gap(theme::S)
+                .child(title)
+                .child(status),
+            None => title,
+        };
         row.height(px(40.0))
             .child(kit::list::two_lines(title, line(&second)))
-            .children(status)
     }
 }

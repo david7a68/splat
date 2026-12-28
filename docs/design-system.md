@@ -387,7 +387,7 @@ Read the part's doc comment and its callers. See
 | Keep the top row through a fold or refresh | [`ListPlaces`](../src/gui/kit/list_place.rs) follows the row or its nearest neighbour | Use `measured` with the new keys. If the list can locate its old rows directly, call `rebuilt_by` before `keep`. For one fold, splice only the children that appear or disappear |
 | Bring a measured row into view | [`virtual_list::reveal`](../src/gui/kit/virtual_list.rs) reaches the row even across children that GPUI has yet to measure | Pass the list and row number. A key list does this for each step |
 | Follow a row during refresh | [`Keys::track_active`](../src/gui/kit/key_list.rs) keeps the scroll position. A heading gives way to the row after it | Give `Keys::new` a `RowIndex` with the key of each row's object, never its place. Name the open object with `start_at` on every draw. Use `suggest` for a ranked default, lazy `RowIds` for large searches and `set_active` to reveal a row. Use `with_reader` for a reader beside the list. Pass the total to `opens_as_it_moves` to navigate beyond a preview |
-| Search a `ChoiceList` | [`picker::Indexed`](../src/gui/kit/picker.rs) searches the index and reads visible rows. `Picker::initial_search` resumes a search after creating an object. `Picker::open_search` opens a form’s first choice for typing | Index, revision, exclusions and optional action preview. Use `Detail::Suffix` to keep a distinguishing folder or number visible |
+| Search a `ChoiceList` | [`picker::Indexed`](../src/gui/kit/picker.rs) searches the index and reads visible rows. `Picker::initial_search` resumes a search after creating an object. `Picker::open_search` opens a form’s first choice for typing | Index, revision, exclusions and optional action preview. Use `Detail::Suffix` to keep a distinguishing folder or number visible. Use `PickerSource::no_match_for_create` when the list omits a matching note |
 | Choose a World type or parent | [`world_type`](../src/gui/kit/world_type.rs) lists the built-in types, searches campaign types and checks locations | Field or creation action, current choice including any unavailable place, and destination |
 | Offer another way to create from the same search | [`create_alternate`](../src/gui/kit/picker.rs) of a `Picker` or a `Hosted` adds a choice after Create. `create_kind` of a `Hosted` adds another type for the typed name | Label and action for the typed words. `alternate_detail` of the source shows where each one leads |
 | Keep a hint clear of a control | [`Button::hint`](../src/gui/kit/button.rs) and `Button::blocked` leave the button row clear on hover. Use `button::visual_hint` on a custom control that already supplies its accessible words. [`tooltip::anchored`](../src/gui/kit/tooltip.rs) places and wraps a keyboard hint | The words and when to show them |
@@ -507,7 +507,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Menu that code opens (`menu`) | `menu::row_shortcuts(row, menu_id)` for right-click and the Menu key, `menu::name_menu(name, menu_id, make, window, cx)` for a name with no button for its menu, or `menu::open_popup(id, window, cx)`, then draw `LayerMenu::new(id).top(element).item(MenuItem)` or `menu::layer_for(&id, content, window, cx)` while `menu::is_open(&id, window, cx)`; `.at(point)` for a menu at the pointer; `menu::any_open`, `menu::close_open_popup` | A row's right-click menu, or a question after a roll. It has the kit's keys, outside press and Escape. `top` is a line over the choices |
 | Search suggestions (`layer`) | `layer::suggestions(focused, width, window, cx)`, then `attach(field, &id, fill)` when available | Fits a raised list above or below its field. A press in the list leaves the keyboard with the search. Keep the field in place when the list hides |
 | Raised layer (`menu`, `layer`) | `raised()`; `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::in_window(menu)`, `layer::column_menu(menu, columns)`, `layer::room_start(px)` / `room_end()` | `raised` is the surface of every layer over the page: the fill, the hairline, the corners and the large shadow. Use `menu::floating_bar()` for a toolbar that leaves F6 and Ctrl+Tab active. A layer stays between the sides of its pane; `in_window` lets it use the window. A part that owns a room other than `Pane` and `EdgeColumn` puts `room_start` and `room_end` around its children |
-| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).focus(bool).open_search(bool).title().on_value(shown, button).search_name(..).search_heading(words).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).stacked_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. The list announces its active choice, including the fixed last row. A Create row with `Detail::Path` says `No existing note matches.` when the search finds nothing. With `choices_width`, a long path for the active Create row wraps under the search. `Detail::Suffix` keeps a folder or number beside a cut name. Cut a long suffix at its start. Use `stacked_rows` to put the facts under the name with `S` before the next name. With `wide_rows` and `stacked_rows`, the active title has a keyboard hint when cut. Use `search_heading` when the layer can hide the name of the person or object the choice affects. Use `open_search(true)` as a form opens to show the choice and focus its search. Escape returns to the choice. See [Pickers](#pickers) |
+| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).focus(bool).open_search(bool).title().on_value(shown, button).search_name(..).search_heading(words).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).stacked_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. The list announces its active choice, including the fixed last row. A Create row with `Detail::Path` says `No existing note matches.` when the search finds nothing. `PickerSource::no_match_for_create` can name the missing kind when other notes match. With `choices_width`, a long path for the active Create row wraps under the search. `Detail::Suffix` keeps a folder or number beside a cut name. Cut a long suffix at its start. Use `stacked_rows` to put the facts under the name with `S` before the next name. With `wide_rows` and `stacked_rows`, the active title has a keyboard hint when cut. Use `search_heading` when the layer can hide the name of the person or object the choice affects. Use `open_search(true)` as a form opens to show the choice and focus its search. Escape returns to the choice. See [Pickers](#pickers) |
 | Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_kind(label, action)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(cx)` | The list of a picker without its frame |
 | World type and place (`world_type`) | `world_type::menu_for(id, Action::{Field, Choose, Change, Create}, window, cx, pick)`, `world_type::place(id, Place, index, source, cx, pick)` | The same descriptions in World, Lookup and canvas. `Another type` searches the campaign types and takes a new one. Creation shows the folder and any campaign template. Keep an unavailable parent visible by name until the DM clears or replaces it |
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).keeps_room(bool).search_actions(element, count).counts_help(words).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, one row of challenge ratings), a chip for each chosen value, and Clear filters. `FilterBar::with_shortcuts(id, &filter, choices, &[..], window, cx)` moves selected facts from Filter to their own menus with the same choices. `counts_help` puts the scope of the counts above the choices in either menu. `fits(Some(rating))` starts the challenge ratings with `Fits the party`. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. `beside` puts the page's controls in the line of the button and gives the chips the next line; `below` keeps that line without a chip. `keeps_room(true)` gives the button the room of a count up to 9, so that a filter does not move the controls: ask `FilterBar::room_beside(room, window)` if they still fit. The caller keeps the filter |
@@ -693,7 +693,9 @@ layer. `Hosted` is the same list beside a field that the page owns.
   The search field keeps the keyboard while the arrows move the active choice. Press Tab to move to
   the list. The screen reader then announces the active choice, including the fixed last row.
 - With no match, say `No choices match. Try fewer words.` If **Create** offers a file path, say
-  `No existing note matches.` instead. If Splat cannot use the name, give the reason in place of either message.
+  `No existing note matches.` instead. If the search finds notes outside the list, name the missing choice.
+  For example, a Place search for part of an organization’s name says `No matching place.`
+  Keep **Create** when the typed name is available. If Splat cannot use the name, give the reason in place of either message.
   For a note with the typed name and the wrong type, say `“Emberfall” is not a location. Its type is Organization.`
   Offer no **Create** for a name that a note or its file has, even when Splat cannot read that file.
   Name the file and the title of its note, because the list finds a note by its title. When the usual
@@ -2664,7 +2666,8 @@ second line to each row with the place, the type and the summary, and leaves out
   with it. After that the DM's choice stays.
 - **Stories** has **Journal**, grouped by the party's stage, and **Reminders**, which lists the notes that
   reminders name. A stage of the DM's own stands with the live stages, before `Set aside` and `Resolved`. With
-  no note open, the first live story opens. A row shows the next open task, else what the story is about.
+  no note open, the first live story opens. A row shows the next open task, then falls back to the first
+  reminder target, then the summary. **Show details** includes the summary once.
   A search finds each note here too. The notes that are not in the list stand last, under `Other notes`.
 
 **Move a note.** Drag a row to a place, or choose **Move to…** in its menu or in the menu of its title. The drag writes the place in the
@@ -2696,7 +2699,8 @@ selected note has the selected fill only while its reader is open. Its words sta
 width (`Row::only_words`) until the keyboard is on the row or its menu is open. Then `…` cuts a long name before
 the button. An NPC who is alive has no status. For each other status, dim the name and show the
 status at the right end, clear of `⋯`. The name comes before both: a status that does not fit beside the whole
-name starts the second line. A list narrower than 300 px has no pictures and no icons, so its names line up and
+name goes to the second line. Put a fault before that status. A status beside the name leaves the full
+second line for the detail. A list narrower than 300 px has no pictures and no icons, so its names line up and
 more of them are whole. A status keeps the room of the unsaved mark free, so the rows stay while the DM writes. A short detail follows the name when both
 fit. A longer one goes on the second line. A row shows its first fault in place of
 its detail: `Same note in two files`, `2 values not read`, `1 table fault`, `Place not found`,
@@ -2986,6 +2990,8 @@ with the status in brackets. Omit an empty status and `Alive` for an NPC. Separa
 **Add field** → **Relationship…**, or **Add relationship…** in the menu of the value, opens a field for the
 word and a picker of the notes. The choice of a note
 saves it. The menu also has `Remove <word> <name>` and **Relationships as text**, which opens the words of the file.
+The result names the source note and uses the reader’s names for the linked notes, including the
+folder when names repeat.
 
 A press on a value changes it in its place. The line keeps its height, so the text below moves only when a
 narrow pane has to wrap the open field:
@@ -3031,6 +3037,10 @@ Undo. In both cases a later change of the note with the link ends the Undo.
 `part_of` is **Member of** on an NPC and **Part of** on other notes, also in the Log and in results. An
 organization shows **Add member** also with an empty list. It writes the NPC's Member of, and the result shows
 on the group.
+
+An edit that changes a saved value sends its result to **Recent actions**, where Undo still checks
+the file. This applies to a draft in that field and to an outside change to that value. Opening a
+field or changing a different draft leaves the result in place.
 
 **Change words.** A field opens with its words selected. It saves and closes on Enter, on Ctrl+S, on Escape and
 when the keyboard leaves it. The keyboard goes back to the value, or to the text when the DM was writing there.
@@ -3133,12 +3143,14 @@ name in an editable note into a link. A copy of the note, or another note with i
 excerpts and say `Updating…`.
 
 **Open threads** lists the open tasks of the session in play that link to this note. World can tick a task and
-add one with **Add thread…**. A story also offers `Add to <session>`. Lookup only shows them. An unfinished
-thread stays with its note and its session. The draft menu names both. When two sessions have the same
+add one with **Add thread…**. A story also offers `Add to <session>`. Lookup only shows them. The suggested
+link alone starts no draft. Keep the DM’s words, even when they match that link. An unfinished thread
+stays with its note and its session. The draft menu names both. When two sessions have the same
 number and title, include their paths from the sessions folder in the menu, the thread source, the
 earlier draft, its help and the discard result. Choosing a draft in play puts the keyboard in its field.
 For another session, show the words, explain how to edit them, and put the keyboard
-on **Copy my draft** before **Discard**. Keep the session in play.
+on **Copy my draft** before **Discard**. Keep the session in play. When several files have that session’s
+ID, direct the DM to the Session page to choose which file keeps its history.
 
 Back and Forward restore the note or the list with its search and filters. To open another note after Back
 clears Forward.

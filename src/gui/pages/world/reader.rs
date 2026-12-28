@@ -43,12 +43,12 @@ pub(crate) const SUMMARY_LINE: FreshLine = FreshLine {
 };
 
 /// The reader keeps its note even while another pane covers it.
-pub(super) fn draft_note(root: &SplatRoot, campaign: Uuid, index: &ContentIndex) -> Option<Uuid> {
+pub(super) fn draft_note(root: &SplatRoot, campaign: Uuid) -> Option<Uuid> {
     let page = &root.app.world_page;
     let reader = &page.reader;
     let id = reader.showing()?;
     let draft = reader.unsaved(id)
-        || root.pages.world.threads.has_draft(campaign, id, index)
+        || root.pages.world.threads.has_draft(campaign, id)
         || page.has_answer_text(Some(id));
     draft.then_some(id)
 }

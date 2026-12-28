@@ -145,10 +145,10 @@ pub(crate) fn connections_width(
 pub(super) fn any(root: &mut SplatRoot, item: &Item, index: &ContentIndex) -> bool {
     let campaign = root.app.campaigns.active_id();
     let drafts = &root.pages.world.threads;
-    let field = campaign.is_some_and(|campaign| drafts.has_field(campaign, item.entry.id));
+    let draft = campaign.is_some_and(|campaign| drafts.has_draft(campaign, item.entry.id));
     view(root, Host::World, item, index).lines > 0
         || accepts_members(item, index)
-        || field
+        || draft
         || has_threads(root, item, index)
 }
 

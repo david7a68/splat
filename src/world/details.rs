@@ -201,11 +201,16 @@ impl Related {
     pub fn title(&self) -> String {
         [&*self.word, &*self.name].join(" ").trim().to_owned()
     }
-}
 
-pub fn relationships(entry: &Entry, index: &crate::lookup::ContentIndex) -> Vec<Related> {
-    let values = world_field(entry, "relationships").map(splat::content::formats::one_or_many);
-    let one = |held: &str| {
+    pub(super) fn titles(words: &str, index: &crate::lookup::ContentIndex) -> String {
+        list_items(words)
+            .iter()
+            .map(|held| Self::read(held, index).title())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn read(held: &str, index: &crate::lookup::ContentIndex) -> Self {
         let whole = held.trim();
         let link = Inside::whole(whole).is_some();
         let (word, link) = named_relationship(whole).unwrap_or(match link {
@@ -221,8 +226,16 @@ pub fn relationships(entry: &Entry, index: &crate::lookup::ContentIndex) -> Vec<
             several: index.name_choice(&link.into()),
             held: held.to_owned(),
         }
-    };
-    values.into_iter().flatten().map(one).collect()
+    }
+}
+
+pub fn relationships(entry: &Entry, index: &crate::lookup::ContentIndex) -> Vec<Related> {
+    let values = world_field(entry, "relationships").map(splat::content::formats::one_or_many);
+    values
+        .into_iter()
+        .flatten()
+        .map(|held| Related::read(held, index))
+        .collect()
 }
 
 pub fn image_target(entry: &Entry) -> Option<&str> {
