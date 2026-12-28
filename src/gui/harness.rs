@@ -1020,6 +1020,14 @@ impl Shell {
         kit::probe::layout::drawn_words(|| self.draw())
     }
 
+    /// The text drawn in a row or label, with each cut as it appears on screen.
+    pub(crate) fn drawn_in(&mut self, area: Bounds<Pixels>) -> String {
+        self.drawn_words()
+            .into_iter()
+            .filter_map(|(text, at)| area.contains(&at.center()).then_some(text))
+            .collect()
+    }
+
     /// Asks Find for words that a reader draws. The first match is the current one.
     pub(crate) fn finds(&mut self, find: &kit::find::FindHandle, words: &str) -> bool {
         self.in_window(|window, cx| find.excerpt(&typed(words), 0, window, cx));

@@ -7109,12 +7109,13 @@ fn copy_to_two_folders() {
         shell.expect_unclipped(&format!(
             "Undo copy Aboleth to The Emberfall Marches/{folder}"
         ));
-        assert!(
-            names_starting("Aboleth · Creature")
-                .iter()
-                .any(|row| row.ends_with(&format!(" · {folder}/"))),
-            "the campaign copy names its own folder"
-        );
+        let name = crate::gui::kit::probe::unique_name(|row| {
+            row.starts_with("Aboleth · Creature") && row.ends_with(&format!(" · {folder}/"))
+        })
+        .expect("the campaign copy names its own folder");
+        let row = shell.expect_unclipped(&name);
+        let words = shell.drawn_in(row);
+        assert!(words.contains(&format!("Campaign · {folder}/")), "{words}");
     }
     shell.capture("copy-two-folders__01-two-undos__960x640");
     let south = root.join("South/Aboleth.md");

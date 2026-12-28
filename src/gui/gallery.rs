@@ -825,7 +825,7 @@ fn controls<V: Host>(
             kit::body_text("Lina"),
             kit::text::file_hint(
                 theme::colors().muted,
-                "…/Northern coast/Guardhouse/Night watch/",
+                "…/Northern coast/Guardhouse/Night watch/Lina.md",
                 "Level 5 · AC 16",
                 None,
             ),

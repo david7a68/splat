@@ -5005,35 +5005,49 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
 
     const FIELD: &str = "Add loot to the encounter";
     const TAIL: &str = "Salvage found during the third watch/Guardhouse";
-    let drawn = |shell: &mut Shell, area: gpui::Bounds<gpui::Pixels>| {
-        let labels = shell.drawn_words().into_iter();
-        labels
-            .filter_map(|(text, at)| area.contains(&at.center()).then_some(text))
-            .collect::<String>()
-    };
-    let check = |shell: &mut Shell, folders: bool| {
+    // The folder, the file and the words a narrow Library column must keep.
+    type Entry = (&'static str, &'static str, &'static str);
+    let check = |shell: &mut Shell, capture: &str, tail: &str, files: &[Entry]| {
         let root = shell.campaign().path;
-        let (capture, files) = if folders {
-            ("loot-coasts", ["Northern coast", "Southern coast"])
-        } else {
-            ("loot-files", ["Glimmer at night", "Glimmer"])
+        let folders = !files[0].0.is_empty();
+        let target = |(folder, file, _): Entry| {
+            let folder = if folders { folder } else { "Northern coast" };
+            let file = if file.is_empty() { "Glimmer" } else { file };
+            format!("Items/{folder}/{tail}/{file}")
         };
-        let target = |name: &str| match folders {
-            true => format!("Items/{name}/{TAIL}/Glimmer"),
-            false => format!("Items/Northern coast/{TAIL}/{name}"),
+        let hint = |(folder, file, _): Entry| match (folder, file) {
+            ("", _) => format!("{file}.md"),
+            (_, "") => format!("…/{folder}/{tail}/"),
+            _ => format!("…/{folder}/{tail}/{file}.md"),
         };
-        let hint = |name: &str| match folders {
-            true => format!("…/{name}/{TAIL}/"),
-            false => format!("{name}.md"),
+        let visible = |drawn: String, (folder, file, cue): Entry, library: bool| {
+            if folders {
+                let expected = if library || folder.ends_with(cue) {
+                    cue
+                } else {
+                    folder
+                };
+                assert!(
+                    drawn.contains(expected),
+                    "{expected} missing in {drawn} for {folder}"
+                );
+            }
+            if !file.is_empty() {
+                assert!(
+                    drawn.contains(&format!("{file}.md")),
+                    "{file}.md missing in {drawn}"
+                );
+            }
         };
-        for name in files {
-            let path = format!("{}.md", target(name));
+        for &item in files {
+            let path = format!("{}.md", target(item));
             std::fs::create_dir_all(root.join(&path).parent().unwrap()).unwrap();
             let fields = format!(
                 "splat_id: {}\nsplat_kind: item\nsplat_name: Glimmer\nsplat_item: {{category: wondrous_item, rarity: rare}}\n",
                 splat::character::stable_id(&path)
             );
-            let text = splat::content::formats::fixture(&path, &fields, name).unwrap();
+            let body = if folders { item.0 } else { item.1 };
+            let text = splat::content::formats::fixture(&path, &fields, body).unwrap();
             crate::test_support::write_note_fixture(&root, &path, None, &text).unwrap();
         }
         shell.reload_index(None);
@@ -5044,11 +5058,11 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
         shell.click("All items for the encounter");
         shell.type_in(FIELD, "Glimmer");
         let panel = shell.expect_unclipped("Loot items");
-        let title = |name: &str| format!("Glimmer · Campaign · {}", hint(name));
-        let link = |name: &str| format!("[[{}|Glimmer]]", target(name));
-        let buttons = |shell: &mut Shell, name: &str| {
-            let label = title(name);
-            let file = hint(name);
+        let title = |item| format!("Glimmer · Campaign · {}", hint(item));
+        let link = |item| format!("[[{}|Glimmer]]", target(item));
+        let buttons = |shell: &mut Shell, item| {
+            let label = title(item);
+            let file = hint(item);
             let end = format!(" · {file}");
             let button = shell.expect_unclipped(&format!("Add {label} to loot"));
             let open = shell.expect_unclipped(&format!("Open {label} in Lookup"));
@@ -5060,18 +5074,20 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
                 })
                 .expect("the file beside the choice");
             assert!(detail.right() < button.left() && open.right() < button.left());
-            let drawn = drawn(shell, detail);
-            let expected = if folders { name } else { &file };
-            assert!(drawn.contains(expected), "{expected} missing in {drawn}");
+            let drawn = shell.drawn_in(detail);
             if shell.size().width >= px(1920.) {
                 assert_eq!(drawn, whole, "the whole detail fits on a desktop");
             }
+            visible(drawn, item, false);
             button
         };
         shell.capture_layout(capture);
         let first = buttons(shell, files[0]);
         let second = buttons(shell, files[1]);
         assert!(first.bottom() <= second.top() && panel.contains(&second.center()));
+        for &item in &files[2..] {
+            buttons(shell, item);
+        }
         if folders && shell.size().height == px(640.) {
             let path = hint(files[0]);
             let (words, detail) = shell.unique_text(|words, _| words.contains(&path)).unwrap();
@@ -5079,12 +5095,12 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
             shell.hint_at(detail.center(), &words);
             let hints = shell.texts().into_iter().filter(|(text, _)| *text == words);
             assert_eq!(hints.count(), 2, "the detail and its full hover hint");
-            shell.capture_step("loot-coasts__hint");
+            shell.capture_step(&format!("{capture}__hint"));
         }
         if folders || shell.size().width == px(1200.) {
             let before = loot(shell);
             shell.screen_reader();
-            for name in files {
+            for &name in files {
                 shell.accessible("Button", &format!("Add {} to loot", title(name)));
                 shell.accessible("Link", &format!("Open {} in Lookup", title(name)));
             }
@@ -5103,7 +5119,7 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
             shell.press("down enter");
             assert_eq!(loot(shell).last(), Some(&link(files[1])));
             if folders {
-                shell.capture_layout("loot-coasts-added");
+                shell.capture_layout(&format!("{capture}-added"));
                 let link = shell.expect_unclipped(&format!("Open {} in Lookup", title(files[1])));
                 assert!(
                     link.size.height <= first.size.height,
@@ -5112,10 +5128,7 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
                 let mut beside = link;
                 beside.origin.x = link.right();
                 beside.size.width = panel.left() - link.right();
-                assert!(
-                    drawn(shell, beside).contains(files[1]),
-                    "the coast beside Glimmer"
-                );
+                visible(shell.drawn_in(beside), files[1], false);
             }
             shell.click("Back to participants");
             let added = title(files[1]);
@@ -5129,9 +5142,10 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
                 shell.click("Dismiss this message");
             }
             shell.type_in(FIELD, "Glimmer");
-            shell.scroll_into_view(&format!("Add {added} to loot"));
-            buttons(shell, files[0]);
-            buttons(shell, files[1]);
+            shell.scroll_into_view(&format!("Add {} to loot", title(*files.last().unwrap())));
+            for &item in files {
+                buttons(shell, item);
+            }
             shell.capture_step(&format!("{capture}__quick"));
             shell.click(&format!("Add {added} to loot"));
             assert_eq!(loot(shell).last(), Some(&link(files[1])));
@@ -5142,26 +5156,68 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
                     root.app.library.choose_scope(Scope::Campaign);
                     root.app.library.choose_section(Section::Items);
                 });
-                shell.capture_layout("library-loot-coasts");
-                for name in files {
+                shell.capture_layout(&format!("library-{capture}"));
+                for &name in files {
                     let row = crate::gui::kit::probe::unique_name(|words| {
                         words.starts_with("Glimmer · ") && words.ends_with(&hint(name))
                     })
                     .expect("the Library row with the full folder");
                     let row = shell.expect_unclipped(&row);
-                    let coast = name.split_once(' ').unwrap().0;
-                    assert!(
-                        drawn(shell, row).contains(coast),
-                        "the Library row keeps {coast}"
-                    );
+                    let words = shell.drawn_in(row);
+                    let facts = words.strip_prefix("Glimmer").expect("the item title");
+                    assert!(!facts.trim_start().starts_with('·'), "{words}");
+                    visible(words, name, true);
                 }
             }
         }
         panel.size
     };
-    let widths = layouts("loot-files", Seed::Loot, |shell| check(shell, false));
-    let coasts = layouts("loot-coasts", Seed::Loot, |shell| check(shell, true));
-    for widths in [widths, coasts] {
+    // Equal titles appear in the order of the stable ids above.
+    let cases: &[(&str, &str, &[Entry])] = &[
+        (
+            "loot-files",
+            TAIL,
+            &[("", "Glimmer at night", ""), ("", "Glimmer", "")],
+        ),
+        (
+            "loot-coasts",
+            TAIL,
+            &[
+                ("Northern coast", "", "Northern"),
+                ("Southern coast", "", "Southern"),
+            ],
+        ),
+        (
+            "loot-both",
+            TAIL,
+            &[
+                ("Southern coast", "G2", "Sou"),
+                ("Southern coast", "G", "Sou"),
+                ("Northern coast", "G", "Nor"),
+                ("Northern coast", "G2", "Nor"),
+            ],
+        ),
+        (
+            "loot-long-folders",
+            "Watch",
+            &[
+                (
+                    "Treasures gathered from the shores of the distant Westport",
+                    "",
+                    "Westport",
+                ),
+                (
+                    "Treasures gathered from the shores of the distant Eastport",
+                    "",
+                    "Eastport",
+                ),
+            ],
+        ),
+    ];
+    for &(capture, tail, files) in cases {
+        let widths = layouts(capture, Seed::Loot, |shell| {
+            check(shell, capture, tail, files)
+        });
         assert!(widths.compact.width > widths.minimum.width);
         assert!(
             widths.desktop.height > widths.compact.height
