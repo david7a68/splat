@@ -2301,6 +2301,33 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
             .is_some_and(|hint| hint.bottom() <= redo.top())
     );
     shell.capture_step("run-loot__13-redo-hint");
+    // In a narrow header the outcome has a row of its own.
+    for (width, height) in [(960., 640.), (1920., 1080.)] {
+        shell.resize(width, height);
+        for (id, words, capture) in [
+            (
+                "id:run-undo",
+                "Undo: loot roll on gems",
+                "run-loot__14-undo-hover",
+            ),
+            (
+                "id:run-redo",
+                "Redo: continue fight",
+                "run-loot__15-redo-hover",
+            ),
+        ] {
+            let button = shell.expect_unclipped(id);
+            shell.hint_at(button.center(), words);
+            shell.expect_contains("a later fight or rest was played");
+            shell.capture_step(capture);
+            assert!(
+                shell
+                    .unique_text(|text, at| text == words && !at.intersects(&button))
+                    .is_some_and(|(_, hint)| hint.top() >= px(0.) && hint.bottom() <= button.top()),
+                "{words} on hover must stay above the button at {width} × {height}"
+            );
+        }
+    }
     outside::write(&book, original).unwrap();
     shell.click("id:run-redo");
     wait_for_fight_save(&mut shell);

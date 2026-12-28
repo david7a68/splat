@@ -670,7 +670,10 @@ fn controls<V: Host>(
         .child(
             kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(
                 kit::undo_button(
-                    kit::Button::quiet("g-undo", "Undo").name("Undo save Bridge Ambush"),
+                    kit::Button::quiet("g-undo", "Undo")
+                        .name("Undo save Bridge Ambush")
+                        .hint("Undo save Bridge Ambush")
+                        .warning_below(),
                     undo_save,
                 ),
             ),
