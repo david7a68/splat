@@ -2702,6 +2702,281 @@ fn a_world_edit_keeps_the_grouped_library_rows() {
     });
 }
 
+/// A private item's rarity changes the Library row and loot, but no campaign choices.
+#[test]
+fn saving_an_items_rarity_keeps_the_catalogues() {
+    use crate::content::work::{Reads, reads_in};
+    use crate::library::{OwnerKey, Scope, Section, load_all};
+    use crate::lookup::ContentIndex;
+    use splat_campaign::roll_table::TABLE_BODIES;
+    use splat_content::content::creature_filter::FACT_NOTES;
+    use splat_encounters_ui::loot_editor::{self, Mode, Search};
+    use std::{fs, sync::Arc, time::Instant};
+
+    let mut loot_work = Vec::new();
+    let mut equipment_work = None;
+    let measured = [128, 20_000].map(|count| {
+        crate::hermetic::closed::repeatable_uuids(1);
+        let name = format!("library-rarity-{count}");
+        let (home, fixture) = crate::gui::harness::open_fixture(&name, Seed::Campaign);
+        let root = home.path().to_owned();
+        let app = fixture.app();
+        let campaign = app.campaigns.active_campaign().unwrap();
+        for n in 0..count {
+            let id = uuid::Uuid::from_u128(0xf0320000000000000000000000000000 + n as u128);
+            let path = campaign.path.join(format!("Notes/Keeper {n}.md"));
+            let text = format!(
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Keeper {n}\n\
+                 splat_type: npc\n---\n\n# Keeper {n}\n\nThe ferry stops here.\n"
+            );
+            fs::write(path, text).unwrap();
+        }
+        let stone = "Items/Sunstone.md";
+        let id = splat::character::stable_id(stone);
+        let owner = OwnerKey::Campaign(campaign.id);
+        let item = |facts: &str, other: &str, body: &str| {
+            let fields = format!(
+                "splat_id: {id}\nsplat_kind: item\nsplat_name: Sunstone\n\
+                 splat_item: {{category: wondrous_item, {facts}}}\n{other}"
+            );
+            splat::content::formats::fixture(stone, &fields, body).unwrap()
+        };
+        let file = campaign.path.join(stone);
+        outside::create(&file, item("rarity: rare", "", "Gold.\n")).unwrap();
+        // This setup has a problem until the item can hold things.
+        let setup = "Items/Cache.md";
+        let fields = format!(
+            "splat_id: {}\nsplat_kind: container\nsplat_name: Cache\nsplat_item: {{id: {id}}}\n",
+            splat::character::stable_id(setup)
+        );
+        let text = splat::content::formats::fixture(setup, &fields, "").unwrap();
+        outside::create(campaign.path.join(setup), text).unwrap();
+
+        let mut shell = Shell::over(app, home, gpui::size(px(1200.), px(800.)));
+        for page in [
+            Page::Encounters,
+            Page::Library,
+            Page::Campaign,
+            Page::Library,
+        ] {
+            shell.show_page(page);
+        }
+        let place = (Scope::Campaign, Section::Items);
+        shell.update_and_notify(|root| {
+            root.app.library.choose_scope(place.0);
+            root.app.library.choose_section(place.1);
+        });
+        search(&mut shell, "Sunstone");
+        let row = |shell: &mut Shell| shell.target_starting("Sunstone · ");
+        assert!(row(&mut shell).contains("Rare"));
+        let index = |shell: &mut Shell| shell.read_app(|app| app.lookup.index().unwrap());
+        let before = index(&mut shell);
+        assert_eq!(before.world_pages().len(), count);
+        let original = before.loot_sources();
+        let rarity = |loot: &splat_campaign::loot::Sources| {
+            let item = loot.items.iter().find(|i| i.name == "Sunstone").unwrap();
+            item.facts.values(Facet::Rarity).next().unwrap().to_owned()
+        };
+        assert_eq!(rarity(&original), "Rare");
+        let picker =
+            |shell: &mut Shell| shell.read(|root| loot_editor::catalogue(&root.ctx).unwrap());
+        let open = picker(&mut shell);
+        assert!(Arc::ptr_eq(&open.sources, &original));
+        let quick = Search::default();
+        let all = Search::default();
+        let check_loot = |shell: &mut Shell, expected: &str| {
+            let start = (TABLE_BODIES.get(), FACT_NOTES.get());
+            let loot = picker(shell);
+            let work = (TABLE_BODIES.get() - start.0, FACT_NOTES.get() - start.1);
+            eprintln!("LOOT {count} {expected} bodies and item facts on request {work:?}");
+            assert!(Arc::ptr_eq(&loot.sources, &index(shell).loot_sources()));
+            assert_eq!(rarity(&loot.sources), expected);
+            assert_eq!(rarity(&open.sources), "Rare");
+            let item = loot.item("Sunstone").unwrap();
+            assert_eq!(item.link, open.item("Sunstone").unwrap().link);
+            let mut filter = Filter::default();
+            filter.toggle(Facet::Rarity, "Rare");
+            let typed = quick.find(
+                &loot,
+                Mode::Quick,
+                "rarity:rare sunstone",
+                &Filter::default(),
+            );
+            let filtered = all.find(&loot, Mode::Items, "sunstone", &filter);
+            for found in [typed, filtered] {
+                assert_eq!(
+                    found.items.row_of(&loot, &item.link).is_some(),
+                    expected == "Rare"
+                );
+            }
+            let found = Search::default().find(&loot, Mode::Quick, "sunstone", &Filter::default());
+            let at = found.items.row_of(&loot, &item.link).unwrap();
+            assert_eq!(found.items.get(&loot, at), Some(item));
+            work
+        };
+        let choices = |shell: &mut Shell| {
+            shell.read_app(|app| {
+                let rows = app.campaign_content.package_rows();
+                let row = rows
+                    .iter()
+                    .find(|row| row.name == crate::fixtures::MODULE)
+                    .unwrap();
+                (row.ticked, row.required)
+            })
+        };
+        let selected = choices(&mut shell);
+        let save = |shell: &mut Shell, text: String| {
+            shell.update_app(|app| {
+                let library = &mut app.library;
+                let at = library.loaded.as_ref().unwrap().file(owner, stone).unwrap();
+                library.edit(at);
+                library.edit_draft(&text);
+            });
+            let now = Instant::now();
+            let saved = reads_in(&root, || {
+                shell.update_and_notify(|root| root.app.library.save());
+                shell.settle();
+            });
+            let elapsed = now.elapsed();
+            assert_eq!(read(&file), text);
+            assert_eq!(shell.library_text(stone), text);
+            let visit = reads_in(&root, || shell.show_page(Page::Campaign));
+            eprintln!("RARITY {count} save {elapsed:?} {saved:?} Campaign {visit:?}");
+            shell.show_page(Page::Library);
+            [saved, visit]
+        };
+        let prose = save(&mut shell, item("rarity: rare", "", "Silver.\n"));
+        loot_work.push(check_loot(&mut shell, "Rare"));
+        let reads = save(&mut shell, item("rarity: uncommon", "", "Silver.\n"));
+        loot_work.push(check_loot(&mut shell, "Uncommon"));
+        assert_eq!(choices(&mut shell), selected);
+        let loot = index(&mut shell).loot_sources();
+        assert_eq!(rarity(&loot), "Uncommon");
+        assert_eq!(rarity(&original), "Rare");
+        let check = |shell: &mut Shell, setup_problem, expected_rarity: &str| {
+            let visible = row(shell);
+            assert!(visible.contains(expected_rarity), "{visible}");
+            shell.read_app(|app| {
+                let modules = app.campaigns.modules();
+                let fresh = load_all(modules, Some(&campaign)).unwrap();
+                let loaded = app.library.loaded.as_ref().unwrap();
+                let expected = Arc::new(ContentIndex::load(modules, Some(&campaign)).unwrap());
+                let index = app.lookup.index().unwrap();
+                assert_eq!(index.loot_sources(), expected.loot_sources());
+                let issues = loaded.issues(Some(&index));
+                let expected_issues = fresh.issues(Some(&expected));
+                assert_eq!(issues.rows, expected_issues.rows);
+                assert_eq!(issues.files, expected_issues.files);
+                assert_eq!(issues.unreadable, expected_issues.unreadable);
+                assert_eq!(
+                    issues.rows.iter().any(|issue| issue
+                        .file
+                        .as_ref()
+                        .is_some_and(|(who, path)| *who == owner && path == setup)
+                        && issue.words.contains("item with containment")),
+                    setup_problem
+                );
+                let at = fresh.file(owner, stone).unwrap();
+                let line = fresh.row_line(at, (place, None), Some(&expected));
+                assert_eq!(visible, format!("Sunstone · {}", line.whole()));
+                let at = loaded.file(owner, stone).unwrap();
+                for name in ["Rare", "Uncommon"] {
+                    let mut filter = Filter::default();
+                    filter.toggle(Facet::Rarity, name);
+                    let found = loaded.index().find(place, "Sunstone", &filter);
+                    assert_eq!(found.row_of(at).is_some(), name == expected_rarity);
+                }
+            })
+        };
+        check(&mut shell, true, "Uncommon");
+        if count == 128 {
+            let pack = item("rarity: uncommon, containment: {}", "", "Silver.\n");
+            let [changed, _] = save(&mut shell, pack.clone());
+            assert!(changed.catalogues > 0);
+            check(&mut shell, false, "Uncommon");
+            let invalid = pack.replace("| Rarity | Uncommon |", "| Rarity | Uncomon |");
+            assert_ne!(invalid, pack);
+            let [changed, visit] = save(&mut shell, invalid);
+            assert!(changed.catalogues > 0 && visit.notes >= count);
+            assert!(row(&mut shell).contains("value not read"));
+            save(&mut shell, pack);
+            check(&mut shell, false, "Uncommon");
+            let required = crate::fixtures::module_entry_id("ash_wraith");
+            let link = format!("splat_requires: [{required}]\n");
+            let [changed, visit] = save(
+                &mut shell,
+                item("rarity: uncommon, containment: {}", &link, "Silver.\n"),
+            );
+            assert!(changed.catalogues > 0 && visit.notes >= count);
+            let needed = (selected.0 + 1, selected.1 + 1);
+            assert_eq!(choices(&mut shell), needed);
+            check_loot(&mut shell, "Uncommon");
+            let same = save(
+                &mut shell,
+                item("rarity: rare, containment: {}", &link, "Silver.\n"),
+            );
+            assert_eq!(choices(&mut shell), needed);
+            loot_work.push(check_loot(&mut shell, "Rare"));
+            assert_eq!(rarity(&index(&mut shell).loot_sources()), "Rare");
+            check(&mut shell, false, "Rare");
+            assert_eq!(
+                same,
+                [Reads::default(); 2],
+                "only the rarity changed on an item with a required package entry"
+            );
+
+            // Equipment without a rarity can also have an ordinary text edit.
+            let armor = |body: &str| {
+                let fields = format!(
+                    "splat_id: {id}\nsplat_kind: item\nsplat_name: Sunstone\n\
+                     splat_item: {{category: armor, armor: {{base_ac: '14'}}}}\n"
+                );
+                splat::content::formats::fixture(stone, &fields, body).unwrap()
+            };
+            let [changed, _] = save(&mut shell, armor("Gold.\n"));
+            assert!(changed.catalogues > 0);
+            let old = picker(&mut shell);
+            assert_eq!(
+                old.item("Sunstone")
+                    .unwrap()
+                    .facts
+                    .values(Facet::Rarity)
+                    .next(),
+                None
+            );
+            let reads = save(&mut shell, armor("Silver.\n"));
+            let before = TABLE_BODIES.get();
+            let new = picker(&mut shell);
+            let bodies = TABLE_BODIES.get() - before;
+            equipment_work = Some((reads, bodies));
+            let expected = shell.read_app(|app| {
+                ContentIndex::load(app.campaigns.modules(), Some(&campaign))
+                    .unwrap()
+                    .loot_sources()
+            });
+            assert_eq!(new.sources, expected);
+        }
+        [prose, reads]
+    });
+    assert_eq!(
+        measured,
+        [[[Reads::default(); 2]; 2]; 2],
+        "prose and rarity saves, each followed by Campaign"
+    );
+    assert_eq!(loot_work.len(), 5);
+    assert!(
+        loot_work
+            .iter()
+            .all(|&(bodies, facts)| bodies == 0 && facts <= 1),
+        "one Library item must not rebuild loot: {loot_work:?}"
+    );
+    assert_eq!(
+        equipment_work,
+        Some(([Reads::default(); 2], 0)),
+        "armor prose"
+    );
+}
+
 /// The items of the open menu with `one` in it, in their order. The items of a menu have one width.
 fn menu_items(shell: &mut Shell, one: &str) -> Vec<String> {
     let one = shell.expect_bounds(Query::menu(one), "the open menu");

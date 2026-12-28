@@ -28,7 +28,8 @@ use crate::{
 };
 pub use files::*;
 use presentation::Section;
-pub use problems::{Issue, Issues};
+pub(crate) use problems::same_item_except_rarity;
+pub use problems::{Issue, Issues, Recheck};
 use rayon::prelude::*;
 use splat::content::{self, Entry, SharedText};
 use std::{
@@ -568,9 +569,8 @@ impl Loaded {
         }
     }
 
-    /// Put a changed note in the place of the old one. The answer is false when other notes can
-    /// have new problems: load again.
-    pub fn set(&mut self, at: usize, note: Note) -> bool {
+    /// Replace the note and say which readers still need a fresh load.
+    pub fn set(&mut self, at: usize, note: Note) -> Recheck {
         let old = std::mem::replace(&mut self.notes[at], note);
         let mut twins = self.twins(&old);
         for key in keys_of(&old) {
@@ -582,7 +582,7 @@ impl Loaded {
             }
         }
         self.list(at, keys_of(&self.notes[at]));
-        let own = self.recheck(at, &old);
+        let check = self.recheck(at, &old);
         let note = &self.notes[at];
         let same = |a: &Entry, b: &Entry| (a.id, &a.key, &a.kind) == (b.id, &b.key, &b.kind);
         let moved = !(old.owner == note.owner
@@ -596,7 +596,7 @@ impl Loaded {
                 .is_some_and(|(a, b)| same(a, b)));
         twins.extend(self.twins(note));
         self.changed(at, twins, moved);
-        own
+        check
     }
 
     pub fn push(&mut self, note: Note) -> usize {

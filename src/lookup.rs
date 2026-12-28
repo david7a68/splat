@@ -1378,38 +1378,45 @@ impl ContentIndex {
     }
 
     pub fn loot_sources(&self) -> Arc<splat_campaign::loot::Sources> {
-        self.loot
-            .get_or_init(|| {
-                let items = (0..self.items.len())
-                    .filter(|&at| {
-                        #[cfg(test)]
-                        LOOT_CANDIDATES.set(LOOT_CANDIDATES.get() + 1);
-                        let item = &self.items[at];
-                        item.entry.kind == "item" && self.usable_in_play(item)
-                    })
-                    .filter_map(|at| {
-                        let item = &self.items[at];
-                        let link = self.link_to(at);
-                        let target = Inside::whole(&link)?.target;
-                        if !matches!(self.resolve_link(target, None), Go::Item(found, _) if found == at) {
-                            return None;
-                        }
-                        Some(splat_campaign::loot::Item {
-                            name: item.entry.name.clone(),
-                            lower: item.lower.clone(),
-                            link,
-                            detail: item.result_detail(None),
-                            source: if item.is_private() { "Campaign".into() } else { item.owner.clone() },
-                            facts: creature_filter::Facets::of(&item.entry).unwrap_or_default(),
-                        })
-                    })
-                    .collect();
-                Arc::new(splat_campaign::loot::Sources {
-                    tables: splat_campaign::loot::Tables::in_campaign(self.bodies_of(|_| true)),
-                    items: Arc::new(items),
-                })
+        self.loot_sources_ref().clone()
+    }
+
+    fn loot_sources_ref(&self) -> &Arc<splat_campaign::loot::Sources> {
+        self.loot.get_or_init(|| {
+            let items = (0..self.items.len())
+                .filter_map(|at| self.loot_item(at))
+                .collect();
+            Arc::new(splat_campaign::loot::Sources {
+                tables: splat_campaign::loot::Tables::in_campaign(self.bodies_of(|_| true)),
+                items: Arc::new(items),
             })
-            .clone()
+        })
+    }
+
+    fn loot_item(&self, at: usize) -> Option<splat_campaign::loot::Item> {
+        #[cfg(test)]
+        LOOT_CANDIDATES.set(LOOT_CANDIDATES.get() + 1);
+        let item = &self.items[at];
+        if item.entry.kind != "item" || !self.usable_in_play(item) {
+            return None;
+        }
+        let link = self.link_to(at);
+        let target = Inside::whole(&link)?.target;
+        if !matches!(self.resolve_link(target, None), Go::Item(found, _) if found == at) {
+            return None;
+        }
+        Some(splat_campaign::loot::Item {
+            name: item.entry.name.clone(),
+            lower: item.lower.clone(),
+            link,
+            detail: item.result_detail(None),
+            source: if item.is_private() {
+                "Campaign".into()
+            } else {
+                item.owner.clone()
+            },
+            facts: creature_filter::Facets::of(&item.entry).unwrap_or_default(),
+        })
     }
 
     pub(crate) fn world_target(&self, entry: &Entry, key: &str) -> Option<usize> {
