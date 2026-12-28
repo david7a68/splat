@@ -211,6 +211,11 @@ pub struct Mention {
     pub line: Option<usize>,
 }
 
+#[cfg(test)]
+thread_local! {
+    static MENTIONS_VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Finds the notes that a text names, by link or by name.
 #[derive(Default)]
 struct MentionMatcher {
@@ -379,7 +384,8 @@ pub struct ContentIndex {
     spell_cache: Arc<crate::library::spells::SpellCache>,
     images: Arc<world::Images>,
     canvases: Arc<Canvases>,
-    mentions: imbl::HashMap<Uuid, Vec<Mention>>,
+    /// Target, then source. One source can name a popular target on several lines.
+    mentions: imbl::OrdMap<(Uuid, usize), Arc<[Mention]>>,
     mention_matcher: Arc<MentionMatcher>,
     groups: imbl::HashMap<Uuid, Vec<(String, Option<usize>)>>,
     members: imbl::HashMap<Uuid, Vec<usize>>,
@@ -1942,9 +1948,7 @@ impl ContentIndex {
     }
 
     pub fn mentions_of(&self, id: Uuid) -> Vec<usize> {
-        let mut pages: Vec<usize> = self.lines_about(id).iter().map(|m| m.source).collect();
-        pages.dedup();
-        pages
+        self.mention_pages(id).map(|(at, _)| at).collect()
     }
 
     /// The names that lead to an entry from words without a link, in lower case.
@@ -1965,7 +1969,6 @@ impl ContentIndex {
             return Vec::new();
         };
         self.lines_about(NoteFile::session(&campaign.path, session_note).id())
-            .iter()
             .filter_map(|mention| {
                 let line = &self.items[mention.source].lines[mention.line?];
                 (self.items[mention.source].entry.kind == "world" && line.log)
@@ -1974,8 +1977,22 @@ impl ContentIndex {
             .collect()
     }
 
-    pub fn lines_about(&self, id: Uuid) -> &[Mention] {
-        self.mentions.get(&id).map_or(&[], Vec::as_slice)
+    pub(crate) fn mention_pages(&self, id: Uuid) -> impl Iterator<Item = (usize, &[Mention])> {
+        self.mentions
+            .range((id, 0)..=(id, usize::MAX))
+            .map(|(&(_, at), lines)| {
+                #[cfg(test)]
+                MENTIONS_VISITED.set(MENTIONS_VISITED.get() + lines.len());
+                (at, lines.as_ref())
+            })
+    }
+
+    pub(crate) fn is_mentioned(&self, id: Uuid) -> bool {
+        self.mention_pages(id).next().is_some()
+    }
+
+    pub fn lines_about(&self, id: Uuid) -> impl Iterator<Item = &Mention> {
+        self.mention_pages(id).flat_map(|(_, lines)| lines)
     }
 
     pub fn unique_first(&self, mut ranked: impl Iterator<Item = usize>, words: &str) -> bool {

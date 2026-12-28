@@ -290,7 +290,7 @@ fn tab_leaves_a_long_list() {
     use crate::content::work::{EntryWork, entry_work_done};
     use crate::gui::kit::key_list::take_visits;
     use splat_content::matching::POSTINGS_READ;
-    let costs = [200, 2_000].map(|size| {
+    let runs = [200, 2_000].map(|size| {
         if size > 200 {
             for at in 200..size {
                 let path = format!("Crates/Crate {at}.md");
@@ -368,7 +368,47 @@ fn tab_leaves_a_long_list() {
             splat::character::stable_id("Crates/Crate 0.md"),
             "the first matching name",
         );
-        cost
+        // The next saved field must reach the row, in a search and in the plain list.
+        let refresh = [("cr", "Open"), ("", "Sealed")].map(|(search, status)| {
+            shell.replace_in("Search the world", search);
+            let path = "Crates/Crate 0.md";
+            shell.show_note(splat::character::stable_id(path));
+            let row = || probe::unique_name(|s| s.starts_with("Crate 0 · ")).expect("Crate 0");
+            if !search.is_empty() {
+                let bounds = shell.expect_bounds(&row(), "the first result");
+                shell.turn_wheel(bounds.center(), -6.);
+            }
+            let top = shell.expect_bounds(&row(), "the row before a save").top();
+            let campaign = shell.campaign().id;
+            let generation = shell.index_generation().unwrap();
+            let fields = format!("splat_type: cargo\nsplat_status: {status}");
+            shell.flat_note(path, &fields, "Salt, stacked high.\n");
+            take_visits();
+            let rows = || entry_work_done()[EntryWork::SearchRow as usize];
+            let before = rows();
+            shell.update_app(|app| {
+                app.lookup
+                    .files_written(crate::lookup::Changed::note(campaign, path));
+            });
+            shell.settle();
+            let cost = (rows() - before, take_visits());
+            shell.read_app(|app| {
+                assert_eq!(app.world_page.at.search, search);
+                let index = app.lookup.index().unwrap();
+                let at = index.at_path(path).unwrap();
+                assert_eq!(index.changed_since(generation), Some([at].as_slice()));
+            });
+            let name = row();
+            assert!(name.contains(status), "{name} should show {status}");
+            assert_eq!(shell.expect_bounds(&name, "the updated row").top(), top);
+            eprintln!("World {size} {search:?} after a save: {cost:?}");
+            if size == 2_000 {
+                let view = if search.is_empty() { "list" } else { "results" };
+                shell.capture(&format!("world-save__{view}__1200x800"));
+            }
+            cost
+        });
+        (cost, refresh)
     });
     shell.flat_note("More/Crate 0.md", "splat_type: cargo", "Tea.\n");
     shell.reload_index(None);
@@ -382,11 +422,20 @@ fn tab_leaves_a_long_list() {
         splat::character::stable_id("Crates/Crate 1.md"),
         "two exact names leave the choice open",
     );
+    let costs = runs.map(|(typed, _)| typed);
     assert!(
         costs.iter().flatten().all(|&(ranks, rows, ids, visits)| {
             ranks <= 128 && (1..=128).contains(&rows) && ids <= 128 && visits <= 128
         }),
         "ranks, rows, IDs and visits at 200 and 2,000 notes: {costs:?}"
+    );
+    let saved = runs.map(|(_, saved)| saved);
+    assert!(
+        saved
+            .iter()
+            .flatten()
+            .all(|&(rows, ids)| rows <= 128 && ids <= 512),
+        "rows and IDs after a save at 200 and 2,000 notes: {runs:?}"
     );
 }
 

@@ -122,6 +122,16 @@ impl ListPlaces {
         }
     }
 
+    /// Before `keep` on a refresh, give each requested old row's key and its new position.
+    pub fn rebuilt_by(
+        &mut self,
+        key: &PlaceKey,
+        old_count: usize,
+        moved: impl Fn(usize) -> (RowKey, Option<usize>),
+    ) {
+        self.places.rebuilt_by(key, old_count, moved);
+    }
+
     pub fn forget(&mut self, key: &PlaceKey) {
         self.places.forget(key);
     }

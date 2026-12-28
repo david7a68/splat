@@ -3,7 +3,7 @@ use super::{SplatRoot, act};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
-use crate::world::checks::{Checks, Findings, Found, Requested};
+use crate::world::checks::{Checks, Findings, Found, Pages, Requested};
 use crate::world::page::{
     AnswerDraft, PROBLEMS_INTRO, PROBLEMS_TITLE, TASKS_TITLE, Tick, View, WorldPage,
 };
@@ -26,7 +26,7 @@ enum Row {
     /// More notes with the link of the request above, from this one.
     Repairs(Requested, usize),
     /// Some notes, and the words that they share.
-    Notes(Option<String>, Vec<usize>),
+    Notes(Option<String>, Pages),
 }
 
 impl Row {
@@ -82,7 +82,7 @@ fn problems(checks: &Checks, whole: impl Fn(&str) -> bool) -> Vec<Row> {
     );
     let notes = |rows: &mut Vec<Row>, notes: &crate::world::checks::Notes| {
         let notes: Vec<_> = notes.iter().copied().collect();
-        rows.extend(notes.chunks(LINKS).map(|on| Row::Notes(None, on.to_vec())));
+        rows.extend(notes.chunks(LINKS).map(|on| Row::Notes(None, on.into())));
     };
     section(
         "No summary",
@@ -413,8 +413,10 @@ fn request(
 ) -> gpui::Div {
     let checks = &index.world_checks;
     let (std::cmp::Reverse(lines), name) = wanted;
-    let sources = checks.requests().get(wanted).map_or(&[][..], Vec::as_slice);
-    let Some(&first) = sources.first() else {
+    let Some(sources) = checks.requests().get(wanted) else {
+        return div();
+    };
+    let Some(&first) = sources.front() else {
         return div();
     };
     let (new, id) = (name.to_owned(), index.items[first].entry.id);
@@ -461,9 +463,11 @@ fn repairs(
     (wanted, from): (&Requested, usize),
     cx: &mut Context<SplatRoot>,
 ) -> Vec<kit::Link> {
-    let sources = index.world_checks.requests().get(wanted);
-    let sources = sources.into_iter().flatten().skip(from).take(LINKS);
-    let links = sources.enumerate().map(|(at, &page)| {
+    let Some(sources) = index.world_checks.requests().get(wanted) else {
+        return Vec::new();
+    };
+    let pages = (from..sources.len()).take(LINKS).map(|at| sources[at]);
+    let links = pages.enumerate().map(|(at, page)| {
         let source = crate::lookup::NoteFile::of(&index.items[page].entry);
         let path = source.path().to_owned();
         let name = wanted.1.clone();

@@ -107,7 +107,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         }
         let id = item.entry.id;
         let key = format!("{:?} {} {}", item.folder, item.entry.path, item.entry.name);
-        let lines = index.lines_about(id).iter();
+        let lines = index.lines_about(id);
         let mut lines: Vec<_> = lines
             .map(|mention| (path(mention.source), mention.line))
             .collect();
@@ -191,13 +191,14 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         "types".into(),
         format!("{offered:?} {folder:?} {own} {parts:?}"),
     );
+    let sources = |on: &world::checks::Pages| sorted(&on.iter().copied().collect::<Vec<_>>());
     let wanted = checks
         .requests()
         .iter()
-        .map(|((count, name), on)| (name, count.0, sorted(on)));
+        .map(|((count, name), on)| (name, count.0, sources(on)));
     all.insert("wanted".into(), format!("{:?}", wanted.collect::<Vec<_>>()));
     let shared = |rows: &world::checks::Shared| {
-        let rows = rows.iter().map(|(name, on)| (name.clone(), sorted(on)));
+        let rows = rows.iter().map(|(name, on)| (name.clone(), sources(on)));
         rows.collect::<Vec<_>>()
     };
     let twice = (shared(&checks.shared_names), shared(&checks.repeated));
@@ -224,10 +225,12 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
     use crate::content::work::{EntryWork, entry_work_done};
     use creature_filter::{FACT_NOTES, FACT_VISITS, Facet, Filter};
     use splat::content::work::folders_walked;
+    use world::checks::CHECK_VISITS;
 
     let work = [128, 20_000].map(|count| {
         let (dir, campaign) = campaign_with(&[]);
         let middle = count / 2;
+        let shared = "Visit [[Keeper 0]].\n\nAsk [[Keeper 0]] about the quay.\n\nFind [[Lost Ferry]].\n\nAsk [[Lost Ferry]].\n\nThe ferryman always rings the brass bell before the crossing.\n";
         let note = |n: usize, status: &str, tag: &str| {
             let kind = if n.is_multiple_of(2) {
                 "npc"
@@ -239,7 +242,7 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
                 Uuid::from_u128(n as u128 + 1),
                 &format!("Keeper {n}"),
                 &fields,
-                "",
+                shared,
             )
             .replace("splat_tags:", "tags:")
         };
@@ -255,7 +258,16 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
         let notes = FACT_NOTES.get();
         let visits = FACT_VISITS.get();
         let changed = [path.clone()].into();
-        let after = before.followed(&changed).unwrap();
+        let follow = |index: &ContentIndex| {
+            let rows = MENTIONS_VISITED.get();
+            let checks = CHECK_VISITS.get();
+            let next = index.followed(&changed).unwrap();
+            assert_eq!(folders_walked(), walks);
+            assert_eq!(next.last_full_read, index.last_full_read);
+            let mentions = MENTIONS_VISITED.get() - rows;
+            (next, (mentions, CHECK_VISITS.get() - checks))
+        };
+        let (after, status) = follow(&before);
         let visits = FACT_VISITS.get() - visits;
         assert_eq!(folders_walked(), walks);
         assert_eq!(after.last_full_read, before.last_full_read);
@@ -294,6 +306,46 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
                 !changed,
             );
             check(index, Facet::WorldTag, "Bridge", n, changed);
+        }
+
+        // Every other page names the same note twice. Change the lines, remove both, then restore.
+        let target = Uuid::from_u128(1);
+        let body = note(middle, "Found", "bridge");
+        let edit = |index: &ContentIndex, text| {
+            put(dir.path(), &path, &body.replace(shared, text));
+            follow(index)
+        };
+        let (one, moved_line) = edit(&after, "At the quay.\n\nAsk [[Keeper 0]].\n\nFind [[Lost Ferry]].\n");
+        let (none, removed) = edit(&one, "At the quay.\n");
+        let (again, added) = edit(&none, shared);
+        for (index, expected) in [
+            (&before, &[0, 1][..]),
+            (&after, &[0, 1]),
+            (&one, &[1]),
+            (&none, &[]),
+            (&again, &[0, 1]),
+        ] {
+            let sources = index.mentions_of(target);
+            assert!(sources.is_sorted());
+            assert_eq!(sources.len(), count - 1 - usize::from(expected.is_empty()));
+            assert_eq!(sources.contains(&at), !expected.is_empty());
+            let mut lines = Vec::new();
+            for mention in index.lines_about(target) {
+                if mention.source == at {
+                    lines.push(mention.line.unwrap());
+                }
+            }
+            assert_eq!(lines, expected);
+
+            let checks = &index.world_checks;
+            let occurrences = 2 * (count - 1) + expected.len();
+            let requests = &checks.requests()[&(std::cmp::Reverse(occurrences), "Lost Ferry".into())];
+            assert_eq!(requests.len(), count - usize::from(expected.is_empty()));
+            assert_eq!(requests.contains(&at), !expected.is_empty());
+            let sentence = "the ferryman always rings the brass bell before the crossing";
+            let repeated = &checks.repeated[sentence];
+            assert_eq!(repeated.len(), count - usize::from(expected.len() != 2));
+            assert_eq!(repeated.contains(&at), expected.len() == 2);
         }
 
         // Both type lists were read above. Moving a note must refresh both, in this snapshot only.
@@ -340,8 +392,23 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
         check(&after, Facet::WorldType, "Location", count / 2, false);
         check(&moved, Facet::WorldType, "NPC", count / 2 - 1, false);
         check(&moved, Facet::WorldType, "Location", count / 2 + 1, true);
-        visits
+        (visits, [status, moved_line, removed, added])
     });
+    let mentions = work.map(|(_, edits)| edits.map(|(mentions, _)| mentions));
+    eprintln!(
+        "mention rows for status, text, removal and addition at 128 and 20,000: {mentions:?}"
+    );
+    assert!(
+        mentions.iter().flatten().all(|n| (1..128).contains(n)),
+        "mention rows visited: {mentions:?}"
+    );
+    let checks = work.map(|(_, edits)| edits.map(|(_, checks)| checks));
+    eprintln!("check rows for status, text, removal and addition at 128 and 20,000: {checks:?}");
+    assert!(
+        checks.iter().flatten().all(|n| (1..128).contains(n)),
+        "World check rows visited: {checks:?}"
+    );
+    let work = work.map(|(visits, _)| visits);
     eprintln!("fact visits at 128 and 20,000: {work:?}");
     assert!(
         work.iter().all(|&n| (1..128).contains(&n)),
@@ -455,6 +522,11 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             "links",
             old,
             mill("Barrels. Ask [[Rook]], see [[Ferry]].\n"),
+        ),
+        (
+            "links on another line",
+            old,
+            mill("Barrels. Ask [[Rook]], see [[Ferry]].\n\nTell [[Rook]] about [[Ferry]].\n"),
         ),
         (
             "a heading",
@@ -1957,11 +2029,7 @@ fn places_groups_and_events_connect_from_both_ends() {
             mention.line.map(|line| from.lines[line].words()),
         )
     };
-    let about: Vec<_> = index
-        .lines_about(id("Horn Rings"))
-        .iter()
-        .map(row)
-        .collect();
+    let about: Vec<_> = index.lines_about(id("Horn Rings")).map(row).collect();
     let look = Some("Look: Gilded horn rings.".to_owned());
     let expected = [
         ("Setting", None),
