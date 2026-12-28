@@ -14,7 +14,20 @@ pub(crate) enum Host {
     Plan,
 }
 
-const LABEL: Pixels = px(96.);
+// One column for the day. Reserve two for the roll button and its field, or the table name.
+const COLUMN: Pixels = px(96.);
+
+fn narrow(width: Pixels) -> bool {
+    width < COLUMN * 3. + S
+}
+
+fn controls(content: impl IntoElement) -> gpui::Div {
+    div()
+        .flex_basis(COLUMN * 2.)
+        .flex_grow(1.)
+        .min_w_0()
+        .child(content)
+}
 
 fn part(host: Host, id: &str, name: &str) -> ElementId {
     let place = match host {
@@ -66,13 +79,18 @@ pub(crate) fn setup_hint(root: &SplatRoot, event: &Event) -> Option<gpui::Div> {
     })
 }
 
-pub(super) fn render(root: &mut SplatRoot, id: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn render(
+    root: &mut SplatRoot,
+    id: &str,
+    width: Pixels,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let app = &mut root.app;
     let page = &app.timeline_page;
     let (names, sources) = (&page.plan_names, page.tables.clone());
     let plan = app.sessions.journey_plan(&app.timeline, id, names.files());
     let tables = Tables::of(sources.as_deref());
-    render_in(root, Host::Timeline, id, (tables, &plan), cx)
+    render_in(root, Host::Timeline, id, (tables, &plan), width, cx)
 }
 
 pub(crate) fn render_in(
@@ -80,6 +98,7 @@ pub(crate) fn render_in(
     host: Host,
     id: &str,
     (tables, rows): (&Tables, &crate::sessions::page::Rows),
+    width: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -112,7 +131,7 @@ pub(crate) fn render_in(
         .pb(L)
         .gap(XS)
         .child(kit::secondary_text("Encounter checks"))
-        .child(table_field(host, &view, &block, cx));
+        .child(table_field(host, &view, &block, width, cx));
     if let Some(table) = block.table {
         if let Some(fault) = table.fault() {
             let color = c.document.external;
@@ -133,17 +152,17 @@ pub(crate) fn render_in(
     }
     let line = |label: &str, inside: AnyElement| {
         let label = div()
-            .min_w(LABEL)
+            .min_w(COLUMN)
             .flex_none()
             .min_h(Density::Read.control())
             .flex()
             .items_center()
             .child(kit::secondary_text(label.to_owned()));
-        kit::flex_row()
+        kit::wrapping_row()
             .items_start()
-            .gap(S)
+            .gap_x(S)
             .child(label)
-            .child(inside)
+            .child(controls(inside))
     };
     let problem = state(root, host).problem.clone();
     let empty = state(root, host).empty(&block.waiting);
@@ -180,10 +199,14 @@ pub(crate) fn render_in(
             false => format!("Roll empty rows ({})", empty.len()),
         };
         let button = kit::Button::secondary(part(host, id, "roll-all"), words)
-            .icon(icons::DICE)
             .density(Density::Read)
             .blocked(block.blocked)
             .on_click(press(host, id, Act::Roll(empty), cx));
+        let button = if narrow(width) {
+            button.compact()
+        } else {
+            button.icon(icons::DICE)
+        };
         column = column.child(kit::button::line([button]).pt(XS));
     }
     if !block.outside.is_empty() {
@@ -201,16 +224,40 @@ pub(crate) fn render_in(
     kit::reveal::revealed(column, align)
 }
 
+// Duplicate headings need both the file and the table key.
+fn table_row(root: &SplatRoot, at: usize) -> kit::PickerRow<String> {
+    let sources = root
+        .app
+        .lookup
+        .index()
+        .expect("a table choice")
+        .loot_sources();
+    let choices = sources.tables.choices();
+    let key = choices.key_at(at).expect("a row of the list");
+    let row = choices.get(key).expect("a listed table");
+    let detail = row.detail.map(|_| {
+        let file = &sources.tables.table(key).expect("a listed table").path;
+        kit::picker::Detail::FileKey(file.clone().into(), key.clone().into())
+    });
+    kit::PickerRow {
+        key: row.key,
+        words: row.words.into(),
+        detail,
+    }
+}
+
 fn table_field(
     host: Host,
     view: &View<'_>,
     block: &logic::Block<'_>,
+    width: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let id = view.event.id.clone();
     let (word, dice) = logic::table_words(view);
     let choices =
-        kit::picker::Indexed::new(|root: &SplatRoot| root.app.lookup.roll_table_choices());
+        kit::picker::Indexed::new(|root: &SplatRoot| root.app.lookup.roll_table_choices())
+            .row_at(table_row);
     let picker = kit::Picker::new(
         part(host, &id, "table-button"),
         "Table for new rolls",
@@ -218,7 +265,6 @@ fn table_field(
         cx,
     )
     .search_name("Find a roll table")
-    .wide_rows(FORM_WIDTH)
     .clear("No checks")
     .on_pick(move |root, pick, _, _| {
         let key = match pick {
@@ -232,15 +278,24 @@ fn table_field(
             None => kit::Answer::Took,
         }
     });
+    // The controls can fit together before there is room for a heading and a long key.
+    let picker = if narrow(width) {
+        picker.choices_width(FORM_WIDTH)
+    } else if width < FORM_WIDTH {
+        picker.stacked_rows(FORM_WIDTH)
+    } else {
+        picker.wide_rows(FORM_WIDTH)
+    };
     let picker = match block.table {
         Some(table) => picker.chosen(word, Some(table.key.clone())),
         None if !logic::shown(view.event) => picker.chosen(word, None),
         None => picker.placeholder(word),
     };
-    let dice = dice.map(|dice| kit::secondary_text(format!("· {dice}")));
-    let line = kit::h_flex()
-        .gap(S)
-        .child(div().flex_1().min_w_0().child(picker))
+    let dice = dice.map(|dice| kit::secondary_text(format!("· {dice}")).max_w_full());
+    let line = kit::wrapping_row()
+        .gap_x(S)
+        .gap_y(XS)
+        .child(controls(picker))
         .children(dice);
     let has_results = !view.event.checks.is_empty();
     let help = has_results.then(|| "Changing tables keeps earlier rolls.".into());
@@ -280,6 +335,7 @@ fn roll(
     let press = submit.clone();
     let button = kit::Button::quiet(part(host, id, &format!("roll-{at}")), words.clone())
         .icon(icons::DICE)
+        .reserve_label("Use roll")
         .name(format!("{words} for {label}"))
         .density(Density::Read)
         .blocked(blocked)
@@ -294,9 +350,8 @@ fn roll(
                 submit(root, window, cx);
             }
         }));
-    kit::h_flex()
-        .gap(S)
-        .child(button)
+    kit::button::flush_toolbar(button)
+        .flex_wrap()
         .child(field)
         .into_any_element()
 }

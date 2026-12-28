@@ -293,7 +293,7 @@ fn form(
         crate::timeline::checks::offered(&event, &tables.tables)
     };
     if crate::timeline::checks::shown(&event) || tables.is_some_and(offered) {
-        form = form.child(checks::render(root, id, cx));
+        form = form.child(checks::render(root, id, width, cx));
     } else {
         form = form.children(checks::setup_hint(root, &event));
     }

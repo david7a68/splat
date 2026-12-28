@@ -89,15 +89,17 @@ pub struct Fight(pub u32);
 
 impl kit::Identity for Fight {}
 
-fn fight(key: u32) -> (String, Option<String>) {
+fn fight(key: u32) -> (String, Option<kit::picker::Detail>) {
+    use kit::picker::Detail;
+
     match key {
         0 => (
             "Bridge Ambush".to_owned(),
-            Some("Encounters/North/Bridge Ambush.md".to_owned()),
+            Some(Detail::Path("Encounters/North/Bridge Ambush.md".into())),
         ),
         1 => (
             "Bridge Ambush".to_owned(),
-            Some("Encounters/South/Bridge Ambush.md".to_owned()),
+            Some(Detail::Path("Encounters/South/Bridge Ambush.md".into())),
         ),
         // In Rematch, arrow to either long name to see its end above or below both lines.
         4 | 5 => {
@@ -107,6 +109,15 @@ fn fight(key: u32) -> (String, Option<String>) {
                     "Fight {key} at the old river crossing beyond the harbour wall by the {side} tower"
                 ),
                 None,
+            )
+        }
+        // Search for “night watch” and Tab to see the full name, file and key.
+        34 | 35 => {
+            let side = if key == 34 { "north" } else { "south" };
+            let key = format!("{side}-river-crossing-by-the-ruined-bridge");
+            (
+                "Night watch at the crossing".to_owned(),
+                Some(Detail::FileKey("Ruined bridge.md".into(), key.into())),
             )
         }
         _ => (format!("Fight {key}"), None),
@@ -170,13 +181,12 @@ impl<V: Host> kit::PickerSource<V> for Fights {
         keys.iter()
             .copied()
             .map(|key| {
-                // These fights have a path detail. For a folder or number that is
-                // part of the title, use Detail::Suffix so a long title cannot hide it.
+                // For a folder or number that is part of the title, use Detail::Suffix.
                 let (words, detail) = fight(key);
                 kit::PickerRow {
                     key: Fight(key),
                     words: words.into(),
-                    detail: detail.map(|path| kit::picker::Detail::Path(path.into())),
+                    detail,
                 }
             })
             .collect()
