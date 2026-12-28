@@ -8,7 +8,7 @@ pub use splat_campaign::party_hp::{Carry, Given, Health, Mark};
 use splat_content::content::{
     Entry,
     inspiration::Inspiration,
-    overrides::{Base, Overrides, condition_names},
+    overrides::{Base, Overrides, Row, condition_names},
     sides::Sides,
 };
 use splat_content::dice::Random;
@@ -252,13 +252,19 @@ impl Participant {
         self.definition.fields.contains_key("splat_run_npc_name")
     }
     pub fn stat_changes(&self) -> bool {
-        self.changes.as_ref().is_some_and(|changes| {
-            let mut overrides = changes.overrides.clone();
-            if self.npc_identity() {
-                overrides.name = None;
-            }
-            overrides.changes_creature()
-        })
+        !self.stat_change_rows().is_empty()
+    }
+
+    /// Count and show the same changes. An NPC's own name identifies it.
+    pub fn stat_change_rows(&self) -> Vec<Row> {
+        let Some(changes) = &self.changes else {
+            return Vec::new();
+        };
+        let mut rows = changes.overrides.rows(&changes.base);
+        if self.npc_identity() {
+            rows.retain(|row| row.label != "Name");
+        }
+        rows
     }
     pub fn shows_death_saves(&self) -> bool {
         self.hp == Some(0) && (self.of_party() || self.successes > 0 || self.failures > 0)

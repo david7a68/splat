@@ -1417,6 +1417,7 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     const CAPTAIN: &str = "Rival Captain";
     let mut shell = Shell::new("run-overrides", Seed::Groups);
     open_saved(&mut shell, RUN_ARENA);
+    shell.expect_unclipped("8 changes");
     shell.click(CAPTAIN);
     shell.expect_contains("→ 40 ft · add by hand");
     let quiet = crate::gui::pages::reader::entry::quiet_frame(&mut shell, "the run reader");
@@ -1437,7 +1438,17 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     let mut shell = Shell::small("run-overrides", Seed::Groups);
     open_saved(&mut shell, RUN_ARENA);
     shell.click(HERO);
-    shell.click("3 changes");
+    shell.click("8 changes");
+    for label in [
+        "Name",
+        "Maximum HP",
+        "AC",
+        "Starting conditions",
+        "Note",
+        "Damage bonus",
+    ] {
+        shell.expect_words(&format!("{label}: "));
+    }
     shell.expect_contains("Attack bonus: ");
     let mut height = |label: &str| {
         shell
@@ -2780,9 +2791,23 @@ fn fight_layouts() {
             let row = index(shell, name);
             play(shell, Command::Concentrate(row, "Hold Person".into()));
         }
+        let shown_undo = |shell: &mut Shell| {
+            let here = shell.expect_unclipped("id:run-undo");
+            assert_eq!(here, undo, "the same target after each step");
+            shell
+                .drawn_words()
+                .into_iter()
+                .filter(|(_, at)| here.contains(&at.center()))
+                .map(|(words, _)| words)
+                .collect::<Vec<_>>()
+        };
+        let mut damage = Vec::new();
         for (name, amount) in [("Cinder Wolf 7", 12), ("Cinder Wolf 6", 4), (CASTER, 13)] {
             let row = index(shell, name);
             play(shell, Command::Damage(row, amount));
+            if name == "Cinder Wolf 6" {
+                damage = shown_undo(shell);
+            }
         }
         select(shell, "Cinder Wolf 4");
         if shell.size().width > px(960.0) {
@@ -2973,6 +2998,18 @@ fn fight_layouts() {
         shell.capture_step("fight-phases__19-note-alone");
         // Beside a condition only the note gives room.
         give(shell, "Cinder Wolf 8", "Restrained");
+        let condition = shown_undo(shell);
+        for (shown, act, number) in [
+            (&damage, "4 damage", " 6"),
+            (&condition, "add Restrained", " 8"),
+        ] {
+            assert!(
+                shown.iter().any(|words| words.contains(act)
+                    && words.contains("Cind")
+                    && words.ends_with(number)),
+                "{act} on Cinder Wolf{number} needs the act, name and number on Undo: {damage:?}, {condition:?}"
+            );
+        }
         let line = shell.expect_unclipped("Cinder Wolf 8");
         let mut shown = shell.texts().into_iter();
         let shown =

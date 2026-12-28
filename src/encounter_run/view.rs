@@ -897,10 +897,10 @@ fn set_exhaustion(index: usize, level: u8) -> Command {
     Command::Condition(index, format!("Exhaustion ({level})"))
 }
 
-pub fn change_origin(p: &Participant) -> Option<String> {
+pub fn change_origin(p: &Participant, rows: &[splat::content::overrides::Row]) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(added) = &p.added_from
-        && (!p.stat_changes() || added.group.is_empty())
+        && (rows.is_empty() || added.group.is_empty())
     {
         parts.push(if added.group.is_empty() {
             "Added by hand".into()
@@ -908,11 +908,7 @@ pub fn change_origin(p: &Participant) -> Option<String> {
             format!("Arrived with {}", added.group)
         });
     }
-    let has_name_row = p.changes.as_ref().is_some_and(|changes| {
-        let rows = changes.overrides.rows(&changes.base);
-        rows.iter().any(|row| row.label == "Name")
-    });
-    if p.named_stat_block() && (p.npc_identity() || !has_name_row) {
+    if p.named_stat_block() && !rows.iter().any(|row| row.label == "Name") {
         parts.push(format!("as {}", p.definition.name));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))

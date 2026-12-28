@@ -63,9 +63,6 @@ impl Storage {
     }
 
     fn write(&self, bytes: &[u8], confirmed: Option<&Print>) -> Result<(), Fault> {
-        let failed = |words: String| {
-            Fault::Failed(format!("{words} Fix the run folder outside Splat first."))
-        };
         // Only the first write makes the folder: one that went stays the DM's to put back.
         let written = match confirmed.or_else(|| self.seen()) {
             Some(seen) => file_batch::replace_seen(&self.path, seen, bytes),
@@ -74,7 +71,7 @@ impl Storage {
         match written {
             Ok(()) => Ok(()),
             Err(Refusal::Changed | Refusal::Exists) => Err(self.conflict(confirmed.is_some())),
-            Err(refusal) => Err(failed(refusal.words(&self.path))),
+            Err(refusal) => Err(Fault::Failed(refusal.words(&self.path))),
         }
     }
 
@@ -148,7 +145,11 @@ impl Run {
             let words = fault.words();
             match (&fault, confirmed) {
                 // A failed write leaves the choice open. Never retry a replacement on autosave.
-                (Fault::Failed(_), Some(_)) => self.copy_failure = Some(words.clone()),
+                (Fault::Failed(_), Some(_)) => {
+                    self.copy_failure = Some(format!(
+                        "{words} Fix the run folder before replacing the file."
+                    ));
+                }
                 (_, Some(_)) => (self.error, self.fault) = (None, Some(fault)),
                 (Fault::Gone | Fault::Failed(_), None)
                     if self.has_disk_conflict() || !self.unsaved => {}

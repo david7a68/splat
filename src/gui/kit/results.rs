@@ -34,7 +34,7 @@ pub(super) struct Results {
     /// The newest one that a pane has shown.
     told: ResultOrder,
     beside: Option<Pixels>,
-    /// Blank space in an editor header, measured before the bar.
+    /// A blank header line, kept after layout only if the result fits.
     spare: Option<Bounds<Pixels>>,
     newest: ResultOrder,
     shown: Option<Shown>,
@@ -583,13 +583,16 @@ fn settle(
     }
     let foot = last.as_ref().filter(|p| !p.in_header);
     let bottom = foot.map(|p| p.bar.bottom());
-    let spare = results.spare.filter(|space| {
-        // A Ctrl+Z notice can go away on the press of Undo. Keep that bar at the foot.
+    // An outside press can release the bar from the foot only when it can go here.
+    results.spare = results.spare.filter(|space| {
         !open
-            && !foot.is_some_and(|p| p.came.is_some())
             && natural.width.ceil() <= space.size.width.min(most)
             && natural.height <= space.size.height + (XS + HAIRLINE_WIDTH) * 2.
     });
+    // A Ctrl+Z notice can go away on the press of Undo. Keep that bar at the foot.
+    let spare = results
+        .spare
+        .filter(|_| !foot.is_some_and(|p| p.came.is_some()));
     let last = last.map(|last| last.bar);
     // The bar does not get smaller under the pointer.
     let wide = last.map_or(natural.width, |last| last.size.width.max(natural.width));

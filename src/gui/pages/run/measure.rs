@@ -17,6 +17,18 @@ pub(super) fn fit_name(window: &Window, ty: Type, name: &str, room: Pixels) -> S
     fit_name_at(window, ty, ty.size_px(), name, room)
 }
 
+/// The number or single letter that tells otherwise identical creatures apart.
+fn name_parts(name: &str) -> (&str, &str) {
+    match name.rsplit_once(' ') {
+        Some((head, last))
+            if last.chars().all(|c| c.is_ascii_digit()) || last.chars().count() == 1 =>
+        {
+            (head, &name[head.len()..])
+        }
+        _ => (name, ""),
+    }
+}
+
 pub(super) fn fit_name_at(
     window: &Window,
     ty: Type,
@@ -28,12 +40,7 @@ pub(super) fn fit_name_at(
     if fits(name) {
         return name.to_owned();
     }
-    let numbered =
-        |last: &str| last.chars().all(|c| c.is_ascii_digit()) || last.chars().count() == 1;
-    let (head, mark) = match name.rsplit_once(' ') {
-        Some((head, last)) if numbered(last) => (head, format!(" {last}")),
-        _ => (name, String::new()),
-    };
+    let (head, mark) = name_parts(name);
     let letters: Vec<char> = head.chars().collect();
     let cut = |keep: usize| {
         let words: String = letters[..keep].iter().collect();
@@ -46,9 +53,8 @@ pub(super) fn fit_name_at(
         .unwrap_or_else(|| cut(1))
 }
 
-/// The words of a step in this room: all of them, else its act and its creature, else the act and
-/// the start of the name: `Undo: 11 damage, Kestrel…`. Only an act that has no room itself is cut,
-/// never in a number: `Undo: spend Legend…, Ember…`.
+/// The act and its creature. When a number competes with the start of a name, let the
+/// Undo icon stand for the word. Only cut the act as a last resort, never inside a number.
 pub(super) fn fit_step(
     window: &Window,
     whole: String,
@@ -64,14 +70,28 @@ pub(super) fn fit_step(
     // ` to Kestrel Dunmoor` gives its name only.
     let who = who.trim_start();
     let who = who.split_once(' ').map_or(who, |(_, name)| name);
+    let (head, mark) = name_parts(who);
+    let minimum = if mark.is_empty() {
+        NAME_START
+    } else {
+        let start: String = head.chars().take(3).collect();
+        width(window, Type::Body, &format!("{start}…{mark}"))
+    };
+    let prefix = if !mark.is_empty()
+        && width(window, Type::Body, &format!("Undo: {act}, ")) + minimum > room
+    {
+        ""
+    } else {
+        "Undo: "
+    };
     let named = |act: &str| {
-        let act = format!("Undo: {act}");
+        let act = format!("{prefix}{act}");
         if who.is_empty() {
             return act;
         }
         let act = format!("{act}, ");
         let free = room - width(window, Type::Body, &act);
-        let name = fit_name(window, Type::Body, who, free.max(NAME_START));
+        let name = fit_name(window, Type::Body, who, free.max(minimum));
         format!("{act}{name}")
     };
     let ends = act.char_indices().rev().map(|(at, _)| act.split_at(at));

@@ -74,7 +74,10 @@ impl Run {
                     Fix::Replace(file.clone()),
                 ),
                 Some(Fault::Gone) => keep(Note::new(Tone::Error, words)),
-                _ => Note::new(Tone::Error, words).dismiss(),
+                _ => Note::new(
+                    Tone::Error,
+                    format!("{words} Splat will try to save again."),
+                ),
             });
         }
         if let Some(error) = self.error.as_ref().filter(|_| refused.is_none()) {
@@ -211,8 +214,6 @@ impl Run {
                 }
             }
             Fix::Dismiss => {
-                self.fault
-                    .take_if(|fault| matches!(fault, Fault::Failed(_)));
                 (self.error, self.notice, self.kept_temp) = (None, None, None);
                 self.page.give_keyboard_back();
             }
