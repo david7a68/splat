@@ -91,7 +91,7 @@ fn read_files(content: &mut CampaignContent, active: &Campaign, modules: &[Modul
     let (sender, receiver) = mpsc::channel();
     sender.send(load_snapshot(active, modules, &[])).unwrap();
     content.pending = Some(CatalogueRead::new(receiver));
-    content.take_load(&StateContext::new(), &Campaigns::default());
+    content.take_load(&StateContext::new(), &mut Campaigns::default());
 }
 
 #[cfg(test)]

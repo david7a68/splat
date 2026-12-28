@@ -423,7 +423,103 @@ fn a_campaign_gets_its_name_in_its_row() {
         "Choose the new folder…",
         "the renamed file still belongs here",
     );
+
+    // Damage the file after a good read. Stay in this window for the next rename.
+    let healthy = shell.campaign();
+    let before = file.with_file_name("Quiet Harbor.md");
+    let after = file.with_file_name("Grey Cove.md");
+    let bad = words.replace("splat_schema:", "splat_schema: [");
+    assert_ne!(words, bad);
+    assert!(healthy.dndbeyond_campaign_id.is_some());
+    assert!(shell.read_app(|app| app.campaigns.manifest_error(first.id).is_none()));
+    let advice = |shell: &mut Shell, path: &str| {
+        assert!(!shell.read_app(|app| app.campaigns.reading_names()));
+        shell.expect_contains(path);
+        assert!(!shell.shows_text("Campaign.md missing"));
+        shell.expect_no_target("Choose the new folder…", "repair the current file");
+    };
+    std::fs::write(&before, &bad).unwrap();
+    shell.focus_window_again();
+    advice(&mut shell, "Quiet Harbor.md");
+    shell.capture_step("folder-after-read__01-damaged");
+    std::fs::rename(&before, &after).unwrap();
+    shell.focus_window_again();
+    advice(&mut shell, "Grey Cove.md");
+    shell.capture_step("folder-after-read__02-renamed");
+    assert_eq!(shell.campaign(), healthy);
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    shell.expect_unclipped("Repair Grey Cove.md in Library");
+    shell.capture_step("folder-after-read__03-packages");
+    shell.click("Link and folder");
+    advice(&mut shell, "Grey Cove.md");
+    shell.capture_step("folder-after-read__04-link");
+    assert_eq!(std::fs::read_to_string(&after).unwrap(), bad);
+    // Repair makes the file available. Another app's link still waits for a full reload.
+    let corrected = words.replace(crate::fixtures::REMOTE_CAMPAIGN, "7700998");
+    assert_ne!(words, corrected);
+    std::fs::write(&after, &corrected).unwrap();
+    shell.focus_window_again();
+    shell.expect_words("Folder available");
+    assert_eq!(shell.campaign(), healthy);
+    assert_eq!(std::fs::read_to_string(&after).unwrap(), corrected);
 }
+
+#[test]
+fn settings_recognizes_a_plain_note_before_opening_packages() {
+    use std::fs;
+    for name in ["Quiet Harbor.md", "Campaign.md"] {
+        let mut shell = settings("folder-plain", Seed::Campaign);
+        let active = shell.campaign();
+        let file = active.path.join("Campaign.md");
+        let held = active.path.join(name);
+        let renamed = file != held;
+        if renamed {
+            fs::rename(&file, &held).unwrap();
+            shell.focus_window_again();
+            shell.expect_no_target("Choose the new folder…", "a renamed file is still here");
+        }
+        let kept = fs::read(&held).unwrap();
+        let away = active.path.with_file_name("Outside.md");
+        fs::rename(&held, &away).unwrap();
+        let plain = "Words from another editor.\n";
+        fs::write(&file, plain).unwrap();
+        shell.focus_window_again();
+        shell.expect_words("Campaign.md missing");
+        shell.expect_unclipped("Choose the new folder…");
+        let case = if renamed { "renamed" } else { "default" };
+        shell.capture_step(&format!("folder-plain-{case}__01-settings"));
+        shell.click("Campaign");
+        shell.expect_campaign_content();
+        shell.expect_unclipped("Choose the new folder…");
+        let mut note = file.clone();
+        if !renamed {
+            shell.expect_contains("Move or rename that note");
+            shell.expect_no_target("id:content-write-campaign", "the note needs its own path");
+            shell.expect_unclipped("Try again");
+            shell.capture_step("folder-plain-default__02-occupied");
+            note = file.with_file_name("Weather.md");
+            fs::rename(&file, &note).unwrap();
+            shell.click("Try again");
+            shell.expect_campaign_content();
+        }
+        let write = format!("Write {name} again");
+        shell.expect_unclipped(&write);
+        shell.expect_contains(&format!("{name} is missing. Choose the campaign folder"));
+        shell.capture_step(&format!("folder-plain-{case}__03-ready"));
+        shell.click("id:content-write-campaign");
+        shell.expect_campaign_content();
+        shell.expect_words(&format!("{name} was written again."));
+        shell.capture_step(&format!("folder-plain-{case}__04-restored"));
+        assert_eq!(fs::read(&held).unwrap(), kept);
+        shell.click(&format!("Undo write {name}"));
+        shell.expect_campaign_content();
+        assert!(!held.exists());
+        assert_eq!(fs::read_to_string(&note).unwrap(), plain);
+        assert_eq!(fs::read(&away).unwrap(), kept);
+    }
+}
+
 #[test]
 fn remove_campaign_and_undo() {
     let mut shell = settings("settings", Seed::Campaign);

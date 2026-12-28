@@ -1,14 +1,12 @@
 use crate::{
-    content_workspace::{
-        CampaignDocument, ManifestWrite, PackageCopy, campaign_metadata, old_names,
-    },
+    content_workspace::{CampaignDocument, CampaignReadError, ManifestWrite, PackageCopy},
     design, file_act,
     file_batch::Change,
     persistence::{Campaign, FolderKind, Module, Store, UserData, old_names_after},
 };
 use splat::content::{CampaignReader, SeenCampaigns};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::mpsc,
 };
@@ -74,16 +72,73 @@ impl AddAction {
 /// The campaign before the read and after it, and its file with the words.
 type NameRead = (Campaign, Campaign, (String, String));
 
-/// Why Splat has no more of a campaign than its folder.
-#[derive(Default)]
+/// A name and file, a failed folder read, or no change.
+type NameAnswer = Result<NameRead, Option<Box<(Campaign, Fault)>>>;
+
+/// A synchronous save or Packages can answer a check before its worker replies.
+struct NameCheck {
+    answer: mpsc::Receiver<NameAnswer>,
+    take: NameUse,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NameUse {
+    Name,
+    Whole,
+    Answered,
+}
+
+impl From<mpsc::Receiver<NameAnswer>> for NameCheck {
+    fn from(answer: mpsc::Receiver<NameAnswer>) -> Self {
+        Self {
+            answer,
+            take: NameUse::Name,
+        }
+    }
+}
+
+#[derive(Default, Debug, PartialEq)]
+enum FileIssue {
+    #[default]
+    Other,
+    Missing {
+        occupied: bool,
+    },
+    Check(String),
+}
+
+/// A failed file check does not discard a good registration or the last readable copy.
+#[derive(Default, Debug)]
 struct Fault {
     why: String,
-    /// The campaign that its file gives. It waits while another campaign has its link.
-    waits: Option<Campaign>,
-    /// A file to check before assuming the campaign is missing.
-    file_to_check: Option<String>,
+    file: FileIssue,
     /// The files of the folder at the last read that failed.
     seen: Option<u64>,
+}
+
+/// A registration that still needs the whole campaign on its next good read.
+enum Pending {
+    Unread,
+    Link { campaign: Campaign, why: String },
+}
+
+impl Fault {
+    fn new(campaign: &Campaign, error: &CampaignReadError) -> Self {
+        let file = if error.missing() {
+            FileIssue::Missing {
+                occupied: matches!(error, CampaignReadError::Occupied),
+            }
+        } else if let Some(repair) = error.repair() {
+            FileIssue::Check(repair.path.clone())
+        } else {
+            FileIssue::Other
+        };
+        Self {
+            why: format!("{}: {}", campaign.path.display(), error.message()),
+            file,
+            seen: None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -99,12 +154,15 @@ pub struct Campaigns {
     error: Option<String>,
     form_error: Option<String>,
     pub switch_error: Option<String>,
+    /// The campaign, the folder Splat did not take and why. Ends on its next good read.
+    pub refused_folder: Option<(Uuid, PathBuf, String)>,
     manifest_errors: HashMap<Uuid, Fault>,
+    pending: HashMap<Uuid, Pending>,
     /// The path and words of each manifest as Splat last read them.
     held_manifests: std::cell::RefCell<HashMap<Uuid, (String, String)>>,
     names_due: bool,
     /// The files that are read for their names. A slow drive holds only its own campaign.
-    names: HashMap<Uuid, mpsc::Receiver<Result<NameRead, Option<u64>>>>,
+    names: HashMap<Uuid, NameCheck>,
     owner: FormOwner,
     fields: Fields,
     /// The unfinished forms that are not on screen.
@@ -229,7 +287,15 @@ impl Campaigns {
     }
 
     pub fn manifest_error(&self, id: Uuid) -> Option<&str> {
-        self.manifest_errors.get(&id).map(|fault| &*fault.why)
+        self.manifest_errors
+            .get(&id)
+            // For an open campaign the status and folder action already explain a missing file.
+            .filter(|_| self.pending.contains_key(&id) || !self.confirmed_missing(id))
+            .map(|fault| &*fault.why)
+            .or_else(|| match self.pending.get(&id)? {
+                Pending::Link { why, .. } => Some(why.as_str()),
+                Pending::Unread => None,
+            })
     }
 
     pub fn import_id(&self) -> Option<&str> {
@@ -882,57 +948,78 @@ impl Campaigns {
         self.names_due = true;
     }
 
-    /// Each campaign takes the name that its file gives, and one with a fault takes all of its file
-    /// when that reads again. The folder of the others waits for `reload_from_disk`, and so does
-    /// the link, unless another campaign waits for it.
+    /// Only a pending registration or its link holder takes the whole file.
+    /// A name check on an open campaign keeps its link, even after a failed check.
     pub fn poll_names(&mut self, ctx: &crate::state_context::StateContext) {
         if std::mem::take(&mut self.names_due) {
             let files = self.held_manifests.get_mut();
-            let waiting = || self.manifest_errors.values().flat_map(|f| &f.waits);
+            let waiting: HashSet<_> = self
+                .pending
+                .values()
+                .filter_map(|pending| match pending {
+                    Pending::Link { campaign, .. } => campaign.dndbeyond_campaign_id.as_deref(),
+                    Pending::Unread => None,
+                })
+                .collect();
             for campaign in &self.data.campaigns {
                 let id = campaign.id;
                 let fault = self.manifest_errors.get(&id);
                 let file = files.get(&id).map(|(file, _)| file.clone());
-                if self.names.contains_key(&id) || fault.is_none() && file.is_none() {
+                if fault.is_none() && file.is_none() {
                     continue;
                 }
-                let waits = fault.is_some_and(|fault| fault.waits.is_some());
-                let whole = waits || waiting().any(|other| same_link(other, campaign));
+                let whole = self.pending.contains_key(&id)
+                    || campaign
+                        .dndbeyond_campaign_id
+                        .as_deref()
+                        .is_some_and(|link| waiting.contains(link));
                 let seen = fault.and_then(|fault| fault.seen);
-                let file = file.filter(|_| waits || fault.is_none());
+                let file = file.filter(|_| fault.is_none());
                 let campaign = campaign.clone();
                 let read = ctx.background(move || match file {
-                    Some(file) => name_in(campaign, &file, whole).ok_or(None),
-                    None => folder_again(campaign, seen),
+                    Some(file) => name_in(campaign, &file, whole),
+                    None => folder_again(campaign, seen, whole),
                 });
-                self.names.insert(id, read);
+                // A second return to the window can follow a repair before the first answer.
+                let mut check = NameCheck::from(read);
+                if whole {
+                    check.take = NameUse::Whole;
+                }
+                self.names.insert(id, check);
             }
         }
         let mut found = Vec::new();
-        let faults = &mut self.manifest_errors;
-        self.names.retain(|id, read| {
-            let answer = read.try_recv();
-            let waits = answer == Err(mpsc::TryRecvError::Empty);
-            match answer {
+        let mut failed = Vec::new();
+        self.names.retain(|_, check| {
+            match check.answer.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return true,
+                _ if check.take == NameUse::Answered => {}
                 Ok(Ok(read)) => found.push(read),
-                Ok(Err(seen)) => {
-                    faults.get_mut(id).into_iter().for_each(|f| f.seen = seen);
-                }
-                Err(_) => {}
+                Ok(Err(Some(fault))) => failed.push(*fault),
+                _ => {}
             }
-            waits
+            false
         });
-        if found.is_empty() {
-            return;
+        for (then, fault) in failed {
+            if self.campaign(then.id) != Some(&then) {
+                continue;
+            }
+            self.remember_fault(&then, fault);
         }
+        if !found.is_empty() {
+            self.take_names(found);
+        }
+    }
+
+    fn take_names(&mut self, found: Vec<NameRead>) {
         let mut data = self.data.clone();
         for (then, read, words) in found {
             // A save since then has read the file itself.
             let Some(campaign) = data.campaigns.iter_mut().find(|now| **now == then) else {
                 continue;
             };
-            self.held_manifests.get_mut().insert(then.id, words);
-            self.manifest_errors.remove(&then.id);
+            self.remember_file(then.id, words);
+            self.pending.remove(&then.id);
             *campaign = read;
         }
         self.part_links(&mut data, &links(self.all()));
@@ -945,10 +1032,13 @@ impl Campaigns {
     /// one. The other one waits with its fault, and gets its link when that is free.
     fn part_links(&mut self, data: &mut UserData, had: &HashMap<Uuid, String>) {
         for campaign in &mut data.campaigns {
-            let fault = self.manifest_errors.get_mut(&campaign.id);
-            if let Some(whole) = fault.and_then(|fault| fault.waits.take()) {
-                self.manifest_errors.remove(&campaign.id);
-                *campaign = whole;
+            if !self.manifest_errors.contains_key(&campaign.id)
+                && let Some(Pending::Link {
+                    campaign: whole, ..
+                }) = self.pending.get(&campaign.id)
+            {
+                *campaign = whole.clone();
+                self.pending.remove(&campaign.id);
             }
         }
         let mut order: Vec<_> = data.campaigns.iter_mut().collect();
@@ -967,13 +1057,12 @@ impl Campaigns {
             );
             holders.insert(link, other);
             let bare = crate::persistence::registration(campaign.id, campaign.path.clone());
-            let waits = Some(std::mem::replace(campaign, bare));
-            self.manifest_errors.insert(
+            let whole = std::mem::replace(campaign, bare);
+            self.pending.insert(
                 campaign.id,
-                Fault {
+                Pending::Link {
+                    campaign: whole,
                     why,
-                    waits,
-                    ..Default::default()
                 },
             );
         }
@@ -987,42 +1076,24 @@ impl Campaigns {
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_names(&mut self) {
         let reads = self.names.values_mut();
-        reads.for_each(crate::state_context::wait_for_answer);
+        reads.for_each(|check| crate::state_context::wait_for_answer(&mut check.answer));
     }
 
     fn read_manifests(&mut self, data: &mut UserData) {
         self.manifest_errors.clear();
+        self.pending.clear();
         let mut had = links(self.all());
         had.extend(links(&data.campaigns));
         for campaign in &mut data.campaigns {
-            let folder = campaign.read_folder();
-            let read = folder
-                .as_deref()
-                .map_err(Clone::clone)
-                .and_then(|folder| CampaignDocument::from_folder(campaign, folder));
-            match read {
+            match read_manifest(campaign, None) {
                 Ok(document) => {
-                    self.remember_campaign_document(&document);
+                    self.remember_file(campaign.id, (document.path, document.text));
                     *campaign = document.campaign;
                 }
-                Err(error) => {
-                    let file_to_check = folder.ok().and_then(|folder| {
-                        // Use the file named by the failed read, even before a first good read.
-                        let own = folder
-                            .entries
-                            .iter()
-                            .find(|entry| entry.kind == "campaign" && entry.id == campaign.id);
-                        own.map(|entry| entry.path.as_str())
-                            .or_else(|| folder.other_campaigns.unidentified_file())
-                            .or_else(|| folder.errors.first().map(|error| error.path.as_str()))
-                            .map(str::to_owned)
-                    });
-                    let fault = Fault {
-                        why: format!("{}: {error}", campaign.path.display()),
-                        file_to_check,
-                        ..Default::default()
-                    };
-                    self.manifest_errors.insert(campaign.id, fault);
+                Err(failed) => {
+                    let (_, fault) = *failed;
+                    self.remember_fault(campaign, fault);
+                    self.pending.insert(campaign.id, Pending::Unread);
                     *campaign =
                         crate::persistence::registration(campaign.id, campaign.path.clone());
                 }
@@ -1031,11 +1102,86 @@ impl Campaigns {
         self.part_links(data, &had);
     }
 
-    pub fn remember_campaign_document(&self, document: &CampaignDocument) {
-        self.held_manifests.borrow_mut().insert(
-            document.campaign.id,
-            (document.path.clone(), document.text.clone()),
-        );
+    pub fn confirmed_missing(&self, id: Uuid) -> bool {
+        self.manifest_errors
+            .get(&id)
+            .is_some_and(|fault| matches!(fault.file, FileIssue::Missing { .. }))
+    }
+
+    pub fn restore_path_occupied(&self, id: Uuid) -> bool {
+        self.manifest_errors
+            .get(&id)
+            .is_some_and(|fault| matches!(fault.file, FileIssue::Missing { occupied: true }))
+    }
+
+    fn answered(&mut self, id: Uuid) {
+        if let Some(check) = self.names.get_mut(&id) {
+            check.take = NameUse::Answered;
+        }
+    }
+
+    fn remember_fault(&mut self, campaign: &Campaign, mut fault: Fault) {
+        self.answered(campaign.id);
+        // The folder reader knows whether Campaign.md was taken. A held copy can have
+        // a different destination. Check that one once, when the answer arrives.
+        if let FileIssue::Missing { occupied } = &mut fault.file
+            && let Some(path) = self.held_path(campaign.id)
+            && path != "Campaign.md"
+        {
+            *occupied = matches!(campaign.path.join(path).try_exists(), Ok(true));
+        }
+        self.manifest_errors.insert(campaign.id, fault);
+    }
+
+    pub fn needs_file_check(&self, id: Uuid) -> bool {
+        self.manifest_errors.contains_key(&id) && !self.confirmed_missing(id)
+    }
+
+    pub fn remember_campaign_error(&mut self, campaign: &Campaign, error: &CampaignReadError) {
+        if self
+            .campaign(campaign.id)
+            .is_some_and(|now| now.path == campaign.path)
+        {
+            let mut fault = Fault::new(campaign, error);
+            if let Some(old) = self
+                .manifest_errors
+                .get(&campaign.id)
+                .filter(|old| old.why == fault.why && old.file == fault.file)
+            {
+                fault.seen = old.seen;
+            }
+            self.remember_fault(campaign, fault);
+        }
+    }
+
+    fn remember_file(&mut self, id: Uuid, words: (String, String)) {
+        self.answered(id);
+        self.refused_folder.take_if(|(owner, _, _)| *owner == id);
+        self.manifest_errors.remove(&id);
+        self.held_manifests.get_mut().insert(id, words);
+    }
+
+    pub fn remember_campaign_document(&mut self, document: &CampaignDocument) {
+        let id = document.campaign.id;
+        let Some(then) = self
+            .campaign(id)
+            .filter(|c| c.path == document.campaign.path)
+        else {
+            return;
+        };
+        let words = (document.path.clone(), document.text.clone());
+        if let Some(check) = self
+            .names
+            .get(&id)
+            .filter(|check| check.take != NameUse::Answered)
+        {
+            // Packages found the name too. Do not lose it when ending the older check.
+            let whole = check.take == NameUse::Whole;
+            let found = name_read(then.clone(), document.campaign.clone(), words, whole);
+            self.take_names(vec![found]);
+        } else {
+            self.remember_file(id, words);
+        }
     }
 
     /// Write the settings, and each manifest whose campaign changed, as one save.
@@ -1087,6 +1233,8 @@ impl Campaigns {
     }
 
     fn replace_data(&mut self, data: UserData) {
+        self.refused_folder
+            .take_if(|(owner, _, _)| !data.campaigns.iter().any(|c| c.id == *owner));
         if self.data.active_campaign_id != data.active_campaign_id {
             self.acts.clear();
             self.links.clear();
@@ -1131,19 +1279,34 @@ impl Campaigns {
         self.held_manifests.borrow().contains_key(&id)
     }
 
+    pub fn held_path(&self, id: Uuid) -> Option<String> {
+        self.held_manifests
+            .borrow()
+            .get(&id)
+            .map(|(path, _)| path.clone())
+    }
+
     pub fn checking_name(&self, id: Uuid) -> bool {
-        self.names.contains_key(&id)
+        self.names
+            .get(&id)
+            .is_some_and(|check| check.take != NameUse::Answered)
     }
 
     pub fn file_to_check(&self, id: Uuid) -> Option<&str> {
-        self.manifest_errors
-            .get(&id)
-            .and_then(|fault| fault.file_to_check.as_deref())
+        match &self.manifest_errors.get(&id)?.file {
+            FileIssue::Check(path) => Some(path),
+            _ => None,
+        }
     }
 
     /// A replacement directory alone does not bring the campaign back.
     /// The DM may have given Campaign.md another name.
     pub fn manifest_missing(&self, campaign: &Campaign) -> bool {
+        if self.manifest_errors.contains_key(&campaign.id)
+            && self.file_to_check(campaign.id).is_none()
+        {
+            return self.confirmed_missing(campaign.id);
+        }
         let files = self.held_manifests.borrow();
         let name = self
             .file_to_check(campaign.id)
@@ -1374,43 +1537,62 @@ fn links_to(campaign: &Campaign, remote_id: &str) -> bool {
         == Some(remote)
 }
 
-fn same_link(one: &Campaign, other: &Campaign) -> bool {
-    let link = |c: &Campaign| c.dndbeyond_campaign_id.clone();
-    link(one).is_some() && link(one) == link(other)
-}
-
 fn links(campaigns: &[Campaign]) -> HashMap<Uuid, String> {
     let link = |c: &Campaign| Some((c.id, c.dndbeyond_campaign_id.clone()?));
     campaigns.iter().filter_map(link).collect()
 }
 
-/// The name in the file of a campaign. `whole`: its link too.
-fn name_in(campaign: Campaign, file: &str, whole: bool) -> Option<NameRead> {
-    let (file, text) = match std::fs::read_to_string(campaign.path.join(file)) {
-        Ok(text) => (file.to_owned(), text),
-        // A rename in another editor keeps the campaign ID. Find the file once, off the UI thread.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let found = CampaignDocument::load(&campaign).ok()?;
-            (found.path, found.text)
-        }
-        Err(_) => return None,
-    };
-    let entry = splat::content::Entry::parse(&file, &text).ok()?;
-    let own = entry.kind == "campaign" && entry.id == campaign.id;
-    let read = match whole {
-        true => campaign_metadata(&entry, &campaign.path).ok()?,
-        false => Campaign {
-            name: entry.name.clone(),
-            old_names: old_names(&entry),
-            ..campaign.clone()
-        },
-    };
-    own.then_some((campaign, read, (file, text)))
+/// The first read and a retry keep the same error, path and stamp together.
+fn read_manifest(
+    campaign: &Campaign,
+    seen: Option<u64>,
+) -> Result<CampaignDocument, Box<(Campaign, Fault)>> {
+    let folder = campaign.read_folder();
+    let read = folder
+        .as_deref()
+        .map_err(Clone::clone)
+        .map_err(crate::content_workspace::CampaignReadError::from)
+        .and_then(|folder| CampaignDocument::read_in(campaign, folder));
+    read.map_err(|error| {
+        let mut fault = Fault::new(campaign, &error);
+        fault.seen = seen.filter(|_| folder.is_ok_and(|f| f.read_all()));
+        Box::new((campaign.clone(), fault))
+    })
+}
+
+/// Only read the folder if the known file no longer identifies a sound campaign.
+fn name_in(campaign: Campaign, file: &str, whole: bool) -> NameAnswer {
+    match CampaignDocument::read(&campaign, file) {
+        Ok(read) => Ok(name_read(
+            campaign,
+            read.campaign,
+            (read.path, read.text),
+            whole,
+        )),
+        Err(_) => folder_again(campaign, None, whole),
+    }
+}
+
+fn name_read(
+    campaign: Campaign,
+    mut found: Campaign,
+    words: (String, String),
+    whole: bool,
+) -> NameRead {
+    if !whole {
+        found
+            .dndbeyond_campaign_id
+            .clone_from(&campaign.dndbeyond_campaign_id);
+        found
+            .dndbeyond_campaign_name
+            .clone_from(&campaign.dndbeyond_campaign_name);
+    }
+    (campaign, found, words)
 }
 
 /// Reads the folder of a campaign with a fault, when a file in it is not as it was in `seen`. A file
 /// that Splat could not read can answer later and look the same, so such a folder is read each time.
-fn folder_again(campaign: Campaign, seen: Option<u64>) -> Result<NameRead, Option<u64>> {
+fn folder_again(campaign: Campaign, seen: Option<u64>, whole: bool) -> NameAnswer {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hash = DefaultHasher::new();
     let walked = splat::content::walk_files(&campaign.path, &mut |file| {
@@ -1421,12 +1603,15 @@ fn folder_again(campaign: Campaign, seen: Option<u64>) -> Result<NameRead, Optio
     });
     let now = walked.ok().map(|()| hash.finish());
     if now.is_some() && now == seen {
-        return Err(now);
+        return Err(None);
     }
-    let folder = campaign.read_folder().map_err(|_| None)?;
-    let read = CampaignDocument::from_folder(&campaign, &folder);
-    let read = read.map_err(|_| now.filter(|_| folder.read_all()))?;
-    Ok((campaign, read.campaign, (read.path, read.text)))
+    let read = read_manifest(&campaign, now)?;
+    Ok(name_read(
+        campaign,
+        read.campaign,
+        (read.path, read.text),
+        whole,
+    ))
 }
 
 fn discover_folder(path: &Path, id: Option<Uuid>) -> Result<Option<Campaign>, String> {
@@ -1855,9 +2040,30 @@ mod tests {
         );
         std::fs::write(&path, &text).unwrap();
         campaigns.reload_from_disk();
+        // The name can stay the same while a save or Packages reads newer words.
+        let ctx = crate::state_context::StateContext::new();
+        let waiting = |campaigns: &mut Campaigns| {
+            let release = ctx.hold_next_answer();
+            campaigns.check_names();
+            campaigns.poll_names(&ctx);
+            assert!(release());
+        };
+        std::fs::remove_file(&path).unwrap();
+        waiting(&mut campaigns);
+        std::fs::write(&path, &text).unwrap();
+        campaigns.choose(Some(campaign.id));
+        campaigns.poll_names(&ctx);
+        assert_eq!(campaigns.active_campaign().as_ref(), Some(&campaign));
+        assert!(
+            !campaigns.confirmed_missing(campaign.id),
+            "the save saw the repair"
+        );
+        waiting(&mut campaigns);
         let text = format!("{text}\nLatest words read by the Campaign page.\n");
         std::fs::write(&path, &text).unwrap();
         campaigns.remember_campaign_document(&CampaignDocument::load(&campaign).unwrap());
+        campaigns.poll_names(&ctx);
+        assert_eq!(campaigns.held_manifests.get_mut()[&campaign.id].1, text);
         std::fs::remove_file(&path).unwrap();
         campaigns.reload_from_disk();
         assert!(!path.exists());
@@ -1871,6 +2077,15 @@ mod tests {
         let missing = campaigns.active_campaign().unwrap();
         assert_eq!(missing.dndbeyond_campaign_id, None);
         assert!(campaigns.write_campaign_again(&campaign).is_err());
+        // An editor can create a note after the last check and before the press.
+        std::fs::write(&path, "Keep this note.").unwrap();
+        let why = campaigns.write_campaign_again(&missing).err().unwrap();
+        assert!(
+            why.contains("Campaign.md") && why.contains("Move or rename"),
+            "{why}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Keep this note.");
+        std::fs::remove_file(&path).unwrap();
         let write = campaigns.write_campaign_again(&missing).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         assert_eq!(campaigns.active_campaign().as_ref(), Some(&campaign));
@@ -2220,10 +2435,45 @@ mod tests {
             std::fs::write(&file, text).unwrap();
             assert_eq!(back(&mut campaigns), list, "{change}");
             assert_eq!(kept(&campaigns), undo, "{change}");
+            if change == "another id" {
+                let why = campaigns.manifest_error(ids[0]).unwrap_or_default();
+                assert!(why.contains("Campaign.md") && why.contains("ID"), "{why}");
+                assert!(!campaigns.manifest_missing(&campaigns.all()[0]));
+            }
         }
         let discovered = CampaignDocument::discover(&folders[0]).unwrap().unwrap();
         assert_eq!(discovered.dndbeyond_campaign_id.as_deref(), Some("12"));
         assert_eq!(campaigns.all()[0].dndbeyond_campaign_id, None);
+        // An unrelated unreadable note cannot become the campaign repair target.
+        let note = folders[0].join("A note.md");
+        std::fs::write(&note, [0xff]).unwrap();
+        let linked = std::fs::read_to_string(&file).unwrap();
+        let damaged = linked.replace("campaign_id: '12'", "campaign_id: bad");
+        assert_ne!(linked, damaged);
+        std::fs::write(&file, &damaged).unwrap();
+        assert_eq!(back(&mut campaigns), "Linked, South");
+        let why = campaigns.manifest_error(ids[0]).unwrap_or_default();
+        assert!(
+            why.contains("Campaign.md") && why.contains("D&D Beyond"),
+            "{why}"
+        );
+        assert_eq!(campaigns.file_to_check(ids[0]), Some("Campaign.md"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), damaged);
+        // A new focus check must supersede the failed answer waiting for the next poll.
+        let release = ctx.hold_next_answer();
+        campaigns.check_names();
+        campaigns.poll_names(&ctx);
+        assert!(release());
+        let repaired = linked.replace("splat_name: Linked", "splat_name: Repaired");
+        std::fs::write(&file, &repaired).unwrap();
+        assert_eq!(back(&mut campaigns), "Repaired, South");
+        assert_eq!(campaigns.manifest_error(ids[0]), None);
+        assert_eq!(campaigns.all()[0].dndbeyond_campaign_id, None);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), repaired);
+        assert_eq!(std::fs::read(&note).unwrap(), [0xff]);
+        std::fs::remove_file(note).unwrap();
+        std::fs::write(&file, &linked).unwrap();
+        assert_eq!(back(&mut campaigns), "Linked, South");
         let link = Some("34".into());
         let refused = campaigns.write_link(ids[0], link, None).unwrap_err();
         assert!(refused.contains("changed on disk"), "{refused}");
@@ -2251,7 +2501,7 @@ mod tests {
         std::fs::write(&file, named("Fifth")).unwrap();
         let late = name_in(north, "Campaign.md", false).expect("the name before the save");
         let (send, answer) = mpsc::channel();
-        campaigns.names.insert(ids[0], answer);
+        campaigns.names.insert(ids[0], answer.into());
         campaigns.reload_from_disk();
         campaigns.rename(ids[0], "Fifth", "Mine").unwrap();
         send.send(Ok(late)).unwrap();
@@ -2281,9 +2531,33 @@ mod tests {
         let fault = campaigns.manifest_error(ids[0]).unwrap();
         let holder = "only be linked to one local campaign, and “South” has this link";
         assert!(fault.contains(holder), "{fault}");
+        let previous = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(back(&mut campaigns), "North, South");
+        assert!(campaigns.manifest_missing(&campaigns.all()[0]));
+        std::fs::write(&file, previous).unwrap();
+        assert_eq!(back(&mut campaigns), "North, South");
+        assert!(campaigns.manifest_error(ids[0]).unwrap().contains(holder));
         // A folder that did not change since its fault is not read again.
         std::fs::write(folders[0].join("Copy.md"), std::fs::read(&file).unwrap()).unwrap();
         let north = crate::persistence::registration(ids[0], folders[0].clone());
+        let folder_again = |campaign: Campaign, seen| {
+            let mut reading = Campaigns::default();
+            let id = campaign.id;
+            reading.data.campaigns.push(campaign);
+            reading.manifest_errors.insert(
+                id,
+                Fault {
+                    seen,
+                    ..Default::default()
+                },
+            );
+            back(&mut reading);
+            reading
+                .manifest_errors
+                .get(&id)
+                .map_or(Ok(()), |f| Err(f.seen))
+        };
         let seen = folder_again(north.clone(), None).err().unwrap();
         assert!(seen.is_some());
         let walks = splat::content::work::folders_walked;

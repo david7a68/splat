@@ -588,7 +588,7 @@ impl CampaignContent {
     pub fn prepare(
         &mut self,
         ctx: &StateContext,
-        campaigns: &Campaigns,
+        campaigns: &mut Campaigns,
         drafts: Option<&mut Drafts>,
     ) -> Option<Campaign> {
         let active = campaigns.active_campaign()?;
@@ -624,7 +624,7 @@ impl CampaignContent {
         self.pending = Some(CatalogueRead::new(ctx.background(load)));
     }
 
-    fn take_load(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+    fn take_load(&mut self, ctx: &StateContext, campaigns: &mut Campaigns) {
         let Some(pending) = &self.pending else {
             return;
         };
@@ -641,7 +641,12 @@ impl CampaignContent {
         }
         self.pending = None;
         match loaded {
-            Err(error) => (self.error, self.snapshot) = (Some(error), None),
+            Err(error) => {
+                if let Some(active) = &self.active {
+                    campaigns.remember_campaign_error(active, &error);
+                }
+                (self.error, self.snapshot) = (Some(error), None);
+            }
             Ok(new) => {
                 campaigns.remember_campaign_document(&new.file);
                 self.compare(&new.file);
@@ -1044,7 +1049,7 @@ impl CampaignContent {
         let restored = campaigns.active_campaign();
         campaigns.packages.done(
             active.id,
-            "Campaign.md was written again.",
+            format!("{} was written again.", write.path),
             format!("Undo write {}", write.path),
             move |campaigns| {
                 let campaign = restored.as_ref().ok_or("Open a campaign first.")?;
