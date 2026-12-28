@@ -301,6 +301,15 @@ impl Tick {
         reopening(&self.task.words)
     }
 
+    pub fn missing_question(&self, can_move: bool) -> String {
+        let note = &self.note_name;
+        if can_move {
+            format!("Move this answer to an open question in {note}.")
+        } else {
+            format!("Add or reopen a question in {note} first.")
+        }
+    }
+
     fn asks_the_same(&self, other: &Self) -> bool {
         // Two unfinished answers must both survive recovery.
         self.task.which != Self::UNASSIGNED
@@ -323,7 +332,33 @@ impl Tick {
         }
     }
 
-    fn place(&self, saved: Option<&Task>) -> String {
+    /// The menu follows the same task as the draft. Number its choices by
+    /// what the DM sees, even when different Markdown shows the same words.
+    pub fn move_choices(open: Vec<Self>) -> impl Iterator<Item = (String, String, Self)> {
+        let mut groups = HashMap::<_, Vec<usize>>::new();
+        for (at, tick) in open.iter().enumerate() {
+            groups
+                .entry((&tick.question, &tick.task.under))
+                .or_default()
+                .push(at);
+        }
+        let mut positions = vec![(0, 1); open.len()];
+        for group in groups.into_values() {
+            for (nth, &at) in group.iter().enumerate() {
+                positions[at] = (nth, group.len());
+            }
+        }
+        open.into_iter().zip(positions).map(|(tick, which)| {
+            let place = tick.place(which, !tick.task.under.is_empty());
+            (
+                format!("{:?}", tick.task),
+                format!("{}{place}", tick.question),
+                tick,
+            )
+        })
+    }
+
+    fn position(&self, saved: Option<&Task>) -> (usize, usize) {
         let (mut at, mut count) = self.task.which;
         if let Some(saved) = saved {
             // Count the lines that match before the edit and those that
@@ -332,14 +367,25 @@ impl Tick {
             at += saved.which.0;
             count += saved.which.1 - 1;
         }
-        if count > 1 {
-            format!(" ({} of {count})", at + 1)
-        } else {
-            String::new()
-        }
+        (at, count)
     }
 
-    fn undo_first(&self, saved: &Task) -> String {
+    fn place(&self, (at, count): (usize, usize), name_section: bool) -> String {
+        let mut place = String::new();
+        if count > 1 {
+            place = format!(" ({} of {count})", at + 1);
+        }
+        if name_section {
+            if self.task.under.is_empty() {
+                place.push_str(" before the first heading");
+            } else {
+                place.push_str(&format!(" under “{}”", self.task.under.join(" / ")));
+            }
+        }
+        place
+    }
+
+    fn undo_first(&self, place: &str) -> String {
         let change = if self.answer.is_empty() {
             let action = if self.reopening() {
                 "reopening"
@@ -350,7 +396,6 @@ impl Tick {
         } else {
             format!("later answer “{}”", design::short_name(&self.answer, ""))
         };
-        let place = self.place(Some(saved));
         format!("Undo the {change}{place} first. Nothing was written.")
     }
 
@@ -1580,6 +1625,7 @@ impl WorldPage {
         }
         Some(
             on.iter()
+                .filter(|found| found.asks)
                 .filter_map(move |found| self.question(index, found)),
         )
     }
@@ -1625,6 +1671,33 @@ impl WorldPage {
         }
     }
 
+    /// A position counts twins under one heading. Name the heading when the
+    /// same question also occurs elsewhere in the note.
+    fn question_place(&self, tick: &Tick, saved: Option<&Task>) -> String {
+        let elsewhere =
+            |words: &str, task: &Task| words == tick.question && task.under != tick.task.under;
+        let in_note = self.reader.index.as_ref().is_some_and(|index| {
+            let Some(at) = index.position(tick.note) else {
+                return false;
+            };
+            let checks = &index.world_checks;
+            let open = checks.questions.on(at);
+            let resolved = checks.resolved.on(at);
+            open.iter().chain(resolved).any(|row| {
+                row.open_box
+                    .as_deref()
+                    .is_some_and(|(_, task)| elsewhere(&row.words, task))
+            })
+        });
+        // Saving an answer changes the line, but its Undo still names the original question.
+        let same = |old: &Tick| old.note == tick.note && elsewhere(&old.question, &old.task);
+        let mut changes = self.ticks.values().flatten();
+        let mut discards = self.discarded.iter().filter_map(Weak::upgrade);
+        let other =
+            in_note || changes.any(|old| same(&old.tick)) || discards.any(|old| same(&old.tick));
+        tick.place(tick.position(saved), other)
+    }
+
     /// A tick can be repeated on the same line, even with no twin.
     /// Keep each live action distinct in the result and on its Undo button.
     fn action_name(&self, verb: &str, name: &str) -> String {
@@ -1660,9 +1733,10 @@ impl WorldPage {
             .filter_map(Weak::upgrade)
             .any(|old| old.tick.question == tick.question);
         let mut name = tick.question.clone();
-        if tick.task.which.1 > 1 || another {
+        let place = self.question_place(&tick, None);
+        if !place.is_empty() || another {
             let answer = design::short_name(&tick.answer, "");
-            name.push_str(&format!("{} · {answer}", tick.place(None)));
+            name.push_str(&format!("{place} · {answer}"));
         }
         let name = self.action_name("discard of", &name);
         let object = tick.object(id);
@@ -1711,7 +1785,8 @@ impl WorldPage {
             let answer = design::short_name(&tick.answer, "");
             what.push_str(&format!(" with “{answer}”"));
         }
-        let what = format!("{what}{} in {}", tick.place(Some(&saved)), tick.note_name);
+        let place = self.question_place(&tick, Some(&saved));
+        let what = format!("{what}{place} in {}", tick.note_name);
         let what = self.action_name(verb, &what);
         let words = format!("{done} {what}.");
         let label = format!("Undo {verb} {what}");
@@ -1773,15 +1848,8 @@ impl WorldPage {
             let free = self
                 .move_targets(index, tick)
                 .and_then(|mut targets| targets.next());
-            return Err(match free {
-                Some(_) => format!(
-                    "Move this answer to a question in {TASKS_TITLE} first. Nothing was written."
-                ),
-                None => format!(
-                    "Add or reopen a question in {} first. Nothing was written.",
-                    tick.note_name
-                ),
-            });
+            let help = tick.missing_question(free.is_some());
+            return Err(format!("{help} Nothing was written."));
         }
         let group = tick.group();
         let from = match edit {
@@ -1795,8 +1863,9 @@ impl WorldPage {
                         .newest_first()
                         .find(|act| act.object == object)
                         .map(|act| act.id);
-                    let latest = &changes[0];
-                    return Err(latest.tick.undo_first(&latest.saved));
+                    let latest = &self.ticks[&group][0];
+                    let place = self.question_place(&latest.tick, Some(&latest.saved));
+                    return Err(latest.tick.undo_first(&place));
                 }
                 saved
             }
@@ -2467,6 +2536,57 @@ mod tests {
             let why = step(&mut page, tick).expect("a tick moved to its twin");
             assert!(why.contains("changed in Docks"), "{why}");
             assert_eq!(read(), add(other));
+        }
+    }
+
+    #[test]
+    fn the_order_of_undos_names_the_full_heading_of_the_question() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = docks(&dir);
+        let path = dir.path().join("Docks.md");
+        let body = "## East\n### Questions\n- [ ] Who?\n\n## West\n### Questions\n- [ ] Who?\n";
+        std::fs::write(&path, note(body)).unwrap();
+        let mut page = WorldPage::default();
+        let [first, reopen, latest, other] = [false, true, false, false].map(|resolved| {
+            let index = refresh_questions(&mut page, &campaign);
+            let checks = &index.world_checks;
+            let rows = if resolved {
+                &checks.resolved
+            } else {
+                &checks.questions
+            };
+            let tick = page.question(&index, rows.iter().next().unwrap()).unwrap();
+            assert!(page.decide(tick));
+            page.acts.next(false).unwrap().id
+        });
+        refresh_questions(&mut page, &campaign);
+        let why = design::acts::undo(&mut page, |p| &mut p.acts, first).unwrap();
+        assert_eq!(
+            why,
+            "Undo the latest tick of “Who?” under “East / Questions” first. Nothing was written."
+        );
+        for id in [latest, reopen, first, other] {
+            step(&mut page, id);
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), note(body));
+
+        // The first answer changes the words on the line before the second is saved.
+        for heading in ["East", "West"] {
+            let index = refresh_questions(&mut page, &campaign);
+            let old = discard(&mut page, &index, 0, "Ira");
+            let label = format!("Undo discard of Who? under “{heading} / Questions” · Ira");
+            assert_eq!(
+                page.acts.newest_first().next().unwrap().undo.as_ref(),
+                Some(&label)
+            );
+            step(&mut page, old);
+            assert!(page.save_answer(page.answers[0].id));
+            let label =
+                format!("Undo answer “Who?” with “Ira” under “{heading} / Questions” in Docks");
+            assert_eq!(
+                page.acts.newest_first().next().unwrap().undo.as_ref(),
+                Some(&label)
+            );
         }
     }
 

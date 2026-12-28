@@ -1960,6 +1960,28 @@ fn world_long_lists_layout() {
         assert!(clear, "the ring of {words:?} meets {:?}", answers[0]);
         assert!(answers[0].top() == words.top() && answers[0].right() == answers[1].right());
         let questions = rows(shell, "Where is chart");
+        shell.click("Answer Where is chart 01?");
+        shell.insert_text("On the dock");
+        let path = shell.campaign().path.join("NPCs/Keeper 01.md");
+        let changed = read_note(&path).replace("Where is chart 01?", "Who has the chart?");
+        std::fs::write(&path, changed).unwrap();
+        shell.reload_index(None);
+        shell.settle();
+        for control in [
+            "Copy my draft",
+            "Move answer to Where is chart 01?",
+            "Your answer to Where is chart 01?",
+            "Save answer to Where is chart 01?",
+            "Discard answer to Where is chart 01?",
+        ] {
+            shell.expect_unclipped(control);
+        }
+        shell.capture_layout("world-question-recovery");
+        let remaining = shell
+            .visible_words()
+            .filter(|line| line.starts_with("Where is chart") && line != "Where is chart 01?")
+            .count();
+        shell.click("Discard answer to Where is chart 01?");
         shell.type_in("Filter tasks and questions", "chart 12");
         shell.settle();
         assert!(shell.has_target("Where is chart 12?"));
@@ -1979,7 +2001,7 @@ fn world_long_lists_layout() {
         shell.click("New note for Missing 01");
         assert!(shell.read_app(|app| new_name(app) == "Missing 01"));
         shell.expect_contains("Notes/Missing 01.md");
-        ([questions, missing, inside], summaries)
+        ([questions, missing, inside, remaining], summaries)
     });
     let sizes = sizes.map(|(rows, summaries)| {
         assert_eq!(
@@ -1993,6 +2015,7 @@ fn world_long_lists_layout() {
         "Tasks and questions",
         "Things to check",
         "The notes of a place",
+        "Questions below an unfinished answer",
     ];
     for (i, name) in names.into_iter().enumerate() {
         let views = sizes.map(|rows| rows[i]);
@@ -7312,6 +7335,8 @@ fn repeated_ticks_and_unfinished_answers_give_the_next_step() {
     shell.settle();
     let move_to = "Move answer to Who sent Ira?";
     shell.expect_no_target(move_to, "there is no free question in Docks");
+    shell.expect_contains("This answer has no matching question.");
+    shell.expect_unclipped("Copy my draft");
     shell.click("Save answer to Who sent Ira?");
     shell.expect_contains("Add or reopen a question in Docks");
     shell.capture("world-repeat-tick__02-closed__960x640");
@@ -7327,6 +7352,98 @@ fn repeated_ticks_and_unfinished_answers_give_the_next_step() {
     shell.press("ctrl-a ctrl-c");
     assert_eq!(shell.clipboard_text().as_deref(), Some("The captain"));
     expect_disk(&path, &open, "moving the answer keeps it as a draft");
+
+    // Sync replaces the question with three that have the same words.
+    let line = "- [ ] Who sent Ira?\n";
+    let sections = open.replace(line, &format!("## East\n{line}{line}\n## West\n{line}"));
+    std::fs::write(&path, &sections).unwrap();
+    shell.reload_index(None);
+    shell.settle();
+    shell.click(move_to);
+    shell.capture("world-repeat-tick__03-move__960x640");
+    let west = "Who sent Ira? under “West”";
+    for label in [
+        "Who sent Ira? (1 of 2) under “East”",
+        "Who sent Ira? (2 of 2) under “East”",
+        west,
+    ] {
+        shell.expect_unclipped(Query::menu(label));
+    }
+    // Changing the first bullet removes the focused task. Its replacement
+    // looks the same, but Enter must wait for the DM to choose again.
+    let sections = sections.replacen("- [ ]", "* [ ]", 1);
+    std::fs::write(&path, &sections).unwrap();
+    shell.reload_index(None);
+    shell.settle();
+    shell.press("enter");
+    shell.settle();
+    shell.expect_unclipped(Query::menu("Who sent Ira? (1 of 2) under “East”"));
+    shell.expect_unclipped(Query::menu("Who sent Ira? (2 of 2) under “East”"));
+    shell.click(Query::menu(west));
+    shell.settle();
+    expect_disk(&path, &sections, "only Save writes the chosen answer");
+    shell.click("Save answer to Who sent Ira?");
+    let saved = sections.replace(
+        "## West\n- [ ] Who sent Ira?",
+        "## West\n- [x] Who sent Ira? The captain",
+    );
+    expect_disk(&path, &saved, "the two questions in East stay open");
+}
+
+#[test]
+fn repeated_ticks_under_one_heading_leave_the_other_heading_alone() {
+    let mut shell = world_over("world-tick-headings", Seed::Campaign, small_size());
+    let body = "## East\n- [ ] Who sent Ira?\n\n## West\n- [ ] Who sent Ira?\n";
+    let id = shell.flat_note("Docks.md", "splat_type: location", body);
+    let path = shell.campaign().path.join("Docks.md");
+    let open = read_note(&path);
+    let both = open.replace("[ ]", "[x]");
+    let west = both.replacen("[x]", "[ ]", 1);
+    shell.reload_index(Some(id));
+    shell.click_starting("Tasks and questions ·");
+    shell.type_in("Filter tasks and questions", "Who sent Ira");
+    let east = |shell: &mut Shell| {
+        let mut rows = probe::find_all("Resolve: Who sent Ira?");
+        assert_eq!(rows.len(), 2);
+        rows.sort_by_key(|row| row.top());
+        shell.click_at(rows[0].center());
+        shell.reload_index(None);
+    };
+    east(&mut shell);
+    shell.click_starting("Resolved ");
+    shell.click("Reopen: Who sent Ira?");
+    shell.reload_index(None);
+    shell.click_starting("Open ");
+    east(&mut shell);
+    shell.click("Resolve: Who sent Ira?");
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(&path, &both, "both sections are ticked");
+    shell.click("Recent actions");
+    let first = "Undo tick “Who sent Ira?” under “East” in Docks";
+    let reopen = "Undo reopen “Who sent Ira?” under “East” in Docks";
+    let latest = "Undo tick “Who sent Ira?” under “East” in Docks (2nd time)";
+    let other = "Undo tick “Who sent Ira?” under “West” in Docks";
+    shell.capture("world-tick-headings__01-actions__960x640");
+    for action in [other, latest, reopen, first] {
+        shell.expect_unclipped(action);
+    }
+    shell.click(first);
+    shell.expect_contains("Undo the latest tick of “Who sent Ira?” under “East” first.");
+    expect_disk(&path, &both, "an older tick under East waits");
+    shell.capture("world-tick-headings__02-order__960x640");
+    for (undo, expected) in [
+        (latest, &west),
+        (reopen, &both),
+        (first, &west),
+        (other, &open),
+    ] {
+        shell.click("Recent actions");
+        shell.click(undo);
+        shell.reload_index(None);
+        shell.settle();
+        expect_disk(&path, expected, undo);
+    }
 }
 
 /// The message and its choices stay in view as the comparison opens.
@@ -8377,7 +8494,8 @@ fn unfinished_answers_return_from_the_rail() {
     shell.update(|root, _, _| root.checkpoint());
     let path = shell.campaign().path.join("Ira.md");
     let outside = read_note(&path).replace("- [ ] Where?\n", "");
-    std::fs::write(&path, &outside).unwrap();
+    let no_question = outside.replace("- [ ] Why?", "- [ ] Watch the ford.");
+    std::fs::write(&path, &no_question).unwrap();
     let mut shell = shell.restart(name, harness::Exit::Crash);
     shell.expect_index();
     let stale = shell.update(|root, _, _| {
@@ -8404,10 +8522,39 @@ fn unfinished_answers_return_from_the_rail() {
         shell.press("ctrl-a ctrl-c");
         assert_eq!(shell.clipboard_text().as_deref(), Some(words));
     }
-    expect_disk(&path, &outside, "resuming never submits an answer");
-    // The question of this answer is gone. The DM gives it to another one.
+    expect_disk(&path, &no_question, "resuming never submits an answer");
+    shell.settle();
+    shell.expect_contains("Add or reopen a question in Ira");
+    shell.expect_no_target("Move answer to Where?", "a task cannot take an answer");
+    shell.replace_in("Your answer to Where?", "  By the ford  ");
+    shell.press("enter ctrl-s");
+    shell.click("Save answer to Where?");
+    shell.settle();
+    assert!(!shell.has_text(|text| text.contains("Nothing was written.")));
+    shell.expect_unclipped("Copy my draft");
+    shell.capture("answer-rail__no-question__1200x800");
+    shell.click("Copy my draft");
+    shell.expect_clipboard("  By the ford  ", "copy all the edited words and spaces");
+    expect_disk(&path, &no_question, "save waits for a question");
+    // A free question appears. Only the DM can choose it for this draft.
+    std::fs::write(&path, &outside).unwrap();
+    shell.reload_index(None);
+    shell.settle();
+    shell.expect_contains("Move this answer to an open question in Ira");
     shell.click("Move answer to Where?");
+    // The keyboard must follow Why? when a sync inserts a question before it.
+    let outside = outside.replace("- [ ] Why?", "- [ ] How?\n- [ ] Why?");
+    std::fs::write(&path, &outside).unwrap();
+    shell.reload_index(None);
+    shell.settle();
+    shell.expect_unclipped(Query::menu("How?"));
+    shell.expect_unclipped(Query::menu("Why?"));
     shell.press("enter");
+    shell.settle();
+    shell.expect_no_target(
+        "Save answer to How?",
+        "the new question did not take the answer",
+    );
     shell.click("Save answer to Why?");
     let answered = outside.replace("- [ ] Why?", "- [x] Why? By the ford");
     expect_disk(&path, &answered, "the answer goes where the DM moved it");
@@ -8420,7 +8567,7 @@ fn unfinished_answers_return_from_the_rail() {
     shell.expect_index();
     shell.open_draft("Unfinished answers · World");
     shell.settle();
-    for (question, words) in [("When?", "This morning"), ("Why?", "By the ford")] {
+    for (question, words) in [("When?", "This morning"), ("Why?", "  By the ford  ")] {
         let field = format!("Your answer to {question}");
         shell.expect_unclipped(&field);
         shell.click(&field);

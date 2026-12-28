@@ -53,6 +53,10 @@
   to edit. Press Ctrl+Shift+Z before editing to save the same answer again.
   For identical questions under one heading, open **Recent actions** to
   find each answer. Undo the most recent one first.
+  If a question changes or closes, find the unfinished answer above the list.
+  You can edit it or choose **Copy my draft**. Use **Move to another question**
+  to give it to an open question in the same note. If none is free, add or
+  reopen a question first.
 - **Add to Log** keeps the session and day from when you started the line.
   Between sessions it uses the last session with a record of play: a fight, a
   recording or words under **What happened**. A session that you skipped gets

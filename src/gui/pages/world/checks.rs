@@ -297,27 +297,44 @@ fn questions_head(
     for (draft, open) in page.lost_answers(index) {
         let owner = format!("Unfinished answer · {}", draft.tick.note_name);
         let id = draft.id;
-        let move_to = (!open.is_empty()).then(|| {
+        let help = SharedString::from(draft.tick.missing_question(!open.is_empty()));
+        let message = format!("This answer has no matching question. {help}");
+        let mut message = kit::Message::new(kit::Tone::Warning, message).small();
+        if !draft.tick.answer.is_empty() {
+            let copy = SharedString::from(format!("world-answer-copy-{id}"));
+            message = message.copy_draft(copy, draft.tick.answer.clone());
+        }
+        if !open.is_empty() {
             let button = SharedString::from(format!("world-answer-move-{id}"));
             let button =
                 kit::Link::new(button, format!("Move to another question {}", icons::DOWN))
                     .small()
                     .name(format!("Move answer to {}", draft.tick.question));
             let menu = SharedString::from(format!("world-answer-questions-{id}"));
-            let items = open.into_iter().enumerate().map(|(at, tick)| {
-                let label = tick.question.clone();
-                kit::MenuItem::keyed(format!("{at}"), label)
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.world_page.move_answer(id, &tick)
-                    }))
+            let choose = Rc::new(kit::on_edit(cx, move |root, tick| {
+                root.app.world_page.move_answer(id, tick)
+            }));
+            let menu = kit::MenuButton::link(menu, button).items_when_open(move || {
+                Tick::move_choices(open)
+                    .map(|(key, label, tick)| {
+                        let choose = Rc::clone(&choose);
+                        kit::MenuItem::keyed(key, label)
+                            .on_click(move |_, window, cx| choose(&tick, window, cx))
+                    })
+                    .collect()
             });
-            items.fold(kit::MenuButton::link(menu, button), kit::MenuButton::item)
-        });
+            message = message.action(menu);
+        }
         column = column
             .child(kit::secondary_text(owner))
             .child(kit::body_text(draft.tick.question.clone()))
-            .child(answer_editor(draft, (None, None), &mut None, cx))
-            .children(move_to)
+            .child(message)
+            .child(answer_editor(
+                draft,
+                AnswerTarget::Missing(help),
+                &mut None,
+                cx,
+            ))
             .child(kit::rule());
     }
     let words = match resolved {
@@ -531,6 +548,11 @@ pub(super) fn answer_button(
 
 type QuestionStop = Option<(&'static str, usize)>;
 
+enum AnswerTarget {
+    Question((&'static str, usize), QuestionStop),
+    Missing(SharedString),
+}
+
 fn after_question(next: QuestionStop, window: &gpui::Window, cx: &mut gpui::App) {
     let to = next.map_or_else(|| "world-question-filter".into(), Into::into);
     kit::pane_step::request(to, window, cx);
@@ -538,15 +560,19 @@ fn after_question(next: QuestionStop, window: &gpui::Window, cx: &mut gpui::App)
 
 fn answer_editor(
     draft: &AnswerDraft,
-    (question, next): (QuestionStop, QuestionStop),
+    target: AnswerTarget,
     focus: &mut Option<Uuid>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let (id, words) = (draft.id, &draft.tick.answer);
+    let (question, next, blocked) = match target {
+        AnswerTarget::Question(at, next) => (Some(at), next, None),
+        AnswerTarget::Missing(help) => (None, None, Some(help)),
+    };
     let focus = focus.take_if(|answer| *answer == id).is_some();
     let save =
         move |root: &mut SplatRoot, window: &mut gpui::Window, cx: &mut Context<SplatRoot>| {
-            if root.app.world_page.save_answer(id) {
+            if question.is_some() && root.app.world_page.save_answer(id) {
                 after_question(next, window, cx);
             }
             cx.notify();
@@ -573,7 +599,8 @@ fn answer_editor(
             discard(root, window, cx);
         } else {
             if kit::field::typing(window) {
-                kit::pane_step::request(part("save").into(), window, cx);
+                let action = if question.is_some() { "save" } else { "copy" };
+                kit::pane_step::request(part(action).into(), window, cx);
             } else {
                 after_question(question, window, cx);
             }
@@ -586,7 +613,12 @@ fn answer_editor(
         .on_click(cx.listener(move |root, _, window, cx| discard(root, window, cx)));
     let button = kit::Button::secondary(part("save"), "Save answer")
         .name(named("Save"))
-        .blocked(words.trim().is_empty().then_some("Type an answer first."))
+        .blocked(blocked.or_else(|| {
+            words
+                .trim()
+                .is_empty()
+                .then(|| "Type an answer first.".into())
+        }))
         .on_click(cx.listener(move |root, _, window, cx| save(root, window, cx)));
     kit::pane_step::form(Default::default(), leave)
         .gap(theme::XS)
@@ -640,7 +672,7 @@ pub(super) fn question_row(
         .children(start);
     match answer {
         Some(draft) => {
-            let editor = answer_editor(draft, (Some(question), next), focus, cx);
+            let editor = answer_editor(draft, AnswerTarget::Question(question, next), focus, cx);
             let editor = div().pl(theme::XXL).child(editor);
             kit::v_flex().child(row).child(editor).into_any_element()
         }
