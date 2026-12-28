@@ -406,14 +406,6 @@ impl Sessions {
         if due(self.last_scan, SCAN_EVERY) {
             self.last_scan = Some(now);
             self.scan_folder();
-            if retry
-                && self.selected.is_none()
-                && self.form.is_none()
-                && self.edited_files().next().is_none()
-                && let Some(id) = self.opens_with()
-            {
-                self.select(Some(id));
-            }
             if let (Some(campaign), Some(folder)) = (&self.campaign, &self.folder)
                 && matches!(self.folder_error, None | Some(FolderFault::NotSaved(_)))
                 && let Some(index) = ctx.get(LINK_INDEX)
@@ -556,20 +548,10 @@ impl Sessions {
     fn refresh_preferring(&mut self, preferred: Option<(Uuid, &Path)>) {
         self.folder_files = None;
         let Some(folder) = self.folder.clone() else {
-            if !self.notes.is_empty() {
-                self.notes_revision += 1;
-                self.notes.revise(|notes| {
-                    notes.clear();
-                    Changed::Yes
-                });
-            }
-            self.days.clear();
-            self.same_label.clear();
-            self.templates = None;
-            self.timeline_links = None;
-            self.folder_read = super::folder_read::SessionFolder::default();
+            self.forget_folder_read();
             return;
         };
+        let same = self.folder_read.belongs_to(&folder, self.campaign.as_ref());
         if let Err(error) = fs::read_dir(&folder) {
             self.folder_error = Some(match folder.is_dir() {
                 true => FolderFault::CannotRead(
@@ -577,9 +559,15 @@ impl Sessions {
                 ),
                 false => FolderFault::Missing(folder),
             });
-            self.folder_read.forget_plans();
+            // Only this campaign and folder can keep their last rows through a failed read.
+            if same {
+                self.folder_read.forget_plans();
+            } else {
+                self.forget_folder_read();
+            }
             return;
         }
+        let recovered = !same && self.folder_error.is_some();
         self.folder_error = None;
         if self.folder_read.scan_preferring(
             &folder,
@@ -595,6 +583,23 @@ impl Sessions {
             self.folder_error = Some(FolderFault::NotSaved(error));
         }
         self.read_templates();
+        // The first read of the campaign file or the folder failed. Open as usual once it works.
+        if recovered
+            && self.selected.is_none()
+            && self.form.is_none()
+            && self.edited_files().next().is_none()
+            && let Some(id) = self.opens_with()
+        {
+            self.select(Some(id));
+        }
+    }
+
+    fn forget_folder_read(&mut self) {
+        self.folder_read = Default::default();
+        self.take_folder_read();
+        self.templates = None;
+        self.last_time = None;
+        self.previews = Default::default();
     }
 
     fn take_folder_read(&mut self) {
@@ -4214,12 +4219,44 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&moved, fs::Permissions::from_mode(mode)).unwrap();
         };
+        let draft = sessions.draft.as_mut().unwrap();
+        let file = draft.path.clone();
+        let saved = fs::read(&file).unwrap();
+        typed(draft, "The bridge stands.");
         mode(0o300);
         sessions.refresh();
+        sessions.check_files();
+        sessions.poll(&ctx, Some(&a), &mut book);
         mode(0o700);
         assert_eq!(sessions.notes.len(), 1, "the last rows stay");
         let problem = sessions.folder_problem().expect("a fault");
         assert!(problem.contains("Moved"), "{problem}");
+        let draft = sessions.draft.as_ref().unwrap();
+        assert!(draft.unsaved() && draft.body.ends_with("The bridge stands."));
+        assert_eq!(fs::read(&file).unwrap(), saved);
+        sessions.check_files();
+        sessions.poll(&ctx, Some(&a), &mut book);
+        assert_eq!(sessions.gv_selected(), Some(note.id));
+        assert_eq!(sessions.folder_fault(), None);
+        sessions.flush();
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .contains("The bridge stands.")
+        );
+        // Even the same path needs a new read in a different campaign.
+        assert!(sessions.listed_template("Mine").is_some());
+        assert!(sessions.folder_read.note_print(&file).is_some());
+        crate::sessions::save_folder(&b, moved.to_str().unwrap()).unwrap();
+        mode(0o300);
+        sessions.poll(&ctx, Some(&b), &mut book);
+        mode(0o700);
+        assert_eq!(sessions.folder.as_deref(), Some(moved.as_path()));
+        assert!(sessions.folder_missing());
+        assert!(sessions.gv_list().rows.is_empty());
+        assert!(sessions.templates().is_empty());
+        assert!(sessions.folder_read.note_print(&file).is_none());
+        sessions.poll(&ctx, Some(&a), &mut book);
         // A sync brings a session while a form is open, and takes one away in play.
         sessions.gv_open_form();
         sessions.gv_form_set(FormField::Title, "Ford");
