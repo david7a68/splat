@@ -3,7 +3,7 @@ use super::filters::{Kind, Op, Query};
 use super::*;
 use crate::matching::asked::Asked;
 use crate::matching::fts::Vocabulary;
-use crate::matching::order::{Order, Ordered};
+use crate::matching::order::{Order, Ordered, Part};
 use crate::matching::shelf::{Answer, Form, MultiOps, RoaringBitmap, Texts};
 use creature_filter::{Facet, Filter};
 
@@ -310,11 +310,8 @@ struct HeadingRows {
 }
 
 impl HeadingRows {
-    fn count(&self, range: std::ops::Range<u32>) -> usize {
-        self.slots
-            .iter()
-            .map(|(_, found)| found.range_cardinality(range.clone()) as usize)
-            .sum()
+    fn count(&self, part: &Part) -> usize {
+        self.slots.iter().map(|(_, found)| part.count(found)).sum()
     }
 
     fn in_note(&self, at: u32) -> impl Iterator<Item = usize> {
@@ -324,39 +321,40 @@ impl HeadingRows {
     }
 
     fn get(&self, mut row: usize) -> Option<Hit> {
-        for mut range in self.by_name.runs() {
-            let len = self.count(range.clone());
-            if row >= len {
+        let mut range = self.by_name.run(|part| {
+            let len = self.count(part);
+            if row < len {
+                return true;
+            }
+            row -= len;
+            false
+        })?;
+        while range.len() > 1 {
+            let mid = range.start.midpoint(range.end);
+            let len = self.count(&Part::Run(range.start..mid));
+            if row < len {
+                range.end = mid;
+            } else {
+                range.start = mid;
                 row -= len;
-                continue;
             }
-            while range.len() > 1 {
-                let mid = range.start.midpoint(range.end);
-                let len = self.count(range.start..mid);
-                if row < len {
-                    range.end = mid;
-                } else {
-                    range.start = mid;
-                    row -= len;
-                }
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            crate::content::work::entry_work(crate::content::work::EntryWork::SearchRow);
-            let n = self.in_note(range.start).nth(row)?;
-            return Some(Hit::Heading(range.start as usize, n));
         }
-        None
+        #[cfg(any(test, feature = "test-support"))]
+        crate::content::work::entry_work(crate::content::work::EntryWork::SearchRow);
+        let n = self.in_note(range.start).nth(row)?;
+        Some(Hit::Heading(range.start as usize, n))
     }
 
     fn row_of(&self, at: u32, n: usize) -> Option<usize> {
         let mut row = self.in_note(at).position(|pos| pos == n)?;
-        for range in self.by_name.runs() {
-            if range.contains(&at) {
-                return Some(row + self.count(range.start..at));
+        let range = self.by_name.run(|part| {
+            if part.contains(at) {
+                return true;
             }
-            row += self.count(range);
-        }
-        None
+            row += self.count(part);
+            false
+        })?;
+        Some(row + self.count(&Part::Run(range.start..at)))
     }
 }
 

@@ -163,6 +163,16 @@ impl From<Vec<(usize, usize)>> for WorldRows {
     }
 }
 
+#[cfg(test)]
+impl WorldRows {
+    pub(super) fn span_count(&self) -> usize {
+        let WorldOrder::Indexed(rows) = &self.0 else {
+            panic!("expected an indexed group")
+        };
+        rows.span_count()
+    }
+}
+
 impl WorldRows {
     fn flat(parts: impl IntoIterator<Item = Self>) -> Self {
         let mut first = 0;
@@ -347,9 +357,12 @@ impl ContentIndex {
             return self.in_name_order(found);
         }
         let dates = self.world_order.dates.get_or_init(|| {
-            let mut events: Vec<_> = self.world_order.types[key].iter().collect();
-            events.sort_unstable_by_key(|&at| self.event_order(at as usize));
-            Order::of(events)
+            let mut events: Vec<_> = self.world_order.types[key]
+                .iter()
+                .map(|at| at as usize)
+                .collect();
+            self.sort_events(&mut events);
+            Order::of(events.into_iter().map(number))
         });
         WorldRows(WorldOrder::Indexed(dates.select(found)))
     }

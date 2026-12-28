@@ -1441,7 +1441,7 @@ impl ContentIndex {
         self.members.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    /// The dated notes about a note, the latest first.
+    /// The dated notes about a note, in History order.
     pub fn history_of(&self, id: Uuid) -> Vec<usize> {
         let Some(here) = self.position(id) else {
             return Vec::new();
@@ -1455,18 +1455,22 @@ impl ContentIndex {
             .chain(self.inside(&self.items[here].entry))
             .filter(|&at| world::when(&self.items[at].entry).is_some())
             .collect();
-        events.sort_by(|&a, &b| self.event_order(a).cmp(&self.event_order(b)));
+        self.sort_events(&mut events);
         events.dedup();
         events
     }
 
-    pub(crate) fn event_order(&self, at: usize) -> (std::cmp::Reverse<Option<u64>>, &str, usize) {
-        let entry = &self.items[at].entry;
-        (
-            std::cmp::Reverse(world::when(entry).and_then(world::ago)),
-            self.items[at].lower.as_str(),
-            at,
-        )
+    /// Parse each date once. Loose dates come last. Break ties by title,
+    /// then by file position.
+    fn sort_events(&self, events: &mut [usize]) {
+        events.sort_by_cached_key(|&at| {
+            let entry = &self.items[at].entry;
+            (
+                std::cmp::Reverse(world::when(entry).and_then(world::ago)),
+                self.items[at].lower.as_str(),
+                at,
+            )
+        });
     }
 
     pub(crate) fn type_folder(&self, kind: &world::WorldType) -> Option<String> {
