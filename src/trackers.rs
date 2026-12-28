@@ -187,7 +187,7 @@ enum Finish<'a> {
     Enter,
     Leave,
     SessionChanged,
-    RuleLost(&'a str),
+    RuleLost(Field, &'a str),
 }
 
 impl Trackers {
@@ -369,12 +369,11 @@ impl Trackers {
     }
 
     fn replace_rules(&mut self, rules: Rules) {
-        if self
-            .asking
-            .as_ref()
-            .is_some_and(|ask| ask.field(&rules) == Field::Gone)
+        if let Some(field) = self.asking.as_ref().map(|ask| ask.field(&rules))
+            && !field.open()
         {
             self.finish(Finish::RuleLost(
+                field,
                 rules.unreadable.as_deref().unwrap_or(RULES_CHANGED),
             ));
         }
@@ -510,7 +509,11 @@ impl Trackers {
         match self.try_act(object, now, act) {
             Ok(()) => true,
             Err(why) => {
-                self.acts.refuse(view::not_recorded(name, &why, None));
+                let mut words = view::not_recorded(name, &why);
+                if why == RULES_CHANGED {
+                    words.push_str(" Try again if the action is still available.");
+                }
+                self.acts.refuse(words);
                 false
             }
         }
@@ -798,7 +801,7 @@ impl Trackers {
             Asked::Amount(action) => action.words(),
         };
         let field = match (&end, amount) {
-            (Finish::RuleLost(_), _) => Field::Gone,
+            (Finish::RuleLost(field, _), _) => *field,
             (_, Some(value)) if apply => {
                 let act = match &asking.asked {
                     Asked::Amount(action) => Act::Press {
@@ -816,10 +819,10 @@ impl Trackers {
                     return;
                 };
                 let field = asking.field(&self.rules);
-                let refusal = view::not_recorded(&name, &why, Some(field));
+                let refusal = view::Refusal::new(&name, &why, field);
                 // A visible amount reports in the results and always waits for Enter.
-                asking.state = if matches!(asking.asked, Asked::Amount(_)) && field != Field::Gone {
-                    self.acts.refuse(refusal);
+                asking.state = if matches!(asking.asked, Asked::Amount(_)) && field.open() {
+                    self.acts.refuse(refusal.warning());
                     view::InputState::Editing
                 } else {
                     view::InputState::Refused(refusal)
@@ -833,21 +836,21 @@ impl Trackers {
                 Field::Current
             }
         };
-        if enter && field != Field::Gone {
+        if enter && field.open() {
             self.focus_asking = true;
             self.asking = Some(asking);
             return;
         }
         let mut words = match &asking.state {
-            view::InputState::Refused(why) => format!("You entered “{}”. {why}", asking.typed),
+            view::InputState::Refused(refusal) => refusal.closed(&asking.typed, field),
             _ => {
                 let why = match end {
-                    Finish::RuleLost(why) => why,
+                    Finish::RuleLost(_, why) => why,
                     Finish::SessionChanged if amount.is_some() => "The session in play changed.",
                     _ => "Type a whole number.",
                 };
                 match (&asking.asked, asking.entered()) {
-                    (Asked::Amount(_), Some(typed)) if field == Field::Gone => {
+                    (Asked::Amount(_), Some(typed)) if !field.open() => {
                         format!("“{typed}” was not used for {name}. {why}")
                     }
                     (Asked::Amount(_), _) => return,
@@ -858,14 +861,7 @@ impl Trackers {
                 }
             }
         };
-        if field == Field::Gone {
-            words.push_str(match (asking.asked, amount) {
-                (Asked::Value(_), Some(_)) => " When the tracker returns, enter the value again.",
-                (Asked::Amount(_), Some(_)) => " When the action returns, enter the amount again.",
-                (Asked::Value(_), None) => " When the tracker returns, type a whole number.",
-                (Asked::Amount(_), None) => " When the action returns, type a whole number.",
-            });
-        }
+        words.push_str(field.next_step(&asking.asked, amount.is_some()));
         self.acts.refuse(words);
     }
 

@@ -722,6 +722,63 @@ fn each_write_path_of_the_ledger_holds() {
     assert_eq!(acts::undo(&mut sync.trackers, |t| &mut t.acts, first), None);
     assert_eq!(value(&sync.trackers, "race_clock", None), 0);
 
+    // A refused Undo keeps its button. Redo of the same press has no second try.
+    let mut retry = race();
+    let note = retry.campaign.path.join("Tournament.md");
+    let rules = fs::read_to_string(&note).unwrap();
+    let changed = rules.replace("goal: 120", "goal: 121");
+    press(&mut retry.trackers, "favor", None, "Crowd loves it");
+    let one = retry.file();
+    fs::write(&note, &changed).unwrap();
+    let undo = "The house rule note changed. Check it. Use the Undo button to try again.";
+    assert_eq!(
+        undo_act(&mut retry.trackers, "Crowd loves it").as_deref(),
+        Some(undo)
+    );
+    assert_eq!(retry.file(), one);
+    assert_eq!(undo_act(&mut retry.trackers, "Crowd loves it"), None);
+    let empty = retry.file();
+    assert_ne!(empty, one);
+    fs::write(&note, &rules).unwrap();
+    assert_eq!(
+        redo_act(&mut retry.trackers).as_deref(),
+        Some(
+            "The house rule note changed. Check it. This Redo is no longer available. Use the action again if it still applies."
+        )
+    );
+    assert!(retry.trackers.acts.next(true).is_none());
+    assert_eq!(retry.file(), empty);
+
+    // A deletion goes back with Undo. After a refused Redo, the entry still has its menu.
+    press(&mut retry.trackers, "favor", None, "Crowd loves it");
+    let favor = entry(&retry.trackers, "favor", 0);
+    let one = retry.file();
+    delete(&mut retry.trackers, &favor);
+    let empty = retry.file();
+    fs::write(&note, &changed).unwrap();
+    assert_eq!(
+        undo_delete(&mut retry.trackers, "Crowd loves it").as_deref(),
+        Some(undo)
+    );
+    assert_eq!(retry.file(), empty);
+    assert_eq!(undo_delete(&mut retry.trackers, "Crowd loves it"), None);
+    assert_eq!(retry.file(), one);
+    let redo = retry.trackers.deleted.next(true).unwrap().id;
+    fs::write(&note, &rules).unwrap();
+    assert_eq!(
+        acts::undo(&mut retry.trackers, |t| &mut t.deleted, redo).as_deref(),
+        Some(
+            "The house rule note changed. Check it. If the entry is still in the history, open its menu to try again."
+        )
+    );
+    assert!(retry.trackers.deleted.next(true).is_none());
+    assert_eq!(retry.file(), one);
+    assert_eq!(
+        delete(&mut retry.trackers, &favor),
+        "Deleted “Crowd loves it: Crowd Favor +1”."
+    );
+    assert_eq!(retry.file(), empty);
+
     let mut race = race();
     press(&mut race.trackers, "race_clock", None, "Enter room");
     assert_eq!(undo_act(&mut race.trackers, "Enter room"), None);

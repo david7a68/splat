@@ -346,9 +346,24 @@ impl Trackers {
         removed: &mut Option<Removed>,
         press: Option<&super::Made>,
     ) -> Result<(), String> {
+        // A refused Undo keeps its button. A refused Redo leaves the history.
+        let retry = match (press, removed.as_ref()) {
+            (Some(_), Some(_)) => {
+                "This Redo is no longer available. Use the action again if it still applies."
+            }
+            (None, None) => "If the entry is still in the history, open its menu to try again.",
+            _ => "Use the Undo button to try again.",
+        };
+        let explain = |why: String| {
+            if why == super::RULES_CHANGED {
+                format!("{why} {retry}")
+            } else {
+                why
+            }
+        };
         let own = ids(entries);
         if let Some(Removed(placed, swap)) = removed {
-            self.commit(Some(swap), |rules, ledger, today| {
+            let result = self.commit(Some(swap), |rules, ledger, today| {
                 if ledger.changes.iter().any(|e| own.contains(e.id.as_str())) {
                     return Err(super::LEDGER_CHANGED.into());
                 }
@@ -361,12 +376,13 @@ impl Trackers {
                     press.may_restore(rules, today, ledger, &next)?;
                 }
                 Ok(op)
-            })?;
+            });
+            result.map_err(explain)?;
             *removed = None;
         } else {
             let mut placed = Vec::new();
             let made = press.map(|press| &press.swap);
-            let (_, swap) = self.commit(made, |rules, ledger, today| {
+            let result = self.commit(made, |rules, ledger, today| {
                 let op = removal(rules, today, ledger, entries, press.is_some())?;
                 let old = &ledger.changes;
                 for (at, entry) in old.iter().enumerate() {
@@ -376,7 +392,8 @@ impl Trackers {
                     }
                 }
                 Ok(op)
-            })?;
+            });
+            let (_, swap) = result.map_err(explain)?;
             *removed = Some(Removed(placed, swap));
             self.made.retain(|object, made| {
                 let left = made.entries.iter().any(|e| own.contains(e.id.as_str()));
