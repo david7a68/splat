@@ -259,7 +259,7 @@ impl Source {
 
 #[derive(Clone, PartialEq)]
 enum Stop {
-    NoSession,
+    NoSession(&'static str),
     NoNote,
     NotOpened(String, std::path::PathBuf),
     WorldConflict(NoteFile, String),
@@ -270,7 +270,7 @@ enum Stop {
 impl Stop {
     fn words(&self) -> String {
         match self {
-            Self::NoSession => planner::NO_SESSION.to_owned(),
+            Self::NoSession(words) => (*words).to_owned(),
             Self::NoNote => planner::NO_NOTE.to_owned(),
             Self::NotOpened(label, _) => format!("“{label}” could not be opened."),
             Self::WorldConflict(_, name) => format!("“{name}” changed on disk."),
@@ -329,7 +329,8 @@ pub(super) fn session_here(
 
 /// The note of the session on the screen.
 fn this_session(root: &mut SplatRoot) -> Result<Source, Stop> {
-    let (session, read_only) = session_here(root, Access::Edit).ok_or(Stop::NoSession)?;
+    let (session, read_only) = session_here(root, Access::Edit)
+        .ok_or_else(|| Stop::NoSession(planner::no_session(root)))?;
     let words = root.app.sessions.gv_shown_snapshot(session);
     let words = words.ok_or_else(|| not_opened(root, session))?;
     Ok(Source {
@@ -1064,7 +1065,10 @@ pub(super) fn shown_session(room: &mut Room) -> Result<Uuid, View> {
     let session = sessions.on_screen().session();
     let noted = session.filter(|session| sessions.gv_note_of(*session).is_some());
     noted.ok_or_else(|| {
-        let stop = session.map_or(Stop::NoSession, |_| Stop::NoNote);
+        let stop = match session {
+            Some(_) => Stop::NoNote,
+            None => Stop::NoSession(planner::no_session(room.root)),
+        };
         stopped(room, stop)
     })
 }
@@ -1100,7 +1104,7 @@ fn stopped(room: &mut Room, stop: Stop) -> View {
     let words = stop.words();
     let column = kit::v_flex().items_start();
     let action = match stop {
-        Stop::NoSession => return View::empty(words, open_session(room)),
+        Stop::NoSession(_) => return View::empty(words, open_session(room)),
         Stop::NoNote => return View::empty(words, None),
         Stop::Unreadable(_) => return View::missing(words, None),
         Stop::WorldConflict(file, _) => {
