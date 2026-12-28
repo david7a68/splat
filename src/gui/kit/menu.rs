@@ -12,6 +12,7 @@ use gpui::{
 use std::{cell::Cell, fmt::Debug, rc::Rc};
 
 const DROPDOWN_PADDING: Pixels = px(2.5);
+pub(super) const LAYER: &str = "SplatPopup";
 
 #[derive(Default, Clone)]
 enum PopupMode {
@@ -624,6 +625,7 @@ pub(super) fn open_fitting<E: IntoElement>(
             }));
         match focus {
             Some(focus) => frame
+                .key_context(LAYER)
                 .track_focus(&focus)
                 .focus_trap(trap, &focus)
                 .into_any_element(),
