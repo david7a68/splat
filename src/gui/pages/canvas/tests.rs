@@ -5781,6 +5781,81 @@ fn the_menus_of_an_arrow_and_a_text_card() {
     shell.expect_focus(other);
 }
 
+#[test]
+fn the_words_of_crossing_arrows_choose_their_own_editor() {
+    let mut shell = world("canvas-crossing-arrows", 1200., 800.);
+    let mut doc = json!({"nodes":[
+        {"id":"mara","type":"text","text":"Mara","x":170,"y":0,"width":140,"height":120},
+        {"id":"quay","type":"text","text":"Quay","x":170,"y":180,"width":140,"height":120},
+        {"id":"nell","type":"text","text":"Nell","x":0,"y":104,"width":120,"height":120},
+        {"id":"toll","type":"text","text":"Toll","x":360,"y":104,"width":100,"height":120}
+    ],"edges":[
+        {"id":"short","fromNode":"mara","toNode":"quay","label":"Goes home?"},
+        {"id":"long","fromNode":"nell","toNode":"toll","label":"Owes"}
+    ]});
+    let short = "Mara → Quay, Goes home?";
+    let long = "Nell → Toll, Owes";
+    for host in ["world", "session"] {
+        if host == "session" {
+            new_session_on_page(&mut shell, "The ferry");
+            shell.choose_menu("Left panel view", "Canvas");
+        }
+        for order in ["first", "last"] {
+            let original = doc.to_string();
+            write(&mut shell, BOARD, &original);
+            shell.focus_window_again();
+            for (card, arrow) in [("Canvas item Mara", short), ("Canvas item Nell", long)] {
+                shell.click(card);
+                shell.press("tab");
+                shell.expect_focus(arrow);
+                shell.press("escape");
+            }
+            let away = shell.expect_unclipped("Canvas item Mara").center();
+            hover(&mut shell, away);
+            assert!(!shell.shows_text("Goes home?"));
+            let middle = shell.expect_unclipped(short).center();
+            let start = middle - point(px(0.), px(16.));
+            // The blue “o” in “home” and the “O” in “Owes” each lie under
+            // the other target's transparent margin. Both words are visible.
+            let upper = middle + point(px(6.), px(3.));
+            let lower = middle + point(px(-12.), px(10.));
+            let home = (short, "Goes home?");
+            let owes = (long, "Owes");
+            for (at, (arrow, word), (other, other_word)) in
+                [(upper, home, owes), (lower, owes, home)]
+            {
+                hover(&mut shell, start);
+                assert!(
+                    shell.expect_text(word.into()).contains(&at)
+                        && !shell.expect_text(other_word.into()).contains(&at)
+                        && shell.expect_unclipped(other).contains(&at),
+                    "{word} is visible inside the margin of {other}"
+                );
+                if at == upper {
+                    hover(&mut shell, upper);
+                    shell.expect_words("Goes home?");
+                    shell.capture_step(&format!("{host}-canvas__crossing-short-{order}"));
+                }
+                shell.click_at(at);
+                shell.expect_focus(arrow);
+                shell.press("enter ctrl-a ctrl-c");
+                shell.expect_unclipped("Save label");
+                shell.expect_clipboard(word, "edit the words under the pointer");
+                let side = if at == upper { "upper" } else { "lower" };
+                shell.capture_step(&format!("{host}-canvas__crossing-{order}-{side}"));
+                shell.press("ctrl-escape shift-escape");
+            }
+            hover(&mut shell, start);
+            shell.expect_words("Goes home?");
+            hover(&mut shell, lower);
+            shell.expect_words("Owes");
+            assert!(!shell.shows_text("Goes home?"), "hover moved to Owes");
+            assert_eq!(read(&mut shell, BOARD), original);
+            doc["edges"].as_array_mut().unwrap().reverse();
+        }
+    }
+}
+
 /// A long note and a copy of a large card are higher than the picker, and cover no other card.
 #[test]
 fn a_high_card_finds_a_place_of_its_own_height() {

@@ -2888,7 +2888,9 @@ a card, look along the curve for a gap that fits the label. If none fits, keep i
 clear of titles. Try just above or below the curve if needed. Move the target with the words.
 When the curve is shorter than the label and arrowhead together, show the label only on hover
 or selection. Keep a revealed label visible while the pointer crosses the gap to the words and rests
-on them. A press in the gap still acts on the card, arrow or board under the pointer.
+on them. Where two labels overlap, the visible words take priority over the other label’s
+transparent margin for hover and clicks. A press in the gap still acts on the card, arrow or board
+under the pointer.
 Keep a 24 px target on the curve, even when a label appears elsewhere on hover.
 Click the line or press Space to select it.
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
