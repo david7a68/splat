@@ -213,6 +213,7 @@ pub struct Mention {
 
 #[cfg(test)]
 thread_local! {
+    static TABLE_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static MENTIONS_VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -355,6 +356,13 @@ impl EntryFile {
     }
 }
 
+/// Which change a reader of the immediately preceding generation can follow.
+#[derive(Clone)]
+enum WorldChange {
+    Replaced(Vec<usize>),
+    Added(usize),
+}
+
 #[derive(Clone, Default)]
 pub struct ContentIndex {
     pub spelling: crate::spelling::Vocabulary,
@@ -373,8 +381,7 @@ pub struct ContentIndex {
     last_full_read: u64,
     /// The catalogue that supplied the last full reading, including its file errors.
     catalogue: Option<design::memo::Revision>,
-    /// The notes that changed since a generation, when nothing moved.
-    change: Option<(u64, Vec<usize>)>,
+    change: Option<(u64, WorldChange)>,
     tables: Arc<load::Tables>,
     /// Headings follow the text of a note, even when the title did not move.
     headings: search::Headings,
@@ -1769,9 +1776,25 @@ impl ContentIndex {
         &item.entry.name
     }
 
+    fn change_since(&self, generation: u64) -> Option<&WorldChange> {
+        let (since, change) = self.change.as_ref()?;
+        (*since == generation).then_some(change)
+    }
+
+    /// Replacements that preserve positions, membership and order.
     pub fn changed_since(&self, generation: u64) -> Option<&[usize]> {
-        let (since, at) = self.change.as_ref()?;
-        (*since == generation).then_some(at)
+        match self.change_since(generation)? {
+            WorldChange::Replaced(notes) => Some(notes),
+            WorldChange::Added(_) => None,
+        }
+    }
+
+    /// One new plain World file. Old positions remain valid, but ranks and links can change.
+    pub fn added_since(&self, generation: u64) -> Option<usize> {
+        match self.change_since(generation)? {
+            WorldChange::Added(at) => Some(*at),
+            WorldChange::Replaced(_) => None,
+        }
     }
 
     pub(crate) fn changed_links(&self, since: u64) -> Option<&HashSet<String>> {
@@ -1857,7 +1880,7 @@ impl ContentIndex {
             return Arc::default();
         }
         let answer = self.shelf.look(Asked::read(query), &(), None);
-        let shown = &answer.typed & &self.tables.unused_creatures;
+        let shown = &answer.typed & self.tables.unused_creatures.as_ref();
         let found = self
             .ordered(&answer, shown, false)
             .take(5)
@@ -2280,7 +2303,6 @@ impl ItemChoices {
 #[derive(Clone, Default)]
 pub struct WorldLists {
     in_filter: ChoiceList<usize>,
-    mentions_filter: ChoiceList<usize>,
     types_filter: std::sync::OnceLock<ChoiceList<usize>>,
     type_folders: world::TypeFolders,
     custom: std::sync::OnceLock<Arc<CustomTypes>>,
@@ -2300,6 +2322,13 @@ struct CustomTypes {
 }
 
 impl WorldLists {
+    fn label(index: &ContentIndex, at: usize) -> String {
+        let entry = &index.items[at].entry;
+        let names = ContentIndex::location_names(entry);
+        let words: Vec<&str> = names.chain([entry.path.as_str()]).collect();
+        words.join("\n")
+    }
+
     fn follow(before: &Self, index: &ContentIndex) -> Self {
         let mut notes: Vec<usize> = index.world_pages().iter().copied().collect();
         notes.retain(|&at| index.items[at].is_private() && index.items[at].entry.kind == "world");
@@ -2313,25 +2342,13 @@ impl WorldLists {
             });
             Arc::new(ChoiceList::follow(before, rows.collect()))
         };
-        let named = |rows: &mut dyn Iterator<Item = usize>| -> Vec<_> {
-            let words = |at: usize| {
-                let entry = &index.items[at].entry;
-                let names = ContentIndex::location_names(entry);
-                let words: Vec<&str> = names.chain([entry.path.as_str()]).collect();
-                words.join("\n")
-            };
-            rows.map(|at| (at, words(at), None)).collect()
-        };
+        let named = notes.iter().map(|&at| (at, Self::label(index, at), None));
         // All of the note pickers share the same names. Only the visible rows and
         // the group shown first depend on a note's type.
         let named_notes = list(&before.notes.list, &mut notes.iter().copied());
         let all = ItemChoices::new(named_notes, notes.iter().copied().map(number).collect());
         let mut lists = Self {
-            in_filter: ChoiceList::follow(&before.in_filter, named(&mut notes.iter().copied())),
-            mentions_filter: ChoiceList::follow(
-                &before.mentions_filter,
-                named(&mut index.world_pages().iter().copied()),
-            ),
+            in_filter: ChoiceList::follow(&before.in_filter, named.collect()),
             type_folders: world::type_folders(notes.iter().map(|&at| {
                 let entry = &index.items[at].entry;
                 (entry.path.as_str(), world::world_type(entry))
@@ -2346,7 +2363,7 @@ impl WorldLists {
                     &before.creatures.list,
                     &mut index.tables.creatures.iter().copied(),
                 ),
-                index.tables.creature_set.clone(),
+                index.tables.creature_set.as_ref().clone(),
             ),
             ..Self::default()
         };

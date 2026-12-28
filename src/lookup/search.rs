@@ -283,7 +283,7 @@ impl Headings {
                     notes -= titles;
                 }
                 for (&origin, places) in &tables.origins {
-                    let found = &notes & places;
+                    let found = &notes & places.as_ref();
                     if found.is_empty() {
                         continue;
                     }
@@ -324,7 +324,7 @@ impl HeadingRows {
     }
 
     fn get(&self, mut row: usize) -> Option<Hit> {
-        for mut range in self.by_name.runs().iter().cloned() {
+        for mut range in self.by_name.runs() {
             let len = self.count(range.clone());
             if row >= len {
                 row -= len;
@@ -354,7 +354,7 @@ impl HeadingRows {
             if range.contains(&at) {
                 return Some(row + self.count(range.start..at));
             }
-            row += self.count(range.clone());
+            row += self.count(range);
         }
         None
     }
@@ -704,7 +704,7 @@ impl ContentIndex {
                 .origins
                 .iter()
                 .filter_map(move |(&origin, mask)| {
-                    let group = &positions & mask;
+                    let group = &positions & mask.as_ref();
                     (!group.is_empty()).then_some((rank, origin, group))
                 })
         })
@@ -736,7 +736,7 @@ impl ContentIndex {
 
     pub fn creatures_matching(&self, words: &str, leave_out: &[Uuid]) -> EntryRows {
         let answer = self.shelf.search(Asked::read(words), &());
-        let shown = (&answer.typed | &answer.close) & &self.tables.creature_set;
+        let shown = (&answer.typed | &answer.close) & self.tables.creature_set.as_ref();
         let shown = self.without(shown, leave_out);
         EntryRows::new(self.ordered_groups(&answer, shown, false))
     }
@@ -791,24 +791,34 @@ impl ContentIndex {
     }
 
     pub fn compare_items(&self, left: usize, right: usize) -> std::cmp::Ordering {
-        self.tables.order[left].cmp(&self.tables.order[right])
+        let ranks = &self.tables.order;
+        match (ranks.get(left), ranks.get(right)) {
+            (Some(a), Some(b)) => a.cmp(b),
+            _ => self.items[left]
+                .name_order()
+                .cmp(&self.items[right].name_order())
+                .then(left.cmp(&right)),
+        }
     }
 
     pub fn sort_positions(&self, positions: &mut [usize]) {
         positions.sort_by(|&a, &b| self.compare_items(a, b));
     }
 
-    pub fn filter_options(&self, op: Op) -> &ChoiceList<usize> {
-        let lists = &self.world_lists;
+    pub fn filter_options(&self, op: Op, words: &str) -> filters::Found {
         match op {
-            Op::In => &lists.in_filter,
-            Op::Mentions => &lists.mentions_filter,
-            Op::Type => lists.types_filter.get_or_init(|| {
-                let types = self.world_choices.get(&Facet::WorldType);
-                let types = types.into_iter().flatten().enumerate();
-                ChoiceList::new(types.map(|(i, (name, _))| (i, name.clone(), None)))
-            }),
+            Op::In => filters::Found::Places(self.world_lists.in_filter.find(words, &[])),
+            Op::Mentions => filters::Found::Mentions(self.mention_options(words)),
+            Op::Type => filters::Found::Types(self.filter_types().find(words, &[])),
         }
+    }
+
+    pub(super) fn filter_types(&self) -> &ChoiceList<usize> {
+        self.world_lists.types_filter.get_or_init(|| {
+            let types = self.world_choices.get(&Facet::WorldType);
+            let types = types.into_iter().flatten().enumerate();
+            ChoiceList::new(types.map(|(i, (name, _))| (i, name.clone(), None)))
+        })
     }
 
     /// The campaign's notes that have this name or alias.
@@ -827,10 +837,9 @@ impl ContentIndex {
     /// The campaign's note whose file has this name. Its own name can be another one.
     pub fn note_with_file(&self, name: &str) -> Option<usize> {
         let name = splat::content::links::fold(name);
-        let mentions = self.filter_options(Op::Mentions);
         self.named_items(&name).find(|at| {
             let item = &self.items[*at];
-            item.is_private() && mentions.place(at).is_some() && item.file_keys()[0] == name
+            item.is_private() && item.in_world() && item.file_keys()[0] == name
         })
     }
 
@@ -865,8 +874,12 @@ impl ContentIndex {
         let lower = value.trim().to_lowercase();
         let path = lower.strip_suffix(".md");
         let mut found = self.named_items(path.unwrap_or(&lower)).filter(|at| {
-            self.filter_options(op).place(at).is_some()
-                && (path.is_none() || self.items[*at].entry.path.to_lowercase() == lower)
+            let listed = if op == Op::Mentions {
+                self.items[*at].in_world()
+            } else {
+                self.world_lists.in_filter.place(at).is_some()
+            };
+            listed && (path.is_none() || self.items[*at].entry.path.to_lowercase() == lower)
         });
         let at = found.next()?;
         let one = found.next().is_none() && self.files_with_id(self.items[at].entry.id).len() == 1;
@@ -916,7 +929,11 @@ impl ContentIndex {
                             with(&kind)
                         });
                     let section = match Kind::named(value) {
-                        Some(Kind::Entry(section)) => self.tables.sections.get(&section).cloned(),
+                        Some(Kind::Entry(section)) => self
+                            .tables
+                            .sections
+                            .get(&section)
+                            .map(|mask| mask.as_ref().clone()),
                         _ => None,
                     };
                     let all = facts.chain(section).reduce(|a, b| a | b);
@@ -1080,7 +1097,14 @@ impl ContentIndex {
     }
 
     pub fn place_in_order(&self, at: usize) -> u32 {
-        self.tables.order[at]
+        if self.items.len() == self.tables.order.len() {
+            return self.tables.order[at];
+        }
+        number(
+            self.tables
+                .by_name
+                .rank(|other| self.compare_items(other as usize, at)),
+        )
     }
 
     pub(super) fn best(
