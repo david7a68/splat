@@ -793,7 +793,7 @@ fn controls<V: Host>(
             ),
         )
         .child(kit::field("Spell level", None, warning, levels));
-    let mut page = v_flex().gap(L).child(fields).child(choices).child(
+    let page = v_flex().gap(L).child(fields).child(choices).child(
         kit::flex_row()
             .gap(L)
             .child(
@@ -829,15 +829,15 @@ fn controls<V: Host>(
         .size(theme::XXL * 2.0)
         .child(kit::markdown::framed_error(map));
     let error = kit::secondary_text(kit::markdown::image_error(map));
-    page = page.child(example.child(kit::h_flex().gap(S).child(thumbnail).child(error)));
-    if gallery.dialog {
+    let page = page.child(example.child(kit::h_flex().gap(S).child(thumbnail).child(error)));
+    let dialog = if gallery.dialog {
         let close = |word: &'static str| {
             kit::clicked(cx, move |root| {
                 root.gallery_mut().dialog = false;
                 root.gallery_mut().receipt = Some(word.into());
             })
         };
-        page = page.child(
+        Some(
             kit::Dialog::new("g-dialog", "Unsaved changes")
                 .child(kit::body_text(
                     "“Ash Exposure” in the Ashen Marches package has unsaved changes.",
@@ -854,8 +854,10 @@ fn controls<V: Host>(
                 )
                 .on_escape(kit::on_act(cx, |root| root.gallery_mut().dialog = false))
                 .present(window, cx),
-        );
-    }
+        )
+    } else {
+        None
+    };
     let feedback = gallery.receipt.as_ref().map_or_else(
         || "Try an action to see its name here.".to_owned(),
         |label| format!("Last action · {label}"),
@@ -869,8 +871,9 @@ fn controls<V: Host>(
             div()
                 .flex_1()
                 .min_h_0()
-                .child(kit::scroll_column("g-scroll", page)),
+                .child(kit::scroll_column("g-scroll", page).reading()),
         )
         .child(kit::secondary_text(feedback).pt(theme::S))
+        .children(dialog)
         .into_any_element()
 }

@@ -1752,6 +1752,25 @@ impl Shell {
         }
     }
 
+    /// The keyboard frame stays visible in the gutter, clear of the reader's first letters.
+    #[track_caller]
+    pub(crate) fn expect_reader_frame(&mut self, capture: &str, line: &str) {
+        use super::theme::{FOCUS_WIDTH, XS, colors};
+        self.expect_focus("Reading area");
+        let frame = self.capture_pixels(capture);
+        let words = self.expect_text(line.into());
+        let edge = point(words.left() - XS + FOCUS_WIDTH / 2., words.center().y);
+        let focus = colors().focus;
+        assert!(
+            self.has_ink(&frame, edge, focus),
+            "missing frame at {edge:?}"
+        );
+        assert!(
+            !self.paints(&frame, words, focus),
+            "frame over {line} at {words:?}"
+        );
+    }
+
     pub(crate) fn expect_ring_color(
         &mut self,
         picture: &image::RgbaImage,

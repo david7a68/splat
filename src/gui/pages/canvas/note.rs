@@ -168,26 +168,30 @@ pub(super) fn render(
     hits: &mut kit::markdown::CardHits,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> gpui::Div {
+    let body = div().w_full().flex_1().min_h_0();
     // The preview has the lines of the editor, which keeps the room of its scroll bar.
     let (width, height) = (room.0 - theme::SCROLL_BAR_WIDTH, room.1);
     if !super::editing(root, card) {
         // With more cards selected the wheel stays with the board.
         if !super::selection(root).is_some_and(|selection| selection.only(card)) {
-            return preview(root, at, (width, height), Some(hits), window);
+            let words = preview(root, at, (width, height), Some(hits), window);
+            return body.overflow_hidden().child(words);
         }
         let words = preview(root, at, (width, height.max(READ)), Some(hits), window);
         let id = ElementId::Name(format!("canvas-read-{card}").into());
-        return kit::scroll_column(id, words).reading().into_any_element();
+        // The column clips its own words and draws its ring outside their left edge.
+        return body.child(kit::scroll_column(id, words).reading());
     }
+    let body = body.overflow_hidden();
     let Some((campaign, index)) = world::world(root) else {
-        return div().into_any_element();
+        return body;
     };
     let item = &index.items[at];
     let file = NoteFile::of(&item.entry);
     let texts = &root.app.world_notes;
     if !crate::world::edit::editable_text(item, &index) {
-        return kit::secondary_text("Open World to check this note.").into_any_element();
+        return body.child(kit::secondary_text("Open World to check this note."));
     }
     let created = match root.pages.canvas.editor() {
         Some(State::New(made)) => made.as_ref(),
@@ -195,11 +199,7 @@ pub(super) fn render(
     };
     let view = match texts.view_with_creation(&campaign, item, Place::World, created) {
         Ok(view) => view,
-        Err(why) => {
-            return kit::Message::new(kit::Tone::Error, why)
-                .small()
-                .into_any_element();
-        }
+        Err(why) => return body.child(kit::Message::new(kit::Tone::Error, why).small()),
     };
     let (campaign, id) = (campaign.id, file.id());
     let warning = warning(campaign, &file, &view, cx);
@@ -249,13 +249,13 @@ pub(super) fn render(
             cx.notify();
         }
     });
-    kit::v_flex()
+    let column = kit::v_flex()
         .size_full()
         .gap(theme::XS)
         .on_key_down(keys)
         .child(div().flex_1().min_h_0().child(editor))
-        .children(warning)
-        .into_any_element()
+        .children(warning);
+    body.child(column)
 }
 
 #[allow(

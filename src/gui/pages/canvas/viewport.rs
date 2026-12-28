@@ -1680,13 +1680,7 @@ fn render_card(
     let body = if let Some(at) = drawn.note {
         frame = frame.children(fields);
         let mut hits = kit::markdown::CardHits::default();
-        let note = super::note::render(root, id, at, (width, height), &mut hits, window, cx);
-        let body = div()
-            .w_full()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            .child(note);
+        let body = super::note::render(root, id, at, (width, height), &mut hits, window, cx);
         if drawn.editing {
             body.into_any_element()
         } else {
