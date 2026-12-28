@@ -3656,7 +3656,17 @@ mod tests {
         assert_eq!(saved[0]["Pursuing"], ["Old Bell"]);
         assert_eq!(saved[1]["Locations"], ["Old Gate", "Old Inn"]);
         let follow = |index: &ContentIndex, path: String| index.followed(&[path].into()).unwrap();
+        // The same targets in plain Reminders keep their measured rows after a save.
+        let old = base.reminders();
+        let locations = &(1, "Locations".to_owned());
+        let kept = follow(
+            &base,
+            story(4, "Old Bell", "Waiting", &["Old Gate", "Old Inn"]),
+        );
+        assert_eq!(old[locations].len(), 2);
+        assert!(kept.reminders()[locations].keeps_order(&old[locations]));
         let edited = follow(&base, story(4, "Old Bell", "Waiting", &["Old Court"]));
+        assert!(!edited.reminders()[locations].keeps_order(&old[locations]));
         assert_eq!(journal(&edited)["Waiting"], ["Old Bell"]);
         assert_eq!(reminders(&edited)["Locations"], ["Old Court", "Old Gate"]);
         assert_eq!(

@@ -82,6 +82,8 @@ pub(super) struct Groups {
     stages: Masks<(GroupKey, GroupKey)>,
     paths: matching::Labels,
     dates: std::sync::OnceLock<Order>,
+    /// Plain Reminders preserves note number order across edits.
+    number_order: Order,
 }
 
 fn folder(entry: &Entry) -> GroupKey {
@@ -218,6 +220,45 @@ impl WorldRows {
                         .all(|((_, a), (_, b))| a.keeps_order(b))
             }
             _ => false,
+        }
+    }
+
+    /// The one extra row, provided every other member stays in the same order.
+    /// The first or last note of its kind can bring or take the whole group.
+    pub fn extra_row(&self, other: Option<&Self>, at: usize) -> Option<usize> {
+        let Some(other) = other else {
+            return (self.len() == 1 && self.get(0)?.0 == at).then_some(0);
+        };
+        match (&self.0, &other.0) {
+            (WorldOrder::Indexed(more), WorldOrder::Indexed(less))
+                if more.same_order(less)
+                    && more.len() == less.len() + 1
+                    && !less.members().contains(number(at))
+                    && less.members().is_subset(more.members()) =>
+            {
+                more.row_of(number(at))
+            }
+            // A Journal stage or Other notes can combine several kinds of note.
+            (WorldOrder::Flat(more), WorldOrder::Flat(less)) => {
+                let mut rest = less.iter().peekable();
+                let mut extra = None;
+                for (first, part) in more.iter() {
+                    if rest.next_if(|(_, old)| part.keeps_order(old)).is_some() {
+                        continue;
+                    }
+                    let before = if more.len() == less.len() {
+                        Some(&rest.next()?.1)
+                    } else {
+                        None
+                    };
+                    let row = part.extra_row(before, at)?;
+                    if extra.replace(first + row).is_some() {
+                        return None;
+                    }
+                }
+                extra.filter(|_| rest.next().is_none())
+            }
+            _ => None,
         }
     }
 
@@ -425,7 +466,7 @@ impl ContentIndex {
     /// Before a filter or a search, reminder targets follow note number within each type.
     pub fn reminders(&self) -> WorldList {
         let targets = self.reminder_targets();
-        let order = Order::default();
+        let order = &self.world_order.number_order;
         self.matching_groups(&targets, false)
             .map(|(key, found)| {
                 (
