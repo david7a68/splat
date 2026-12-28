@@ -3,10 +3,8 @@
 use super::asked::{Asked, Part, is_number, one_letter, stem};
 use super::index::Lines;
 use super::names::Columns;
-use super::{
-    Postings, Rank, SearchIndex, assign, fts::Vocabulary, name_rank, typos_allowed, words,
-};
-use crate::content::creature_filter::{FactIndex, Filter};
+use super::{Rank, SearchIndex, assign, fts::Vocabulary, name_rank, typos_allowed, words};
+use crate::content::creature_filter::FactIndex;
 #[cfg(any(test, feature = "test-support"))]
 use crate::content::work::{EntryWork, entry_work};
 pub use roaring::{MultiOps, RoaringBitmap};
@@ -330,22 +328,6 @@ impl Shelf {
             close |= all(parts.iter().map(near));
         }
         answer.close = close - &answer.typed;
-    }
-
-    /// The entries with these names and facts, in no order. The caller still checks the facts
-    /// asked for by name and the filter. None: nothing is asked, so each entry fits.
-    pub fn by_line(&self, asked: Asked, filter: &Filter, flat: bool) -> Option<Vec<(Rank, u32)>> {
-        if asked.has_words() {
-            let answer = self.search(asked, &());
-            let found = answer.found();
-            return Some(found.map(|at| (self.rank(&answer, at, flat), at)).collect());
-        }
-        let lists = [
-            self.facts.filter_candidates(filter),
-            self.facts.term_candidates(&asked.facts),
-        ];
-        let found = Postings::narrowest(lists)?;
-        Some(found.iter().map(|&at| (Rank::typed(0), at)).collect())
     }
 
     /// Only the text of remaining entries can add matches. A small set

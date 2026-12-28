@@ -14,6 +14,7 @@ use splat_party::members::Source;
 use splat_session_records::encounters::Roster as Counted;
 
 /// A creature that a roster can take.
+#[cfg_attr(test, derive(Clone))]
 pub struct Creature {
     /// The stat block of an NPC.
     pub(super) stat: Option<Uuid>,
@@ -53,13 +54,16 @@ impl Creature {
         !self.linked && self.stat.is_none() && self.unavailable.is_none()
     }
 
+    pub(super) fn in_row(&self, id: Uuid, name: Option<&str>) -> bool {
+        self.linked && id == self.id || self.stat == Some(id) && name == Some(&self.name)
+    }
+
     pub(super) fn in_rows(&self, rows: &[Row], snapshot: &Snapshot) -> bool {
         (self.linked || self.stat.is_some())
             && rows.iter().any(|row| {
-                let id = row.id_in(&snapshot.catalogue);
-                let named = || row.overrides.get("name").and_then(Value::as_str);
-                self.linked && id == Some(self.id)
-                    || self.stat.is_some() && self.stat == id && named() == Some(&self.name)
+                let name = row.overrides.get("name").and_then(Value::as_str);
+                row.id_in(&snapshot.catalogue)
+                    .is_some_and(|id| self.in_row(id, name))
             })
     }
 
@@ -227,11 +231,9 @@ pub(super) struct Snapshot {
     pub claims: OnceLock<HashMap<Uuid, Vec<String>>>,
     pub entry_names: HashSet<String>,
     pub copy_names: splat_content_ui::copy_dialog::CopyNames,
-    pub creatures: Vec<Arc<Creature>>,
-    pub finder: OnceLock<crate::matching::shelf::Shelf>,
+    pub creatures: Arc<search::CreatureIndex>,
     pub roster_choices: OnceLock<Arc<content::creature_filter::Choices>>,
     pub group_choices: OnceLock<Arc<content::creature_filter::Choices>>,
-    by_id: HashMap<Uuid, usize>,
     npc_names: NpcNames,
     pub templates: Templates,
     pub encounter_names: NameIndex,
@@ -344,11 +346,7 @@ impl Snapshot {
             entry_names: entries
                 .map(|indexed| indexed.entry.name.trim().to_lowercase())
                 .collect(),
-            by_id: (creatures.iter().enumerate())
-                .map(|(at, creature)| (creature.id, at))
-                .collect(),
-            creatures: creatures.into_iter().map(Arc::new).collect(),
-            finder: OnceLock::new(),
+            creatures: search::CreatureIndex::new(creatures.into_iter().map(Arc::new).collect()),
             roster_choices: OnceLock::new(),
             group_choices: OnceLock::new(),
             npc_names,
@@ -547,7 +545,7 @@ impl Snapshot {
     }
 
     pub fn creature(&self, id: Uuid) -> Option<&Arc<Creature>> {
-        self.by_id.get(&id).map(|&at| &self.creatures[at])
+        self.creatures.creature(id)
     }
 
     /// The creature that a row holds for `id`: an NPC joins as its stat block.

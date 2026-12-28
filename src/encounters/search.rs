@@ -1,11 +1,15 @@
 //! What the finder beside the roster offers: creatures, the party and saved groups.
 
+mod creatures;
+
 use super::*;
 use crate::content_workspace::DuplicateCopy;
 use crate::lookup::{ContentIndex, EntryFile, Folder, Origin};
 use crate::matching::shelf::Shelf;
 use crate::matching::{Rank, SearchIndex, asked};
 use crate::world::IdentityNoun;
+pub(super) use creatures::CreatureIndex;
+use creatures::ResultRows;
 use splat::content::creature_filter::FactIndex;
 use splat_content_ui::requests::Ask;
 
@@ -31,19 +35,21 @@ impl std::ops::Deref for ResultRow {
 }
 
 /// The names and facts of the creatures. The first search after a read makes it.
-pub(super) fn shelf(creatures: &[Arc<Creature>]) -> Shelf {
+fn shelf(creatures: &[Arc<Creature>]) -> Shelf {
     let facets = creatures.iter().map(|creature| creature.facets.as_ref());
     let facts = facets.enumerate();
     Shelf {
-        lines: SearchIndex::new(creatures.len(), |at, add| {
+        lines: SearchIndex::for_lines(creatures.len(), |at, add| {
             add(&creatures[at].lower);
             let facets = creatures[at].facets.iter();
             facets.for_each(|f| f.texts().for_each(|text| add(&text.to_lowercase())));
             add("creature monster");
         }),
-        facts: FactIndex::new(facts.filter_map(|(at, facets)| Some((at as u32, facets?)))),
+        facts: FactIndex::for_search(facts.filter_map(|(at, facets)| Some((at as u32, facets?)))),
     }
 }
+
+type RosterEntries = Vec<(Uuid, Option<String>)>;
 
 #[derive(PartialEq)]
 struct Asked {
@@ -52,13 +58,13 @@ struct Asked {
     words: String,
     filter: Filter,
     sort: ResultSort,
-    here: Vec<(Uuid, Option<String>)>,
+    here: RosterEntries,
     recent: Vec<Uuid>,
 }
 
 #[derive(Default)]
 pub struct Found {
-    pub rows: Vec<ResultRow>,
+    pub rows: ResultRows,
     /// Some rows say why they cannot join.
     pub unavailable: bool,
     /// No name holds the words as typed: these are close to them.
@@ -85,7 +91,6 @@ fn counted(typed: &str) -> Option<(u64, &str)> {
     (fits && !rest.trim().is_empty()).then(|| (count, rest.trim()))
 }
 
-type Creatures = Arc<Vec<Arc<Creature>>>;
 type FileList = Vec<(DuplicateCopy, String, Option<String>)>;
 
 /// Files that share one identity, and the button that gives each its own.
@@ -106,7 +111,7 @@ pub struct UnusedCreature {
 pub(super) struct Finder {
     asked: Option<Asked>,
     found: Arc<Found>,
-    replacing: Kept<(Revision, String), Creatures>,
+    replacing: Kept<(Revision, String), ResultRows>,
     repairs: Kept<(u64, String), Arc<Vec<DuplicateRepair>>>,
 }
 
@@ -119,111 +124,6 @@ fn starting_words(after: crate::difficulty::Difficulty) -> String {
 }
 
 impl Snapshot {
-    fn shelf(&self) -> &Shelf {
-        self.finder.get_or_init(|| shelf(&self.creatures))
-    }
-
-    /// The creatures that these words and facts find, best first.
-    fn ranked(&self, typed: &str, filter: &Filter) -> Vec<(Rank, &Arc<Creature>)> {
-        let words = asked::Asked::read(typed);
-        let (named, by_rank) = (words.facts.clone(), words.has_words());
-        let asks = by_rank || named.names_facts() || !filter.is_empty();
-        let found = asks.then(|| self.shelf().by_line(words, filter, true));
-        let Some(found) = found.flatten() else {
-            let all = self.creatures.iter();
-            return all.map(|creature| (Rank::typed(0), creature)).collect();
-        };
-        let found = found.into_iter();
-        let found = found.map(|(rank, at)| (rank, &self.creatures[at as usize]));
-        let mut found: Vec<_> = found
-            .filter(|(_, creature)| {
-                let facets = creature.facets.as_ref();
-                named.accepts_facts(facets)
-                    && (filter.is_empty() || facets.is_some_and(|facets| filter.matches(facets)))
-            })
-            .collect();
-        if by_rank {
-            // `3 goblin` more often means the warriors than their boss: of names that match equally
-            // well, the weaker creature comes first.
-            let strength = |rank: &Rank, creature: &Creature| match rank.is_in_name() {
-                true => creature.cr.unwrap_or(f64::INFINITY),
-                false => 0.0,
-            };
-            found.sort_by(|(rank, a), (other, b)| {
-                let order = (rank, a.origin).cmp(&(other, b.origin));
-                order.then_with(|| strength(rank, a).total_cmp(&strength(other, b)))
-            });
-        }
-        found
-    }
-
-    fn search(&self, asked: &Asked, rows: &[Row]) -> Found {
-        // Only `Fits the party` has no low end, and a creature with no rating is not too strong.
-        let mut filter = asked.filter.clone();
-        let most = match filter.challenge {
-            (None, Some(most)) => {
-                filter.challenge = (None, None);
-                most
-            }
-            _ => f64::INFINITY,
-        };
-        let ranked = |words: &str| {
-            let mut found = self.ranked(words, &filter);
-            found.retain(|(_, creature)| creature.cr.is_none_or(|cr| cr <= most));
-            found
-        };
-        let mut found = ranked(&asked.words);
-        // A name that starts with the number has first say.
-        let first = |words: &str| words.split_whitespace().next().map(str::to_owned);
-        let number = first(&asked.words);
-        let named = |(_, c): &(Rank, &Arc<Creature>)| first(&c.lower) == number;
-        let counted = counted(&asked.words).filter(|_| !found.iter().any(named));
-        let words = counted.map_or(asked.words.as_str(), |(_, rest)| rest);
-        if counted.is_some() {
-            found = ranked(words);
-        }
-        let mut ranked = found;
-        ranked.retain(|(_, creature)| {
-            !(asked.unlinked && creature.linked)
-                && (!asked.words.is_empty() || !creature.party || !creature.in_rows(rows, self))
-        });
-        let cr = |creature: &Creature| creature.cr.unwrap_or(f64::INFINITY);
-        let seen = |creature: &Creature| {
-            let place = asked.recent.iter().position(|id| *id == creature.id);
-            place.unwrap_or(asked.recent.len())
-        };
-        // A book entry with no rating, such as an avatar, joins no usual fight.
-        let unrated =
-            |creature: &Creature| creature.cr.is_none() && creature.origin == Origin::Book;
-        ranked.sort_by(|(rank, a), (other, b)| {
-            rank.typo.cmp(&other.typo).then_with(|| match asked.sort {
-                ResultSort::Name => rank.cmp(other).then(unrated(a).cmp(&unrated(b))),
-                ResultSort::Cr => cr(a).total_cmp(&cr(b)),
-                ResultSort::Recent => seen(a).cmp(&seen(b)),
-            })
-        });
-        let close_names = ranked.first().is_some_and(|(rank, _)| rank.typo);
-        let row = |(_, creature): &(Rank, &Arc<Creature>)| ResultRow {
-            creature: Arc::clone(creature),
-            in_roster: creature.in_rows(rows, self),
-        };
-        let rows: Vec<_> = ranked.iter().map(row).collect();
-        Found {
-            unavailable: rows.iter().any(|row| row.unavailable.is_some()),
-            rows,
-            close_names,
-            count: counted.map(|(count, _)| count),
-            words: words.to_owned(),
-        }
-    }
-
-    /// The creatures that can take the place of a missing one.
-    fn replacements(&self, words: &str) -> Vec<Arc<Creature>> {
-        let found = self.ranked(words, &Filter::default()).into_iter();
-        let found = found.filter(|(rank, creature)| !rank.typo && !creature.linked);
-        found.map(|(_, creature)| Arc::clone(creature)).collect()
-    }
-
     fn creature_of_file(&self, file: &EntryFile) -> Result<&Arc<Creature>, &'static str> {
         const COPY: &str = "Another file has this entry’s id. Repair the copy first.";
         const OTHER: &str = "Only creatures can join the roster.";
@@ -261,12 +161,11 @@ impl Encounters {
             Table::Roster => self.rows(table),
             Table::Group(_) => &[],
         };
-        // Only a creature that joins once changes what the search offers.
+        // A linked sheet joins once. A named row may be an NPC using the same stat block.
         let once = |row: &Row| {
             let id = row.id_in(&snapshot.catalogue)?;
             let name = row.overrides.get("name").and_then(Value::as_str);
-            let npc = snapshot.npc_name(id, name).map(str::to_owned);
-            (npc.is_some() || snapshot.creature(id)?.linked).then_some((id, npc))
+            (name.is_some() || snapshot.creature(id)?.linked).then(|| (id, name.map(str::to_owned)))
         };
         let recent = self.sort == ResultSort::Recent;
         let asked = Asked {
@@ -283,7 +182,7 @@ impl Encounters {
             },
         };
         if self.finder.asked.as_ref() != Some(&asked) {
-            let found = snapshot.search(&asked, rows);
+            let found = snapshot.creatures.search(&asked);
             self.finder.found = Arc::new(found);
             self.finder.asked = Some(asked);
         }
@@ -480,14 +379,11 @@ impl Encounters {
             return (Vec::new(), 0, 0);
         };
         let key = (snapshot.revision, words.trim().to_lowercase());
-        let find = |(_, words): &(_, String)| Arc::new(snapshot.replacements(words));
+        let find = |(_, words): &(_, String)| snapshot.creatures.replacements(words);
         let all = kept(&mut self.finder.replacing, key, find);
         let start = if start < all.len() { start } else { 0 };
-        let page = all.iter().skip(start).take(size);
-        let rows = page.map(|creature| ResultRow {
-            creature: Arc::clone(creature),
-            in_roster: false,
-        });
+        let end = start.saturating_add(size).min(all.len());
+        let rows = (start..end).filter_map(|at| all.get(at));
         (rows.collect(), start, all.len())
     }
 

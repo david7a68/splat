@@ -38,11 +38,6 @@ impl<'a> Postings<'a> {
         Self(Lists::Source(list))
     }
 
-    pub fn narrowest(filters: impl IntoIterator<Item = Option<Self>>) -> Option<Cow<'a, [u32]>> {
-        let filter = filters.into_iter().flatten().min_by_key(Self::bound);
-        filter.map(|p| p.read())
-    }
-
     pub fn bound(&self) -> usize {
         match &self.0 {
             Lists::Source(list) => list.len(),

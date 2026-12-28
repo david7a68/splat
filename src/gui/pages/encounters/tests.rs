@@ -3329,11 +3329,11 @@ fn a_low_row_of_the_finder_stays_under_the_pointer() {
     });
     let whole = shell.whole_rows("add:");
     assert!(whole > 2 && found.rows.len() > whole, "{whole}");
-    let name = found.rows[whole - 1].name.clone();
+    let name = found.rows.get(whole - 1).unwrap().name.clone();
     shell.screen_reader();
     shell.tab_to_active_row("Find a creature or party member");
     shell.press("home down");
-    shell.expect_accessible_focus(&found.rows[1].name);
+    shell.expect_accessible_focus(&found.rows.get(1).unwrap().name);
     let at = shell.expect_unclipped(&format!("Add {name}")).center();
     for count in 1..=3 {
         shell.click_at(at);
@@ -3341,6 +3341,34 @@ fn a_low_row_of_the_finder_stays_under_the_pointer() {
         assert_eq!((added.name, added.count), (name.clone(), count));
         shell.expect_unclipped("Window results");
     }
+    // "cr" is on every creature's line. End goes straight to the last result.
+    use crate::gui::kit::key_list::take_visits;
+    let search = "Find a creature or party member";
+    shell.replace_in(search, "c");
+    take_visits();
+    shell.type_text("r");
+    shell.settle();
+    let typed = take_visits();
+    let found = shell.update_app(|app| {
+        assert_eq!(app.encounters.search, "cr");
+        app.encounters
+            .results(Roster::Encounter, &Default::default())
+    });
+    assert!(found.rows.len() > 300);
+    let last = found.rows.get(found.rows.len() - 1).unwrap().name.clone();
+    shell.tab_to_active_row(search);
+    take_visits();
+    shell.press("end");
+    shell.settle();
+    let moved = take_visits();
+    shell.expect_accessible_focus(&last);
+    shell.expect_unclipped(&format!("Add {last}"));
+    shell.capture("encounter-low-row__last-creature__960x640");
+    eprintln!("creature row IDs after typing and End: {typed}, {moved}");
+    assert!(
+        typed <= 128 && moved <= 128,
+        "creature row IDs after typing and End: {typed}, {moved}"
+    );
 }
 
 /// Lookup adds to the group that the DM chose, also when the finder is hidden.
@@ -6278,7 +6306,7 @@ fn creature_finder_layout() {
                 app.encounters
                     .results(Roster::Encounter, &Default::default())
             });
-            let name = &found.rows.last().unwrap().name;
+            let name = &found.rows.get(found.rows.len() - 1).unwrap().name;
             let add = format!("Add {name}");
             shell.expect_no_target(&add, "the last dragon starts out of view");
             let list = shell.expect_unclipped("Results");
@@ -6763,11 +6791,18 @@ fn an_npc_is_found_and_added_by_its_name() {
     shell.expect_focus(&format!("id:roster-repair:{}", rook.key));
     shell.click_through(&["Discard", "id:encounter-back"]);
     shell.click_through(&["New encounter", "Find a creature or party member"]);
-    let read = splat_content::matching::POSTINGS_READ.get();
+    use splat_content::matching::{LINE_LOOKUPS, POSTINGS_READ};
+    let (lines, entries) = (LINE_LOOKUPS.get(), POSTINGS_READ.get());
     shell.type_text("Rook");
     reads_done(&mut shell);
-    let read = splat_content::matching::POSTINGS_READ.get() - read;
+    let read = LINE_LOOKUPS.get() - lines;
+    let entries = POSTINGS_READ.get() - entries;
+    eprintln!("Rook: {read} line lookups, {entries} individual entries");
     assert!(read > 0, "the finder asks the index, not each creature");
+    assert_eq!(
+        entries, 0,
+        "the index answers Rook without reading each hit"
+    );
     shell.click_starting("Make Rook copy.md a separate note");
     let separated = std::fs::read_to_string(&copy).unwrap();
     assert_ne!(separated, text, "the copy has an identity of its own");
