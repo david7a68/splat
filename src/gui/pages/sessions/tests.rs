@@ -270,6 +270,7 @@ fn selected_label(shell: &mut Shell) -> Option<String> {
 fn plain_evening_states() {
     use crate::fixtures::{PLAIN_LAST, PLAIN_PLAYED};
     use crate::gui::theme::Type;
+    use std::fs;
     let bodies = splat_combat::encounter_run::body_reads;
     let mut shell = Shell::new("plain-evening", Seed::Plain);
     shell.click("Session");
@@ -327,19 +328,55 @@ fn plain_evening_states() {
         let run = runs.iter().find(|row| row.encounter == PLAIN_PLAYED);
         run.unwrap().path.clone()
     });
-    let read = std::fs::read(&path).unwrap();
+    let read = fs::read(&path).unwrap();
     let mut file: serde_json::Value = serde_json::from_slice(&read).unwrap();
     let rows = file["state"]["participants"].as_array_mut().unwrap();
     let mut rows = rows.iter_mut();
     rows.find(|row| row["name"] == "Brannoch Vale").unwrap()["hp"] = 57.into();
-    std::fs::write(&path, file.to_string()).unwrap();
+    fs::write(&path, file.to_string()).unwrap();
     shell.update_app(|app| app.check_files());
     assert!(hp(&mut shell, "57"), "the same file has new HP");
-    std::fs::copy(&path, path.with_file_name("Twin.json")).unwrap();
+    let twin = path.with_file_name("Twin.json");
+    fs::copy(&path, &twin).unwrap();
     shell.update_app(|app| app.check_files());
     // `Add rewards` showed its block in the note. The key shows the plan again.
     shell.press("ctrl-shift-e ctrl-shift-e");
     shell.expect_contains("Several files use run");
+    shell.resize(1920., 1080.);
+    let ink = crate::gui::theme::colors().result;
+    shell.capture_message("plain-evening__05-two-saves", ink.warning, |line| {
+        line.contains("Several files use run") && line.contains("Twin.json")
+    });
+
+    // List one file, then change it between listing and opening the row.
+    shell.click(PLAIN_PLAYED);
+    fs::remove_file(twin).unwrap();
+    shell.update_app(|app| app.check_files());
+    shell.settle();
+    fs::write(&path, &read).unwrap();
+    shell.click(PLAIN_PLAYED);
+    shell.capture_message("plain-evening__06-changed", ink.warning, |line| {
+        line.contains("changed. Reload the saved fights.")
+    });
+    shell.click(PLAIN_PLAYED);
+    shell.update_app(|app| app.check_files());
+    shell.settle();
+    fs::remove_file(&path).unwrap();
+    shell.click(PLAIN_PLAYED);
+    let name = path.file_name().unwrap().to_string_lossy();
+    let why = format!("Splat cannot find {name}. It was moved or deleted outside Splat.");
+    shell.capture_message("plain-evening__07-gone", ink.error, |line| {
+        line.contains(&why)
+    });
+    shell.update_app(|app| app.check_files());
+    shell.capture_message("plain-evening__08-no-save", ink.warning, |line| {
+        line.contains("was not found in")
+    });
+    shell.expect_no_target("Whole run", "no save has this ID");
+    fs::write(&path, read).unwrap();
+    shell.update_app(|app| app.check_files());
+    assert!(hp(&mut shell, "58"), "repair brings back the fight");
+    shell.expect_unclipped("Whole run");
 }
 
 /// The result of End play stays under the note, clear of the page's controls, until the DM took its

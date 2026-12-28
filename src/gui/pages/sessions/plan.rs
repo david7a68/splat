@@ -1237,8 +1237,8 @@ fn fight_block(
     })?;
     let fight = match &*fight {
         Ok(fight) => fight,
-        Err(why) => {
-            let message = kit::Message::new(kit::Tone::Warning, why.clone());
+        Err((tone, why)) => {
+            let message = kit::Message::new(*tone, why.clone());
             return Some(message.into_any_element());
         }
     };

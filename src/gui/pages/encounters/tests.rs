@@ -1729,18 +1729,10 @@ fn history_opens_a_run_in_place() {
     let words =
         "Splat cannot read Broken run.json in the run folder. It can hold an unfinished fight.";
     assert!(shown(&mut shell, words));
-    let message = shell.text_bounds(|line| line == words).unwrap();
-    let marker = gpui::Bounds::from_corners(
-        gpui::point(
-            message.left() - crate::gui::theme::MIN_TARGET * 2.,
-            message.top(),
-        ),
-        gpui::point(message.left(), message.bottom()),
-    );
-    let image = shell.capture_pixels("encounter-history__03-unreadable-run__1200x800");
-    assert!(
-        shell.paints(&image, marker, crate::gui::theme::colors().result.error),
-        "the unreadable save needs the file error marker"
+    shell.capture_message(
+        "encounter-history__03-unreadable-run",
+        crate::gui::theme::colors().result.error,
+        |line| line == words,
     );
     shell.resize(960., 640.);
     shell.capture("encounter-history__03-unreadable-run__960x640");

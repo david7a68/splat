@@ -229,7 +229,7 @@ fn form(
         let words = "Open the log";
         let result = kit::body_text(format!("Result: {result}"));
         let mut line = kit::h_flex().flex_wrap().gap(S).pb(M).child(result);
-        let mut entries = Vec::new();
+        let mut played = None;
         match (status, event.run) {
             (FightStatus::Live(_), Some(run)) => {
                 line = line.child(live_log(run, key, words.into(), cx))
@@ -245,23 +245,21 @@ fn form(
                         window.refresh();
                     });
                 line = line.child(log);
-                if open
-                    && let Some(fight) =
-                        super::super::sessions::with_plan(root, |sessions, _, _, plan| {
-                            sessions.played_fight(run, plan)
-                        })
-                {
-                    match &*fight {
-                        Ok(fight) => {
-                            entries.extend(fight.log.iter().cloned().map(kit::secondary_text))
-                        }
-                        Err(why) => entries.push(kit::secondary_text(why.clone())),
-                    }
+                if open {
+                    played = super::super::sessions::with_plan(root, |sessions, _, _, plan| {
+                        sessions.played_fight(run, plan)
+                    });
                 }
             }
             _ => {}
         }
-        form = form.child(line).children(entries);
+        form = form.child(line);
+        if let Some(fight) = played {
+            form = match &*fight {
+                Ok(fight) => form.children(fight.log.iter().cloned().map(kit::secondary_text)),
+                Err((tone, why)) => form.child(kit::Message::new(*tone, why.clone()).small()),
+            };
+        }
     }
     let kind = kind_field(root, &event, cx);
     if event.kind == Kind::Day {
