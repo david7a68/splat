@@ -158,7 +158,7 @@ pub struct Trackers {
     pub state: State,
     pub due_rows: Vec<DueRow>,
     pub quick_actions: Arc<[QuickAction]>,
-    line_actions: HashMap<String, Vec<QuickAction>>,
+    line_actions: HashMap<String, view::TrackerActions>,
     pub history: HashMap<String, Vec<history::Row>>,
     pub problems: Vec<(Option<Uuid>, String)>,
     ended: HashSet<NoticeRef>,
@@ -427,7 +427,10 @@ impl Trackers {
             self.due_rows = view::due_rows(&self.rules, &self.state);
             let trackers = self.rules.trackers.iter();
             let actions = trackers.filter_map(|tracker| self.line_actions.get(&tracker.key));
-            self.quick_actions = actions.flatten().cloned().collect();
+            self.quick_actions = actions
+                .flat_map(|tracker| &tracker.actions)
+                .cloned()
+                .collect();
             let rolls = self.due_rows.iter().flat_map(|row| &row.rolls);
             let open: HashSet<&RollKey> = rolls.map(|roll| &roll.key).collect();
             self.rolls.retain(|key, _| open.contains(key));
@@ -441,13 +444,23 @@ impl Trackers {
         }
     }
 
+    pub fn tracker_name(&self, key: &str) -> Option<&str> {
+        self.line_actions
+            .get(key)
+            .map(|tracker| tracker.name.as_str())
+    }
+
     /// The actions of one line of a tracker.
     pub fn actions_of<'a>(
         &'a self,
         key: &str,
         line: Option<&'a str>,
     ) -> impl Iterator<Item = &'a QuickAction> {
-        let actions = self.line_actions.get(key).into_iter().flatten();
+        let actions = self
+            .line_actions
+            .get(key)
+            .into_iter()
+            .flat_map(|tracker| &tracker.actions);
         actions.filter(move |action| action.reference.line.as_deref() == line)
     }
 

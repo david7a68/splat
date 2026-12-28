@@ -562,20 +562,30 @@ pub struct QuickAction {
     pub suffix: Option<String>,
 }
 
+/// A tracker can still name a saved choice after it loses its last action.
+pub(super) struct TrackerActions {
+    pub name: String,
+    pub actions: Vec<QuickAction>,
+}
+
 /// The actions of each line, by the key of its tracker.
-pub(super) fn line_actions(rules: &Rules) -> HashMap<String, Vec<QuickAction>> {
+pub(super) fn line_actions(rules: &Rules) -> HashMap<String, TrackerActions> {
     let of = rules.trackers.iter().filter_map(|tracker| {
         let def = tracker.def.as_ref().ok()?;
         let lines = def.instances().into_iter();
         let actions = lines.flat_map(|line| actions_of(rules, &tracker.key, def, line));
-        Some((tracker.key.clone(), actions.collect()))
+        let entry = TrackerActions {
+            name: def.name.clone(),
+            actions: actions.collect(),
+        };
+        Some((tracker.key.clone(), entry))
     });
-    let mut lines: HashMap<_, Vec<QuickAction>> = of.collect();
+    let mut lines: HashMap<_, _> = of.collect();
     let mut names = HashMap::new();
-    for action in lines.values().flatten() {
+    for action in lines.values().flat_map(|tracker| &tracker.actions) {
         *names.entry(action.button_name.clone()).or_insert(0) += 1;
     }
-    for action in lines.values_mut().flatten() {
+    for action in lines.values_mut().flat_map(|tracker| &mut tracker.actions) {
         if names[&action.button_name] > 1 {
             action.button_name = format!("{} · {}", action.tracker, action.button_name);
         }
