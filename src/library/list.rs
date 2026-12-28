@@ -226,6 +226,11 @@ impl Library {
         waits
     }
 
+    /// The rows that Enter was waiting for have arrived.
+    pub fn enter_ready(&self) -> bool {
+        self.enter.is_some() && !self.rows_wait()
+    }
+
     /// The best match, when the rows come that the Enter waits for: the caller presses it. The wait
     /// ends when the DM sees anything else than at the press.
     pub fn follow_enter(&mut self, rest: SeenAround) -> Option<usize> {
@@ -319,16 +324,11 @@ impl Library {
                 self.found = Some((query, Arc::new(found)));
             }
         }
-        if self.enter.is_some() {
-            if let Some(ctx) = self.ctx.as_ref().filter(|_| !self.search.busy()) {
-                ctx.request_repaint();
-            }
-            return;
-        }
+        let waiting = self.enter.is_some() || self.search.busy();
         let linked = self.opened_by == OpenedBy::Link
             && self.open_note().is_some_and(|note| !note.is_manifest());
         let about_stays = self.about_open() && !self.best_opens;
-        if self.draft_holds() || self.search.busy() || about_stays || linked {
+        if waiting || self.draft_holds() || about_stays || linked {
             return;
         }
         // A late answer can move the row. Only a missing choice gives way to the best match.

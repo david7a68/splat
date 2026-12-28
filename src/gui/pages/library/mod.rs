@@ -230,6 +230,10 @@ pub(crate) fn render(
     root.app
         .library
         .begin(&root.ctx, &mut root.app.campaigns, pending);
+    if root.app.library.enter_ready() {
+        // Routing runs before the page reads the answer. The match may open on another page.
+        kit::refresh_next_frame(window);
+    }
     if root.pages.library.to_reader && !root.app.library.waits_to_read() {
         root.pages.library.to_reader = false;
         if root.app.library.reading().is_some() && !root.modal_open(window, cx) {
