@@ -1473,12 +1473,40 @@ impl Folder {
     pub fn same_except(
         &self,
         before: &Self,
-        mut ignore_plain: impl FnMut(&str, Option<&str>) -> bool,
-        mut ignore: impl FnMut(&Entry, &Entry) -> bool,
+        ignore_plain: impl FnMut(&str, Option<&str>) -> bool,
+        ignore: impl FnMut(&Entry, &Entry) -> bool,
     ) -> bool {
         self.errors.is_empty()
             && before.errors.is_empty()
-            && self.other_campaigns == before.other_campaigns
+            && self.same_files_except(before, ignore_plain, ignore)
+    }
+
+    /// Confirm the saved text of each edited entry. Other files can still have
+    /// the same parse error if both reads got their exact text.
+    pub fn confirms_edits(&self, before: &Self, edits: &HashMap<String, SharedText>) -> bool {
+        if edits
+            .iter()
+            .any(|(path, text)| self.text(path) != Some(text.as_str()))
+        {
+            return false;
+        }
+        self.generation == before.generation
+            || self.errors == before.errors
+                && self.read_all()
+                && self.same_files_except(
+                    before,
+                    |_, _| false,
+                    |_, after| edits.contains_key(&after.path),
+                )
+    }
+
+    fn same_files_except(
+        &self,
+        before: &Self,
+        mut ignore_plain: impl FnMut(&str, Option<&str>) -> bool,
+        mut ignore: impl FnMut(&Entry, &Entry) -> bool,
+    ) -> bool {
+        self.other_campaigns == before.other_campaigns
             && self.texts.len() == before.texts.len()
             && self.texts.iter().zip(&before.texts).all(|(new, old)| {
                 if new == old {

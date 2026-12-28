@@ -1117,17 +1117,7 @@ impl CatalogueSource {
         let (Some(before), Some(now)) = (&self.campaign, &full.campaign) else {
             return false;
         };
-        self.key.same_packages_and_campaign(&full.key)
-            && self
-                .world
-                .iter()
-                .all(|(path, text)| now.text(path) == Some(text.as_str()))
-            && (before.generation() == now.generation()
-                || now.same_except(
-                    before,
-                    |_, _| false,
-                    |_, after| self.world.contains_key(&after.path),
-                ))
+        self.key.same_packages_and_campaign(&full.key) && now.confirms_edits(before, &self.world)
     }
 
     pub(crate) fn packages(modules: &[Module], folders: &[FolderRead]) -> Self {
