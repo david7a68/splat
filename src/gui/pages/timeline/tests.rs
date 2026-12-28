@@ -1310,7 +1310,7 @@ fn journey_form_layout() {
         shell.click(&row(id));
         let table = format!("id:timeline-checks-{id}-table-button");
         shell.expect_unclipped(&table);
-        shell.choose_menu(&table, "On the road");
+        shell.click_through(&[&table, "On the road"]);
         shell.capture_layout("journey-form");
         shell.expect_unclipped("Enter a roll for Day 1");
         let all = shell.expect_unclipped("Roll all 3");
@@ -1447,7 +1447,7 @@ fn a_journeys_checks() {
         }
         dismiss(&mut shell);
         shell.scroll_into_view(&table);
-        shell.choose_menu(&table, "On the road");
+        shell.click_through(&[&table, "On the road"]);
         assert_eq!(
             event(&mut shell, &journey).checks_table.as_deref(),
             Some("road")
@@ -1469,6 +1469,10 @@ fn a_journeys_checks() {
         assert!(first.words.starts_with("16 · [[Bridge Ambush]]"));
         shell.expect_words("Changing tables keeps earlier rolls.");
         shell.capture(&format!("travel-checks__{host}__1200x800"));
+        shell.click_through(&[&table, "No checks"]);
+        shell.expect_contains("Clear the results first.");
+        shell.press("escape");
+        assert_eq!(checks(&mut shell), [Some(0), Some(48)]);
         shell.click("Clear the check for Day 1");
         assert_eq!(checks(&mut shell), [Some(48)]);
         shell.press("ctrl-z");
@@ -1476,14 +1480,14 @@ fn a_journeys_checks() {
         shell.click_through(&["Clear the check for Day 1", "Clear the check for Day 3"]);
         dismiss(&mut shell);
         shell.scroll_into_view(&table);
-        shell.choose_menu(&table, "No checks");
+        shell.click_through(&[&table, "No checks"]);
         assert_eq!(event(&mut shell, &journey).checks_table, None);
     }
 
     let table = format!("id:timeline-checks-{journey}-table-button");
     dismiss(&mut shell);
     shell.scroll_into_view(&table);
-    shell.choose_menu(&table, "On the road");
+    shell.click_through(&[&table, "On the road"]);
     shell.replace_in("Enter a roll for Day 2", "16");
     shell.press("enter");
     shell.expect_focus("Enter a roll for Day 3");
@@ -1546,6 +1550,153 @@ fn a_journeys_checks() {
     shell.click(&format!("id:lookup-result-{}", found.unwrap()));
     shell.click("Open on the timeline");
     shell.expect_unclipped("Clear the check for Day 2");
+}
+
+#[test]
+fn journey_table_choices_draw_only_the_visible_rows() {
+    use crate::gui::kit::probe;
+    use splat_campaign::roll_table::TABLE_NAMES;
+    use splat_content::matching::choices::{ROWS_GIVEN, SEARCHES};
+
+    let views = crate::gui::harness::layouts("journey-tables", Seed::Campaign, |shell| {
+        let tables: String = (0..256)
+            .map(|i| {
+                format!("## Ford {i:03}\n\n<!-- splat:rolls key=ford-{i} dice=1d20 per=day -->\n\n| d20 | Sight |\n| --- | --- |\n| 1-20 | A ferry. |\n\n")
+            })
+            .collect();
+        let file = shell.campaign().path.join("Fords.md");
+        fs::write(&file, &tables).unwrap();
+        shell.reload_index(None);
+        new_session_on_page(shell, "The Crossing");
+        crate::gui::pages::sessions::tests::plan_travel_on_new_day(shell);
+        let journey = events(shell)[1].id.clone();
+        edit(shell, &journey, |event| event.duration = "3 days".into());
+        shell.click_through(&["Travel", "Roll for encounters"]);
+        let mut beside = false;
+        let visible = ["plan", "timeline"].map(|host| {
+            if host == "timeline" {
+                shell.click(&format!("id:plan-event-timeline-{journey}"));
+                assert_eq!(shell.page(), crate::Page::Timeline);
+            }
+            let table = format!("id:{host}-checks-{journey}-table-button");
+            shell.scroll_into_view(&table);
+            let field = shell.expect_unclipped(&table);
+            if host == "plan" {
+                beside = shell
+                    .bounds("Note text")
+                    .is_some_and(|note| note.left() > field.right());
+            }
+            let steady = |shell: &mut Shell, visible: usize| {
+                let searches = SEARCHES.get();
+                let names = TABLE_NAMES.get();
+                let rows = shell.frame_work(2, || ROWS_GIVEN.get());
+                assert_eq!(SEARCHES.get(), searches, "reuse the search on {host}");
+                assert!(TABLE_NAMES.get() - names <= 2, "reuse the names on {host}");
+                assert!(
+                    rows <= 4 * (visible + 4),
+                    "{rows} rows on {host} for {visible} in view"
+                );
+            };
+            steady(shell, 0);
+            if host == "timeline" {
+                shell.click("How long");
+                shell.tab_into(&table, 4);
+                shell.press("enter");
+            } else {
+                shell.click(&table);
+            }
+            shell.expect_unclipped("Find a roll table");
+            shell.capture_layout(&format!("journey-{host}-tables"));
+            let list = shell.expect_unclipped("Table for new rolls choices");
+            let (mut drawn, mut whole) = (0, 0);
+            probe::for_each_target(|name, row| {
+                if name.starts_with("Ford ") && !name.ends_with("(checked)") {
+                    drawn += 1;
+                    whole += usize::from(row.top() >= list.top() && row.bottom() <= list.bottom());
+                }
+            });
+            assert!(
+                whole > 0 && drawn <= whole + 2,
+                "{drawn} rows on {host} for {whole} in view"
+            );
+            steady(shell, whole);
+            if host == "plan" {
+                shell.turn_wheel(list.center(), -20_000.);
+                shell.expect_no_target("Ford 000", "the first row has scrolled away");
+                shell.expect_unclipped("Ford 255");
+                steady(shell, whole);
+                shell.click("Ford 255");
+                assert_eq!(
+                    event(shell, &journey).checks_table.as_deref(),
+                    Some("ford-255")
+                );
+                shell.click(&table);
+            }
+            shell.expect_focus("Find a roll table");
+            let query = if host == "plan" {
+                "Ford 254"
+            } else {
+                "Ford 25"
+            };
+            shell.fixture_text(query);
+            shell.settle();
+            shell.capture_layout(&format!("journey-{host}-search"));
+            let key = if host == "plan" {
+                shell.expect_unclipped("Ford 254");
+                "ford-254"
+            } else {
+                shell.press("down down down down down");
+                shell.expect_unclipped("Ford 255");
+                "ford-255"
+            };
+            shell.press("enter");
+            shell.expect_no_target("Find a roll table", "Enter chose the table");
+            assert_eq!(event(shell, &journey).checks_table.as_deref(), Some(key));
+            steady(shell, 0);
+            shell.capture_layout(&format!("journey-{host}-chosen"));
+            whole
+        });
+        // A sync moves the chosen row and gives it the same name as another table.
+        shell.click(&format!("id:timeline-checks-{journey}-table-button"));
+        shell.expect_unclipped("Ford 255");
+        let list = shell.expect_unclipped("Table for new rolls choices");
+        let slot = shell.expect_unclipped("Ford 254").top() - list.top();
+        fs::write(&file, tables.replace("Ford 255", "Ford 001")).unwrap();
+        shell.reload_index(None);
+        shell.settle();
+        let renamed = "Ford 001 · Fords.md · ford-255";
+        // The same slot stays in view. A longer button can leave less room below it.
+        let list = shell.expect_unclipped("Table for new rolls choices");
+        assert_eq!(shell.expect_unclipped("Ford 253").top() - list.top(), slot);
+        shell.turn_wheel(list.center(), -20_000.);
+        shell.expect_unclipped("Ford 254");
+        // Tab brings the active row into view even after the DM has scrolled away.
+        shell.press("tab");
+        shell.settle();
+        shell.expect_unclipped(renamed);
+        shell.capture_layout("journey-timeline-synced");
+        shell.press("enter");
+        shell.expect_words(renamed);
+        assert_eq!(
+            event(shell, &journey).checks_table.as_deref(),
+            Some("ford-255")
+        );
+        let field = shell.expect_unclipped("Table for new rolls");
+        (beside, field.size.width, visible)
+    });
+    assert!(
+        !views.compact.0 && views.desktop.0 && views.full_4k.0,
+        "{views:?}"
+    );
+    assert!(
+        views.desktop.1 > views.compact.1 && views.desktop.1 > views.narrow.1,
+        "{views:?}"
+    );
+    for host in [0, 1] {
+        assert!(views.minimum.2[host] < views.narrow.2[host], "{views:?}");
+        assert!(views.compact.2[host] < views.desktop.2[host], "{views:?}");
+        assert!(views.desktop.2[host] < views.tall.2[host], "{views:?}");
+    }
 }
 
 fn long_timeline(name: &str, count: usize) -> (Shell, Vec<String>) {

@@ -603,10 +603,11 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   Timeline while the event and the order are unchanged. If a sync splits the two events around
   a gap, choose the gap again before you move or insert an event.
 - For **Travel**, go to **Encounter checks** and select **Table for new rolls**.
+  Type part of the heading to find a table. Use the arrow keys and press Enter, or click a table.
   Before the first day, checks show the time since departure, such as **After 8 hours**.
   Choose **Roll**, or type a die result and press Enter or **Use roll**.
   **Roll empty rows** skips the results you typed. Two tables with
-  the same heading show their source file. **Events** and Timeline share **Undo** for the last change
+  the same heading show their source file and key. **Events** and Timeline share **Undo** for the last change
   to encounter checks. This includes picking a table and choosing **No checks**.
   If you have no tables, open a table in World and choose **Add to roll tables**.
   If a roll links to an encounter or group, use **Assign session** to choose a

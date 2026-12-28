@@ -164,10 +164,16 @@ pub struct Table {
 
 impl Table {
     pub fn name(&self) -> &str {
+        #[cfg(any(test, feature = "test-support"))]
+        TABLE_NAMES.set(TABLE_NAMES.get() + 1);
         self.heading.as_deref().unwrap_or_else(|| {
             let file = self.path.rsplit('/').next().unwrap_or(&self.path);
             file.strip_suffix(".md").unwrap_or(file)
         })
+    }
+
+    pub fn source(&self) -> String {
+        format!("{} · {}", self.path, self.key)
     }
 
     pub fn roll(&self, typed: Option<i64>) -> Result<TableRoll, String> {
@@ -206,6 +212,7 @@ thread_local! {
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub static TABLE_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static TABLE_NAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub fn tables_in<'a>(notes: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<Table> {

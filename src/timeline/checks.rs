@@ -376,15 +376,24 @@ pub fn table_labels<'a>(tables: impl IntoIterator<Item = &'a Table> + Clone) -> 
     }
     let label = |table: &Table| match table.name() {
         name if names[name] == 1 => name.to_owned(),
-        name => format!("{name} · {} · {}", table.path, table.key),
+        name => format!("{name} · {}", table.source()),
     };
     tables.into_iter().map(label).collect()
 }
 
 pub fn table_words(view: &View<'_>) -> (String, Option<String>) {
     if let Some(table) = chosen(view.event, view.tables) {
-        let at = view.tables.iter().position(|entry| entry.key == table.key);
-        let label = table_labels(view.tables.iter()).swap_remove(at.unwrap_or(0));
+        let choice = view
+            .tables
+            .choices()
+            .get(&table.key)
+            .expect("a known table");
+        let label = match choice.detail {
+            Some(splat_content::matching::choices::ChoiceDetail::File(source)) => {
+                format!("{} · {source}", choice.words)
+            }
+            _ => choice.words,
+        };
         let dice = format!("{} {}", table.dice, table.per.words());
         return (label, Some(dice));
     }
@@ -559,6 +568,51 @@ mod tests {
             labels,
             ["Road · Road.md · road", "Sea", "Road · Ice.md · ice"]
         );
+    }
+
+    #[test]
+    fn chosen_table_follows_its_key_and_keeps_earlier_names() {
+        use splat_campaign::roll_table::TABLE_NAMES;
+        let ice = "## Road\n\n<!-- splat:rolls key=ice dice=1d6 -->\n\n| d6 | Sight |\n| --- | --- |\n| 1-6 | Snow. |\n";
+        let road = ice.replace("key=ice", "key=road");
+        let event = journey("t-road", Some("ice"));
+        let current = |tables: &Tables| {
+            table_words(&View {
+                event: &event,
+                start: None,
+                tables,
+                planned: &|_, _| None,
+            })
+            .0
+        };
+        let original =
+            Tables::in_campaign([("Ice.md", ice), ("South.md", ice), ("Road.md", &road)]);
+        assert_eq!(current(&original), "Road · Ice.md · ice");
+        let mut later = original.clone();
+        let wind = ice.replace("Snow.", "Wind.");
+        let river = ice.replace("## Road", "## River");
+        later.replace("Ice.md", ice, &wind);
+        later.replace("South.md", ice, &river);
+        let names = TABLE_NAMES.get();
+        assert_eq!(current(&later), "Road · Ice.md · ice");
+        assert_eq!(
+            TABLE_NAMES.get(),
+            names,
+            "same choices after a cell edit or a hidden heading"
+        );
+        later.replace("Ice.md", &wind, &river);
+        assert_eq!(current(&later), "River");
+        later.replace("Road.md", &road, &road.replace("Road", "River"));
+        assert_eq!(current(&later), "River · Ice.md · ice");
+        later.replace("Ice.md", &river, "");
+        assert_eq!(current(&later), "River · South.md · ice");
+        later.replace("East.md", "", ice);
+        assert_eq!(current(&later), "Road");
+        later.replace("East.md", ice, "");
+        assert_eq!(current(&later), "River · South.md · ice");
+        later.replace("South.md", &river, "");
+        assert_eq!(current(&later), "Table not found");
+        assert_eq!(current(&original), "Road · Ice.md · ice");
     }
 
     #[test]

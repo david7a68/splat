@@ -437,6 +437,14 @@ impl Lookup {
         Some((index.generation(), index.world_lists.custom_types()))
     }
 
+    pub fn roll_table_choices(&self) -> Option<(u64, &ChoiceList<String>)> {
+        let index = self.index.as_ref()?;
+        Some((
+            index.generation(),
+            index.loot_sources_ref().tables.choices(),
+        ))
+    }
+
     pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> ReaderCheck {
         self.load.background = Some(ctx.clone());
         let active = campaigns.active_campaign();
