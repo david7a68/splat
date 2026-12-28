@@ -84,7 +84,7 @@ fn load_advice(desk: &World) -> &'static str {
     if desk.library_is_open() {
         LOADING
     } else {
-        "Open the Library, then try again."
+        "The Library was not ready. Try again with the Library open."
     }
 }
 

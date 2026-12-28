@@ -77,6 +77,7 @@ pub enum Account {
     Connecting,
     Disconnecting,
     Connected,
+    Renewing,
     RefreshFailing,
     KeyringRefused,
     SignedOut,
@@ -94,6 +95,9 @@ impl Settings {
             Some((_, Request::Restore)) => Account::Restoring,
             Some((_, Request::Connect { .. })) => Account::Connecting,
             Some((_, Request::Forget)) => Account::Disconnecting,
+            Some((_, Request::Refresh)) if self.login().is_some_and(|login| login.expired()) => {
+                Account::Renewing
+            }
             _ if self.session.is_none() => {
                 (self.failed.as_ref()).map_or(Account::NotConnected, |(account, _)| *account)
             }
@@ -124,7 +128,9 @@ impl Settings {
     pub fn status(&self) -> Status<'static> {
         let c = colors();
         let (icon, word, color) = match self.account() {
-            Account::NotConnected => (icons::OFFLINE, "Not connected", c.connection.offline),
+            Account::NotConnected | Account::Renewing => {
+                (icons::OFFLINE, "Not connected", c.connection.offline)
+            }
             Account::SignedOut => (icons::OFFLINE, "Signed out", c.connection.offline),
             Account::Failed => (icons::ERROR, "Connect failed", c.result.error),
             Account::RemovalFailed => (icons::ERROR, "Check sign-in", c.result.error),
@@ -390,6 +396,13 @@ impl Settings {
     }
 
     #[cfg(test)]
+    pub fn expire_during_renewal(&mut self) {
+        let old = splat_content_ui::auth::Credentials::for_test(Duration::ZERO, Duration::ZERO);
+        self.session.as_mut().unwrap().renew(old);
+        self.pending = Some((self.generation, Request::Refresh));
+    }
+
+    #[cfg(test)]
     pub fn simulate(&mut self, account: Account) {
         self.cancel_sign_in();
         self.account_epoch += 1;
@@ -588,6 +601,19 @@ mod tests {
     }
     #[test]
     fn an_expired_session_ends_with_words_and_the_cookie_ready_to_retry() {
+        // The old sign-in can end while its renewal is on the way.
+        let mut waiting = SignIn::restored(Duration::ZERO, Duration::from_secs(60));
+        let (id, action) = waiting.next();
+        assert!(matches!(action, Action::Refresh(_)));
+        let epoch = waiting.settings.account_epoch();
+        waiting.settings.expire_during_renewal();
+        assert_eq!(waiting.settings.status().word, "Not connected");
+        assert!(waiting.settings.campaign_session().1.is_none());
+        waiting.accept_login(id);
+        assert_eq!(waiting.settings.account_epoch(), epoch);
+        assert_eq!(waiting.settings.account(), Account::Connected);
+        assert!(waiting.settings.campaign_session().1.is_some());
+
         let mut direct = SignIn::restored(Duration::ZERO, Duration::ZERO);
         assert!(direct.settings.pasted_cookie().is_none());
         direct.settings.connect(&direct.ctx);

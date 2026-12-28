@@ -20,6 +20,11 @@ fn link_and_folder() {
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Link));
     run_settings_read(&mut shell);
     shell.capture("campaign-link__01-link-and-folder__1200x800");
+    shell.press("f1");
+    shell.capture_step("campaign-keys__from-link");
+    shell.expect_words("In a list on the Packages tab");
+    shell.expect_words("Save an entry choice now. On other rows, do what Enter does.");
+    shell.press("escape");
     let first = shell.campaign().id;
     let other = shell.read_app(|app| {
         app.campaigns
@@ -94,14 +99,17 @@ fn link_and_folder() {
     shell.capture("campaign-link__03-folder-missing__1200x800");
     let empty = moved.with_file_name("Empty");
     std::fs::create_dir(&empty).unwrap();
-    crate::hermetic::closed::next_folder(empty);
+    crate::hermetic::closed::next_folder(empty.clone());
     shell.click("Choose the new folder…");
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Link));
     shell.expect_words("This folder has no campaign.");
     shell.capture("campaign-link__04-folder-refused__1200x800");
+    shell.expect_contains(&empty.display().to_string());
+    shell.expect_words("Choose the folder with this campaign’s file, usually Campaign.md.");
     crate::hermetic::closed::next_folder(moved.clone());
     shell.click("Choose the new folder…");
     shell.expect_no_target("Choose the new folder…", "the campaign has its folder");
+    assert!(!shell.has_text(|words| words.contains(&empty.display().to_string())));
     assert_eq!(
         shell.read_app(|app| app.campaigns.active_campaign().map(|c| c.path)),
         Some(moved.canonicalize().unwrap())
@@ -161,6 +169,51 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     shell.expect_campaign_content();
     shell.expect_no_target("Try again", "the repaired manifest now loads");
     assert!(!file.exists());
+    shell.wait_until("the campaign file check", |root| {
+        !root.app.campaigns.reading_names()
+    });
+    let retried = shell.read_app(|app| app.sessions.folder_fault());
+    let retained = shell.read_app(|app| app.campaigns.manifest_error(active.id).map(str::to_owned));
+    shell.capture_step("campaign-admin__03b-retried");
+
+    // A damaged file at the root stays visible for repair, even on a first read.
+    let renamed = active.path.join("Quiet Harbor.md");
+    fs::rename(admin, &renamed).unwrap();
+    let valid = fs::read_to_string(&renamed).unwrap();
+    fs::write(&renamed, valid.replace("splat_schema:", "splat_schema: [")).unwrap();
+    let mut shell = shell.reopen("campaign-admin");
+    shell.click("Settings");
+    shell.capture_step("campaign-admin__04-renamed-file");
+    shell.expect_contains("Quiet Harbor.md");
+    assert!(!shell.shows_text("Campaign.md missing"));
+    shell.expect_no_target("Choose the new folder…", "the file needs repair");
+    shell.click_through(&["Campaign", "Link and folder"]);
+    shell.capture_step("campaign-admin__05-renamed-link");
+    shell.expect_contains("Quiet Harbor.md");
+    assert!(!shell.shows_text("Campaign.md missing"));
+    shell.expect_no_target("Choose the new folder…", "the file needs repair");
+    fs::write(&renamed, valid).unwrap();
+    shell.focus_window_again();
+    shell.expect_words("Folder available");
+    shell.click("id:nav-settings");
+    assert!(!shell.has_text(|words| words.contains("Quiet Harbor.md")));
+
+    // The Session folder has its own reader. A successful campaign read must let it open too.
+    shell.advance_clock(std::time::Duration::from_secs(6));
+    shell.settle();
+    let scanned = shell.read_app(|app| app.sessions.folder_fault());
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
+    shell.click("Campaign");
+    shell.capture_step("campaign-admin__06-repaired-link");
+    let reloaded = shell.read_app(|app| app.sessions.folder_fault());
+    assert_eq!(
+        (retried, scanned, reloaded),
+        (None, None, None),
+        "after Try again, a scan and Reload from disk"
+    );
+    assert_eq!(retained, None, "the campaign error after Try again");
+    assert!(!shell.has_text(|words| words.contains("Quiet Harbor.md")));
+    assert!(shell.read_app(|app| app.sessions.note_folder().is_some()));
 }
 
 #[test]
@@ -266,6 +319,13 @@ fn a_replacement_folder_needs_consent_and_keeps_the_way_back() {
         let find = shell.expect_unclipped(CHOOSE);
         shell.capture_layout("settings-empty-folder");
         let reload = shell.expect_bounds("Reload from disk", "the computer settings");
+        let empty = moved.with_file_name("An empty folder");
+        std::fs::create_dir(&empty).unwrap();
+        crate::hermetic::closed::next_folder(empty.clone());
+        shell.click(CHOOSE);
+        shell.capture_layout("settings-folder-refused");
+        shell.expect_contains(&empty.display().to_string());
+        shell.expect_unclipped(CHOOSE);
         crate::hermetic::closed::next_folder(moved.clone());
         shell.click(CHOOSE);
         assert_eq!(shell.campaign().path, moved.canonicalize().unwrap());
@@ -622,6 +682,67 @@ fn many_changes(shell: &mut Shell, count: usize) -> usize {
     shell.update_and_notify(|_| {});
     crate::gui::kit::key_list::take_visits()
 }
+#[test]
+fn a_required_rule_keeps_its_source_and_its_reason_in_both_lists() {
+    use std::fs;
+
+    let sizes = crate::gui::harness::layouts("rule-twins", Seed::Campaign, |shell| {
+        let package = shell.read_app(|app| app.campaigns.modules()[0].clone());
+        let twins = ["Dawn.md", "Dusk.md"].map(|file| {
+            let id = crate::hermetic::new_uuid();
+            let fields =
+                format!("splat_id: {id}\nsplat_kind: rule\nsplat_name: Ward\nsplat_rule: {{}}\n");
+            let text = splat::content::formats::fixture(file, &fields, "").unwrap();
+            fs::write(package.path.join(file), text).unwrap();
+            (id, file)
+        });
+        let wolf = package.path.join("Creatures/Cinder Wolf.md");
+        let old = fs::read_to_string(&wolf).unwrap();
+        let needs = twins.map(|(id, _)| crate::content_workspace::EntryRef::id(id));
+        let new = crate::gui::pages::library::tests::requires(&old, &needs);
+        fs::write(wolf, new).unwrap();
+        shell.click("Campaign");
+        shell.expect_campaign_content();
+        shell.focus_window_again();
+        shell.expect_campaign_content();
+        shell.click(&format!("id:content-package-{}", package.id));
+        shell.type_in("Find an entry in this package", "Ward");
+        shell.press("ctrl-k");
+        shell.capture_layout("campaign-locked-rules");
+        let list = shell.expect_unclipped("Entries in this package").size;
+        let check = |shell: &mut Shell, prefix: &str| {
+            twins.map(|(id, file)| {
+                let at = shell.expect_unclipped(&format!("id:{prefix}-{id}"));
+                let in_row = shell
+                    .texts()
+                    .into_iter()
+                    .filter(|(_, bounds)| at.contains(&bounds.center()));
+                let shown = in_row.map(|(words, _)| words).collect::<Vec<_>>().join(" ");
+                (file, shown)
+            })
+        };
+        let locked = check(shell, "content-entry-name");
+        shell.press("escape");
+        shell.click_starting("Included automatically");
+        shell.replace_in("Find a needed entry", "Ward");
+        shell.capture_layout("campaign-automatic-rules");
+        let automatic = check(shell, "content-needed-row");
+        for rows in [&locked, &automatic] {
+            for (file, words) in rows {
+                assert!(
+                    words.contains(*file) && words.contains("Needed by Cinder Wolf"),
+                    "locked {locked:?}, automatic {automatic:?}"
+                );
+            }
+        }
+        list
+    });
+    assert!(sizes.minimum.height < sizes.narrow.height);
+    assert!(sizes.compact.width < sizes.desktop.width);
+    assert!(sizes.desktop.width < sizes.full_4k.width);
+    assert!(sizes.desktop.height < sizes.tall.height);
+}
+
 #[test]
 fn campaign_tab_layouts() {
     let entries = crate::gui::harness::layout(
@@ -1478,6 +1599,92 @@ fn spare_rods(folder: &std::path::Path, count: u128, personal: &str) {
         )
         .unwrap();
     }
+}
+
+#[test]
+fn package_link_removals_name_their_destinations() {
+    use crate::gui::theme::Type;
+    use std::fs;
+    use uuid::Uuid;
+
+    let link = |place: &str, id| {
+        let id = Uuid::from_u128(id);
+        let package = Uuid::from_u128(0x5555);
+        format!(
+            "  item:{place}:\n    name: Rod\n    kind: item\n    id: {id}\n    package: {package}\n    link: ../../../Guide/{place}/Rod%20A.md\n    sources: [item:{place}]\n"
+        )
+    };
+    let fields = format!(
+        "splat_id: {}\nsplat_kind: package\nsplat_name: Campaign package\nsplat_namespace: campaign\nsplat_import_form: 3\nsplat_import_routes:\n{}{}",
+        Uuid::from_u128(0x5e1f),
+        link("East", 0x5531),
+        link("West", 0x5532)
+    );
+    let before =
+        splat::content::formats::fixture("Campaign Package/Package.md", &fields, "").unwrap();
+    let sizes = crate::gui::harness::layouts("package-import-links", Seed::Campaign, |shell| {
+        shell.click("Campaign");
+        shell.expect_campaign_content();
+        let file = shell.campaign().path.join("Campaign Package/Package.md");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, &before).unwrap();
+        shell.focus_window_again();
+        shell.expect_campaign_content();
+        recheck(shell);
+        shell.expect_unclipped("Apply 2 changes");
+        shell.expect_words("Removing an import link alone leaves the notes in place.");
+        shell.capture_layout("package-import-links__01-review");
+        let list = shell.expect_unclipped("Entries in this package").size;
+        let action = "Rod (item): remove the unused import link only";
+        let width = shell
+            .read_window(|window, _| crate::gui::kit::measure::width(window, Type::Body, action));
+        shell.screen_reader();
+        let [east, west] = ["East", "West"].map(|place| {
+            let path = format!("../../../Guide/{place}/Rod A.md");
+            let change = format!("{action} · {path}");
+            shell.expect_words(&path);
+            let row = shell.expect_unclipped(&change);
+            let label = shell
+                .texts()
+                .into_iter()
+                .find(|(text, at)| text == action && row.contains(&at.center()))
+                .expect("the action beside this destination")
+                .1;
+            assert!(label.size.width >= width, "{action} fits beside {path}");
+            shell.accessible("CheckBox", &format!("Apply {change}"));
+            change
+        });
+        if shell.size().width != gpui::px(crate::gui::WINDOW_SIZE.0) {
+            return list;
+        }
+        // A second check can replace both rows while the old result is still visible.
+        fs::write(&file, before.replace("Rod%20A.md", "Rod%20B.md")).unwrap();
+        shell.click("Apply 2 changes");
+        checked(shell);
+        shell.expect_contains("Splat skipped 2 changes");
+        for place in ["East", "West"] {
+            shell.expect_contains(&format!("Rod · ../../../Guide/{place}/Rod A.md"));
+        }
+        shell.capture_step("package-import-links__02-skipped");
+        fs::write(&file, &before).unwrap();
+        recheck(shell);
+        shell.click(&east);
+        shell.press("space");
+        shell.expect_unclipped("Apply 2 changes");
+        shell.click(&format!("Apply {west}"));
+        shell.click("Apply 1 change");
+        checked(shell);
+        let after = fs::read_to_string(&file).unwrap();
+        assert!(after.contains("West/Rod%20A.md") && !after.contains("East/Rod%20A.md"));
+        shell.click("Undo apply");
+        checked(shell);
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+        list
+    });
+    assert!(sizes.minimum.height < sizes.narrow.height);
+    assert!(sizes.compact.width < sizes.desktop.width);
+    assert!(sizes.desktop.width < sizes.full_4k.width);
+    assert!(sizes.desktop.height < sizes.tall.height);
 }
 
 #[test]

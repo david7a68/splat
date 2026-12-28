@@ -286,12 +286,23 @@ fn add_folder(
     let warning = kit::Message::new(kit::Tone::Warning, warning);
     form = form.child(kit::gap(L));
     if package.naming {
+        let warning = warning.detail(kit::secondary_text(
+            "Splat gives the copy new IDs and keys and updates its internal links. The original folder stays unchanged.",
+        ));
         let chosen = !package.copy_not_used;
+        let original_chosen = library.loaded.as_ref().is_some_and(|loaded| {
+            loaded.whole.contains(&copy.id)
+                || loaded
+                    .index()
+                    .package_count(copy.id)
+                    .is_some_and(|count| count.chosen > 0)
+        });
         let help = match chosen {
             true => WHOLE,
-            false => {
+            false if original_chosen => {
                 "This campaign keeps the original. Splat adds the copy, but does not choose it."
             }
+            false => "Splat adds the copy without changing this campaign’s choices.",
         };
         let used = campaigns.active_id().is_some().then(|| {
             let toggle = |library: &mut Library| {

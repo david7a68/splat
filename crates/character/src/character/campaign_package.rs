@@ -927,6 +927,25 @@ impl Proposal {
             .or_else(|| self.from.iter().find_map(|(_, route)| route.path()))
             .or_else(|| self.to.as_ref()?.path())
     }
+
+    /// A package link identifies the destination in the review, never a file to change.
+    pub fn review_location(&self) -> Option<String> {
+        if let Some(path) = self.path() {
+            return Some(path.to_owned());
+        }
+        let (_, route) = self.from.first()?;
+        let Place::Package { package, link } = &route.place else {
+            return None;
+        };
+        let destination = link.as_deref().filter(|text| !text.is_empty());
+        Some(match destination {
+            Some(link) => {
+                crate::content::links::percent_decoded(link).unwrap_or_else(|| link.to_owned())
+            }
+            None => format!("Package {package} · entry {}", route.id),
+        })
+    }
+
     fn new(key: &str, name: &str, kind: &str, change: Move, blocked: Option<String>) -> Self {
         Self {
             key: key.into(),

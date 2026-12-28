@@ -346,11 +346,22 @@ impl Sessions {
         book: &mut Book,
         runs: impl FnOnce() -> SavedRuns,
     ) {
-        if self.campaign.as_ref().map(Campaign::place) != active.map(Campaign::place) {
+        let same = self.campaign.as_ref().map(Campaign::place) == active.map(Campaign::place);
+        if !same {
             self.open_campaign(active);
         } else if self.campaign.as_ref() != active {
             // Only its name or its link is another.
             self.campaign = active.cloned();
+        }
+        // A failed first read left no folder to scan. Retry on a file check, before
+        // opening the Timeline. The five-second timer never reads the whole campaign.
+        let retry =
+            same && self.last_scan.is_none() && self.folder.is_none() && self.folder_missing();
+        if retry
+            && let Some(campaign) = active
+            && let Err(fault) = self.retry_folder(campaign)
+        {
+            self.folder_error = Some(fault);
         }
         self.acts.open(self.page_shown());
         self.link_book(book);
@@ -395,6 +406,14 @@ impl Sessions {
         if due(self.last_scan, SCAN_EVERY) {
             self.last_scan = Some(now);
             self.scan_folder();
+            if retry
+                && self.selected.is_none()
+                && self.form.is_none()
+                && self.edited_files().next().is_none()
+                && let Some(id) = self.opens_with()
+            {
+                self.select(Some(id));
+            }
             if let (Some(campaign), Some(folder)) = (&self.campaign, &self.folder)
                 && matches!(self.folder_error, None | Some(FolderFault::NotSaved(_)))
                 && let Some(index) = ctx.get(LINK_INDEX)
@@ -414,6 +433,19 @@ impl Sessions {
         }
         self.link_book(book);
         book.poll(ctx);
+    }
+
+    /// Follow the repaired file without submitting the field or changing the campaign.
+    fn retry_folder(&mut self, campaign: &Campaign) -> Result<(), FolderFault> {
+        let manifest = super::CampaignDocument::load(campaign)?;
+        let (folder, name) = super::folder_and_setting(&manifest)?;
+        if !self.folder_unsaved() {
+            self.folder_text.clone_from(&name);
+        }
+        self.saved_folder_text = name;
+        self.folder = Some(folder);
+        self.manifest = Some(manifest);
+        Ok(())
     }
 
     fn scan_folder(&mut self) {
@@ -3993,6 +4025,45 @@ mod tests {
         let standard = super::super::BUILT_IN_TEMPLATES[0].0;
         assert_eq!(sessions.form.as_ref().unwrap().template, standard);
         assert!(sessions.form_ready(None).unwrap().is_some(), "built-in");
+    }
+
+    #[test]
+    fn a_repaired_campaign_restores_the_session_folder_and_keeps_a_typed_choice() {
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let folder = super::super::move_storage(&campaign, "Evenings").unwrap();
+        let note = crate::sessions::list_notes(&folder).pop().unwrap();
+        let recording = new_recording_path(&folder, note.id);
+        fs::create_dir_all(recording.parent().unwrap()).unwrap();
+        let audio = crate::recording::wav_bytes(&[100]);
+        fs::write(&recording, &audio).unwrap();
+        let file = campaign.path.join("Campaign.md");
+        let valid = fs::read(&file).unwrap();
+        fs::write(&file, "---\nsplat_id: [\n---\n").unwrap();
+        let (mut sessions, mut book) = opened(&campaign);
+        let check = |sessions: &mut Sessions, book: &mut Book| {
+            sessions.check_files();
+            sessions.poll(&StateContext::new(), Some(&campaign), book);
+        };
+        sessions.set_folder_text("Other evenings");
+        check(&mut sessions, &mut book);
+        assert!(sessions.folder_fault().unwrap().contains("Campaign.md"));
+        assert!(sessions.notes.is_empty() && sessions.note_folder().is_none());
+        assert_eq!(sessions.typed_folder(), "Other evenings");
+        fs::write(&file, &valid).unwrap();
+        check(&mut sessions, &mut book);
+        assert_eq!(sessions.folder_fault(), None);
+        assert_eq!(sessions.note_folder(), Some(folder.as_path()));
+        assert_eq!(book.path().and_then(Path::parent), Some(folder.as_path()));
+        assert_eq!(sessions.saved_folder(), "Evenings");
+        assert_eq!(sessions.typed_folder(), "Other evenings");
+        assert!(sessions.folder_unsaved());
+        assert_eq!(sessions.gv_selected_note(), Some(&note));
+        assert!(sessions.listed_template("Mine").is_some());
+        assert_eq!(sessions.recordings.len(), 1);
+        assert_eq!(sessions.recordings[0].path, recording);
+        assert_eq!(fs::read(recording).unwrap(), audio);
+        assert_eq!(fs::read(file).unwrap(), valid);
+        assert!(!campaign.path.join("Other evenings").exists());
     }
 
     #[test]

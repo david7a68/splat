@@ -17,19 +17,61 @@ pub(crate) fn id(prefix: &str, uuid: Uuid) -> ElementId {
     ElementId::Name(SharedString::from(format!("{prefix}-{uuid}")))
 }
 
-pub(crate) fn folder_problem(root: &SplatRoot, campaign: &Campaign) -> Option<Status> {
-    let path = &campaign.path;
-    let words = if path.is_dir() {
-        if !root.app.campaigns.manifest_missing(campaign) {
-            return None;
+/// The row and Link and folder give the same advice and offer the same actions.
+#[derive(Clone, Copy)]
+pub(crate) enum FolderState {
+    Available,
+    Checking,
+    Repair,
+    Missing(&'static str),
+}
+
+impl FolderState {
+    pub(crate) fn of(root: &SplatRoot, campaign: &Campaign) -> Self {
+        let path = &campaign.path;
+        let campaigns = &root.app.campaigns;
+        if !path.is_dir() {
+            return if matches!(path.try_exists(), Ok(false)) {
+                Self::Missing("Folder missing")
+            } else {
+                Self::Missing("Folder unavailable")
+            };
         }
-        "Campaign.md missing"
-    } else if matches!(path.try_exists(), Ok(false)) {
-        "Folder missing"
-    } else {
-        "Folder unavailable"
-    };
-    Some(Status::new(icons::WARN, words, colors().result.warning))
+        if campaigns.manifest_missing(campaign) {
+            if campaigns.checking_name(campaign.id) {
+                Self::Checking
+            } else {
+                Self::Missing("Campaign.md missing")
+            }
+        } else if campaigns.file_to_check(campaign.id).is_some() {
+            Self::Repair
+        } else {
+            Self::Available
+        }
+    }
+
+    pub(crate) fn status(self) -> Status {
+        let c = colors();
+        match self {
+            Self::Available => Status::new(icons::OK, "Folder available", c.result.success),
+            Self::Checking => Status::new(icons::BUSY, "Checking folder…", c.connection.busy),
+            Self::Repair => Status::new(icons::WARN, "Check campaign file", c.result.warning),
+            Self::Missing(why) => Status::new(icons::WARN, why, c.result.warning),
+        }
+    }
+
+    pub(crate) fn can_choose(self) -> bool {
+        matches!(self, Self::Missing(_))
+    }
+
+    pub(crate) fn rename_lock(self, root: &SplatRoot) -> Option<&'static str> {
+        name_lock(root).or(match self {
+            Self::Available => None,
+            Self::Checking => Some("Wait for the folder check to finish."),
+            Self::Repair => Some("Check the campaign file before renaming."),
+            Self::Missing(_) => Some("Choose the new folder or restore Campaign.md first."),
+        })
+    }
 }
 
 /// The main act of the page. Before the first campaign, the page shows its form.
@@ -120,10 +162,16 @@ fn row(
         .gap(S)
         .child(title)
         .children(is_active.then(|| kit::status(&Status::new(icons::OK, "Current", c.text))));
-    let missing = folder_problem(root, campaign).map(|problem| {
-        let status = kit::status(&problem);
-        let line = kit::wrapping_row().gap_x(S).child(status);
-        line.child(folder_button(root, campaign_id, cx))
+    let folder = FolderState::of(root, campaign);
+    // For a repair the error below already names the file and the next step.
+    let problem = matches!(folder, FolderState::Checking | FolderState::Missing(_)).then(|| {
+        let choose = folder
+            .can_choose()
+            .then(|| folder_button(root, campaign_id, cx));
+        kit::wrapping_row()
+            .gap_x(S)
+            .child(kit::status(&folder.status()))
+            .children(choose)
     });
     let error = campaigns.manifest_error(campaign_id);
     let block = kit::v_flex()
@@ -135,7 +183,7 @@ fn row(
             c.muted,
             campaign.path.display().to_string(),
         ))
-        .children(missing)
+        .children(problem)
         .children(folder_refusal(root, campaign))
         .children(error.map(|error| kit::text(Type::Small, c.result.error, error.to_owned())));
     let button = |key: &str, text: &'static str| {
@@ -169,7 +217,7 @@ fn row(
     let more = kit::IconButton::more(id("campaign-more", campaign_id), label);
     let popup = id("campaign-menu", campaign_id);
     let named = campaign.clone();
-    let rename = MenuItem::new("Rename…").blocked(rename_lock(root, campaign));
+    let rename = MenuItem::new("Rename…").blocked(folder.rename_lock(root));
     let rename = rename.on_click(kit::clicked(cx, move |r| start_rename(r, &named)));
     let mut menu = MenuButton::new(popup.clone(), more).item(rename);
     let notice = super::archives::notice(root, campaign_id);
@@ -250,18 +298,6 @@ pub(crate) fn start_rename(root: &mut SplatRoot, campaign: &Campaign) {
         focus: true,
         refused: None,
     });
-}
-
-/// Why the name of a campaign cannot change now.
-pub(crate) fn rename_lock(root: &SplatRoot, campaign: &Campaign) -> Option<&'static str> {
-    let missing = folder_problem(root, campaign)
-        .map(|_| "Choose the new folder or restore Campaign.md first.");
-    let unidentified = root
-        .app
-        .campaigns
-        .unidentified_manifest(campaign.id)
-        .map(|_| "Check the campaign ID before renaming.");
-    name_lock(root).or(missing).or(unidentified)
 }
 
 /// A campaign's name, or the field for another one: Enter or a press outside saves it, and Escape
@@ -367,15 +403,26 @@ pub(crate) fn find_folder(root: &mut SplatRoot, owner: Uuid) {
         let left = root.leave_for_list().map_err(str::to_owned);
         let follow = |()| root.app.campaigns.follow_folder(owner, &folder);
         let why = left.and_then(follow).err();
-        root.pages.settings.refused_folder = why.map(|why| (owner, why));
+        root.pages.settings.refused_folder = why.map(|why| (owner, folder, why));
     }
 }
 
 /// Why Splat did not take the folder that the DM chose, while the campaign has none.
 pub(crate) fn folder_refusal(root: &SplatRoot, campaign: &Campaign) -> Option<Message> {
-    let (owner, why) = root.pages.settings.refused_folder.as_ref()?;
-    let shows = *owner == campaign.id && folder_problem(root, campaign).is_some();
-    shows.then(|| Message::new(Tone::Warning, why.clone()).small())
+    let (owner, path, why) = root.pages.settings.refused_folder.as_ref()?;
+    let shows = *owner == campaign.id && FolderState::of(root, campaign).can_choose();
+    shows.then(|| {
+        Message::new(Tone::Warning, why.clone())
+            .small()
+            .detail(kit::text::path_line(
+                Type::Small,
+                colors().muted,
+                path.display().to_string(),
+            ))
+            .detail(kit::secondary_text(
+                "Choose the folder with this campaign’s file, usually Campaign.md.",
+            ))
+    })
 }
 
 pub(crate) fn campaign_form(

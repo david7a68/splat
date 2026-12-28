@@ -86,6 +86,8 @@ pub(crate) fn render(
                 message = message.action(again.on_click(kit::clicked(cx, |root| {
                     let app = &mut root.app;
                     app.campaign_content.reload(&root.ctx, &app.campaigns);
+                    app.campaigns.check_names();
+                    app.sessions.check_files();
                     app.lookup.check_files();
                 })));
             }
@@ -319,7 +321,9 @@ fn change_label(
     at: usize,
 ) -> (String, gpui::Div) {
     let (words, path) = review.words(change);
-    let name = path.map_or_else(|| words.clone(), |path| format!("{words} · {path}"));
+    let name = path
+        .as_ref()
+        .map_or_else(|| words.clone(), |path| format!("{words} · {path}"));
     let c = colors();
     let title = kit::text::one_line(Type::Body, c.text, words)
         .min_w_0()
@@ -328,9 +332,8 @@ fn change_label(
         })
         .id(("content-review-words", at))
         .with_tooltip(name.clone());
-    let path = path.map(|path| {
-        kit::text::path_line(Type::Small, c.muted, path.to_owned()).min_w(relative(0.4))
-    });
+    let path =
+        path.map(|path| kit::text::path_line(Type::Small, c.muted, path).min_w(relative(0.4)));
     let line = kit::h_flex().min_w_0().gap(S).child(title).children(path);
     (name, line)
 }
@@ -376,7 +379,7 @@ fn changes(
                 cx.notify();
             }));
         let row = Row::new(("content-review-row", at), name);
-        Some(row.child(check).child(label))
+        Some(row.child(check).child(label.flex_1()))
     };
     keys.list(
         "content-changes",
@@ -847,13 +850,18 @@ fn entries(
         let entry = ids[at];
         let row = root.app.campaign_content.entry_row(entry)?;
         let required = row.needed.is_some();
-        let (needed, names) = row.needed.clone().unzip();
-        let detail = crate::design::joined([Some(row.subtitle), needed].into_iter().flatten());
+        let (needed, names) = row.needed.unzip();
+        let detail =
+            crate::design::joined([row.subtitle.as_str(), needed.as_deref().unwrap_or_default()]);
+        let subject = match &row.distinction {
+            Some(which) => format!("{} · {which}", row.name),
+            None => row.name.clone(),
+        };
         let active = row_keys.active(root) == Some(at);
         let Some(package) = package else {
             let needed = id("content-needed-row", entry);
             return Some(
-                kit::two_line_row(needed, row.name, detail, active)
+                kit::two_line_row(needed, subject, detail, active)
                     .bind(&row_keys, at, cx.weak_entity())
                     .height(height),
             );
@@ -867,10 +875,6 @@ fn entries(
             cx.notify();
         });
         let check = id("content-entry", entry);
-        let subject = match &row.distinction {
-            Some(which) => format!("{} · {which}", row.name),
-            None => row.name.clone(),
-        };
         // The campaign uses it for another entry, so it has no box.
         let check = match &names {
             Some(names) => Button::quiet(check, "")
@@ -886,18 +890,24 @@ fn entries(
                 .into_any_element(),
         };
         let c = colors();
-        let title = kit::text::one_line(Type::Body, c.text, row.name.clone())
-            .min_w_0()
-            .when(required && !stacked, |title| {
-                let share = if show_source { 0.4 } else { 0.6 };
-                title.flex_shrink_0().max_w(relative(share))
-            });
-        let subtitle = match row.distinction {
-            Some(which) if stacked => kit::text::path_line(Type::Small, c.muted, which),
-            Some(_) => kit::text::path_line(Type::Small, c.muted, detail.clone()),
-            None => kit::text::one_line(Type::Small, c.muted, detail.clone()),
-        }
-        .min_w_0();
+        let name = || kit::text::one_line(Type::Body, c.text, row.name.clone());
+        let source = |which| kit::text::path_line(Type::Small, c.muted, which);
+        let words = |line| kit::text::one_line(Type::Small, c.muted, line);
+        let (title, subtitle) = match (row.distinction, needed) {
+            // Put the source beside the name and keep the reason below it.
+            (Some(_), Some(reason)) if stacked => (
+                kit::text::path_line(Type::Body, c.text, subject.clone()),
+                words(reason),
+            ),
+            (Some(which), _) if stacked => (name(), source(which)),
+            (Some(_), _) => (name(), source(detail.clone())),
+            (None, _) => (name(), words(detail.clone())),
+        };
+        let title = title.min_w_0().when(required && !stacked, |title| {
+            let share = if show_source { 0.4 } else { 0.6 };
+            title.flex_shrink_0().max_w(relative(share))
+        });
+        let subtitle = subtitle.min_w_0();
         // The file is a fact of the entry, for the hint and the open entry.
         let hint = [row.name.clone(), names.unwrap_or(detail), row.path].join("\n");
         let words = if stacked {

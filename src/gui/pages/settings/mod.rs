@@ -22,8 +22,8 @@ pub struct State {
     reload: Option<Reload>,
 
     rename: Option<campaign_list::Rename>,
-    /// The campaign whose new folder Splat did not take, and why.
-    refused_folder: Option<(uuid::Uuid, String)>,
+    /// The campaign, the folder Splat did not take and why.
+    refused_folder: Option<(uuid::Uuid, std::path::PathBuf, String)>,
     /// What the button of the campaign form said when the mouse went down on it.
     pressed: Option<crate::campaigns::AddAction>,
     pub(crate) import_open: Option<bool>,

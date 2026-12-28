@@ -2493,10 +2493,13 @@ press that clears a chosen entry that others need. A larger clear says how many 
 In the entry list, a click on a name or Enter opens Lookup, and Space or the box changes a choice. To clear one
 entry of a whole package turns it into a list of entries and says that entries added later are not included.
 For entries with one name, show the heading, fact or file that tells them apart. Give the same words to the
-row and its box or lock. Below one reading measure put the detail on the next line. Keep the full path in the hint.
+row and its box or lock. Below one reading measure put the detail on the next line. For a locked row
+with a shared name, keep the distinction with the name and the reason below it. Keep the full path in the hint.
+The F1 list instructions on every Campaign tab name the Packages tab.
 
 `Included automatically` stands last in the package list, when it has entries. It holds the requirements that
-the DM did not choose. A name opens Lookup, and the row's menu opens the notes that need it.
+the DM did not choose. Give entries with one name the same distinction as in their package.
+A name opens Lookup, and the row's menu opens the notes that need it.
 
 `Add package…` is the main act of the Packages header. It opens Manage packages in Library. A Library draft
 blocks it.
@@ -2506,7 +2509,9 @@ with their reasons. Give each box the row’s action and identifying path. Enter
 an available change. A change on hold opens its file in Library when the check knows it. `Select all` and
 `Clear all` act on every available change. Each list scrolls in place, so Apply stays in view. Say what Apply
 does above the rows. It archives and removes the ticked unused notes now. A link with no note has nothing
-to archive. Beside Apply, say why it is blocked. With every row on hold, leave Apply out. After an Apply
+to archive. When two changes share a name, give each link its saved destination in the row and the
+checkbox. Use that same destination if Apply skips the change. Beside Apply, say why it is blocked.
+With every row on hold, leave Apply out. After an Apply
 that wrote only in part, name each unfinished change and its file in a warning that outlasts the success.
 The rail counts the available changes (`4 to review`), and its count opens Packages. The
 Campaign link opens the last tab in use.
@@ -2521,8 +2526,9 @@ first entry form. Discard in New package has Undo.
 
 **A copied package folder** has the ID of the original, so `Add folder` is blocked: `Add it as a new package.`
 The warning names the original and offers `Add as a new package`. That form takes the use box, the new name
-and `Add package`. Start the use box off when the original is in use. The help says what the choice means for
-this campaign. Cancel keeps the typed name. `Add package` writes new package and entry IDs, with one Undo for
+and `Add package`. Start the use box off when the original is in use. Before Add, explain that only the
+copied folder gets new IDs, keys and updated internal links. The box controls whether the campaign uses the
+copy. Cancel keeps the typed name. `Add package` writes new package and entry IDs, with one Undo for
 all files: `Added “Ashen Reaches”, with every entry chosen for this campaign.` The result also offers `Use the
 copy in encounters`, which keeps roster names, counts and changes and has its own Undo. Undo of the new
 package refuses while a campaign uses the package, and names that campaign. If a campaign appears inside
@@ -2619,11 +2625,13 @@ verified runs of this campaign, replaces nothing, saves the setting, and then re
 It says before the press that it has no Undo.
 
 **D&D Beyond.** The link applies at once and has Undo. The picker names two campaigns with one name apart and
-says why one is blocked. Splat reads the campaign list when the block first shows. A successful read
+says why one is blocked. Splat reads the campaign list when the block first shows. Both the picker
+and Settings keep the saved name while the first read waits. A successful read
 that omits a saved link shows `Not in list` and its number in the picker and Settings. A listed campaign
 with the same name also shows its number. The link stays on the saved number until the DM changes it.
 Show `Refreshing…` while a read waits and `Refresh failed` with the last list if a read fails.
-While signed out, show `Not connected`, the saved name and a link to Settings.
+While signed out or after the sign-in expires, show `Not connected`, the saved name and a link to
+Settings. This applies even if the last read failed or a renewal is still pending.
 
 ## World
 
@@ -5891,9 +5899,11 @@ apply](#how-settings-apply) for saving.
 - **Rename…** in the row's menu makes the name a field in its place (`campaign_list::name`). Enter or a press
   outside saves it, Escape keeps the old name, and the result has Undo. A name that another program gave stays: the field says so,
   and the next Enter takes its place.
-- **A moved folder.** While the folder or its campaign file is missing, the row, Link and folder and
-  Packages offer `Choose the new folder…`. Splat takes only a folder that holds this campaign, and
-  says why it did not take another one.
+- **A moved folder.** When the old file name is gone, show `Checking folder…` while Splat looks for
+  the campaign. If a file needs repair, name it in the error. While the folder or its campaign file
+  is missing, the row, Link and folder and Packages offer `Choose the new folder…`. Splat takes
+  only a folder that holds this campaign. When it refuses a folder, show the chosen path, the
+  reason and how to find the right folder beside the picker.
 - **Add from D&D Beyond** lists the account's campaigns once connected. A linked one opens its campaign; another
   offers `Add…`, and `Link to <campaign>` while the open campaign has no link.
 - An added copy, a removal and a discarded form each have their own Undo. `Remove from Splat` changes only the
@@ -5915,7 +5925,8 @@ apply](#how-settings-apply) for saving.
   a new cookie. Only that paste has a **Show** button. Clearing or undoing the paste brings
   back the option to retry. Cancel and a successful sign-in clear both values.
 - `Settings::status` gives the one state for this page and the rail. A failed sign-in says so with its reason
-  and keeps the form. The rail leaves that out while this page shows it.
+  and keeps the form. The rail leaves that out while this page shows it. If a renewal outlasts the old
+  sign-in, both places say `Not connected` until the answer comes back.
 - Ask before a sign-in replaces or removes a saved one, and before `Disconnect`. The safe choice comes first.
 - When the system's key store refuses a save or a removal, say what may still be stored and offer `Try again`.
 - **About Splat** gives the version, `Keys` (F1), `Report a problem`, which opens the issue page, and
@@ -5964,7 +5975,9 @@ once and are kept on this computer.
 - **Scrolling speed** of a touchpad. Rows below it let the DM try the speed.
 
 Under **Files**, `Reload from disk` reads the list of
-campaigns, the open campaign and the packages again. It is never blocked and drafts stay. The line under it
+campaigns, the open campaign and the packages again. It is never blocked and drafts stay. If the first
+read could not find the session folder, retry when the DM returns to the window, reloads or presses
+`Try again` in Packages. Keep any folder the DM typed in the field. The line under `Reload from disk`
 says one fact: `Splat read the files again.`, or why the notes could not be read. A bad file is named at its
 own place: the row of its campaign, the Campaign page or the Library. While something holds the open
 campaign, Splat reads the name of each campaign but not the list. The line then says so, gives the reason

@@ -49,6 +49,7 @@ pub(super) fn render(
     let help = match account {
         Connected if settings.remembered() => Some("Splat signs in again when it starts."),
         Connected => Some("Splat stays signed in while it is open."),
+        Renewing => Some("Splat is waiting for D&D Beyond to renew your sign-in."),
         RefreshFailing => Some("Splat keeps trying. Sync works for about one more minute."),
         NotConnected | Failed | Connecting => {
             Some("Optional. Connect to import campaigns and read characters.")

@@ -240,12 +240,14 @@ impl Encounters {
             });
             if !same {
                 let snapshot = Snapshot::of(&campaign, document, catalogue)?;
-                self.reading = Default::default();
                 self.install(snapshot, basis);
                 return Ok(campaign);
             }
         }
-        if self.reading.busy() {
+        // An unchanged roster also proves that the campaign is readable again.
+        let pending = self.reading.busy();
+        self.end_read();
+        if pending {
             // The read on its way would show the files from before this write.
             self.reading.want();
         }
