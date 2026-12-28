@@ -107,6 +107,10 @@ pub(super) struct Search {
 }
 
 impl Search {
+    pub(super) fn shared_number(&self, number: u32) -> bool {
+        self.numbers.get(&number).is_some_and(|rows| rows.len() > 1)
+    }
+
     pub(super) fn rows(&self) -> &HashMap<Uuid, usize> {
         &self.places.by_id
     }

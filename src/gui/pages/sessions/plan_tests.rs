@@ -2309,9 +2309,9 @@ fn editing_the_only_planned_fight_keeps_its_play() {
 
 #[test]
 fn an_edited_repeat_leaves_the_choice_with_the_dm() {
-    let warning = "Splat cannot tell which “Shrine of Cinders” line you played.";
+    let warning = "You played “Shrine of Cinders”. Continue if you still plan each open fight.";
     let start = "Start fight: 2 · Shrine of Cinders";
-    for mark in ["", " ^dusk"] {
+    for (mark, removed) in [("", false), (" ^dusk", false), ("", true)] {
         let mut shell = Shell::new("plan-edited-repeat", Seed::Campaign);
         plan_open(&mut shell, TITLE);
         expect_fights(&mut shell);
@@ -2323,7 +2323,11 @@ fn an_edited_repeat_leaves_the_choice_with_the_dm() {
         let only = "Start fight: Shrine of Cinders";
         shell.expect_unclipped(only);
         assert!(!shell.has_text(|line| line.contains(warning)));
-        shell.replace_in_note("at dusk", "after sunset");
+        if removed {
+            shell.replace_in_note(&dusk, "");
+        } else {
+            shell.replace_in_note("at dusk", "after sunset");
+        }
         flush(&mut shell);
         shell.settle();
         assert!(
@@ -2333,7 +2337,12 @@ fn an_edited_repeat_leaves_the_choice_with_the_dm() {
         );
         let original = session_file(&mut shell);
         let before = fs::read(&original).unwrap();
-        if mark.is_empty() {
+        if removed {
+            shell.expect_contains(warning);
+            shell.expect_unclipped(only);
+            shell.expect_no_target(start, "only dawn remains");
+            shell.capture_step("plan-edited-repeat__removed");
+        } else if mark.is_empty() {
             shell.expect_contains(warning);
             shell.expect_unclipped("Start fight: 1 · Shrine of Cinders");
             shell.expect_unclipped(start);
@@ -2350,7 +2359,10 @@ fn an_edited_repeat_leaves_the_choice_with_the_dm() {
         shell.click("End play");
         new_session(&mut shell, "Across the ford");
         shell.expect_unclipped("Carry over");
-        if mark.is_empty() {
+        if removed {
+            shell.expect_contains(warning);
+            shell.capture_step("plan-edited-repeat__removed-offer");
+        } else if mark.is_empty() {
             let [minimum, narrow, compact, desktop, tall, full] = [
                 (960., 640.),
                 (960., 1080.),
@@ -2375,19 +2387,20 @@ fn an_edited_repeat_leaves_the_choice_with_the_dm() {
         shell.settle();
         let carried = note_words(&mut shell);
         assert!(carried.contains(DAWN), "{carried}");
-        assert_eq!(
-            carried.contains("after sunset"),
-            mark.is_empty(),
-            "{carried}"
-        );
+        let both = mark.is_empty() && !removed;
+        assert_eq!(carried.contains("after sunset"), both, "{carried}");
         assert_eq!(
             carried.matches("[[Shrine of Cinders]]").count(),
-            if mark.is_empty() { 2 } else { 1 }
+            if both { 2 } else { 1 }
         );
+        if removed {
+            shell.capture_step("plan-edited-repeat__removed-result");
+        }
         assert_eq!(fs::read(&original).unwrap(), before);
         assert_eq!(
             shell.has_text(|line| line.contains(warning)),
-            mark.is_empty()
+            mark.is_empty(),
+            "dusk marker {mark:?}, removed {removed}"
         );
     }
 }
