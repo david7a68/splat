@@ -1369,54 +1369,83 @@ fn quick_actions_amounts_and_values() {
         assert_eq!(value(&mut shell, "favor", None), 1);
     }
 
+    // The button can disappear between drawing it and checking the rule on a press.
+    let note = shell.campaign().path.join("Tournament.md");
+    let saved = fs::read_to_string(&note).unwrap();
+    let gone = saved.replace(&second, "");
+    let before = fs::read(&ledger).unwrap();
+    fs::write(&note, &gone).unwrap();
+    press_in_view(&mut shell, "Cistern or Sands");
+    shell.settle();
+    shell.expect_no_target("Cistern or Sands", "the note no longer has that action");
+    shell.expect_words("Nothing was recorded for Cistern or Sands. The house rule note changed. Check it. Try again if the action is still available.");
+    shell.capture_step("trackers__quick-removed");
+    assert_eq!(fs::read_to_string(&note).unwrap(), gone);
+    fs::write(&note, &saved).unwrap();
+    shell.focus_window_again();
+    shell.expect_target("Cistern or Sands", "the action is back");
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+
     // Losing the definition ends the edit. Reading the ledger cannot help.
-    for (file, reason) in [
+    let wrong_list =
+        "Winter.md: “splat_in_play” must be a list of house rules. Give each rule a valid “id”.";
+    for (file, reason, focus_first) in [
         (
             "Tournament.md",
-            "The house rule note changed. Check it. When the tracker returns, enter the value again.",
+            "The house rule note changed. Check it.",
+            false,
         ),
         (
             "Campaign.md",
             "Campaign.md cannot be read: Splat cannot read the properties: did not find expected node content at line 2 column 1, while parsing a flow node.",
+            false,
         ),
-        (
-            "Winter.md",
-            "Winter.md: “splat_in_play” must be a list of house rules. Give each rule a valid “id”.",
-        ),
+        ("Winter.md", wrong_list, false),
+        ("Winter.md", wrong_list, true),
     ] {
         let path = shell.campaign().path.join(file);
-        if file == "Winter.md" {
+        if file == "Winter.md" && !focus_first {
             fs::rename(shell.campaign().path.join("Campaign.md"), &path).unwrap();
             shell.focus_window_again();
         }
         let original = fs::read_to_string(&path).unwrap();
         let before = fs::read(&ledger).unwrap();
         press_in_view(&mut shell, field);
-        shell.type_text("+09");
+        shell.type_text(if focus_first { "+08" } else { "+09" });
         let broken = if file == "Winter.md" {
             wrong_rule_list(&original)
         } else {
             "---\nname: [\n---\n".to_owned()
         };
         fs::write(&path, &broken).unwrap();
+        let start = if focus_first {
+            shell.focus_window_again();
+            "“+08” was not set for Crowd Favor."
+        } else {
+            "You entered “+09”. Nothing was recorded for Crowd Favor."
+        };
         shell.press("tab");
         shell.settle();
-        let refusal = format!("You entered “+09”. Nothing was recorded for Crowd Favor. {reason}");
-        shell.expect_words(&refusal);
+        let lost = format!("{start} {reason} When the tracker returns, enter the value again.");
+        shell.expect_words(&lost);
         shell.expect_unclipped(Query::under("lookup-panel", "Dismiss this message"));
         shell.expect_no_target(field, "the tracker is no longer defined");
         shell.expect_no_target("Try again", "this button reads only Trackers.md");
         if file == "Tournament.md" {
-            shell.expect_contains("Tournament.md cannot be read");
+            shell.expect_words("Tournament.md cannot be read: Splat cannot read the properties: did not find expected node content at line 2 column 1, while parsing a flow node.");
             shell.expect_unclipped("Open note");
             shell.capture_step("trackers__rule-unreadable");
         } else {
             shell.expect_text(Query::under("trackers-scroll", &format!(
-                "{reason} Splat shows no tracker and records nothing until it can be read. It reads the notes again when its window gets focus."
+                "{reason} Splat shows no tracker and records nothing until you fix the campaign file. It reads the notes again when its window gets focus."
             )));
             if file == "Winter.md" {
                 assert!(!shell.has_text(|words| words.contains("Winter.md cannot be read")));
-                shell.capture_step("trackers__invalid-rule-list");
+                shell.capture_step(if focus_first {
+                    "trackers__rule-list-refreshed"
+                } else {
+                    "trackers__invalid-rule-list"
+                });
             } else {
                 shell.capture_step("trackers__campaign-unreadable");
             }
@@ -1426,7 +1455,7 @@ fn quick_actions_amounts_and_values() {
         fs::write(&path, &original).unwrap();
         shell.focus_window_again();
         shell.expect_target(field, "the rule is back");
-        shell.expect_words(&refusal);
+        shell.expect_words(&lost);
         assert_eq!(typed(&mut shell), None);
         assert_eq!(value(&mut shell, "favor", None), 1);
         assert_eq!(fs::read(&ledger).unwrap(), before);

@@ -789,7 +789,7 @@ fn each_write_path_of_the_ledger_holds() {
     assert_eq!(
         field.warning(),
         Some(
-            "Nothing was recorded for Crowd Favor. The house rule note changed. Check it, then press again."
+            "Nothing was recorded for Crowd Favor. The house rule note changed. Check it. If the field still shows your number, press Enter to try again."
         )
     );
     assert_eq!(field.typed, "7");
@@ -956,19 +956,26 @@ fn a_typed_number_and_the_files_new_words_both_stay() {
     let manifest = race.campaign.path.join("Campaign.md");
     let saved = fs::read_to_string(&manifest).unwrap();
     let wrong = wrong_rule_list(&saved);
-    race.trackers.ask_value(line.clone(), 9, &HERE);
-    race.trackers.set_typed(&HERE, "+11");
-    fs::write(&manifest, &wrong).unwrap();
-    race.read_again();
-    assert!(race.trackers.asking.is_none());
-    assert_eq!(
-        said(&race.trackers),
-        "“+11” was not set for Crowd Favor. Campaign.md: “splat_in_play” must be a list of house rules. Give each rule a valid “id”."
-    );
-    assert_eq!(fs::read_to_string(&manifest).unwrap(), wrong);
-    fs::write(&manifest, saved).unwrap();
-    race.read_again();
-    assert_eq!(race.file(), nine);
+    for (typed, retry) in [
+        ("+11", "enter the value again"),
+        ("7x", "type a whole number"),
+    ] {
+        race.trackers.ask_value(line.clone(), 9, &HERE);
+        race.trackers.set_typed(&HERE, typed);
+        fs::write(&manifest, &wrong).unwrap();
+        race.read_again();
+        assert!(race.trackers.asking.is_none());
+        assert_eq!(
+            said(&race.trackers),
+            format!(
+                "“{typed}” was not set for Crowd Favor. Campaign.md: “splat_in_play” must be a list of house rules. Give each rule a valid “id”. When the tracker returns, {retry}."
+            )
+        );
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), wrong);
+        fs::write(&manifest, &saved).unwrap();
+        race.read_again();
+        assert_eq!(race.file(), nine);
+    }
     // If the tracker goes away, name the old field while the rule still has its name.
     race.trackers.ask_value(line, 9, &HERE);
     race.trackers.set_typed(&HERE, "11");
@@ -976,7 +983,7 @@ fn a_typed_number_and_the_files_new_words_both_stay() {
     assert!(race.trackers.asking.is_none());
     assert_eq!(
         said(&race.trackers),
-        "“11” was not set for Crowd Favor. The house rule note changed."
+        "“11” was not set for Crowd Favor. The house rule note changed. Check it. When the tracker returns, enter the value again."
     );
     assert_eq!(race.file(), nine);
 }

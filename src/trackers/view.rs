@@ -30,6 +30,14 @@ pub struct Asking {
     pub(super) from: AskedIn,
 }
 
+/// What remains of an open number field after a rule change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Field {
+    Current,
+    NewEffect,
+    Gone,
+}
+
 pub(super) enum InputState {
     Editing,
     Releasing,
@@ -109,35 +117,43 @@ impl Asking {
         matches!(self.state, InputState::Releasing)
     }
 
-    pub(super) fn still_shown(&self, rules: &Rules) -> bool {
+    pub(super) fn field(&self, rules: &Rules) -> Field {
         if self.asked.owner(rules) != Some(self.note) {
-            return false;
+            return Field::Gone;
         }
         let Asked::Amount(action) = &self.asked else {
-            return true;
+            return Field::Current;
         };
-        // A tile keeps its action while the rule has one of that name, also when it does another
-        // thing now.
-        let tile = self.from != AskedIn::Trackers;
-        let quick = rules.def(&action.tracker).map(|def| &def.quick);
-        quick
-            .into_iter()
-            .flatten()
-            .any(|quick| quick.label == action.label && (tile || quick.does == action.does))
+        let quick = rules
+            .def(&action.tracker)
+            .and_then(|def| def.quick.iter().find(|quick| quick.label == action.label));
+        match quick {
+            Some(quick) if quick.does == action.does => Field::Current,
+            Some(_) if self.from != AskedIn::Trackers => Field::NewEffect,
+            _ => Field::Gone,
+        }
     }
 }
 
 impl Asked {
+    /// A Trackers tile keeps the old amount at its button. A write still checks the effect.
+    pub fn at_button(&self, current: &ActionRef) -> bool {
+        matches!(self, Self::Amount(old) if old.tracker == current.tracker
+            && old.line == current.line && old.label == current.label)
+    }
+
+    pub(super) fn line(&self) -> (&str, Option<&str>) {
+        match self {
+            Self::Value(line) => (&line.tracker, line.line.as_deref()),
+            Self::Amount(action) => (&action.tracker, action.line.as_deref()),
+        }
+    }
+
     pub(super) fn owner(&self, rules: &Rules) -> Option<uuid::Uuid> {
-        let (key, line) = match self {
-            Self::Value(line) => (&line.tracker, &line.line),
-            Self::Amount(action) => (&action.tracker, &action.line),
-        };
-        let tracker = rules.trackers.iter().find(|t| &t.key == key)?;
+        let (key, line) = self.line();
+        let tracker = rules.trackers.iter().find(|t| t.key == key)?;
         let def = tracker.def.as_ref().ok()?;
-        def.instances()
-            .contains(&line.as_deref())
-            .then_some(tracker.note)
+        def.instances().contains(&line).then_some(tracker.note)
     }
 }
 
@@ -147,8 +163,18 @@ pub struct TrackerLine {
     pub line: Option<String>,
 }
 
-pub(super) fn not_recorded(name: &str, why: &str) -> String {
-    format!("Nothing was recorded for {name}. {why}")
+pub(super) fn not_recorded(name: &str, why: &str, field: Option<Field>) -> String {
+    let retry = match (why, field) {
+        (super::RULES_CHANGED, None) => " Try again if the action is still available.",
+        (super::RULES_CHANGED, Some(Field::Current)) => {
+            " If the field still shows your number, press Enter to try again."
+        }
+        (super::RULES_CHANGED, Some(Field::NewEffect)) => {
+            " The action has a new effect. Escape cancels the old amount."
+        }
+        _ => "",
+    };
+    format!("Nothing was recorded for {name}. {why}{retry}")
 }
 
 /// The identity shared by a tracker row and the results of its actions.

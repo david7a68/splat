@@ -191,6 +191,15 @@ fn a_quick_action_is_the_trackers_own_act() {
     );
 }
 
+const NEW_EFFECT: &str = "Nothing was recorded for Fight minute. The house rule note changed. Check it. The action has a new effect. Escape cancels the old amount.";
+
+fn subtract_minutes(words: &str) -> String {
+    words.replace(
+        "Fight minute\n>       add: ask",
+        "Fight minute\n>       add: -ask",
+    )
+}
+
 /// An amount goes only to the action and the session it was typed for.
 #[test]
 fn an_amount_is_refused_when_its_action_or_session_changed() {
@@ -210,7 +219,7 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
         (clock(&mut shell), typed(&mut shell).as_deref()),
         (0, Some("5"))
     );
-    assert!(footer_words(&mut shell).contains("Nothing was recorded for Fight minute."));
+    assert!(footer_words(&mut shell).contains("Nothing was recorded for Fight minute. The house rule note changed. Check it. If the field still shows your number, press Enter to try again."));
     shell.press("escape");
     // The DM switches the session in play.
     let (newer, _) = synced_session(&mut shell);
@@ -223,10 +232,7 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     shell.play_shown(first);
     // The rule changes while the field is open.
     ask(&mut shell, "4");
-    let minus = words.replace(
-        "Fight minute\n>       add: ask",
-        "Fight minute\n>       add: -ask",
-    );
+    let minus = subtract_minutes(&words);
     let rules = shell.read_app(|app| format!("{:?}", app.trackers.rules.trackers));
     shell.synced_change_of("Tournament.md", minus.as_bytes(), move |root| {
         format!("{:?}", root.app.trackers.rules.trackers) != rules
@@ -236,16 +242,37 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
         (clock(&mut shell), typed(&mut shell).as_deref()),
         (0, Some("4"))
     );
-    assert!(footer_words(&mut shell).contains("The house rule note changed."));
+    assert!(footer_words(&mut shell).contains(NEW_EFFECT));
+    shell.press("enter");
+    assert_eq!(
+        fs::read(&ledger).ok(),
+        before,
+        "the new effect cannot use the old amount"
+    );
     shell.capture("screen-quick-amount__01-refused__1920x1080");
     shell.press("escape");
     changed(&mut shell, &words);
+    // A sync can remove the action before Enter checks the note.
+    let gone = words.replace(">     - label: Fight minute\n>       add: ask\n", "");
+    ask(&mut shell, "+07");
+    fs::write(&file, &gone).unwrap();
+    shell.press("enter");
+    shell.settle();
+    assert_eq!(typed(&mut shell), None);
+    shell.expect_words("You entered “+07”. Nothing was recorded for Fight minute. The house rule note changed. Check it. When the action returns, enter the amount again.");
+    shell.capture_step("screen-quick-amount__removed");
+    assert_eq!(fs::read_to_string(&file).unwrap(), gone);
+    changed(&mut shell, &words);
+    assert_eq!(fs::read(&ledger).ok(), before);
     // The rule has no action of that name any more: the question ends, and the keys work.
     ask(&mut shell, "8");
     changed(&mut shell, &words.replace("Fight minute", "Fight round"));
+    shell.expect_words("“8” was not used for Fight minute. The house rule note changed. Check it. When the action returns, enter the amount again.");
+    shell.capture_step("screen-quick-amount__renamed");
     assert_eq!(typed(&mut shell), None);
     assert!(!shell.shows_text("Number keys paused"));
     changed(&mut shell, &words);
+    assert_eq!(fs::read(&ledger).ok(), before);
     // A change of grid ends the field, before the keys that follow it.
     shell.click("Arrange");
     super::arrange::add_grid(&mut shell);
@@ -677,6 +704,32 @@ fn the_trackers_tile_shows_each_value_and_acts() {
         shell.accessible("Button", &format!("{tracker} · Enter room"));
     }
     shell.press("ctrl-t");
+    // A Trackers tile draws the updated actions. Keep the old amount visible, but do not
+    // apply it to a different effect under the same label.
+    let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
+    let before = fs::read(&ledger).unwrap();
+    click_in(&mut shell, "wide", "Fight minute…");
+    shell.type_text("+03");
+    let minus = subtract_minutes(&words).replace("label: Crowd loves it", "label: Fight minute");
+    changed(&mut shell, &minus);
+    shell.expect_unclipped(in_table("wide", "Fight minute").role(gpui::Role::TextInput));
+    shell.expect_unclipped(in_table("wide", "Fight minute").role(gpui::Role::Button));
+    shell.expect_unclipped(in_table("all", "Fight minute…"));
+    shell.press("enter");
+    shell.settle();
+    shell.expect_words(NEW_EFFECT);
+    shell.capture_step("screen-trackers-tile__changed-effect");
+    assert_eq!(typed(&mut shell).as_deref(), Some("+03"));
+    shell.press("escape");
+    assert_eq!(typed(&mut shell), None);
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    assert_eq!(clock(&mut shell), 25);
+    click_in(&mut shell, "wide", "Fight minute…");
+    assert_eq!(typed(&mut shell).as_deref(), Some(""));
+    shell.type_text("2");
+    shell.press("enter");
+    shell.settle();
+    assert_eq!((clock(&mut shell), typed(&mut shell)), (23, None));
     unreadable_ledger(&mut shell, ["all", "wide"]);
     shell.capture_step("screen-trackers-tile__unreadable-ledger");
 }

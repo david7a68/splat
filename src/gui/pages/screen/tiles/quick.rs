@@ -31,9 +31,9 @@ pub(in crate::gui::pages::screen) fn lost_amount(
         (Asked::Amount(of), Some(Kind::QuickActions(chosen))) => {
             !chosen.iter().take(QUICK_MOST).any(|chosen| chosen == of)
         }
-        (Asked::Amount(of), Some(Kind::Trackers)) => {
+        (Asked::Amount(_), Some(Kind::Trackers)) => {
             let mut actions = trackers.quick_actions.iter();
-            !actions.any(|action| action.reference == *of)
+            !actions.any(|action| ask.asked.at_button(&action.reference))
         }
         _ => true,
     })

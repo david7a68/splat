@@ -1047,7 +1047,7 @@ pub fn orphaned(rules: &Rules, today: &Today, ledger: &Ledger, next: &Ledger) ->
 
 pub const LEDGER_CHANGED: &str = "Trackers.md changed. Check the new values, then press again.";
 pub const DAY_CHANGED: &str = "The campaign day changed. Check the notices, then press again.";
-pub const RULES_CHANGED: &str = "The house rule note changed. Check it, then press again.";
+pub const RULES_CHANGED: &str = "The house rule note changed. Check it.";
 
 /// Why an act waits for a later one, `label`, that needs what it takes away.
 pub fn depends_on(label: &str) -> String {
