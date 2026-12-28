@@ -26,6 +26,8 @@ const COMMAND_WIDTH: Pixels = px(128.0);
 const SUFFIXED_TITLE: Pixels = px(48.0);
 /// A folder shares the second line with its facts.
 const FOLDER_SHARE: f32 = 0.6;
+/// The widest a name can be when a detail shares its line.
+const TITLE_SHARE: f32 = 0.7;
 
 /// A key that names one object. A number has no `Identity`: it is the place of a row, and a sync
 /// can put another object there before Enter.
@@ -290,6 +292,8 @@ where
 pub enum Detail {
     Words(SharedString),
     Path(SharedString),
+    /// Keep both ends of a key in sight. A long file name gives way first.
+    FileKey(SharedString, SharedString),
     /// The folder of a file whose name another file has, and then its facts. The end of the folder
     /// stays visible.
     PathThen(SharedString, SharedString),
@@ -303,6 +307,7 @@ impl Detail {
             Self::Suffix(_, words) => words.clone()?,
             Self::Words(detail) => detail.clone(),
             Self::Path(path) => Self::folder(path, words),
+            Self::FileKey(file, key) => format!("{file} · {key}").into(),
             Self::PathThen(path, facts) => {
                 format!("{} · {facts}", Self::folder(path, words)).into()
             }
@@ -361,6 +366,11 @@ enum RowForm {
     Stacked,
     TwoLines,
     Command,
+}
+
+enum DetailHint {
+    IfCut(Pixels),
+    FileKey { width: Pixels, focused: bool },
 }
 
 type CreateAs<V> = fn(&V, &str) -> Result<String, String>;
@@ -645,9 +655,13 @@ impl Layout {
     }
 }
 
+fn row_padding() -> Pixels {
+    S * 2. + ICON_SLOT
+}
+
 /// Room beside the title and detail. Leave space for the mark and for a scroll bar.
 fn row_inset() -> Pixels {
-    FOCUS_WIDTH * 2. + crate::gui::theme::SCROLL_BAR_WIDTH + S * 2. + ICON_SLOT
+    FOCUS_WIDTH * 2. + crate::gui::theme::SCROLL_BAR_WIDTH + row_padding()
 }
 
 struct Found<M, R> {
@@ -1074,11 +1088,22 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 let (drawn, icon) = made(row)?;
                 let sides = sides(row).unwrap_or_default();
                 let active = active == Some(row);
-                let hint = width.filter(|_| {
-                    active
-                        && window.last_input_was_keyboard()
-                        && (state.list.focused(window) || super::field::typing(window))
-                });
+                let keyboard = active && window.last_input_was_keyboard();
+                let hint = if matches!(drawn.detail, Some(Detail::FileKey(..))) {
+                    // The list has already taken space for its focus ring and scroll bar.
+                    let size = state.list.scroll().0.borrow().last_item_size;
+                    // Leave both keys in view while the DM types. Tab shows the full source.
+                    size.map(|size| DetailHint::FileKey {
+                        width: size.item.width,
+                        focused: keyboard && state.list.focused(window),
+                    })
+                } else if keyboard {
+                    width
+                        .filter(|_| state.list.focused(window) || super::field::typing(window))
+                        .map(DetailHint::IfCut)
+                } else {
+                    None
+                };
                 Some(self.row(drawn, sides, icon, active, hint, window))
             })
             .collect()
@@ -1090,7 +1115,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         sides: Sides,
         icon: Option<&'static str>,
         active: bool,
-        detail_width: Option<Pixels>,
+        detail_hint: Option<DetailHint>,
         window: &Window,
     ) -> AnyElement {
         let c = colors();
@@ -1103,10 +1128,11 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let checked = self.choices.start.as_ref() == Some(&choice);
         let below = self.choices.form == RowForm::Stacked;
         let two_lines = below || self.choices.form == RowForm::TwoLines;
+        let keyed = matches!(row.detail, Some(Detail::FileKey(..)));
         // On a new choice the number that makes the name free may be at its very end.
         let show_title = matches!(self.choices.form, RowForm::Wide | RowForm::Stacked)
-            || (detail_width.is_some() && row.detail.is_none());
-        let hint = if active && window.last_input_was_keyboard() && show_title {
+            || (detail_hint.is_some() && row.detail.is_none());
+        let hint = if active && window.last_input_was_keyboard() && show_title && !keyed {
             let gap = if below {
                 Type::Small.line_px()
             } else {
@@ -1125,16 +1151,33 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         });
         // Keep both halves of a cut second line together for a keyboard reader.
         let mut extra = None;
+        let mut cut_key = false;
         let detail = row.detail.and_then(|detail| {
             let shown = detail.shown(&words)?;
-            if let Some(width) = detail_width {
+            if let Some(DetailHint::FileKey { width, .. }) = detail_hint {
+                let mut room = width - row_padding();
+                if sides.group.is_some() {
+                    room -= GROUP_WIDTH + S;
+                }
+                let title = super::measure::width(window, Type::Body, &words);
+                let measure = |text: &str| super::measure::width(window, Type::Small, text);
+                let facts = sides.facts.iter().fold(Pixels::ZERO, |total, fact| {
+                    total + measure(fact) + if below { S } else { S * 2. }
+                });
+                cut_key = if two_lines {
+                    title > room || measure(&shown) + facts > room
+                } else {
+                    room -= facts;
+                    title > room * TITLE_SHARE || title + XS + measure(&shown) > room
+                };
+            }
+            if let Some(DetailHint::IfCut(width)) = detail_hint {
                 let room = width - row_inset();
                 let measure = |text: &str| super::measure::width(window, Type::Small, text);
                 let folder_cut = matches!(&detail, Detail::PathThen(path, _)
                     if measure(&Detail::folder(path, &words)) > room * FOLDER_SHARE);
                 if folder_cut || measure(&shown) > room {
-                    let key = child(&self.choices.id, "active-detail");
-                    extra = Some(super::tooltip::anchored(key, shown.clone()));
+                    extra = Some(shown.clone());
                 }
             }
             let line = match detail {
@@ -1142,6 +1185,15 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     super::text::one_line(Type::Small, c.muted, shown.clone())
                 }
                 Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown.clone()),
+                Detail::FileKey(file, key) => {
+                    let file = super::text::path_line(Type::Small, c.muted, format!("{file} · "))
+                        .min_w_0();
+                    let key = super::text::one_line(Type::Small, c.muted, key)
+                        .text_ellipsis_middle()
+                        .flex_none()
+                        .max_w_full();
+                    flex_row().child(file).child(key)
+                }
                 Detail::PathThen(path, facts) => {
                     let folder = Detail::folder(&path, &words);
                     let folder = super::text::path_line(Type::Small, c.muted, folder);
@@ -1161,6 +1213,23 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         for fact in detail.iter().map(|(shown, _)| shown).chain(&sides.facts) {
             name.push_str(&format!(" · {fact}"));
         }
+        if cut_key && matches!(detail_hint, Some(DetailHint::FileKey { focused: true, .. })) {
+            extra = Some(name.clone().into());
+        }
+        let extra = extra.map(|text| {
+            let key = child(&self.choices.id, "active-detail");
+            let hint = super::tooltip::anchored(key, text);
+            if keyed {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(super::layer::room_start(Pixels::ZERO))
+                    .child(hint)
+                    .child(super::layer::room_end())
+            } else {
+                hint
+            }
+        });
         let mark = icon.or(checked.then_some(icons::OK));
         let mark = mark.map(|mark| super::icon(mark, Type::Body, c.text));
         let line = flex_row().items_baseline().gap(XS);
@@ -1179,7 +1248,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             v_flex().child(title)
         } else {
             let title = title.when(detail.is_some(), |title| {
-                title.flex_shrink_0().max_w(gpui::relative(0.7))
+                title.flex_shrink_0().max_w(gpui::relative(TITLE_SHARE))
             });
             // The details of the commands stand in one column.
             let command = self.choices.form == RowForm::Command;
@@ -1211,6 +1280,11 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             item.child(layout.child(line))
         } else {
             item.child(layout.children(detail)).children(facts)
+        };
+        let item = if cut_key {
+            item.detail(name.clone(), true)
+        } else {
+            item
         };
         if checked {
             target(item, format!("{name} (checked)")).into_any_element()

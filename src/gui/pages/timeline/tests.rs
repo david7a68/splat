@@ -1556,6 +1556,14 @@ fn journey_form_layout() {
     );
 }
 
+// A result in the footer can cover half of the menu at the edge of the form.
+fn dismiss(shell: &mut Shell) {
+    let close = || crate::gui::kit::probe::find_all("Dismiss this message");
+    while let Some(close) = close().first() {
+        shell.click_at(close.center());
+    }
+}
+
 /// The checks of a journey work in the plan and in the Timeline.
 #[test]
 fn a_journeys_checks() {
@@ -1571,13 +1579,6 @@ fn a_journeys_checks() {
     let checks = |shell: &mut Shell| {
         let checks = event(shell, &journey).checks;
         checks.iter().map(|check| check.at).collect::<Vec<_>>()
-    };
-    // A result in the footer can cover half of the menu at the edge of the form.
-    let dismiss = |shell: &mut Shell| {
-        let close = || crate::gui::kit::probe::find_all("Dismiss this message");
-        while let Some(close) = close().first() {
-            shell.click_at(close.center());
-        }
     };
     for host in ["plan", "timeline"] {
         if host == "timeline" {
@@ -1814,10 +1815,19 @@ fn journey_table_choices_draw_only_the_visible_rows() {
         shell.turn_wheel(list.center(), -20_000.);
         shell.expect_unclipped("Ford 254");
         // Tab brings the active row into view even after the DM has scrolled away.
+        let copies = |shell: &mut Shell| {
+            shell
+                .drawn_words()
+                .iter()
+                .filter(|(text, _)| text == renamed)
+                .count()
+        };
+        let before = copies(shell);
         shell.press("tab");
         shell.settle();
         shell.expect_unclipped(renamed);
         shell.capture_layout("journey-timeline-synced");
+        assert_eq!(copies(shell), before, "a short name needs no hint");
         shell.press("enter");
         shell.expect_words(renamed);
         assert_eq!(
@@ -1839,6 +1849,230 @@ fn journey_table_choices_draw_only_the_visible_rows() {
         assert!(views.minimum.2[host] < views.narrow.2[host], "{views:?}");
         assert!(views.compact.2[host] < views.desktop.2[host], "{views:?}");
         assert!(views.desktop.2[host] < views.tall.2[host], "{views:?}");
+    }
+}
+
+/// A plan between Outline and Lookup can be narrower than either panel. Each pair of tables
+/// shares a heading and the end of its keys. A roll of 17 tells us which one we used.
+#[test]
+fn journey_checks_fit_between_the_panels() {
+    use crate::gui::kit::probe;
+
+    let views = crate::gui::harness::layouts("journey-checks", Seed::Campaign, |shell| {
+        let heading = "Crossing the river after dark";
+        let dice = "2d20kh1+1d4+1d6+5";
+        let bridge = "The river by the ruined bridge after nightfall";
+        let end = "river-crossing-by-the-ruined-bridge_2";
+        for (road, side, result) in [
+            ("North", "north", "A wolf howls."),
+            ("South", "south", "A ferry arrives."),
+        ] {
+            let file = shell.campaign().path.join(format!("{road} Road.md"));
+            let table = |title: &str, key: &str| {
+                format!(
+                    "## {title}\n\n<!-- splat:rolls key={key} dice={dice} per=12h -->\n\n| Roll | Sight |\n| --- | --- |\n| 8-35 | {result} |\n"
+                )
+            };
+            let ford = table(heading, &format!("{side}-ford"));
+            let river = table(
+                &format!("{heading} at high water"),
+                &format!("{side}-river-crossing"),
+            );
+            let crossing = table(bridge, &format!("{side}-{end}"));
+            fs::write(
+                file,
+                format!("# {road} Road\n\n{ford}\n{river}\n{crossing}"),
+            )
+            .unwrap();
+        }
+        shell.reload_index(None);
+        new_session_on_page(shell, "The crossing");
+        crate::gui::pages::sessions::tests::plan_travel_on_new_day(shell);
+        let id = events(shell)[1].id.clone();
+        edit(shell, &id, |event| event.duration = "10 days".into());
+        shell.click_through(&["Travel", "Roll for encounters"]);
+        dismiss(shell);
+        shell.choose_menu("Left panel view", "Outline");
+        let path = file(shell);
+        ["plan", "timeline"].map(|host| {
+            if host == "timeline" {
+                shell.click(&format!("id:plan-event-timeline-{id}"));
+            }
+            let field = format!("id:{host}-checks-{id}-table-button");
+            let input = "Enter a roll for Day 1";
+            let south = format!("{heading} · South Road.md · south-ford");
+            shell.press("ctrl-k");
+            let lookup = shell.expect_unclipped("Resize Lookup column");
+            shell.click(&field);
+            shell.type_text("bridge");
+            shell.capture_layout(&format!("journey-{host}-bridge"));
+            for side in ["North", "South"] {
+                let prefix = format!("{}-", side.to_lowercase());
+                let key = format!("{prefix}{end}");
+                let label = format!("{bridge} · {side} Road.md · {key}");
+                let row = shell.expect_unclipped(&label);
+                let drawn = shell.drawn_words();
+                assert!(
+                    drawn.iter().any(|(text, at)| row.contains(&at.center())
+                        && text.starts_with(&prefix)
+                        && text.ends_with("_2")),
+                    "show both ends of {key}"
+                );
+            }
+            let south_bridge = format!("{bridge} · South Road.md · south-{end}");
+            let row = shell.expect_unclipped(&south_bridge);
+            let drawn = shell.drawn_words();
+            let shows = |words: &str| {
+                drawn
+                    .iter()
+                    .any(|(text, at)| row.contains(&at.center()) && text.trim() == words)
+            };
+            let cut =
+                !shows(bridge) || !shows("South Road.md ·") || !shows(&format!("south-{end}"));
+            shell.pointer_batch(vec![pointer::hover(row.center())]);
+            shell.wait(Duration::from_millis(600));
+            shell.capture_layout(&format!("journey-{host}-bridge-hover"));
+            assert_eq!(
+                shell
+                    .drawn_words()
+                    .iter()
+                    .any(|(text, _)| text == &south_bridge),
+                cut,
+                "hover shows the complete table name when cut"
+            );
+            let search = shell.expect_unclipped("Find a roll table");
+            shell.pointer_batch(vec![pointer::hover(search.center())]);
+            shell.press("down");
+            assert!(
+                !shell
+                    .drawn_words()
+                    .iter()
+                    .any(|(text, _)| text == &south_bridge)
+            );
+            shell.tab_into("Table for new rolls choices", 2);
+            shell.settle();
+            shell.capture_layout(&format!("journey-{host}-bridge-focus"));
+            let menu = probe::layout::menu_bounds().unwrap();
+            assert!(menu.right() < lookup.left());
+            assert_eq!(shell.expect_unclipped(&south_bridge), row);
+            assert_eq!(
+                shell
+                    .drawn_words()
+                    .iter()
+                    .any(|(text, at)| at.right() < lookup.left() && text == &south_bridge),
+                cut,
+                "Tab shows the complete table name in the pane when cut"
+            );
+            shell.replace_in("Find a roll table", "crossing");
+            let check_menu = |shell: &mut Shell| {
+                let lookup = shell.expect_unclipped("Resize Lookup column");
+                let list = shell.expect_unclipped("Table for new rolls choices");
+                assert!(list.right() < lookup.left());
+                let drawn = shell.drawn_words();
+                for key in [
+                    "north-ford",
+                    "south-ford",
+                    "north-river-crossing",
+                    "south-river-crossing",
+                ] {
+                    assert!(
+                        drawn
+                            .iter()
+                            .any(|(text, at)| list.contains(&at.center()) && text.ends_with(key)),
+                        "{host} at {:?} must show {key} in the list",
+                        shell.size()
+                    );
+                }
+            };
+            // As the plan grows past the width for compact controls the keys must stay distinct.
+            if host == "plan" && shell.size().width == px(1200.) {
+                for width in [1096., 1097., 1683., 1684.] {
+                    shell.resize(width, 800.);
+                    shell.capture_step("journey-plan__river-keys");
+                    check_menu(shell);
+                    if width == 1097. {
+                        // Only the heading is cut. The hint must still identify its table.
+                        shell.press("down down down");
+                        shell.tab_into("Table for new rolls choices", 2);
+                        shell.settle();
+                        let label = format!(
+                            "{heading} at high water · South Road.md · south-river-crossing"
+                        );
+                        assert!(shell.drawn_words().iter().any(|(text, _)| text == &label));
+                        shell.replace_in("Find a roll table", "crossing");
+                    }
+                }
+                shell.resize(1200., 800.);
+            }
+            shell.capture_layout(&format!("journey-{host}-duplicates"));
+            check_menu(shell);
+            if host == "plan" {
+                shell.click(&south);
+            } else {
+                shell.press("down enter");
+            }
+            dismiss(shell);
+            shell.scroll_into_view(&field);
+            shell.capture_layout(&format!("journey-{host}-dice"));
+            let button = shell.expect_unclipped(&field);
+            let value = shell.expect_unclipped("Table for new rolls value");
+            shell.expect_words(&south);
+            shell.expect_contains(&format!("{dice} every 12 hours"));
+            // Scroll past the middle of the first field to see the whole row.
+            shell.scroll_into_view("Enter a roll for Day 1, 12:00");
+            shell.click(input);
+            let before = shell.expect_unclipped(input);
+            assert!(value.size.width >= before.size.width, "{value:?}");
+            let window = gpui::Bounds::new(Default::default(), shell.size());
+            let visible = probe::whole_targets("Enter a roll for ", window);
+            shell.type_text("17");
+            shell.capture_layout(&format!("journey-{host}-typed"));
+            let typed = shell.expect_unclipped(input);
+            assert_eq!(
+                typed.left(),
+                before.left(),
+                "typing must keep the field in place"
+            );
+            let apply = shell.expect_unclipped("Use roll for Day 1");
+            assert!(typed.right().max(apply.right()) < lookup.left());
+
+            let rest = "Roll empty rows (19)";
+            shell.click("Enter a roll for Day 10, 12:00");
+            shell.tab_into(rest, 1);
+            shell.expect_focus(rest);
+            shell.capture_layout(&format!("journey-{host}-empty"));
+            assert!(shell.expect_unclipped(rest).right() < lookup.left());
+            assert!(shell.drawn_words().iter().any(|(text, _)| text == rest));
+            shell.click(input);
+            shell.press("enter");
+            dismiss(shell);
+            let saved = on_disk(&path, &id);
+            assert_eq!(saved.checks_table.as_deref(), Some("south-ford"));
+            assert_eq!(saved.checks[0].words, "17 · A ferry arrives.");
+
+            shell.click("Close Lookup");
+            shell.click(&field);
+            let north = format!("{heading} · North Road.md · north-ford");
+            shell.click(&north);
+            dismiss(shell);
+            shell.scroll_into_view(&field);
+            shell.capture_layout(&format!("journey-{host}-earlier"));
+            shell.expect_words(&north);
+            let changed = on_disk(&path, &id);
+            assert_eq!(changed.checks_table.as_deref(), Some("north-ford"));
+            assert_eq!(changed.checks, saved.checks);
+            shell.click("Clear the check for Day 1");
+            dismiss(shell);
+            (button.size, visible)
+        })
+    });
+    assert!(
+        views.narrow[0].0.width < views.desktop[0].0.width,
+        "{views:?}"
+    );
+    for host in [0, 1] {
+        assert!(views.minimum[host].1 < views.narrow[host].1, "{views:?}");
+        assert!(views.compact[host].1 < views.desktop[host].1, "{views:?}");
     }
 }
 

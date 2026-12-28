@@ -100,7 +100,7 @@ pub(super) fn render(
 ) -> Drawn {
     let opening = std::mem::take(&mut root.app.sessions.plan_view().opens);
     let index = root.app.lookup.index();
-    let details = event_details(root, rows, window, cx);
+    let details = event_details(root, rows, width, window, cx);
     let lines = plan_rows(root, rows, details, window, cx);
 
     let sessions = &mut root.app.sessions;
@@ -1148,6 +1148,7 @@ fn plan_rows(
 fn event_details(
     root: &mut SplatRoot,
     rows: &Rows,
+    width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
@@ -1169,7 +1170,7 @@ fn event_details(
         return Some(column.into_any_element());
     }
     let hint = checks::setup_hint(root, &event);
-    let block = travel::shown(&event).then(|| travel_block(root, rows, at, cx));
+    let block = travel::shown(&event).then(|| travel_block(root, rows, at, width, cx));
     let title = detail::event_field(&key, "Title", |event| &mut event.title, event.title, cx);
     let notes = id(format!("plan-event-notes-{key}"));
     let notes = notes::field(root, &key, notes, 2, window, cx);
@@ -1197,6 +1198,7 @@ fn travel_block(
     root: &mut SplatRoot,
     rows: &Rows,
     at: usize,
+    width: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let tables = root.app.lookup.index();
@@ -1209,7 +1211,7 @@ fn travel_block(
     let field =
         detail::event_field(&key, "How long", |event| &mut event.duration, length, cx).focus(focus);
     let length = detail::length_field(field, &event.duration, travel::span(start, &event.duration));
-    let block = checks::render_in(root, checks::Host::Plan, &key, (&tables, rows), cx);
+    let block = checks::render_in(root, checks::Host::Plan, &key, (&tables, rows), width, cx);
     kit::v_flex()
         .pt(XS)
         .child(length)
