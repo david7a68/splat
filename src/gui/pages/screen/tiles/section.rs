@@ -1189,12 +1189,9 @@ fn open(
     handle.focus(window, cx);
 }
 
-/// The logs in sight on the grid, else those in hidden tabs (true). None while no tile takes the
-/// keyboard.
+/// The logs in sight on the grid, else those in hidden tabs (true).
 fn logs(root: &SplatRoot) -> Option<(bool, Vec<(TabKey, Section)>)> {
-    let screen = &root.pages.screen;
-    let busy = screen.arranging || screen.form.is_some() || screen.composing.is_some();
-    let grid = super::super::shown(root).filter(|_| !busy)?;
+    let grid = super::super::shown(root)?;
     let (mut hidden, mut visible) = (Vec::new(), Vec::new());
     for (key, tile) in grid.tiles() {
         let selected = super::super::selected(root, &key, tile).map(|tab| tab.id.clone());
@@ -1217,6 +1214,15 @@ pub(crate) fn log_in_sight(root: &SplatRoot) -> bool {
     logs(root).is_some_and(|(hidden, logs)| !hidden && !logs.is_empty())
 }
 
+/// Arrange and forms still show the log, but their tiles take no typing.
+fn logs_for_input(root: &SplatRoot) -> Option<(bool, Vec<(TabKey, Section)>)> {
+    let screen = &root.pages.screen;
+    if screen.arranging || screen.form.is_some() || screen.composing.is_some() {
+        return None;
+    }
+    logs(root)
+}
+
 fn takes_words(root: &mut SplatRoot, key: &TabKey, section: &Section, cx: &mut gpui::App) -> bool {
     let found = draft_found(root, key, section, cx);
     matches!(found, Some((.., Found::Words(_) | Found::Empty { .. })))
@@ -1224,7 +1230,7 @@ fn takes_words(root: &mut SplatRoot, key: &TabKey, section: &Section, cx: &mut g
 
 /// The grid has a log that Ctrl+J writes in.
 pub(crate) fn log_takes_words(root: &mut SplatRoot, cx: &mut gpui::App) -> bool {
-    let logs = logs(root).map_or_else(Vec::new, |(_, logs)| logs);
+    let logs = logs_for_input(root).map_or_else(Vec::new, |(_, logs)| logs);
     let mut logs = logs.iter();
     logs.any(|(key, section)| takes_words(root, key, section, cx))
 }
@@ -1236,7 +1242,7 @@ pub(crate) fn notes_key(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    let Some((switch, logs)) = logs(root) else {
+    let Some((switch, logs)) = logs_for_input(root) else {
         return false;
     };
     for (key, section) in &logs {

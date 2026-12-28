@@ -564,9 +564,35 @@ fn the_log_goes_on_from_the_notes_of_a_fight() {
         "## What happened\n\nThe ropes were cut.\n\n## The gate\n\nFind the key.\n",
     );
     shell.expect_tile_text("current-scene", "Find the key.", "the next section");
+    let arrange = |shell: &mut Shell, shot: &str| {
+        shell.click("Arrange");
+        shell.capture_step(shot);
+        shell.expect_tile_text("what-happened", "The ropes were cut.", "the log in Arrange");
+        let shown = words_in(shell, "current-scene");
+        shell.click("Done");
+        shown
+    };
+    let plan = arrange(&mut shell, "screen-first-log__04-arrange-plan");
+    shell.expect_tile_text("current-scene", "Find the key.", "the plan after Done");
     shell.press("ctrl-shift-pageup");
     own(&mut shell);
     shell.capture_step("screen-first-log__02-chosen");
+    let chosen = arrange(&mut shell, "screen-first-log__05-arrange-log");
+    own(&mut shell);
+    assert!(
+        plan.contains("Find the key."),
+        "the plan in Arrange: {plan}"
+    );
+    assert!(
+        chosen.contains("The What happened tile has these words."),
+        "the chosen log in Arrange: {chosen}"
+    );
+    for section in [plan, chosen] {
+        assert!(
+            !section.contains("The ropes were cut."),
+            "one copy: {section}"
+        );
+    }
 }
 
 /// The table of a fight that starts on the DM screen: from where, by the state of play. The
