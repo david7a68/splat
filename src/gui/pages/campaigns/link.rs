@@ -42,13 +42,13 @@ pub(crate) fn render(
     };
     let identity = {
         let named = campaign.clone();
+        let folder = campaign_list::FolderState::of(root, &campaign);
         let rename = Button::quiet(campaign_list::id("campaign-rename", campaign.id), "Rename")
             .density(Density::Read)
-            .blocked(campaign_list::rename_lock(root, &campaign))
+            .blocked(folder.rename_lock(root))
             .on_click(kit::clicked(cx, move |root| {
                 campaign_list::start_rename(root, &named)
             }));
-        let problem = campaign_list::folder_problem(root, &campaign);
         let back = "campaign-rename";
         let name = campaign_list::name(root, &campaign, Type::Heading, &campaign.name, back, cx);
         let words = campaign.path.display().to_string();
@@ -66,17 +66,15 @@ pub(crate) fn render(
             .when(campaign.path.is_dir(), |acts| {
                 acts.child(kit::OpenFile::Folder(campaign.path.clone()).link("link-open-folder"))
             })
-            .when(problem.is_some(), |acts| {
+            .when(folder.can_choose(), |acts| {
                 let choose = campaign_list::folder_button(root, campaign.id, cx);
                 acts.child(kit::button::line([choose]))
             });
-        let status = problem.unwrap_or_else(|| {
-            kit::Status::new(icons::OK, "Folder available", colors().result.success)
-        });
         let refusal = campaign_list::folder_refusal(root, &campaign);
         let body = kit::v_flex().gap(XS).child(name).child(path);
         let body = body.child(acts.child(copy)).children(refusal);
-        block("Campaign folder", Some((status, rename)), true, body)
+        let beside = Some((folder.status(), rename));
+        block("Campaign folder", beside, true, body)
     };
     root.app.encounters.poll(&root.ctx, &root.app.campaigns);
     let details = kit::QuietSection::new("link-technical", "Technical details")
@@ -269,16 +267,16 @@ fn dndbeyond(
     let linked = campaign.dndbeyond_campaign_id.as_deref();
     let connected = session.is_some();
     let missing = ddb.missing_link(campaign);
-    let state = if ddb.refreshing() {
+    let state = if !connected {
+        kit::Status::new(icons::OFFLINE, "Not connected", c.connection.offline)
+    } else if ddb.refreshing() {
         kit::Status::new(icons::BUSY, "Refreshing…", c.connection.busy)
     } else if ddb.refresh_error().is_some() {
         kit::Status::new(icons::WARN, "Refresh failed", c.result.warning)
     } else if missing {
         kit::Status::new(icons::WARN, "Check link", c.result.warning)
-    } else if connected {
-        kit::Status::new(icons::ONLINE, "Connected", c.connection.connected)
     } else {
-        kit::Status::new(icons::OFFLINE, "Not connected", c.connection.offline)
+        kit::Status::new(icons::ONLINE, "Connected", c.connection.connected)
     };
     let refresh = Button::quiet("ddb-refresh-list", "Refresh list")
         .icon(icons::REFRESH)

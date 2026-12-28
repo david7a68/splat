@@ -94,6 +94,7 @@ pub use snapshot::{Creature, Participant, Preview};
 pub use splat_session_records::encounters::PlanFight;
 pub use view::{Changing, Starting, SyncState};
 
+const CAMPAIGN_READ: &str = "campaign-read";
 const STILL_READING: &str = "Still reading this campaign.";
 const BLOCKED_BY_CREATURE: &str = design::Unsaved::Creature.reason();
 pub const ENCOUNTER_DRAFT: &str = "Encounter draft";
@@ -236,7 +237,7 @@ impl Encounters {
         self.snapshot = None;
         self.basis = None;
         self.active = campaign;
-        self.reading = Default::default();
+        self.end_read();
         if self.active.is_some() {
             self.reading.want();
         }
@@ -323,14 +324,22 @@ impl Encounters {
             }
             Some((Err(error), basis)) => {
                 self.basis = Some(basis);
-                self.fail(error);
+                self.acts.warn(CAMPAIGN_READ, error);
             }
             None => {}
         }
         self.follow_run_folder();
     }
 
+    /// A new snapshot or campaign ends the old read and its warning.
+    /// A refusal in the editor can still need attention.
+    fn end_read(&mut self) {
+        self.reading = Reading::default();
+        self.acts.changed(CAMPAIGN_READ);
+    }
+
     fn install(&mut self, mut new: Snapshot, basis: Basis) {
+        self.end_read();
         let Some(campaign) = &self.active else {
             return;
         };

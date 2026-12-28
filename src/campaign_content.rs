@@ -547,11 +547,13 @@ impl Review {
         format!("{} ({kind}): {act}", change.name)
     }
 
-    /// What the change does, and its file when another change has the same name.
-    pub fn words<'a>(&self, change: &'a Proposal) -> (String, Option<&'a str>) {
-        let file = change
-            .path()
-            .filter(|_| self.repeated.contains(&change.name));
+    /// What the change does, and its destination when another change has the same name.
+    pub fn words(&self, change: &Proposal) -> (String, Option<String>) {
+        let file = if self.repeated.contains(&change.name) {
+            change.review_location()
+        } else {
+            None
+        };
         let words = match change.blocked {
             Some(_) => change.name.clone(),
             None => Self::description(change),
@@ -981,20 +983,18 @@ impl CampaignContent {
             };
             (words, format!("Needed by {}{more}", names.join(", ")))
         });
-        let (subtitle, distinction) = match self.module {
-            Some(_) => {
-                let line = snapshot.subtitles.get(&id)?;
-                (line.words.clone(), line.distinction.clone())
-            }
+        let line = snapshot.subtitles.get(&id)?;
+        let subtitle = match self.module {
+            Some(_) => line.words.clone(),
             None => {
                 let owner = snapshot.owner(item.private, item.owner);
-                (format!("{} · {owner}", human_label(&item.entry.kind)), None)
+                format!("{} · {owner}", human_label(&item.entry.kind))
             }
         };
         Some(EntryRow {
             name: item.entry.name.clone(),
             subtitle,
-            distinction,
+            distinction: line.distinction.clone(),
             path: item.entry.path.clone(),
             needed,
             checked: required.is_some() || snapshot.closure.direct.contains(&id),
@@ -1279,7 +1279,7 @@ impl CampaignContent {
         let (mut left, mut stale) = (String::new(), Vec::new());
         for line in applied.lines() {
             let proposal = &line.proposal;
-            let subject = || match proposal.path() {
+            let subject = || match proposal.review_location() {
                 Some(path) => format!("{} · {path}", proposal.name),
                 None => Review::description(proposal),
             };

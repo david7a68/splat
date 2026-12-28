@@ -399,6 +399,30 @@ fn a_campaign_gets_its_name_in_its_row() {
     let notes = shell.read_app(|app| app.sessions.gv_notes()[0].path.clone());
     let note = std::fs::read_to_string(notes).unwrap();
     assert!(note.contains(", Ash Coast\n"), "{note}");
+
+    // Keep the folder search in flight while Settings draws the old path.
+    shell.click("Settings");
+    std::fs::rename(&file, file.with_file_name("Quiet Harbor.md")).unwrap();
+    let release = shell.read(|root| root.ctx.hold_next_answer());
+    shell.draw_before_delivery(|root, _| {
+        root.app.campaigns.check_names();
+        root.app.campaigns.poll_names(&root.ctx);
+    });
+    let checking = shell.shows_text("Checking folder…");
+    let missing = shell.shows_text("Campaign.md missing");
+    let choose = shell.has_target("Choose the new folder…");
+    assert!(release());
+    shell.settle();
+    assert!(
+        checking && !missing && !choose,
+        "checking={checking}, missing={missing}, choose={choose}"
+    );
+    assert!(!shell.shows_text("Checking folder…"));
+    assert!(!shell.shows_text("Campaign.md missing"));
+    shell.expect_no_target(
+        "Choose the new folder…",
+        "the renamed file still belongs here",
+    );
 }
 #[test]
 fn remove_campaign_and_undo() {
@@ -1448,6 +1472,23 @@ fn a_saved_link_missing_from_the_account_keeps_its_identity() {
         shell.click("Undo link campaign");
         assert_eq!(std::fs::read(&file).unwrap(), before);
         shell.expect_words(&saved);
+
+        // A renewal can outlast the old sign-in. Keep the account and its last list.
+        shell.update_app(|app| app.settings.expire_during_renewal());
+        shell.settle();
+        assert!(shell.read_app(|app| app.dndbeyond.listed()));
+        shell.expect_words("Showing the saved name. Connect in");
+        shell.capture_layout("campaign-expired-link");
+        let offline = shell.visible_words().filter(|text| text == "Not connected");
+        assert_eq!(offline.count(), 2, "the campaign and the rail agree");
+        assert!(!shell.shows_text("Check link"));
+        shell.expect_words("Not connected");
+        shell.expect_words(&saved);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        shell.click("id:nav-settings");
+        shell.capture_layout("settings-expired-link");
+        shell.expect_words("Splat is waiting for D&D Beyond to renew your sign-in.");
+        assert!(!shell.shows_text("Connected"));
         (
             account.left() >= refresh.right(),
             runs.left() >= picker.right(),
@@ -1469,6 +1510,30 @@ fn signed_in_remote_list_and_link() {
     let mut shell = settings("signed-in", Seed::Campaign);
     remote_list(&mut shell);
     let current = shell.campaign();
+    let list = shell.read_app(|app| app.dndbeyond.remotes.clone());
+    let linked = format!("Linked to {}", current.name);
+    shell.update_app(|app| app.settings.simulate(Account::NotConnected));
+    shell.expect_words(&linked);
+    // Start another sign-in away from the list, so the first reply can wait.
+    shell.click("World");
+    shell.update_app(|app| app.settings.simulate(Account::Connected));
+    let first = shell.update_app(|app| app.dndbeyond.request_for_test());
+    shell.click("Settings");
+    assert!(shell.read_app(|app| app.dndbeyond.refreshing() && app.dndbeyond.remotes.is_empty()));
+    shell.capture_step("settings-link-first-read");
+    shell.expect_words(&linked);
+    shell.click_through(&["Campaign", "Link and folder"]);
+    shell.screen_reader();
+    shell.expect_words("Refreshing…");
+    let selected = |shell: &mut Shell| {
+        shell.accessible("ComboBox", "D&D Beyond campaign link")["value"].clone()
+    };
+    assert_eq!(selected(&mut shell), current.name);
+    first.send(Ok(list)).unwrap();
+    shell.settle();
+    assert_eq!(selected(&mut shell), current.name);
+    shell.click("Settings");
+    shell.expect_words(&linked);
     let destination = format!("Link and folder for {}", current.name);
     shell.tab_into(&destination, 80);
     shell.press("enter");
@@ -1609,6 +1674,19 @@ fn signed_in_remote_list_and_link() {
     );
     shell.click("Undo link campaign");
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
+
+    // This refresh was already in flight when the sign-in expired.
+    shell.click_through(&["Campaign", "Link and folder"]);
+    let reply = shell.update_app(|app| app.dndbeyond.request_for_test());
+    shell.expect_words("Refreshing…");
+    shell.update_app(|app| app.settings.expire_during_renewal());
+    shell.expect_words("Not connected");
+    assert!(!shell.shows_text("Refreshing…"));
+    reply.send(Err("Check the connection.".into())).unwrap();
+    shell.settle();
+    assert!(shell.read_app(|app| app.dndbeyond.refresh_error().is_some()));
+    assert!(!shell.shows_text("Refresh failed"));
+    shell.expect_words("Not connected");
 }
 #[test]
 fn campaign_copy_registered() {

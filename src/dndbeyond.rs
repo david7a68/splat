@@ -106,13 +106,26 @@ fn fetch(session: Session) -> Result<Vec<Remote>, String> {
     }
     parse(&bytes)
 }
+
+type CampaignReply = Receiver<Result<Vec<Remote>, String>>;
+
 #[derive(Default)]
 enum ListRead {
     #[default]
     Unread,
-    Reading(Receiver<Result<Vec<Remote>, String>>),
+    Reading(CampaignReply),
+    Refreshing(CampaignReply),
     Listed,
     Failed(String),
+}
+
+impl ListRead {
+    fn start(&mut self, reply: CampaignReply) {
+        *self = match self {
+            Self::Unread | Self::Reading(_) => Self::Reading(reply),
+            _ => Self::Refreshing(reply),
+        };
+    }
 }
 
 #[derive(Default)]
@@ -154,7 +167,7 @@ impl DndBeyond {
     #[cfg(any(test, feature = "test-support"))]
     pub fn request_for_test(&mut self) -> mpsc::Sender<Result<Vec<Remote>, String>> {
         let (tx, rx) = mpsc::channel();
-        self.read = ListRead::Reading(rx);
+        self.read.start(rx);
         tx
     }
 
@@ -168,7 +181,7 @@ impl DndBeyond {
             local.pause_import();
             return;
         }
-        if let ListRead::Reading(rx) = &self.read {
+        if let ListRead::Reading(rx) | ListRead::Refreshing(rx) = &self.read {
             let result = match rx.try_recv() {
                 Ok(result) => result,
                 Err(mpsc::TryRecvError::Empty) => return,
@@ -205,7 +218,7 @@ impl DndBeyond {
     pub fn refresh(&mut self, session: Session, ctx: &StateContext) {
         if self.account == (session.epoch(), true) {
             self.save_error = None;
-            self.read = ListRead::Reading(ctx.background(move || fetch(session)));
+            self.read.start(ctx.background(move || fetch(session)));
         }
     }
 
@@ -218,7 +231,7 @@ impl DndBeyond {
     }
 
     pub fn refreshing(&self) -> bool {
-        matches!(self.read, ListRead::Reading(_))
+        matches!(self.read, ListRead::Reading(_) | ListRead::Refreshing(_))
     }
 
     pub fn listed(&self) -> bool {
@@ -279,7 +292,7 @@ impl DndBeyond {
         }
         let name = campaign.dndbeyond_campaign_name.as_deref();
         let label = match self.read {
-            ListRead::Unread => {
+            ListRead::Unread | ListRead::Reading(_) => {
                 return Some(
                     name.map(str::to_owned)
                         .unwrap_or_else(|| format!("Campaign {id}")),

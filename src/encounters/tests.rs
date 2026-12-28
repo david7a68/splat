@@ -3722,6 +3722,35 @@ fn an_older_read_never_lands_after_a_newer_state() {
     held.poll();
     assert!(held.desk.page.busy(), "a note can affect the list");
     held.settle();
+    // A restored campaign ends only its own warning, even if the roster is unchanged.
+    let campaign = held.desk.text("Campaign.md");
+    let missing = |held: &Polled| {
+        held.desk
+            .page
+            .acts
+            .newest_first()
+            .any(|act| act.words.contains("Campaign.md is missing"))
+    };
+    for direct in [false, true] {
+        held.desk.write("Campaign.md", "Under repair.");
+        held.desk.page.reload();
+        held.settle();
+        assert!(missing(&held));
+        held.desk.write("Campaign.md", &campaign);
+        if direct {
+            held.desk.page.acts.refuse("Choose a creature first.");
+            assert!(missing(&held));
+            held.desk.page.read_now().unwrap();
+            assert_eq!(
+                held.desk.page.take_refusal().as_deref(),
+                Some("Choose a creature first.")
+            );
+        } else {
+            held.desk.page.reload();
+            held.settle();
+        }
+        assert!(!missing(&held), "the restored campaign, direct={direct}");
+    }
     // A save.
     let mut lookup = crate::lookup::Lookup::default();
     let poll =

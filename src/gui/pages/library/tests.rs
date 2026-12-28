@@ -6017,7 +6017,7 @@ fn share_to_package() {
     shell.expect_contains("a link by name asks which one to open.");
 }
 
-fn requires(text: &str, entries: &[crate::content_workspace::EntryRef]) -> String {
+pub(crate) fn requires(text: &str, entries: &[crate::content_workspace::EntryRef]) -> String {
     let value = serde_yaml_ng::to_value(entries).unwrap();
     splat::content::formats::patch_model(text, &[("splat_requires", Some(value))]).unwrap()
 }
@@ -6525,6 +6525,12 @@ fn copy_retries() {
     loaded(&mut shell);
     assert_ne!(std::fs::read(&manifest).unwrap(), campaign);
     shell.click("Encounters");
+    shell.settle();
+    shell.expect_contains("Shrine of Cinders");
+    assert!(
+        !shell.has_text(|words| words.contains("Campaign.md is missing")),
+        "Encounters has read the repaired campaign",
+    );
     shell.press("ctrl-z ctrl-z");
     shell.settle();
     assert_eq!(std::fs::read(&manifest).unwrap(), campaign);
@@ -6532,9 +6538,11 @@ fn copy_retries() {
     shell.settle();
     assert_eq!(std::fs::read(&east).unwrap(), written);
     shell.capture_step("copy-retries__02-undo-away");
-    shell.expect_contains("Open the Library, then try again.");
+    let advice = "The Library was not ready. Try again with the Library open.";
+    shell.expect_contains(advice);
     library(&mut shell);
     shell.capture_step("copy-retries__03-undo-here");
+    shell.expect_contains(advice);
     let undo = "Undo copy East Watch to Ashen Marches/Creatures";
     shell.expect_unclipped(undo);
     shell.click(undo);
@@ -6858,6 +6866,39 @@ fn package_folder_copied() {
             }
         }
     }
+    let scope = "Splat gives the copy new IDs and keys and updates its internal links. The original folder stays unchanged.";
+    let forms = crate::gui::harness::layout(
+        "library-copy-form",
+        Seed::Campaign,
+        |shell| {
+            shell.click_through(&["id:active-campaign", "Hollow Keep"]);
+            let original = package_folder(shell);
+            let copied = original.with_file_name("ashen-marches-copy");
+            copy_folder(&original, &copied);
+            library(shell);
+            manage_packages(shell);
+            shell.replace_in("Package folder", &copied.to_string_lossy());
+            shell.press("enter");
+            shell.click("Add as a new package");
+            shell.expect_words(
+                "Uses every entry in this package, also the ones that you add later.",
+            );
+            shell.click("id:library-copy-used");
+        },
+        |shell| {
+            let message = shell.expect_text(Query::from(scope));
+            shell.expect_words("Splat adds the copy without changing this campaign’s choices.");
+            let choice = shell.expect_unclipped("id:library-copy-used");
+            let field = shell.expect_unclipped("New package name");
+            let add = shell.expect_unclipped("Add package");
+            assert!(message.bottom() < choice.top() && choice.bottom() < field.top());
+            assert!(field.bottom() < add.top());
+            (field.size.width, shell.visible_words().count())
+        },
+    );
+    assert!(forms.narrow.1 > forms.minimum.1);
+    assert!(forms.desktop.0 >= forms.compact.0);
+    assert_eq!(forms.full_4k.0, forms.desktop.0);
     let mut shell = Shell::new("package-folder-copied", Seed::Campaign);
     let original = package_folder(&mut shell);
     let copied = original.with_file_name("ashen-marches-copy");
@@ -6908,6 +6949,12 @@ fn package_folder_copied() {
         shell.expect_unclipped("Cancel").right() < shell.expect_unclipped("Add package").left()
     );
     shell.capture("package-folder-copied__03-copied-package-new-name__1200x800");
+    shell.expect_words(scope);
+    shell.click("id:library-copy-used");
+    shell.expect_words(scope);
+    shell.expect_words("Uses every entry in this package, also the ones that you add later.");
+    shell.click("id:library-copy-used");
+    shell.expect_words(keeps);
     shell.click("Cancel");
     assert!(shell.has_target("Add as a new package"));
     assert!(!shell.has_target("New package name"));

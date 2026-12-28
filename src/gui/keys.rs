@@ -254,7 +254,11 @@ fn shown(
         .unwrap_or_default();
     let no_list = [Page::Run, Page::Screen, Page::Library, Page::Settings];
     if page.is_some_and(|page| !no_list.contains(&page)) {
-        let mut list = Section::in_mode::<RowAction>("In a list", "the list has the keyboard", &[]);
+        let heading = match page {
+            Some(Page::Campaign) => "In a list on the Packages tab",
+            _ => "In a list",
+        };
+        let mut list = Section::in_mode::<RowAction>(heading, "the list has the keyboard", &[]);
         // The DM can ask before moving to a list. Warn about the immediate save then too.
         let actions = match (&panel.row, page) {
             ((None, None), Some(Page::Campaign)) => (
@@ -653,7 +657,7 @@ mod tests {
             Page::Encounters => &["On Encounters", "In a roster or group", "In a list"],
             Page::World => &["On World", "In a list"],
             Page::Party => &["On Party", "In a list"],
-            Page::Campaign => &["In a list"],
+            Page::Campaign => &["In a list on the Packages tab"],
             Page::Settings => &[],
         };
         for page in [

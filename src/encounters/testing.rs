@@ -27,7 +27,6 @@ impl Encounters {
         let basis = Basis::begin(active, modules);
         let since = self.snapshot.is_some().then(|| self.note_words.seen());
         let snapshot = Snapshot::load(active, modules, since).expect("a read of the campaign");
-        self.reading = Default::default();
         self.install(snapshot, basis);
         self.read_run_list(active, false);
     }

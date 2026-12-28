@@ -48,7 +48,13 @@ pub fn folder_typed(campaign: &Campaign) -> Result<PathBuf, FolderFault> {
 }
 
 pub fn folder_of(document: &CampaignDocument) -> Result<PathBuf, FolderFault> {
-    FolderChoice::of(document)?.current(&document.campaign)
+    folder_and_setting(document).map(|(path, _)| path)
+}
+
+/// Read the path and the words in the folder field from the same campaign file.
+pub fn folder_and_setting(document: &CampaignDocument) -> Result<(PathBuf, String), FolderFault> {
+    let (choice, name) = FolderChoice::of(document)?;
+    Ok((choice.current(&document.campaign)?, name))
 }
 
 /// Keep the choice when a drive is offline. A later scan only needs to check that path.
@@ -61,12 +67,15 @@ pub(crate) enum FolderChoice {
 }
 
 impl FolderChoice {
-    fn of(document: &CampaignDocument) -> Result<Self, String> {
+    fn of(document: &CampaignDocument) -> Result<(Self, String), String> {
         let entry = Entry::parse(&document.path, &document.text)?;
-        if !entry.fields.contains_key(FOLDER_FIELD) {
-            return Ok(Self::Default);
-        }
-        resolve(&document.campaign, &directory(&entry)?).map(Self::Selected)
+        let name = directory(&entry)?;
+        let choice = if entry.fields.contains_key(FOLDER_FIELD) {
+            Self::Selected(resolve(&document.campaign, &name)?)
+        } else {
+            Self::Default
+        };
+        Ok((choice, name))
     }
 
     pub(crate) fn for_templates(
@@ -78,9 +87,9 @@ impl FolderChoice {
             Err(CampaignReadError::Absent) if matches!(before, None | Some(Self::Default)) => {
                 Self::Default
             }
-            Ok(doc) => {
-                Self::of(doc).unwrap_or_else(|why| Self::Unreadable(format!("{}: {why}", doc.path)))
-            }
+            Ok(doc) => Self::of(doc)
+                .map(|(choice, _)| choice)
+                .unwrap_or_else(|why| Self::Unreadable(format!("{}: {why}", doc.path))),
             Err(why) => Self::Unreadable(why.message().to_owned()),
         }
     }

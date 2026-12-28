@@ -80,8 +80,8 @@ struct Fault {
     why: String,
     /// The campaign that its file gives. It waits while another campaign has its link.
     waits: Option<Campaign>,
-    /// A hidden file that could be this campaign's own until its ID is readable.
-    unidentified: Option<String>,
+    /// A file to check before assuming the campaign is missing.
+    file_to_check: Option<String>,
     /// The files of the folder at the last read that failed.
     seen: Option<u64>,
 }
@@ -1006,15 +1006,20 @@ impl Campaigns {
                     *campaign = document.campaign;
                 }
                 Err(error) => {
-                    let unidentified = folder.ok().and_then(|folder| {
-                        folder
-                            .other_campaigns
-                            .unidentified_file()
+                    let file_to_check = folder.ok().and_then(|folder| {
+                        // Use the file named by the failed read, even before a first good read.
+                        let own = folder
+                            .entries
+                            .iter()
+                            .find(|entry| entry.kind == "campaign" && entry.id == campaign.id);
+                        own.map(|entry| entry.path.as_str())
+                            .or_else(|| folder.other_campaigns.unidentified_file())
+                            .or_else(|| folder.errors.first().map(|error| error.path.as_str()))
                             .map(str::to_owned)
                     });
                     let fault = Fault {
                         why: format!("{}: {error}", campaign.path.display()),
-                        unidentified,
+                        file_to_check,
                         ..Default::default()
                     };
                     self.manifest_errors.insert(campaign.id, fault);
@@ -1126,10 +1131,14 @@ impl Campaigns {
         self.held_manifests.borrow().contains_key(&id)
     }
 
-    pub fn unidentified_manifest(&self, id: Uuid) -> Option<&str> {
+    pub fn checking_name(&self, id: Uuid) -> bool {
+        self.names.contains_key(&id)
+    }
+
+    pub fn file_to_check(&self, id: Uuid) -> Option<&str> {
         self.manifest_errors
             .get(&id)
-            .and_then(|fault| fault.unidentified.as_deref())
+            .and_then(|fault| fault.file_to_check.as_deref())
     }
 
     /// A replacement directory alone does not bring the campaign back.
@@ -1137,7 +1146,7 @@ impl Campaigns {
     pub fn manifest_missing(&self, campaign: &Campaign) -> bool {
         let files = self.held_manifests.borrow();
         let name = self
-            .unidentified_manifest(campaign.id)
+            .file_to_check(campaign.id)
             .or_else(|| files.get(&campaign.id).map(|(name, _)| name.as_str()))
             .unwrap_or("Campaign.md");
         matches!(campaign.path.join(name).try_exists(), Ok(false))
