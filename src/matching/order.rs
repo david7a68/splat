@@ -5,29 +5,68 @@ use std::ops::Range;
 use std::sync::Arc;
 
 #[derive(Clone, Default)]
-pub(crate) struct Order(Arc<[Range<u32>]>);
+pub(crate) struct Order(Arc<Positions>);
+
+/// The positions in display order and the last position of each consecutive run.
+/// A new file takes the next free position, wherever its name belongs in the list.
+#[derive(Clone, Default)]
+struct Positions {
+    rows: imbl::Vector<u32>,
+    ends: imbl::OrdSet<u32>,
+}
 
 impl Order {
     pub fn of(places: impl IntoIterator<Item = u32>) -> Self {
-        let mut runs = Vec::<Range<u32>>::new();
-        for place in places {
-            match runs.last_mut() {
-                Some(run) if run.end == place => run.end += 1,
-                _ => runs.push(place..place + 1),
+        let rows: imbl::Vector<_> = places.into_iter().collect();
+        let mut ends = imbl::OrdSet::new();
+        for (&at, &next) in rows.iter().zip(rows.iter().skip(1)) {
+            if next != at + 1 {
+                ends.insert(at);
             }
         }
-        Self(runs.into())
+        ends.extend(rows.back().copied());
+        Self(Arc::new(Positions { rows, ends }))
     }
 
-    pub fn runs(&self) -> &[Range<u32>] {
-        &self.0
+    pub fn rank(&self, compare: impl Fn(u32) -> std::cmp::Ordering) -> usize {
+        self.0
+            .rows
+            .binary_search_by(|&at| compare(at))
+            .unwrap_or_else(|at| at)
+    }
+
+    /// Insert a new position, greater than every old position. Only its predecessor
+    /// can stop or start a run. The following rows keep their positions.
+    pub fn insert_next(&mut self, at: u32, rank: usize) {
+        let order = Arc::make_mut(&mut self.0);
+        if rank > 0 {
+            let previous = order.rows[rank - 1];
+            if previous + 1 == at {
+                order.ends.remove(&previous);
+            } else {
+                order.ends.insert(previous);
+            }
+        }
+        order.ends.insert(at);
+        order.rows.insert(rank, at);
+    }
+
+    pub fn runs(&self) -> impl Iterator<Item = Range<u32>> + '_ {
+        let mut rank = 0;
+        std::iter::from_fn(move || {
+            let start = *self.0.rows.get(rank)?;
+            let last = *self.0.ends.get_next(&start)?;
+            let run = start..last + 1;
+            rank += run.len();
+            Some(run)
+        })
     }
 
     pub fn select(&self, found: RoaringBitmap) -> Ordered {
         let mut spans = Vec::new();
-        if self.0.len() > 1 {
+        if self.0.ends.len() > 1 {
             let mut row = 0;
-            for run in self.0.iter() {
+            for run in self.runs() {
                 let len = found.range_cardinality(run.clone()) as usize;
                 if len != 0 {
                     let before = found.range_cardinality(..run.start) as usize;
@@ -91,8 +130,7 @@ impl Ordered {
         } else {
             self.order
                 .runs()
-                .iter()
-                .find_map(|run| choices.range(run.clone()).next())?
+                .find_map(|run| choices.range(run).next())?
         };
         self.row_of(first)
     }

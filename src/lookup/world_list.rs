@@ -17,6 +17,7 @@ type Masks = imbl::OrdMap<GroupKey, Arc<RoaringBitmap>>;
 pub(super) struct Groups {
     types: Masks,
     folders: Masks,
+    paths: matching::Labels,
     dates: std::sync::OnceLock<Order>,
 }
 
@@ -45,6 +46,13 @@ impl Groups {
     pub(super) fn replace(&mut self, at: usize, old: Option<&Item>, item: &Item) {
         let old = old.filter(|item| item.in_world()).map(|item| &item.entry);
         let new = item.in_world().then_some(&item.entry);
+        let before = old.map(|e| &e.path);
+        let after = new.map(|e| &e.path);
+        if before != after {
+            let labels = |path: Option<&String>| path.map(|s| s.to_lowercase());
+            self.paths
+                .replace(at, labels(before).as_slice(), labels(after).as_slice());
+        }
         let at = number(at);
         let was = old.map(group);
         let now = new.map(group);
@@ -131,6 +139,18 @@ impl WorldRows {
 }
 
 impl ContentIndex {
+    /// A mentions filter searches every World title, alias and path in name order.
+    pub(super) fn mention_options(&self, words: &str) -> WorldRows {
+        let world = &self.tables.world_set;
+        let shown = if words.is_empty() {
+            world.clone()
+        } else {
+            let names = self.name_words.holding(words);
+            (names & world) | self.world_order.paths.holding(words)
+        };
+        self.in_name_order(shown)
+    }
+
     pub fn world_folder(&self, position: usize) -> GroupKey {
         folder(&self.items[position].entry)
     }

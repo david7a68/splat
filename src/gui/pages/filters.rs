@@ -5,13 +5,12 @@ use crate::gui::theme::{Density, XS};
 use crate::gui::{SplatRoot, icons};
 use crate::lookup::{
     ContentIndex,
-    filters::{Op, Query},
+    filters::{Found, Op, Query},
 };
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, IntoElement, ParentElement, Pixels,
     RenderOnce, Styled, Window, div,
 };
-use splat_content::matching::choices::Found;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -201,10 +200,7 @@ impl kit::PickerSource<SplatRoot> for Options {
 
     fn find(&self, root: &SplatRoot, words: &str) -> Self::Matches {
         let index = root.app.lookup.index()?;
-        Some((
-            index.filter_options(self.0).find(words, &[]),
-            words.to_owned(),
-        ))
+        Some((index.filter_options(self.0, words), words.to_owned()))
     }
 
     fn count(&self, matches: &Self::Matches) -> usize {
@@ -244,9 +240,7 @@ impl kit::PickerSource<SplatRoot> for Options {
             return None;
         }
         let key = index.filter_target(self.0, value)?;
-        index
-            .filter_options(self.0)
-            .position(&matches.as_ref()?.0, &key)
+        matches.as_ref()?.0.position(&index, key)
     }
 }
 

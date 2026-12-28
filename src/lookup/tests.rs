@@ -174,10 +174,12 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         let offered = choices.list.rows(&matches, 0..matches.len());
         all.insert(name.into(), format!("{offered:?}"));
     }
-    for op in [filters::Op::In, filters::Op::Type] {
-        let choices = index.filter_options(op);
-        let matches = choices.find("", &[]);
-        let offered = choices.rows(&matches, 0..matches.len());
+    for op in [filters::Op::In, filters::Op::Type, filters::Op::Mentions] {
+        let matches = index.filter_options(op, "");
+        let offered = matches.rows(index, 0..matches.len());
+        for (position, row) in offered.iter().enumerate() {
+            assert_eq!(matches.position(index, row.key), Some(position));
+        }
         let labels = offered.iter().map(|row| &row.words).collect::<Vec<_>>();
         all.insert(format!("filter {op:?}"), format!("{labels:?}"));
     }
@@ -392,9 +394,53 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
         check(&after, Facet::WorldType, "Location", count / 2, false);
         check(&moved, Facet::WorldType, "NPC", count / 2 - 1, false);
         check(&moved, Facet::WorldType, "Location", count / 2 + 1, true);
-        (visits, [status, moved_line, removed, added])
+
+        // Enter on Create in the link picker writes a plain file. Hold the earlier
+        // snapshot, including the lists and the private text index, across the addition.
+        moved.link_words();
+        moved.note_faults();
+        let path = "Notes/Oren Vale.md";
+        put(dir.path(), path, "# Oren Vale\n");
+        let rows = TABLE_ROWS.get();
+        let names = matching::NAMES_TESTED.get();
+        let checks = CHECK_VISITS.get();
+        let facts = FACT_NOTES.get();
+        let next = moved.followed(&[path.to_owned()].into()).unwrap();
+        let work = (
+            TABLE_ROWS.get() - rows,
+            matching::NAMES_TESTED.get() - names,
+            CHECK_VISITS.get() - checks,
+        );
+        assert_eq!(FACT_NOTES.get() - facts, 1);
+        assert_eq!(folders_walked(), walks);
+        assert_eq!(next.last_full_read, moved.last_full_read);
+        let new = next.at_path(path).unwrap();
+        assert_eq!(new, moved.items.len());
+        assert_eq!(next.changed_since(moved.generation()), None);
+        assert_eq!(next.added_since(moved.generation()), Some(new));
+        assert_eq!(next.added_since(after.generation()), None);
+        assert!(Arc::ptr_eq(&next.mention_matcher, &moved.mention_matcher));
+        assert!(Arc::ptr_eq(&next.world_lists, &moved.world_lists));
+        assert_eq!(next.world_pages().len(), count + 1);
+        assert_eq!(next.mentions_of(target), moved.mentions_of(target));
+        let op = filters::Op::Mentions;
+        assert_eq!(next.filter_target(op, "Oren Vale"), Some(new));
+        assert_eq!(moved.filter_target(op, "Oren Vale"), None);
+        assert_eq!(moved.world_pages().len(), count);
+        assert_eq!(moved.at_path(path), None);
+        assert_eq!(next.at_path(&format!("Keeper {middle}.md")), Some(at));
+        (visits, [status, moved_line, removed, added], work)
     });
-    let mentions = work.map(|(_, edits)| edits.map(|(mentions, _)| mentions));
+    let made = work.map(|(_, _, work)| work);
+    eprintln!(
+        "table rows, picker labels and World checks for one plain addition at 128 and 20,000: {made:?}"
+    );
+    assert!(
+        made.iter()
+            .all(|&(rows, labels, checks)| rows == 1 && labels < 128 && (1..128).contains(&checks)),
+        "work for one plain addition: {made:?}"
+    );
+    let mentions = work.map(|(_, edits, _)| edits.map(|(mentions, _)| mentions));
     eprintln!(
         "mention rows for status, text, removal and addition at 128 and 20,000: {mentions:?}"
     );
@@ -402,13 +448,13 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
         mentions.iter().flatten().all(|n| (1..128).contains(n)),
         "mention rows visited: {mentions:?}"
     );
-    let checks = work.map(|(_, edits)| edits.map(|(_, checks)| checks));
+    let checks = work.map(|(_, edits, _)| edits.map(|(_, checks)| checks));
     eprintln!("check rows for status, text, removal and addition at 128 and 20,000: {checks:?}");
     assert!(
         checks.iter().flatten().all(|n| (1..128).contains(n)),
         "World check rows visited: {checks:?}"
     );
-    let work = work.map(|(visits, _)| visits);
+    let work = work.map(|(visits, _, _)| visits);
     eprintln!("fact visits at 128 and 20,000: {work:?}");
     assert!(
         work.iter().all(|&n| (1..128).contains(&n)),
@@ -423,6 +469,13 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let key = "fen_book:creatures/bog-beast";
     let beast = creature("Bog Beast", &format!("splat_key: {key}\n"));
     put(shelf.path(), "Creatures/Bog Beast.md", &beast);
+    let scout = new_world("Esker", "  type: npc\n  part_of: ['[[Oren Vale]]']", "");
+    let scout_path = "NPCs/Esker.md";
+    put(
+        shelf.path(),
+        scout_path,
+        &scout.replace("Oren Vale", "Old Watch"),
+    );
     let mill =
         |body: &str| world_file(mill, "Old Mill", "  type: location\n  status: Ruined", body);
     let rook = |name: &str, fields: &str| {
@@ -511,6 +564,11 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let twin = |at: u128| world_file(Uuid::from_u128(7), &format!("Twin {at}"), "", "One id.\n");
     let wrong = "---\nsplat_schema: 2\nsplat_id: [\n---\n".into();
     let steps = [
+        (
+            "a package group appears",
+            "Notes/Oren Vale.md",
+            "# Oren Vale\n".into(),
+        ),
         ("words", play, told("Crossing", "- [ ] Find [[Lost Pier]].")),
         ("a title", play, told("Departure", "[[Rook]] left.")),
         (
@@ -574,6 +632,35 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         ("the note goes", "Copy.md", gone()),
         ("the note comes back", moved, lost),
         ("a new note", "Bay.md", bay("Bay")),
+        (
+            "a missing link resolves",
+            "Notes/Nobody Here.md",
+            "# Nobody Here\n".into(),
+        ),
+        (
+            "a note before the others",
+            "Notes/Ash 10.md",
+            "# Ash 10\n".into(),
+        ),
+        ("a note in the middle", "Notes/Ash 2.md", "# Ash 2\n".into()),
+        (
+            "a name collision",
+            "Notes/Sunstone.md",
+            "# Sunstone\n".into(),
+        ),
+        ("remove the collision", "Notes/Sunstone.md", gone()),
+        ("an alias collision", "Notes/Quay.md", "# Quay\n".into()),
+        (
+            "a place appears",
+            "Notes/Drowned Road.md",
+            "# Drowned Road\n".into(),
+        ),
+        ("a plain table", "Notes/Prices.md", good.into()),
+        (
+            "a plain note with properties",
+            "Notes/Jetty.md",
+            "---\naliases: [Ramp]\n---\n# Jetty\n".into(),
+        ),
         ("a move and an edit", "Bay.md", gone()),
         ("a move and an edit", "Cove.md", bay("Cove")),
         (
@@ -581,6 +668,9 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             old,
             mill("See [[Bay]] and [[Cove]].\n\n- [ ] Who left?\n"),
         ),
+        ("after a rename", "Notes/Zurra.md", "# Zurra\n".into()),
+        ("undo the addition", "Notes/Zurra.md", gone()),
+        ("make it again", "Notes/Zurra.md", "# Zurra\n".into()),
         ("two new files with one id", "Twin 1.md", twin(1)),
         ("two new files with one id", "Twin 2.md", twin(2)),
         ("one of the two goes", "Twin 2.md", gone()),
@@ -598,9 +688,18 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         ),
         ("one name goes", asked, "[[Zyrrith]] paid.\n".into()),
     ];
-    let words = "rook|mill|pier|quay|harbour|smugglers|docks|crossing|in:\"Old Mill\"|mentions:Ferry|type:npc|found|wolf|barrels|port|zyrrith|vesna";
+    let words = "rook|mill|pier|quay|harbour|smugglers|docks|crossing|in:\"Old Mill\"|mentions:Ferry|type:npc|found|wolf|barrels|port|zyrrith|vesna|ash|nobody|zurra|mentions:\"Nobody Here\"";
     let words: Vec<_> = words.split('|').collect();
     let mut index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    // Changing a package field cannot select that note for this campaign.
+    index.link_words();
+    assert_eq!(leads(&index, "Esker", None), "no Esker");
+    put(shelf.path(), scout_path, &scout);
+    let owner = crate::library::OwnerKey::Package(modules[0].id);
+    index = index
+        .follow_files(&[(owner, scout_path.to_owned())].into())
+        .unwrap();
+    assert_eq!(leads(&index, "Esker", None), "no Esker");
     for files in steps.chunk_by(|a, b| a.0 == b.0) {
         let what = files[0].0;
         for (_, path, text) in files {
@@ -622,12 +721,78 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             next.files_seen == fresh.files_seen,
             "{what}: the stamps follow"
         );
+        if what == "a missing link resolves" {
+            let id = world::note_id("Notes/Nobody Here.md");
+            assert_eq!(paths(&next, next.mentions_of(id)), [asked]);
+            let wanted = (std::cmp::Reverse(1), "Nobody Here".to_owned());
+            assert!(index.world_checks.requests().contains_key(&wanted));
+            assert!(!next.world_checks.requests().contains_key(&wanted));
+        }
+        if what == "a package group appears" {
+            let id = world::note_id("Notes/Oren Vale.md");
+            assert_eq!(names(&fresh, fresh.members(id).to_vec()), ["Esker"]);
+            assert_eq!(names(&next, next.members(id).to_vec()), ["Esker"]);
+            let at = next
+                .at_location(Folder::Package(modules[0].id), scout_path)
+                .unwrap();
+            assert_eq!(
+                next.groups_of(&next.items[at].entry),
+                [("Oren Vale".into(), next.position(id))]
+            );
+            // A campaign rename must not edit the package note.
+            assert!(index.linking_candidates("oren vale").is_empty());
+        }
+        let order = |index: &ContentIndex| {
+            let mut rows = vec![None; index.items.len()];
+            for (at, item) in index.items.iter().enumerate() {
+                let rank = index.place_in_order(at) as usize;
+                assert!(rows[rank].replace(item.entry.path.clone()).is_none());
+            }
+            rows
+        };
+        assert_eq!(order(&next), order(&fresh), "{what}: order of all names");
         let sources = next.loot_sources();
+        let added = next.added_since(index.generation());
+        match what {
+            "a new note"
+            | "a missing link resolves"
+            | "a note before the others"
+            | "a note in the middle"
+            | "after a rename"
+            | "make it again" => {
+                let at = added.expect("an unambiguous plain note follows the other positions");
+                assert_eq!(next.items[at].entry.path, files[0].1);
+                assert_eq!(at, index.items.len());
+                assert!(Arc::ptr_eq(&index.mention_matcher, &next.mention_matcher));
+                assert!(Arc::ptr_eq(&sources, &loot));
+                let names = next.changed_links(index.link_generation).unwrap();
+                assert!(names.contains(&next.items[at].lower));
+                assert!(names.contains(&next.items[at].entry.id.to_string()));
+            }
+            "a plain table" => {
+                assert_eq!(added, next.at_path("Notes/Prices.md"));
+                assert_eq!(sources.table("gems").unwrap().path, "Notes/Prices.md");
+                assert!(!Arc::ptr_eq(&sources, &loot));
+            }
+            _ => assert_eq!(added, None, "{what}: no single plain addition"),
+        }
         assert_eq!(
             sources,
             fresh.loot_sources(),
             "{what}: loot follows the file"
         );
+        if what == "a wanted note" {
+            let op = filters::Op::Mentions;
+            let pier = next.at_path(wet).unwrap();
+            for words in ["quay", "locations/lost pier.md"] {
+                assert!(index.filter_options(op, words).is_empty());
+                let found = next.filter_options(op, words);
+                assert_eq!(found.len(), 1);
+                assert_eq!(found.position(&next, pier), Some(0));
+                let row = op.rows(&next, &found, 0..1, words).pop().unwrap();
+                assert_eq!(row.value, "Lost Pier");
+            }
+        }
         match what {
             "words" | "a question" | "a status" | "a tag" => {
                 assert!(
@@ -642,6 +807,13 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             "a duplicate" => {
                 assert_eq!(sources.table("gems").unwrap().path, old);
                 assert!(sources.roll("gems").is_err());
+            }
+            "a name collision" => assert_ne!(sunstone_in(&loot).link, sunstone_in(&sources).link),
+            "an alias collision" => assert_eq!(next.named_items("quay").count(), 2),
+            "a place appears" => {
+                let at = next.at_path("Events/Storm.md").unwrap();
+                let place = next.at_path("Notes/Drowned Road.md").unwrap();
+                assert_eq!(next.place_of(next.items[at].entry.id), Some(place));
             }
             "the last table goes" => assert!(sources.table("gems").is_none()),
             "an item" => assert_ne!(sunstone_in(&sources).facts, sunstone_in(&loot).facts),

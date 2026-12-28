@@ -10,87 +10,93 @@ use splat::content::{Requirements, required_references};
 type NameOrder = (Vec<(String, u64)>, String, Uuid);
 
 /// What follows from the items alone.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Tables {
-    /// The name-order rank of each position. A followed file can break the order of the list.
-    pub order: Vec<u32>,
+    /// The relative order of the original positions stays fixed across additions.
+    pub order: Arc<[u32]>,
     pub by_name: matching::order::Order,
-    pub origins: BTreeMap<Origin, RoaringBitmap>,
+    pub origins: BTreeMap<Origin, Arc<RoaringBitmap>>,
     pub searched: RoaringBitmap,
     pub private: RoaringBitmap,
-    pub creature_set: RoaringBitmap,
-    pub unused_creatures: RoaringBitmap,
+    pub creature_set: Arc<RoaringBitmap>,
+    pub unused_creatures: Arc<RoaringBitmap>,
     pub linkable: RoaringBitmap,
-    pub key_files: HashMap<String, Vec<usize>>,
-    pub id_files: HashMap<Uuid, Vec<usize>>,
-    pub spells: Vec<usize>,
-    pub creatures: Vec<usize>,
+    pub key_files: imbl::HashMap<String, Vec<usize>>,
+    pub id_files: imbl::HashMap<Uuid, Vec<usize>>,
+    pub spells: imbl::Vector<usize>,
+    pub creatures: imbl::Vector<usize>,
     /// Every name, file name, path and alias, in lower case.
-    pub names: BTreeMap<String, Vec<usize>>,
+    pub names: imbl::OrdMap<String, Vec<usize>>,
     pub world: imbl::Vector<usize>,
     pub world_set: RoaringBitmap,
     /// What a search finds, by section.
-    pub sections: HashMap<presentation::Section, RoaringBitmap>,
+    pub sections: HashMap<presentation::Section, Arc<RoaringBitmap>>,
 }
 
 impl Tables {
+    fn add(&mut self, index: &ContentIndex, at: usize) {
+        let items = &index.items;
+        let item = &items[at];
+        #[cfg(test)]
+        TABLE_ROWS.set(TABLE_ROWS.get() + 1);
+        let entry = &item.entry;
+        match entry.kind.as_str() {
+            "spell" => self.spells.push_back(at),
+            "creature" => {
+                self.creatures.push_back(at);
+                Arc::make_mut(&mut self.creature_set).insert(at as u32);
+                if !index.usable_in_play(item) {
+                    Arc::make_mut(&mut self.unused_creatures).insert(at as u32);
+                }
+            }
+            _ => {}
+        }
+        Arc::make_mut(self.origins.entry(item.origin).or_default()).insert(at as u32);
+        if item.is_private() {
+            self.private.insert(at as u32);
+        }
+        if item.note_role() != Some(Role::Transcript) {
+            self.linkable.insert(at as u32);
+        }
+        if item.searched() {
+            self.searched.insert(at as u32);
+            Arc::make_mut(self.sections.entry(item.section).or_default()).insert(at as u32);
+        }
+        if item.in_world() {
+            self.world.push_back(at);
+            self.world_set.insert(at as u32);
+        }
+        let add = |files: &mut Vec<usize>| {
+            if !files
+                .iter()
+                .any(|&other| items[other].entry.path == entry.path)
+            {
+                files.push(at);
+            }
+        };
+        add(self.id_files.entry(entry.id).or_default());
+        if let Some(key) = &entry.key {
+            add(self.key_files.entry(key.clone()).or_default());
+        }
+        for name in links::names_of(entry) {
+            self.names.entry(name).or_default().push(at);
+        }
+    }
+
     pub(super) fn of(index: &ContentIndex) -> Self {
         let items = &index.items;
         let mut t = Self::default();
-        for (at, item) in items.iter().enumerate() {
-            let entry = &item.entry;
-            match entry.kind.as_str() {
-                "spell" => t.spells.push(at),
-                "creature" => {
-                    t.creatures.push(at);
-                    t.creature_set.insert(at as u32);
-                    if !index.usable_in_play(item) {
-                        t.unused_creatures.insert(at as u32);
-                    }
-                }
-                _ => {}
-            }
-            t.origins.entry(item.origin).or_default().insert(at as u32);
-            if item.is_private() {
-                t.private.insert(at as u32);
-            }
-            if item.note_role() != Some(Role::Transcript) {
-                t.linkable.insert(at as u32);
-            }
-            if item.searched() {
-                t.searched.insert(at as u32);
-                t.sections
-                    .entry(item.section)
-                    .or_default()
-                    .insert(at as u32);
-            }
-            if item.in_world() {
-                t.world.push_back(at);
-                t.world_set.insert(at as u32);
-            }
-            let add = |files: &mut Vec<usize>| {
-                if !files
-                    .iter()
-                    .any(|&other| items[other].entry.path == entry.path)
-                {
-                    files.push(at);
-                }
-            };
-            add(t.id_files.entry(entry.id).or_default());
-            if let Some(key) = &entry.key {
-                add(t.key_files.entry(key.clone()).or_default());
-            }
-            for name in links::names_of(entry) {
-                t.names.entry(name).or_default().push(at);
-            }
+        for at in 0..items.len() {
+            t.add(index, at);
         }
         let mut order: Vec<usize> = (0..items.len()).collect();
         order.sort_by_cached_key(|&at| items[at].name_order());
         t.by_name = matching::order::Order::of(order.iter().map(|&at| at as u32));
-        t.order = vec![0; order.len()];
+        let mut ranks = vec![0; order.len()];
         for (rank, at) in order.into_iter().enumerate() {
-            t.order[at] = rank as u32;
+            ranks[at] = rank as u32;
         }
+        t.order = ranks.into();
         t
     }
 }
@@ -819,7 +825,7 @@ impl ContentIndex {
             }
             if !kept {
                 moved.push(at);
-                if !item.is_note() {
+                if item.is_private() && !item.is_note() {
                     next.usable.as_mut()?.insert(item.entry.id);
                 }
             }
@@ -836,7 +842,12 @@ impl ContentIndex {
         }
         if in_place {
             read.retain(|&at| next.items[at].in_world());
-            next.change = (!regroup).then(|| (self.generation, read.into_iter().collect()));
+            next.change = (!regroup).then(|| {
+                (
+                    self.generation,
+                    WorldChange::Replaced(read.into_iter().collect()),
+                )
+            });
             if canvases {
                 // Each link to the canvas has another look now.
                 (next.change, next.link_generation) = (None, next.generation);
@@ -845,6 +856,13 @@ impl ContentIndex {
         }
         next.change = None;
         next.link_generation = next.generation;
+        if files.len() == 1
+            && let [at] = moved[..]
+            && at == self.items.len()
+            && let Some(names) = self.new_plain_names(&next.items[at])
+        {
+            return next.add_plain(self, at, names);
+        }
         next.tables = Arc::new(Tables::of(&next));
         // A second file with an id is a choice for the DM, which a load prepares.
         let alone = |&at: &usize| next.files_with_id(next.items[at].entry.id) == [at];
@@ -855,6 +873,70 @@ impl ContentIndex {
         pages.extend(read);
         next.connect(Some(self), Some(&pages));
         Some(next)
+    }
+
+    /// A new plain file adds no typed name to the mention matcher. If one of its
+    /// names already leads somewhere, the old target may need a different link.
+    fn new_plain_names(&self, item: &Item) -> Option<HashSet<String>> {
+        if !item.is_world_note() || !item.is_private() || item.properties.is_some() {
+            return None;
+        }
+        let entry = &item.entry;
+        let mut names = links::names_of(entry);
+        names.push(entry.id.to_string());
+        let taken = |name: &String| {
+            self.tables.names.contains_key(name)
+                || self.tables.key_files.contains_key(name)
+                || Uuid::parse_str(name).is_ok_and(|id| self.tables.id_files.contains_key(&id))
+        };
+        (!names.iter().any(taken)).then(|| names.into_iter().collect())
+    }
+
+    /// Keep every previous position. Only a source that can name this file
+    /// can gain a target or lose a missing-link warning.
+    fn add_plain(mut self, before: &Self, at: usize, names: HashSet<String>) -> Option<Self> {
+        let mut tables = (*before.tables).clone();
+        tables.add(&self, at);
+        let key = self.items[at].name_order();
+        let rank = tables
+            .by_name
+            .rank(|old| self.items[old as usize].name_order().cmp(&key));
+        tables.by_name.insert_next(number(at), rank);
+        self.tables = Arc::new(tables);
+
+        let pages = self.pages_that_name(before, &[at])?;
+        // The place tree, residents and group membership need a structural update.
+        let placed = |&page: &usize| {
+            let entry = &self.items[page].entry;
+            ["in", "home"]
+                .iter()
+                .any(|key| self.world_target(entry, key) == Some(at))
+                || world::link_values(entry, "part_of")
+                    .iter()
+                    .any(|v| self.world_value_target(v) == Some(at))
+        };
+        if pages.iter().any(placed) {
+            self.connect(Some(before), Some(&pages));
+            return Some(self);
+        }
+        self.change = Some((before.generation, WorldChange::Added(at)));
+        self.changed_links = Some((before.link_generation, Arc::new(names)));
+        if !self.items[at]
+            .entry
+            .body
+            .contains(splat::content::ROLLS_MARKER)
+        {
+            self.loot = before.loot.clone();
+        }
+        for page in pages {
+            let old = before
+                .items
+                .get(page)
+                .map(|item| before.sources_named(page, item))
+                .unwrap_or_default();
+            self.reconnect(page, old, page == at);
+        }
+        Some(self)
     }
 
     /// The notes whose words can lead to a note that moved, before or after.
@@ -1023,9 +1105,7 @@ impl ContentIndex {
             old.spelling(&mut self.spelling, false);
         }
         item.spelling(&mut self.spelling, true);
-        if item.is_private()
-            && let Some(words) = self.link_words.get_mut()
-        {
+        if let Some(words) = self.link_words.get_mut() {
             words.replace(at, |add| link_texts(&item, add));
         }
         if item.is_note() {
@@ -1082,14 +1162,21 @@ impl ContentIndex {
     /// A change that no other note's words can depend on.
     fn patch(&mut self, at: usize, item: Item, reordered: bool) {
         let before = self.sources_named(at, &self.items[at]);
+        self.put(at, item);
+        if self.items[at].indexed_body().is_none() {
+            self.reconnect(at, before, reordered);
+        }
+    }
+
+    /// Its old targets still have the same IDs, even if the words no longer lead there.
+    fn reconnect(&mut self, at: usize, before: BTreeMap<usize, Vec<Mention>>, reordered: bool) {
         let mut targets: Vec<usize> = before.into_keys().collect();
         let ids = targets.iter().map(|&at| self.items[at].entry.id).collect();
-        self.put(at, item);
         let item = self.items[at].clone();
-        if item.indexed_body().is_some() {
+        let outgoing = self.swap_mentions(at, ids);
+        if !item.has_mentions() {
             return;
         }
-        let outgoing = self.swap_mentions(at, ids);
         targets.extend(&outgoing);
         if item.entry.kind == "world" {
             let mut links = std::mem::take(&mut self.relationships);

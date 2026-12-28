@@ -3,7 +3,7 @@
 
 use super::ContentIndex;
 use crate::library::presentation::Section;
-use splat_content::matching::choices::{ChoiceRow, Found};
+use splat_content::matching::choices::{self, ChoiceRow};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,6 +243,53 @@ fn omit(raw: &str, clauses: &[Clause]) -> String {
     text
 }
 
+/// Place and type choices have their own groups. Mentions include every
+/// World note and keep the same natural name order as the World list.
+pub enum Found {
+    Places(choices::Found),
+    Types(choices::Found),
+    Mentions(super::WorldRows),
+}
+
+impl Found {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Places(found) | Self::Types(found) => found.len(),
+            Self::Mentions(rows) => rows.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn position(&self, index: &ContentIndex, key: usize) -> Option<usize> {
+        match self {
+            Self::Places(found) => index.world_lists.in_filter.position(found, &key),
+            Self::Types(found) => index.filter_types().position(found, &key),
+            Self::Mentions(rows) => rows.row_of(key),
+        }
+    }
+
+    pub(super) fn rows(&self, index: &ContentIndex, range: Range<usize>) -> Vec<ChoiceRow<usize>> {
+        match self {
+            Self::Places(found) => index.world_lists.in_filter.rows(found, range),
+            Self::Types(found) => index.filter_types().rows(found, range),
+            Self::Mentions(rows) => range
+                .filter_map(|row| {
+                    let (key, _) = rows.get(row)?;
+                    let words = super::WorldLists::label(index, key);
+                    Some(ChoiceRow {
+                        key,
+                        words,
+                        detail: None,
+                    })
+                })
+                .collect(),
+        }
+    }
+}
+
 pub struct Suggestion {
     pub label: String,
     pub detail: Option<String>,
@@ -258,9 +305,8 @@ impl Op {
         words: &str,
     ) -> Vec<Suggestion> {
         let lower = words.trim().to_lowercase();
-        index
-            .filter_options(self)
-            .rows(found, range)
+        found
+            .rows(index, range)
             .into_iter()
             .map(|row| self.choice(index, row, &lower))
             .collect()
