@@ -3031,6 +3031,41 @@ fn a_file_with_a_fault_stops_only_itself() {
     assert_eq!(bench.library.open_name(), Some("Torn"));
     assert_eq!(fs::read(bench.file("Bad.md")).unwrap(), NOT_TEXT);
 
+    // A full notice can confirm a missing package. A change to one
+    // World file cannot tell us whether the package has come back.
+    let modules = std::slice::from_ref(&bench.module);
+    let campaign = Some(&bench.campaign);
+    let root = &bench.module.path;
+    let away = bench.dir.path().join("offline");
+    fs::rename(root, &away).unwrap();
+    let offline = load_all(modules, campaign).unwrap();
+    let key = || Arc::clone(Catalogue::load(modules, campaign).unwrap().source_key());
+    let needs = |change| CatalogueRead::<()>::needed(None, offline.catalogue.as_ref(), &change);
+    let same = needs(CatalogueChange::All(key()));
+    assert!(needs(CatalogueChange::World {
+        from: key(),
+        files: vec![("Old.md".to_owned(), None)].into(),
+    }));
+    fs::write(root, "Not a folder").unwrap();
+    assert!(needs(CatalogueChange::All(key())), "different error");
+    fs::remove_file(root).unwrap();
+    // The folder can be read through a link, but the Library refuses
+    // to open notes through it. The folder key cannot confirm that result.
+    std::os::unix::fs::symlink(&away, root).unwrap();
+    let linked = load_all(modules, campaign).unwrap();
+    assert!(linked.catalogue.is_none());
+    assert!(
+        linked
+            .issues(None)
+            .rows
+            .iter()
+            .any(|row| row.words.contains("symbolic link"))
+    );
+    fs::remove_file(root).unwrap();
+    fs::rename(&away, root).unwrap();
+    assert!(needs(CatalogueChange::All(key())), "package returned");
+    assert!(!same, "the same missing folder needs no second read");
+
     // The DM moves the campaign folder and leaves a link in its place.
     let folder = bench.campaign.path.clone();
     fs::write(folder.join("Oath.md"), rule("Oath")).unwrap();

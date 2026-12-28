@@ -5606,7 +5606,7 @@ fn library_navigation() {
     // A broken picture index does not change which Guide a link can open.
     let art = folder.join("Art Index.md");
     let pictures = read(&art);
-    let art_error = |shell: &mut Shell| {
+    let has_issue = |shell: &mut Shell, message: &str| {
         shell.read_app(|app| {
             app.library
                 .loaded
@@ -5615,15 +5615,19 @@ fn library_navigation() {
                 .issues(app.lookup.index().as_ref())
                 .rows
                 .iter()
-                .any(|issue| issue.words.contains("Art Index.md: no JSON block"))
+                .any(|issue| issue.words.contains(message))
         })
     };
+    let art_error = |shell: &mut Shell| has_issue(shell, "Art Index.md: no JSON block");
     std::fs::write(&art, "No pictures yet.").unwrap();
-    edit(&mut shell, "\nBy cart.\n");
     // Encounters normally gets its first notice from Lookup. Let it read
     // the change now so the folder count below measures only repeat reads.
-    shell.update_app(|app| app.encounters.refresh_content(&app.campaigns, None));
-    assert!(shell.read_app(|app| app.encounters.is_read() && !app.encounters.busy()));
+    let edit_with_campaign = |shell: &mut Shell, words| {
+        edit(shell, words);
+        shell.update_app(|app| app.encounters.refresh_content(&app.campaigns, None));
+        assert!(shell.read_app(|app| app.encounters.is_read() && !app.encounters.busy()));
+    };
+    edit_with_campaign(&mut shell, "\nBy cart.\n");
     shell.expect_words("By cart.");
     assert!(art_error(&mut shell));
     ask(&mut shell);
@@ -5681,6 +5685,7 @@ fn library_navigation() {
     shell.capture("library-navigation__02-after-campaign-switch__1200x800");
 
     // The same packages also work with no campaign open.
+    let campaign = shell.campaign().id;
     shell.update_app(|app| app.campaigns.choose(None));
     assert!(shell.read_app(|app| app.campaigns.active_id().is_none()));
     search(&mut shell, "Routes");
@@ -5727,6 +5732,51 @@ fn library_navigation() {
         (first.folders, pending.folders, kept),
         (0, 0, true),
         "same package choices: {first:?}, {pending:?}"
+    );
+
+    // One package is offline while the DM edits a different one.
+    let hill = shell.home().join("Hill");
+    let away = shell.home().join("Away");
+    let module = crate::library::create_module(&hill, "Hill country", "hill").unwrap();
+    shell.update_app(|app| app.campaigns.register_module(module).unwrap());
+    let missing = |shell: &mut Shell| has_issue(shell, "Hill country:");
+    assert!(!missing(&mut shell));
+    std::fs::rename(&hill, &away).unwrap();
+    queued(&mut shell, "\nBy sledge.\n");
+    let waiting = crate::content::work::reads_in(&folder, || shell.show_page(Page::Library));
+    shell.expect_words("By sledge.");
+    assert!(missing(&mut shell));
+    std::fs::rename(&away, &hill).unwrap();
+    shell.reload_index(None);
+    assert!(!missing(&mut shell), "the package returned");
+
+    shell.update_app(|app| app.campaigns.choose(Some(campaign)));
+    assert_eq!(shell.campaign().id, campaign);
+    shell.show_page(Page::Library);
+    search(&mut shell, "Routes");
+    open_row(&mut shell, "Routes · ");
+    std::fs::rename(&hill, &away).unwrap();
+    edit_with_campaign(&mut shell, "\nOn foot.\n");
+    shell.expect_words("On foot.");
+    assert!(missing(&mut shell));
+    ask(&mut shell);
+    assert!(shell.has_target(north) && shell.has_target(south));
+    let before = shell.index_generation();
+    let current = crate::content::work::reads_in(&folder, || {
+        shell.update_app(|app| app.lookup.hold_reads = false);
+    });
+    shell.expect_index();
+    assert_ne!(shell.index_generation(), before);
+    assert!(missing(&mut shell));
+    assert_eq!(
+        (
+            waiting.folders,
+            current.folders,
+            shell.has_target(north),
+            shell.has_target(south)
+        ),
+        (0, 0, true, true),
+        "same missing package: {waiting:?}, {current:?}"
     );
 }
 
