@@ -575,6 +575,9 @@ impl Library {
         let (Some(source), Some(file)) = (self.unsaved_source(), self.open_file()) else {
             return;
         };
+        let source = Rc::new(RefCell::new(source));
+        self.discarded_drafts.retain(|old| old.strong_count() > 0);
+        self.discarded_drafts.push(Rc::downgrade(&source));
         self.did(
             draft_object(&file),
             Vec::new(),
@@ -582,7 +585,7 @@ impl Library {
             label,
             move |library, _| {
                 library
-                    .restore_source(source.clone())
+                    .restore_source(source.borrow().clone())
                     .ok_or_else(|| "Splat cannot find where this entry was.".into())
             },
         );

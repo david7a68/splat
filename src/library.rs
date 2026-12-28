@@ -43,6 +43,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    rc::Weak,
     sync::{Arc, mpsc},
 };
 use uuid::Uuid;
@@ -206,7 +207,7 @@ pub struct Library {
     new_file: Option<(PathBuf, bool)>,
     pub package: Packages,
     /// The removal result owns its list. Undo or the end of the visit releases it.
-    pub removal: std::rc::Weak<PackageRemoval>,
+    pub removal: Weak<PackageRemoval>,
     pub focus_new_name: bool,
     pub focus_package: Option<PackageFocus>,
 
@@ -217,6 +218,8 @@ pub struct Library {
     draft_origin: entry::DraftOrigin,
     /// The drafts that the DM left, by their files.
     left_drafts: std::collections::BTreeMap<FileId, recovery::Left>,
+    /// Each Undo owns its discarded draft until the action ends.
+    discarded_drafts: Vec<Weak<RefCell<recovery::Source>>>,
     /// The places of drafts that are saved or discarded.
     ended_drafts: Vec<recovery::Slot>,
     checkpoint: Option<recovery::Stamp>,
@@ -649,6 +652,9 @@ impl Library {
     fn accept(&mut self, loaded: Loaded, campaigns: &mut Campaigns) {
         for left in self.left_drafts.values_mut() {
             left.observe(&loaded);
+        }
+        for source in self.discarded_drafts.iter().filter_map(Weak::upgrade) {
+            source.borrow_mut().observe(&loaded);
         }
         for module in campaigns.modules().to_vec() {
             if let Some(name) = loaded.package_name(module.id)
