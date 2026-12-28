@@ -124,10 +124,10 @@ pub(crate) fn poll(root: &mut SplatRoot) {
         app.library.acts.refuse(error);
     }
     let changed = std::mem::take(&mut app.library.content_changed);
-    if changed != crate::lookup::Changed::Nothing {
+    if changed.refresh_campaign {
         app.campaign_content.refresh_destination();
     }
-    app.lookup.files_written(changed);
+    app.lookup.files_written(changed.files);
 }
 
 const SECTIONS_WIDTH: f32 = 900.;

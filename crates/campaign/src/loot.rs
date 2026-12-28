@@ -13,6 +13,68 @@ pub struct Item {
     pub facts: splat_content::content::creature_filter::Facets,
 }
 
+/// The link of a selectable item resolves to that item alone. Keep the source
+/// order for equal titles. A change to the item's words or facts keeps its place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ItemList {
+    order: Arc<Vec<String>>,
+    by_link: OrdMap<String, Arc<Item>>,
+}
+
+impl FromIterator<Item> for ItemList {
+    fn from_iter<I: IntoIterator<Item = Item>>(items: I) -> Self {
+        let mut order = Vec::new();
+        let mut by_link = OrdMap::new();
+        for item in items {
+            order.push(item.link.clone());
+            by_link.insert(item.link.clone(), Arc::new(item));
+        }
+        Self {
+            order: Arc::new(order),
+            by_link,
+        }
+    }
+}
+
+impl std::ops::Index<usize> for ItemList {
+    type Output = Item;
+    fn index(&self, at: usize) -> &Item {
+        &self.by_link[&self.order[at]]
+    }
+}
+
+impl ItemList {
+    pub fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Item> {
+        self.order.iter().map(|key| self.by_link[key].as_ref())
+    }
+
+    /// A picker can miss several saves. The map skips unchanged branches even
+    /// when the reader still has the snapshot from before the first save.
+    pub fn changes<'a>(&'a self, next: &'a Self) -> Option<Vec<(&'a Item, &'a Item)>> {
+        if !Arc::ptr_eq(&self.order, &next.order) {
+            return None;
+        }
+        self.by_link
+            .diff(&next.by_link)
+            .map(|diff| match diff {
+                imbl::ordmap::DiffItem::Update {
+                    old: (_, old),
+                    new: (_, new),
+                } => Some((old.as_ref(), new.as_ref())),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 /// One choice per key. Within a key, the first file by path wins even if its
 /// table is broken. Keep the other files in case the first one loses the key.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -126,10 +188,25 @@ impl std::ops::Index<usize> for Tables {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sources {
     pub tables: Tables,
-    pub items: Arc<Vec<Item>>,
+    pub items: Arc<ItemList>,
 }
 
 impl Sources {
+    /// A new link, name or owner needs the full list of choices again.
+    pub fn replace_item(&mut self, next: Item) -> Option<bool> {
+        let old = self.items.by_link.get(&next.link)?.as_ref();
+        if old.name != next.name || old.lower != next.lower || old.source != next.source {
+            return None;
+        }
+        if old == &next {
+            return Some(false);
+        }
+        Arc::make_mut(&mut self.items)
+            .by_link
+            .insert(next.link.clone(), Arc::new(next));
+        Some(true)
+    }
+
     /// When the caller supplies a priority order, keep the first table it gave for each key.
     pub fn tables_from<'a>(notes: impl IntoIterator<Item = (&'a str, &'a str)>) -> Tables {
         tables_in(notes).into_iter().collect()

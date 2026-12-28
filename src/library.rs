@@ -222,10 +222,16 @@ pub struct Library {
     checkpoint: Option<recovery::Stamp>,
 
     /// What other pages must read again.
-    pub content_changed: Changed,
+    pub content_changed: Writes,
     pub renamed: Option<(Uuid, String)>,
     pub asks: Vec<splat_content_ui::requests::Ask>,
     peek: Option<Peek>,
+}
+
+#[derive(Default)]
+pub struct Writes {
+    pub files: Changed,
+    pub refresh_campaign: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -385,7 +391,13 @@ impl Library {
     /// Files changed: read the notes again, here and on the other pages.
     fn wrote(&mut self) {
         self.stale = true;
-        self.content_changed = Changed::Everything;
+        self.record_write(Changed::Everything, Recheck::LibraryAndCampaign);
+    }
+
+    fn record_write(&mut self, files: Changed, check: Recheck) {
+        self.content_changed.files.add(files);
+        self.content_changed.refresh_campaign |=
+            self.stale || self.load_error.is_some() || check != Recheck::Neither;
     }
 
     /// Keep the result of new notes. Their Undo deletes them again, unless a roster uses one, and

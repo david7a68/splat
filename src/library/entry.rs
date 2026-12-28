@@ -952,6 +952,8 @@ impl Library {
                 return;
             }
             DiskChange::Changed(text) => {
+                // The file behind this draft can differ from what the catalogue checked.
+                self.stale = true;
                 self.rebase(at, note.over(note.owner.clone(), &note.path, text));
             }
             DiskChange::Moved { owner, path, text } => {
@@ -1006,11 +1008,14 @@ impl Library {
     }
 
     /// The draft goes on over this version of the file.
-    pub(super) fn rebase(&mut self, at: usize, note: Note) {
+    pub(super) fn rebase(&mut self, at: usize, note: Note) -> Recheck {
         self.parsed.take();
-        if let Some(loaded) = &mut self.loaded {
-            self.stale |= !loaded.set(at, note);
-        }
+        let Some(loaded) = &mut self.loaded else {
+            return Recheck::LibraryAndCampaign;
+        };
+        let check = loaded.set(at, note);
+        self.stale |= check == Recheck::LibraryAndCampaign;
+        check
     }
 
     pub fn save(&mut self) {
@@ -1085,7 +1090,7 @@ impl Library {
             .map(|before| (before.name.clone(), entry.name.clone()));
         let (id, package) = (old.owner.package_id(), entry.kind == "package");
         let text = self.draft.as_str().to_owned();
-        self.rebase(at, Note::from_entry(entry, text, old.owner.clone()));
+        let check = self.rebase(at, Note::from_entry(entry, text, old.owner.clone()));
         self.fields.saved(self.draft.shared());
         self.draft_origin = DraftOrigin::Catalogue;
         // A load that began before this write does not have it.
@@ -1104,7 +1109,7 @@ impl Library {
         self.missing_link = None;
         self.opened_by = OpenedBy::Link;
         let file = Changed::file(old.owner.key(), &old.path);
-        self.content_changed.add(file);
+        self.record_write(file, check);
     }
 
     fn offer_link_update(&mut self, path: &Path, old: String, new: String) {

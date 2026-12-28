@@ -29,7 +29,7 @@ pub(super) struct Tables {
     pub names: imbl::OrdMap<String, Vec<usize>>,
     pub world: imbl::Vector<usize>,
     pub world_set: RoaringBitmap,
-    /// World notes whose saved requirements are literal and resolved in this catalogue.
+    /// World notes and items whose saved requirements are literal and resolved here.
     /// Rebuilding the tables without a catalogue drops this evidence.
     literal_requirements: RoaringBitmap,
     /// What a search finds, by section.
@@ -91,7 +91,7 @@ impl Tables {
         let mut t = Self::default();
         for (at, item) in items.iter().enumerate() {
             t.add(index, at);
-            if item.in_world() && catalogue.is_some_and(|c| item.literal_requirements(c)) {
+            if catalogue.is_some_and(|c| item.literal_requirements(c)) {
                 t.literal_requirements.insert(at as u32);
             }
         }
@@ -112,6 +112,7 @@ impl Item {
     fn literal_requirements(&self, catalogue: &Catalogue) -> bool {
         if !self.is_private()
             || self.is_note()
+            || !matches!(self.entry.kind.as_str(), "world" | "item")
             || !self.entry.flags.is_empty()
             || !self.entry.fields.contains_key("splat_requires")
         {
@@ -949,26 +950,19 @@ impl ContentIndex {
         Some(next)
     }
 
-    /// The same links still reach the same items. Only the changed files can
-    /// supply different roll tables. A cold cache must stay private to its snapshot.
+    /// The same links still reach the same items. One private file can supply
+    /// both an item and roll tables. A cold cache stays private to its snapshot.
     fn follow_loot(&mut self, before: &Self, read: impl IntoIterator<Item = usize>) {
         self.loot = before.loot.clone();
         for at in read {
             let item = &self.items[at];
-            if item.entry.kind == "item" {
-                self.loot = Default::default();
-                return;
-            }
-            if !item.is_private() {
-                continue;
-            }
-            let old = before
-                .items
-                .get(at)
-                .map_or("", |old| old.entry.body.as_ref());
+            let previous = before.items.get(at);
+            let old = previous.map_or("", |old| old.entry.body.as_ref());
             let new = item.entry.body.as_ref();
             let marked = |body: &str| body.contains(splat::content::ROLLS_MARKER);
-            if old == new || !(marked(old) || marked(new)) {
+            let tables = item.is_private() && old != new && (marked(old) || marked(new));
+            let choice = item.entry.kind == "item";
+            if !choice && !tables {
                 continue;
             }
             let Some(sources) = self.loot.get() else {
@@ -976,7 +970,25 @@ impl ContentIndex {
                 return;
             };
             let mut sources = (**sources).clone();
-            if sources.tables.replace(&item.entry.path, old, new) {
+            let mut changed = false;
+            if choice {
+                let replacement = previous
+                    .filter(|old| {
+                        item.is_private()
+                            && old.entry.flags.is_empty()
+                            && item.entry.flags.is_empty()
+                            && crate::library::same_item_except_rarity(&old.entry, &item.entry)
+                    })
+                    .and_then(|_| self.loot_item(at))
+                    .and_then(|new| sources.replace_item(new));
+                let Some(replaced) = replacement else {
+                    self.loot = Default::default();
+                    return;
+                };
+                changed = replaced;
+            }
+            let changed_tables = tables && sources.tables.replace(&item.entry.path, old, new);
+            if changed || changed_tables {
                 self.loot = Arc::new(std::sync::OnceLock::from(Arc::new(sources)));
             }
         }
@@ -1086,7 +1098,7 @@ impl ContentIndex {
     }
 
     /// The tables keep the identity of each target. A later edit can have left it with a fault.
-    fn still_available(&self, at: usize, needs: &[Reference]) -> bool {
+    fn still_available(&self, at: usize, new: &Entry, needs: &[Reference]) -> bool {
         let ready = |need: &Reference| {
             self.position_of(need).is_some_and(|at| {
                 let target = &self.items[at];
@@ -1096,7 +1108,10 @@ impl ContentIndex {
                     && self.usable_in_play(target)
             })
         };
-        self.tables.literal_requirements.contains(at as u32) && needs.iter().all(ready)
+        let old = &self.items[at];
+        self.tables.literal_requirements.contains(at as u32)
+            && (old.in_world() || crate::library::same_item_except_rarity(&old.entry, new))
+            && needs.iter().all(ready)
     }
 
     /// The place of a changed file, and its new item. A file that is gone has none.
@@ -1178,7 +1193,7 @@ impl ContentIndex {
                 || explicit != old.and_then(|old| old.entry.fields.get("splat_requires"))
                 || entry.fields.values().any(has_link_mapping)
                 || explicit.is_some()
-                    && (!entry.flags.is_empty() || !self.still_available(at?, &needs))
+                    && (!entry.flags.is_empty() || !self.still_available(at?, &entry, &needs))
             {
                 return None;
             }

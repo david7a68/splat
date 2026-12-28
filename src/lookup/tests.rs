@@ -508,16 +508,21 @@ const GEMS: &str = "<!-- splat:rolls key=gems dice=1d2 -->\n\n| d2 | Gem |\n|---
 const STONE: &str = "Items/Sunstone.md";
 
 fn sunstone_text(id: Uuid, rarity: &str) -> String {
+    sunstone_with(id, rarity, "")
+}
+
+fn sunstone_with(id: Uuid, rarity: &str, body: &str) -> String {
     let fields = format!(
         "splat_id: {id}\nsplat_kind: item\nsplat_name: Sunstone\nsplat_item: {{category: wondrous_item, rarity: {rarity}}}\n"
     );
-    splat::content::formats::fixture(STONE, &fields, "").unwrap()
+    splat::content::formats::fixture(STONE, &fields, body).unwrap()
 }
 
 #[test]
 fn a_marked_table_edit_reuses_the_items_and_unrelated_notes() {
     use splat_campaign::roll_table::TABLE_BODIES;
     let counts = || (LOOT_CANDIDATES.replace(0), TABLE_BODIES.replace(0));
+    let mut item_work = Vec::new();
     let work = [128, 20_000].map(|count| {
         let (dir, campaign) = campaign_with(&[]);
         let path = "Lore/Gem prices.md";
@@ -534,7 +539,8 @@ fn a_marked_table_edit_reuses_the_items_and_unrelated_notes() {
             let text = GEMS.replace("gems", &format!("gem{n}"));
             put(dir.path(), &format!("Notes/Price {n}.md"), &text);
         }
-        put(dir.path(), STONE, &sunstone_text(Uuid::new_v4(), "rare"));
+        let stone = Uuid::new_v4();
+        put(dir.path(), STONE, &sunstone_text(stone, "rare"));
         let mut index = load(&campaign);
         counts();
         let original = index.loot_sources();
@@ -558,19 +564,57 @@ fn a_marked_table_edit_reuses_the_items_and_unrelated_notes() {
             (
                 followed,
                 request,
-                original.items.as_ptr() == sources.items.as_ptr(),
+                Arc::ptr_eq(&original.items, &sources.items),
             )
         });
         assert!(
             index.loot_sources() == load(&campaign).loot_sources(),
             "all {count} tables"
         );
+        let previous = index.loot_sources();
+        let marked = GEMS.replace("gems", "stone");
+        let revised = marked.replace("Opal", "Pearl");
+        let mut kept = previous.clone();
+        for (rarity, words, result) in [
+            ("rare", format!("Gold.\n\n{marked}"), "Opal"),
+            ("rare", format!("Silver.\n\n{revised}"), "Pearl"),
+            ("uncommon", format!("Silver.\n\n{revised}"), "Pearl"),
+        ] {
+            put(dir.path(), STONE, &sunstone_with(stone, rarity, &words));
+            counts();
+            let next = index.followed(&[STONE.to_owned()].into()).unwrap();
+            let follow = counts();
+            let sources = next.loot_sources();
+            let request = counts();
+            eprintln!(
+                "{count} marked notes, item {rarity} and {result}, candidates and bodies on follow {follow:?}, request {request:?}"
+            );
+            item_work.push((follow, request));
+            assert_eq!(sources.table("stone").unwrap().linked_words(2), Some(result));
+            assert_eq!(sources.table("gems").unwrap().linked_words(2), Some("Amber"));
+            assert!(previous.table("stone").is_none());
+            assert!(Arc::ptr_eq(&index.loot_sources(), &kept));
+            if result == "Pearl" && rarity == "rare" {
+                assert_eq!(kept.table("stone").unwrap().linked_words(2), Some("Opal"));
+            }
+            kept = sources;
+            index = next;
+        }
+        assert!(kept == load(&campaign).loot_sources(), "item with a table");
         eprintln!(
             "{count} marked notes, candidates and bodies at load {cold:?}, \
              then follow, request and shared items for prose and cell {work:?}"
         );
         work
     });
+    assert_eq!(item_work.len(), 6);
+    for (follow, request) in item_work {
+        assert_eq!(request, (0, 0), "one private item must not rescan loot");
+        assert!(
+            follow.0 <= 1 && follow.1 <= 2,
+            "one changed item: {follow:?}"
+        );
+    }
     for (follow, request, shared) in work.into_iter().flatten() {
         assert_eq!(request, (0, 0), "one table edit must not rescan loot");
         assert!(
@@ -850,9 +894,23 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let words = "rook|mill|pier|quay|harbour|smugglers|docks|crossing|in:\"Old Mill\"|mentions:Ferry|type:npc|found|wolf|barrels|port|zyrrith|vesna|ash|nobody|zurra|mentions:\"Nobody Here\"";
     let words: Vec<_> = words.split('|').collect();
     let cold = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    put(dir.path(), stone, &sunstone("uncommon"));
+    let with_item = cold.followed(&[stone.to_owned()].into()).unwrap();
+    put(dir.path(), stone, &sunstone("rare"));
     put(dir.path(), port, &harbour(one, good));
     let with_table = cold.followed(&[port.to_owned()].into()).unwrap();
     assert!(with_table.loot_sources().table("gems").is_some());
+    let rarity = |index: &ContentIndex| {
+        let sources = index.loot_sources();
+        sunstone_in(&sources)
+            .facts
+            .values(creature_filter::Facet::Rarity)
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(rarity(&with_item), "Uncommon");
+    assert_eq!(rarity(&cold), "Rare");
     assert!(cold.loot_sources().table("gems").is_none());
     put(dir.path(), port, &harbour(one, docks));
     let mut index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
@@ -966,9 +1024,8 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
                 | "both go"
                 | "a plain table"
         ) {
-            assert_eq!(
-                sources.items.as_ptr(),
-                loot.items.as_ptr(),
+            assert!(
+                Arc::ptr_eq(&sources.items, &loot.items),
                 "{what}: keep the item choices"
             );
         }
@@ -4189,13 +4246,13 @@ fn a_world_note_that_requires_an_entry_by_name_can_be_renamed() {
         let fields = format!("type: location\nrequires: {requires}");
         world_file(id, "Kennel", &fields, body)
     };
-    let check = |before: &ContentIndex, text: &str, full: bool| {
+    let check_file = |before: &ContentIndex, file: &str, text: &str, full: bool| {
         use splat::content::work::folders_walked;
         let words = ["kennel", "dog", "quiet", "hound"];
         let kept = facts(before, &words);
-        put(dir.path(), "Kennel.md", text);
+        put(dir.path(), file, text);
         let walks = folders_walked();
-        let after = before.followed(&["Kennel.md".into()].into()).unwrap();
+        let after = before.followed(&[file.into()].into()).unwrap();
         let walked = folders_walked() - walks;
         let fresh = load();
         assert_eq!(facts(&after, &words), facts(&fresh, &words), "{text}");
@@ -4208,6 +4265,8 @@ fn a_world_note_that_requires_an_entry_by_name_can_be_renamed() {
         after
     };
 
+    let check =
+        |before: &ContentIndex, text: &str, full| check_file(before, "Kennel.md", text, full);
     // World resolves a bare name. A mapped link keeps its stored ID even if the name differs.
     let by_name = note("['[[Ash Hound]]']", "Quiet now.");
     let named = check(&index, &by_name, true);
@@ -4291,4 +4350,24 @@ fn a_world_note_that_requires_an_entry_by_name_can_be_renamed() {
 
     let edited = check(&load(), &quiet, false);
     check(&edited, &note(&literal, "The dog sleeps."), false);
+
+    // A private item also keeps the literal ID and package key. A subsequent fault
+    // on the required creature invalidates the catalogue's earlier answer.
+    let stone = "Items/Hound Stone.md";
+    let stone_id = Uuid::new_v4();
+    let item = |rarity: &str| {
+        let fields = format!(
+            "splat_id: {stone_id}\nsplat_kind: item\nsplat_name: Hound Stone\n\
+             splat_item: {{category: wondrous_item, rarity: {rarity}}}\nsplat_requires: {literal}\n"
+        );
+        splat::content::formats::fixture(stone, &fields, "").unwrap()
+    };
+    put(dir.path(), stone, &item("rare"));
+    let valid = load();
+    put(dir.path(), path, &fault);
+    let broken = valid.followed(&[path.into()].into()).unwrap();
+    assert_eq!(broken.last_full_read, valid.last_full_read);
+    check_file(&broken, stone, &item("uncommon"), true);
+    put(dir.path(), path, &dog);
+    check_file(&load(), stone, &item("rare"), false);
 }
