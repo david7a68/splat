@@ -323,11 +323,13 @@ fn plain_evening_states() {
     let frame = shell.expect_bounds("Note text", "the note's frame");
     assert!(drawn.top() >= frame.top() && drawn.bottom() <= frame.bottom());
     // A sync edits the same file, then leaves two files with its ID.
-    let path = shell.read_app(|app| {
+    let (path, id) = shell.read_app(|app| {
         let runs = app.encounters.saved_runs();
         let run = runs.iter().find(|row| row.encounter == PLAIN_PLAYED);
-        run.unwrap().path.clone()
+        let run = run.unwrap();
+        (run.path.clone(), run.id.unwrap().to_string())
     });
+    let name = path.file_name().unwrap().to_string_lossy();
     let read = fs::read(&path).unwrap();
     let mut file: serde_json::Value = serde_json::from_slice(&read).unwrap();
     let rows = file["state"]["participants"].as_array_mut().unwrap();
@@ -341,12 +343,23 @@ fn plain_evening_states() {
     shell.update_app(|app| app.check_files());
     // `Add rewards` showed its block in the note. The key shows the plan again.
     shell.press("ctrl-shift-e ctrl-shift-e");
-    shell.expect_contains("Several files use run");
-    shell.resize(1920., 1080.);
+    shell.expect_contains(&format!("Several files use fight ID {id}:"));
     let ink = crate::gui::theme::colors().result;
-    shell.capture_message("plain-evening__05-two-saves", ink.warning, |line| {
-        line.contains("Several files use run") && line.contains("Twin.json")
+    let warning = |shell: &mut Shell, step: &str, matches: &dyn Fn(&str) -> bool| {
+        for (width, height) in [SMALL, (1200., 800.), (1920., 1080.)] {
+            shell.resize(width, height);
+            shell.capture_message(step, ink.warning, matches);
+            shell.expect_words("Party won, round 1");
+        }
+    };
+    warning(&mut shell, "plain-evening__05-two-saves", &|line| {
+        line.starts_with("Several files use ")
+            && line.contains(&format!("{id}:"))
+            && line.contains(name.as_ref())
+            && line.contains("Twin.json")
+            && line.ends_with("Keep one file for this fight.")
     });
+    shell.expect_no_target("Whole run", "two saves have this ID");
 
     // List one file, then change it between listing and opening the row.
     shell.click(PLAIN_PLAYED);
@@ -363,18 +376,22 @@ fn plain_evening_states() {
     shell.settle();
     fs::remove_file(&path).unwrap();
     shell.click(PLAIN_PLAYED);
-    let name = path.file_name().unwrap().to_string_lossy();
     let why = format!("Splat cannot find {name}. It was moved or deleted outside Splat.");
     shell.capture_message("plain-evening__07-gone", ink.error, |line| {
         line.contains(&why)
     });
     shell.update_app(|app| app.check_files());
-    shell.capture_message("plain-evening__08-no-save", ink.warning, |line| {
-        line.contains("was not found in")
+    shell.settle();
+    let folder = path.parent().unwrap().display().to_string();
+    shell.expect_words(&format!(
+        "Splat found no readable file for fight {id} in {folder}. Put the file back, repair it or restore it from a backup. Then press F5."
+    ));
+    warning(&mut shell, "plain-evening__08-no-save", &|line| {
+        line.contains(&id) && line.contains(&folder)
     });
     shell.expect_no_target("Whole run", "no save has this ID");
     fs::write(&path, read).unwrap();
-    shell.update_app(|app| app.check_files());
+    shell.press("f5");
     assert!(hp(&mut shell, "58"), "repair brings back the fight");
     shell.expect_unclipped("Whole run");
 }

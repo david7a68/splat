@@ -1541,10 +1541,24 @@ fn the_page_of_a_run_adds_rewards_to_a_closed_note() {
     fs::remove_file(&copy).unwrap();
     fights.page.it.refresh();
     let run = run_file(&fights.runs, fights.ids[0]);
-    fs::copy(run, fights.runs.join("copy.json")).unwrap();
+    fs::copy(&run, fights.runs.join("copy.json")).unwrap();
     fights.press(&add);
     assert!(fights.shown().unwrap().notice.is_some());
+    let why = fights.shown().unwrap().notice.unwrap();
+    let id = fights.ids[0];
+    assert!(why.starts_with(&format!(
+        "Rewards for “Bridge” not added. Splat cannot read the saved fight, so its rewards are not known. Several files use fight ID {id}:"
+    )));
+    assert_eq!(fights.page.file(0), before);
     fs::remove_file(fights.runs.join("copy.json")).unwrap();
+    let saved = fs::read(&run).unwrap();
+    fs::write(&run, b"{").unwrap();
+    fights.press(&add);
+    let why = fights.shown().unwrap().notice.unwrap();
+    assert!(why.contains(&format!("no readable file for fight {id}")));
+    assert!(why.contains("repair it or restore it from a backup"));
+    assert_eq!(fights.page.file(0), before);
+    fs::write(&run, saved).unwrap();
     let mut outside = Book::default();
     outside.open(Some(fights.page.dir.path()));
     outside.edit_event(&fights.events[0], |event| event.move_run_to(other));
