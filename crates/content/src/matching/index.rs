@@ -4,7 +4,7 @@ use super::names::Columns;
 use super::postings::took;
 use super::shelf::{Form, Texts};
 use super::{Labels, fts::Vocabulary, words};
-pub use body::BodyIndex;
+pub use body::{BodyIndex, LiteralWordIndex, LiteralWords};
 use imbl::{OrdMap, Vector};
 use roaring::{MultiOps, RoaringBitmap};
 use rustc_hash::{FxHashMap, FxHashSet};

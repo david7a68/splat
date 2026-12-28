@@ -2,7 +2,7 @@
 //! through renames and renumbering. The list alone decides the display order.
 use super::Note;
 use crate::matching::{
-    Columns, Labels,
+    Columns, Labels, LiteralWordIndex, LiteralWords,
     order::{Order, Ordered},
     shelf::RoaringBitmap,
     words,
@@ -87,7 +87,7 @@ impl Matches {
 #[derive(Default)]
 struct Session {
     position: u32,
-    files: HashMap<PathBuf, (usize, String)>,
+    files: HashMap<PathBuf, (usize, LiteralWords)>,
     vacant: Vec<usize>,
 }
 
@@ -101,9 +101,9 @@ pub(super) struct Search {
     numbers: HashMap<u32, RoaringBitmap>,
     names: Labels,
     dates: Columns,
-    copies: Vec<Columns>,
+    copies: Vec<LiteralWordIndex>,
     /// A new session gets its position once the folder is in order.
-    added: Vec<(Uuid, PathBuf, String)>,
+    added: Vec<(Uuid, PathBuf, LiteralWords)>,
 }
 
 impl Search {
@@ -116,15 +116,14 @@ impl Search {
             return;
         };
         if let Some((copy, old)) = session.files.remove(path) {
-            self.copies[copy].replace(session.position as usize, &old, "");
+            self.copies[copy].replace(session.position, &old, &LiteralWords::default());
             session.vacant.push(copy);
         }
     }
 
     pub(super) fn put(&mut self, path: &Path, note: &Note, body: &str) {
         let text = format!("{}\n{}\n{body}", note.label(), note.date).to_lowercase();
-        let terms: std::collections::BTreeSet<_> = words(&text).collect();
-        let text = Vec::from_iter(terms).join(" ");
+        let text = LiteralWords::new(&text);
         if self.sessions.contains_key(&note.id) {
             self.index_file(note.id, path.to_owned(), text);
         } else {
@@ -132,17 +131,19 @@ impl Search {
         }
     }
 
-    fn index_file(&mut self, id: Uuid, path: PathBuf, text: String) {
+    fn index_file(&mut self, id: Uuid, path: PathBuf, text: LiteralWords) {
         let session = self.sessions.get_mut(&id).expect("a listed note");
         let next = session.files.len();
-        let (copy, old) = session
-            .files
-            .entry(path)
-            .or_insert_with(|| (session.vacant.pop().unwrap_or(next), String::new()));
+        let (copy, old) = session.files.entry(path).or_insert_with(|| {
+            (
+                session.vacant.pop().unwrap_or(next),
+                LiteralWords::default(),
+            )
+        });
         if *copy == self.copies.len() {
-            self.copies.push(Columns::default());
+            self.copies.push(LiteralWordIndex::default());
         }
-        self.copies[*copy].replace(session.position as usize, old, &text);
+        self.copies[*copy].replace(session.position, old, &text);
         *old = text;
     }
 
@@ -233,9 +234,11 @@ impl Search {
         };
         let mut found = RoaringBitmap::new();
         for copy in &self.copies {
-            if let Some(rows) = copy.holding_each(parts.iter().copied()) {
-                found |= rows;
+            let mut rows = copy.holding(first);
+            for &part in rest {
+                rows &= copy.holding(part);
             }
+            found |= rows;
         }
         if found.is_empty() {
             return matches;

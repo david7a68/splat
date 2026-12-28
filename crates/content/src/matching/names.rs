@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
+    /// Column lookups include work that never visits an individual name.
+    pub static COLUMN_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static NAMES_TESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -69,7 +71,11 @@ impl Columns {
         words
             .bytes()
             .enumerate()
-            .map(|(n, byte)| self.0.get(&(byte, offset + n)).map(Arc::as_ref).ok_or(()))
+            .map(|(n, byte)| {
+                #[cfg(any(test, feature = "test-support"))]
+                COLUMN_LOOKUPS.set(COLUMN_LOOKUPS.get() + 1);
+                self.0.get(&(byte, offset + n)).map(Arc::as_ref).ok_or(())
+            })
             .intersection()
             .unwrap_or_default()
     }
