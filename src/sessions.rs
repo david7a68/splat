@@ -2546,6 +2546,33 @@ mod tests {
         folder.scan(dir.path(), later());
         assert!(found(&folder, "stars").is_empty());
         assert_eq!(found(&folder, "dawn1"), [ids[1]]);
+
+        // Many different words in a file need only the offsets within a word.
+        use crate::matching::{COLUMN_LOOKUPS, POSTINGS_READ};
+        let places: String = (0..512).map(|n| format!("landing{n} ")).collect();
+        let text = format!("{places}Étoile du nord. 18942. {}", "ab".repeat(80));
+        fs::write(
+            path(4),
+            file_of(ids[1], "Midnight").replace("Words.", &text),
+        )
+        .unwrap();
+        folder.scan(dir.path(), later());
+        let before = COLUMN_LOOKUPS.get();
+        assert_eq!(found(&folder, "nord"), [ids[1]]);
+        let lookups = COLUMN_LOOKUPS.get() - before;
+        let before = POSTINGS_READ.get();
+        assert_eq!(found(&folder, "n"), [ids[0], ids[1], quiet]);
+        let lists = POSTINGS_READ.get() - before;
+        assert_eq!(found(&folder, "é"), [ids[1]]);
+        assert_eq!(found(&folder, "éto 894 894"), [ids[1]]);
+        assert_eq!(found(&folder, &"ba".repeat(48)), [ids[1]]);
+        assert!(found(&folder, "nord dawn1").is_empty());
+        fs::write(path(4), file_of(quiet, "Watchtower")).unwrap();
+        folder.read_checked(&path(4), later());
+        assert!(found(&folder, "nord").is_empty());
+        assert_eq!(found(&folder, "watchtower"), [quiet]);
+        assert!((1..=256).contains(&lookups), "{lookups} column lookups");
+        assert_eq!(lists, 2, "one list for each copy slot");
     }
 
     /// As the form saves them.

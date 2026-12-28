@@ -6,13 +6,13 @@ mod labels;
 mod names;
 mod postings;
 pub mod shelf;
-pub use index::{BodyIndex, LiteralIndex, SearchIndex};
+pub use index::{BodyIndex, LiteralIndex, LiteralWordIndex, LiteralWords, SearchIndex};
 #[cfg(any(test, feature = "test-support"))]
 pub use index::{DOCUMENTS_TOKENISED, LINE_LOOKUPS};
 pub use labels::Labels;
-pub use names::{Columns, KeyedNames, NameList, Shown};
 #[cfg(any(test, feature = "test-support"))]
-pub use names::{NAMES_INDEXED, NAMES_TESTED};
+pub use names::{COLUMN_LOOKUPS, NAMES_INDEXED, NAMES_TESTED};
+pub use names::{Columns, KeyedNames, NameList, Shown};
 #[cfg(any(test, feature = "test-support"))]
 pub use postings::POSTINGS_READ;
 
