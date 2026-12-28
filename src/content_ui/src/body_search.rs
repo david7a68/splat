@@ -282,7 +282,7 @@ pub(crate) struct Bodies {
     sources: Arc<[Loaded]>,
     changed: imbl::HashMap<usize, usize>,
     positions: imbl::Vector<usize>,
-    edits: crate::matching::SearchIndex,
+    edits: crate::matching::BodyIndex,
 }
 
 fn searchable(entry: &Entry) -> bool {

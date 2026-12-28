@@ -131,7 +131,7 @@ impl Catalogue {
                         add(&text.to_lowercase());
                     }
                 }),
-                facts: FactIndex::for_search(
+                facts: FactIndex::new(
                     order
                         .iter()
                         .enumerate()

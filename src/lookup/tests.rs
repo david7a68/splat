@@ -259,6 +259,12 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
         let before = load(&campaign);
         let path = format!("Keeper {middle}.md");
         let at = before.at_path(&path).unwrap();
+        // Keep a broad result open while its status and one tag change.
+        let mut missing = Filter::default();
+        missing.toggle(Facet::WorldStatus, "Missing");
+        let original = before.world_found("", &missing).0;
+        assert_eq!(original.len(), count as u64);
+        assert!(original.contains(number(at)));
         put(dir.path(), &path, &note(middle, "Found", "bridge"));
         let walks = folders_walked();
         let notes = FACT_NOTES.get();
@@ -293,10 +299,19 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
             );
             let mut filter = Filter::default();
             filter.toggle(facet, value);
+            let visits = FACT_VISITS.get();
+            let places = matching::POSTINGS_READ.get();
             let (found, _) = index.world_found("", &filter);
             assert_eq!(found.len(), expected as u64, "{value}");
             assert_eq!(found.contains(number(at)), includes, "{value}");
+            if facet == Facet::WorldType {
+                let words = format!("type:{value} ke");
+                assert_eq!(index.world_found(&words, &Filter::default()).0, found);
+            }
+            let cost = (matching::POSTINGS_READ.get() - places, FACT_VISITS.get() - visits);
+            assert_eq!(cost, (0, 0), "positions and facts read for {value} at {count}");
         };
+        assert_eq!(before.world_found("", &missing).0, original);
         for (index, changed) in [(&before, false), (&after, true)] {
             let n = usize::from(changed);
             check(index, Facet::WorldType, "NPC", count / 2, true);
@@ -1495,6 +1510,27 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
         found.retain(|&at| index.items[at].is_private());
         found
     };
+    for words in ["size:medium", "cr:1-3 size:medium", "class:wizard level:1"] {
+        let facts = Asked::read(words).facts;
+        let rows = index.tables.searched.iter().map(|at| at as usize);
+        let expected: Vec<_> = rows
+            .filter(|&at| facts.accepts_facts(index.facets[at].as_ref()))
+            .collect();
+        assert!(!expected.is_empty(), "{words}");
+        matching::POSTINGS_READ.set(0);
+        creature_filter::FACT_VISITS.set(0);
+        let mut found = index.search(words);
+        found.sort_unstable();
+        assert_eq!(found, expected, "{words}");
+        assert_eq!(
+            (
+                matching::POSTINGS_READ.get(),
+                creature_filter::FACT_VISITS.get()
+            ),
+            (0, 0),
+            "positions and facts read for {words}"
+        );
+    }
     let texts = read_alone(&index);
     let faults = "smuglers|wintr wolf|potoin of healng|cafe|spells";
     for query in faults.split('|') {
@@ -2504,10 +2540,24 @@ fn common_session_headings_need_only_the_shown_rows() {
 fn a_common_name_needs_only_the_shown_rows_in_lookup() {
     use crate::content::work::{EntryWork, entry_work_done};
     use crate::matching::POSTINGS_READ;
+    // A long note in twenty. The same search reaches notes and written sessions.
+    let detail = (0..512)
+        .map(|n| format!("crossing{n} "))
+        .collect::<String>();
+    let extra = |at: usize| {
+        if at.is_multiple_of(20) {
+            detail.as_str()
+        } else {
+            ""
+        }
+    };
     let costs = [5_000, 20_000].map(|size| {
         let items = (0..size).map(|at| {
             let name = format!("Mimic meeting {at}");
-            let body = format!("## Meeting [Moon] {at}\n\n## Mooring\n\nThe {name} was here.\n");
+            let body = format!(
+                "## Meeting [Moon] {at}\n\n## Mooring\n\n{}The {name} was here with the party.\n",
+                extra(at)
+            );
             let entry = world::note_entry(&format!("{name}.md"), &name, body.clone());
             Arc::new(Item {
                 note: Some((Role::World, None)),
@@ -2520,8 +2570,13 @@ fn a_common_name_needs_only_the_shown_rows_in_lookup() {
         };
         index.tables = Arc::new(load::Tables::of(&index, None));
         index.index_words();
-        let written =
-            (0..size / 10).map(|at| written(at as u128, &format!("Mimic meeting {at}"), ""));
+        let written = (0..size / 10).map(|at| {
+            written(
+                at as u128,
+                &format!("Mimic meeting {at}"),
+                &format!("{}The party came.", extra(at)),
+            )
+        });
         let mut lookup = Lookup {
             open: true,
             index: Some(Arc::new(index)),
@@ -2649,7 +2704,47 @@ fn a_common_name_needs_only_the_shown_rows_in_lookup() {
             eprintln!("Lookup {size} {words}: {cost:?} in {elapsed:?}");
             cost
         });
-        [typed.as_slice(), corrected.as_slice()].concat()
+
+        // These words occur only in prose or in the second heading. An
+        // entry, a heading and a written session have different positions.
+        let prose = ["par", "party", "moori"].map(|words| {
+            POSTINGS_READ.set(0);
+            let before = entry_work_done();
+            lookup.set_query(words);
+            let heading = words == "moori";
+            let count = if heading { 2 * size } else { size + size / 10 };
+            assert_eq!(lookup.match_count(), count);
+            for row in 0..5 {
+                assert!(!lookup.result_row(row).unwrap().title.is_empty());
+            }
+            let index = lookup.index.as_ref().unwrap();
+            let (found, answer) = index.world_found(words, &Default::default());
+            assert_eq!(found.len(), size as u64);
+            assert_eq!(
+                index.world_best(answer.as_ref(), found.clone()),
+                Some(found)
+            );
+            let work = |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+            let cost = (
+                work(EntryWork::Rank),
+                work(EntryWork::SearchRow),
+                POSTINGS_READ.get(),
+            );
+            eprintln!("Lookup body {size} {words}: {cost:?}");
+            for row in 0..count {
+                let (matches, hit) = lookup.hit(row).unwrap();
+                let expected = match (heading, row < size) {
+                    (true, true) => Hit::Heading(row, 1),
+                    (true, false) => Hit::Entry(row - size),
+                    (false, true) => Hit::Entry(row),
+                    (false, false) => Hit::Written(row - size),
+                };
+                assert_eq!(hit, expected);
+                assert_eq!(matches.hits.row_of(hit), Some(row));
+            }
+            cost
+        });
+        [typed.as_slice(), corrected.as_slice(), prose.as_slice()].concat()
     });
     assert!(
         costs
@@ -2658,6 +2753,151 @@ fn a_common_name_needs_only_the_shown_rows_in_lookup() {
             .all(|&(ranks, rows, places)| ranks <= 32 && (1..=32).contains(&rows) && places <= 64),
         "ranks, rows and visits at 5,000 and 20,000 notes: {costs:?}"
     );
+}
+
+#[test]
+fn edits_across_body_index_limits_keep_every_match_and_the_previous_text() {
+    use crate::matching::POSTINGS_READ;
+    use crate::matching::shelf::{Form, RoaringBitmap, Texts};
+
+    let long = |bytes: usize| {
+        let text = "fog ".repeat((bytes - 6) / 4);
+        format!("{text:width$}beacon", width = bytes - 6)
+    };
+    let varied = |count: usize| {
+        (0..count)
+            .map(|at| format!("term{at} "))
+            .collect::<String>()
+    };
+    let at_limit = "a".repeat(64);
+    let longer_word = "b".repeat(65);
+    let over_bytes = long(12_289).replacen("fog", "new", 1);
+    let mut rows = vec![
+        "CAFÉ: an O’Brien — café. River-gate by the river, 12 and 120.".to_owned(),
+        "party party. Beacon! Côté, cafe\u{301}, 北海道.".to_owned(),
+        format!("{at_limit} party"),
+        format!("{longer_word} party"),
+        varied(256),
+        varied(257),
+        long(4096),
+        long(65_536),
+        "kit kit".to_owned(),
+        long(4097),
+        varied(768),
+        varied(769),
+        long(12_288),
+        over_bytes.clone(),
+    ];
+    // Many different words can have the same prefix.
+    rows.extend((0..300).map(|at| format!("harbor{at}")));
+    let check = |texts: &dyn Texts, rows: &[String]| {
+        let odd: RoaringBitmap = (1..rows.len() as u32).step_by(2).collect();
+        let mut cases = vec![
+            vec![Form::Word("kit".into()), Form::Start("par".into())],
+            vec![Form::Word("kit".into()), Form::Text("the river".into())],
+        ];
+        for word in [
+            "CAFÉ",
+            "café",
+            "af",
+            "cafe\u{301}",
+            "北海",
+            "O’Brien",
+            "gate",
+            "river-gate",
+            "the river",
+            "12",
+            "term25",
+            "term255",
+            "term256",
+            "term767",
+            "term768",
+            &at_limit,
+            &longer_word,
+            "harbor",
+            "party",
+            "eacon",
+            "beacon",
+            "kit",
+            "fog",
+            "new",
+        ] {
+            cases.extend([
+                vec![Form::Text(word.into())],
+                vec![Form::Start(word.into())],
+                vec![Form::Word(word.into())],
+            ]);
+        }
+        for forms in cases {
+            let matches = |(at, text): (usize, &String)| {
+                forms
+                    .iter()
+                    .any(|form| form.is_in(text))
+                    .then_some(at as u32)
+            };
+            let all: RoaringBitmap = rows.iter().enumerate().filter_map(matches).collect();
+            assert_eq!(texts.holding(&forms, None), all, "{forms:?}");
+            assert_eq!(texts.holding(&forms, Some(&odd)), &all & &odd, "{forms:?}");
+        }
+    };
+    let mut texts = ContentIndex::default().texts;
+    for (at, text) in rows.iter().enumerate() {
+        texts.replace(at, |add| add(text));
+    }
+    let old = (texts.clone(), rows.clone());
+    for (at, text) in [
+        (0, long(65_536)),
+        (1, "party".to_owned()),
+        (3, "café river-gate".to_owned()),
+        (4, varied(257)),
+        (5, varied(256)),
+        (6, "kit".to_owned()),
+        (7, String::new()),
+        (8, "new kit".to_owned()),
+        (9, long(4096)),
+        (10, varied(769)),
+        (11, varied(768)),
+        (12, over_bytes),
+        (13, long(12_288)),
+    ] {
+        texts.replace(at, |add| add(&text));
+        rows[at] = text;
+    }
+    check(&texts, &rows);
+    check(&old.0, &old.1);
+
+    // At either limit all the notes share one word list. Beyond it the
+    // exact search checks every eligible note, right up to the last word.
+    let all: RoaringBitmap = (0..32u32).collect();
+    let even: RoaringBitmap = all.iter().step_by(2).collect();
+    let check_work = |texts: &dyn Texts, indexed: bool| {
+        for form in [Form::Start("bea".into()), Form::Text("beacon".into())] {
+            for (of, expected) in [(None, &all), (Some(&even), &even)] {
+                POSTINGS_READ.set(0);
+                assert_eq!(texts.holding(std::slice::from_ref(&form), of), *expected);
+                let visits = if indexed { 1 } else { expected.len() as usize };
+                assert_eq!(POSTINGS_READ.get(), visits, "{form:?}, indexed {indexed}");
+            }
+        }
+    };
+    for (within, over) in [
+        (long(4097), long(65_536)),
+        (long(12_288), long(12_289)),
+        (varied(767) + "beacon", varied(768) + "beacon"),
+    ] {
+        let mut texts = ContentIndex::default().texts;
+        for at in all.iter() {
+            texts.replace(at as usize, |add| add(&within));
+        }
+        for (text, indexed) in [(&over, false), (&within, true)] {
+            let old = texts.clone();
+            for at in all.iter() {
+                texts.replace(at as usize, |add| add(text));
+            }
+            check_work(&texts, indexed);
+            check_work(&old, !indexed);
+        }
+    }
 }
 
 #[test]

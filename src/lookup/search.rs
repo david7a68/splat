@@ -37,7 +37,7 @@ pub(super) struct WrittenNotes {
 #[derive(Clone)]
 struct WrittenWords {
     shelf: Shelf,
-    texts: matching::SearchIndex,
+    texts: matching::BodyIndex,
     events: RoaringBitmap,
     sessions: RoaringBitmap,
 }
@@ -121,7 +121,7 @@ impl WrittenNotes {
                     }),
                     ..Default::default()
                 },
-                texts: matching::SearchIndex::new(self.notes.len(), |at, add| {
+                texts: matching::BodyIndex::new(self.notes.len(), |at, add| {
                     add(&self.notes[at].visible_words().to_lowercase());
                 }),
             }
@@ -887,20 +887,8 @@ impl ContentIndex {
         filter: &Filter,
         facts: &creature_filter::Query,
     ) -> Option<RoaringBitmap> {
-        let all = &self.shelf.facts;
-        let facets = |at: &u32| self.facets[*at as usize].as_ref();
-        let with = |filter: &Filter| {
-            let fits = |at: &u32| facets(at).is_some_and(|facets| filter.matches(facets));
-            let found = all.filter_candidates(filter)?.read();
-            Some(found.iter().copied().filter(fits).collect())
-        };
-        let mut passing: Vec<RoaringBitmap> = with(filter).into_iter().collect();
-        if facts.names_facts() {
-            let found = all.term_candidates(facts).unwrap_or_default().read();
-            let fits = |at: &u32| facts.accepts_facts(facets(at));
-            passing.push(found.iter().copied().filter(fits).collect());
-        }
-        for clause in &query.filters {
+        let index = &self.shelf.facts;
+        let clauses = query.filters.iter().map(|clause| {
             let value = &clause.value;
             let target = self.filter_target(clause.op, value);
             let target = target.filter(|_| clause.complete());
@@ -919,7 +907,7 @@ impl ContentIndex {
                         .filter_map(|(facet, label)| {
                             let mut kind = Filter::default();
                             kind.toggle(facet, label);
-                            with(&kind)
+                            index.matching(&kind, &Default::default())
                         });
                     let section = match Kind::named(value) {
                         Some(Kind::Entry(section)) => self
@@ -942,12 +930,16 @@ impl ContentIndex {
                 }),
             };
             let world = &self.tables.world_set;
-            passing.push(match clause.op {
+            match clause.op {
                 Op::Type => notes.unwrap_or_default(),
                 Op::In | Op::Mentions => notes.unwrap_or_default() & world,
-            });
-        }
-        passing.into_iter().reduce(|a, b| a & b)
+            }
+        });
+        index
+            .matching(filter, facts)
+            .into_iter()
+            .chain(clauses)
+            .reduce(|a, b| a & b)
     }
 
     /// The visible notes with a best rank. When two names are exact the
