@@ -667,6 +667,14 @@ impl Loaded {
         self.at(What::Is, &id.to_string())
     }
 
+    /// A copy can share an ID with a note that has no parsed entry.
+    pub fn possible_copies(&self) -> impl Iterator<Item = &Note> {
+        self.doubled
+            .iter()
+            .chain(self.at(What::Unread, ""))
+            .map(|&at| &self.notes[at])
+    }
+
     /// The files that hold this id, also those that cannot be read as an entry.
     pub fn files_with_id(&self, id: Uuid) -> Vec<usize> {
         let id = id.to_string();

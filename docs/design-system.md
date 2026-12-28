@@ -1846,9 +1846,12 @@ menu lists the draft as `<name> in <place> · Library`, and the draft comes back
 DM opens the entry again. Each entry keeps one draft. A link in the entry opens in Lookup, beside the draft. A
 search shows no preview of an entry whose draft waits: `Press Enter to open “<name>”.` After a restart, the
 draft that was open opens again, unless the DM asked for another entry meanwhile. The others wait.
-Follow each move of the file, even after switching drafts or typing while a save refreshes the list.
-A scan for one draft can also find a copy of another. When Library has seen two files with the same ID
-in one campaign or package at the same time, keep each draft with its own file. If one file disappears,
+Follow each move of the file, even after switching drafts or typing while the list refreshes after
+Save, Discard or Reload. If a copy is gone, the next draft can follow a move once a fresh list finds
+the original alone at its path. An existing draft remembers the copy even after Undo or a restart.
+A scan for one draft can also find a copy of an entry that the DM has yet to open. When Library
+has seen two files with the same ID in one campaign or package at the same time, keep each draft
+with its own file. If one file disappears,
 offer the missing-file choices for its draft. A copy in a different source still allows a move within
 the original campaign or package. The draft cannot follow that copy. These rules also apply when
 the DM discards a draft, Library sees a copy and the DM undoes the discard.

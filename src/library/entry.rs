@@ -10,7 +10,10 @@ use crate::link_rename::{
 use splat::content::links::RelativePath;
 use splat_campaign::file_batch::{FileAct, Print};
 use splat_content_ui::requests::Ask;
-use std::{collections::BTreeMap, rc::Rc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    rc::Rc,
+};
 
 pub const OPEN_NEEDS_ONE_FILE: &str =
     "Another file has this entry’s id. Make one of them a separate entry first.";
@@ -35,6 +38,22 @@ pub(super) enum DraftOrigin {
     Checked(Option<MoveId>),
 }
 
+/// After an explicit Save, Discard or Reload a new draft can use the first
+/// fresh read of its file. Other drafts keep every copy they have seen.
+#[derive(Clone, Copy)]
+pub(super) enum NextEdit {
+    Refreshing(Option<MoveId>),
+    Checked(Option<MoveId>),
+}
+
+impl NextEdit {
+    fn move_id(self) -> Option<MoveId> {
+        match self {
+            Self::Refreshing(id) | Self::Checked(id) => id,
+        }
+    }
+}
+
 fn draft_id(note: &Note) -> Option<Uuid> {
     note.entry
         .as_ref()
@@ -55,6 +74,39 @@ pub(super) enum MoveId {
     },
 }
 
+/// The distinct paths in each source. A recovered draft and its moved
+/// file can have two rows for the same path.
+type Paths<'a> = HashMap<OwnerKey, HashSet<&'a str>>;
+
+/// Group the files for an ID once, even if several copies have drafts.
+pub(super) struct DraftScan<'a> {
+    loaded: &'a Loaded,
+    paths: HashMap<Uuid, Paths<'a>>,
+}
+
+impl<'a> DraftScan<'a> {
+    pub(super) fn new(loaded: &'a Loaded) -> Self {
+        Self {
+            loaded,
+            paths: HashMap::new(),
+        }
+    }
+
+    fn paths(&mut self, id: Uuid) -> &Paths<'a> {
+        self.paths.entry(id).or_insert_with(|| {
+            let mut paths = Paths::new();
+            for at in self.loaded.files_with_id(id) {
+                let note = &self.loaded.notes[at];
+                paths
+                    .entry(note.owner.key())
+                    .or_default()
+                    .insert(&note.path);
+            }
+            paths
+        })
+    }
+}
+
 impl MoveId {
     pub(super) fn unique(self) -> Option<Uuid> {
         match self {
@@ -63,29 +115,18 @@ impl MoveId {
         }
     }
 
-    /// The first name may already be gone. Count distinct files in this read.
-    /// A recovered draft and its moved file can have two rows at one path.
-    pub(super) fn checked(self, loaded: &Loaded, owner: OwnerKey) -> Option<Self> {
+    pub(super) fn checked(self, scan: &mut DraftScan<'_>, owner: OwnerKey) -> Option<Self> {
         let id = match self {
             Self::Unique(id) | Self::InSource { id } => id,
         };
-        let files = loaded.files_with_id(id);
-        let several = |within: Option<OwnerKey>| {
-            let mut paths = files.iter().filter_map(|&at| {
-                let note = &loaded.notes[at];
-                let key = note.owner.key();
-                within
-                    .is_none_or(|only| only == key)
-                    .then_some((key, &note.path))
-            });
-            paths
-                .next()
-                .is_some_and(|first| paths.any(|path| path != first))
-        };
-        if !several(None) {
-            return Some(self);
+        let paths = scan.paths(id);
+        if paths.get(&owner).is_some_and(|files| files.len() > 1) {
+            None
+        } else if paths.len() > 1 || paths.values().any(|files| files.len() > 1) {
+            Some(Self::InSource { id })
+        } else {
+            Some(self)
         }
-        (!several(Some(owner))).then_some(Self::InSource { id })
     }
 }
 
@@ -603,10 +644,12 @@ impl Library {
             return;
         };
         let (name, text) = (note.name().to_owned(), note.text.to_string());
+        let (file, id) = (note.file(), draft_id(note));
         self.undo_loss(
             design::discarded_draft(&name),
             format!("Undo discard of {name}"),
         );
+        self.end_draft(file, id);
         self.start_draft(text);
         self.just_saved = false;
     }
@@ -637,12 +680,99 @@ impl Library {
 
     /// The list can still show an earlier name of a file that moved.
     pub(super) fn move_id(&self) -> Option<MoveId> {
+        self.origin()?.move_id()
+    }
+
+    fn origin(&self) -> Option<NextEdit> {
         if let DraftOrigin::Checked(id) = self.draft_origin {
-            return id;
+            return Some(NextEdit::Checked(id));
         }
         let (loaded, at) = (self.loaded.as_ref()?, self.open?);
         let note = &loaded.notes[at];
-        MoveId::Unique(draft_id(note)?).checked(loaded, note.owner.key())
+        let id = draft_id(note)?;
+        if let Some(edit) = self.next_edits.get(&(note.file(), id)) {
+            return Some(*edit);
+        }
+        let checked = MoveId::Unique(id).checked(&mut DraftScan::new(loaded), note.owner.key());
+        Some(NextEdit::Checked(checked))
+    }
+
+    /// Save, Discard and Reload end a draft. The next edit starts from the
+    /// last reliable read, even if the DM visits another entry meanwhile.
+    fn end_draft(&mut self, file: FileId, id: Option<Uuid>) {
+        if let Some(id) = id {
+            let key = (file, id);
+            if self.current_catalogue(LOADING).is_err()
+                && self.open_note().and_then(draft_id) == Some(id)
+            {
+                let checked = self
+                    .next_edits
+                    .get(&key)
+                    .copied()
+                    .map(NextEdit::move_id)
+                    .unwrap_or_else(|| self.move_id());
+                self.next_edits.insert(key, NextEdit::Refreshing(checked));
+            } else {
+                // A fresh list or a repaired ID starts a new check.
+                self.next_edits.remove(&key);
+            }
+        }
+        self.draft_origin = DraftOrigin::Catalogue;
+    }
+
+    /// With no file at the original path, follow_file must first resolve
+    /// the move. A restored draft can only gain restrictions.
+    fn observe_open_draft(&mut self, scan: &mut DraftScan<'_>) {
+        if let Some(note) = self.open_note()
+            && let Some(origin) = self.origin()
+            && let Some(at) = scan.loaded.file(note.owner.key(), &note.path)
+        {
+            let before = origin.move_id();
+            let id = if matches!(origin, NextEdit::Refreshing(_))
+                && let Some(id) = draft_id(note)
+                && draft_id(&scan.loaded.notes[at]) == Some(id)
+            {
+                Some(MoveId::Unique(id))
+            } else {
+                before
+            };
+            let checked = id.and_then(|id| id.checked(scan, note.owner.key()));
+            self.draft_origin = DraftOrigin::Checked(checked);
+            if checked != before {
+                self.checkpoint = None;
+            }
+        }
+    }
+
+    /// Typing can keep the old list on screen. Check the active draft
+    /// before updating future edits, including rows the DM has yet to open.
+    pub(super) fn observe_draft_files(&mut self, scan: &mut DraftScan<'_>) {
+        if !self.dirty() {
+            return;
+        }
+        self.observe_open_draft(scan);
+        let Some(shown) = &self.loaded else { return };
+        let copies = shown.possible_copies().chain(scan.loaded.possible_copies());
+        let previous = self.next_edits.keys().map(|(_, id)| *id);
+        let ids: HashSet<_> = copies.filter_map(draft_id).chain(previous).collect();
+        let mut old = DraftScan::new(shown);
+        for id in ids {
+            for at in shown.files_with_id(id) {
+                let note = &shown.notes[at];
+                let owner = note.owner.key();
+                let here = scan.paths(id).get(&owner);
+                if !here.is_some_and(|paths| paths.contains(note.path.as_str())) {
+                    continue;
+                }
+                let checked = MoveId::Unique(id).checked(scan, owner);
+                let key = (note.file(), id);
+                if checked == MoveId::Unique(id).checked(&mut old, owner) {
+                    self.next_edits.remove(&key);
+                } else {
+                    self.next_edits.insert(key, NextEdit::Checked(checked));
+                }
+            }
+        }
     }
 
     fn can_follow(&self, note: &Note) -> bool {
@@ -1007,6 +1137,7 @@ impl Library {
             DiskChange::Moved { owner, path, text } => Note::read(owner, &path, text),
         };
         self.source &= note.fault.is_none();
+        self.end_draft(note.file(), draft_id(&note));
         self.start_draft(note.text.to_string());
         self.rebase(at, note);
     }
@@ -1097,11 +1228,7 @@ impl Library {
             .map(|before| (before.name.clone(), entry.name.clone()));
         let (id, package) = (old.owner.package_id(), entry.kind == "package");
         let text = self.draft.as_str().to_owned();
-        // A repair can give the file a new ID. An ordinary save keeps the last
-        // checked identity while the next list is still on its way.
-        if draft_id(old) != Some(entry.id) {
-            self.draft_origin = DraftOrigin::Catalogue;
-        }
+        self.end_draft(old.file(), Some(entry.id));
         let check = self.rebase(at, Note::from_entry(entry, text, old.owner.clone()));
         self.fields.saved(self.draft.shared());
         // A load that began before this write does not have it.
