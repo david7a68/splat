@@ -1406,9 +1406,7 @@ fn journey_form_layout() {
         shell.expect_unclipped("Clear the check for Day 3");
         shell.click("Close details");
 
-        let matching_line = |shell: &mut Shell, query: &str, capture: &str, word: &str| {
-            shell.replace_in("Search the timeline", query);
-            shell.capture_layout(capture);
+        let drawn_line = |shell: &mut Shell, word: &str| {
             let row = shell.expect_bounds(&row(id), "the matching journey");
             let labels = shell.drawn_words();
             let (_, at) = labels
@@ -1421,8 +1419,17 @@ fn journey_form_layout() {
                 .map(|(text, _)| text.as_str())
                 .collect::<String>()
         };
+        let matching_line = |shell: &mut Shell, query: &str, capture: &str, word: &str| {
+            shell.replace_in("Search the timeline", query);
+            shell.capture_layout(capture);
+            drawn_line(shell, word)
+        };
         let middle = matching_line(shell, "day 3 harbour", "timeline-hits__middle", "harbour");
         assert!(middle.starts_with("Day 3 · "), "{middle}");
+        assert!(
+            middle.contains("at night while the harbour bells call"),
+            "{middle}"
+        );
         let check = matching_line(
             shell,
             "day 3 watchtower",
@@ -1474,6 +1481,49 @@ fn journey_form_layout() {
                 "{query}"
             );
         }
+        let long = format!(
+            "7 · The ferryman waited at the old stone bridge. {}",
+            [watch; 5].join(" ")
+        );
+        edit(shell, id, |event| event.checks[1].words.clone_from(&long));
+        let near = matching_line(shell, "day 3 bridge", "timeline-hits__long-tail", "bridge");
+        assert!(
+            near.starts_with("Day 3 · ") && near.contains("at the old stone bridge."),
+            "{near}"
+        );
+        if shell.size() == size(px(1200.), px(800.)) {
+            shell.click(&row(id));
+            shell.press("ctrl-k");
+            shell.resize(1280., 800.);
+            shell.capture_step("timeline-hits__near-lookup");
+            let narrow = drawn_line(shell, "bridge");
+            assert!(
+                narrow.starts_with("Day 3 · ") && narrow.contains("stone bridge."),
+                "{narrow}"
+            );
+            shell.click("Close Lookup");
+            shell.resize(1200., 800.);
+            shell.scroll_into_view("Title");
+            shell.click("Close details");
+        }
+        edit(shell, id, |event| {
+            event.checks[1].words = long.replacen("bridge", "[bridge](Road.md)", 1);
+        });
+        shell.replace_in("Search the timeline", "day 3");
+        shell.capture_layout("timeline-hits__day-only");
+        shell.expect_unclipped(Query::under(format!("timeline-note-{id}"), "bridge"));
+        let journey = shell.expect_unclipped(&row(id));
+        let (day, _) = shell
+            .unique_text(|text, at| {
+                journey.contains(&at.center()) && text.starts_with("Day 3 · 7 · The ferryman")
+            })
+            .expect("the linked check for Day 3");
+        assert!(day.ends_with('…') && day.chars().count() <= 181, "{day}");
+        edit(shell, id, |event| {
+            event.notes = long.replacen("stone", "wooden", 1)
+        });
+        let plain = matching_line(shell, "bridge", "timeline-hits__note-tail", "bridge");
+        assert!(plain.contains("at the old wooden bridge."), "{plain}");
         let light = watch.replace("watchtower", "lighthouse");
         edit(shell, id, |event| event.notes.clone_from(&light));
         let note = matching_line(
@@ -1523,6 +1573,11 @@ fn journey_form_layout() {
             preview.ends_with("western watchtower."),
             (check.chars().count(), note.chars().count()),
             check == format!("Day 3 · {watch}") && note == light,
+            (
+                near.chars().count(),
+                plain.chars().count(),
+                journey.size.height,
+            ),
         )
     });
     let shown = sizes.map(|view| view.6);
@@ -1531,6 +1586,16 @@ fn journey_form_layout() {
         "{shown:?}"
     );
     assert!(sizes.full_4k.7, "the whole result on the widest screen");
+    let long = sizes.map(|view| view.10);
+    assert!(
+        long.compact.0 < long.desktop.0 && long.desktop.0 < long.full_4k.0,
+        "{long:?}"
+    );
+    assert!(
+        long.compact.1 < long.desktop.1 && long.desktop.1 < long.full_4k.1,
+        "{long:?}"
+    );
+    assert!(long.compact.2 > long.full_4k.2, "{long:?}");
     let late = sizes.map(|view| view.8);
     assert!(
         late.compact.0 < late.desktop.0 && late.desktop.0 < late.full_4k.0,
