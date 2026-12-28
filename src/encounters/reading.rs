@@ -104,6 +104,18 @@ pub(super) struct Reading {
 }
 
 impl Encounters {
+    /// A private plain note with an unused name changes only future copy warnings.
+    pub fn add_plain_name(&mut self, campaign: &Campaign, entry: &Entry) {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|own| own.place() == campaign.place())
+            && let Some(snapshot) = &mut self.snapshot
+        {
+            snapshot.copy_names.add_plain(entry);
+        }
+    }
+
     /// A new snapshot checks the files of both open and parked editors.
     pub fn needs_file_check(&self) -> bool {
         self.snapshot.is_none()

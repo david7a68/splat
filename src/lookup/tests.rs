@@ -131,6 +131,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         );
         let words = (
             &*item.entry.fields,
+            &item.entry.flags,
             &*item.entry.body,
             index.result_detail(at),
             index.shared_folder(at),
@@ -207,7 +208,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
     let copies: Vec<_> = index.duplicate_world.keys().collect();
     let counts = (checks.problems(), twice, copies);
     all.insert("checks".into(), format!("{counts:#?}"));
-    let mut errors = index.errors.clone();
+    let mut errors: Vec<_> = index.errors.iter().map(String::as_str).collect();
     errors.sort();
     all.insert("errors".into(), errors.join("\n"));
     let faults = paths(index, index.notes_to_fix().iter().copied());
@@ -224,11 +225,11 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
 
 #[test]
 fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
-    use crate::content::work::{EntryWork, entry_work_done};
     use creature_filter::{FACT_NOTES, FACT_VISITS, Facet, Filter};
-    use splat::content::work::folders_walked;
+    use splat::content::work::{EntryWork, entry_work_done, folders_walked};
     use world::checks::CHECK_VISITS;
 
+    let mut required = Vec::new();
     let work = [128, 20_000].map(|count| {
         let (dir, campaign) = campaign_with(&[]);
         let middle = count / 2;
@@ -239,7 +240,10 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
             } else {
                 "location"
             };
-            let fields = format!("type: {kind}\nstatus: {status}\ntags: [coast, {tag}]");
+            let mut fields = format!("type: {kind}\nstatus: {status}\ntags: [coast, {tag}]");
+            if n == middle + 1 {
+                fields += &format!("\nrequires: [{}]", Uuid::from_u128(2));
+            }
             world_file(
                 Uuid::from_u128(n as u128 + 1),
                 &format!("Keeper {n}"),
@@ -429,6 +433,25 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
         assert_eq!(moved.world_pages().len(), count);
         assert_eq!(moved.at_path(path), None);
         assert_eq!(next.at_path(&format!("Keeper {middle}.md")), Some(at));
+
+        let with_new = next;
+        // A status edit keeps the requirement on Keeper 1.
+        let n = middle + 1;
+        let path = format!("Keeper {n}.md");
+        let at = with_new.at_path(&path).unwrap();
+        let text = note(n, "Returned", &format!("quay{n}"));
+        put(dir.path(), &path, &text);
+        let read = || entry_work_done()[EntryWork::FolderNote as usize];
+        let start = (folders_walked(), read(), FACT_NOTES.get());
+        let next = with_new.followed(&[path].into()).unwrap();
+        required.push((
+            folders_walked() - start.0,
+            read() - start.1,
+            FACT_NOTES.get() - start.2,
+            next.last_full_read != with_new.last_full_read,
+        ));
+        assert_eq!(next.items[at].entry.fields["splat_world"]["status"], "Returned");
+        assert_eq!(with_new.items[at].entry.fields["splat_world"]["status"], "Missing");
         (visits, [status, moved_line, removed, added], work)
     });
     let made = work.map(|(_, _, work)| work);
@@ -440,6 +463,10 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
             .all(|&(rows, labels, checks)| rows == 1 && labels < 128 && (1..128).contains(&checks)),
         "work for one plain addition: {made:?}"
     );
+    eprintln!(
+        "status with a literal requirement at 128 and 20,000 (folders, files, fact edits, full read): {required:?}"
+    );
+    assert_eq!(required, [(0, 0, 1, false); 2]);
     let mentions = work.map(|(_, edits, _)| edits.map(|(mentions, _)| mentions));
     eprintln!(
         "mention rows for status, text, removal and addition at 128 and 20,000: {mentions:?}"
@@ -464,6 +491,8 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
 
 #[test]
 fn a_followed_change_gives_the_index_that_a_load_gives() {
+    use splat::content::work::folders_walked;
+
     let [mill, ferry, rook, raid, played, pier] = std::array::from_fn(|_| Uuid::new_v4());
     let (shelf, modules) = package();
     let key = "fen_book:creatures/bog-beast";
@@ -671,8 +700,36 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         ("after a rename", "Notes/Zurra.md", "# Zurra\n".into()),
         ("undo the addition", "Notes/Zurra.md", gone()),
         ("make it again", "Notes/Zurra.md", "# Zurra\n".into()),
+        (
+            "a plain fault before moving",
+            "Cove.md",
+            format!("---\ntags: [coast\n---\n{}", bay("Cove")),
+        ),
+        ("a move with corrected properties", "Cove.md", gone()),
+        ("a move with corrected properties", "Beach.md", bay("Beach")),
         ("two new files with one id", "Twin 1.md", twin(1)),
         ("two new files with one id", "Twin 2.md", twin(2)),
+        (
+            "status beside copies",
+            at,
+            rook("Rook", &found.replace("Found", "Missing")),
+        ),
+        (
+            "links to copies",
+            old,
+            mill("Ask [[Twin 1]] and [[Twin 2.md]].\n"),
+        ),
+        (
+            "plain note beside copies",
+            port,
+            harbour(one, "Ask [[Twin 2]].\n"),
+        ),
+        ("alias beside copies", at, rook("Rook", "aliases: [Corvid]")),
+        (
+            "edit a copy",
+            "Twin 1.md",
+            twin(1).replace("One id.", "Two files."),
+        ),
         ("one of the two goes", "Twin 2.md", gone()),
         ("a full name", at, rook("Rook Ambry", found)),
         ("a place", at, rook("Rook Ambry", placed)),
@@ -680,6 +737,7 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         ("a stat block", at, rook("Rook Ambry", &stats)),
         ("a name of the book", at, rook("Wolf", "")),
         ("a wrong file", ferries, wrong),
+        ("edit beside a wrong file", old, mill("Ask [[Ferry]].\n")),
         ("a right file", ferries, ferry("Back again.\n")),
         (
             "new names",
@@ -714,9 +772,46 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         let changed = files.iter().map(|file| file.1.to_owned()).collect();
         let before = facts(&index, &words);
         let loot = index.loot_sources();
+        let walks = folders_walked();
         let next = index.followed(&changed).unwrap();
+        match what {
+            "status beside copies"
+            | "links to copies"
+            | "plain note beside copies"
+            | "edit beside a wrong file" => {
+                assert_eq!(folders_walked(), walks, "{what}: no folder scan");
+                assert_eq!(next.last_full_read, index.last_full_read, "{what}");
+                let at = index.at_path(files[0].1).unwrap();
+                assert_eq!(
+                    next.changed_since(index.generation()),
+                    Some([at].as_slice()),
+                    "{what}"
+                );
+                if what == "edit beside a wrong file" {
+                    assert!(next.broken_world.iter().any(|(path, _)| path == ferries));
+                } else {
+                    let first = index.duplicate_world.keys().next().unwrap();
+                    let kept = next.duplicate_world.keys().next().unwrap();
+                    assert!(
+                        std::ptr::eq(first, kept),
+                        "{what}: share the list of copies"
+                    );
+                }
+            }
+            "two new files with one id"
+            | "alias beside copies"
+            | "edit a copy"
+            | "one of the two goes"
+            | "a wrong file"
+            | "a right file" => {
+                assert!(folders_walked() > walks, "{what}: read all files");
+                assert_ne!(next.last_full_read, index.last_full_read, "{what}");
+            }
+            _ => {}
+        }
         assert_eq!(before, facts(&index, &words), "{what}: the old index stays");
         let fresh = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+        assert_eq!(next.broken_world, fresh.broken_world, "{what}");
         assert!(
             next.files_seen == fresh.files_seen,
             "{what}: the stamps follow"
@@ -2370,7 +2465,7 @@ fn common_session_headings_need_only_the_shown_rows() {
             ..Default::default()
         };
         assert_eq!(index.items[0].headings()[0].0, "Session 1: Landing");
-        index.tables = Arc::new(load::Tables::of(&index));
+        index.tables = Arc::new(load::Tables::of(&index, None));
         index.index_words();
         let mut lookup = Lookup::default();
         lookup.set_written(notes);
@@ -2423,7 +2518,7 @@ fn a_common_name_needs_only_the_shown_rows_in_lookup() {
             items: items.collect(),
             ..Default::default()
         };
-        index.tables = Arc::new(load::Tables::of(&index));
+        index.tables = Arc::new(load::Tables::of(&index, None));
         index.index_words();
         let written =
             (0..size / 10).map(|at| written(at as u128, &format!("Mimic meeting {at}"), ""));
@@ -2540,7 +2635,7 @@ fn choosing_a_stat_block_reads_only_the_requested_rows() {
             items: items.collect(),
             ..Default::default()
         };
-        index.tables = Arc::new(load::Tables::of(&index));
+        index.tables = Arc::new(load::Tables::of(&index, None));
         index.index_words();
         let skip = index.items[1].entry.id;
         for words in ["w", "wa", "watch"] {
@@ -3276,11 +3371,131 @@ fn an_unsaved_npc_survives_a_restart_in_its_own_campaign() {
 #[test]
 fn a_world_note_that_requires_an_entry_by_name_can_be_renamed() {
     let needs = "type: location\nrequires: ['[[Ash Hound]]']";
-    let (_dir, campaign) = campaign_with(&[
-        ("Creatures/Ash Hound.md", &creature("Ash Hound", "")),
+    let path = "Creatures/Ash Hound.md";
+    let dog = creature("Ash Hound", "");
+    let (dir, campaign) = campaign_with(&[
+        (path, &dog),
         ("Kennel.md", &new_world("Kennel", needs, "Loud at night.\n")),
     ]);
     let index = load(&campaign);
     let kennel = &index.items[index.at_path("Kennel.md").unwrap()];
     assert!(world::files::Note::of(&index, kennel.entry.id).is_some());
+
+    let id = kennel.entry.id;
+    let hound = index.items[index.at_path(path).unwrap()].entry.id;
+    let (shelf, modules) = package();
+    let key = "fen_book:creatures/guard";
+    let guard_file = creature("Guard Dog", &format!("splat_key: {key}\n"));
+    put(shelf.path(), "Guard Dog.md", &guard_file);
+    crate::content_workspace::CampaignDocument::save_metadata(&campaign, None).unwrap();
+    let load = || ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    let index = load();
+    let guard = index.items[index.files_with_key(key)[0]].entry.id;
+    assert!(!index.usable.as_ref().unwrap().contains(&guard));
+    let note = |requires: &str, body| {
+        let fields = format!("type: location\nrequires: {requires}");
+        world_file(id, "Kennel", &fields, body)
+    };
+    let check = |before: &ContentIndex, text: &str, full: bool| {
+        use splat::content::work::folders_walked;
+        let words = ["kennel", "dog", "quiet", "hound"];
+        let kept = facts(before, &words);
+        put(dir.path(), "Kennel.md", text);
+        let walks = folders_walked();
+        let after = before.followed(&["Kennel.md".into()].into()).unwrap();
+        let walked = folders_walked() - walks;
+        let fresh = load();
+        assert_eq!(facts(&after, &words), facts(&fresh, &words), "{text}");
+        assert_eq!(after.usable, fresh.usable, "{text}");
+        assert!(after.files_seen == fresh.files_seen, "{text}");
+        assert_eq!(facts(before, &words), kept, "the previous read stays");
+        let reloaded = after.last_full_read != before.last_full_read;
+        assert_eq!(reloaded, full, "{text}");
+        assert_eq!(walked, if full { 2 } else { 0 }, "{text}");
+        after
+    };
+
+    // World resolves a bare name. A mapped link keeps its stored ID even if the name differs.
+    let by_name = note("['[[Ash Hound]]']", "Quiet now.");
+    let named = check(&index, &by_name, true);
+    let mapped = format!("['[[Ash Hound]] %% splat id={guard} %%']");
+    let linked = check(&named, &note(&mapped, "The dog sleeps."), true);
+    let needs = |index: &ContentIndex| {
+        let entry = &index.items[index.position(id).unwrap()].entry;
+        splat::content::required_references(entry)
+            .or_stop()
+            .unwrap()
+    };
+    assert_eq!(needs(&named), [Reference::Id(hound)]);
+    assert_eq!(needs(&linked), [Reference::Id(guard)]);
+    check(&linked, &note(&mapped, "Quiet again."), true);
+    let same = note(&format!("[{hound}]"), "Loud at night.");
+    check(&named, &same, true);
+    let literal = format!("[{hound}, {key}]");
+    let ready = check(&linked, &note(&literal, "Loud at night."), true);
+    assert_eq!(
+        needs(&ready),
+        [Reference::Id(hound), Reference::Key(key.into())]
+    );
+    assert!(ready.usable.as_ref().unwrap().contains(&guard));
+    for changed in ["[42]", "['[[Lost dog]]']", "[fen_book:creatures/lost]"] {
+        let wrong = check(&ready, &note(changed, "Loud at night."), true);
+        check(&wrong, &note(changed, "Quiet again."), true);
+    }
+    check(&ready, &same, true);
+    let quiet = note(&literal, "Quiet. See [[Ash Hound]].");
+    check(&ready, &quiet.replace("Kennel", "Yard"), true);
+    check(&ready, &quiet.replace("location", "[wrong]"), true);
+
+    // A batch that also changes a target still takes a full read.
+    put(dir.path(), "Kennel.md", &quiet);
+    put(dir.path(), path, &format!("{dog}\nSleeps here."));
+    let files = ["Kennel.md".into(), path.into()].into();
+    let both = ready.followed(&files).unwrap();
+    let fresh = load();
+    assert_ne!(both.last_full_read, ready.last_full_read);
+    assert_eq!(facts(&both, &[]), facts(&fresh, &[]));
+    assert_eq!(both.usable, fresh.usable);
+
+    // The catalogue was healthy, but a later edit left the target with a fault.
+    let fault = dog.replacen("---\n", "---\nsplat_sources: [42]\n", 1);
+    put(dir.path(), path, &fault);
+    let flagged = both.followed(&[path.into()].into()).unwrap();
+    assert!(
+        !flagged.items[flagged.position(hound).unwrap()]
+            .entry
+            .flags
+            .is_empty()
+    );
+    check(&flagged, &note(&literal, "Quiet again."), true);
+    put(dir.path(), path, &dog);
+
+    // Two more claims from a different owner leave only the package file in Lookup.
+    let copies = ["Copy.md", "Third.md"];
+    for name in copies {
+        put(dir.path(), name, &guard_file);
+    }
+    let conflict = load();
+    assert_eq!(conflict.files_with_id(guard).len(), 1);
+    assert_eq!(
+        conflict.items[conflict.position(guard).unwrap()].folder,
+        Folder::Package(modules[0].id)
+    );
+    check(&conflict, &note(&literal, "The dog sleeps."), true);
+    for name in copies {
+        assert!(conflict.errors.iter().any(|error| error.contains(name)));
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+    }
+
+    // Two files now claim the same key.
+    let twin = creature("Other dog", &format!("splat_key: {key}\n"));
+    put(shelf.path(), "Other dog.md", &twin);
+    let ambiguous = load();
+    assert_eq!(ambiguous.files_with_key(key).len(), 2);
+    assert!(!ambiguous.usable.as_ref().unwrap().contains(&guard));
+    check(&ambiguous, &note(&literal, "Quiet again."), true);
+    std::fs::remove_file(shelf.path().join("Other dog.md")).unwrap();
+
+    let edited = check(&load(), &quiet, false);
+    check(&edited, &note(&literal, "The dog sleeps."), false);
 }

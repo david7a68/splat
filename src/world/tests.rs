@@ -3389,6 +3389,32 @@ fn a_rename_names_a_session_folder_that_is_missing() {
 }
 
 #[test]
+fn a_plain_note_from_the_link_picker_skips_the_folder() {
+    use splat::content::work::{EntryWork, entry_work_done, folders_walked};
+    let work = [128, 1024].map(|count| {
+        let mut desk = Desk::new(&[("Campaign.md", &campaign_note(""))]);
+        for n in 0..count {
+            desk.put(&format!("Notes/Town {n}.md"), "The town.\n");
+        }
+        desk.load();
+        assert_eq!(desk.index.world_pages().len(), count);
+        let campaign = desk.campaign();
+        let index = Some(desk.index.as_ref());
+        let kind = &WorldType::NONE;
+        let notes = || entry_work_done()[EntryWork::FolderNote as usize];
+        let start = (folders_walked(), notes());
+        // The picker plans the link, inserts it in the editor, then makes the note.
+        let path = planned_entry(&campaign, index, "Oren Vale", kind).unwrap();
+        let made = create_placed(&campaign, index, None, "Oren Vale", kind, "").unwrap();
+        assert_eq!(path, "Notes/Oren Vale.md");
+        assert_eq!(made.relative, path);
+        assert_eq!(desk.read(&path), "# Oren Vale\n");
+        (folders_walked() - start.0, notes() - start.1)
+    });
+    assert_eq!(work, [(0, 0); 2], "folder walks and notes read");
+}
+
+#[test]
 fn a_new_note_takes_a_free_path_that_was_promised() {
     let place = "Locations/Gate.md";
     let mut desk = Desk::new(&NEAR);
@@ -3560,6 +3586,27 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
     let npc = Entry::parse(&made.relative, &desk.read(&made.relative)).unwrap();
     assert_eq!(creature(&npc), Some(Reference::Id(stat.id)));
     assert!(make_npc_note(&campaign, None, &stat).is_err());
+
+    // An editor takes the path or changes the session folder after the link was planned.
+    let plain = &WorldType::NONE;
+    let plan = |name| planned_entry(&campaign, Some(&index), name, plain).unwrap();
+    let make = |name| create_placed(&campaign, Some(&index), None, name, plain, "");
+    let path = plan("Ford");
+    desk.put(&path, "An outside edit.\n");
+    assert!(make("Ford").is_err());
+    assert_eq!(desk.read(&path), "An outside edit.\n");
+    let names = [
+        "Nights/timeline",
+        "Nights/Templates/Map",
+        "Nights/Recordings/Day/Map",
+    ];
+    let paths = names.map(plan);
+    fs::create_dir(campaign.path.join("Nights")).unwrap();
+    desk.put("Game.md", &campaign_note("splat_session_folder: Nights\n"));
+    for (name, path) in names.into_iter().zip(paths) {
+        let why = String::from(make(name).unwrap_err());
+        assert!(why.contains("is reserved") && !desk.exists(&path), "{why}");
+    }
 }
 
 #[test]

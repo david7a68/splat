@@ -234,6 +234,10 @@ pub fn is_own_file(front: &str) -> bool {
         .any(|line| own.iter().any(|name| line.starts_with(name)))
 }
 
+fn session_subfolder(name: &std::ffi::OsStr) -> bool {
+    name == sessions::TEMPLATES || name == sessions::RECORDINGS
+}
+
 fn role_of(relative: &str, front: Option<&str>, inside_sessions: Option<&Path>) -> Option<Role> {
     let has = |name: &str| front.is_some_and(|front| front.lines().any(|l| l.starts_with(name)));
     if front.is_some_and(is_own_file)
@@ -250,7 +254,7 @@ fn role_of(relative: &str, front: Option<&str>, inside_sessions: Option<&Path>) 
     }
     if let Some(inside) = inside_sessions
         && let Some(Component::Normal(first)) = inside.components().next()
-        && (first == sessions::TEMPLATES || first == sessions::RECORDINGS)
+        && session_subfolder(first)
     {
         return None;
     }
@@ -267,11 +271,13 @@ fn transcript_name(path: &Path) -> Option<String> {
         .then(|| format!("{stem}, transcript"))
 }
 
+fn timeline_name(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(timeline::FILE))
+}
+
 fn timeline_at(path: &Path, sessions_folder: &Path) -> bool {
-    path.parent() == Some(sessions_folder)
-        && path
-            .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case(timeline::FILE))
+    path.parent() == Some(sessions_folder) && timeline_name(path)
 }
 
 /// The path, the name and the role of a plain note in the index. `None`: the index has no such
@@ -1422,7 +1428,7 @@ fn entry_title(name: &str) -> &str {
 fn invalid_entry_path(
     relative: &str,
     campaign: &Campaign,
-    sessions_folder: &Path,
+    sessions_folder: impl FnOnce() -> Option<PathBuf>,
 ) -> Option<String> {
     let stem = relative.strip_suffix(".md").unwrap_or(relative);
     let leaf = stem.rsplit('/').next().unwrap_or_default();
@@ -1438,9 +1444,16 @@ fn invalid_entry_path(
         return Some(INVALID_ENTRY_PATH.to_owned());
     }
     let path = campaign.path.join(relative);
-    (timeline_at(&path, sessions_folder)
+    // Only these names need the current session folder. It can be above the campaign.
+    let folder = (timeline_name(&path) || path.iter().any(session_subfolder))
+        .then(|| sessions_folder().unwrap_or_else(|| campaign.path.join(sessions::DEFAULT_FOLDER)));
+    let (timeline, inside) = match folder.as_deref() {
+        Some(folder) => (timeline_at(&path, folder), path.strip_prefix(folder).ok()),
+        None => (false, None),
+    };
+    (timeline
         || relative.eq_ignore_ascii_case(splat_campaign::trackers::ledger::FILE)
-        || role_of(relative, None, path.strip_prefix(sessions_folder).ok()).is_none())
+        || role_of(relative, None, inside).is_none())
     .then(|| format!("{relative} is reserved. Choose another name."))
 }
 
@@ -1582,11 +1595,8 @@ pub fn entry_name_error(why: &str) -> bool {
 
 pub fn entry_path_problem(index: &ContentIndex, relative: &str) -> Option<String> {
     let campaign = index.campaign.as_ref()?;
-    let folder = index
-        .timeline_folder
-        .clone()
-        .unwrap_or_else(|| campaign.path.join(sessions::DEFAULT_FOLDER));
-    if let Some(problem) = invalid_entry_path(relative, campaign, &folder) {
+    let folder = || index.timeline_folder.clone();
+    if let Some(problem) = invalid_entry_path(relative, campaign, folder) {
         return Some(problem);
     }
     let unread = index.broken_world.iter().any(|(path, _)| path == relative);
@@ -1643,9 +1653,8 @@ pub fn planned_entry(
         return Err(problem);
     }
     let relative = new_entry_path(index, name, kind);
-    let folder =
-        sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
-    if let Some(problem) = invalid_entry_path(&relative, campaign, &folder) {
+    let folder = || sessions::folder(campaign).ok();
+    if let Some(problem) = invalid_entry_path(&relative, campaign, folder) {
         return Err(problem);
     }
     if note_path(&campaign.path, &relative)?.exists() {

@@ -229,8 +229,52 @@ enum Disk {
     Loading {
         answer: mpsc::Receiver<Result<(watch::Watches, ContentIndex), String>>,
         /// Defer the catalogue decision only until this particular read lands.
-        plain: Option<load::WatchedNote>,
+        plain: Option<Plain>,
     },
+}
+
+/// Work left for readers of the other catalogues after a narrow file check.
+pub enum ReaderCheck {
+    None,
+    Drafts,
+    Added(Entry),
+}
+
+/// A change whose effect on other readers depends on the note we read back.
+enum Plain {
+    Body(load::WatchedNote),
+    Created { path: String, source: u64 },
+}
+
+impl Plain {
+    fn accepted(&self, before: &ContentIndex, next: &ContentIndex) -> Option<ReaderCheck> {
+        match self {
+            Self::Body(note) => note.only_body(next).then_some(ReaderCheck::None),
+            Self::Created { path, source } => {
+                // Only the first index that added this unique plain file can vouch for it.
+                let at = next.added_since(before.generation())?;
+                let item = next.items.get(at)?;
+                (item.entry.path == *path && item.source_text() == Some(*source))
+                    .then(|| ReaderCheck::Added(item.entry.clone()))
+            }
+        }
+    }
+}
+
+impl Disk {
+    fn follow(
+        ctx: &StateContext,
+        watches: watch::Watches,
+        index: Arc<ContentIndex>,
+        files: BTreeSet<crate::library::FileId>,
+        plain: Option<Plain>,
+    ) -> Self {
+        Self::Loading {
+            plain,
+            answer: ctx
+                .background(move || index.follow_files(&files).map(|index| (watches, index))),
+        }
+    }
 }
 
 impl Default for Disk {
@@ -388,8 +432,7 @@ impl Lookup {
         Some((index.generation(), index.world_lists.custom_types()))
     }
 
-    /// Return true when drafts need a disk check while an outside edit is read.
-    pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> bool {
+    pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> ReaderCheck {
         self.load.background = Some(ctx.clone());
         let active = campaigns.active_campaign();
         let id = active.as_ref().map(|campaign| campaign.id);
@@ -399,7 +442,7 @@ impl Lookup {
             self.leave_campaign(id);
         }
         self.campaign = active;
-        let check_drafts = if moved || self.load.modules.as_deref() != Some(campaigns.modules()) {
+        let check = if moved || self.load.modules.as_deref() != Some(campaigns.modules()) {
             self.files_changed |= matches!(
                 self.load.disk,
                 Disk::Checking { .. } | Disk::Loading { plain: Some(_), .. }
@@ -408,7 +451,7 @@ impl Lookup {
             self.load.checked = true;
             self.load.next = Changed::Nothing;
             self.load.disk = self.start_load(ctx, campaigns, watch::Watches::default());
-            false
+            ReaderCheck::None
         } else {
             self.poll_disk(ctx, campaigns)
         };
@@ -417,10 +460,10 @@ impl Lookup {
         {
             self.keep_matches(found);
         }
-        check_drafts
+        check
     }
 
-    fn poll_disk(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> bool {
+    fn poll_disk(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> ReaderCheck {
         // Finish this save before applying any paths the check found. A later
         // save joins those paths or starts another read. A full refresh
         // supersedes this read, but still needs the check's outside changes.
@@ -429,7 +472,7 @@ impl Lookup {
             && let Some(answer) = following
         {
             let Some(result) = read_result(answer) else {
-                return false;
+                return ReaderCheck::None;
             };
             *following = None;
             match result {
@@ -444,9 +487,10 @@ impl Lookup {
             index.modules == campaigns.modules() && index.campaign == *campaign
         };
         let mut plain = None;
+        let mut check = ReaderCheck::None;
         let mut watches = match &mut self.load.disk {
             Disk::Ready(_) if self.load.checked && self.load.next == Changed::Nothing => {
-                return false;
+                return ReaderCheck::None;
             }
             Disk::Ready(watches) => std::mem::take(watches),
             Disk::Checking { answer, following } => match answer.try_recv() {
@@ -454,8 +498,10 @@ impl Lookup {
                     if self.load.checked
                         && self.load.next == Changed::Nothing
                         && self.error.is_none()
+                        && let Some(note) = note
                     {
-                        plain = note;
+                        plain = Some(Plain::Body(note));
+                        check = ReaderCheck::Drafts;
                     }
                     self.files_changed |= plain.is_none() && changed.affects_other_readers();
                     self.load.next.add(changed);
@@ -477,7 +523,7 @@ impl Lookup {
                         self.load.next = Changed::Nothing;
                         *following = Some(ctx.background(move || index.follow_files(&files)));
                     }
-                    return false;
+                    return ReaderCheck::None;
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.files_changed = true;
@@ -491,14 +537,20 @@ impl Lookup {
             }
             Disk::Loading { answer, plain } => {
                 let Some(result) = read_result(answer) else {
-                    return false;
+                    return ReaderCheck::None;
                 };
                 if let Some(note) = plain {
-                    self.files_changed |= !self.load.checked
-                        || self.load.next != Changed::Nothing
-                        || !result.as_ref().is_ok_and(|(_, index)| {
-                            index.campaign == self.campaign && note.only_body(index)
-                        });
+                    if self.load.checked
+                        && self.load.next == Changed::Nothing
+                        && let Ok((_, index)) = &result
+                        && current(index, &self.campaign)
+                        && let Some(before) = &self.index
+                        && let Some(accepted) = note.accepted(before, index)
+                    {
+                        check = accepted;
+                    } else {
+                        self.files_changed = true;
+                    }
                 }
                 match result {
                     Ok((watches, index)) => {
@@ -513,7 +565,6 @@ impl Lookup {
             }
         };
         let next = std::mem::take(&mut self.load.next);
-        let check_drafts = plain.is_some();
         self.load.disk = match (next, self.index.clone()) {
             (Changed::Nothing, Some(index)) if !self.load.checked => {
                 self.load.checked = true;
@@ -530,19 +581,39 @@ impl Lookup {
                 Disk::Ready(watches)
             }
             (Changed::Notes(files), Some(index)) if current(&index, &self.campaign) => {
-                Disk::Loading {
-                    plain,
-                    answer: ctx.background(move || {
-                        index.follow_files(&files).map(|index| (watches, index))
-                    }),
-                }
+                Disk::follow(ctx, watches, index, files, plain)
             }
             _ => {
-                self.files_changed |= check_drafts;
+                self.files_changed |= plain.is_some();
                 self.start_load(ctx, campaigns, watches)
             }
         };
-        check_drafts
+        check
+    }
+
+    /// Only an idle reader can vouch for one new plain note. An earlier request
+    /// or a check already in progress keeps the ordinary refresh.
+    pub fn follow_created(&mut self, campaign: Uuid, note: &world::MadeNote) -> bool {
+        if matches!(self.index_read(), IndexRead::Current)
+            && let Some(index) = &self.index
+            && index
+                .campaign
+                .as_ref()
+                .is_some_and(|active| active.id == campaign)
+            && note.id == world::note_id(&note.relative)
+            && let Some(ctx) = &self.load.background
+            && let Disk::Ready(watches) = &mut self.load.disk
+            && let Changed::Notes(files) = Changed::note(campaign, &note.relative)
+        {
+            let plain = Plain::Created {
+                path: note.relative.clone(),
+                source: text_hash(note.text()),
+            };
+            let watches = std::mem::take(watches);
+            self.load.disk = Disk::follow(ctx, watches, index.clone(), files, Some(plain));
+            return true;
+        }
+        false
     }
 
     fn start_load(

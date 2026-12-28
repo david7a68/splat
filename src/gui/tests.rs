@@ -192,6 +192,152 @@ fn one_outside_body_edit_keeps_the_catalogues() {
     );
 }
 
+/// A link creates a plain note while the catalogue readers are warm.
+#[test]
+fn creating_a_plain_link_keeps_the_catalogues() {
+    use crate::content::work::{Reads, reads_in};
+    use crate::library::OwnerKey;
+    use std::fs;
+
+    let measured = [128, 20_000].map(|count| {
+        crate::hermetic::closed::repeatable_uuids(1);
+        let name = format!("plain-link-{count}");
+        let (home, world) = super::harness::open_fixture(&name, Seed::Campaign);
+        let root = home.path().to_owned();
+        let app = world.app();
+        let campaign = app.campaigns.active_campaign().unwrap();
+        for at in 1..count {
+            let path = campaign.path.join(format!("Notes/Place {at}.md"));
+            fs::write(path, format!("The ferry stops here at hour {at}.")).unwrap();
+        }
+        let source = "Lore/Journey.md";
+        let host = Shell::write_world_entry(&campaign.path, source, "lore", "");
+        let mut shell = Shell::over(app, home, size(px(1200.), px(800.)));
+        let open = |shell: &mut Shell| {
+            shell.show_page(Page::Library);
+            shell.show_page(Page::Campaign);
+            shell.show_page(Page::World);
+            shell.update_app(|app| app.world_page.press_note(host));
+            shell.expect_index();
+        };
+        open(&mut shell);
+        assert_eq!(reads_in(&root, || open(&mut shell)), Reads::default());
+        let path = "Notes/Oren Vale.md";
+        let warning = |shell: &mut Shell, name: &str| {
+            shell.update_app(|app| {
+                let page = &mut app.encounters;
+                page.new_creature();
+                page.creature_mut().unwrap().fields.name = name.into();
+                let warning = page.creature_name_warning();
+                page.creature_mut().unwrap().fields.name.clear();
+                page.close_creature();
+                warning
+            })
+        };
+        let target = "Oren Vale";
+        assert_eq!(warning(&mut shell, target), None);
+        shell.click("Text");
+        shell.press("ctrl-end");
+        shell.insert_text(target);
+        shell.press(&"shift-left ".repeat(target.chars().count()));
+        shell.press("ctrl-k");
+        shell.expect_unclipped("Find a note");
+        let create = reads_in(&root, || shell.press("enter"));
+        assert!(campaign.path.join(path).is_file());
+        shell.expect_index();
+        let id = shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            assert_eq!(index.world_pages().len(), count + 1);
+            index.items[index.at_path(path).unwrap()].entry.id
+        });
+        for name in [target, "Notes/Oren Vale"] {
+            assert!(
+                warning(&mut shell, name)
+                    .unwrap()
+                    .contains("which one to open")
+            );
+        }
+        assert_eq!(warning(&mut shell, "Low Tide"), None);
+        let save = reads_in(&root, || {
+            shell.press("ctrl-s");
+            shell.click("Search the world");
+        });
+        assert!(
+            fs::read_to_string(campaign.path.join(source))
+                .unwrap()
+                .contains("[[Oren Vale]]")
+        );
+        let library = reads_in(&root, || shell.show_page(Page::Library));
+        let campaign_read = reads_in(&root, || shell.show_page(Page::Campaign));
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            assert!(
+                index
+                    .mentions_of(id)
+                    .contains(&index.position(host).unwrap())
+            );
+            assert!(app.encounters.searchable_creature("Cinder Wolf"));
+            let library = app.library.loaded.as_ref().unwrap();
+            let owner = OwnerKey::Campaign(campaign.id);
+            let at = library.file(owner, source).unwrap();
+            assert!(
+                library.notes[at].text.contains("[[Oren Vale]]"),
+                "the Library shows the saved host"
+            );
+            assert!(library.file(owner, path).is_none());
+            let rows = app.campaign_content.package_rows();
+            let package = rows
+                .iter()
+                .find(|row| row.name == crate::fixtures::MODULE)
+                .unwrap();
+            assert!(package.chosen && package.ticked >= 4);
+        });
+        if count == 128 {
+            // A second notification before or after creation still reaches all readers.
+            for (name, first) in [("Low Tide", true), ("High Tide", false)] {
+                let changed = fs::read_to_string(campaign.path.join(source)).unwrap() + name;
+                fs::write(campaign.path.join(source), &changed).unwrap();
+                let made =
+                    crate::world::create_made(&campaign, name, &crate::world::WorldType::NONE, "")
+                        .unwrap();
+                shell.update(|root, _, _| {
+                    let other = || crate::lookup::Changed::note(campaign.id, source);
+                    if first {
+                        root.app.lookup.files_written(other());
+                    }
+                    super::links::note_created(root, campaign.id, Ok(made)).unwrap();
+                    if !first {
+                        root.app.lookup.files_written(other());
+                    }
+                });
+                shell.expect_index();
+                shell.show_page(Page::Library);
+                shell.read_app(|app| {
+                    let index = app.lookup.index().unwrap();
+                    assert!(
+                        index.items[index.position(host).unwrap()]
+                            .entry
+                            .body
+                            .contains(name)
+                    );
+                    let loaded = app.library.loaded.as_ref().unwrap();
+                    let at = loaded
+                        .file(OwnerKey::Campaign(campaign.id), source)
+                        .unwrap();
+                    assert_eq!(loaded.notes[at].text.as_str(), changed);
+                });
+                assert!(warning(&mut shell, name).is_some());
+            }
+        }
+        [create, save, library, campaign_read]
+    });
+    assert_eq!(
+        measured,
+        [[Reads::default(); 4]; 2],
+        "extra reads after creating a plain note in 128 and 20,000 World notes"
+    );
+}
+
 /// The World reader and Library keep the same words for one typed campaign note.
 #[test]
 fn a_saved_world_text_reaches_its_library_row() {

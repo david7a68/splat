@@ -1252,6 +1252,7 @@ impl Catalogue {
     ) -> Result<(), String> {
         let path = note_path(root, &entry.path)?;
         if self.entries.contains_key(&entry.id) || self.duplicate_ids.contains(&entry.id) {
+            self.duplicate_ids.insert(entry.id);
             let first = self.files.get(&entry.id).map(|(path, _)| path);
             if let Some(first) = first
                 && self
@@ -1287,7 +1288,6 @@ impl Catalogue {
                     private,
                 });
             }
-            self.duplicate_ids.insert(entry.id);
             self.entries.remove(&entry.id);
             self.files.remove(&entry.id);
             self.keys.retain(|_, id| *id != entry.id);
@@ -1396,6 +1396,11 @@ impl Catalogue {
         self.resolved_entry(reference)
             .map(|(id, _)| id)
             .ok_or_else(|| format!("Unavailable content: {reference}"))
+    }
+    /// A claim from another owner can leave a usable entry with a disputed ID.
+    pub(crate) fn resolves_once(&self, reference: &Reference) -> bool {
+        self.resolved_entry(reference)
+            .is_some_and(|(id, _)| !self.duplicate_ids.contains(&id))
     }
     fn resolved_entry(&self, reference: &Reference) -> Option<(Uuid, &IndexedEntry)> {
         let id = match reference {

@@ -2484,12 +2484,8 @@ impl Reader {
         if let Some((_, facts)) = self.facts.as_ref().filter(|(kept, _)| *kept == key) {
             return facts.clone();
         }
-        let prefix = format!("{}:", entry.path);
-        let errors = index
-            .errors
-            .iter()
-            .filter(|error| error.starts_with(&prefix));
-        let warnings = errors
+        let warnings = index
+            .errors_for(&entry.path)
             .cloned()
             .chain(index.place_loop_words(entry.id))
             .chain(super::date_warning(entry))

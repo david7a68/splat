@@ -403,13 +403,14 @@ pub struct ContentIndex {
     parents: Arc<HashMap<usize, usize>>,
     /// Each file and its stamp before it was read.
     files_seen: imbl::OrdMap<PathBuf, world::Stamp>,
-    pub errors: Vec<String>,
+    /// Sorted so a reader or an edit can find one file's warnings.
+    pub errors: imbl::Vector<String>,
     loot: Arc<std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>>,
     note_faults: std::sync::OnceLock<world::NoteFaults>,
     pub world_lists: Arc<WorldLists>,
     pub(crate) template_hints: crate::note_template::Hints,
-    pub broken_world: Vec<(String, String)>,
-    pub duplicate_world: BTreeMap<String, Arc<[DuplicateCopy]>>,
+    pub broken_world: Arc<Vec<(String, String)>>,
+    pub duplicate_world: Arc<BTreeMap<String, Arc<[DuplicateCopy]>>>,
     pub(crate) session_names: Arc<HashMap<String, String>>,
     /// The names and the facts of each item.
     shelf: Shelf,
@@ -1809,6 +1810,14 @@ impl ContentIndex {
 
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    pub(crate) fn errors_for(&self, path: &str) -> impl Iterator<Item = &String> {
+        let prefix = format!("{path}:");
+        let first = self.errors.binary_search(&prefix).unwrap_or_else(|at| at);
+        (first..self.errors.len())
+            .map(|at| &self.errors[at])
+            .take_while(move |error| error.starts_with(&prefix))
     }
 
     pub fn image(&self, target: &str) -> world::ImageFound<'_> {

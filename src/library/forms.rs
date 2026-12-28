@@ -280,6 +280,11 @@ impl Library {
         None
     }
 
+    /// A plain note can take the path in New entry without adding a Library row.
+    pub fn plain_note_added(&mut self) {
+        self.new_file = None;
+    }
+
     /// Look once for a file at the path of the new entry. The Library does not list each file.
     pub(super) fn look_at_new_file(&mut self, campaigns: &Campaigns) {
         let path = (self.form == Form::Entry).then(|| {
