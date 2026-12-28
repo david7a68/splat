@@ -439,7 +439,9 @@ window to clear the samples. You can leave Splat running.
   Its hint stays above the button so the warning about Mira stays in view.
   Compare the completed action for Ash with the refused Undo for Rook. The second message labels the
   earlier result. Try the Undo buttons. Each button identifies its own action.
-  In the selected roster row, check that the bar leaves both **Lina** and **Level 5 · AC 16** clear.
+  In the selected roster row, check that the bar stays clear of **Lina** and the line below.
+  Narrow the window. The first folder, **Northern coast**, stays visible.
+  Hover over the cut line to read the whole folder hint and **Level 5 · AC 16**.
   Under **The campaign folder is missing**, compare the left edge of **Choose the new folder…**
   with the first letter of **Create campaign folder** on the next line.
   Hover over the task below Ash or use Tab to see why it waits.

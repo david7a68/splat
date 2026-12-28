@@ -1,7 +1,7 @@
 use super::markdown::select::CutHint;
 use crate::gui::kit::flex_row;
 use crate::gui::theme::TypeFace;
-use crate::gui::theme::{HAIRLINE_WIDTH, L, Type, TypeExt, XL, XS, colors};
+use crate::gui::theme::{HAIRLINE_WIDTH, L, S, Type, TypeExt, XL, XS, colors};
 use gpui::{Div, Hsla, ParentElement, Pixels, SharedString, Styled, div, px};
 
 pub fn text(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
@@ -198,4 +198,28 @@ pub fn path_line(ty: Type, color: Hsla, path: impl Into<SharedString>) -> Div {
         .overflow_hidden()
         .whitespace_nowrap()
         .text_ellipsis_start()
+}
+
+/// For equal names, give the shortest end of each path that tells them apart.
+/// Its first folder distinguishes paths that share the rest.
+pub fn file_hint(color: Hsla, file: &str, detail: &str, name: Option<Div>) -> Div {
+    let nested = file.trim_end_matches('/').contains('/');
+    let words = match (detail, nested) {
+        ("", _) => file.to_owned(),
+        (_, true) => format!("{file} · {detail}"),
+        (_, false) => format!("{detail} · {file}"),
+    };
+    let line = if nested {
+        one_line(Type::Small, color, words)
+    } else {
+        path_line(Type::Small, color, words)
+    };
+    let Some(name) = name else { return line };
+    // A long chain of folders can use the space a short name leaves free.
+    let (name, line) = if nested {
+        (name.flex_none().max_w_1_2(), line.min_w_0())
+    } else {
+        (name.min_w_0(), line.flex_none().max_w_1_2())
+    };
+    super::h_flex().child(name).child(line.pl(S))
 }
