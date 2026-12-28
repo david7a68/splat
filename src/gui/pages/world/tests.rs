@@ -7678,22 +7678,25 @@ fn repeated_ticks_under_one_heading_leave_the_other_heading_alone() {
     shell.reload_index(Some(id));
     shell.click_starting("Tasks and questions ·");
     shell.type_in("Filter tasks and questions", "Who sent Ira");
-    let east = |shell: &mut Shell| {
-        let mut rows = probe::find_all("Resolve: Who sent Ira?");
-        assert_eq!(rows.len(), 2);
-        rows.sort_by_key(|row| row.top());
-        shell.click_at(rows[0].center());
+    let tick_both = |shell: &mut Shell| {
+        let first = |shell: &mut Shell| {
+            let mut rows = probe::find_all("Resolve: Who sent Ira?");
+            assert_eq!(rows.len(), 2);
+            rows.sort_by_key(|row| row.top());
+            shell.click_at(rows[0].center());
+            shell.reload_index(None);
+        };
+        first(shell);
+        shell.click_starting("Resolved ");
+        shell.click("Reopen: Who sent Ira?");
         shell.reload_index(None);
+        shell.click_starting("Open ");
+        first(shell);
+        shell.click("Resolve: Who sent Ira?");
+        shell.reload_index(None);
+        shell.settle();
     };
-    east(&mut shell);
-    shell.click_starting("Resolved ");
-    shell.click("Reopen: Who sent Ira?");
-    shell.reload_index(None);
-    shell.click_starting("Open ");
-    east(&mut shell);
-    shell.click("Resolve: Who sent Ira?");
-    shell.reload_index(None);
-    shell.settle();
+    tick_both(&mut shell);
     expect_disk(&path, &both, "both sections are ticked");
     shell.click("Recent actions");
     let first = "Undo tick “Who sent Ira?” under “East” in Docks";
@@ -7720,6 +7723,45 @@ fn repeated_ticks_under_one_heading_leave_the_other_heading_alone() {
         shell.settle();
         expect_disk(&path, expected, undo);
     }
+
+    // Under one heading different bullets share the visible words, but
+    // the dash still has to be undone before the earlier dash.
+    let mixed = open.replace("## West\n- [ ]", "* [ ]");
+    std::fs::write(&path, &mixed).unwrap();
+    shell.reload_index(None);
+    shell.settle();
+    tick_both(&mut shell);
+    let both = mixed.replace("[ ]", "[x]");
+    expect_disk(&path, &both, "both bullets are ticked");
+    shell.click("Recent actions");
+    let required = "Undo tick “Who sent Ira?” in Docks (2nd time)";
+    shell.expect_unclipped(required);
+    shell.expect_unclipped("Undo tick “Who sent Ira?” in Docks (3rd time)");
+    shell.click("Undo tick “Who sent Ira?” in Docks");
+    shell.settle();
+    shell.expect_contains(&format!("{required} first."));
+    expect_disk(&path, &both, "the earlier dash must wait");
+    shell.capture("world-tick-headings__03-bullets__960x640");
+    shell.click("Recent actions");
+    shell.click(required);
+    shell.reload_index(None);
+    shell.settle();
+    shell.expect_contains("Undo the latest reopening of “Who sent Ira?” first.");
+    let star = mixed.replace("* [ ]", "* [x]");
+    expect_disk(&path, &star, "only the dash reopens");
+    shell.click("Recent actions");
+    shell.click("Undo reopen “Who sent Ira?” in Docks");
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(&path, &both, "Undo of the reopening restores the dash");
+    shell.press("ctrl-z");
+    shell.reload_index(None);
+    shell.settle();
+    expect_disk(
+        &path,
+        &star,
+        "the first dash is available and the star stays ticked",
+    );
 }
 
 /// The message and its choices stay in view as the comparison opens.
@@ -8892,6 +8934,50 @@ fn unfinished_answers_return_from_the_rail() {
         &closed,
         "a folder move submits nothing",
     );
+
+    // A sync copy leaves both questions open. The draft waits for one note.
+    shell.click("Discard answer to When?");
+    shell.click("Library");
+    let path = moved.join("Ira.md");
+    let copy = moved.join("Ira copy.md");
+    std::fs::copy(&path, &copy).unwrap();
+    shell.reload_index(None);
+    shell.open_draft("Unfinished answers · World");
+    shell.settle();
+    shell.expect_contains("Check the file for Ira. Splat needs one readable copy.");
+    shell.expect_no_target("Move answer to Why?", "neither copy can take the answer");
+    let field = "Your answer to Why?";
+    shell.click(field);
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("  By the ford  ", "keep the draft while both copies exist");
+    let words = "  To get home  ";
+    shell.insert_text(words);
+    shell.press("enter ctrl-s escape");
+    shell.expect_focus("Copy my draft");
+    shell.capture("answer-rail__02-copies__1200x800");
+    shell.press("enter");
+    shell.expect_clipboard(words, "copy the edited draft with its spaces");
+    shell.click("Save answer to Why?");
+    shell.settle();
+    assert!(!shell.has_text(|text| text.contains("Nothing was written.")));
+    expect_disk(&path, &closed, "Save waits for one readable note");
+    expect_disk(&copy, &closed, "Save waits for one readable note");
+
+    // The other file keeps the ID. The question at the old path looks the same.
+    let other = closed.replace(&id.to_string(), &Uuid::from_u128(8).to_string());
+    std::fs::write(&path, &other).unwrap();
+    shell.reload_index(Some(id));
+    shell.settle();
+    shell.expect_no_target("Copy my draft", "the answer is back under its question");
+    shell.clip("other".to_owned());
+    shell.click(field);
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard(words, "the whole draft follows the ID");
+    expect_disk(&copy, &closed, "returning never saves the answer");
+    shell.click("Save answer to Why?");
+    let answered = closed.replace("- [ ] Why?", "- [x] Why? To get home");
+    expect_disk(&copy, &answered, "save the answer under its own question");
+    expect_disk(&path, &other, "leave the question at the old path open");
 }
 
 /// The DM looks at what a long note links to, comes back to its place, and starts again there.
