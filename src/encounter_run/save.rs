@@ -294,7 +294,7 @@ impl Run {
         let gone = matches!(self.fault, Some(Fault::Gone));
         recovery.copy_number = match copy_number {
             Err(RunFolderFault::Missing(_)) if gone => recovery.copy_number + 1,
-            number => number.map_err(|error| error.message())?,
+            number => number.map_err(|error| error.open_fight_message())?,
         };
         let mut copy = Storage::new(path, storage.campaign);
         if storage.hold.is_some() {
@@ -418,7 +418,20 @@ impl Run {
             .map(|s| s.choice(""))
     }
 
-    pub fn take_action(&mut self, id: ResultOrder) -> Option<String> {
+    pub fn redo_id(&self) -> Option<ResultOrder> {
+        self.next_step(true).map(|step| step.id)
+    }
+
+    /// Only a forward step from the results back into play is a Redo of Continue.
+    pub fn continue_redo(&self) -> Option<ResultOrder> {
+        if !self.ended() {
+            return None;
+        }
+        let step = self.next_step(true)?;
+        (step.rest[1].phase == Phase::Running).then_some(step.id)
+    }
+
+    pub(crate) fn take_action(&mut self, id: ResultOrder) -> Option<String> {
         self.error = if self.take_choice_back(id) {
             None
         } else {
@@ -437,9 +450,10 @@ impl Run {
         }
     }
 
-    pub fn redo(&mut self) {
-        if let Some(step) = self.next_step(true) {
-            self.take_action(step.id);
+    #[cfg(test)]
+    pub(super) fn redo(&mut self) {
+        if let Some(id) = self.redo_id() {
+            self.take_action(id);
         }
     }
 

@@ -225,7 +225,10 @@ impl Command {
         }
     }
 
-    fn fight(&mut self, run: &mut crate::encounter_run::Run) {
+    fn fight(&mut self, app: &mut crate::Splat) {
+        let Some(run) = app.encounters.run() else {
+            return;
+        };
         match self {
             // The words of a fight's step also stand after `Undo:`, so they have no full stop.
             Self::Find(redo, found) => {
@@ -236,7 +239,7 @@ impl Command {
             }
             // A fight stops at its own refused step.
             Self::Refused(_) => {}
-            Self::Take(id, why) => *why = run.take_action(*id),
+            Self::Take(id, why) => *why = app.take_run_action(*id),
             #[cfg(test)]
             Self::Holds(id, applied) => *applied = run.step_applied(*id),
         }
@@ -257,9 +260,7 @@ stores! { |r, q|
     On(Encounters) => q.visit(&mut r.app.encounters, |s| &mut s.acts),
     Rows => q.visit(&mut r.app.encounters, |s| &mut s.open.row_acts),
     InCampaign(CampaignTab::RunSettings) => q.visit(&mut r.app.encounters, |s| s.settings_acts()),
-    Fight => if let Some(run) = r.app.encounters.run_mut() {
-        q.fight(run)
-    },
+    Fight => q.fight(&mut r.app),
     On(Sessions) => q.visit(&mut r.app.sessions, |s| &mut s.acts),
     Thread => q.visit(&mut r.app.sessions, |s| &mut s.thread_acts),
     On(Timeline) => q.visit(&mut r.app.timeline, |s| &mut s.acts),

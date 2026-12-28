@@ -112,13 +112,28 @@ impl RunFolderFault {
     }
 
     pub fn message(&self) -> String {
+        self.with_advice(
+            "It may have been moved or renamed. Choose its new place, or put it back.",
+            "Fix it outside Splat, or choose another folder.",
+        )
+    }
+
+    /// The open fight always writes to its original path, even if the setting changes.
+    pub fn open_fight_message(&self) -> String {
+        self.with_advice(
+            "If you moved or renamed it, put it back.",
+            "Restore access to this folder.",
+        )
+    }
+
+    fn with_advice(&self, missing: &str, unreadable: &str) -> String {
         match self {
             Self::Missing(folder) => format!(
-                "Splat cannot find the run folder {}. It may have been moved or renamed. Choose its new place, or put it back.",
+                "Splat cannot find the run folder {}. {missing}",
                 folder.display()
             ),
             Self::Unreadable { folder, cause } => format!(
-                "Splat cannot read the run folder {}: {cause}. Fix it outside Splat, or choose another folder.",
+                "Splat cannot read the run folder {}: {cause}. {unreadable}",
                 folder.display()
             ),
             Self::Setting(words) => words.clone(),

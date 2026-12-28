@@ -225,22 +225,45 @@ impl Encounters {
         (self.run_directory(active).as_deref() == Some(folder)).then_some(reason)
     }
 
+    /// Redo replays the original step, but the save and the Timeline may have changed since Undo.
+    pub fn take_run_action(
+        &mut self,
+        id: design::ResultOrder,
+        campaigns: &Campaigns,
+        timeline: &mut crate::timeline::Book,
+    ) -> Option<String> {
+        if self.run()?.continue_redo() == Some(id) {
+            let reason = self.open_continue_refusal(campaigns).or_else(|| {
+                self.run_mut()?
+                    .check_continue_timeline(timeline)
+                    .map(str::to_owned)
+            });
+            if reason.is_some() {
+                design::acts::tried(id, true, true);
+                return reason;
+            }
+        }
+        self.run_mut()?.take_action(id)
+    }
+
     /// The results header already names a copy in the list. Other refusals go under the results.
-    pub fn allow_open_continue(&mut self, active: &Campaign) -> bool {
-        let problem = self.check_open_continue(active);
-        let allowed = problem.is_none();
+    /// Return the same reason for a key press away from the results.
+    pub fn open_continue_refusal(&mut self, campaigns: &Campaigns) -> Option<String> {
+        let problem = self.check_open_continue(campaigns.active_campaign().as_ref());
+        let reason = problem.as_ref().map(|(_, why)| why.clone());
         let named = self.open_duplicate_reason().is_some();
         if let Some(run) = self.run_mut() {
             run.continue_refusal = problem.filter(|_| !named);
         }
-        allowed
+        reason
     }
 
     /// The open fight can have newer saves than its row. Its ID must still name just its own file.
-    fn check_open_continue(&mut self, active: &Campaign) -> Option<(Tone, String)> {
+    fn check_open_continue(&mut self, active: Option<&Campaign>) -> Option<(Tone, String)> {
         let run = self.run()?;
         let id = run.id();
-        let Some(path) = run.path_in(active.id).map(Path::to_owned) else {
+        let place = active.and_then(|c| Some((c, run.path_in(c.id)?.to_owned())));
+        let Some((active, path)) = place else {
             return Some((
                 Tone::Warning,
                 "Open the campaign that holds this fight.".into(),
@@ -259,7 +282,7 @@ impl Encounters {
             &own
         };
         if let Some(why) = files.unread.as_ref().or(files.missing.as_ref()) {
-            return Some((Tone::Error, why.message()));
+            return Some((Tone::Error, why.open_fight_message()));
         }
         if let Some(why) = files.rows.duplicate_reason(id) {
             return Some((Tone::Warning, why.into()));
@@ -286,7 +309,7 @@ impl Encounters {
                 Ok(run) => self.install_run(run, RunEntry::Open),
                 Err(error) => return self.fail(error),
             }
-        } else if let Some((_, why)) = self.check_open_continue(active) {
+        } else if let Some((_, why)) = self.check_open_continue(Some(active)) {
             return self.fail(why);
         } else {
             self.go_to_run = Some(RunEntry::Return);

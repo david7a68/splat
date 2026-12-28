@@ -629,6 +629,7 @@ fn history(run: &Run, width: Pixels, window: &Window, cx: &mut Context<SplatRoot
         .compact()
         .name(label.clone())
         .density(Density::Read)
+        .when(run.ended(), kit::Button::hint_above)
         .hint(if running && run.next_action(false).is_some() {
             format!("{label} (Ctrl+Z)")
         } else {
@@ -652,15 +653,19 @@ fn history(run: &Run, width: Pixels, window: &Window, cx: &mut Context<SplatRoot
     let name = redo.clone().unwrap_or_else(|| "Redo".to_owned());
     let redo = kit::IconButton::new("run-redo", icons::REDO, name.clone())
         .density(Density::Read)
+        .when(run.ended(), kit::Button::hint_above)
         .blocked(redo.is_none().then_some("Undo a step to redo it."))
         .hint(if running && run.next_action(true).is_some() {
             format!("{name} (Ctrl+Shift+Z)")
         } else {
             name
         })
-        .on_click(on_run(cx, |run| {
-            run.redo();
-            if !run.ended() {
+        .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+            let app = &mut root.app;
+            if let Some(id) = app.encounters.run().and_then(Run::redo_id) {
+                app.take_run_action(id);
+            }
+            if let Some(run) = app.encounters.run_mut().filter(|run| !run.ended()) {
                 run.follow_with_keyboard();
             }
         }));
