@@ -401,7 +401,24 @@ fn packages_save_each_choice_at_once() {
     shell.press("ctrl-shift-z");
     assert_eq!(read(), cleared);
     shell.press("ctrl-z");
-    shell.type_in("Find an entry in this package", "zzzznotfound");
+    shell.click("Find an entry in this package");
+    crate::gui::kit::key_list::take_visits();
+    shell.type_text("e");
+    shell.settle();
+    let visits = crate::gui::kit::key_list::take_visits();
+    let matches = shell.update_app(|app| app.campaign_content.found().ids.len());
+    let total = rows(&mut shell)[0].total;
+    shell.expect_words(&format!(
+        "{} of {} match",
+        crate::design::grouped_number(matches),
+        crate::design::grouped_number(total)
+    ));
+    eprintln!("{visits} keyboard visits for {matches} package matches");
+    assert!(
+        (500..total).contains(&matches) && (1..500).contains(&visits),
+        "{visits} keyboard visits for {matches} package matches"
+    );
+    shell.replace_in("Find an entry in this package", "zzzznotfound");
     assert!(shell.shows_text(&crate::design::none_match("entries", "zzzznotfound")));
     shell.click_starting("Included automatically");
     assert!(shell.read_app(|app| app.campaign_content.module.is_none()));
