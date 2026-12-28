@@ -1227,24 +1227,24 @@ impl Manifest {
         })
     }
 
+    fn kind_matches(text: &str, matches: impl Fn(&str) -> bool) -> bool {
+        if let Ok(front) = front(text) {
+            let kind = front.fields.field("splat_kind");
+            return kind.as_str().is_some_and(matches);
+        }
+        let mut lines = text.trim_start_matches('\u{feff}').lines();
+        if lines.next().map(str::trim) != Some("---") {
+            return false;
+        }
+        lines
+            .take_while(|line| line.trim() != "---")
+            .filter_map(|line| line.strip_prefix("splat_kind:"))
+            .any(|value| serde_yaml_ng::from_str::<String>(value).is_ok_and(|kind| matches(&kind)))
+    }
+
     // The file can still identify a campaign even when another field is broken.
     fn damaged(text: &str, last: Option<Self>) -> Option<Self> {
-        let campaign = match front(text) {
-            Ok(front) => front.fields.field("splat_kind").as_str() == Some("campaign"),
-            Err(_) => {
-                let mut lines = text.trim_start_matches('\u{feff}').lines();
-                if lines.next().map(str::trim) != Some("---") {
-                    return last;
-                }
-                lines.take_while(|line| line.trim() != "---").any(|line| {
-                    line.strip_prefix("splat_kind:").is_some_and(|value| {
-                        serde_yaml_ng::from_str::<String>(value)
-                            .is_ok_and(|kind| kind == "campaign")
-                    })
-                })
-            }
-        };
-        if !campaign {
+        if !Self::kind_matches(text, |kind| kind == "campaign") {
             return last;
         }
         Some(
@@ -1560,17 +1560,31 @@ impl Folder {
         self.broken.get(path)
     }
 
-    /// The campaign file that can open for repair. A damaged note can still identify
-    /// its campaign, but two copies or a file without readable text give no target.
+    /// Prefer the known campaign. Without an ID, only one visible campaign
+    /// file at the root can be a repair target.
     pub fn campaign_to_repair(&self, id: Uuid) -> Option<&str> {
         let claims = &self.other_campaigns;
-        let mut own = claims.manifests.iter().filter(|(path, owner)| {
-            **owner == Manifest::Owner(id) && claims.check_destination(path).is_ok()
-        });
-        let path = own.next()?.0.to_str()?;
-        let text = self.text(path)?;
-        (own.next().is_none() && file_id(text).named().is_none_or(|found| found == id))
-            .then_some(path)
+        let visible = |claim| {
+            claims.manifests.iter().filter(move |(path, owner)| {
+                **owner == claim && claims.check_destination(path).is_ok()
+            })
+        };
+        let mut own = visible(Manifest::Owner(id));
+        if let Some((path, _)) = own.next() {
+            let path = path.to_str()?;
+            let text = self.text(path)?;
+            return (own.next().is_none()
+                && file_id(text).named().is_none_or(|found| found == id)
+                && !Manifest::kind_matches(text, |kind| kind != "campaign"))
+            .then_some(path);
+        }
+        // A prior claim can outlive the line that gave the file its kind.
+        let mut roots =
+            visible(Manifest::Unknown).filter(|(path, _)| path.components().count() == 1);
+        let path = roots.next()?.0.to_str()?;
+        (roots.next().is_none()
+            && Manifest::damaged(self.text(path)?, None) == Some(Manifest::Unknown))
+        .then_some(path)
     }
 
     pub fn unknown(&self) -> impl Iterator<Item = &Diagnostic> {

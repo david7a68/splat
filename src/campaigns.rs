@@ -1803,11 +1803,42 @@ mod tests {
         let catalogue = Catalogue::load(&[], Some(&active)).unwrap();
         assert_eq!(catalogue.errors, [error]);
 
-        fs::write(&admin, original).unwrap();
+        fs::write(&admin, &original).unwrap();
         games.reload_from_disk();
         assert!(games.manifest_error(home.id).is_none());
         assert_eq!(games.active_campaign(), Some(home.clone()));
         assert!(home.read_folder().unwrap().note("Admin/Cat.md").is_some());
+
+        let repair = || {
+            let folder = home.read_folder().unwrap();
+            let error = CampaignDocument::read_in(&home, &folder).err().unwrap();
+            error.repair().map(|fault| fault.path.clone())
+        };
+        let item = "---\nsplat_kind: item\nsplat_name: Lantern\n---\n";
+        fs::write(&admin, item).unwrap();
+        assert_eq!(repair(), None, "an item replaced the known campaign");
+
+        // A known owner takes precedence over a file without an ID at the root.
+        let root_file = root.join("Harbor.md");
+        fs::write(&root_file, &damaged).unwrap();
+        fs::write(&admin, original.replace("splat_schema:", "splat_schema: [")).unwrap();
+        assert_eq!(repair().as_deref(), Some("Admin/Campaign.md"));
+        fs::remove_file(&admin).unwrap();
+        assert_eq!(repair().as_deref(), Some("Harbor.md"));
+
+        let copy = root.join("Campaign.md");
+        fs::write(&copy, &damaged).unwrap();
+        assert_eq!(repair(), None, "two possible campaign files");
+        fs::remove_file(&copy).unwrap();
+
+        // The file can lose its type while its old claim still protects the folder.
+        fs::write(&root_file, item).unwrap();
+        assert_eq!(repair(), None, "an item replaced the damaged campaign");
+        let other = original.replacen(&home.id.to_string(), &Uuid::new_v4().to_string(), 1);
+        fs::write(&root_file, other).unwrap();
+        assert_eq!(repair(), None, "a different campaign");
+        fs::write(&root_file, &damaged).unwrap();
+        assert_eq!(repair(), None, "another campaign still owns this file");
     }
 
     #[test]
