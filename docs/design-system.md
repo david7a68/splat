@@ -4492,6 +4492,10 @@ choices. Keep the folder warning and the choices for an unsaved draft. Only the 
 and folder keep their session rows. If the first scan fails, the DM screen and Timeline offer
 no sessions from the previous campaign. Open the usual session when the folder becomes readable.
 Show the file warnings that still apply after the next successful scan.
+If Splat could not save the default setting before the first scan, show `Session folder not saved`
+and retry on the next file check without writing the setting. If a scan finds no sessions but
+cannot read every file or subfolder, show `Session list incomplete` in Timeline, Notes and on
+the DM screen. Keep any sessions Splat can read available.
 When files share a session ID, the banner offers to make any one a separate session.
 Name the file that keeps the recordings, fights and Timeline events beside each choice
 and in the result. Keep wrapped help closer to its choice (`XS`) than to the next choice (`S`).

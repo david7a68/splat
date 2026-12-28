@@ -703,27 +703,38 @@ impl Sessions {
     }
 
     fn folder_read_failed(&self) -> bool {
-        use FolderFault::{CannotRead, Missing};
-        matches!(self.folder_error, Some(Missing(_) | CannotRead(_)))
+        match self.folder_error {
+            Some(FolderFault::Missing(_) | FolderFault::CannotRead(_)) => true,
+            // Saving the default setting can fail before the first scan. A later
+            // failure to save the list of paths does not invalidate a good scan.
+            Some(FolderFault::NotSaved(_)) => self.folder.is_none(),
+            None => false,
+        }
     }
 
     pub fn folder_missing(&self) -> bool {
         self.folder_read_failed() || self.folder.as_ref().is_some_and(|folder| !folder.is_dir())
     }
 
-    /// The folder of the sessions is not there, or Splat cannot list it.
+    /// Splat could not open the session folder.
     pub fn folder_word(&self) -> Option<&'static str> {
         self.folder_missing().then(|| self.folder_warning())
     }
 
-    /// Describe the scan that supplied the choices without checking the folder in each tile.
+    /// Explain an empty list of choices without checking the folder in each tile.
     pub fn folder_read_warning(&self) -> Option<&'static str> {
-        self.folder_read_failed().then(|| self.folder_warning())
+        if self.folder_read_failed() {
+            Some(self.folder_warning())
+        } else {
+            (self.notes.is_empty() && self.folder_read.any_unread())
+                .then_some("Session list incomplete")
+        }
     }
 
     fn folder_warning(&self) -> &'static str {
         match self.folder_error {
             Some(FolderFault::CannotRead(_)) => "Session folder not readable",
+            Some(FolderFault::NotSaved(_)) if self.folder.is_none() => "Session folder not saved",
             _ => "Session folder not found",
         }
     }
@@ -4136,6 +4147,28 @@ mod tests {
         assert_eq!(sessions.saved_folder(), "Sessions");
         assert_eq!(sessions.typed_folder(), "Unsent");
         assert!(sessions.folder_unsaved() && !dir.path().join("Unsent").exists());
+        assert_eq!(fs::read_to_string(&file).unwrap(), valid);
+
+        // The default folder exists, but the setting cannot be saved on first open.
+        use std::os::unix::fs::PermissionsExt;
+        let here = note_in(&default, 2, "Cove", "");
+        let mode = dir.path().metadata().unwrap().permissions();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let (mut blocked, mut timeline) = opened(&campaign);
+        fs::set_permissions(dir.path(), mode).unwrap();
+        assert!(matches!(
+            blocked.folder_error,
+            Some(FolderFault::NotSaved(_))
+        ));
+        assert_eq!(
+            blocked.folder_read_warning(),
+            Some("Session folder not saved")
+        );
+        assert_eq!(blocked.folder_word(), Some("Session folder not saved"));
+        check(&mut blocked, &mut timeline);
+        assert_eq!(blocked.gv_selected_note(), Some(&here));
+        assert_eq!(blocked.folder_read_warning(), None);
+        assert_eq!(blocked.folder_word(), None);
         assert_eq!(fs::read_to_string(&file).unwrap(), valid);
 
         // A file at the default path stops setup. The next check can still follow
