@@ -413,6 +413,12 @@ impl Keyboard {
     }
 }
 
+/// The same keys apply to the text of a field and to its buttons and links.
+pub(super) fn direction(event: &KeyDownEvent, cx: &App) -> Option<bool> {
+    let redo = keys::is(keys::AppKey::Redo, event, cx);
+    (redo || keys::is(keys::AppKey::Undo, event, cx)).then_some(redo)
+}
+
 impl SplatRoot {
     /// The DM did something else, so the key names a hidden change again.
     /// `can_act`: see `ResultOrder::input`.
@@ -439,10 +445,9 @@ impl SplatRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let redo = keys::is(keys::AppKey::Redo, event, cx);
-        if !redo && !keys::is(keys::AppKey::Undo, event, cx) {
+        let Some(redo) = direction(event, cx) else {
             return;
-        }
+        };
         let place = Keyboard::of(self, window, cx);
         self.take_key(redo, event.is_held, place.taker(), window, cx);
     }
