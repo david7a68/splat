@@ -1383,9 +1383,14 @@ fn plan_scene_entry_layout() {
 /// An open Travel row rolls its checks as the Timeline does, and a result plans its fight.
 #[test]
 fn travel_checks_in_the_plan() {
-    let mut shell = Shell::new("travel-checks-plan", Seed::World);
+    let mut shell = Shell::new("travel-checks-plan", Seed::Groups);
     let road = shell.campaign().path.join("Road.md");
-    fs::write(road, crate::gui::pages::timeline::tests::ROAD).unwrap();
+    let table = crate::gui::pages::timeline::tests::ROAD.replace("Bridge Ambush", "Goblin Wave");
+    // A sole table would be chosen automatically.
+    let sea = table
+        .replace("key=road", "key=sea")
+        .replace("On the road", "At sea");
+    fs::write(road, format!("{table}\n{sea}")).unwrap();
     shell.update_app(|app| app.lookup.refresh());
     expect_fights(&mut shell);
     new_session_on_page(&mut shell, "The Crossing");
@@ -1438,9 +1443,18 @@ fn travel_checks_in_the_plan() {
     let button = shell.expect_unclipped(start);
     let undo = shell.expect_unclipped("Undo add Shrine of Cinders");
     assert!(button.bottom() <= undo.top() || undo.bottom() <= button.top());
-    shell.capture("travel-checks-plan__04-plan-answer-in-session-plan__1200x800");
+    let picture =
+        shell.capture_pixels("travel-checks-plan__04-plan-answer-in-session-plan__1200x800");
+    shell.expect_ring_color(&picture, start, crate::gui::theme::colors().on_accent);
     shell.click("Clear the check for Day 2");
     assert_eq!(event(&mut shell).checks.len(), 1);
+    shell.replace_in("Enter a roll for Day 2", "16");
+    shell.press("enter");
+    shell.click("Plan “Goblin Wave”");
+    let edit = "Edit group Goblin Wave";
+    shell.expect_focus(edit);
+    let picture = shell.capture_pixels("travel-checks-plan__05-plan-group__1200x800");
+    shell.expect_ring_color(&picture, edit, crate::gui::theme::colors().focus);
 }
 
 fn ready_planned_fight(shell: &mut Shell) -> Uuid {
@@ -1565,6 +1579,9 @@ fn a_planned_fight_retry_layout() {
         change_note_outside(shell, |_, text| text.replace("at dusk", "at dawn"));
         shell.click("Back to session");
         shell.expect_contains("The plan line changed.");
+        let start = "Start fight: Shrine of Cinders";
+        shell.expect_unclipped(start);
+        assert!(!shell.focused_names().iter().any(|name| name == start));
         assert!(!shell.read_app(|app| app.encounters.has_run()));
         (notes, adds)
     });
@@ -1869,7 +1886,8 @@ fn play_on_day_two(window: &str, from: FightRoute) {
         shell.click("Back to session");
         shell.expect_focus(&action_at(1));
         if from == FightRoute::Conflict {
-            shell.capture("plan-retry-day-two__03-chosen__1200x800");
+            let picture = shell.capture_pixels("plan-retry-day-two__03-chosen__1200x800");
+            shell.expect_ring_color(&picture, &action_at(1), crate::gui::theme::colors().focus);
         }
         shell.press("enter");
         None

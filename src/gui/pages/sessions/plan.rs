@@ -957,7 +957,7 @@ impl Draw<'_> {
         });
         Line {
             second: vec![second],
-            actions: vec![button.into_any_element()],
+            actions: vec![button.always_show_focus().into_any_element()],
             items,
             details,
             ..line
@@ -1011,7 +1011,7 @@ impl Draw<'_> {
         });
         Line {
             second: vec![second.into_any_element()],
-            actions: vec![act.into_any_element()],
+            actions: vec![act.always_show_focus().into_any_element()],
             items,
             details,
             ..line
