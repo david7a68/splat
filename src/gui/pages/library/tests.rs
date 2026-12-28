@@ -5778,6 +5778,131 @@ fn library_navigation() {
         (0, 0, true, true),
         "same missing package: {waiting:?}, {current:?}"
     );
+
+    // Library already has a third Guide when the link opens against the old index.
+    // The full notice confirms that read. It changes what the link can mean.
+    shell.press("escape");
+    let root = shell.campaign().path;
+    let extra = root.join("Guide.md");
+    let guide = || crate::library::note_text("Guide", "rule", None);
+    std::fs::write(&extra, guide()).unwrap();
+    shell.update_app(|app| {
+        app.lookup.hold_reads = true;
+        app.folder_changed(&root);
+    });
+    assert!(shell.update_app(|app| app.lookup.wait_for_load()));
+    assert_eq!(shell.library_text("Guide.md"), read(&extra));
+    let third = "Guide · Campaign";
+    ask(&mut shell);
+    assert!(shell.has_target(north) && shell.has_target(south) && !shell.has_target(third));
+    shell.update_app(|app| app.lookup.hold_reads = false);
+    let closed = |shell: &mut Shell| shell.read_app(|app| app.library.link_choices.is_none());
+    assert!(closed(&mut shell), "Lookup added a third match");
+    ask(&mut shell);
+    assert!(shell.has_target(north) && shell.has_target(south) && shell.has_target(third));
+
+    // A different ID at the same path, a missing match and a new link in the same reader.
+    let replacement = guide();
+    let id = |text: &str| crate::content_workspace::note_id(text).unwrap();
+    assert_ne!(id(&read(&extra)), id(&replacement));
+    std::fs::write(&extra, replacement).unwrap();
+    shell.reload_index(None);
+    assert!(closed(&mut shell), "the new Guide has another ID");
+    ask(&mut shell);
+    assert!(shell.has_target(third));
+    std::fs::remove_file(&extra).unwrap();
+    shell.reload_index(None);
+    assert!(closed(&mut shell), "the third match went away");
+    ask(&mut shell);
+    assert!(shell.has_target(north) && shell.has_target(south) && !shell.has_target(third));
+    let original = read(&routes);
+    let changed = original.replace("Guide#Travel", "Guide");
+    assert_ne!(changed, original);
+    std::fs::write(&routes, &changed).unwrap();
+    reload(&mut shell);
+    assert_eq!(shell.library_draft(), changed);
+    assert!(closed(&mut shell), "the link no longer asks for Travel");
+    // The same destinations can belong to a different link. Only the last press
+    // asks for the Travel heading.
+    std::fs::write(&routes, format!("{original}\n[[Guide|Choose book]]\n")).unwrap();
+    reload(&mut shell);
+    ask(&mut shell);
+    assert!(shell.has_target(north) && shell.has_target(south));
+    shell.update_app(|app| app.campaigns.choose(None));
+    assert!(closed(&mut shell), "the choice belonged to the campaign");
+    shell.update_app(|app| app.campaigns.choose(Some(campaign)));
+    shell.show_page(Page::Library);
+    search(&mut shell, "Routes");
+    open_row(&mut shell, "Routes · ");
+
+    // Undo a World move with Library visible. The missing folder requires
+    // verification even when Library has already read both paths.
+    let old = "Rook Vale.md";
+    let new = "Rook Ambry.md";
+    let rook = shell.world_entry(new, "npc", "");
+    std::fs::rename(root.join(new), root.join(old)).unwrap();
+    shell.reload_index(Some(rook));
+    for waiting in [true, false] {
+        shell.click("World");
+        shell.update_app(|app| app.world_page.press_note(rook));
+        shell.click("Rename the file to Rook Ambry.md");
+        library(&mut shell);
+        shell.expect_library_entry("Routes");
+        let before = shell.index_generation();
+        shell.update_app(|app| {
+            app.lookup.hold_reads = true;
+            app.encounters.hold_reads = true;
+        });
+        shell.press("ctrl-z ctrl-z");
+        assert!(shell.update_app(|app| app.lookup.wait_for_load()));
+        assert_eq!(shell.library_text(old), read(root.join(old)));
+        assert!(missing(&mut shell));
+        shell.click(Query::link("Choose book"));
+        assert!(shell.has_target(north) && shell.has_target(south));
+        ask(&mut shell);
+        assert!(shell.has_target(north) && shell.has_target(south));
+        // Leave a completed reply for Lookup to check, or let it check the installed one.
+        let checked = crate::content::work::reads_in(&folder, || {
+            shell.update(|root, _, _| {
+                let app = &mut root.app;
+                if waiting {
+                    app.library.reload(&root.ctx, &app.campaigns);
+                    app.library.wait_for_load();
+                }
+                app.lookup.hold_reads = false;
+            });
+        });
+        shell.expect_index();
+        assert_ne!(shell.index_generation(), before);
+        assert!(shell.read_app(|app| app.lookup.index().unwrap().at_file(rook, old).is_some()));
+        shell.update_app(|app| app.encounters.hold_reads = false);
+        assert!(missing(&mut shell));
+        assert_eq!(
+            (
+                checked.folders,
+                shell.has_target(north),
+                shell.has_target(south)
+            ),
+            (1 + usize::from(waiting), true, true),
+            "verify the World move and keep both choices, waiting={waiting}: {checked:?}"
+        );
+        if waiting {
+            shell.press("escape");
+            reload(&mut shell);
+            assert!(closed(&mut shell), "a cancelled choice stays closed");
+        }
+    }
+    shell.capture("library-navigation__04-verified-move__1200x800");
+    shell.expect_unclipped(north);
+    shell.expect_unclipped(south);
+    assert_eq!(
+        {
+            shell.click(north);
+            shell.read_app(|app| app.library.open_file())
+        },
+        Some(shell.home().join("north/Guide.md"))
+    );
+    assert!(heading_shown(&mut shell, "Travel"));
 }
 
 #[test]

@@ -630,6 +630,7 @@ impl Library {
         self.acts
             .open(format!("{:?} {:?}", self.form, self.open_file()));
         self.find_rows(pending);
+        self.check_link_choices(ctx);
     }
 
     fn set_loaded(&mut self, loaded: Option<Loaded>) {
@@ -698,6 +699,15 @@ impl Library {
         let rows = self.found.take().filter(|_| self.view.searching());
         let files = self.loaded.as_ref().map(|loaded| loaded.index().files());
         let old = self.open;
+        // A partial World notice can require this read even after Library
+        // has the new paths. Only a complete answer can confirm the choice.
+        let choices = self.link_choices.take().filter(|_| {
+            self.loaded
+                .as_ref()
+                .and_then(|old| old.catalogue.as_ref())
+                .zip(loaded.catalogue.as_ref())
+                .is_some_and(|(before, now)| before.same_as(now))
+        });
         self.set_loaded(Some(loaded));
         let open = open.and_then(|(owner, path)| self.file_at(owner, &path));
         if let (Some(loaded), Some((query, rows)), Some(files)) = (&self.loaded, rows, files) {
@@ -715,9 +725,9 @@ impl Library {
         let just_saved = self.just_saved;
         self.show_again(at, by);
         self.just_saved = just_saved;
-        if self.open_note().map(|note| &note.text) != text.as_ref()
-            && let Some(file) = self.open_file()
-        {
+        if self.open_note().map(|note| &note.text) == text.as_ref() {
+            self.link_choices = choices;
+        } else if let Some(file) = self.open_file() {
             self.acts.changed(entry::draft_object(&file));
         }
         self.source = source && self.note(at).is_some_and(|note| note.fault.is_none());

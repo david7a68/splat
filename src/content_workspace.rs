@@ -1093,6 +1093,11 @@ pub struct CatalogueSource {
 }
 
 impl CatalogueSource {
+    /// Both complete reads saw the same folders, including any folder errors.
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+
     pub(crate) fn packages(modules: &[Module], folders: &[FolderRead]) -> Self {
         Self {
             key: CatalogueKey::from_folders(modules, None, folders),

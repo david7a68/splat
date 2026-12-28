@@ -1745,7 +1745,9 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   creature id is all the words of a link, the reader shows the creature's name.
 - While the campaign loads, a pressed link waits and opens its exact match when it is ready. A new search, or
   closing Lookup, cancels it. With no match, Lookup shows suggestions.
-- When a name fits several notes, a chooser opens. A missing name keeps its words, muted, over a dotted line in
+- When a name fits several notes, a chooser opens. In Library a repeat read of the same catalogue keeps the
+  choice open for the same entry, link, heading and matching files. A change to the matches closes it.
+  A missing name keeps its words, muted, over a dotted line in
   the warning colour. The line takes no room, and the paragraph with the caret draws both kinds of link the
   same. In an editable note, a press or Ctrl+Enter on it offers **Choose existing** and **Create**, with the path
   of the new file. Splat refuses a path outside the campaign, a hidden file and an empty name.
