@@ -10,8 +10,19 @@ use super::{
 use roaring::MultiOps;
 use std::sync::Arc;
 
-const NOTE_BYTES: usize = 12 * 1024;
-const NOTE_WORDS: usize = 768;
+struct Limit {
+    bytes: usize,
+    words: usize,
+}
+
+const SHORT: Limit = Limit {
+    bytes: 12 * 1024,
+    words: 768,
+};
+const LONG: Limit = Limit {
+    bytes: 24 * 1024,
+    words: 1_536,
+};
 const WORD_BYTES: usize = 64;
 const DICTIONARY: usize = 65_536;
 const MEMBERSHIPS: usize = 2_000_000;
@@ -35,7 +46,7 @@ impl BodyIndex {
         self.text.replace(at, texts);
         let old = old.as_deref().unwrap_or_default();
         let new = self.text.text(at);
-        if old != new && (old.len() <= NOTE_BYTES || new.len() <= NOTE_BYTES) {
+        if old != new && (old.len() <= LONG.bytes || new.len() <= LONG.bytes) {
             Arc::make_mut(&mut self.words).replace(at as u32, old, new);
         }
     }
@@ -85,14 +96,14 @@ struct WordLists {
 
 /// Admit a whole note or leave all of it to the text index. No term of
 /// an overlong or very varied note can be lost by truncation.
-fn terms(text: &str) -> Option<FxHashSet<&str>> {
-    if text.len() > NOTE_BYTES {
+fn terms(text: &str, limit: Limit) -> Option<FxHashSet<&str>> {
+    if text.len() > limit.bytes {
         return None;
     }
     let mut distinct = FxHashSet::default();
     for word in words(text) {
         distinct.insert(word);
-        if word.len() > WORD_BYTES || distinct.len() > NOTE_WORDS {
+        if word.len() > WORD_BYTES || distinct.len() > limit.words {
             return None;
         }
     }
@@ -114,19 +125,33 @@ impl WordLists {
     fn new(rows: &Vector<Arc<str>>) -> Self {
         let mut lists = Self::default();
         let mut notes = FxHashMap::<&str, RoaringBitmap>::default();
-        for (at, text) in rows.iter().enumerate() {
-            let Some(distinct) = terms(text).filter(|set| {
+        let mut add = |at: u32, distinct: Option<FxHashSet<_>>| {
+            let Some(distinct) = distinct.filter(|set| {
                 fits(set, notes.len(), lists.memberships, |word| {
                     notes.contains_key(word)
                 })
             }) else {
-                lists.skipped.insert(at as u32);
-                continue;
+                lists.skipped.insert(at);
+                return;
             };
             lists.memberships += distinct.len();
             for word in distinct {
-                notes.entry(word).or_default().insert(at as u32);
+                notes.entry(word).or_default().insert(at);
             }
+        };
+        // Give short notes the first use of both budgets. Otherwise
+        // one long note near the start can displace many short ones.
+        let mut longer = Vec::new();
+        for (at, text) in rows.iter().enumerate() {
+            let words = terms(text, SHORT);
+            if words.is_some() {
+                add(at as u32, words);
+            } else {
+                longer.push((at as u32, text));
+            }
+        }
+        for (at, text) in longer {
+            add(at, terms(text, LONG));
         }
         for (word, numbers) in notes {
             lists
@@ -146,10 +171,10 @@ impl WordLists {
         let before = if self.skipped.remove(at) {
             FxHashSet::default()
         } else {
-            terms(old).expect("an indexed note fits its own budget")
+            terms(old, LONG).expect("an indexed note fits its own budget")
         };
         self.memberships -= before.len();
-        let after = terms(new)
+        let after = terms(new, LONG)
             .filter(|set| {
                 fits(set, self.numbers.len(), self.memberships, |word| {
                     self.numbers.contains_key(word)
