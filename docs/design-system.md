@@ -4891,7 +4891,8 @@ list and **Events** goes back.
 session when they change. A line above the list says the day and session of the row at the top, once the list
 has scrolled. A row shows the same words at each place on screen, so nothing comes or goes during a scroll. A
 major event or fight shows the opening line of its notes under its title. A search shows the line it found,
-including the day of a matching journey check. Let the row width decide how much of the result to show.
+including the day of a matching journey check. Keep the day and the match in view. Let the row width
+decide how much of the line to show before and after the match.
 Links in the notes and places with a World note open in Lookup. Put the place on the next line when it
 does not fit beside the title. Travel and rests otherwise take one quiet line. A long
 rest shows **Full starting HP** only when it counts. Show due day marks under their day or the journey or rest

@@ -1405,7 +1405,86 @@ fn journey_form_layout() {
         shell.click(&row(id));
         shell.expect_unclipped("Clear the check for Day 3");
         shell.click("Close details");
+
+        let matching_line = |shell: &mut Shell, query: &str, capture: &str, word: &str| {
+            shell.replace_in("Search the timeline", query);
+            shell.capture_layout(capture);
+            let row = shell.expect_bounds(&row(id), "the matching journey");
+            let labels = shell.drawn_words();
+            let (_, at) = labels
+                .iter()
+                .find(|(text, at)| row.contains(&at.center()) && text.contains(word))
+                .expect("the search word in the result");
+            labels
+                .iter()
+                .filter(|(_, part)| row.contains(&part.center()) && part.top() == at.top())
+                .map(|(text, _)| text.as_str())
+                .collect::<String>()
+        };
+        let middle = matching_line(shell, "day 3 harbour", "timeline-hits__middle", "harbour");
+        assert!(middle.starts_with("Day 3 · "), "{middle}");
+        let check = matching_line(
+            shell,
+            "day 3 watchtower",
+            "timeline-hits__last-word",
+            "watchtower",
+        );
+        assert!(
+            check.starts_with("Day 3 · ") && check.ends_with("watchtower."),
+            "{check}"
+        );
+        shell.click(&row(id));
+        shell.expect_unclipped("Clear the check for Day 3");
+        shell.click("Close details");
         edit(shell, id, |event| {
+            event.checks[1].words = watch
+                .replace("bridge", "[bridge](Road.md)")
+                .replace("watchtower", "[[Beacon|watchtower]]");
+        });
+        shell.capture_layout("timeline-hits__linked");
+        shell.expect_unclipped(Query::under(format!("timeline-note-{id}"), "bridge"));
+        shell.expect_contains("western watchtower.");
+        let journey = shell.expect_unclipped(&row(id));
+        assert!(
+            {
+                let linked = shell.expect_unclipped(Query::under(
+                    format!("timeline-note-{id}"),
+                    &format!("Day 3 · {watch}"),
+                ));
+                linked.intersect(&journey) == linked
+            },
+            "the whole linked paragraph fits in the journey row"
+        );
+        for (query, capture, word, shown) in [
+            (
+                "day 3 road.md",
+                "timeline-hits__target",
+                "Road.md",
+                "Road.md (bridge)",
+            ),
+            (
+                "day 3 beacon",
+                "timeline-hits__alias",
+                "Beacon",
+                "Beacon (watchtower)",
+            ),
+        ] {
+            assert!(
+                matching_line(shell, query, capture, word).contains(shown),
+                "{query}"
+            );
+        }
+        let light = watch.replace("watchtower", "lighthouse");
+        edit(shell, id, |event| event.notes.clone_from(&light));
+        let note = matching_line(
+            shell,
+            "lighthouse",
+            "timeline-hits__last-note-word",
+            "lighthouse",
+        );
+        assert!(note.ends_with("lighthouse."), "{note}");
+        edit(shell, id, |event| {
+            event.notes.clear();
             event.checks[1].words = "7 · Nothing stirs.".into()
         });
         shell.replace_in("Search the timeline", "");
@@ -1442,6 +1521,8 @@ fn journey_form_layout() {
             scroll,
             preview.chars().count(),
             preview.ends_with("western watchtower."),
+            (check.chars().count(), note.chars().count()),
+            check == format!("Day 3 · {watch}") && note == light,
         )
     });
     let shown = sizes.map(|view| view.6);
@@ -1450,6 +1531,19 @@ fn journey_form_layout() {
         "{shown:?}"
     );
     assert!(sizes.full_4k.7, "the whole result on the widest screen");
+    let late = sizes.map(|view| view.8);
+    assert!(
+        late.compact.0 < late.desktop.0 && late.desktop.0 < late.full_4k.0,
+        "{late:?}"
+    );
+    assert!(
+        late.compact.1 < late.desktop.1 && late.desktop.1 < late.full_4k.1,
+        "{late:?}"
+    );
+    assert!(
+        sizes.full_4k.9,
+        "the whole check and note when their last word matches"
+    );
     assert!(sizes.compact.0 < sizes.compact.1, "Roll all fits its words");
     assert!(sizes.compact.1 < sizes.desktop.1);
     assert!(sizes.minimum.2 > sizes.narrow.2 && sizes.compact.2 > sizes.desktop.2);
