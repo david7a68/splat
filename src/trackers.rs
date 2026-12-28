@@ -741,6 +741,7 @@ impl Trackers {
 
     pub fn set_typed(&mut self, from: &AskedIn, words: &str) {
         if let Some(asking) = self.asking.as_mut().filter(|asking| asking.from == *from) {
+            asking.end_advice(&mut self.acts);
             words.clone_into(&mut asking.typed);
             asking.state = view::InputState::Editing;
         }
@@ -786,6 +787,7 @@ impl Trackers {
             return;
         };
         self.focus_asking = false;
+        asking.end_advice(&mut self.acts);
         if matches!(end, Finish::Cancel) {
             return;
         }
@@ -822,8 +824,7 @@ impl Trackers {
                 let refusal = view::Refusal::new(&name, &why, field);
                 // A visible amount reports in the results and always waits for Enter.
                 asking.state = if matches!(asking.asked, Asked::Amount(_)) && field.open() {
-                    self.acts.refuse(refusal.warning());
-                    view::InputState::Editing
+                    refusal.report(&mut self.acts)
                 } else {
                     view::InputState::Refused(refusal)
                 };
@@ -861,7 +862,7 @@ impl Trackers {
                 }
             }
         };
-        words.push_str(field.next_step(&asking.asked, amount.is_some()));
+        words.push_str(field.next_step(&asking, amount.is_some()));
         self.acts.refuse(words);
     }
 

@@ -1522,6 +1522,120 @@ fn quick_actions_amounts_and_values() {
         assert_eq!(value(&mut shell, "favor", None), 1);
         assert_eq!(fs::read(&ledger).unwrap(), before);
     }
+
+    // A press belongs to Trackers even when Undo meets the rule change on Timeline.
+    press_in_view(&mut shell, "Crowd loves it");
+    let pressed = fs::read(&ledger).unwrap();
+    shell.press("ctrl-t");
+    shell.click("id:nav-Timeline");
+    fs::write(&note, &goal).unwrap();
+    shell.press("ctrl-z");
+    shell.expect_words("Trackers · Crowd Favor changed to 2. Press again to undo.");
+    shell.press("ctrl-z");
+    shell.settle();
+    shell.expect_words(
+        "Trackers · The house rule note changed. Check it. Use the Undo button to try again.",
+    );
+    shell.expect_no_target("Undo: Crowd loves it", "the panel is closed");
+    assert_eq!(fs::read(&ledger).unwrap(), pressed);
+    shell.capture_step("trackers__hidden-press-undo");
+    shell.press("ctrl-t");
+    shell.expect_unclipped("Undo: Crowd loves it");
+    shell.click("Undo: Crowd loves it");
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+}
+
+/// Two active rules trade the same valid definitions without sharing an edit.
+#[test]
+fn a_tracker_moves_between_two_house_rule_notes() {
+    let mut shell = Shell::new("tracker-rule-owner", Seed::Campaign);
+    race_in_play(&mut shell);
+    let dir = shell.campaign().path;
+    let note = dir.join("Tournament.md");
+    let original = fs::read_to_string(&note).unwrap();
+    let first = crate::character::stable_id("Tournament.md");
+    let other = crate::character::stable_id("Other.md");
+    let second = dir.join("Other.md");
+    let extra = crate::encounter_settings::house_rule_note_text(other, "Other");
+    fs::write(&second, &extra).unwrap();
+    let manifest = dir.join("Campaign.md");
+    let live = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        live.replace(&first.to_string(), &format!("{first}\n- id: {other}")),
+    )
+    .unwrap();
+    shell.focus_window_again();
+    shell.press("ctrl-t");
+    press_in_view(&mut shell, "Good deed");
+    let ledger = ledger_file(&mut shell);
+    let before = fs::read(&ledger).unwrap();
+    let start = original.find(">   race_clock:").unwrap();
+    let end = original.find(">   souls:").unwrap();
+    let moved = &original[start..end];
+    let split = original.replace(moved, "");
+    let together = extra.replace(">   renown:", &format!("{moved}>   renown:"));
+
+    // Enter sees the move first. Only a fresh amount can reach the new rule.
+    press_in_view(&mut shell, "Fight minute…");
+    shell.type_text("+03");
+    fs::write(&note, &split).unwrap();
+    fs::write(&second, &together).unwrap();
+    shell.press("enter");
+    shell.settle();
+    shell.expect_words("You entered “+03”. Nothing was recorded for Fight minute. The house rule note changed. Check it. Choose the action in Trackers and enter the amount again.");
+    assert_eq!(typed(&mut shell), None);
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    shell.expect_unclipped("Fight minute…");
+    shell.capture_step("trackers__moved-amount");
+    shell.type_in("Fight minute…", "3");
+    shell.press("enter");
+    assert_eq!(value(&mut shell, "race_clock", None), 3);
+
+    // A refresh sees the move back first. The same value button is already usable.
+    let field = "Set value: Crowd Favor";
+    let recorded = fs::read(&ledger).unwrap();
+    press_in_view(&mut shell, field);
+    shell.type_text("+04");
+    fs::write(&note, &original).unwrap();
+    fs::write(&second, &extra).unwrap();
+    shell.focus_window_again();
+    shell.settle();
+    shell.expect_words("“+04” was not set for Crowd Favor. The house rule note changed. Check it. Enter the value again.");
+    assert_eq!(typed(&mut shell), None);
+    assert_eq!(fs::read(&ledger).unwrap(), recorded);
+    shell.expect_unclipped(field);
+    shell.capture_step("trackers__moved-value");
+    shell.click(field);
+    shell.type_text("4");
+    shell.press("enter");
+    assert_eq!(value(&mut shell, "favor", None), 4);
+    shell.click("Undo: Crowd Favor change");
+    assert_eq!(fs::read(&ledger).unwrap(), recorded);
+
+    press_in_view(&mut shell, "Fight minute…");
+    shell.type_text("4x");
+    fs::write(&note, &split).unwrap();
+    fs::write(&second, &together).unwrap();
+    shell.focus_window_again();
+    shell.settle();
+    shell.expect_words("“4x” was not used for Fight minute. The house rule note changed. Check it. Choose the action in Trackers and type a whole number.");
+    assert_eq!(typed(&mut shell), None);
+    shell.expect_unclipped("Fight minute…");
+    shell.capture_step("trackers__moved-amount-invalid");
+    assert_eq!(fs::read(&ledger).unwrap(), recorded);
+
+    // A move can also replace the effect. Never offer a field the button no longer has.
+    shell.type_in("Fight minute…", "5");
+    fs::write(&note, original.replace("add: ask", "add: 1")).unwrap();
+    fs::write(&second, &extra).unwrap();
+    shell.press("enter");
+    shell.settle();
+    shell.expect_words("You entered “5”. Nothing was recorded for Fight minute. The house rule note changed. Check it. The action has a new effect. It no longer asks for an amount.");
+    shell.expect_unclipped("Fight minute");
+    assert_eq!(typed(&mut shell), None);
+    assert_eq!(fs::read(&ledger).unwrap(), recorded);
+    assert_eq!(value(&mut shell, "renown", None), 1);
 }
 
 /// The warning names the team and keeps the number as entered in both hosts.
@@ -2089,7 +2203,7 @@ fn histories_in_the_readers() {
     assert_eq!(value(&mut shell, "seals", Some("Keyring")), 0);
     assert_eq!(value(&mut shell, "seals", Some("Old Guard")), 1);
     let after = fs::read(&ledger).unwrap();
-    fs::write(&rules, original).unwrap();
+    fs::write(&rules, &original).unwrap();
     shell.click("Undo delete Take seal: Keyring +1");
     shell.settle();
     shell.expect_contains("The house rule note changed. Check it. Use the Undo button to try again. Earlier result (Undo failed)");
@@ -2098,6 +2212,38 @@ fn histories_in_the_readers() {
     shell.capture_step("trackers__rule-undo-delete");
     shell.click("Undo delete Take seal: Keyring +1");
     assert_eq!(value(&mut shell, "seals", Some("Keyring")), 1);
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+
+    // The global key must point back to this note. The panel alone has no such button.
+    shell.click_through(&[
+        "id:tracker-history-c-01de5ea1-more",
+        "Delete tracker change",
+    ]);
+    assert_eq!(fs::read(&ledger).unwrap(), after);
+    shell.press("ctrl-k escape");
+    shell.click("id:nav-Timeline");
+    assert!(!shell.lookup_open() && !shell.trackers_open());
+    fs::write(&rules, original.replace("goal: 120", "goal: 121")).unwrap();
+    shell.press("ctrl-z");
+    shell.settle();
+    shell.expect_words(
+        "Lookup · Tournament · Deleted “Take seal: Keyring +1”. Press again to undo.",
+    );
+    shell.capture_step("trackers__hidden-delete-prompt");
+    shell.press("ctrl-z");
+    shell.settle();
+    let undo = "Undo delete Take seal: Keyring +1";
+    shell.expect_words("Lookup · Tournament · The house rule note changed. Check it. Use the Undo button to try again.");
+    shell.expect_no_target(undo, "the reader is closed");
+    shell.capture_step("trackers__hidden-delete-undo");
+    shell.press("ctrl-t");
+    shell.expect_no_target(undo, "only the Tournament note owns this deletion");
+    press_in_view(&mut shell, "History of Seals");
+    shell.expect_unclipped(undo);
+    assert_eq!(fs::read(&ledger).unwrap(), after);
+    shell.click(undo);
+    assert_eq!(value(&mut shell, "seals", Some("Keyring")), 1);
+    assert_eq!(value(&mut shell, "seals", Some("Old Guard")), 1);
     assert_eq!(fs::read(&ledger).unwrap(), before);
     shell.click("id:lookup-back");
     shell.expect_focus("History of Seals");

@@ -851,6 +851,33 @@ fn each_write_path_of_the_ledger_holds() {
     );
     assert_eq!(field.typed, "7");
     assert_eq!(race.file(), renamed);
+    fs::write(&note, &rules).unwrap();
+    race.read_again();
+
+    // Editing an amount retires just its advice. Cancelling cannot touch a newer refusal.
+    let goal = rules.replace("goal: 120", "goal: 121");
+    let t = &mut race.trackers;
+    press(t, "race_clock", None, "Fight minute");
+    t.set_typed(&HERE, "+03");
+    fs::write(&note, &goal).unwrap();
+    t.end_asking(&HERE, true);
+    assert!(said(t).contains("press Enter to try again"));
+    t.set_typed(&HERE, "2");
+    assert_eq!(
+        said(t),
+        "Nothing was recorded for Fight minute. The house rule note changed. Check it."
+    );
+    fs::write(&note, &rules).unwrap();
+    t.end_asking(&HERE, true);
+    assert!(said(t).contains("press Enter to try again"));
+    fs::write(&note, &goal).unwrap();
+    press(t, "favor", None, "Crowd loves it");
+    let unrelated = "Nothing was recorded for Crowd loves it. The house rule note changed. Check it. Try again if the action is still available.";
+    assert_eq!(said(t), unrelated);
+    assert_eq!(t.asking(&HERE).unwrap().typed, "2");
+    t.end_asking(&HERE, false);
+    assert_eq!(said(t), unrelated);
+    assert_eq!(race.file(), renamed);
     fs::write(&note, rules).unwrap();
     race.read_again();
 

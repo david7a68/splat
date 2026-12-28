@@ -157,11 +157,9 @@ impl Site {
             }
             Trackers => ("Trackers", app.lookup.on_trackers() || app.page == Screen),
             History => (
-                "Trackers",
-                [world(), lookup()]
-                    .into_iter()
-                    .flatten()
-                    .any(|note| owner.starts_with(&note.to_string())),
+                "Original house rule note",
+                crate::trackers::history::owner(owner)
+                    .is_some_and(|note| world() == Some(note) || lookup() == Some(note)),
             ),
             Board => (
                 "Canvas",
@@ -577,6 +575,10 @@ impl SplatRoot {
         };
         let (where_, in_view) = site.location(self, &step, cx);
         let here = in_view && !covered;
+        let history = matches!(site, History)
+            .then(|| pages::trackers::history::undo_place(self, &step.owner))
+            .flatten();
+        let where_ = history.as_deref().unwrap_or(where_);
         let id = step.id;
         #[cfg(test)]
         self.undo.answered.replace(id);
@@ -623,7 +625,15 @@ impl SplatRoot {
             pages::trackers::show_changed(self, &step.owner);
         }
         // A visible owner already shows the reason.
-        why.filter(|_| covered || !site.location(self, &step, cx).1)
+        let why = why.filter(|_| covered || !site.location(self, &step, cx).1)?;
+        // A refused Undo keeps its button in its own pane, outside Recent actions.
+        if !redo
+            && matches!(site, Trackers | History)
+            && why.starts_with(crate::trackers::RULES_CHANGED)
+        {
+            return Some(format!("{where_} · {why}"));
+        }
+        Some(why)
     }
 }
 

@@ -160,6 +160,11 @@ pub enum Place {
     Result(String),
 }
 
+/// A history deletion belongs to its original note, even if the tracker moves.
+pub fn owner(object: &str) -> Option<Uuid> {
+    object.split_once(' ')?.0.parse().ok()
+}
+
 /// What one Delete takes out: the entry, the others of its press, and the entries on the notices
 /// that they raised.
 pub struct Deletion {
