@@ -161,12 +161,24 @@ fn stay_words(stays: usize) -> String {
     format!("{stay}, because other entries {need}.")
 }
 
+#[derive(Debug)]
+pub enum LoadError {
+    Campaign(CampaignReadError),
+    Catalogue(Box<CampaignDocument>, String),
+    Stopped,
+}
+
 pub fn load_snapshot(
     campaign: &Campaign,
     modules: &[Module],
     unregistered: &[Module],
-) -> Result<Snapshot, CampaignReadError> {
-    let (file, catalogue) = CampaignRead::new(modules, campaign)?.build()?;
+) -> Result<Snapshot, LoadError> {
+    let read = CampaignRead::new(modules, campaign).map_err(LoadError::Campaign)?;
+    let (file, catalogue) = read.build_for_packages();
+    let catalogue = match catalogue {
+        Ok(catalogue) => catalogue,
+        Err(why) => return Err(LoadError::Catalogue(Box::new(file), why)),
+    };
     let mut snapshot = Snapshot::new(file, catalogue);
     for choice in &snapshot.file.selections {
         let known = modules.iter().chain(unregistered);
@@ -572,7 +584,7 @@ pub struct CampaignContent {
     pub choices_written: bool,
     pasts: HashMap<String, Past>,
     active: Option<Campaign>,
-    pending: Option<CatalogueRead<Snapshot, CampaignReadError>>,
+    pending: Option<CatalogueRead<Snapshot, LoadError>>,
     snapshot: Option<Snapshot>,
     /// The registered packages of the last reading. Every page can change them.
     modules: Vec<Module>,
@@ -630,9 +642,7 @@ impl CampaignContent {
         };
         let loaded = match pending.answer.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err(CampaignReadError::Unreadable(
-                "Loading stopped. Try again.".into(),
-            )),
+            Err(mpsc::TryRecvError::Disconnected) => Err(LoadError::Stopped),
             Ok(result) => result,
         };
         let source = loaded.as_ref().ok().map(|s| s.catalogue.source());
@@ -640,13 +650,7 @@ impl CampaignContent {
             return self.reload(ctx, campaigns);
         }
         self.pending = None;
-        match loaded {
-            Err(error) => {
-                if let Some(active) = &self.active {
-                    campaigns.remember_campaign_error(active, &error);
-                }
-                (self.error, self.snapshot) = (Some(error), None);
-            }
+        let error = match loaded {
             Ok(new) => {
                 campaigns.remember_campaign_document(&new.file);
                 self.compare(&new.file);
@@ -659,8 +663,23 @@ impl CampaignContent {
                     self.module = first.map(|module| module.id);
                 }
                 self.snapshot = Some(new);
+                return;
             }
-        }
+            Err(LoadError::Campaign(error)) => {
+                if let Some(active) = &self.active {
+                    campaigns.remember_campaign_error(active, &error);
+                }
+                error
+            }
+            Err(LoadError::Catalogue(file, why)) => {
+                campaigns.remember_campaign_document(&file);
+                CampaignReadError::Unreadable(why)
+            }
+            Err(LoadError::Stopped) => {
+                CampaignReadError::Unreadable("Loading stopped. Try again.".into())
+            }
+        };
+        (self.error, self.snapshot) = (Some(error), None);
     }
 
     /// The first reading of the campaign. A later one leaves the lists on screen.

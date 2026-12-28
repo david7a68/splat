@@ -2065,7 +2065,8 @@ A file that cannot be read has the file name as its title, and its message says 
 file line has the path. Offer `Try again` when the disk refused the file, and `Fix in editor` when its words
 are at fault. The editor opens with the caret on the line to fix. If `splat_kind` opens a list or a group,
 show a valid single kind at the first error. For a campaign or package file, show its kind.
-When only the namespace identifies it as one of the two, give both examples. In the editor, name up to three broken
+When only the namespace identifies it as one of the two, give both examples.
+If only the letter case of `splat_kind` is wrong, show the exact spelling. In the editor, name up to three broken
 links, each with `Go to line <N>`. The state of a repair draft comes from the draft, checked as Save checks
 it: `Unsaved` means that Save would take it. A draft that Save would refuse (another UUID, kind or key)
 gives Save's reason and blocks Save. A read-only file says `This file is read only. Make it writable, then
@@ -2476,6 +2477,9 @@ find. A page with no lists to show (the load failed) puts its error
 at the top, where an empty state starts. A blank page with its only message at the bottom looks as if it did not
 load.
 
+When a package prevents the catalogue from loading, name the package and the problem on Packages.
+If the campaign file is sound, keep its normal status and let the DM rename the campaign.
+
 **Content issues.** Show one fold with the count (`3 content issues to repair · 1 affected encounter`). A
 missing entry counts once, whatever number of notes need it. Open the fold when a file cannot be read or
 `Campaign.md` has a fault, and keep the DM's choice after that. Each issue offers its repair, and each repair
@@ -2500,8 +2504,10 @@ folder that Splat cannot read, Splat names them and changes nothing. For a missi
 the destination, ask the DM to move or rename the note and offer `Try again`. When the campaign
 file is damaged, offer `Try again`. If Splat can identify
 one file and read its text, offer `Repair <file> in Library` with its actual path, even after a rename.
-The known campaign ID takes priority. Without it, offer repair only for one visible file at the
-root of the campaign folder with `splat_kind: campaign`.
+The known campaign ID takes priority. If the file still has that ID, offer repair for a mistyped
+`splat_kind`. Refuse a different known kind, such as `item`, even if the ID matches.
+Without a known ID, offer repair only for one visible file at the root of the campaign folder
+with `splat_kind: campaign`.
 Library checks again before opening it. If it no longer matches, ask the DM to check Packages again.
 If Splat cannot identify a campaign in a subfolder, keep that folder’s notes separate.
 If the open campaign has no other manifest, name the file and ask the DM to check `splat_id`.
@@ -6028,7 +6034,9 @@ apply](#how-settings-apply) for saving.
   finishes. If a file needs repair, name its current path in the error, even when it changed
   while Splat was open. A failed check keeps the last good name, link and file copy. While the folder or its
   campaign file is missing, the row, Link and folder and Packages offer `Choose the new folder…`.
-  Keep that choice available during later checks and when a plain note has the old name. Splat
+  Keep that choice available during later checks and when a plain note has the old name. If another
+  note cannot be parsed and the campaign file is missing, name the note on Packages and offer
+  `Try again` with the folder choice. Wait for a clear check before offering to write a file. Splat
   takes only a folder that holds this campaign. A refusal in Packages opens Link and folder.
   Show the chosen path, the reason and how to find the right folder beside the picker. A successful
   read of that campaign ends the refusal, even when another app restored the file. Cancelling

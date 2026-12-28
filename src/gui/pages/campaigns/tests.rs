@@ -405,13 +405,21 @@ fn repair_renamed_campaign(mut shell: Shell, valid: &str) {
         ("yaml", "splat_schema:", "["),
         ("type", "splat_namespace:", "[]"),
         ("settings", "splat_dndbeyond_campaign_id:", "bad"),
+        ("kind", "splat_kind:", "Campaign"),
     ] {
+        let check_kind = |shell: &mut Shell| {
+            if field == "splat_kind:" {
+                shell.expect_contains("Change splat_kind from “Campaign” to “campaign”.");
+            }
+        };
         let damaged = valid.replace(field, &format!("{field} {wrong} #"));
         fs::write(&renamed, &damaged).unwrap();
         shell.focus_window_again();
         shell.expect_campaign_content();
+        check_kind(&mut shell);
         shell.expect_no_target("Repair Campaign.md in Library", "Campaign.md is an item");
         shell.expect_unclipped("Repair Quiet Harbor.md in Library");
+        shell.capture_step(&format!("campaign-admin__07-{name}-repair"));
         shell.click("id:content-repair");
         crate::gui::pages::library::tests::loaded(&mut shell);
         shell.expect_unclipped("1 file needs fixing");
@@ -420,6 +428,7 @@ fn repair_renamed_campaign(mut shell: Shell, valid: &str) {
             Some(renamed.clone())
         );
         assert_eq!(shell.library_draft(), damaged);
+        check_kind(&mut shell);
         shell.capture_step(&format!("campaign-admin__07-{name}-source"));
         shell.update_and_notify(|root| root.app.library.edit_draft(valid));
         let outside = format!("{damaged}\nThe keep is empty.\n");
@@ -622,6 +631,39 @@ fn a_replacement_folder_needs_consent_and_keeps_the_way_back() {
         assert_eq!(shell.campaign().path, moved.canonicalize().unwrap());
         assert_eq!(std::fs::read(moved.join("Campaign.md")).unwrap(), original);
         shell.expect_no_target(CHOOSE, "Splat has the original folder again");
+
+        // An unrelated broken note cannot keep the DM from following a moved file.
+        let broken = moved.join("Weather.md");
+        let bad = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
+        std::fs::write(&broken, bad).unwrap();
+        let file = moved.join("Campaign.md");
+        std::fs::rename(&file, empty.join("Campaign.md")).unwrap();
+        shell.focus_window_again();
+        shell.expect_words("Campaign.md missing");
+        shell.expect_unclipped(CHOOSE);
+        shell.capture_layout("settings-folder-broken-note");
+        shell.click_through(&["Campaign", "Link and folder"]);
+        shell.expect_words("Campaign.md missing");
+        shell.expect_unclipped(CHOOSE);
+        shell.capture_layout("campaign-link-broken-note");
+        shell.click("Packages");
+        shell.expect_campaign_content();
+        shell.expect_contains("Campaign.md is missing. Choose the new folder");
+        shell.expect_contains("Weather.md: Line 3 opens a list");
+        shell.expect_unclipped(CHOOSE);
+        shell.expect_unclipped("Try again");
+        shell.expect_no_target("id:content-repair", "the note is not a campaign");
+        shell.expect_no_target("id:content-write-campaign", "check the note first");
+        shell.capture_layout("campaign-packages-broken-note");
+        let owner = shell.campaign();
+        let write = shell.update_app(|app| app.campaigns.write_campaign_again(&owner));
+        assert!(write.err().unwrap().contains("Weather.md"));
+        assert!(!file.exists());
+        assert_eq!(std::fs::read_to_string(broken).unwrap(), bad);
+        crate::hermetic::closed::next_folder(empty.clone());
+        shell.click(CHOOSE);
+        assert_eq!(shell.campaign().path, empty.canonicalize().unwrap());
+        assert_eq!(std::fs::read(empty.join("Campaign.md")).unwrap(), original);
         (
             runs.left() > choose.right(),
             reload.left() > find.right(),
@@ -1797,6 +1839,8 @@ fn packages_repair_an_invalid_note() {
     shell.expect_campaign_content();
     let active = shell.campaign();
     shell.update_and_notify(|root| root.app.campaign_content.stop_initial_load());
+    shell.expect_words("Loading stopped. Try again.");
+    assert!(shell.read_app(|app| app.campaigns.manifest_error(active.id).is_none()));
     shell.click("Try again");
     shell.expect_campaign_content();
     std::fs::create_dir_all(active.path.join("Notes")).unwrap();
@@ -1846,6 +1890,54 @@ fn packages_repair_an_invalid_note() {
     shell.expect_campaign_content();
     assert!(!shell.has_target("Repair Broken.md in Library"));
     assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_package_does_not_block_a_campaign_rename() {
+    use std::fs;
+    let mut shell = Shell::new("campaign-linked-package", Seed::Campaign);
+    let active = shell.campaign();
+    let file = active.path.join("Campaign.md");
+    let original = fs::read(&file).unwrap();
+    let package = shell.read_app(|app| app.campaigns.modules()[0].clone());
+    let away = package.path.with_extension("away");
+    fs::rename(&package.path, &away).unwrap();
+    std::os::unix::fs::symlink(&away, &package.path).unwrap();
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    assert!(shell.read_app(|app| app.campaigns.manifest_error(active.id).is_none()));
+    shell.expect_contains(&format!(
+        "{}: The folder is now a symbolic link.",
+        package.name
+    ));
+    shell.expect_unclipped("Try again");
+    shell.expect_no_target("id:content-repair", "the campaign is sound");
+    shell.capture_step("campaign-linked-package__01-error");
+    shell.click("id:nav-settings");
+    assert!(!shell.has_text(|words| words.contains("The folder is now a symbolic link.")));
+    shell.choose_menu(&format!("id:campaign-more-{}", active.id), "Rename…");
+    shell.expect_focus(&format!("id:campaign-name-{}", active.id));
+    shell.capture_step("campaign-linked-package__02-rename");
+    shell.press("escape");
+    shell.click_through(&["Campaign", "Link and folder"]);
+    shell.expect_words("Folder available");
+    shell.capture_step("campaign-linked-package__03-link");
+
+    // Read Packages alone. A separate name check could update the held copy too.
+    shell.click("Packages");
+    let renamed = active.path.join("Game.md");
+    fs::rename(file, &renamed).unwrap();
+    shell.update_and_notify(|root| {
+        root.app
+            .campaign_content
+            .reload(&root.ctx, &root.app.campaigns)
+    });
+    shell.expect_campaign_content();
+    shell.expect_contains("The folder is now a symbolic link.");
+    let held = shell.read_app(|app| app.campaigns.held_path(active.id));
+    assert_eq!(held.as_deref(), Some("Game.md"));
+    assert_eq!(fs::read(renamed).unwrap(), original);
 }
 
 fn checked(shell: &mut Shell) {
