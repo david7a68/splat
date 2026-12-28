@@ -3169,15 +3169,20 @@ draft, including spaces. Redo saves the same answer only if the question and the
 Name the answer in **Recent actions**. For identical questions under one heading, keep each draft with its
 question through a tick, a save, Undo and Redo. Undo the answers in reverse order. A press on an earlier
 Undo names the change to undo first. Show the position when two answers have the same words.
+If the same question appears under different headings in a note, name the section in the result,
+its Undo and the reason an earlier Undo must wait. A different section has its own order.
 If an action has the same name as an earlier one, number the repeat in its result and Undo.
 
 Every write needs the line to be as it was read. If it is not, say `This question changed in <note>. Nothing was written.`
 
 A note shows its own questions in a closed section, **Answer questions (N)**, above its text. It shows the first
 eight, with **All questions** for the rest. The list and the note share one draft per question. When a question
-with a draft changed or went, show the answer above the list with **Discard**. Offer **Move to another
-question** when a question in that note is free. If none is free, **Save answer** asks the DM to add
-or reopen one first.
+with a draft changes or disappears, keep the answer editable above the list. Explain why saving must
+wait. Offer **Copy my draft** for the text and **Discard**. Offer **Move to another question** only
+for an open question in the same note that has no draft and can take an answer. Name its section
+and its position among free questions with the same words there. Keep the keyboard on the same
+question when another one moves ahead of it. If none is free, ask the DM to add or reopen one.
+**Save answer**, Enter and Ctrl+S all wait for a matching question.
 
 Undo of a discard restores the answer to its question when the place is free. If a tick or a saved answer
 still closes the question, or its place is unclear, keep the words under **Unfinished answer**. Only the
