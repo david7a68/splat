@@ -28,6 +28,7 @@ pub fn uniform_column<R: IntoElement + 'static>(
 ) -> impl IntoElement {
     let id = id.into();
     let base = handle.0.borrow().base_handle.clone();
+    let (before, after) = super::scroll::takes_asks(&base, gpui::Axis::Vertical);
     let bar = Bar::new(handle);
     let (scrolled, list) = (base.clone(), uniform_list(id.clone(), count, rows));
     let (asked, key) = (handle.clone(), (id.clone(), "count"));
@@ -44,14 +45,15 @@ pub fn uniform_column<R: IntoElement + 'static>(
         .size_full()
         .min_h_0()
         .child(super::on_prepaint(move |bounds, window, cx| {
-            super::scroll::grid_column(&base, window, cx);
             let last = window.use_keyed_state(key.clone(), cx, |_, _| Rc::new(Cell::new(count)));
             let last = last.read(cx).replace(count);
             if !results::pressed_over_page(window, cx) {
                 stay_under_pointer(&asked, last, bounds, window);
             }
         }))
+        .child(before)
         .child(ring_room(list))
+        .child(after)
         .map(|frame| barred(frame, &id, &bar, gpui::Axis::Vertical))
 }
 

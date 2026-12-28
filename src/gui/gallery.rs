@@ -785,6 +785,15 @@ fn controls<V: Host>(
     let levels = kit::MenuButton::new("g-level-list", choose)
         .item(kit::MenuItem::new("1").on_click(set))
         .in_field(level);
+    let lina = kit::list::with_actions(
+        kit::list::two_lines(
+            kit::body_text("Lina"),
+            kit::secondary_text("Level 5 · AC 16"),
+        ),
+        kit::Button::row_add("g-roster-add")
+            .name("Add Lina to the roster")
+            .on_click(press(cx, "Add Lina to the roster")),
+    );
     let controls = v_flex()
         .gap(S)
         .child(kit::field(
@@ -797,15 +806,7 @@ fn controls<V: Host>(
         .child(value)
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx))
         .child(v_flex().child(bar).child(reason))
-        .child(kit::list::with_actions(
-            kit::list::two_lines(
-                kit::body_text("Lina"),
-                kit::secondary_text("Level 5 · AC 16"),
-            ),
-            kit::Button::row_add("g-roster-add")
-                .name("Add Lina to the roster")
-                .on_click(press(cx, "Add Lina to the roster")),
-        ))
+        .child(kit::selected_look(kit::list::control_row(lina)))
         .child(
             div().h(px(160.)).child(
                 kit::DraftComparison::new(

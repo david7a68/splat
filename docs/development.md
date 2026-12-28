@@ -437,6 +437,7 @@ window to clear the samples. You can leave Splat running.
   Its hint leaves the warning below the field in view. Choose **1** to clear the warning.
   Compare the completed action for Ash with the refused Undo for Rook. The second message labels the
   earlier result. Try the Undo buttons. Each button identifies its own action.
+  In the selected roster row, check that the bar leaves both **Lina** and **Level 5 · AC 16** clear.
   Under **The campaign folder is missing**, compare the left edge of **Choose the new folder…**
   with the first letter of **Create campaign folder** on the next line.
   Hover over the task below Ash or use Tab to see why it waits.

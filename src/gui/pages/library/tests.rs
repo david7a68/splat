@@ -2098,6 +2098,22 @@ fn remove_package_in_use() {
     shell.wait(std::time::Duration::from_secs(9));
     shell.expect_no_target("Window results", "its time is over");
     assert_eq!(shell.expect_unclipped(&menu), last);
+
+    // Tab reaches the first drawn entry even when no one has chosen a row.
+    let first = top_row(&mut shell);
+    let (row, clip) = Query::from(&first).control();
+    assert!(
+        row.top() < clip.top() && row.bottom() > clip.top(),
+        "{row:?} in {clip:?}"
+    );
+    assert_eq!(ring(&mut shell), None);
+    let reading = open_name(&mut shell);
+    let mark = shell.tab_to_active_row("id:library-search");
+    let shown = shell.expect_unclipped(&first);
+    assert!(mark.contains(&shown.center()));
+    assert_eq!(open_name(&mut shell), reading);
+    shell.capture("remove-package-in-use__05-tab-into-list__1200x800");
+
     shell.click("id:library-package-name");
     shell.click("Recent actions");
     shell.tab_into("Show all names", 80);
@@ -4224,6 +4240,11 @@ fn the_active_row_shows_when_the_keyboard_comes() {
     reload(&mut shell);
     assert_eq!(ring(&mut shell).as_deref(), Some("Ash Warden 06"));
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Warden 06"));
+    let active = row_of(&mut shell, "Ash Warden 06");
+    let before = shell.expect_unclipped(&active);
+    let mark = shell.tab_to_active_row("id:library-search");
+    assert!(mark.contains(&before.center()));
+    assert_eq!(shell.expect_unclipped(&active), before);
 }
 
 fn scroll_over(shell: &mut Shell, name: &str, dy: gpui::Pixels) {

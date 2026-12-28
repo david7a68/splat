@@ -32,7 +32,9 @@ impl Item {
     /// A row of controls that has no `Row` of its own.
     pub fn custom(name: impl Into<SharedString>, row: gpui::Stateful<gpui::Div>) -> Self {
         let name = name.into();
-        let row = row.role(gpui::Role::ListBoxOption).aria_label(name.clone());
+        let row = control_row(row)
+            .role(gpui::Role::ListBoxOption)
+            .aria_label(name.clone());
         Self {
             name: Some(name),
             draw: Box::new(move |stop| with_stop(row, stop).into_any_element()),
@@ -287,6 +289,11 @@ pub fn unsaved_mark(id: impl Into<ElementId>) -> gpui::Stateful<gpui::Div> {
         .with_tooltip(word);
     // Found by its words, and by its id: a test tells the title's mark from a row's.
     target(super::named_target(mark, gpui::Role::Label, word), name)
+}
+
+/// Keep the same space for the bar as a Row, even before the list marks this result.
+pub fn control_row<E: Styled>(row: E) -> E {
+    row.relative().px(S)
 }
 
 pub fn selected_mark() -> gpui::Div {

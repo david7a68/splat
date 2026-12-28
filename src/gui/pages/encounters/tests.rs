@@ -3421,6 +3421,10 @@ fn nearby(shell: &mut Shell, list: &str, name: &str, action: &str) {
     let (_, title) = shell
         .unique_text(|words, at| words == name && panel.contains(&at.center()))
         .unwrap_or_else(|| panic!("no {name} in {list}"));
+    assert!(
+        title.left() > panel.left() + crate::gui::theme::MARK_WIDTH,
+        "{name} needs room for the keyboard bar: {title:?} in {panel:?}"
+    );
     // Brannoch has a longer second line and the In roster mark before Remove.
     let distance = button.left() - title.left();
     assert!(
@@ -4642,6 +4646,18 @@ fn the_encounters_loot_list() {
     shell.type_in("Add loot to the encounter", "Veilglass");
     shell.capture_step("run-loot__lantern");
     one_lantern_source(&mut shell);
+    let mark = shell.expect_unclipped("Keyboard row");
+    let title = shell.expect_unclipped("Open Veilglass Lantern in Lookup");
+    let (_, detail) = shell
+        .unique_text(|words, at| words.contains("Ashen Marches") && mark.contains(&at.center()))
+        .expect("the item source in the row that Enter adds");
+    for line in [title, detail] {
+        assert!(
+            mark.contains(&line.center())
+                && line.left() > mark.left() + crate::gui::theme::MARK_WIDTH,
+            "the keyboard bar covers the start of {line:?} in {mark:?}"
+        );
+    }
     shell.press("enter");
     let link = loot(&mut shell).last().unwrap().clone();
     assert!(loot_editor::single_target(&link).is_some());
