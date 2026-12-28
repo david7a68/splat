@@ -113,6 +113,14 @@ const HEADING: u32 = u32::MAX;
 
 type Excerpts = HashMap<usize, Option<String>>;
 
+/// A search reads the note contents. The unfiltered All list reads only the
+/// groups and their order, which `LibraryIndex::list` replaces together.
+#[derive(Clone)]
+enum Basis {
+    Search(Revision),
+    Grouped(Arc<Groups>),
+}
+
 /// The rows of a list or a search.
 #[derive(Clone)]
 pub struct Found {
@@ -127,7 +135,7 @@ pub struct Found {
     pub hidden: Option<(HiddenBy, usize)>,
     /// The matches of a search in each kind of these sources.
     kinds: Option<HashMap<Section, usize>>,
-    revision: Revision,
+    basis: Basis,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -242,7 +250,7 @@ impl Found {
             excerpts: Arc::new(Mutex::new(excerpts.collect())),
             hidden: self.hidden,
             kinds: self.kinds.clone(),
-            revision: self.revision,
+            basis: self.basis.clone(),
             ..index.found(Rows::list(notes), None, typo_from)
         }
     }
@@ -253,7 +261,10 @@ impl Found {
     }
 
     pub fn of(&self, index: &LibraryIndex) -> bool {
-        self.revision == index.revision
+        match &self.basis {
+            Basis::Search(revision) => *revision == index.revision,
+            Basis::Grouped(groups) => Arc::ptr_eq(groups, &index.groups),
+        }
     }
 
     /// The words of the body that the search found. Only the rows that
@@ -515,6 +526,9 @@ impl LibraryIndex {
         lines.replace(at, |add| texts(note, facets.as_ref(), add));
         Arc::make_mut(&mut self.bodies).change(at, note.entry.as_ref());
         let old = self.facets[at].as_ref();
+        if moved || old != facets.as_ref() {
+            self.choices = Arc::default();
+        }
         self.shelf.facts.apply(number(at), old, facets.as_ref());
         self.facets[at] = facets;
         for places in self.origins.values_mut() {
@@ -524,7 +538,6 @@ impl LibraryIndex {
             .entry(origin(note))
             .or_default()
             .insert(number(at));
-        self.choices = Arc::default();
         if moved {
             self.sections[at] = note.section();
             self.keys[at] = super::natural_key(note.name());
@@ -726,6 +739,7 @@ impl LibraryIndex {
         let len = notes.len();
         Found {
             headings,
+            basis: Basis::Grouped(self.groups.clone()),
             ..self.found(Rows::list(notes.into()), None, len)
         }
     }
@@ -852,7 +866,7 @@ impl LibraryIndex {
             typo_from,
             hidden: None,
             kinds: None,
-            revision: self.revision,
+            basis: Basis::Search(self.revision),
         }
     }
 

@@ -765,6 +765,36 @@ pub fn date_words(entry: &Entry) -> Option<String> {
     })
 }
 
+/// A World note joins the roster through its stat block. Keep its name, aliases,
+/// identity and links. Its own words, tags and dates do not appear on the roster.
+pub fn same_roster_fields(before: &Entry, after: &Entry) -> bool {
+    fn fields(entry: &Entry) -> Option<Mapping> {
+        if !matches!(entry.kind.as_str(), "world" | NOTE_KIND)
+            || !entry.flags.is_empty()
+            || !entry.inventory.is_empty()
+        {
+            return None;
+        }
+        let mut fields = (*entry.fields).clone();
+        fields.remove("tag");
+        fields.remove("tags");
+        if entry.kind == "world" {
+            let world = fields.get_mut("splat_world")?.as_mapping_mut()?;
+            for key in ["status", "when", "until"] {
+                world.remove(key);
+            }
+            if !world.contains_key("creature") {
+                world.remove("type");
+            }
+        }
+        Some(fields)
+    }
+    before.kind == after.kind
+        && fields(before)
+            .zip(fields(after))
+            .is_some_and(|(a, b)| a == b)
+}
+
 pub fn fights(entry: &Entry) -> bool {
     world_type(entry)
         .definition()

@@ -710,9 +710,11 @@ impl Library {
         }
     }
 
-    /// World and Lookup share a text editor. A saved Splat note also has a Library row.
+    /// A typed World note also has a Library row, wherever the DM edited it.
     pub fn follow_world(&mut self, campaigns: &Campaigns, saved: &Changed) {
-        let Changed::Notes(files) = saved else { return };
+        if *saved == Changed::Nothing {
+            return;
+        }
         let Some(campaign) = campaigns
             .active_campaign()
             .filter(|c| Some(c.id) == self.campaign)
@@ -720,6 +722,9 @@ impl Library {
             return;
         };
         let root = &campaign.path;
+        let Changed::Notes(files) = saved else {
+            return self.refresh_destination(root);
+        };
         for (owner, path) in files {
             if *owner != OwnerKey::Campaign(campaign.id) {
                 continue;
@@ -730,29 +735,62 @@ impl Library {
             let Some(at) = self.file_at(*owner, path) else {
                 continue;
             };
-            let Some(note) = self.saved_world_text(at, root) else {
+            let Some(note) = self.saved_world_text(at, root, None) else {
                 return self.refresh_destination(root);
             };
             self.rebase(at, note);
         }
     }
 
+    /// An outside edit can change the header. Lookup checked both versions of this file.
+    pub fn follow_watched(
+        &mut self,
+        campaign: &crate::persistence::Campaign,
+        edit: &crate::lookup::WorldEdit,
+    ) {
+        if Some(campaign.id) != self.campaign {
+            return;
+        }
+        let root = &campaign.path;
+        if !self.needs_file_check()
+            && let Some(at) = self.entry_at(edit.file())
+            && let Some(note) = self.saved_world_text(at, root, Some(edit))
+        {
+            self.rebase(at, note);
+        } else {
+            self.refresh_destination(root);
+        }
+    }
+
     /// The editor reports a save when it loses focus. The file may have changed since.
-    fn saved_world_text(&self, at: usize, root: &Path) -> Option<Note> {
+    fn saved_world_text(
+        &self,
+        at: usize,
+        root: &Path,
+        edit: Option<&crate::lookup::WorldEdit>,
+    ) -> Option<Note> {
         let note = self.note(at)?;
+        let before = note.entry.as_ref()?;
         if self.open == Some(at)
             || note.owner.root() != Some(root)
-            || note.entry.as_ref()?.kind != "world"
+            || before.kind != "world"
             || self.left.contains_key(&file_object(&root.join(&note.path)))
         {
             return None;
         }
         let text = note.owner.checked_file(&note.path).ok()?.read().ok()??;
-        let (head, _) = splat_content::split_note(&text)?;
-        if splat_content::split_note(&note.text)?.0 != head {
-            return None;
-        }
-        Some(Note::read(note.owner.clone(), &note.path, text))
+        let next = Note::read(note.owner.clone(), &note.path, text);
+        let same = match edit {
+            Some(edit) => edit.matches(&note.text, &next.text),
+            // The body editor keeps the header. For a field change, check the
+            // same identity, links and stat block as for a change on disk.
+            None => {
+                splat_content::split_note(&note.text)?.0 == splat_content::split_note(&next.text)?.0
+                    || self.loaded.as_ref()?.duplicates(at).is_empty()
+                        && crate::world::same_roster_fields(before, next.entry.as_ref()?)
+            }
+        };
+        same.then_some(next)
     }
 
     /// Files in `root` changed outside: look at the file of the open draft.

@@ -229,7 +229,7 @@ enum Disk {
     Loading {
         answer: mpsc::Receiver<Result<(watch::Watches, ContentIndex), String>>,
         /// Defer the catalogue decision only until this particular read lands.
-        plain: Option<Plain>,
+        single: Option<Single>,
     },
 }
 
@@ -238,18 +238,19 @@ pub enum ReaderCheck {
     None,
     Drafts,
     Added(Entry),
+    Updated(WorldEdit),
 }
 
 /// A change whose effect on other readers depends on the note we read back.
-enum Plain {
-    Body(load::WatchedNote),
+enum Single {
+    Watched(load::WatchedNote),
     Created { path: String, source: u64 },
 }
 
-impl Plain {
+impl Single {
     fn accepted(&self, before: &ContentIndex, next: &ContentIndex) -> Option<ReaderCheck> {
         match self {
-            Self::Body(note) => note.only_body(next).then_some(ReaderCheck::None),
+            Self::Watched(note) => note.accepted(before, next),
             Self::Created { path, source } => {
                 // Only the first index that added this unique plain file can vouch for it.
                 let at = next.added_since(before.generation())?;
@@ -267,10 +268,10 @@ impl Disk {
         watches: watch::Watches,
         index: Arc<ContentIndex>,
         files: BTreeSet<crate::library::FileId>,
-        plain: Option<Plain>,
+        single: Option<Single>,
     ) -> Self {
         Self::Loading {
-            plain,
+            single,
             answer: ctx
                 .background(move || index.follow_files(&files).map(|index| (watches, index))),
         }
@@ -380,7 +381,7 @@ impl Lookup {
     pub fn stop_reading(&mut self) {
         self.load.disk = Disk::Loading {
             answer: mpsc::channel().1,
-            plain: None,
+            single: None,
         };
         self.index = None;
     }
@@ -445,7 +446,11 @@ impl Lookup {
         let check = if moved || self.load.modules.as_deref() != Some(campaigns.modules()) {
             self.files_changed |= matches!(
                 self.load.disk,
-                Disk::Checking { .. } | Disk::Loading { plain: Some(_), .. }
+                Disk::Checking { .. }
+                    | Disk::Loading {
+                        single: Some(_),
+                        ..
+                    }
             );
             self.load.modules = Some(campaigns.modules().to_vec());
             self.load.checked = true;
@@ -486,7 +491,7 @@ impl Lookup {
         let current = |index: &ContentIndex, campaign: &Option<Campaign>| {
             index.modules == campaigns.modules() && index.campaign == *campaign
         };
-        let mut plain = None;
+        let mut single = None;
         let mut check = ReaderCheck::None;
         let mut watches = match &mut self.load.disk {
             Disk::Ready(_) if self.load.checked && self.load.next == Changed::Nothing => {
@@ -500,10 +505,10 @@ impl Lookup {
                         && self.error.is_none()
                         && let Some(note) = note
                     {
-                        plain = Some(Plain::Body(note));
+                        single = Some(Single::Watched(note));
                         check = ReaderCheck::Drafts;
                     }
-                    self.files_changed |= plain.is_none() && changed.affects_other_readers();
+                    self.files_changed |= single.is_none() && changed.affects_other_readers();
                     self.load.next.add(changed);
                     if self.load.checked && self.load.next == Changed::Nothing {
                         // No further index is coming. A later save cannot answer this request.
@@ -531,15 +536,15 @@ impl Lookup {
                     watch::Watches::default()
                 }
             },
-            Disk::Loading { plain, .. } if self.load.next == Changed::Everything => {
-                self.files_changed |= plain.is_some();
+            Disk::Loading { single, .. } if self.load.next == Changed::Everything => {
+                self.files_changed |= single.is_some();
                 watch::Watches::default()
             }
-            Disk::Loading { answer, plain } => {
+            Disk::Loading { answer, single } => {
                 let Some(result) = read_result(answer) else {
                     return ReaderCheck::None;
                 };
-                if let Some(note) = plain {
+                if let Some(note) = single {
                     if self.load.checked
                         && self.load.next == Changed::Nothing
                         && let Ok((_, index)) = &result
@@ -581,10 +586,10 @@ impl Lookup {
                 Disk::Ready(watches)
             }
             (Changed::Notes(files), Some(index)) if current(&index, &self.campaign) => {
-                Disk::follow(ctx, watches, index, files, plain)
+                Disk::follow(ctx, watches, index, files, single)
             }
             _ => {
-                self.files_changed |= plain.is_some();
+                self.files_changed |= single.is_some();
                 self.start_load(ctx, campaigns, watches)
             }
         };
@@ -605,12 +610,12 @@ impl Lookup {
             && let Disk::Ready(watches) = &mut self.load.disk
             && let Changed::Notes(files) = Changed::note(campaign, &note.relative)
         {
-            let plain = Plain::Created {
+            let single = Single::Created {
                 path: note.relative.clone(),
                 source: text_hash(note.text()),
             };
             let watches = std::mem::take(watches);
-            self.load.disk = Disk::follow(ctx, watches, index.clone(), files, Some(plain));
+            self.load.disk = Disk::follow(ctx, watches, index.clone(), files, Some(single));
             return true;
         }
         false
@@ -628,7 +633,7 @@ impl Lookup {
         let before = self.index.clone();
         let before = before.filter(|index| id(&index.campaign) == id(&campaign));
         Disk::Loading {
-            plain: None,
+            single: None,
             answer: ctx.background(move || {
                 // A queued reply can own watches too. Close them off the window thread.
                 drop((previous, retired));
@@ -653,16 +658,17 @@ impl Lookup {
             world::CreateError::follow(&mut self.here.create_error, &index);
         }
         self.reader.many = None;
+        // A Session scan can find an outside edit. World can add or rename
+        // an entry without reading the whole catalogue.
+        if let Some(old) = &self.index
+            && old.campaign.as_ref().map(Campaign::place)
+                == index.campaign.as_ref().map(Campaign::place)
+        {
+            let change = index.change_since(old.generation);
+            self.files_changed |=
+                old.catalogue != index.catalogue || matches!(change, Some(WorldChange::Catalogue));
+        }
         if index.last_full_read == index.generation {
-            // A Session scan can pick up an outside edit before the window gets focus.
-            // The new file stamps already include it. Tell the other readers now.
-            if let Some(old) = &self.index
-                && old.campaign.as_ref().map(Campaign::place)
-                    == index.campaign.as_ref().map(Campaign::place)
-                && old.catalogue != index.catalogue
-            {
-                self.files_changed = true;
-            }
             self.error = None;
         }
         // A save can open its own note now. Only the scan can supply a missing link target.

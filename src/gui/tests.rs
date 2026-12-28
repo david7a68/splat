@@ -15,6 +15,17 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 impl Shell {
+    #[track_caller]
+    pub(crate) fn library_text(&mut self, path: &str) -> String {
+        self.settle();
+        let owner = crate::library::OwnerKey::Campaign(self.campaign().id);
+        self.read_app(|app| {
+            let loaded = app.library.loaded.as_ref().unwrap();
+            let at = loaded.file(owner, path).unwrap();
+            loaded.notes[at].text.to_string()
+        })
+    }
+
     pub(crate) fn add_day_to_undo(&mut self) -> String {
         self.update_app(|app| {
             let event = app.timeline.add(crate::timeline::Kind::Day, None);
@@ -98,12 +109,12 @@ impl Shell {
     }
 }
 
-/// An outside editor saves one plain World note while all three catalogue readers are warm.
+/// An outside editor saves one World note while all three catalogue readers are warm.
 #[cfg(target_os = "linux")]
 #[test]
 fn one_outside_body_edit_keeps_the_catalogues() {
-    use crate::content::work::{Reads, reads_in};
-    use crate::library::OwnerKey;
+    use crate::content::work::{EntryWork, Reads, entry_work_done, reads_in};
+    use crate::library::{OwnerKey, Scope, Section};
     use std::fs;
 
     let measured = [128, 20_000].map(|count| {
@@ -121,6 +132,20 @@ fn one_outside_body_edit_keeps_the_catalogues() {
         let ferry = campaign.path.join(path);
         let words = |at| format!("---\ntags: [river]\n---\nThe boat waits at [[Place {at}]].\n");
         fs::write(&ferry, words(1)).unwrap();
+        let path_of_guide = "Notes/Place 3.md";
+        let guide = place(3);
+        let id = uuid::Uuid::from_u128(0xfee1);
+        let birds = ["kingfisher", "albatross"];
+        let typed = |kind: &str, status: &str, tag: &str, to: usize| {
+            let bird = birds[to - 1];
+            format!(
+                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Place 3\n\
+                 splat_type: {kind}\nsplat_status: {status}\ntags: [{tag}]\n---\n\n\
+                 # Place 3\n\nThe {bird} waits at [[Place {to}]].\n"
+            )
+        };
+        let first = typed("npc", "alive", "watch", 1);
+        fs::write(&guide, &first).unwrap();
         let mut shell = Shell::over(app, home, size(px(1200.), px(800.)));
         let check = |shell: &mut Shell, at| {
             shell.expect_index();
@@ -153,14 +178,45 @@ fn one_outside_body_edit_keeps_the_catalogues() {
                 (package.total, package.ticked, package.required)
             })
         };
-        let read = |shell: &mut Shell| {
+        shell.show_page(Page::Library);
+        shell.update_app(|app| {
+            app.library.choose_scope(Scope::All);
+            app.library.choose_section(Section::All);
+        });
+        let entries = shell.read_app(|app| app.library.found().unwrap().entries());
+        assert!(entries > 128);
+        let visit = |shell: &mut Shell, guide: Option<(&str, bool)>| {
             let activation = reads_in(&root, || shell.focus_window_again());
+            let rows = || entry_work_done()[EntryWork::SearchRow as usize];
+            let start = rows();
             let library = reads_in(&root, || shell.show_page(Page::Library));
+            let made = rows() - start;
+            if let Some((text, fights)) = guide {
+                shell.read_app(|app| {
+                    assert_eq!(app.encounters.searchable_creature("Place 3"), fights);
+                    let library = &app.library;
+                    let loaded = library.loaded.as_ref().unwrap();
+                    let at = loaded
+                        .file(OwnerKey::Campaign(campaign.id), path_of_guide)
+                        .unwrap();
+                    assert_eq!(loaded.notes[at].text.as_str(), text);
+                    assert_eq!(library.found().unwrap().entries(), entries);
+                    for query in birds {
+                        let found = loaded.index().find(
+                            (Scope::All, Section::All),
+                            query,
+                            &Default::default(),
+                        );
+                        assert_eq!(found.row_of(at).is_some(), text.contains(query), "{query}");
+                    }
+                });
+            }
             let campaign = reads_in(&root, || shell.show_page(Page::Campaign));
             shell.show_page(Page::Sessions);
-            [activation, library, campaign]
+            ([activation, library, campaign], made)
         };
-        read(&mut shell);
+        let read = |shell: &mut Shell| visit(shell, None).0;
+        visit(&mut shell, Some((&first, false)));
         let choices = check(&mut shell, 1);
         let control = read(&mut shell);
         assert_eq!(
@@ -171,24 +227,86 @@ fn one_outside_body_edit_keeps_the_catalogues() {
         let old = shell.index_generation().unwrap();
         let staged = campaign.path.join("Notes/sync.tmp");
         fs::write(&staged, words(2)).unwrap();
-        fs::rename(staged, &ferry).unwrap();
+        fs::rename(&staged, &ferry).unwrap();
         let body = read(&mut shell);
         assert_ne!(shell.index_generation(), Some(old));
         assert_eq!(choices, check(&mut shell, 2));
+        let updates = [
+            ("npc", "alive", "watch"),
+            ("npc", "missing", "lost"),
+            ("lore", "missing", "lost"),
+        ]
+        .map(|(kind, status, tag)| {
+            let next = typed(kind, status, tag, 2);
+            fs::write(&staged, &next).unwrap();
+            fs::rename(&staged, &guide).unwrap();
+            let work = visit(&mut shell, Some((&next, false)));
+            assert_eq!(choices, check(&mut shell, 2));
+            shell.read_app(|app| {
+                let index = app.lookup.index().unwrap();
+                let at = index.position(id).unwrap();
+                let note = &index.items[at].entry;
+                assert_eq!(crate::world::world_type(note).as_str(), kind);
+                assert_eq!(crate::world::status(note), status);
+                assert_eq!(crate::world::properties::tags(&note.fields), [tag]);
+                for to in [1, 2] {
+                    let target = index.at_path(&format!("Notes/Place {to}.md")).unwrap();
+                    let pages = index.mentions_of(index.items[target].entry.id);
+                    assert_eq!(pages.contains(&at), to == 2);
+                }
+            });
+            work
+        });
+        fs::write(&ferry, words(2).replace("river", "crossing")).unwrap();
+        let tags = read(&mut shell);
+        assert_eq!(choices, check(&mut shell, 2));
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let note = &index.items[index.at_path(path).unwrap()].entry;
+            assert_eq!(crate::world::properties::tags(&note.fields), ["crossing"]);
+        });
         // Verify the counter on a change the catalogue readers do need.
         if count == 128 {
             fs::write(&ferry, words(2).replace("tags:", "aliases: [Jetty]\ntags:")).unwrap();
             let [encounters, library, campaign] = read(&mut shell);
             assert!(encounters.catalogues > 0 && encounters.notes >= count);
             assert!(library.notes >= count && campaign.notes >= count);
+            let required = crate::fixtures::module_entry_id("ash_wraith");
+            let linked = first.replace(
+                "tags:",
+                &format!(
+                    "splat_stat_block: '[[Cinder Wolf]]'\nsplat_requires: [{required}]\ntags:"
+                ),
+            );
+            fs::write(&guide, &linked).unwrap();
+            visit(&mut shell, Some((&linked, true)));
+            let (total, ticked, needed) = choices;
+            assert_eq!(check(&mut shell, 2), (total, ticked + 1, needed + 1));
+            fs::write(&guide, &first).unwrap();
+            visit(&mut shell, Some((&first, false)));
+            assert_eq!(check(&mut shell, 2), choices);
         }
-        (control, body)
+        (control, body, updates, tags)
     });
-    let [(small, edited_small), (large, edited_large)] = measured;
+    let [(small, edited_small, ..), (large, edited_large, ..)] = measured;
     assert_eq!(
         [edited_small, edited_large],
         [small, large],
         "extra reads after changing one World note among 128 and 20,000"
+    );
+    let reads = measured.map(|(_, _, updates, tags)| (updates.map(|(reads, _)| reads), tags));
+    let rows = measured.map(|(_, _, updates, _)| updates.map(|(_, rows)| rows));
+    eprintln!(
+        "First Library All visits after the body, status and tags, and type changed {rows:?}"
+    );
+    assert_eq!(
+        reads,
+        [([[Reads::default(); 3]; 3], [Reads::default(); 3]); 2],
+        "extra reads after typed body, status and tags, type, and plain tags"
+    );
+    assert!(
+        rows.into_iter().flatten().all(|made| made < 128),
+        "first Library All visits {rows:?}"
     );
 }
 
@@ -382,26 +500,60 @@ fn creating_a_plain_link_keeps_the_catalogues() {
 /// The World reader and Library keep the same words for one typed campaign note.
 #[test]
 fn a_saved_world_text_reaches_its_library_row() {
-    use crate::library::OwnerKey;
+    use crate::content::work::{Reads, reads_in};
     use std::fs;
 
     let mut shell = Shell::new("world-text-to-library", Seed::Campaign);
     let campaign = shell.campaign();
     let source = "Lore/Journey.md";
     let host = shell.world_entry(source, "lore", "");
+    let guide = "NPCs/Odo.md";
+    let id = shell.flat_note(guide, "splat_type: npc\nsplat_status: alive", "Waits.\n");
     let file = campaign.path.join(source);
     let original = fs::read_to_string(&file).unwrap();
     shell.reload_index(Some(host));
     shell.show_page(Page::Library);
-    let owner = OwnerKey::Campaign(campaign.id);
-    let read = |shell: &mut Shell| {
-        shell.read_app(|app| {
-            let loaded = app.library.loaded.as_ref().unwrap();
-            let at = loaded.file(owner, source).unwrap();
-            loaded.notes[at].text.to_string()
-        })
-    };
+    let read = |shell: &mut Shell| shell.library_text(source);
     assert_eq!(read(&mut shell), original);
+    let root = shell.home().to_path_buf();
+    let guide_file = campaign.path.join(guide);
+    let before = fs::read_to_string(&guide_file).unwrap();
+    assert_eq!(shell.library_text(guide), before);
+    let reads = reads_in(&root, || {
+        shell.show_page(Page::World);
+        shell.update_app(|app| app.world_page.press_note(id));
+        shell.choose_menu("Change Status", "Dead");
+        let change = fs::read_to_string(&guide_file).unwrap();
+        assert!(change.contains("splat_status: dead"));
+        shell.expect_index();
+        let status = shell.library_text(guide);
+        shell.click("Undo change to Status");
+        assert_eq!(fs::read_to_string(&guide_file).unwrap(), before);
+        assert_eq!(shell.library_text(guide), before);
+        shell.press("ctrl-shift-z");
+        assert_eq!(fs::read_to_string(&guide_file).unwrap(), change);
+        let redone = shell.library_text(guide);
+        shell.click("Text");
+        shell.press("ctrl-end");
+        shell.insert_text(" At the crossing.");
+        shell.press("ctrl-s");
+        shell.click("Search the world");
+        shell.show_page(Page::Library);
+        let saved = fs::read_to_string(&guide_file).unwrap();
+        assert!(saved.contains("At the crossing.") && saved.contains("splat_status: dead"));
+        assert_eq!(shell.library_text(guide), saved);
+        assert_eq!(read(&mut shell), original);
+        assert_eq!(
+            status, change,
+            "Library missed the status before a text edit"
+        );
+        assert_eq!(redone, change, "Library missed the redone status");
+    });
+    assert_eq!(
+        reads,
+        Reads::default(),
+        "Library reread after status and text"
+    );
     // The body editor reports a save when it loses focus. A sync can
     // change the campaign after the write and before this notification.
     shell.show_page(Page::World);
@@ -496,6 +648,23 @@ fn a_saved_world_text_reaches_its_library_row() {
         stale.is_empty(),
         "Library missed the saved World text when {stale:?}"
     );
+    let draft = shell.read_app(|app| app.library.draft_text().to_owned());
+    let later = fs::read_to_string(&file).unwrap() + "\nAnother boat arrives.\n";
+    shell.synced_change_of(source, later.as_bytes(), |root| {
+        let index = root.app.lookup.index().unwrap();
+        index.items[index.position(host).unwrap()]
+            .entry
+            .body
+            .contains("Another boat arrives")
+    });
+    shell.read_app(|app| {
+        assert_eq!(app.library.draft_text(), draft);
+        assert_eq!(
+            app.library.disk.as_ref().unwrap().text().unwrap().as_ref(),
+            later
+        );
+    });
+    assert_eq!(fs::read_to_string(file).unwrap(), later);
 }
 
 /// A sync adds a session and updates an existing rule while the Library is open.

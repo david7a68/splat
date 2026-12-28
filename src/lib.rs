@@ -677,17 +677,15 @@ impl Splat {
         }
         self.world_page.follow_files(&mut self.lookup);
         let mut refresh = std::mem::take(&mut self.world_page.reload);
-        for changed in [
-            &mut self.world_page.files.reload,
-            &mut self.world_page.reader.reload,
-            &mut self.lookup.reader.reload,
-        ] {
-            refresh.add(std::mem::take(changed));
+        for reader in self.readers() {
+            refresh.add(std::mem::take(&mut reader.reload));
         }
         let texts = &self.world_notes;
-        let saved = texts.poll(std::time::Instant::now());
-        self.library.follow_world(&self.campaigns, &saved);
-        refresh.add(saved);
+        refresh.add(texts.poll(std::time::Instant::now()));
+        // The page reports questions and canvas fields. The readers report
+        // changes to fields from World and Lookup. All can edit the same row.
+        self.library.follow_world(&self.campaigns, &refresh);
+        refresh.add(std::mem::take(&mut self.world_page.files.reload));
         if texts.timer_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
@@ -1627,7 +1625,10 @@ impl Splat {
         self.screen
             .follow(root, self.page == Page::Screen, activated, ctx);
         let check = self.lookup.poll(ctx, &self.campaigns);
-        let check_drafts = !matches!(check, lookup::ReaderCheck::None);
+        let check_drafts = matches!(
+            check,
+            lookup::ReaderCheck::Drafts | lookup::ReaderCheck::Added(_)
+        );
         if matches!(check, lookup::ReaderCheck::Added(_)) {
             self.library.plain_note_added();
         }
@@ -1635,14 +1636,18 @@ impl Splat {
         let generation = index.as_ref().map(|index| index.generation());
         let members = &mut self.party.by_hand;
         members.find_portraits(generation, |text| index.as_ref()?.portrait(text));
-        // A plain World note has no Library row. Still check an open draft
-        // immediately, including a missing file that the Library has to find.
+        // Check open drafts as soon as a watch reports a change. Only a typed
+        // World file also has a Library row to follow when Lookup finishes.
         let reload = std::mem::take(&mut self.lookup.files_changed);
         if reload || check_drafts && self.library.needs_file_check() {
             let modules = self.campaigns.modules().iter();
             for root in modules.map(|module| &*module.path).chain(root) {
                 self.library.refresh_destination(root);
             }
+        } else if let lookup::ReaderCheck::Updated(edit) = &check
+            && let Some(campaign) = &open
+        {
+            self.library.follow_watched(campaign, edit);
         }
         if reload || check_drafts && self.campaign_content.needs_file_check() {
             self.campaign_content.refresh_destination();

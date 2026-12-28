@@ -41,6 +41,7 @@ mod search;
 mod watch;
 #[path = "lookup/world_list.rs"]
 mod world_list;
+pub use load::WorldEdit;
 pub use panel_view::*;
 pub use search::{EntryRows, ExactChoice};
 pub use world_list::{BrokenPaths, GroupKey, WorldGroups, WorldList, WorldRows};
@@ -361,6 +362,7 @@ impl EntryFile {
 enum WorldChange {
     Replaced(Vec<usize>),
     Added { at: usize, sources: Arc<[usize]> },
+    Catalogue,
 }
 
 #[derive(Clone, Default)]
@@ -1792,7 +1794,7 @@ impl ContentIndex {
     pub fn changed_since(&self, generation: u64) -> Option<&[usize]> {
         match self.change_since(generation)? {
             WorldChange::Replaced(notes) => Some(notes),
-            WorldChange::Added { .. } => None,
+            WorldChange::Added { .. } | WorldChange::Catalogue => None,
         }
     }
 
@@ -1805,7 +1807,7 @@ impl ContentIndex {
     pub fn added_with_sources(&self, generation: u64) -> Option<(usize, &[usize])> {
         match self.change_since(generation)? {
             WorldChange::Added { at, sources } => Some((*at, sources)),
-            WorldChange::Replaced(_) => None,
+            WorldChange::Replaced(_) | WorldChange::Catalogue => None,
         }
     }
 

@@ -2612,24 +2612,28 @@ fn library_keys() {
     assert_eq!(shell.page(), crate::Page::Timeline);
 }
 
+fn library_rules() -> impl Iterator<Item = crate::library::Note> {
+    use crate::library::{Note, Owner};
+    let text = crate::library::note_text("Rule", "rule", None);
+    let rule = splat::content::Entry::parse("Rule.md", &text).unwrap();
+    (1..=100_000).map(move |n| {
+        let mut entry = rule.clone();
+        entry.id = uuid::Uuid::from_u128(n);
+        entry.name = format!("Rule {n:06}");
+        entry.path = format!("{}.md", entry.name);
+        Note::from_entry(entry, "", Owner::Builtin)
+    })
+}
+
 #[test]
 fn the_library_reader_reaches_the_last_of_a_hundred_thousand_entries() {
     use crate::gui::kit::key_list::take_visits;
-    use crate::library::{Loaded, Note, Owner, Section};
+    use crate::library::{Loaded, Section};
     let mut shell = Shell::new("library-many", Seed::Empty);
     library(&mut shell);
     shell.update_and_notify(|root| {
-        let text = crate::library::note_text("Rule", "rule", None);
-        let rule = splat::content::Entry::parse("Rule.md", &text).unwrap();
-        let notes = (1..=100_000).map(|n| {
-            let mut entry = rule.clone();
-            entry.id = uuid::Uuid::from_u128(n);
-            entry.name = format!("Rule {n:06}");
-            entry.path = format!("{}.md", entry.name);
-            Note::from_entry(entry, "", Owner::Builtin)
-        });
         let library = &mut root.app.library;
-        library.loaded = Some(Loaded::new(notes.collect()));
+        library.loaded = Some(Loaded::new(library_rules().collect()));
         library.choose_section(Section::Rules);
     });
     shell.settle();
@@ -2643,6 +2647,59 @@ fn the_library_reader_reaches_the_last_of_a_hundred_thousand_entries() {
     shell.expect_library_entry("Rule 100000");
     let visits = take_visits();
     assert!((1..200).contains(&visits), "made {visits} rows");
+}
+
+/// A World note appears in a search, but saving its text leaves All in the same order.
+#[test]
+fn a_world_edit_keeps_the_grouped_library_rows() {
+    use crate::content::work::{EntryWork, entry_work_done};
+    use crate::library::{Loaded, Note, Owner, Scope, Section};
+    use std::sync::Arc;
+
+    let mut shell = Shell::new("library-save", Seed::Campaign);
+    let path = "Lore/Journey.md";
+    let host = shell.world_entry(path, "lore", "");
+    shell.reload_index(Some(host));
+    let campaign = shell.campaign();
+    let text = read(campaign.path.join(path));
+    let journey = Note::read(Owner::Campaign(campaign), path, text);
+    library(&mut shell);
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        app.library.loaded = Some(Loaded::new(library_rules().chain([journey]).collect()));
+        app.library.choose_scope(Scope::All);
+        app.library.choose_section(Section::All);
+    });
+    let (before, choices) = shell.read_app(|app| {
+        let library = &app.library;
+        assert_eq!(library.found().unwrap().entries(), 100_000);
+        (
+            library.loaded.as_ref().unwrap().index().clone(),
+            library.filter_choices(),
+        )
+    });
+    shell.show_page(Page::World);
+    shell.update_app(|app| app.world_page.press_note(host));
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.insert_text("The ferryman is late.");
+    shell.press("ctrl-s");
+    shell.click("Search the world");
+    shell.expect_index();
+    let rows = || entry_work_done()[EntryWork::SearchRow as usize];
+    let start = rows();
+    shell.show_page(Page::Library);
+    let read = rows() - start;
+    eprintln!("Library rows on returning to All after a World save at 100,000 entries: {read}");
+    shell.read_app(|app| {
+        let library = &app.library;
+        let loaded = library.loaded.as_ref().unwrap();
+        assert_ne!(before.revision(), loaded.index().revision());
+        assert!(loaded.notes[100_000].text.contains("The ferryman is late."));
+        assert_eq!(library.found().unwrap().entries(), 100_000);
+        assert!(read < 128, "made {read} rows on returning to All");
+        assert!(Arc::ptr_eq(&choices, &library.filter_choices()));
+    });
 }
 
 /// The items of the open menu with `one` in it, in their order. The items of a menu have one width.
@@ -4350,6 +4407,55 @@ fn package_rename() {
     shell.expect_contains("Recovered “Ashen Marches” in modules/watch-package/.");
     shell.expect_target(undo, "the package moved");
     assert_eq!(package_folder(&mut shell), moved);
+}
+
+/// A closed Library row must follow World file commands even before the next disk scan.
+#[test]
+fn library_search_follows_world_file_commands() {
+    let mut shell = Shell::new("library-world-files", Seed::World);
+    let campaign = shell.campaign();
+    let owner = crate::library::OwnerKey::Campaign(campaign.id);
+    let rook = shell.world_entry("NPCs/Rook Ambry.md", "npc", "");
+    std::fs::rename(
+        campaign.path.join("NPCs/Rook Ambry.md"),
+        campaign.path.join("NPCs/Rook Vale.md"),
+    )
+    .unwrap();
+    shell.reload_index(Some(rook));
+    library(&mut shell);
+    let check = |shell: &mut Shell, name: &str, absent: &str| {
+        shell.expect_index();
+        let path = format!("NPCs/{name}.md");
+        let other = format!("NPCs/{absent}.md");
+        let saved = read(campaign.path.join(&path));
+        assert!(!campaign.path.join(&other).exists());
+        library(shell);
+        search(shell, name);
+        shell.target_starting(&format!("{name} · NPC · "));
+        assert_eq!(shell.library_text(&path), saved);
+        shell.read_app(|app| {
+            let loaded = app.library.loaded.as_ref().unwrap();
+            assert_eq!(loaded.file(owner, &other), None, "Library kept {other}");
+        });
+        shell.click("World");
+    };
+
+    shell.click_through(&["World", "New ▾", "NPC…"]);
+    shell.type_text("Watchkeeper");
+    shell.click("Create NPC");
+    check(&mut shell, "Watchkeeper", "Mara Dawn");
+    shell.click_through(&["id:world-file-more", "Rename…"]);
+    shell.replace_in("New name", "Mara Dawn");
+    shell.click("Rename and keep alias");
+    check(&mut shell, "Mara Dawn", "Watchkeeper");
+    shell.press("ctrl-z");
+    check(&mut shell, "Watchkeeper", "Mara Dawn");
+    shell.press("ctrl-shift-z");
+    check(&mut shell, "Mara Dawn", "Watchkeeper");
+
+    shell.update_app(|app| app.world_page.press_note(rook));
+    shell.click("Rename the file to Rook Ambry.md");
+    check(&mut shell, "Rook Ambry", "Rook Vale");
 }
 
 /// The file moves with the name, the links follow, and Undo gives every file its words back.

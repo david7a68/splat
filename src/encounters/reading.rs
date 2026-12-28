@@ -30,7 +30,7 @@ fn lists_changed(path: &Path, bytes: &[u8], other: Option<&[u8]>) -> bool {
         return true;
     }
     let read = |bytes: &[u8]| Entry::parse(name, std::str::from_utf8(bytes).ok()?).ok();
-    let mut notes = [read(bytes), other.and_then(read)];
+    let notes = [read(bytes), other.and_then(read)];
     let relevant = |entry: &Entry| {
         matches!(
             entry.kind.as_str(),
@@ -40,32 +40,10 @@ fn lists_changed(path: &Path, bytes: &[u8], other: Option<&[u8]>) -> bool {
     if !notes.iter().flatten().any(relevant) {
         return false;
     }
-    let [Some(before), Some(after)] = &mut notes else {
+    let [Some(before), Some(after)] = notes else {
         return true;
     };
-    match (roster_fields(before), roster_fields(after)) {
-        (Some(a), Some(b)) => a != b,
-        _ => true,
-    }
-}
-
-/// A World note joins the roster through its stat block. Keep its name, aliases,
-/// identity and links. The note's own words and dates do not appear on the roster.
-fn roster_fields(entry: &mut Entry) -> Option<&Mapping> {
-    if entry.kind != "world" || !entry.flags.is_empty() || !entry.inventory.is_empty() {
-        return None;
-    }
-    let fields = &mut entry.fields;
-    fields.remove("tag");
-    fields.remove("tags");
-    let world = fields.get_mut("splat_world")?.as_mapping_mut()?;
-    for key in ["status", "when", "until"] {
-        world.remove(key);
-    }
-    if !world.contains_key("creature") {
-        world.remove("type");
-    }
-    Some(fields)
+    !crate::world::same_roster_fields(&before, &after)
 }
 
 /// What a read started from. While it holds, the read is up to date.
