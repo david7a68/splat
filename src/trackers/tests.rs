@@ -867,12 +867,19 @@ fn each_write_path_of_the_ledger_holds() {
         said(t),
         "Nothing was recorded for Fight minute. The house rule note changed. Check it."
     );
+    let edited = said(t);
+    race.edit_note(|words| words.replace("goal: 121", "goal: 122"));
+    let t = &mut race.trackers;
+    assert_eq!(said(t), edited);
     fs::write(&note, &rules).unwrap();
     t.end_asking(&HERE, true);
     assert!(said(t).contains("press Enter to try again"));
     fs::write(&note, &goal).unwrap();
     press(t, "favor", None, "Crowd loves it");
     let unrelated = "Nothing was recorded for Crowd loves it. The house rule note changed. Check it. Try again if the action is still available.";
+    assert_eq!(said(t), unrelated);
+    race.edit_note(|words| words.replace("goal: 121", "goal: 123"));
+    let t = &mut race.trackers;
     assert_eq!(said(t), unrelated);
     assert_eq!(t.asking(&HERE).unwrap().typed, "2");
     t.end_asking(&HERE, false);

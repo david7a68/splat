@@ -50,6 +50,14 @@ impl Field {
         matches!(self, Self::Current | Self::NewEffect)
     }
 
+    fn advice(self) -> &'static str {
+        match self {
+            Self::Current => " If the field still shows your number, press Enter to try again.",
+            Self::NewEffect => " The action has a new effect. Escape cancels the old amount.",
+            _ => "",
+        }
+    }
+
     pub(super) fn next_step(self, asking: &Asking, valid: bool) -> &'static str {
         let asked = &asking.asked;
         match self {
@@ -170,11 +178,12 @@ impl Asking {
         matches!(self.state, InputState::Releasing)
     }
 
-    pub(super) fn end_advice(&self, acts: &mut Acts<super::Trackers>) {
+    pub(super) fn update_advice(&self, acts: &mut Acts<super::Trackers>, field: Option<Field>) {
         if let InputState::Reported { id, reason } = &self.state
             && let Some(act) = acts.current_mut().find(|act| act.id == *id)
         {
             act.words.clone_from(reason);
+            act.words.push_str(field.map_or("", Field::advice));
         }
     }
 
@@ -240,14 +249,8 @@ pub(super) struct Refusal {
 impl Refusal {
     pub(super) fn new(name: &str, why: &str, field: Field) -> Self {
         let reason = not_recorded(name, why);
-        let while_open = (why == super::RULES_CHANGED && field.open()).then(|| {
-            let next = if field == Field::NewEffect {
-                "The action has a new effect. Escape cancels the old amount."
-            } else {
-                "If the field still shows your number, press Enter to try again."
-            };
-            format!("{reason} {next}")
-        });
+        let while_open = (why == super::RULES_CHANGED && field.open())
+            .then(|| format!("{reason}{}", field.advice()));
         Self { reason, while_open }
     }
 

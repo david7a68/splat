@@ -2341,9 +2341,10 @@ Show the rejected number and the current value with the reason. Update the curre
 or an Undo, even while the rejected number stays in the field. If the field goes away first,
 name the value, tracker and reason in the results. After a rule change, offer Enter in a field
 that stays open. If the field closes and the tracker remains, ask for the value again.
-A tile can keep an old amount when its action changes. Retire its Enter or Escape instruction
-when the DM edits or closes the amount. If another rule note takes over a tracker, close the
-field and point to the control now in Trackers. Wait only for a control that is missing.
+A tile can keep an old amount when its action changes. On each rule refresh, update the visible
+refusal. Offer Enter for the original effect and Escape for a different effect. Retire the
+instruction when the DM edits or closes the amount. If another rule note takes over a tracker,
+close the field and point to the control now in Trackers. Wait only for a control that is missing.
 Never retry on close.
 
 When a press on a value or an action in Trackers, or its Undo, changes the notices above the list, the list

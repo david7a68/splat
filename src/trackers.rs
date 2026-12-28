@@ -369,13 +369,16 @@ impl Trackers {
     }
 
     fn replace_rules(&mut self, rules: Rules) {
-        if let Some(field) = self.asking.as_ref().map(|ask| ask.field(&rules))
-            && !field.open()
-        {
-            self.finish(Finish::RuleLost(
-                field,
-                rules.unreadable.as_deref().unwrap_or(RULES_CHANGED),
-            ));
+        if let Some(ask) = &self.asking {
+            let field = ask.field(&rules);
+            if field.open() {
+                ask.update_advice(&mut self.acts, Some(field));
+            } else {
+                self.finish(Finish::RuleLost(
+                    field,
+                    rules.unreadable.as_deref().unwrap_or(RULES_CHANGED),
+                ));
+            }
         }
         self.rules = rules;
     }
@@ -741,7 +744,7 @@ impl Trackers {
 
     pub fn set_typed(&mut self, from: &AskedIn, words: &str) {
         if let Some(asking) = self.asking.as_mut().filter(|asking| asking.from == *from) {
-            asking.end_advice(&mut self.acts);
+            asking.update_advice(&mut self.acts, None);
             words.clone_into(&mut asking.typed);
             asking.state = view::InputState::Editing;
         }
@@ -787,7 +790,7 @@ impl Trackers {
             return;
         };
         self.focus_asking = false;
-        asking.end_advice(&mut self.acts);
+        asking.update_advice(&mut self.acts, None);
         if matches!(end, Finish::Cancel) {
             return;
         }

@@ -192,6 +192,7 @@ fn a_quick_action_is_the_trackers_own_act() {
 }
 
 const NEW_EFFECT: &str = "Nothing was recorded for Fight minute. The house rule note changed. Check it. The action has a new effect. Escape cancels the old amount.";
+const RETRY: &str = "Nothing was recorded for Fight minute. The house rule note changed. Check it. If the field still shows your number, press Enter to try again.";
 
 fn subtract_minutes(words: &str) -> String {
     words.replace(
@@ -207,6 +208,7 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     let file = note(&mut shell);
     let words = fs::read_to_string(&file).unwrap();
     let ledger = shell.read_app(|app| app.trackers.ledger_path()).unwrap();
+    let before = fs::read(&ledger).ok();
     let ask = |shell: &mut Shell, amount: &str| {
         shell.press("alt-1 3");
         shell.type_text(amount);
@@ -219,7 +221,24 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
         (clock(&mut shell), typed(&mut shell).as_deref()),
         (0, Some("5"))
     );
-    assert!(footer_words(&mut shell).contains("Nothing was recorded for Fight minute. The house rule note changed. Check it. If the field still shows your number, press Enter to try again."));
+    assert!(footer_words(&mut shell).contains(RETRY));
+    // The same refusal follows the effect in both directions without another key.
+    let minus = subtract_minutes(&words);
+    let result = |shell: &mut Shell| {
+        shell.read_app(|app| app.trackers.acts.newest_first().next().unwrap().id)
+    };
+    let id = result(&mut shell);
+    for (rule, advice, step) in [
+        (&minus, NEW_EFFECT, "effect-changed"),
+        (&words, RETRY, "effect-restored"),
+    ] {
+        changed(&mut shell, rule);
+        shell.expect_words(advice);
+        assert_eq!(result(&mut shell), id);
+        assert_eq!(typed(&mut shell).as_deref(), Some("5"));
+        assert_eq!(fs::read(&ledger).ok(), before);
+        shell.capture_step(&format!("screen-quick-amount__{step}"));
+    }
     shell.press("escape");
     shell.settle();
     shell.expect_words(
@@ -237,7 +256,6 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     shell.play_shown(first);
     // The rule changes while the field is open.
     ask(&mut shell, "4");
-    let minus = subtract_minutes(&words);
     let rules = shell.read_app(|app| format!("{:?}", app.trackers.rules.trackers));
     shell.synced_change_of("Tournament.md", minus.as_bytes(), move |root| {
         format!("{:?}", root.app.trackers.rules.trackers) != rules
@@ -265,6 +283,18 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     shell.capture_step("screen-quick-amount__cancelled");
     assert_eq!(fs::read(&ledger).ok(), before);
     changed(&mut shell, &words);
+    // A rule refresh cannot bring a dismissed refusal back.
+    ask(&mut shell, "+06");
+    changed(&mut shell, &minus);
+    shell.press("enter");
+    shell.expect_words(NEW_EFFECT);
+    shell.click("Dismiss this message");
+    changed(&mut shell, &words);
+    assert_eq!(typed(&mut shell).as_deref(), Some("+06"));
+    assert!(shell.read_app(|app| app.trackers.acts.refusal().is_none()));
+    assert_eq!(fs::read(&ledger).ok(), before);
+    shell.click(in_table("quick", "Fight minute").role(gpui::Role::TextInput));
+    shell.press("escape");
     // A sync can remove the action before Enter checks the note.
     let gone = words.replace(">     - label: Fight minute\n>       add: ask\n", "");
     ask(&mut shell, "+07");
@@ -752,6 +782,23 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     shell.press("enter");
     shell.settle();
     assert_eq!((clock(&mut shell), typed(&mut shell)), (23, None));
+    // Restoring the original effect leaves the amount for an explicit retry.
+    let before = fs::read(&ledger).unwrap();
+    click_in(&mut shell, "wide", "Fight minute…");
+    shell.type_text("+03");
+    changed(&mut shell, &words);
+    shell.press("enter");
+    shell.expect_words(NEW_EFFECT);
+    changed(&mut shell, &minus);
+    shell.expect_words(RETRY);
+    assert_eq!(typed(&mut shell).as_deref(), Some("+03"));
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    shell.capture_step("screen-trackers-tile__effect-restored");
+    shell.press("enter");
+    assert_eq!((clock(&mut shell), typed(&mut shell)), (20, None));
+    let saved = fs::read_to_string(&ledger).unwrap();
+    let recorded = crate::trackers::ledger::Ledger::parse(&saved).unwrap();
+    assert_eq!(shell.read_app(|app| app.trackers.ledger.clone()), recorded);
     unreadable_ledger(&mut shell, ["all", "wide"]);
     shell.capture_step("screen-trackers-tile__unreadable-ledger");
 }
