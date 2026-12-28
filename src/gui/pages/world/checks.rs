@@ -174,9 +174,9 @@ impl Rows {
                 rows.request_row(name, part)?
             }
             (Content::Notes(pages), Row::Notes(None, on, from)) => {
-                // Follow the row with the most notes in common. A tie goes to
-                // the earlier surviving note. Following the first alone can
-                // move the view a row on every edit and Undo.
+                // On an even split, stay as close as possible to the old row
+                // in this section. Always taking the earlier note would move
+                // the view up one row after an edit and its reversal.
                 let mut groups = std::collections::HashMap::new();
                 let mut best = None;
                 for n in from..(from + LINKS).min(on.len()) {
@@ -184,7 +184,8 @@ impl Rows {
                         continue;
                     };
                     let row = i / LINKS;
-                    let kept = groups.entry(row).or_insert((0, std::cmp::Reverse(n)));
+                    let tie = std::cmp::Reverse((row.abs_diff(from / LINKS), n));
+                    let kept = groups.entry(row).or_insert((0, tie));
                     kept.0 += 1;
                     best = best.max(Some((*kept, row)));
                 }
@@ -258,7 +259,18 @@ pub(super) fn render(
     let asked = questions.then(|| (page.at.resolved, page.at.question_search.clone()));
     let world = &mut root.pages.world;
     let key = (index.generation(), asked, world.all_links.len());
-    let place = kit::PlaceKey::new("world-checks", Some(campaign.id)).view(&key.1);
+    // Each list needs its own last order and place to follow edits on a return.
+    let name = if questions {
+        "world-questions"
+    } else {
+        "world-checks"
+    };
+    let place = kit::PlaceKey::new(name, Some(campaign.id)).view(&key.1);
+    if let Some(list) = &world.checks
+        && list.key.1.is_some() != questions
+    {
+        std::mem::swap(&mut world.checks, &mut world.other_checks);
+    }
     if world.checks.as_ref().is_none_or(|list| list.key != key) {
         let list = List::new(key, index, campaign.id, world);
         let rows = &list.rows;

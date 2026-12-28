@@ -1026,7 +1026,8 @@ save row in place through the first write so that it stays in reach on long form
   and keeps no scroll of its own. `measured` with `rebuilt` keeps the place through a fold. An indexed
   list can give `rebuilt_by` the new position of the old top row and, if needed, its neighbours.
   Use `regrouped_by` when a group can get a new first member. In Things to check, follow the row that
-  keeps the most notes from the old row. If two rows keep the same number, prefer the earlier note.
+  keeps the most notes from the old row. If two rows keep the same number, prefer the one nearest
+  the old row in that section, then the earlier note. This keeps an edit and its Undo from moving the view.
   The window keeps 256 places. The least recently used leaves first.
 
 ### Key lists

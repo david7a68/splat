@@ -2229,7 +2229,10 @@ fn world_checks_read_only_the_questions_on_screen() {
             let ranked = searches() - before;
             let visits = take_visits();
             let rows = s.read(super::checks::row_count);
-            let keys = s.read(|root| root.pages.lists.measured_keys("world-checks"));
+            let keys = s.read(|root| {
+                root.pages.lists.measured_keys("world-checks")
+                    + root.pages.lists.measured_keys("world-questions")
+            });
             eprintln!(
                 "World checks {count} {step}, {rows} rows, {keys} keys, {visits} visits, {ranked} ranked results"
             );
@@ -2280,6 +2283,32 @@ fn world_checks_read_only_the_questions_on_screen() {
         if count == 2_000 {
             shell.capture("world-check-cost__resolved__1200x800");
         }
+
+        // Both task filters keep their own place through a visit to Things to check.
+        let tasks = |s: &mut Shell| {
+            s.texts()
+                .into_iter()
+                .filter(|(text, _)| text.starts_with("Patrol the coast"))
+                .map(|(text, at)| (text, at.top()))
+                .collect::<Vec<_>>()
+        };
+        let start = tasks(&mut shell);
+        assert!(!start.is_empty());
+        shell.scroll(
+            gpui::point(px(900.), px(500.)),
+            gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-251.))),
+            Default::default(),
+        );
+        let scrolled = tasks(&mut shell);
+        assert!(!scrolled.is_empty() && scrolled != start);
+        shell.click_starting("Open ");
+        shell.expect_unclipped("Resolve: Visit the coast 0005.");
+        shell.click_starting("Things to check · ");
+        shell.expect_unclipped("Repair Lost 0003 in Road 0003.md");
+        shell.click_starting("Tasks and questions ·");
+        shell.expect_unclipped("Resolve: Visit the coast 0005.");
+        shell.click_starting("Resolved ");
+        assert_eq!(tasks(&mut shell), scrolled, "the resolved filter's place");
     }
 }
 
@@ -2408,6 +2437,64 @@ fn things_to_check_keep_the_place_in_the_second_list() {
         }
         shell.reload_index(None);
         shell.settle();
+
+        // A batch edit can leave exactly three of the old six notes in each row.
+        let campaign = shell.campaign().path;
+        let files = ["001", "002", "003"].map(|n| {
+            let file = format!("Loners/Loner {n}.md");
+            let text = read_note(campaign.join(&file));
+            let fixed = text.replace("- One line.", replacement);
+            (file, text, fixed)
+        });
+        let batch = |s: &mut Shell, fix: bool| {
+            for (file, text, fixed) in &files {
+                outside::write(campaign.join(file), if fix { fixed } else { text }).unwrap();
+            }
+            s.reload_index(None);
+            s.settle();
+        };
+        down(shell, 11.);
+        let before = top(shell);
+        assert!(before.2 > px(0.) && before.1.len() == 6);
+        batch(shell, true);
+        let half = top(shell);
+        assert_eq!(half.1.get(..3), Some(&before.1[3..]));
+        assert_eq!(half.2, before.2);
+        batch(shell, false);
+        assert_eq!(top(shell), before, "removing and restoring three notes");
+
+        // Scroll to another group and make the same round trip in reverse.
+        batch(shell, true);
+        down(shell, 107.);
+        let moved = top(shell);
+        assert!(moved.1 != half.1 && moved.1.len() == 6);
+        batch(shell, false);
+        let added = top(shell);
+        assert_eq!(added.1.get(3..), Some(&moved.1[..3]));
+        assert_eq!(added.2, moved.2);
+        batch(shell, true);
+        assert_eq!(top(shell), moved, "adding and removing three notes");
+        batch(shell, false);
+
+        // A change during a visit to the task list gives this row a new key.
+        let left = top(shell);
+        assert!(left.1.len() == 6 && left.2 > px(0.));
+        let (path, text, fixed) = &files[0];
+        shell.click_starting("Tasks and questions ·");
+        shell.expect_unclipped("Resolve: Visit the pier.");
+        change_check_note(shell, path, fixed);
+        take_visits();
+        shell.click_starting("Things to check · ");
+        let visits = take_visits();
+        let back = top(shell);
+        eprintln!("{section} on return, {visits} visits");
+        assert!((1..=384).contains(&visits), "{visits} visits on return");
+        assert_eq!(back.0, section);
+        assert_eq!(back.1.get(..5), Some(&left.1[1..]));
+        assert_eq!(back.2, left.2);
+        shell.capture_step(&format!("world-check-return__{label}"));
+        change_check_note(shell, path, text);
+        assert_eq!(top(shell), left, "back at the group the DM scrolled to");
     };
     let head = |shell: &mut Shell| shell.text_bounds(|text| text == "Nothing points here");
     let second = shell.poll_until(80, |shell| {
@@ -2430,7 +2517,11 @@ fn things_to_check_keep_the_place_in_the_second_list() {
     };
     let before = names(&mut shell);
     assert!(before.len() > 6, "{before:?}");
-    shell.flat_note("Zed.md", "splat_type: lore", "Ask at [[Lost Pier]].\n");
+    shell.flat_note(
+        "Zed.md",
+        "splat_type: lore",
+        "Ask at [[Lost Pier]].\n\n- [ ] Visit the pier.\n",
+    );
     shell.reload_index(None);
     assert_eq!(names(&mut shell), before, "a new note keeps the place");
     // The first list has the same names, so the head above them says which list this is.
