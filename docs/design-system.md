@@ -2273,8 +2273,9 @@ and show no tracker. Offer `Try again` and `Show file` for `Trackers.md`. If the
 edited value, show the tracker, the number as entered and whether closing Trackers will try to save it.
 Say when the field is empty. If the ledger refused the write, tell the DM to fix `Trackers.md`
 and choose `Try again`. This reads the file. Enter in the restored field retries the write.
-If a house rule no longer defines the tracker, keep the number and the reason in the result.
-The DM can enter the value again when the tracker returns.
+If a house rule or the campaign file takes away the field, keep the number and the reason
+in the result. Say that the DM can enter the value or amount again when the tracker or action
+returns. If the list of house rules is invalid, name the list and its campaign file.
 When the ledger contains invalid UTF-8, ask the DM to save it as UTF-8. Leave the whole file unchanged.
 If a tracker repeats a mark value, name the note, tracker and value. Use the first mark only.
 If a value or day mark repeats a table key, stop that tracker or day mark and ask the DM to keep one entry.
@@ -2348,7 +2349,8 @@ Keep the original values in the result. Say which notices are due and offer `Sho
 the Due list has them. If a rule repair brings one back, restore its link.
 Offer `Add to Timeline`, then `Show event` and `Undo add` while the event is there. The event keeps
 the original result. An act records nothing when the rule note, `Trackers.md` or the campaign day changed since
-the DM saw it, and says so (`Nothing was recorded for <action>.`). A failed save records nothing and nothing
+the DM saw it, and says so (`Nothing was recorded for <action>.`). After a rule change, suggest a retry
+only if the action is still available. A failed save records nothing and nothing
 waits: the DM presses again. When a later change needs the act, Undo is refused, and the result offers
 `Review delete…`. If the entry itself changed on disk, explain why Undo stopped and name its history.
 
@@ -5569,6 +5571,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   without changes. A grouped notice also has its series in the menu.
 - Say `Day notices paused` or `Some notices may be missing` with a link to Trackers when the clock or a rule
   cannot be read, and keep the notices that work. With nothing due, say `Nothing is due`.
+- The Quick actions and Trackers tiles keep an open amount when the same button gets a new effect.
+  Keep the field on its own tracker and line. Enter cannot apply the old amount to the new effect.
+  Escape cancels the amount.
 - Trackers owns the result of the three tiles, and the window shows it with its Undo. When the trackers'
   file cannot be read, they point to Trackers for the repair.
 

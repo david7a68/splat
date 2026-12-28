@@ -6,7 +6,7 @@ use crate::gui::pages::trackers;
 use crate::gui::theme::{L, MIN_TARGET, S, Type, XS, colors};
 use crate::trackers::Trackers;
 use crate::trackers::ledger::NoticeRef;
-use crate::trackers::view::{Asked, QuickAction, line_object};
+use crate::trackers::view::{QuickAction, line_object};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use std::collections::HashMap;
@@ -111,8 +111,7 @@ pub(super) fn view(room: &mut Room) -> View {
         for action in line.actions.iter().filter(|_| !room.arranging) {
             let chosen = &action.reference;
             let words = quick::words(action);
-            let asked =
-                asking.filter(|ask| matches!(&ask.asked, Asked::Amount(of) if of == chosen));
+            let asked = asking.filter(|ask| ask.asked.at_button(chosen));
             if let Some(ask) = asked {
                 actions.push(quick::amount(room, chosen, ask, &words, focus));
                 continue;

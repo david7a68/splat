@@ -20,7 +20,9 @@ use std::{
     sync::Arc,
 };
 use uuid::Uuid;
-use view::{Asked, AskedIn, Asking, DueRoll, DueRow, QuickAction, RollKey, Tick, TrackerLine};
+use view::{
+    Asked, AskedIn, Asking, DueRoll, DueRow, Field, QuickAction, RollKey, Tick, TrackerLine,
+};
 
 const CHECK_DISK_EVERY: f64 = 1.;
 
@@ -101,7 +103,7 @@ pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource
                 Ok(_) => Err((id, moved)),
                 Err(error) => {
                     broken.push(entry);
-                    Err((id, format!("{path} cannot be read: {error}")))
+                    Err((id, file_reason(format!("{path} cannot be read: {error}"))))
                 }
             }
         })
@@ -184,7 +186,8 @@ enum Finish<'a> {
     Cancel,
     Enter,
     Leave,
-    Lost(&'a str),
+    SessionChanged,
+    RuleLost(&'a str),
 }
 
 impl Trackers {
@@ -206,7 +209,7 @@ impl Trackers {
     ) -> bool {
         if self.played != played {
             // A number typed for one session is never recorded in another.
-            self.finish(Finish::Lost("The session in play changed."));
+            self.finish(Finish::SessionChanged);
             self.rolls.clear();
             self.played = played;
         }
@@ -356,7 +359,7 @@ impl Trackers {
             ),
             (None, Some(error)) => (
                 error.clone(),
-                "Splat shows no tracker and records nothing until it can be read. It reads the notes again when its window gets focus.",
+                "Splat shows no tracker and records nothing until you fix the campaign file. It reads the notes again when its window gets focus.",
             ),
             (None, None) => return None,
         };
@@ -369,13 +372,11 @@ impl Trackers {
         if self
             .asking
             .as_ref()
-            .is_some_and(|ask| !ask.still_shown(&rules))
+            .is_some_and(|ask| ask.field(&rules) == Field::Gone)
         {
-            let why = rules
-                .unreadable
-                .as_deref()
-                .unwrap_or("The house rule note changed.");
-            self.finish(Finish::Lost(why));
+            self.finish(Finish::RuleLost(
+                rules.unreadable.as_deref().unwrap_or(RULES_CHANGED),
+            ));
         }
         self.rules = rules;
     }
@@ -509,7 +510,7 @@ impl Trackers {
         match self.try_act(object, now, act) {
             Ok(()) => true,
             Err(why) => {
-                self.acts.refuse(view::not_recorded(name, &why));
+                self.acts.refuse(view::not_recorded(name, &why, None));
                 false
             }
         }
@@ -691,12 +692,6 @@ impl Trackers {
         }
     }
 
-    fn press(&mut self, action: &ActionRef, asked: Option<i64>) -> bool {
-        let object = view::line_object(&action.tracker, action.line.as_deref());
-        let act = Act::Press { action, asked };
-        self.act((object, &action.label), None, act)
-    }
-
     /// An action that asks for an amount opens its field in view `from`. Any other is done now.
     pub fn press_quick(&mut self, action: &ActionRef, from: &AskedIn) {
         let def = self.rules.def(&action.tracker);
@@ -704,7 +699,12 @@ impl Trackers {
         if quick.is_some_and(Quick::asks) {
             self.ask(Asked::Amount(action.clone()), None, from);
         } else {
-            self.press(action, None);
+            let object = view::line_object(&action.tracker, action.line.as_deref());
+            let act = Act::Press {
+                action,
+                asked: None,
+            };
+            self.act((object, &action.label), None, act);
         }
     }
 
@@ -792,57 +792,81 @@ impl Trackers {
         }
         let enter = matches!(end, Finish::Enter);
         let apply = enter || matches!(end, Finish::Leave) && asking.applies_on_leave();
-        if apply {
-            asking.state = match (&asking.asked, amount) {
-                (_, None) => view::InputState::Invalid,
-                (Asked::Amount(action), amount) => {
-                    if self.press(action, amount) {
-                        return;
-                    }
-                    // An action reports in the results and always waits for Enter.
-                    view::InputState::Editing
-                }
-                (Asked::Value(line), Some(value)) => {
-                    let (key, instance) = (line.tracker.as_str(), line.line.as_deref());
-                    let name = place_name(&self.rules, key, instance);
-                    let act = Act::Set {
+        let (key, instance) = asking.asked.line();
+        let name = match &asking.asked {
+            Asked::Value(_) => place_name(&self.rules, key, instance),
+            Asked::Amount(action) => action.words(),
+        };
+        let field = match (&end, amount) {
+            (Finish::RuleLost(_), _) => Field::Gone,
+            (_, Some(value)) if apply => {
+                let act = match &asking.asked {
+                    Asked::Amount(action) => Act::Press {
+                        action,
+                        asked: amount,
+                    },
+                    Asked::Value(_) => Act::Set {
                         key,
                         instance,
                         value,
-                    };
-                    let object = view::line_object(key, instance);
-                    let Err(why) = self.try_act(object, None, act) else {
-                        return;
-                    };
-                    let reason = if why == RULES_CHANGED && !asking.still_shown(&self.rules) {
-                        "The house rule note changed. Check it. When the tracker returns, enter the value again."
-                    } else {
-                        &why
-                    };
-                    view::InputState::Refused(view::not_recorded(&name, reason))
+                    },
+                };
+                let object = view::line_object(key, instance);
+                let Err(why) = self.try_act(object, None, act) else {
+                    return;
+                };
+                let field = asking.field(&self.rules);
+                let refusal = view::not_recorded(&name, &why, Some(field));
+                // A visible amount reports in the results and always waits for Enter.
+                asking.state = if matches!(asking.asked, Asked::Amount(_)) && field != Field::Gone {
+                    self.acts.refuse(refusal);
+                    view::InputState::Editing
+                } else {
+                    view::InputState::Refused(refusal)
+                };
+                field
+            }
+            _ => {
+                if apply {
+                    asking.state = view::InputState::Invalid;
                 }
-            };
-        }
-        if enter && asking.still_shown(&self.rules) {
+                Field::Current
+            }
+        };
+        if enter && field != Field::Gone {
             self.focus_asking = true;
             self.asking = Some(asking);
-        } else if let Asked::Value(line) = &asking.asked {
-            let words = match &asking.state {
-                view::InputState::Refused(why) => format!("You entered “{}”. {why}", asking.typed),
-                _ => {
-                    let name = place_name(&self.rules, &line.tracker, line.line.as_deref());
-                    let why = match end {
-                        Finish::Lost(why) if amount.is_some() => why,
-                        _ => "Type a whole number.",
-                    };
-                    match asking.entered() {
-                        Some(typed) => format!("“{typed}” was not set for {name}. {why}"),
-                        None => format!("The value for {name} was empty. {why}"),
-                    }
-                }
-            };
-            self.acts.refuse(words);
+            return;
         }
+        let mut words = match &asking.state {
+            view::InputState::Refused(why) => format!("You entered “{}”. {why}", asking.typed),
+            _ => {
+                let why = match end {
+                    Finish::RuleLost(why) => why,
+                    Finish::SessionChanged if amount.is_some() => "The session in play changed.",
+                    _ => "Type a whole number.",
+                };
+                match (&asking.asked, asking.entered()) {
+                    (Asked::Amount(_), Some(typed)) if field == Field::Gone => {
+                        format!("“{typed}” was not used for {name}. {why}")
+                    }
+                    (Asked::Amount(_), _) => return,
+                    (Asked::Value(_), Some(typed)) => {
+                        format!("“{typed}” was not set for {name}. {why}")
+                    }
+                    (Asked::Value(_), None) => format!("The value for {name} was empty. {why}"),
+                }
+            }
+        };
+        if field == Field::Gone {
+            words.push_str(match (asking.asked, amount) {
+                (Asked::Value(_), Some(_)) => " When the tracker returns, enter the value again.",
+                (Asked::Amount(_), Some(_)) => " When the action returns, enter the amount again.",
+                (Asked::Value(_), None) => " When the tracker returns, type a whole number.",
+                (Asked::Amount(_), None) => " When the action returns, type a whole number.",
+            });
+        }
+        self.acts.refuse(words);
     }
 
     /// Keep the reason for a failed write when the panel that would show it closes.
