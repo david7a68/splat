@@ -2481,10 +2481,12 @@ fn write_fights(shell: &mut Shell, files: &[FightFile<'_>]) {
     }
 }
 
-/// `Fight 1` to `Fight {last}`.
-fn more_fights(shell: &mut Shell, last: usize) {
-    for at in 1..=last {
-        let name = format!("Fight {at}");
+/// Number each set of fights from one, then read the campaign once.
+fn more_fights(shell: &mut Shell, sets: &[(&str, usize)]) {
+    for name in sets
+        .iter()
+        .flat_map(|&(prefix, last)| (1..=last).map(move |at| format!("{prefix} {at}")))
+    {
         let make = |words: &str| fight_copy(words, &name);
         write_fights(shell, &[(format!("{name}.md"), &make)]);
     }
@@ -2508,7 +2510,7 @@ fn plan_add_menu_layout() {
         Seed::Campaign,
         |shell| {
             new_session_on_page(shell, TITLE);
-            more_fights(shell, 9);
+            more_fights(shell, &[("Fight", 9), ("Road", 60)]);
             let words = "## Plan for tonight\n\n- [[Bridge Ambush]]\n\n## What happened\n";
             set_note(shell, &long_note(words));
             shell.click_through(&["Events", "Add a fight"]);
@@ -2517,10 +2519,14 @@ fn plan_add_menu_layout() {
             let size = shell.size();
             let note = shell.expect_unclipped("Note text");
             shell.expect_unclipped("Find or name a fight");
-            // The last row in view is whole.
+            // The first six choices still fit at the minimum.
             let name = shell.target_starting("Fight 5 · ");
             let row = shell.expect_unclipped(&name);
             let menu = clear(shell, row);
+            let list = shell.expect_unclipped("Fights choices");
+            let visible =
+                probe::whole_targets("Fight ", list) + probe::whole_targets("Road ", list);
+            assert!(visible > 0);
             let add = shell.expect_unclipped("Add a fight");
             if size.width >= px(1920.) {
                 assert!(menu.right() < note.left() && add.right() < note.left());
@@ -2547,6 +2553,13 @@ fn plan_add_menu_layout() {
             assert!(row.left() > split.right());
             clear(shell, row);
             shell.press("escape");
+            let title = shell.expect_unclipped("id:plan-row-- [[Bridge Ambush]]-0-0");
+            let resume = shell.expect_unclipped("Resume fight: Bridge Ambush");
+            let more = shell.expect_unclipped("More actions for Bridge Ambush");
+            assert!(title.right() <= resume.left() && resume.right() <= more.left());
+            let rule = shell.expect_unclipped("Plan row rule");
+            assert!(rule.left() <= title.left() && more.right() <= rule.right());
+            let span = more.right() - title.left();
             shell.click("More actions for Bridge Ambush");
             let remove = shell.expect_unclipped("Remove from plan");
             assert!(shell.expect_unclipped("Edit encounter").bottom() <= remove.top());
@@ -2566,14 +2579,54 @@ fn plan_add_menu_layout() {
                 after.bottom() >= main.bottom() && after.top() <= main.top(),
                 "the result takes no height from the note"
             );
-            main.size
+            (main.size, visible, span, rule.size.width)
         },
     );
+    let counts = views.map(|view| view.1);
+    let spans = views.map(|view| view.2);
+    let widths = views.map(|view| view.3);
+    let measured = crate::gui::theme::LIST_MEASURE;
+    let nearby = [
+        spans.minimum,
+        spans.compact,
+        spans.narrow,
+        spans.desktop,
+        spans.tall,
+        spans.full_4k,
+    ]
+    .into_iter()
+    .all(|span| span <= measured);
+    let more_rows = counts.minimum < counts.compact
+        && counts.compact < counts.desktop
+        && counts.desktop < counts.full_4k;
+    assert!(
+        nearby && more_rows,
+        "choices {counts:?}, title and actions {spans:?} within {measured:?}"
+    );
+    assert!(
+        widths.compact < widths.desktop && widths.desktop < widths.full_4k,
+        "the rules still span the pane: {widths:?}"
+    );
+    let views = views.map(|view| view.0);
     assert!(views.narrow.height > views.minimum.height);
     assert!(views.desktop.height > views.compact.height);
     assert!(views.tall.height > views.desktop.height);
     assert!(views.desktop.width > views.narrow.width);
     assert!(views.full_4k.width >= views.tall.width);
+}
+
+const ROADS: &str = "The Emberfall Marches/Roads and rivers";
+
+fn add_toll_houses(shell: &mut Shell) {
+    let toll = |words: &str| fight_copy(words, "Toll House");
+    write_fights(
+        shell,
+        &[
+            (format!("{ROADS}/North bank/Toll House.md"), &toll),
+            (format!("{ROADS}/South bank/Toll House.md"), &toll),
+        ],
+    );
+    shell.update_app(read_fights);
 }
 
 /// The Fight menu: a search, one Tab stop, and a pick that names its file.
@@ -2612,9 +2665,8 @@ fn plan_fight_picker_search() {
     shell.click(menu);
     shell.target_starting("Ash Gate · In the plan");
     shell.type_text("ash gate");
-    shell.click("Create encounter “ash gate”");
-    let named = "An encounter or a group is named ash gate.";
-    assert!(shell.has_text(|text| text.starts_with(named)));
+    shell.expect_no_target("Create encounter “ash gate”", "the name is already in use");
+    shell.target_starting("Ash Gate · In the plan");
     shell.press("escape escape");
     // The first Undo takes the line, and the next one the file. Redo puts both back in turn.
     let planned = saved(shell);
@@ -2641,6 +2693,18 @@ fn plan_fight_picker_search() {
     assert!(shell.has_text(|text| text.contains(why)));
     fs::remove_file(&synced).unwrap();
     shell.update_app(read_fights);
+    // The name can become unavailable after Create appears.
+    shell.type_in(menu, "ash gate");
+    shell.expect_unclipped("Create encounter “ash gate”");
+    fs::write(&synced, &words).unwrap();
+    shell.click("Create encounter “ash gate”");
+    let named = "An encounter or a group is named ash gate.";
+    assert!(shell.has_text(|text| text.starts_with(named)));
+    assert!(!made.exists());
+    assert_eq!(fs::read_to_string(&synced).unwrap(), words);
+    shell.press("escape escape");
+    fs::remove_file(&synced).unwrap();
+    shell.update_app(read_fights);
     // Edit opens a new fight also before the campaign is read again.
     shell.update_app(|app| app.encounters.hold_reads = true);
     shell.type_in(menu, "Ash Keep");
@@ -2651,7 +2715,7 @@ fn plan_fight_picker_search() {
     shell.update_app(|app| app.encounters.hold_reads = false);
     shell.click("Back to session");
     // More fights than the rows that one open of the menu may ask for.
-    more_fights(shell, 60);
+    more_fights(shell, &[("Fight", 60)]);
     open(shell);
     shell.press("down tab end");
     let list = shell.expect_bounds("Fights choices", "the list");
@@ -2663,6 +2727,10 @@ fn plan_fight_picker_search() {
     let before = saved(shell);
     shell.type_in(menu, "fight 7");
     assert!(!shell.shows_text("Fight 1"), "the search");
+    shell.expect_no_target(
+        "Create encounter “fight 7”",
+        "the existing fight is available",
+    );
     shell.capture("session-plan__02-plan-fight-picker-search__1200x800");
     shell.click_starting("Fight 7 · ");
     shell.expect_unclipped("More actions for Fight 7");
@@ -2705,20 +2773,26 @@ fn plan_fight_picker_search() {
     // Two files of one name are two rows. A pick that no link can name is refused in the menu.
     let north = |words: &str| fight_copy(words, "Bridge Ambush");
     let old = |words: &str| words.replace("Bridge Ambush", "Old Bridge");
-    let toll = |words: &str| fight_copy(words, "Toll House");
-    let roads = "The Emberfall Marches/Roads and rivers";
-    let files: [FightFile<'_>; 4] = [
+    let files: [FightFile<'_>; 2] = [
         ("North/Bridge Ambush.md".into(), &north),
         ("Old Bridge.md".into(), &old),
-        (format!("{roads}/North bank/Toll House.md"), &toll),
-        (format!("{roads}/South bank/Toll House.md"), &toll),
     ];
     write_fights(shell, &files);
-    shell.update_app(read_fights);
-    // Each folder is a part of its own in the row. The capture shows that it is cut at its start.
+    add_toll_houses(shell);
+    // At the default size both rosters fit beside the distinguishing folders.
     shell.type_in(menu, "toll house");
     for bank in ["North bank", "South bank"] {
         assert!(shell.has_text(|text| text.ends_with(bank)), "{bank}");
+        let row = shell.target_starting(&*format!("Toll House · Encounters/{ROADS}/{bank} · "));
+        let facts = row.split_once(bank).unwrap().1;
+        assert!(facts.contains("Cinder Wolf") && facts.contains("Ember Cultist"));
+        let row = shell.expect_unclipped(&row);
+        assert!(
+            shell.drawn_words().iter().any(|(words, area)| {
+                row.contains(&area.center()) && words.trim() == facts.trim()
+            }),
+            "{bank} needs {facts}"
+        );
     }
     shell.capture("session-plan__09-long-folders__1200x800");
     shell.press("escape escape");
@@ -2755,6 +2829,70 @@ fn plan_fight_picker_search() {
     shell.expect_note(&before, "a refused pick writes nothing");
 }
 
+#[test]
+fn an_active_fight_gives_the_same_detail_as_hover() {
+    let mut shell = Shell::sized("plan-toll-detail", Seed::Campaign, SMALL.0, SMALL.1);
+    plan_open(&mut shell, TITLE);
+    let patrol = "The lantern patrol by the northern gate of the river settlements";
+    let fight = |words: &str| fight_copy(words, patrol);
+    write_fights(&mut shell, &[(format!("{patrol}.md"), &fight)]);
+    add_toll_houses(&mut shell);
+    shell.choose_menu("Left panel view", "Editor");
+    shell.screen_reader();
+    shell.type_in("id:plan-add-fight-button", "toll house");
+    // First the search's clear button, then the list.
+    shell.press("tab tab home");
+    let mut choices = Vec::new();
+    probe::for_each_target(|name, area| {
+        if name.starts_with("Toll House · ") {
+            choices.push((area.top(), name.to_owned()));
+        }
+    });
+    choices.sort_by(|left, right| left.0.partial_cmp(&right.0).unwrap());
+    assert_eq!(choices.len(), 2);
+    let mut visible = Vec::new();
+    for (at, (_, name)) in choices.iter().enumerate() {
+        if at > 0 {
+            shell.press("down");
+        }
+        shell.expect_accessible_focus(name);
+        let facts = name.strip_prefix("Toll House · ").unwrap();
+        let row = shell.expect_unclipped(name);
+        shell.expect_unclipped("Find or name a fight");
+        shell.capture_step(&format!("session-plan-toll-house__choice-{at}"));
+        let drawn = shell.drawn_words();
+        visible.push(drawn.iter().any(|(words, _)| words == facts));
+        if at == 1 {
+            let (_, cut) = drawn
+                .iter()
+                .find(|(words, area)| row.contains(&area.center()) && words.ends_with('…'))
+                .expect("the roster needs a hint in a narrow column");
+            let roster = facts.split_once(" bank").unwrap().1.trim();
+            shell.hint_at(cut.center(), roster);
+            assert!(
+                shell
+                    .drawn_words()
+                    .iter()
+                    .any(|(words, _)| words.trim() == roster)
+            );
+            shell.capture_step("session-plan-toll-house__hover");
+        }
+    }
+    assert_eq!(
+        visible,
+        [true, true],
+        "the keyboard needs full details for {choices:?}"
+    );
+    // The group number must also be readable when its name is long.
+    shell.press("escape escape");
+    shell.type_in("id:plan-add-group-button", patrol);
+    shell.press("tab tab home");
+    let label = format!("Create group “{patrol} 2”");
+    shell.expect_accessible_focus(&label);
+    shell.capture_step("session-plan-toll-house__name");
+    assert!(shell.drawn_words().iter().any(|(text, _)| text == &label));
+}
+
 /// A new group opens in Encounters, as an encounter does. Its first save adds it to the plan, and
 /// Back goes to its row. In a fight, the plan's group goes to the fight.
 #[test]
@@ -2789,6 +2927,28 @@ fn plan_group_assembly() {
     shell.expect_focus("Ash Pack");
     shell.expect_in_note("Ash Pack", "the saved group joins the plan");
     shell.capture("session-plan-groups__02-back-at-the-row__1200x800");
+    shell.click("Add a group");
+    shell.type_in("Find or name a group", "Ash Pack");
+    shell.target_starting("Ash Pack · In the plan");
+    shell.expect_no_target(
+        "Create group “Ash Pack”",
+        "the new group needs a distinct name",
+    );
+    shell.expect_unclipped("Create group “Ash Pack 2”");
+    shell.capture_step("session-plan-groups__create-another");
+    shell.click("Create group “Ash Pack 2”");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.draft_name()).as_deref(),
+        Some("Ash Pack 2")
+    );
+    shell.click("Back to session");
+    assert!(!note_words(shell).contains("Ash Pack 2"));
+    // A group takes the name even though it is absent from the Fight list.
+    shell.type_in("id:plan-add-fight-button", "Ash Pack");
+    shell.expect_no_target("Create encounter “Ash Pack”", "the group owns the name");
+    shell.expect_contains("An encounter or a group is named Ash Pack. Type another name.");
+    shell.capture_step("session-plan-groups__name-taken");
+    shell.press("escape escape");
     shell.click("Ash Pack");
     shell.expect_words("2 × Wolf");
     shell.click_through(&["Ash Pack", "Edit group Ash Pack"]);

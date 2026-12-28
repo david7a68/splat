@@ -322,7 +322,6 @@ type FilePicker = kit::picker::Hosted<
 
 /// What an open Add menu holds: a new one first, with the reason under it when it is blocked,
 /// then the campaign's. The field also names a new one.
-#[derive(IntoElement)]
 struct AddMenu {
     key: &'static str,
     group: bool,
@@ -331,8 +330,6 @@ struct AddMenu {
 }
 
 const MENU_WIDTH: Pixels = px(240.0);
-/// An Add menu has room for a name and its creatures.
-const NAMES_WIDTH: Pixels = px(320.0);
 
 fn add_menu(
     root: &mut SplatRoot,
@@ -352,7 +349,11 @@ fn add_menu(
             root: cx.entity(),
         }
     });
-    kit::MenuButton::popover(key, trigger, div().children(menu))
+    let Some(menu) = menu else {
+        return kit::MenuButton::new(key, trigger);
+    };
+    let name = ["Find or name a fight", "Find or name a group"][at];
+    kit::picker::menu(key, trigger, name, menu.header(), move |cx| menu.picker(cx))
 }
 
 impl AddMenu {
@@ -383,6 +384,9 @@ impl AddMenu {
                 }),
                 // A group needs a creature before it can be saved, so its editor opens.
                 kit::picker::Pick::Create(name) if group => {
+                    if let Err(why) = root.app.encounters.check_new_name(&name) {
+                        return kit::Answer::Refused(why.into());
+                    }
                     root.app.plan_act(PlanAct::NewGroup(name));
                     None
                 }
@@ -399,7 +403,14 @@ impl AddMenu {
         let key = id(format!("{}-picker", self.key));
         let create = ["Create encounter", "Create group"][usize::from(group)];
         let create = self.blocked.is_none().then(|| create.into());
-        kit::picker::Hosted::new(key, list, source, create, pick, cx).stacked()
+        let picker = kit::picker::Hosted::new(key, list, source, create, pick, cx).stacked();
+        picker.create_as(match group {
+            true => |root, name| Ok(root.app.encounters.next_group_name(name)),
+            false => |root, name| {
+                root.app.encounters.check_new_name(name)?;
+                Ok(name.to_owned())
+            },
+        })
     }
 }
 
@@ -417,15 +428,9 @@ fn add_row(root: &SplatRoot, list: usize, at: usize) -> kit::picker::PickerRow<A
     PickerRow { detail, ..row }
 }
 
-impl gpui::RenderOnce for AddMenu {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl AddMenu {
+    fn header(&self) -> Div {
         let (key, group) = (self.key, self.group);
-        let mut opens = false;
-        let picker = window.use_keyed_state(id(format!("{key}-files")), cx, |_, cx| {
-            opens = true;
-            self.picker(cx)
-        });
-        let picker = picker.read(cx).clone();
         let new = id(format!("{key}-new"));
         let (label, hint, act) = match group {
             true => {
@@ -439,7 +444,7 @@ impl gpui::RenderOnce for AddMenu {
         };
         let new = kit::Button::quiet(new, label);
         let new = new.icon_after(icons::NEXT).hint(hint);
-        let root = self.root;
+        let root = self.root.clone();
         let new = new
             .density(Density::Read)
             .blocked(self.blocked.clone())
@@ -450,17 +455,11 @@ impl gpui::RenderOnce for AddMenu {
                 });
                 kit::menu::close_open_popup(window, cx);
             });
-        let why = self.blocked.map(kit::secondary_text);
-        let name = ["Find or name a fight", "Find or name a group"][usize::from(group)];
-        let search = div().py(XS).w(NAMES_WIDTH);
-        let search = search.child(picker.field(name, opens, cx));
-        let list = picker.list(window, cx);
+        let why = self.blocked.clone().map(kit::secondary_text);
         kit::v_flex()
-            .w(NAMES_WIDTH)
+            .flex_none()
             .child(new)
             .children(why.map(|why| why.pl(S + theme::ICON_SLOT)))
-            .child(search)
-            .children(list.map(|list| kit::v_flex().child(kit::rule().my(XS)).child(list)))
     }
 }
 
@@ -592,12 +591,13 @@ impl Line {
                 }))
                 .into_any_element()
         });
+        let actions = kit::h_flex().gap(S).children(self.actions);
+        let named = kit::list::with_actions(title, actions).min_w_0();
         let row = if self.day && !self.open && self.second.is_empty() {
             kit::h_flex()
                 .gap(S)
-                .child(title)
+                .child(named)
                 .child(kit::rule().flex_1())
-                .children(self.actions)
         } else {
             let lead = self.lead.map(|lead| {
                 let slot = div().w(LEAD).flex_none().flex().justify_center();
@@ -606,8 +606,7 @@ impl Line {
             let first = kit::flex_row()
                 .items_start()
                 .children(lead)
-                .child(div().flex_1().min_w_0().mr(S).child(title))
-                .child(kit::h_flex().gap(S).flex_none().children(self.actions));
+                .child(named.items_start());
             let under = |part| div().pl(LEAD).child(part);
             let second = match self.second.len() {
                 0 | 1 => self.second.pop(),

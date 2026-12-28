@@ -445,26 +445,37 @@ impl Encounters {
     }
 
     pub fn new_group_from_run(&mut self, name: &str) {
-        self.create(self.named_group(name).into(), Destination::Page);
+        let name = self.next_group_name(name);
+        self.create(Doc::new_group(&name, None).into(), Destination::Page);
     }
 
     pub fn new_group(&mut self) {
         self.new_group_from_run("");
     }
 
-    fn named_group(&self, name: &str) -> Doc<Team> {
+    pub fn next_group_name(&self, name: &str) -> String {
         let base = if name.trim().is_empty() {
             "New group"
         } else {
             name
         };
+        matching_name(base, |name| self.name_taken(name))
+    }
+
+    fn name_taken(&self, name: &str) -> bool {
         let id = Uuid::nil();
-        let name = matching_name(base, |name| {
-            let taken =
-                |s: &Snapshot| s.group_names.taken(name, id) || s.encounter_names.taken(name, id);
-            self.snapshot.as_ref().is_some_and(taken)
-        });
-        Doc::new_group(&name, None)
+        self.snapshot
+            .as_ref()
+            .is_some_and(|s| s.group_names.taken(name, id) || s.encounter_names.taken(name, id))
+    }
+
+    pub fn check_new_name(&self, name: &str) -> Result<(), String> {
+        if self.name_taken(name) {
+            return Err(format!(
+                "An encounter or a group is named {name}. Type another name."
+            ));
+        }
+        Ok(())
     }
 
     pub fn new_from_plan(&mut self, session: Option<Uuid>) {

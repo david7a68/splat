@@ -304,13 +304,13 @@ fn menu(
 
 /// This needs no scroll.
 fn short(content: impl IntoElement + 'static) -> Fitting {
-    Box::new(|_| content.into_any_element())
+    Box::new(|_, _| content.into_any_element())
 }
 
 fn scroll(id: &ElementId, rows: impl IntoElement, window: &Window) -> Fitting {
     let most = window.viewport_size().height * 0.7;
     let rows = super::scroll_column(child(id, "facts"), rows).fit();
-    Box::new(move |room| {
+    Box::new(move |_, room| {
         let rows = super::v_flex().max_h(most.min(room)).child(rows);
         rows.into_any_element()
     })

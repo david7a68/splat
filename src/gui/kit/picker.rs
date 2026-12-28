@@ -24,6 +24,8 @@ const GROUP_WIDTH: Pixels = px(64.0);
 const COMMAND_WIDTH: Pixels = px(128.0);
 /// What stays of a long title beside its suffix.
 const SUFFIXED_TITLE: Pixels = px(48.0);
+/// A folder shares the second line with its facts.
+const FOLDER_SHARE: f32 = 0.6;
 
 /// A key that names one object. A number has no `Identity`: it is the place of a row, and a sync
 /// can put another object there before Enter.
@@ -361,6 +363,8 @@ enum RowForm {
     Command,
 }
 
+type CreateAs<V> = fn(&V, &str) -> Result<String, String>;
+
 /// What a list of choices offers, and what a choice does.
 struct Choices<V: 'static, S: PickerSource<V>> {
     id: ElementId,
@@ -370,6 +374,7 @@ struct Choices<V: 'static, S: PickerSource<V>> {
     clear: Option<SharedString>,
     removal: Option<SharedString>,
     create: Option<SharedString>,
+    create_as: Option<CreateAs<V>>,
     alternates: Vec<Alternate<V>>,
     start: Option<Active<S::Key>>,
     on_pick: Option<OnPick<V, S::Key>>,
@@ -388,6 +393,7 @@ impl<V: 'static, S: PickerSource<V>> Choices<V, S> {
             clear: None,
             removal: None,
             create: None,
+            create_as: None,
             alternates: Vec::new(),
             start: None,
             on_pick: None,
@@ -639,12 +645,18 @@ impl Layout {
     }
 }
 
+/// Room beside the title and detail. Leave space for the mark and for a scroll bar.
+fn row_inset() -> Pixels {
+    FOCUS_WIDTH * 2. + crate::gui::theme::SCROLL_BAR_WIDTH + S * 2. + ICON_SLOT
+}
+
 struct Found<M, R> {
     revision: R,
     words: String,
     matches: M,
     unusable: Option<SharedString>,
     creation: Option<Detail>,
+    proposed: Option<String>,
 }
 
 struct PickerState<V, S: PickerSource<V>> {
@@ -670,6 +682,13 @@ impl<V, S: PickerSource<V>> Default for PickerState<V, S> {
 }
 
 impl<V, S: PickerSource<V>> PickerState<V, S> {
+    fn creation_name(&self) -> &str {
+        self.found
+            .as_ref()
+            .and_then(|found| found.proposed.as_deref())
+            .unwrap_or(self.words.trim())
+    }
+
     /// Finds again after new words or new notes. The active row stays on its object, or goes to
     /// the first good match of the words.
     fn refresh(&mut self, choices: &Choices<V, S>, view: &V) -> bool {
@@ -691,7 +710,17 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
         let creates =
             named && choices.create.is_some() && source.allow_create(view, &matches, &words);
         let unusable = named.then(|| source.unusable(view, &matches, typed, creates));
-        let unusable = unusable.flatten();
+        let mut unusable = unusable.flatten();
+        let mut proposed = None;
+        if creates
+            && unusable.is_none()
+            && let Some(propose) = choices.create_as
+        {
+            match propose(view, typed) {
+                Ok(name) => proposed = Some(name),
+                Err(why) => unusable = Some(why.into()),
+            }
+        }
         let clear = choices.clear.as_ref();
         let clear = clear.is_some_and(|clear| clear.to_lowercase().starts_with(&words));
         let layout = Layout::new(
@@ -733,6 +762,7 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
             words: typed.to_owned(),
             matches,
             unusable,
+            proposed,
             creation: if choices.popup && layout.create {
                 source.create_detail(view, typed)
             } else {
@@ -830,9 +860,8 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             && matches!(state.active, Some(Active::Create))
             && let Some(path) = file
         {
-            let used = FOCUS_WIDTH * 2. + crate::gui::theme::SCROLL_BAR_WIDTH + S * 2. + ICON_SLOT;
             Some((
-                super::measure::width(window, Type::Small, path) + used,
+                super::measure::width(window, Type::Small, path) + row_inset(),
                 path.clone(),
             ))
         } else {
@@ -942,7 +971,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             cx.notify();
             let pick = match choice {
                 Active::Clear | Active::Removal => Pick::Clear,
-                Active::Create => Pick::Create(words.trim().to_owned()),
+                Active::Create => Pick::Create(self.state.read(cx).creation_name().to_owned()),
                 Active::Row(key) => Pick::Row(key),
                 Active::Alternate(way) => {
                     if let Some(made) = choices.alternates.get(way) {
@@ -968,7 +997,13 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         }
     }
 
-    fn rows(&self, range: Range<usize>, window: &Window, cx: &mut App) -> Vec<AnyElement> {
+    fn rows(
+        &self,
+        range: Range<usize>,
+        width: Option<Pixels>,
+        window: &Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
         let choices = &*self.choices;
         let (state, view) = (self.state.read(cx), choices.view.read(cx));
         let layout = state.layout;
@@ -987,6 +1022,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             Some(match layout.slot(row)? {
                 Slot::Clear => (fixed(Active::Clear, choices.clear.clone()?, None), None),
                 Slot::Create => {
+                    let words = state.creation_name();
                     let detail = if choices.popup {
                         state.found.as_ref()?.creation.clone()
                     } else {
@@ -1037,7 +1073,13 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 }
                 let (drawn, icon) = made(row)?;
                 let sides = sides(row).unwrap_or_default();
-                Some(self.row(drawn, sides, icon, active == Some(row), window))
+                let active = active == Some(row);
+                let hint = width.filter(|_| {
+                    active
+                        && window.last_input_was_keyboard()
+                        && (state.list.focused(window) || super::field::typing(window))
+                });
+                Some(self.row(drawn, sides, icon, active, hint, window))
             })
             .collect()
     }
@@ -1048,6 +1090,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         sides: Sides,
         icon: Option<&'static str>,
         active: bool,
+        detail_width: Option<Pixels>,
         window: &Window,
     ) -> AnyElement {
         let c = colors();
@@ -1060,10 +1103,10 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let checked = self.choices.start.as_ref() == Some(&choice);
         let below = self.choices.form == RowForm::Stacked;
         let two_lines = below || self.choices.form == RowForm::TwoLines;
-        let hint = if active
-            && window.last_input_was_keyboard()
-            && matches!(self.choices.form, RowForm::Wide | RowForm::Stacked)
-        {
+        // On a new choice the number that makes the name free may be at its very end.
+        let show_title = matches!(self.choices.form, RowForm::Wide | RowForm::Stacked)
+            || (detail_width.is_some() && row.detail.is_none());
+        let hint = if active && window.last_input_was_keyboard() && show_title {
             let gap = if below {
                 Type::Small.line_px()
             } else {
@@ -1080,8 +1123,20 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             };
             Some(super::text::path_line(Type::Body, c.text, end.clone()).min_w_0())
         });
+        // Keep both halves of a cut second line together for a keyboard reader.
+        let mut extra = None;
         let detail = row.detail.and_then(|detail| {
             let shown = detail.shown(&words)?;
+            if let Some(width) = detail_width {
+                let room = width - row_inset();
+                let measure = |text: &str| super::measure::width(window, Type::Small, text);
+                let folder_cut = matches!(&detail, Detail::PathThen(path, _)
+                    if measure(&Detail::folder(path, &words)) > room * FOLDER_SHARE);
+                if folder_cut || measure(&shown) > room {
+                    let key = child(&self.choices.id, "active-detail");
+                    extra = Some(super::tooltip::anchored(key, shown.clone()));
+                }
+            }
             let line = match detail {
                 Detail::Words(_) | Detail::Suffix(..) => {
                     super::text::one_line(Type::Small, c.muted, shown.clone())
@@ -1093,7 +1148,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     let facts = format!(" · {facts}");
                     let facts = super::text::one_line(Type::Small, c.muted, facts);
                     flex_row()
-                        .child(folder.flex_none().max_w(gpui::relative(0.6)))
+                        .child(folder.flex_none().max_w(gpui::relative(FOLDER_SHARE)))
                         .child(facts.min_w_0())
                 }
             };
@@ -1142,7 +1197,8 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 let group = super::secondary_text(group).whitespace_nowrap();
                 group.flex_none().w(GROUP_WIDTH)
             }))
-            .child(div().w(ICON_SLOT - S).flex_none().children(mark));
+            .child(div().w(ICON_SLOT - S).flex_none().children(mark))
+            .children(extra);
         let layout = layout.flex_1().min_w_0();
         let detail = detail.map(|(_, line)| line);
         let facts = sides.facts.into_iter().map(|fact| {
@@ -1161,6 +1217,65 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         } else {
             item.into_any_element()
         }
+    }
+}
+
+type MenuChoices<V, S> = Box<dyn FnOnce(&mut App) -> Hosted<V, S>>;
+
+#[derive(IntoElement)]
+struct Menu<V: 'static, S: PickerSource<V>> {
+    id: ElementId,
+    search: &'static str,
+    header: AnyElement,
+    make: MenuChoices<V, S>,
+    room: gpui::Size<Pixels>,
+}
+
+/// The search and the list stay in the room of the opener. One open has one set of keys.
+pub fn menu<V: 'static, S: PickerSource<V>>(
+    id: impl Into<ElementId>,
+    trigger: super::Button,
+    search: &'static str,
+    header: impl IntoElement,
+    make: impl FnOnce(&mut App) -> Hosted<V, S> + 'static,
+) -> super::MenuButton {
+    let id = id.into();
+    let key = id.clone();
+    let header = header.into_any_element();
+    let show = move |width, height| {
+        Menu {
+            id: key,
+            search,
+            header,
+            make: Box::new(make),
+            room: gpui::size(width, height),
+        }
+        .into_any_element()
+    };
+    super::MenuButton::fitting(id, trigger, Box::new(show))
+}
+
+impl<V: 'static, S: PickerSource<V>> RenderOnce for Menu<V, S> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let mut opens = false;
+        let picker = window.use_keyed_state(child(&self.id, "files"), cx, |_, cx| {
+            opens = true;
+            (self.make)(cx)
+        });
+        let picker = picker.read(cx).clone();
+        let width = self.room.width.min(crate::gui::theme::LIST_MEASURE);
+        let search = div()
+            .flex_none()
+            .py(XS)
+            .w(width)
+            .child(picker.field(self.search, opens, cx));
+        let list = picker.draw_list(Some(width), window, cx);
+        v_flex()
+            .w(width)
+            .max_h(self.room.height)
+            .child(self.header)
+            .child(search)
+            .children(list.map(|list| v_flex().min_h_0().child(super::rule().my(XS)).child(list)))
     }
 }
 
@@ -1280,6 +1395,12 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         self.with(|choices| choices.form = RowForm::TwoLines)
     }
 
+    /// Give the exact proposed name both to the row and to Create. A refusal hides the
+    /// choice and explains why if there is no match to take instead.
+    pub fn create_as(self, propose: CreateAs<V>) -> Self {
+        self.with(|choices| choices.create_as = Some(propose))
+    }
+
     pub fn compact(self) -> Self {
         self.with(|choices| choices.form = RowForm::Command)
     }
@@ -1351,16 +1472,32 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
     }
 
     pub fn list(&self, window: &Window, cx: &mut App) -> Option<AnyElement> {
+        self.draw_list(None, window, cx)
+    }
+
+    /// A menu supplies the available width and bounds the height. Other hosts use one page.
+    fn draw_list(
+        &self,
+        width: Option<Pixels>,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
         let count = self.count(cx);
-        let refused = self.state.read(cx).refused.clone();
+        let state = self.state.read(cx);
+        let refused = match (&state.refused, &state.found) {
+            (None, Some(found)) if count == 0 && self.choices.create_as.is_some() => {
+                found.unusable.clone()
+            }
+            (why, _) => why.clone(),
+        };
         let refused = refused.map(super::menu::blocked_reason);
         if count == 0 {
             return refused;
         }
-        let layout = self.state.read(cx).layout;
+        let layout = state.layout;
         let (listed, row_height) = (layout.listed(), self.choices.row_height());
         let removal = layout.removal.then(|| {
-            let row = self.rows(listed..count, window, cx);
+            let row = self.rows(listed..count, width, window, cx);
             let row = div().px(FOCUS_WIDTH).h(row_height).children(row);
             v_flex()
                 .flex_none()
@@ -1369,6 +1506,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         });
         let (rows, keys, enter) = (self.clone(), self.clone(), self.state.clone());
         let page = match (self.choices.popup, self.choices.form) {
+            _ if width.is_some() => usize::MAX,
             (true, RowForm::Wide | RowForm::Stacked) => usize::MAX,
             (true, _) => PAGE,
             _ => (Density::Read.control() * PAGE as f32 / row_height) as usize,
@@ -1385,7 +1523,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 (child(&self.choices.id, "list"), name),
                 row_height,
                 (listed, page - usize::from(layout.removal), removal),
-                move |range, window, cx| rows.rows(range, window, cx),
+                move |range, window, cx| rows.rows(range, width, window, cx),
                 (handler, enter),
                 cx,
             )
