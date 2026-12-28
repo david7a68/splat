@@ -5000,14 +5000,35 @@ fn the_encounters_loot_list() {
 
 #[test]
 fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
+    use crate::gui::harness::layouts;
+    use crate::library::{Scope, Section};
+
     const FIELD: &str = "Add loot to the encounter";
-    const DIR: &str = "Items/Northern coast/Salvage found during the third watch/Guardhouse";
-    let widths = crate::gui::harness::layouts("loot-files", Seed::Loot, |shell| {
+    const TAIL: &str = "Salvage found during the third watch/Guardhouse";
+    let drawn = |shell: &mut Shell, area: gpui::Bounds<gpui::Pixels>| {
+        let labels = shell.drawn_words().into_iter();
+        labels
+            .filter_map(|(text, at)| area.contains(&at.center()).then_some(text))
+            .collect::<String>()
+    };
+    let check = |shell: &mut Shell, folders: bool| {
         let root = shell.campaign().path;
-        std::fs::create_dir_all(root.join(DIR)).unwrap();
-        let files = ["Glimmer at night", "Glimmer"];
+        let (capture, files) = if folders {
+            ("loot-coasts", ["Northern coast", "Southern coast"])
+        } else {
+            ("loot-files", ["Glimmer at night", "Glimmer"])
+        };
+        let target = |name: &str| match folders {
+            true => format!("Items/{name}/{TAIL}/Glimmer"),
+            false => format!("Items/Northern coast/{TAIL}/{name}"),
+        };
+        let hint = |name: &str| match folders {
+            true => format!("…/{name}/{TAIL}/"),
+            false => format!("{name}.md"),
+        };
         for name in files {
-            let path = format!("{DIR}/{name}.md");
+            let path = format!("{}.md", target(name));
+            std::fs::create_dir_all(root.join(&path).parent().unwrap()).unwrap();
             let fields = format!(
                 "splat_id: {}\nsplat_kind: item\nsplat_name: Glimmer\nsplat_item: {{category: wondrous_item, rarity: rare}}\n",
                 splat::character::stable_id(&path)
@@ -5023,27 +5044,44 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
         shell.click("All items for the encounter");
         shell.type_in(FIELD, "Glimmer");
         let panel = shell.expect_unclipped("Loot items");
-        let title = |name: &str| format!("Glimmer · Campaign · {name}.md");
-        let link = |name: &str| format!("[[{DIR}/{name}|Glimmer]]");
+        let title = |name: &str| format!("Glimmer · Campaign · {}", hint(name));
+        let link = |name: &str| format!("[[{}|Glimmer]]", target(name));
         let buttons = |shell: &mut Shell, name: &str| {
             let label = title(name);
+            let file = hint(name);
+            let end = format!(" · {file}");
             let button = shell.expect_unclipped(&format!("Add {label} to loot"));
             let open = shell.expect_unclipped(&format!("Open {label} in Lookup"));
-            let (_, detail) = shell
+            let (whole, detail) = shell
                 .unique_text(|words, at| {
-                    words.ends_with(&format!(" · {name}.md"))
+                    (words.ends_with(&end) || folders && words.starts_with(&file))
                         && at.top() >= open.top()
                         && at.top() <= open.bottom() + px(4.)
                 })
                 .expect("the file beside the choice");
             assert!(detail.right() < button.left() && open.right() < button.left());
+            let drawn = drawn(shell, detail);
+            let expected = if folders { name } else { &file };
+            assert!(drawn.contains(expected), "{expected} missing in {drawn}");
+            if shell.size().width >= px(1920.) {
+                assert_eq!(drawn, whole, "the whole detail fits on a desktop");
+            }
             button
         };
-        shell.capture_layout("loot-files");
+        shell.capture_layout(capture);
         let first = buttons(shell, files[0]);
         let second = buttons(shell, files[1]);
         assert!(first.bottom() <= second.top() && panel.contains(&second.center()));
-        if shell.size().width == px(1200.) {
+        if folders && shell.size().height == px(640.) {
+            let path = hint(files[0]);
+            let (words, detail) = shell.unique_text(|words, _| words.contains(&path)).unwrap();
+            assert!(words.contains("Magic item · Rare · Campaign"));
+            shell.hint_at(detail.center(), &words);
+            let hints = shell.texts().into_iter().filter(|(text, _)| *text == words);
+            assert_eq!(hints.count(), 2, "the detail and its full hover hint");
+            shell.capture_step("loot-coasts__hint");
+        }
+        if folders || shell.size().width == px(1200.) {
             let before = loot(shell);
             shell.screen_reader();
             for name in files {
@@ -5064,6 +5102,21 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
             shell.replace_in(FIELD, "Glimmer");
             shell.press("down enter");
             assert_eq!(loot(shell).last(), Some(&link(files[1])));
+            if folders {
+                shell.capture_layout("loot-coasts-added");
+                let link = shell.expect_unclipped(&format!("Open {} in Lookup", title(files[1])));
+                assert!(
+                    link.size.height <= first.size.height,
+                    "one line for Glimmer"
+                );
+                let mut beside = link;
+                beside.origin.x = link.right();
+                beside.size.width = panel.left() - link.right();
+                assert!(
+                    drawn(shell, beside).contains(files[1]),
+                    "the coast beside Glimmer"
+                );
+            }
             shell.click("Back to participants");
             let added = title(files[1]);
             shell.expect_unclipped(&format!("Open {added} in Lookup"));
@@ -5072,21 +5125,49 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
             shell.click("Remove");
             shell.expect_contains(&format!("Removed {added} from encounter loot."));
             assert_eq!(loot(shell), before);
+            if folders {
+                shell.click("Dismiss this message");
+            }
             shell.type_in(FIELD, "Glimmer");
             shell.scroll_into_view(&format!("Add {added} to loot"));
             buttons(shell, files[0]);
             buttons(shell, files[1]);
-            shell.capture_step("loot-files__quick");
+            shell.capture_step(&format!("{capture}__quick"));
             shell.click(&format!("Add {added} to loot"));
             assert_eq!(loot(shell).last(), Some(&link(files[1])));
+            if folders {
+                shell.click("Dismiss this message");
+                shell.show_page(Page::Library);
+                shell.update_and_notify(|root| {
+                    root.app.library.choose_scope(Scope::Campaign);
+                    root.app.library.choose_section(Section::Items);
+                });
+                shell.capture_layout("library-loot-coasts");
+                for name in files {
+                    let row = crate::gui::kit::probe::unique_name(|words| {
+                        words.starts_with("Glimmer · ") && words.ends_with(&hint(name))
+                    })
+                    .expect("the Library row with the full folder");
+                    let row = shell.expect_unclipped(&row);
+                    let coast = name.split_once(' ').unwrap().0;
+                    assert!(
+                        drawn(shell, row).contains(coast),
+                        "the Library row keeps {coast}"
+                    );
+                }
+            }
         }
         panel.size
-    });
-    assert!(widths.compact.width > widths.minimum.width);
-    assert!(
-        widths.desktop.height > widths.compact.height
-            && widths.full_4k.height > widths.desktop.height
-    );
+    };
+    let widths = layouts("loot-files", Seed::Loot, |shell| check(shell, false));
+    let coasts = layouts("loot-coasts", Seed::Loot, |shell| check(shell, true));
+    for widths in [widths, coasts] {
+        assert!(widths.compact.width > widths.minimum.width);
+        assert!(
+            widths.desktop.height > widths.compact.height
+                && widths.full_4k.height > widths.desktop.height
+        );
+    }
 }
 
 /// The item browser: its quantity, its filter and its link are those of the saved line.

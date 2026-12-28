@@ -277,7 +277,7 @@ fn subtitle(line: &RowLine) -> Div {
         let Some(folder) = &line.folder else {
             return words.flex_1();
         };
-        let end = kit::text::path_line(Type::Small, color, format!(" · {folder}"));
+        let end = kit::text::file_hint(color, &format!(" · {folder}"), "", None);
         kit::flex_row()
             .flex_1()
             .min_w_0()
@@ -303,9 +303,7 @@ fn named(title: Div, mark: Option<impl IntoElement>, line: &RowLine) -> Div {
     let name = kit::h_flex().gap(S).child(title).children(mark);
     let name = name.children(beside);
     let Some(folder) = folder else { return name };
-    let folder = kit::text::path_line(Type::Small, colors().muted, folder.clone());
-    let folder = folder.flex_none().max_w(relative(0.5)).pl(S);
-    kit::h_flex().child(name.min_w_0()).child(folder)
+    kit::text::file_hint(colors().muted, folder, "", Some(name))
 }
 
 /// How the rows of one kind show its facts.

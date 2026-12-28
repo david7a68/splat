@@ -801,7 +801,12 @@ fn controls<V: Host>(
     let lina = kit::list::with_actions(
         kit::list::two_lines(
             kit::body_text("Lina"),
-            kit::secondary_text("Level 5 · AC 16"),
+            kit::text::file_hint(
+                theme::colors().muted,
+                "…/Northern coast/Guardhouse/Night watch/",
+                "Level 5 · AC 16",
+                None,
+            ),
         ),
         kit::Button::row_add("g-roster-add")
             .name("Add Lina to the roster")

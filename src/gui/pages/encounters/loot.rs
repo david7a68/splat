@@ -665,11 +665,7 @@ impl Suggestion {
         };
         let file = catalogue.and_then(|source| source.file(source.item(&self.line)?));
         let detail = match file {
-            Some(file) => kit::text::path_line(
-                Type::Small,
-                colors().muted,
-                format!("{} · {file}", self.detail),
-            ),
+            Some(file) => kit::text::file_hint(colors().muted, file, &self.detail, None),
             None => kit::secondary_text(self.detail.clone()).truncate(),
         };
         let words = kit::list::two_lines(title, detail);
@@ -1390,14 +1386,22 @@ fn linked(
     } else {
         link.wrap()
     };
-    let own = splat_content_ui::library::BUILTIN_NAME;
+    let title = div().min_w_0().child(link);
     // An item suggestion already gives the source in its detail line.
-    let source =
-        item.filter(|_| !matches!(style, Label::Item))
-            .and_then(|item| match place {
-                Some(place) => Some(kit::text::path_line(Type::Small, colors().muted, place)),
-                None => (item.source != own)
-                    .then(|| kit::secondary_text(item.source.clone()).truncate()),
-            });
-    row.child(div().min_w_0().child(link)).children(source)
+    let Some(item) = item.filter(|_| !matches!(style, Label::Item)) else {
+        return row.child(title);
+    };
+    if place.is_some()
+        && let Some(file) = catalogue.and_then(|source| source.file(item))
+    {
+        return kit::text::file_hint(colors().muted, file, &item.source, Some(title))
+            .flex_1()
+            .min_w_0();
+    }
+    let own = splat_content_ui::library::BUILTIN_NAME;
+    let source = match place {
+        Some(place) => Some(kit::text::path_line(Type::Small, colors().muted, place)),
+        None => (item.source != own).then(|| kit::secondary_text(item.source.clone()).truncate()),
+    };
+    row.child(title).children(source)
 }
