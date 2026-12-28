@@ -421,7 +421,7 @@ impl ReadOnly {
     }
 
     pub fn reason(self) -> String {
-        format!("{} Save again.", self.cause())
+        format!("{} try again.", self.cause())
     }
 
     pub fn delete_reason(self) -> String {

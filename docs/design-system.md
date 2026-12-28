@@ -2080,7 +2080,7 @@ If only the letter case of `splat_kind` is wrong, show the exact spelling. In th
 links, each with `Go to line <N>`. The state of a repair draft comes from the draft, checked as Save checks
 it: `Unsaved` means that Save would take it. A draft that Save would refuse (another UUID, kind or key)
 gives Save's reason and blocks Save. A read-only file says `This file is read only. Make it writable, then
-Save again.`
+try again.`
 
 A manifest that cannot be read offers `Replace with a basic <file>`, with help that names the fields which
 the replacement removes. A deleted one offers `Write the manifest again`. Both leave an Undo. Write to
@@ -5984,7 +5984,8 @@ the banner, the rail and the session list draw their icon and words from it.
 - **While it records.** The Session header shows the status with the saved time, what the microphone hears and
   `Stop recording`. It names the session when another one is open. The rail shows the status and time on every
   page, and its link opens the recording's row. Ctrl+Shift+R stops from any page and moves no focus. When
-  nothing records, it says so and names what a recording needs. Stopping
+  nothing records, it says so and names what a recording needs. If the session list is
+  unavailable or incomplete and offers no note, give its warning and point to Session. Stopping
   waits in the background until the file is checked; a restart that waits offers `Cancel restart`.
 - After a minute of silence, show `Recording silence` in warning colour with `Check mute. Speak into the mic.`
   in the Session header, the rail and the run's notice. Keep the time in the header and rail. Keep

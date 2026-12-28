@@ -7633,6 +7633,9 @@ fn a_campaign_with_an_unreadable_folder_has_no_other_campaigns_sessions() {
     shell.expect_text(Query::under(current, "Session list incomplete."));
     assert!(beside_new(&mut shell, partial));
     shell.capture_step("session-owner__screen-incomplete");
+    shell.press("ctrl-shift-r");
+    shell.expect_words("Nothing is recording. Session list incomplete. Check the Session page.");
+    shell.capture_step("session-owner__record-incomplete");
     shell.click_through(&["Timeline", &row]);
     assert!(beside_new(&mut shell, partial));
     shell.expect_text(Query::under(form.clone(), partial));
@@ -7707,6 +7710,10 @@ fn a_campaign_with_an_unreadable_folder_has_no_other_campaigns_sessions() {
         "the last campaign’s session cannot start here",
     );
     shell.capture_step("session-owner__screen");
+    shell.press("ctrl-shift-r");
+    let unreadable = "Nothing is recording. Session folder not readable. Check the Session page.";
+    shell.expect_words(unreadable);
+    shell.capture_step("session-owner__record-unreadable");
 
     // Even a late press must leave no play to resume in the new campaign.
     let played = shell.update_app(|app| app.sessions.play_shown(ferry, &app.timeline));
@@ -7752,6 +7759,32 @@ fn a_campaign_with_an_unreadable_folder_has_no_other_campaigns_sessions() {
     assert_eq!(shell.selected_session(), Some(ferry));
     assert_eq!(fs::read(file).unwrap(), before);
     assert_eq!(fs::read(harbor.path).unwrap(), kept);
+
+    // Reopen the first campaign's Session reader with no explicit folder setting.
+    let manifest = first.path.join("Campaign.md");
+    let text = fs::read_to_string(&manifest).unwrap();
+    let implicit: String = text
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("splat_session_folder:"))
+        .collect();
+    fs::write(&manifest, &implicit).unwrap();
+    let mode = first.path.metadata().unwrap().permissions();
+    folder_mode(&first.path, 0o555);
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        app.sessions = Sessions::default();
+        app.sessions
+            .poll(&root.ctx, Some(&first), &mut app.timeline);
+    });
+    fs::set_permissions(&first.path, mode).unwrap();
+    let advice = "The folder of this file is read only. Make it writable, then try again.";
+    shell.expect_contains(advice);
+    shell.press("ctrl-shift-r");
+    shell.expect_words("Nothing is recording. Session folder not saved. Check the Session page.");
+    shell.capture_step("session-owner__record-not-saved");
+    shell.focus_window_again();
+    assert_eq!(shell.selected_session(), Some(ferry));
+    assert_eq!(fs::read_to_string(manifest).unwrap(), implicit);
 }
 
 /// The offer to resume belongs to its campaign. A fight and a live recording keep their session.

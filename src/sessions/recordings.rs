@@ -450,6 +450,15 @@ impl Sessions {
         if let Some(why) = self.selected.and_then(|id| self.session_use_blocked(id)) {
             return (Some(why.to_owned()), false);
         }
+        if let Some(warning) = self.folder_read_warning() {
+            return (Some(format!("{warning}. Check the Session page.")), false);
+        }
+        if self.gv_none_yet() && !self.folder_missing() {
+            return (
+                Some("Make a session first. Then choose Record on the Session page.".into()),
+                false,
+            );
+        }
         let blocked = self.recorder_blocked(settings);
         let link = blocked.is_some();
         (blocked, link)
