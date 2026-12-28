@@ -340,10 +340,21 @@ pub fn take_lost_focus(page: &FocusHandle, window: &mut Window, cx: &mut App) {
     window.focus(to.as_ref().unwrap_or(page), cx);
 }
 
+fn focused_layer<'a>(window: &Window, cx: &'a App) -> Option<&'a FocusHandle> {
+    open(window, cx)?
+        .frame_focus
+        .as_ref()
+        .filter(|frame| frame.contains_focused(window, cx))
+}
+
+/// A menu can be a child of its trigger's field. Only fields inside the layer keep their keys.
+pub(super) fn behind_layer(field: &FocusHandle, window: &Window, cx: &App) -> bool {
+    focused_layer(window, cx).is_some_and(|frame| !frame.contains(field, window))
+}
+
 #[cfg(test)]
 pub(crate) fn keyboard_inside(window: &Window, cx: &App) -> bool {
-    let frame = open(window, cx).and_then(|popup| popup.frame_focus.as_ref());
-    frame.is_some_and(|frame| frame.contains_focused(window, cx))
+    focused_layer(window, cx).is_some()
 }
 
 pub fn close_open_popup(window: &mut Window, cx: &mut App) -> bool {
@@ -447,8 +458,7 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
     };
     let scroll = popup.scroll.clone();
     let reading = matches!(popup.mode, PopupMode::Reading);
-    let frame = popup.frame_focus.clone();
-    let Some(frame) = frame.filter(|frame| frame.contains_focused(window, cx)) else {
+    let Some(frame) = focused_layer(window, cx).cloned() else {
         return false;
     };
     let key = keystroke.key.as_str();

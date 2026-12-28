@@ -470,6 +470,23 @@ fn a_search_by_keys_and_the_way_back() {
     shell.expect_focus("Filter the results");
     shell.press("enter");
     shell.expect_unclipped(Query::menu("Type"));
+    shell.press("ctrl-z");
+    assert_eq!(shell.lookup_query(), "fire", "Undo in the menu");
+    shell.expect_focus(Query::menu("In place"));
+    shell.capture_step("run-lookup__filter-after-undo");
+    shell.press("escape");
+    shell.expect_focus("Filter the results");
+    shell.press("ctrl-z");
+    assert_eq!(shell.lookup_query(), "", "Undo on the button");
+    shell.expect_focus(SEARCH_NAME);
+    shell.press("tab");
+    shell.expect_focus("Filter the results");
+    shell.press("enter ctrl-shift-z");
+    assert_eq!(shell.lookup_query(), "", "Redo in the menu");
+    shell.expect_focus(Query::menu("In place"));
+    shell.press("escape ctrl-shift-z");
+    assert_eq!(shell.lookup_query(), "fire", "Redo on the button");
+    shell.expect_focus(SEARCH_NAME);
 }
 
 /// Each way to an entry, and what the DM then sees: the words in the search, the open entry, its
@@ -1325,6 +1342,18 @@ fn npc_in_lookup() {
         shell.expect_bounds(name, "a part of the NPC");
     }
     shell.capture("npc-in-lookup__01-npc-with-stat-block-and-place__1200x800");
+    let lines = shell.read_run(|run| run.log_len());
+    shell.press("tab tab enter");
+    shell.expect_unclipped(Query::menu("Type"));
+    shell.press("ctrl-z");
+    assert_eq!(
+        shell.lookup_query(),
+        "Rook Ambry",
+        "the menu keeps the search"
+    );
+    assert_eq!(shell.read_run(|run| run.log_len()), lines);
+    shell.press("escape");
+    shell.expect_focus("Filter the results");
     let changes = [
         "Change type",
         "Change Place",
