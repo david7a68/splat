@@ -470,6 +470,24 @@ fn a_search_by_keys_and_the_way_back() {
     shell.expect_focus("Filter the results");
     shell.press("enter");
     shell.expect_unclipped(Query::menu("Type"));
+    shell.press("ctrl-z");
+    assert_eq!(shell.lookup_query(), "fire", "Undo in the menu");
+    shell.expect_focus(Query::menu("In place"));
+    shell.capture_step("run-lookup__filter-after-undo");
+    shell.press("escape");
+    shell.expect_focus("Filter the results");
+    assert_eq!(shell.lookup_query(), "fire", "Escape keeps the search");
+    shell.press("ctrl-z");
+    assert_eq!(shell.lookup_query(), "", "Undo on the button");
+    shell.expect_focus(SEARCH_NAME);
+    shell.press("tab");
+    shell.expect_focus("Filter the results");
+    shell.press("enter ctrl-shift-z");
+    assert_eq!(shell.lookup_query(), "", "Redo in the menu");
+    shell.expect_focus(Query::menu("In place"));
+    shell.press("escape ctrl-shift-z");
+    assert_eq!(shell.lookup_query(), "fire", "Redo on the button");
+    shell.expect_focus(SEARCH_NAME);
 }
 
 /// Each way to an entry, and what the DM then sees: the words in the search, the open entry, its
@@ -1513,10 +1531,14 @@ fn npc_in_lookup() {
     // The file that stays gives its own HP.
     std::fs::remove_file(first).unwrap();
     shell.reload_index(None);
+    let fight = |shell: &mut Shell| shell.read_run(|run| (run.step_count(), run.log_len()));
+    let earlier = fight(&mut shell);
     shell.click("Add Ash Wolf to the fight");
     let after = wolves(&mut shell);
     assert_eq!(after.len(), before.len() + 1);
     assert!(after.contains(&Some(90)) && !before.contains(&Some(90)));
+    let added = fight(&mut shell);
+    assert_eq!(added.0, earlier.0 + 1, "adding the wolf can be undone");
     // A control that goes away leaves the keyboard in Lookup. No key runs the fight behind it.
     shell.press("ctrl-k");
     shell.type_text("dragon");
@@ -1524,6 +1546,24 @@ fn npc_in_lookup() {
     shell.click("id:lookup-show-all");
     shell.press("down");
     assert_ne!(shell.lookup_entry_name(), first, "Down goes on in the list");
+    shell.press("ctrl-k");
+    shell.type_text("Rook Ambry");
+    shell.press("tab tab enter");
+    shell.expect_unclipped(Query::menu("Type"));
+    shell.press("ctrl-z");
+    assert_eq!(
+        shell.lookup_query(),
+        "Rook Ambry",
+        "the menu keeps the search"
+    );
+    assert_eq!(fight(&mut shell), added);
+    assert_eq!(wolves(&mut shell), after);
+    shell.press("escape");
+    shell.expect_focus("Filter the results");
+    shell.click("Close Lookup");
+    shell.press("ctrl-z");
+    assert_eq!(wolves(&mut shell), before, "Undo back in the fight");
+    assert_eq!(fight(&mut shell), earlier);
     shell.press("ctrl-k");
     shell.type_text("Rook Ambry");
     shell.click("Text");

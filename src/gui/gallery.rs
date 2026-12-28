@@ -817,6 +817,7 @@ fn controls<V: Host>(
         }));
     let choose = kit::IconButton::new("g-level-choose", icons::DOWN, "Suggestions for spell level");
     let set = kit::clicked(cx, |root: &mut V| root.gallery_mut().level = "1".into());
+    // Type a level, Tab to Suggestions and press Enter. Undo waits until Escape returns to the button.
     let levels = kit::MenuButton::new("g-level-list", choose)
         .item(kit::MenuItem::new("1").on_click(set))
         .in_field(level);

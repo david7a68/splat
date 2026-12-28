@@ -1570,6 +1570,7 @@ fn undo_from_control(frame: Div, field: Entity<InputState>) -> Div {
             && input.is_editable()
             && !input.is_composing()
             && let Some(redo) = super::undo_key::direction(event, cx)
+            && !super::menu::behind_layer(&keyboard, window, cx)
         {
             keyboard.dispatch_action(if redo { &Redo } else { &Undo }, window, cx);
             cx.stop_propagation();
