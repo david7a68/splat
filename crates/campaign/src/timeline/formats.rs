@@ -262,6 +262,11 @@ impl Row {
             .map(|(line, _)| line)
     }
 
+    fn session_line<'a>(&self, text: &'a str) -> Option<&'a str> {
+        let line = self.owned(Field::Session).next()?;
+        Some(&text[line.range.clone()])
+    }
+
     /// In a field with one value the last line counts. Notes, a result and the checks take all.
     /// Gives whether an earlier line of the field stands above.
     fn last_counts(&mut self, field: Field, label: &str) -> bool {
@@ -844,10 +849,14 @@ impl Piece {
         let words = |new| edited(&base, event, sessions, new);
         // Indented text or code below an event can take a new field into it. A place is right when
         // the words read back as the event, and the lines of the DM are the same ones.
-        let own = own_text_as(&base.1, &base.0);
+        let own = contents_as(&base.1, &base.0);
         let right = |words: &String| {
-            let now = own_text_as(words, event);
-            now.is_some() && (own.is_none() || now == own)
+            let Some((now, link)) = contents_as(words, event) else {
+                return false;
+            };
+            own.as_ref().is_none_or(|(old, line)| {
+                now == *old && (base.0.session != event.session || link == *line)
+            })
         };
         use NewField::{BelowAll, BelowHead, BelowText, InOrder};
         let ways = [InOrder, BelowAll, BelowText, BelowHead];
@@ -870,14 +879,14 @@ impl Piece {
     /// read back as its event, so there a field can have more lines than the event shows.
     pub fn has_own_text(&self) -> bool {
         let (event, words) = self.last_read();
-        own_text_as(words, event).is_none_or(|own| !own.is_empty())
+        contents_as(words, event).is_none_or(|(own, _)| !own.is_empty())
     }
 
     /// Whether the text below the event, or its fields with it, has code marks with no end. They can
     /// hide each field.
     pub fn open_code(&self) -> bool {
         let (event, words) = self.last_read();
-        let own = own_text_as(words, event).unwrap_or_default();
+        let (own, _) = contents_as(words, event).unwrap_or_default();
         let own: String = own.into_iter().map(str::trim_start).collect();
         let open = |text: &str| Fenced::of(text).is_open(text);
         open(&own) || open(&self.words)
@@ -1048,8 +1057,7 @@ impl Default for Story {
 fn session_line(text: &str) -> Option<(&str, Option<Uuid>)> {
     let (rows, ..) = rows(text);
     let row = rows.first()?;
-    let line = row.owned(Field::Session).next()?;
-    Some((&text[line.range.clone()], row.event.session))
+    Some((row.session_line(text)?, row.event.session))
 }
 
 fn same_handwritten_link(was: &str, now: &str) -> bool {
@@ -1057,17 +1065,38 @@ fn same_handwritten_link(was: &str, now: &str) -> bool {
 }
 
 impl Piece {
-    /// Undo can keep a new owner if the same handwritten link survives the edit both ways.
-    pub fn just_resolved(&self, left: &Self, restore: &Self) -> bool {
-        if self.event.session.is_none()
-            || left.event.session.is_some()
-            || restore.event.session.is_some()
-        {
+    /// A handwritten link can find its first session or lose a deleted one. Undo can restore
+    /// words that are no longer in the file, so compare with this piece's last good reading.
+    fn follows_link(&self, now: &Self, sessions: &BTreeMap<Uuid, String>) -> bool {
+        match (self.event.session, now.event.session) {
+            (None, Some(_)) => {}
+            (Some(id), None) if !sessions.contains_key(&id) => {}
+            _ => return false,
+        }
+        same_handwritten_link(self.last_read().1, &now.words)
+    }
+
+    /// Nothing but the resolution of the link can differ from what the act left.
+    pub fn still_matches(&self, now: &Self, sessions: &BTreeMap<Uuid, String>) -> bool {
+        if self == now {
+            return true;
+        }
+        if !self.follows_link(now, sessions) {
             return false;
         }
-        let mut expected = left.clone();
-        expected.event.session = self.event.session;
-        *self == expected && same_handwritten_link(&left.words, &restore.words)
+        let mut expected = self.clone();
+        expected.event.session = now.event.session;
+        *now == expected
+    }
+
+    /// Carry a new reading across a change to another field, never across a Session change.
+    pub fn keep_link_owner(&mut self, left: &Self, owner: Option<Uuid>) {
+        if left.event.session != owner
+            && self.event.session == left.event.session
+            && same_handwritten_link(&self.words, &left.words)
+        {
+            self.event.session = owner;
+        }
     }
 }
 
@@ -1082,19 +1111,12 @@ impl Story {
     ) -> Cow<'a, [Event]> {
         let mut expected = Cow::Borrowed(events);
         for (at, event) in events.iter().enumerate() {
-            let Some((index, now)) = read.story.saved.get(&event.id) else {
+            let Some((index, _)) = read.story.saved.get(&event.id) else {
                 continue;
             };
-            let owner = read.events[*index].session;
-            match (event.session, owner) {
-                (None, Some(_)) => {}
-                (Some(id), None) if !sessions.contains_key(&id) => {}
-                _ => continue,
-            }
-            if let Some((_, was)) = self.saved.get(&event.id)
-                && same_handwritten_link(was, now)
-            {
-                expected.to_mut()[at].session = owner;
+            let now = &read.story.pieces[*index];
+            if self.pieces[at].follows_link(now, sessions) {
+                expected.to_mut()[at].session = now.event.session;
             }
         }
         expected
@@ -1581,11 +1603,10 @@ fn same_words(read: &Event, event: &Event) -> bool {
     read == event || as_read(read) == as_read(event)
 }
 
-/// The lines of the DM in the words of an event, when these read back as `event`.
-fn own_text_as<'a>(words: &'a str, event: &Event) -> Option<Vec<&'a str>> {
+/// The DM's own lines and the active Session line. An isolated read cannot check the link by ID.
+fn contents_as<'a>(words: &'a str, event: &Event) -> Option<(Vec<&'a str>, Option<&'a str>)> {
     let (rows, ..) = rows(words);
-    let read = reads_as(&rows, event).then(|| rows.iter().flat_map(|row| row.own_text(words)));
-    read.map(Iterator::collect)
+    reads_as(&rows, event).then(|| (rows[0].own_text(words), rows[0].session_line(words)))
 }
 
 pub fn not_read_back<'a>(events: &'a [Event], read: &[Event]) -> Option<&'a Event> {

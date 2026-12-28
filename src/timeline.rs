@@ -1820,14 +1820,10 @@ impl Book {
     }
 
     /// The place of an event that still is as its act left it.
-    fn as_left(
-        &self,
-        piece: &formats::Piece,
-        restore: Option<&formats::Piece>,
-    ) -> Result<usize, &'static str> {
+    fn as_left(&self, piece: &formats::Piece) -> Result<usize, &'static str> {
         let at = self.position(&piece.event.id).ok_or(EVENT_GONE)?;
-        let now = &self.story.pieces[at];
-        (now == piece || restore.is_some_and(|before| now.just_resolved(piece, before)))
+        piece
+            .still_matches(&self.story.pieces[at], &self.session_links)
             .then_some(at)
             .ok_or(EVENT_CHANGED)
     }
@@ -1896,19 +1892,15 @@ impl Book {
         let mut after = self.story.pieces[at].clone();
         let mut links = self.detached_sessions(&before.event, Some(&after.event));
         self.swap_event(after.event.id.clone(), words, label, move |book, _| {
-            let at = book.as_left(&after, Some(&before))?;
+            let at = book.as_left(&after)?;
             book.check_event_links(links.iter().copied())?;
-            let owner = book.events[at].session;
-            if after.event.session != owner {
-                // Only the resolution of the same handwritten link can differ here.
-                (before.event.session, after.event.session) = (owner, owner);
-            }
-            links = book.detached_sessions(&after.event, Some(&before.event));
+            before.keep_link_owner(&after, book.events[at].session);
+            links = book.detached_sessions(&book.events[at], Some(&before.event));
+            std::mem::swap(&mut before, &mut book.story.pieces[at]);
             if here.is_none() {
-                here = book.hold_rest(&after.event);
+                here = book.hold_rest(&before.event);
             }
             std::mem::swap(&mut held, &mut here);
-            std::mem::swap(&mut before, &mut book.story.pieces[at]);
             book.events[at] = book.story.pieces[at].event.clone();
             book.finish_restore(at, &mut here);
             after = book.story.pieces[at].clone();
@@ -2174,7 +2166,7 @@ impl Book {
                     if let Some(why) = book.delete_blocked(&piece.event.id) {
                         return Err(why.into());
                     }
-                    let at = book.as_left(piece, None)?;
+                    let at = book.as_left(piece)?;
                     let (removed, hole) = if added.is_some() {
                         book.undo_add(at)?
                     } else {
@@ -3174,46 +3166,107 @@ mod tests {
         }
     }
 
+    const FORD_AND_INN: &str = "---\ntimeline_version: 3\n---\n- Travel: **Ford** ^a\n  - Session: [[Session 2]]\n- Event: **Inn** ^b\n  - Notes: Before.\n";
+
     #[test]
     fn undo_kind_keeps_the_session_an_unchanged_link_found() {
-        let file = "---\ntimeline_version: 3\n---\n- Travel: **Ford** ^a\n  - Session: [[Session 2]]\n- Event: **Inn** ^b\n  - Notes: Before.\n";
-        let campaign = Campaign::new(Some(file));
-        let mut book = campaign.book();
-        assert_eq!(get(&book, "a").session, None);
-        book.set_kind("a", Kind::Event);
-        let order = book.acts.of("a").unwrap().id;
-        book.save();
-        assert_eq!(book.error, None);
+        let file = FORD_AND_INN;
         let owner = Uuid::from_u128(2);
-        book.session_links.insert(owner, "Session 2".into());
-        assert!(book.edit_event("b", |event| event.notes = "Kept.".into()));
-        book.save();
-        assert_eq!(book.error, None);
-        assert_eq!(get(&book, "a").session, Some(owner));
-        let changed = campaign.read();
-        for kind in [Kind::Travel, Kind::Event] {
-            assert!(book.undo(order), "the handwritten link did not change");
-            assert_eq!(get(&book, "a").kind, kind);
-            assert_eq!(get(&book, "a").session, Some(owner));
+        for (start, end) in [(None, Some(owner)), (Some(owner), None)] {
+            let campaign = Campaign::new(Some(file));
+            let mut book = campaign.book();
+            if let Some(id) = start {
+                book.session_links.insert(id, "Session 2".into());
+                book.reload();
+            }
+            assert_eq!(get(&book, "a").session, start);
+            book.set_kind("a", Kind::Event);
+            let order = book.acts.of("a").unwrap().id;
+            book.save();
+            assert_eq!(book.error, None);
+            if let Some(id) = end {
+                book.session_links.insert(id, "Session 2".into());
+            } else {
+                book.session_links.remove(&owner);
+            }
+            assert!(book.edit_event("b", |event| event.notes = "Kept.".into()));
+            book.save();
+            assert_eq!(book.error, None);
+            assert_eq!(get(&book, "a").session, end);
+            let changed = campaign.read();
+            for kind in [Kind::Travel, Kind::Event] {
+                assert!(book.undo(order), "the handwritten link did not change");
+                assert_eq!(get(&book, "a").kind, kind);
+                assert_eq!(get(&book, "a").session, end);
+                assert_eq!(get(&book, "b").notes, "Kept.");
+                book.save();
+                assert_eq!(book.error, None);
+                let expected = if kind == Kind::Travel {
+                    file.replace("Before.", "Kept.")
+                } else {
+                    changed.clone()
+                };
+                assert_eq!(campaign.read(), expected);
+            }
+            if end.is_some() {
+                // A later read gives the same words a different owner. Undo must refuse.
+                book.session_links.clear();
+                let other = Uuid::from_u128(3);
+                book.session_links.insert(other, "Session 2".into());
+                let synced = campaign.replace("Kept.", "Later.");
+                assert!(!book.undo(order));
+                assert_eq!(get(&book, "a").session, Some(other));
+                assert_eq!(get(&book, "b").notes, "Later.");
+                assert_eq!(campaign.read(), synced);
+            }
+        }
+    }
+
+    #[test]
+    fn undo_restores_the_handwritten_link_that_now_has_a_session() {
+        let file = FORD_AND_INN;
+        let [owner, other] = [2, 3].map(Uuid::from_u128);
+        for delete in [false, true] {
+            let campaign = Campaign::new(Some(file));
+            let mut book = campaign.book();
+            book.session_links.insert(other, "Session 3".into());
+            assert_eq!(get(&book, "a").session, None);
+            if delete {
+                assert!(book.remove("a", &[]));
+            } else {
+                book.set_session("a", Some(other), false);
+                assert_eq!(get(&book, "a").session, Some(other));
+            }
+            let order = book.acts.of("a").unwrap().id;
+            book.save();
+            assert_eq!(book.error, None);
+            book.session_links.insert(owner, "Session 2".into());
+            assert!(book.edit_event("b", |event| event.notes = "Kept.".into()));
+            book.save();
+            assert_eq!(book.error, None);
+            let changed = campaign.read();
+            assert!(!changed.contains("[[Session 2]]"));
+
+            assert!(book.undo(order));
+            campaign.locked(|| book.save());
+            assert!(book.not_saved());
+            assert_eq!(get(&book, "a").session, None);
+            assert_eq!(campaign.read(), changed);
+            book.retry_save();
+            assert_eq!(book.error, None, "restored link after delete = {delete}");
+            assert_eq!(get(&book, "a").session, Some(owner), "delete = {delete}");
+            assert_eq!(campaign.read(), file.replace("Before.", "Kept."));
+            assert!(book.undo(order), "redo with the new owner");
+            if delete {
+                assert_eq!(ids(&book), ["b"]);
+            } else {
+                assert_eq!(get(&book, "a").session, Some(other));
+            }
             assert_eq!(get(&book, "b").notes, "Kept.");
             book.save();
             assert_eq!(book.error, None);
-            let expected = if kind == Kind::Travel {
-                file.replace("Before.", "Kept.")
-            } else {
-                changed.clone()
-            };
-            assert_eq!(campaign.read(), expected);
+            assert_eq!(campaign.read(), changed);
         }
-        // A later read gives the same words a different owner. Undo must refuse.
-        book.session_links.clear();
-        let other = Uuid::from_u128(3);
-        book.session_links.insert(other, "Session 2".into());
-        let synced = campaign.replace("Kept.", "Later.");
-        assert!(!book.undo(order));
-        assert_eq!(get(&book, "a").session, Some(other));
-        assert_eq!(get(&book, "b").notes, "Later.");
-        assert_eq!(campaign.read(), synced);
     }
 
     #[test]

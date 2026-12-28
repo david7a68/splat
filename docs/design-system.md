@@ -5004,8 +5004,9 @@ While the DM types the code, stop at the end of the Markdown block. Leave separa
 Before saving, read the file back with the session links resolved. An unchanged Session link with
 no saved ID can find a new session or become unresolved when its session is deleted. Keep the link
 and flag it while the session is missing. Name the unresolved link and say that no session is linked.
-Change the owner in memory only after the write succeeds. When a save resolves a handwritten link,
-Undo and Redo of an edit that kept those same words also keep the new owner.
+Change the owner in memory only after the write succeeds. Undo and Redo of an edit that kept
+the same handwritten link keep its latest reading, even if its session is gone. When Undo restores
+a link that the edit or deletion removed, check the restored line on the next save.
 Stop if a file rename would break a link or if the link would switch to another session.
 Also stop if the words or the lines that belong to a field would change.
 Keep the draft and start the next edit from the last words that read back. Name the event and the
