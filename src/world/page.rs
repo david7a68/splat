@@ -1,5 +1,6 @@
 //! The World page: one list of notes, and the pane beside it, which shows a note, a new note, a
 //! generated NPC, a note to repair, or the questions and suggestions of the campaign.
+use crate::content_workspace::repair_problem_in;
 use crate::{
     design::{self, Acts, icons},
     lookup::{
@@ -924,7 +925,7 @@ impl WorldPage {
                 let (cause, whole) = match read(path) {
                     Ok(Err(fault)) => (Some(fault.cause().to_owned()), fault.headline()),
                     Ok(Ok(text)) => {
-                        let cause = crate::content_workspace::repair_problem(path, &text).0;
+                        let cause = repair_problem_in(path, &text, Some(campaign.id)).0;
                         (cause, problem.clone())
                     }
                     Err(_) => (None, problem.clone()),

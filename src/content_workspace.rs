@@ -29,7 +29,7 @@ pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>)
     repair_problem_in(path, text, None)
 }
 
-pub(crate) fn repair_problem_in(
+pub fn repair_problem_in(
     path: &str,
     text: &str,
     campaign: Option<Uuid>,

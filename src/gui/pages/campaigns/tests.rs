@@ -421,6 +421,26 @@ fn repair_renamed_campaign(mut shell: Shell, valid: &str) {
         shell.expect_no_target("Repair Campaign.md in Library", "Campaign.md is an item");
         shell.expect_unclipped("Repair Quiet Harbor.md in Library");
         shell.capture_step(&format!("campaign-admin__07-{name}-repair"));
+        if name == "spelling" {
+            shell.click("World");
+            shell.reload_index(None);
+            shell.type_in("Search the world", "Quiet Harbor");
+            let row = shell.target_starting("Quiet Harbor.md · ");
+            let advice = "Change splat_kind from “campain” to “campaign”.";
+            assert_eq!(row, format!("Quiet Harbor.md · {advice}"));
+            shell.click(&row);
+            let editor = shell.expect_bounds("Repair text", "the World repair editor");
+            assert!(
+                shell
+                    .texts()
+                    .iter()
+                    .any(|(words, at)| words == advice && at.center().x >= editor.left()),
+                "the correction in the World editor"
+            );
+            shell.capture_step("campaign-admin__07-spelling-world");
+            shell.click("Campaign");
+            shell.expect_campaign_content();
+        }
         shell.click("id:content-repair");
         crate::gui::pages::library::tests::loaded(&mut shell);
         shell.expect_unclipped("1 file needs fixing");
