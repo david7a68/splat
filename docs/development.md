@@ -435,6 +435,8 @@ window to clear the samples. You can leave Splat running.
   Use Left and Right to scroll. Home and End go to the ends. Tab again to hide it.
   In **Spell level**, leave the value empty. Hover over the arrow, then Tab to it.
   Its hint leaves the warning below the field in view. Choose **1** to clear the warning.
+  Hover over **Undo** beside **Saved “Bridge Ambush”.** and Tab to the same button.
+  Its hint stays above the button so the warning about Mira stays in view.
   Compare the completed action for Ash with the refused Undo for Rook. The second message labels the
   earlier result. Try the Undo buttons. Each button identifies its own action.
   In the selected roster row, check that the bar leaves both **Lina** and **Level 5 · AC 16** clear.

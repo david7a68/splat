@@ -165,6 +165,12 @@ impl Button {
         self
     }
 
+    /// Keep a warning below this button visible on hover as well as on keyboard focus.
+    pub fn warning_below(mut self) -> Self {
+        self.press.hint_position = HintPosition::Above;
+        self
+    }
+
     pub fn density(mut self, density: Density) -> Self {
         self.height = density.control();
         self
@@ -349,7 +355,7 @@ pub(crate) fn visual_hint(control: Control, hint: SharedString, focused: bool) -
 pub(super) enum HintPosition {
     /// The keyboard prefers this side. A pointer hint follows the control.
     Focus(Side),
-    /// Keep the warning below a field visible for both inputs.
+    /// A warning below the control needs to stay visible for both inputs.
     Above,
 }
 

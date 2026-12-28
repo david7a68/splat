@@ -1093,9 +1093,9 @@ impl MenuButton {
 
     pub fn in_field(mut self, field: super::TextField) -> Self {
         if field.has_warning()
-            && let MenuTrigger::Button(button) = &mut self.trigger
+            && let MenuTrigger::Button(button) = self.trigger
         {
-            button.press.hint_position = super::button::HintPosition::Above;
+            self.trigger = MenuTrigger::Button(button.warning_below());
         }
         self.field = Some(field);
         self.match_width = true;
