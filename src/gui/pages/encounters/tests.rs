@@ -538,6 +538,64 @@ fn encounter_repair_beside_lookup() {
     assert!(sizes.tall.2.height > sizes.desktop.2.height);
 }
 
+#[test]
+fn both_encounter_pickers_read_only_the_requested_rows() {
+    use crate::gui::kit::PickerSource;
+    use splat_content::content::work::{EntryWork, entry_work_done};
+    use splat_content::matching::{NAMES_TESTED, POSTINGS_READ};
+
+    let mut shell = Shell::new("encounter-owner-search", Seed::Campaign);
+    ready(&mut shell);
+    let rows = || entry_work_done()[EntryWork::SearchRow as usize];
+    let reads = shell.update(|root, _, _| {
+        [2_500, 7_500].map(|more| {
+            root.app.encounters.simulate_scale(more, 0);
+            let names = root.app.encounters.saved_names();
+            [
+                ("", true),
+                ("a", false),
+                ("sc", false),
+                ("scale fight", true),
+            ]
+            .map(|(words, unsaved)| {
+                let source = super::editor::GroupOwners { unsaved };
+                let expected: Vec<_> = names
+                    .iter()
+                    .filter(|name| name.to_lowercase().contains(words))
+                    .collect();
+                assert!(expected.len() >= 2_500);
+                let last = expected.len() - 1;
+                let before = rows();
+                NAMES_TESTED.set(0);
+                POSTINGS_READ.set(0);
+                let found = source.find(root, words);
+                assert_eq!(source.count(&found), expected.len());
+                // When the search also matches "Any encounter", prefer a name starting with it.
+                if !unsaved {
+                    let first = expected
+                        .iter()
+                        .position(|name| name.to_lowercase().starts_with(words));
+                    assert_eq!(source.starting(root, &found, words), first);
+                }
+                for at in [0, last] {
+                    let row = source.rows(root, &found, at..at + 1).pop().unwrap();
+                    assert_eq!(row.words.as_ref(), expected[at]);
+                    assert_eq!(source.position(root, &found, &row.key), Some(at));
+                }
+                (rows() - before, POSTINGS_READ.get(), NAMES_TESTED.get())
+            })
+        })
+    });
+    eprintln!("Work for blank, a, sc and scale fight at both sizes {reads:?}");
+    assert!(
+        reads
+            .iter()
+            .flatten()
+            .all(|&(rows, places, names)| (2..=8).contains(&rows) && places <= 12 && names == 0),
+        "rows, places and names for two choices at 2,500 and 10,000 encounters: {reads:?}"
+    );
+}
+
 /// The list: In progress, Ready to run, Groups and History, at both sizes.
 #[test]
 fn encounter_list() {

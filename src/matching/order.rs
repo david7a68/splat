@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 #[derive(Clone, Default)]
-pub(crate) struct Order(Arc<Positions>);
+pub struct Order(Arc<Positions>);
 
 /// The positions in display order and the last position of each consecutive run.
 /// A new file takes the next free position, wherever its name belongs in the list.
@@ -85,8 +85,8 @@ impl Order {
 
 /// A group of equal rank. Each span gives the first row it fills and
 /// the positions in the bitmap that belong there.
-#[derive(Clone)]
-pub(crate) struct Ordered {
+#[derive(Clone, Default)]
+pub struct Ordered {
     found: RoaringBitmap,
     order: Order,
     spans: Vec<(usize, Range<usize>)>,
@@ -128,6 +128,10 @@ impl Ordered {
 
     pub fn len(&self) -> usize {
         self.found.len() as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.found.is_empty()
     }
 
     pub fn get(&self, row: usize) -> Option<u32> {

@@ -127,7 +127,16 @@ impl NameList {
         self.words[place] = lower.into();
     }
 
-    pub(super) fn starting_at(&self, offset: usize, words: &str) -> RoaringBitmap {
+    /// A new file takes the next free number, even when its name sorts first.
+    pub fn push(&mut self, name: &str) {
+        let at = self.len();
+        tested(1);
+        self.words.push_back(Arc::from(""));
+        self.rename(at, name);
+        Arc::make_mut(&mut self.all).insert(at as u32);
+    }
+
+    pub fn starting_at(&self, offset: usize, words: &str) -> RoaringBitmap {
         self.columns.starting_at(offset, words)
     }
 
@@ -152,6 +161,12 @@ pub struct Shown(Arc<RoaringBitmap>);
 impl From<RoaringBitmap> for Shown {
     fn from(rows: RoaringBitmap) -> Self {
         Self(Arc::new(rows))
+    }
+}
+
+impl From<Shown> for RoaringBitmap {
+    fn from(rows: Shown) -> Self {
+        Arc::unwrap_or_clone(rows.0)
     }
 }
 
