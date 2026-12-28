@@ -2703,13 +2703,19 @@ fn the_kit_parts_work() {
         roll["description"],
         "Right-click or press Shift+F10 for advantage or disadvantage."
     );
+    // Save shows its ring after a click and loses it when the keyboard moves.
+    shell.click("id:g-key");
+    let focus = super::theme::colors().focus;
+    let picture = shell.capture_pixels("gpui-kit__01a-save__1200x800");
+    shell.expect_ring_color(&picture, "id:g-key", focus);
     // A blocked button takes the keyboard, says why, and never acts.
     let reason = "Paste your sign-in cookie first.";
-    shell.click("id:g-key");
     shell.press("tab");
     assert!(shell.shows_text(reason));
     let picture = shell.capture_pixels("gpui-kit__01a-blocked__1200x800");
-    shell.expect_ring_color(&picture, "id:g-blocked", super::theme::colors().focus);
+    shell.expect_ring_color(&picture, "id:g-blocked", focus);
+    let save = shell.expect_unclipped("id:g-key");
+    assert!(!shell.paints(&picture, save, focus), "the ring left Save");
     shell.press("enter space tab");
     assert!(!shell.shows_text(reason));
     shell.click("id:g-blocked");

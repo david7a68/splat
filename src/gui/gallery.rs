@@ -374,6 +374,7 @@ fn controls<V: Host>(
             .on_click(press(cx, "Start fight")),
         kit::Button::secondary("g-key", "Save")
             .key("Ctrl+S")
+            .always_show_focus()
             .on_click(press(cx, "Save")),
         kit::Button::primary("g-blocked", "Connect")
             .blocked(Some("Paste your sign-in cookie first."))

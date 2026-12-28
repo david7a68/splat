@@ -99,9 +99,14 @@ impl Button {
         self
     }
 
-    pub fn focus_handle(mut self, handle: &gpui::FocusHandle) -> Self {
+    /// Show the ring while this button has the keyboard, even after a mouse press.
+    pub fn always_show_focus(mut self) -> Self {
         self.press.ring_always = true;
-        self.track(handle)
+        self
+    }
+
+    pub fn focus_handle(self, handle: &gpui::FocusHandle) -> Self {
+        self.always_show_focus().track(handle)
     }
 
     pub fn track(mut self, handle: &gpui::FocusHandle) -> Self {
