@@ -111,13 +111,18 @@ fn fight(key: u32) -> (String, Option<kit::picker::Detail>) {
                 None,
             )
         }
-        // Search for “night watch” and Tab to see the full name, file and key.
+        // Search for “night watch”. The middle of each key tells the two apart.
         34 | 35 => {
             let side = if key == 34 { "north" } else { "south" };
-            let key = format!("{side}-river-crossing-by-the-ruined-bridge");
+            let lead = "river-crossing-";
+            let key = format!("{lead}{side}-by-the-ruined-bridge");
             (
                 "Night watch at the crossing".to_owned(),
-                Some(Detail::FileKey("Ruined bridge.md".into(), key.into())),
+                Some(Detail::FileKey {
+                    file: "Ruined bridge.md".into(),
+                    key: key.into(),
+                    differences: vec![lead.len()],
+                }),
             )
         }
         _ => (format!("Fight {key}"), None),
@@ -543,12 +548,20 @@ fn controls<V: Host>(
         };
         kit::Answer::Took
     });
+    let rematch = match gallery.rematch {
+        Some(_) => kit::fact::dotted_after(
+            div().flex_1().min_w_0().child(rematch),
+            kit::secondary_text("Session 3"),
+        )
+        .into_any_element(),
+        None => rematch.into_any_element(),
+    };
     let fields = row()
         .items_start()
         .child(field("Name", 280., name))
         .child(field("Kind", 220., kind.into_any_element()))
         .child(field("Fight", 240., fights.into_any_element()))
-        .child(field("Rematch", 240., rematch.into_any_element()));
+        .child(field("Rematch", 240., rematch));
     let fields = v_flex().gap(L).child(fields).child(values);
     let toggle = |field: fn(&mut Gallery) -> &mut bool| {
         kit::clicked(cx, move |root| {

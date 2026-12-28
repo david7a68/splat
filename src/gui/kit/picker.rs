@@ -292,8 +292,12 @@ where
 pub enum Detail {
     Words(SharedString),
     Path(SharedString),
-    /// Keep both ends of a key in sight. A long file name gives way first.
-    FileKey(SharedString, SharedString),
+    /// Shorten the file first, then the characters shared at both ends of the key.
+    FileKey {
+        file: SharedString,
+        key: SharedString,
+        differences: Vec<usize>,
+    },
     /// The folder of a file whose name another file has, and then its facts. The end of the folder
     /// stays visible.
     PathThen(SharedString, SharedString),
@@ -307,7 +311,7 @@ impl Detail {
             Self::Suffix(_, words) => words.clone()?,
             Self::Words(detail) => detail.clone(),
             Self::Path(path) => Self::folder(path, words),
-            Self::FileKey(file, key) => format!("{file} · {key}").into(),
+            Self::FileKey { file, key, .. } => format!("{file} · {key}").into(),
             Self::PathThen(path, facts) => {
                 format!("{} · {facts}", Self::folder(path, words)).into()
             }
@@ -320,6 +324,57 @@ impl Detail {
             None => path.clone(),
         }
     }
+}
+
+/// Keep the words that differ, and the first and last words when they fit.
+/// In a key without word breaks keep a few letters at each difference.
+fn short_key(key: &str, differences: &[usize], fits: impl Fn(&str) -> bool) -> Option<String> {
+    // The standard middle ellipsis already keeps a short prefix or number at the end.
+    if !differences.iter().any(|&at| at > 4 && at + 4 < key.len()) || fits(key) {
+        return None;
+    }
+    let cut = |ends: bool, words: bool| {
+        let mut shown = String::new();
+        let mut end = 0;
+        let marks = ends
+            .then_some(0)
+            .into_iter()
+            .chain(differences.iter().copied())
+            .chain(ends.then_some(key.len() - 1));
+        for mark in marks {
+            let at = key.floor_char_boundary(mark);
+            let (left, right) = if words {
+                let sep = ['-', '_'];
+                let next = key.ceil_char_boundary(at + 1);
+                let left = key[..next].rfind(sep).map_or(0, |p| (p + 1).min(at));
+                let right = key[next..].find(sep).map_or(key.len(), |p| next + p);
+                (left, right)
+            } else {
+                (
+                    key.floor_char_boundary(at.saturating_sub(1)),
+                    key.ceil_char_boundary(at + 3),
+                )
+            };
+            if left > end {
+                shown.push('…');
+            }
+            if right > end {
+                shown.push_str(&key[left.max(end)..right]);
+                end = right;
+            }
+        }
+        if end < key.len() {
+            shown.push('…');
+        }
+        shown
+    };
+    for ends in [true, false] {
+        let words = cut(ends, true);
+        if fits(&words) {
+            return Some(words);
+        }
+    }
+    Some(cut(true, false))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1099,7 +1154,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 let sides = sides(row).unwrap_or_default();
                 let active = active == Some(row);
                 let keyboard = active && window.last_input_was_keyboard();
-                let hint = if matches!(drawn.detail, Some(Detail::FileKey(..))) {
+                let hint = if matches!(drawn.detail, Some(Detail::FileKey { .. })) {
                     // The list has already taken space for its focus ring and scroll bar.
                     let size = state.list.scroll().0.borrow().last_item_size;
                     // Leave both keys in view while the DM types. Tab shows the full source.
@@ -1138,7 +1193,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let checked = self.choices.start.as_ref() == Some(&choice);
         let below = self.choices.form == RowForm::Stacked;
         let two_lines = below || self.choices.form == RowForm::TwoLines;
-        let keyed = matches!(row.detail, Some(Detail::FileKey(..)));
+        let keyed = matches!(row.detail, Some(Detail::FileKey { .. }));
         // On a new choice the number that makes the name free may be at its very end.
         let show_title = matches!(self.choices.form, RowForm::Wide | RowForm::Stacked)
             || (detail_hint.is_some() && row.detail.is_none());
@@ -1164,6 +1219,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let mut cut_key = false;
         let detail = row.detail.and_then(|detail| {
             let shown = detail.shown(&words)?;
+            let mut key_room = None;
             if let Some(DetailHint::FileKey { width, .. }) = detail_hint {
                 let mut room = width - row_padding();
                 if sides.group.is_some() {
@@ -1174,12 +1230,18 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 let facts = sides.facts.iter().fold(Pixels::ZERO, |total, fact| {
                     total + measure(fact) + if below { S } else { S * 2. }
                 });
-                cut_key = if two_lines {
-                    title > room || measure(&shown) + facts > room
+                let title_cut = if two_lines {
+                    let cut = title > room;
+                    room -= facts;
+                    cut
                 } else {
                     room -= facts;
-                    title > room * TITLE_SHARE || title + XS + measure(&shown) > room
+                    let limit = room * TITLE_SHARE;
+                    room -= title.min(limit) + XS;
+                    title > limit
                 };
+                cut_key = title_cut || measure(&shown) > room;
+                key_room = Some(room);
             }
             if let Some(DetailHint::IfCut(width)) = detail_hint {
                 let room = width - row_inset();
@@ -1195,14 +1257,25 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     super::text::one_line(Type::Small, c.muted, shown.clone())
                 }
                 Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown.clone()),
-                Detail::FileKey(file, key) => {
-                    let file = super::text::path_line(Type::Small, c.muted, format!("{file} · "))
-                        .min_w_0();
+                Detail::FileKey {
+                    file,
+                    key,
+                    differences,
+                } => {
+                    let short = key_room.and_then(|room| {
+                        short_key(&key, &differences, |s| {
+                            super::measure::width(window, Type::Small, s) <= room
+                        })
+                    });
+                    let file = short.is_none().then(|| {
+                        super::text::path_line(Type::Small, c.muted, format!("{file} · ")).min_w_0()
+                    });
+                    let key = short.map(SharedString::from).unwrap_or(key);
                     let key = super::text::one_line(Type::Small, c.muted, key)
                         .text_ellipsis_middle()
                         .flex_none()
                         .max_w_full();
-                    flex_row().child(file).child(key)
+                    flex_row().children(file).child(key)
                 }
                 Detail::PathThen(path, facts) => {
                     let folder = Detail::folder(&path, &words);
