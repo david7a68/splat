@@ -3,8 +3,7 @@
 use crate::{
     design::{self, Acts, icons},
     lookup::{
-        BrokenPaths, Changed, ContentIndex, GeneratedCard, IndexRead, Lookup, WorldGroups,
-        WorldList, WorldRows,
+        BrokenPaths, Changed, ContentIndex, GeneratedCard, IndexRead, Lookup, WorldList, WorldRows,
     },
     matching::shelf::{Answer, RoaringBitmap},
     npc_generator::{OpenCard, Reroll},
@@ -20,7 +19,7 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use splat::content::creature_filter::{Facet, Filter};
+use splat::content::creature_filter::Filter;
 use splat_content::recovery::{Drafts, Editor, Kind};
 use splat_content_ui::requests::Ask;
 use std::cell::RefCell;
@@ -2291,51 +2290,12 @@ fn groups_of(
     filter: &Filter,
 ) -> (WorldList, Option<Answer>, RoaringBitmap) {
     let plain = search.is_empty() && filter.is_empty();
-    let mut stories = Filter::default();
-    stories.toggle(Facet::WorldType, "Storyline");
-    let own = match layout {
-        Layout::Storylines if search.is_empty() => &stories,
-        _ => filter,
-    };
-    let (mut shown, answer) = index.world_found(search, own);
-    let found = || {
-        let groups = index.world_groups(shown.iter().map(|at| at as usize));
-        groups.into_values().flatten().map(|(at, _)| at)
-    };
-    let mut groups = WorldGroups::new();
-    match layout {
-        Layout::Storylines | Layout::Reminders if !search.is_empty() => {
-            let others = heading(OTHERS);
-            let groups = if layout == Layout::Storylines {
-                index.journal_search(&shown, others)
-            } else {
-                index.reminder_search(&shown, others)
-            };
-            return (groups, answer, shown);
-        }
-        Layout::Storylines | Layout::Reminders => {
-            let own_group = |at: usize| {
-                let item = &index.items[at];
-                if layout == Layout::Storylines {
-                    let kept = |facets| filter.matches(facets);
-                    let kept = index.world_facets_of(at).is_some_and(kept);
-                    return (kept && world::stories::is_story(item))
-                        .then(|| world::stories::group(item));
-                }
-                let named = item.is_private() && world::is_world(item);
-                (named && index.stories.at(at).next().is_some()).then(|| index.world_group_key(at))
-            };
-            let mut add = |at: usize| {
-                if let Some(group) = own_group(at) {
-                    groups.entry(group).or_default().push((at, 0));
-                }
-            };
-            if plain && layout == Layout::Reminders {
-                index.stories.places().for_each(add);
-            } else {
-                found().for_each(&mut add);
-            }
-        }
+    let (mut shown, answer) = index.world_found(search, filter);
+    let others = || (!search.is_empty()).then(|| heading(OTHERS));
+    let groups = match layout {
+        Layout::Storylines => index.journal_search(&shown, others()),
+        Layout::Reminders if plain => index.reminders(),
+        Layout::Reminders => index.reminder_search(&shown, others()),
         Layout::Within(scope) => {
             let inside = index.contents(scope.place, scope.nested);
             shown = if plain { inside } else { inside & shown };
@@ -2343,11 +2303,15 @@ fn groups_of(
             if !shown.is_empty() {
                 groups.insert(heading(PLACES), index.in_name_order(shown.clone()));
             }
-            return (groups, answer, shown);
+            groups
         }
         Layout::Places if plain => {
-            let (mut tree, unplaced): (Vec<_>, Vec<_>) =
-                found().partition(|&at| on_tree(index, at));
+            let all = index.world_groups(shown.iter().map(|at| at as usize));
+            let (mut tree, unplaced): (Vec<_>, Vec<_>) = all
+                .into_values()
+                .flatten()
+                .map(|(at, _)| at)
+                .partition(|&at| on_tree(index, at));
             let mut groups = WorldList::new();
             if !unplaced.is_empty() {
                 groups.insert(heading(UNPLACED), WorldRows::unplaced(index, unplaced));
@@ -2356,20 +2320,12 @@ fn groups_of(
                 index.sort_positions(&mut tree);
                 groups.insert(heading(PLACES), WorldRows::from(index.location_tree(&tree)));
             }
-            return (groups, answer, shown);
+            groups
         }
         Layout::Folders | Layout::Places | Layout::Types => {
-            return (
-                index.world_list(&shown, layout == Layout::Folders),
-                answer,
-                shown,
-            );
+            index.world_list(&shown, layout == Layout::Folders)
         }
-    }
-    let groups = groups
-        .into_iter()
-        .map(|(key, rows)| (key, WorldRows::from(rows)))
-        .collect();
+    };
     (groups, answer, shown)
 }
 
@@ -2380,7 +2336,8 @@ mod tests {
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
     use super::*;
-
+    use crate::lookup::WorldGroups;
+    use splat::content::creature_filter::Facet;
     const OPEN: &str = "## The docks\n- [ ] Who sent Ira?\n- [ ] Who sent Ira?\n";
 
     fn note(body: &str) -> String {
@@ -3457,6 +3414,7 @@ mod tests {
             format!("{site} {} {}", KINDS[i % 10], i / 10)
         };
         let (journal, reminders) = (Layout::Storylines, Layout::Reminders);
+        let mut grouped = Vec::new();
         let work = [200, 2_000].map(|size| {
             let dir = tempfile::tempdir().unwrap();
             let campaign = Campaign::local(Uuid::from_u128(7), "Coast", dir.path());
@@ -3514,6 +3472,56 @@ mod tests {
                         .sum::<usize>(),
                     own
                 );
+                // Without a search, reminders follow the note numbers in each group.
+                if layout == reminders {
+                    for rows in page.groups(&index).values() {
+                        assert!(rows.all_rows().is_sorted());
+                        for row in [0, rows.len() - 1] {
+                            let (at, depth) = rows.get(row).unwrap();
+                            assert_eq!(depth, 0);
+                            assert_eq!(rows.row_of(&index, at), Some(row));
+                            assert_eq!(rows.all_rows().nth(row), Some((at, 0)));
+                        }
+                    }
+                }
+                let mut filter = Filter::default();
+                let kind = if layout == journal {
+                    "Storyline"
+                } else {
+                    "Location"
+                };
+                filter.toggle(Facet::WorldType, kind);
+                page.set_filter(filter.clone());
+                let reads = || entry_work_done()[EntryWork::SearchRow as usize];
+                let before = reads();
+                let filtered = page.groups(&index);
+                grouped.push((size, layout, reads() - before));
+                let (shown, _) = index.world_found("", &filter);
+                let mut expected = WorldGroups::new();
+                for (at, _) in index
+                    .world_groups(shown.iter().map(|at| at as usize))
+                    .into_values()
+                    .flatten()
+                {
+                    let group = if layout == journal {
+                        world::stories::group(&index.items[at])
+                    } else if index.stories.at(at).next().is_some() {
+                        index.world_group_key(at)
+                    } else {
+                        continue;
+                    };
+                    expected.entry(group).or_default().push((at, 0));
+                }
+                assert!(!expected.is_empty() && expected.keys().eq(filtered.keys()));
+                for (key, want) in expected {
+                    let rows = &filtered[&key];
+                    assert!(rows.all_rows().eq(want.iter().copied()));
+                    for row in [0, want.len() - 1] {
+                        assert_eq!(rows.get(row), Some(want[row]));
+                        assert_eq!(rows.row_of(&index, want[row].0), Some(row));
+                    }
+                }
+                page.set_filter(Filter::default());
                 [("f", 1), ("fi", 2)].map(|(words, scale)| {
                     let before = entry_work_done();
                     words.clone_into(&mut page.at.search);
@@ -3590,6 +3598,10 @@ mod tests {
                 .flatten()
                 .all(|&(rank, rows)| rank <= 128 && (38..=128).contains(&rows)),
             "ranks and rows in Journal and Reminders at 200 and 2,000 notes {work:?}"
+        );
+        assert!(
+            grouped.len() == 4 && grouped.iter().all(|&(_, _, rows)| rows == 0),
+            "rows read to build the filtered groups {grouped:?}"
         );
     }
 

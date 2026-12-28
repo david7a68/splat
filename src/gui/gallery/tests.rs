@@ -90,8 +90,10 @@ fn gallery_layouts() {
         shell.expect_accessible_focus("Session 2");
         shell.press("end");
         shell.expect_accessible_focus("Session 96");
+        shell.expect_unclipped("id:g-session-95");
         shell.press("home");
         shell.expect_accessible_focus("Session 1");
+        shell.expect_unclipped("id:g-session-0");
         shell.click("Find a session");
         let first = "id:g-session-0";
         let start = shell.expect_bounds(first, "the first session");

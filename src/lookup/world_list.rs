@@ -196,12 +196,17 @@ impl WorldRows {
         notes.insert(row, at);
     }
 
-    /// A search can keep the measured rows of a group that still has the same notes
-    /// in the same order. A new tree or stage has to supply its rows again.
+    /// Keep the measured rows of a group that still has the same notes in the same order.
     pub fn keeps_order(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (WorldOrder::Indexed(a), WorldOrder::Indexed(b)) => a.same_rows(b),
             (WorldOrder::Tree(a), WorldOrder::Tree(b)) => a.same_rows(b),
+            (WorldOrder::Flat(a), WorldOrder::Flat(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .zip(b.iter())
+                        .all(|((_, a), (_, b))| a.keeps_order(b))
+            }
             _ => false,
         }
     }
@@ -370,20 +375,25 @@ impl ContentIndex {
             .collect()
     }
 
-    pub fn journal_search(&self, of: &RoaringBitmap, others: GroupKey) -> WorldList {
-        let mut rest = of.clone();
+    /// Only a text search adds a final group of matches outside the Journal.
+    pub fn journal_search(&self, of: &RoaringBitmap, others: Option<GroupKey>) -> WorldList {
+        let mut rest = others.map(|key| (key, of.clone()));
         let mut parts = BTreeMap::<_, Vec<_>>::new();
         for ((stage, key), mask) in &self.world_order.stages {
             let found = of & mask.as_ref();
             if !found.is_empty() {
-                rest -= &found;
+                if let Some((_, rest)) = &mut rest {
+                    *rest -= &found;
+                }
                 parts
                     .entry(stage.clone())
                     .or_default()
                     .push(self.by_name_or_date(key, found));
             }
         }
-        if !rest.is_empty() {
+        if let Some((others, rest)) = rest
+            && !rest.is_empty()
+        {
             parts.insert(
                 others,
                 self.world_list(&rest, false).into_values().collect(),
@@ -395,8 +405,27 @@ impl ContentIndex {
             .collect()
     }
 
-    pub fn reminder_search(&self, of: &RoaringBitmap, others: GroupKey) -> WorldList {
-        let targets = self.stories.reminded() & &self.tables.private;
+    fn reminder_targets(&self) -> RoaringBitmap {
+        self.stories.reminded() & &self.tables.private
+    }
+
+    /// Before a filter or a search, reminder targets follow note number within each type.
+    pub fn reminders(&self) -> WorldList {
+        let targets = self.reminder_targets();
+        let order = Order::default();
+        self.matching_groups(&targets, false)
+            .map(|(key, found)| {
+                (
+                    key.clone(),
+                    WorldRows(WorldOrder::Indexed(order.select(found))),
+                )
+            })
+            .collect()
+    }
+
+    /// A filter keeps the order of all matching locations, including parents with no reminder.
+    pub fn reminder_search(&self, of: &RoaringBitmap, others: Option<GroupKey>) -> WorldList {
+        let targets = self.reminder_targets();
         let mut groups = WorldList::new();
         let mut rest = Vec::new();
         for (key, found) in self.matching_groups(of, false) {
@@ -406,15 +435,19 @@ impl ContentIndex {
                 None => self.by_name_or_date(key, part),
             };
             let own = &found & &targets;
-            let other = found - &targets;
             if !own.is_empty() {
                 groups.insert(key.clone(), WorldRows::flat([rows(own)]));
             }
-            if !other.is_empty() {
-                rest.push(rows(other));
+            if others.is_some() {
+                let other = found - &targets;
+                if !other.is_empty() {
+                    rest.push(rows(other));
+                }
             }
         }
-        if !rest.is_empty() {
+        if let Some(others) = others
+            && !rest.is_empty()
+        {
             groups.insert(others, WorldRows::flat(rest));
         }
         groups

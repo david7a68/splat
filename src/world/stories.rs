@@ -234,10 +234,6 @@ impl Stories {
         self.by_target.get(&target).into_iter().flatten().copied()
     }
 
-    pub fn places(&self) -> impl Iterator<Item = usize> + '_ {
-        self.reminded.iter().map(|at| at as usize)
-    }
-
     pub(crate) fn reminded(&self) -> &RoaringBitmap {
         &self.reminded
     }

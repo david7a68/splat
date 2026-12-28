@@ -149,7 +149,12 @@ impl Ordered {
 
     /// Read a whole group in display order, without selecting each row from the start.
     pub fn numbers(&self) -> impl Iterator<Item = u32> {
-        self.order.runs().flat_map(|run| self.found.range(run))
+        // A selection without a sort order uses the numbers themselves, as in get.
+        let natural = self.order.0.rows.is_empty().then_some(&self.found);
+        natural
+            .into_iter()
+            .flatten()
+            .chain(self.order.runs().flat_map(|run| self.found.range(run)))
     }
 
     /// Visit all results in one pass. Keep the same row count as a direct read.
