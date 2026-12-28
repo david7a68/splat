@@ -3678,6 +3678,18 @@ fn the_list_finds_and_opens_sessions() {
     shell.expect_unclipped("Edit in Obsidian: Session 72.md");
     shell.expect_unclipped("Show file: Session 72.md");
     shell.capture("session-list__file-to-repair__1200x800");
+    let aside = folder.with_file_name("Away");
+    std::fs::rename(&folder, &aside).unwrap();
+    shell.focus_window_again();
+    expect_folder_warning(&mut shell, &folder);
+    assert!(!shell.has_text(|words| words.contains("The file is safe.")));
+    shell.expect_no_target("Edit in Obsidian: Session 72.md", "the folder is gone");
+    shell.expect_no_target("Show file: Session 72.md", "the folder is gone");
+    shell.capture("session-list__folder-away__1200x800");
+    std::fs::rename(&aside, &folder).unwrap();
+    shell.focus_window_again();
+    shell.expect_contains("The file is safe.");
+    shell.expect_unclipped("Show file: Session 72.md");
     std::fs::remove_file(folder.join("Session 72.md")).unwrap();
     shell.refresh_sessions();
     shell.expect_no_target("Show file: Session 72.md", "the file is gone");
@@ -4044,6 +4056,19 @@ fn a_split_keeps_the_session_link_and_names_the_file_to_rename() {
     let keep = file.with_file_name("Second.md");
     std::fs::copy(&file, &keep).unwrap();
     shell.refresh_sessions();
+    // Both files are still reachable by name, but the folder cannot be listed.
+    let folder = file.parent().unwrap();
+    let separate = "Make Second.md a separate session";
+    shell.expect_unclipped(separate);
+    shell.expect_unclipped("Show file: Second.md");
+    folder_mode(folder, 0o300);
+    shell.focus_window_again();
+    folder_mode(folder, 0o700);
+    shell.expect_contains("Give your user account permission to read it.");
+    shell.expect_no_target(separate, "an old list cannot offer a split");
+    shell.expect_no_target("Show file: Second.md", "the folder could not be read");
+    shell.capture("session-copy-link__folder-unreadable__1200x800");
+    shell.focus_window_again();
     shell.click(&format!("Make {name} a separate session"));
     assert_eq!(session_file(&mut shell), file);
     shell.expect_contains(&format!("Rename {name}"));
@@ -4357,13 +4382,9 @@ fn session_delete_and_undo() {
     // Notes can stand in a folder that Splat cannot list.
     let shut = ford.path.with_file_name("Shut");
     std::fs::create_dir(&shut).unwrap();
-    let mode = |mode| {
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
-        std::fs::set_permissions(&shut, mode).unwrap();
-    };
-    mode(0o300);
+    folder_mode(&shut, 0o300);
     shell.refresh_sessions();
-    mode(0o700);
+    folder_mode(&shut, 0o700);
     shell.expect_contains("No session notes found");
     shell.expect_contains("Give your user account permission to read it.");
     shell.capture("session-delete__04-folder-not-read__1200x800");
@@ -4753,7 +4774,7 @@ fn a_folder_read_error_never_substitutes_default_templates() {
     shell.choose_menu("New template", "For World notes…");
     shell.type_text("guild");
     let file = folder.join("Guild.md");
-    template_folder_mode(&folder, 0o300);
+    folder_mode(&folder, 0o300);
     shell.focus_window_again();
     shell.capture("template-retry__type__1200x800");
     assert!(
@@ -4762,7 +4783,7 @@ fn a_folder_read_error_never_substitutes_default_templates() {
     );
     tab_to(&mut shell, "Try again");
     shell.expect_focus("Try again");
-    template_folder_mode(&folder, 0o700);
+    folder_mode(&folder, 0o700);
     shell.press("enter");
     shell.expect_unclipped("Type of note");
     shell.expect_words("Will create Templates/Guild.md");
@@ -4774,9 +4795,9 @@ fn a_folder_read_error_never_substitutes_default_templates() {
     let source = std::fs::read_to_string(&file).unwrap();
     assert!(source.contains("splat_type: guild"));
     // A clean draft has no save error to explain the empty list.
-    template_folder_mode(&folder, 0o300);
+    folder_mode(&folder, 0o300);
     shell.focus_window_again();
-    template_folder_mode(&folder, 0o700);
+    folder_mode(&folder, 0o700);
     shell.capture("template-retry__created__1200x800");
     assert!(!shell.read_app(|app| app.sessions.editor_draft(true).unwrap().unsaved()));
     shell.expect_contains("no permission to read Templates.");
@@ -4789,7 +4810,7 @@ fn a_folder_read_error_never_substitutes_default_templates() {
     assert_eq!(std::fs::read_to_string(file).unwrap(), source);
 }
 
-fn template_folder_mode(folder: &std::path::Path, mode: u32) {
+fn folder_mode(folder: &std::path::Path, mode: u32) {
     let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
     std::fs::set_permissions(folder, mode).unwrap();
 }
@@ -4813,7 +4834,7 @@ fn a_template_list_failure_keeps_the_editor_and_the_new_form() {
         let words = |app: &crate::Splat| app.sessions.editor_draft(true).unwrap().text();
         let mine = shell.read_app(words);
         assert_eq!(mine, format!("{original} The ford."));
-        let mode = |mode| template_folder_mode(&folder, mode);
+        let mode = |mode| folder_mode(&folder, mode);
         let fault = |shell: &mut Shell| {
             shell.expect_contains("no permission to read Templates.");
             shell.expect_unclipped("Try again");
