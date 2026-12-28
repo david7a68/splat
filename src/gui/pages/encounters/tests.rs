@@ -2710,6 +2710,51 @@ fn a_new_group_needs_a_creature() {
     shell.click("Add Wolf");
     assert_eq!(shell.group_members().map(|m| m.len()), Some(1));
     let one = shell.group_members().unwrap();
+    let header = shell.expect_unclipped("Window results");
+    let steady = |shell: &mut Shell| {
+        let bar = shell.expect_unclipped("Window results");
+        assert!(
+            bar.top() > header.bottom() + bar.size.height,
+            "room to jump"
+        );
+        shell.click_at(gpui::point(
+            bar.center().x,
+            bar.top() - crate::gui::theme::XS,
+        ));
+        assert_eq!(
+            shell.expect_unclipped("Window results"),
+            bar,
+            "a press beside the bar moved it"
+        );
+    };
+    shell.replace_in("Find a creature", "guard");
+    shell.click_through(&["Add Guard", "Recent actions"]);
+    shell.expect_unclipped("Undo add Wolf");
+    shell.expect_unclipped("Undo add Guard");
+    shell.capture("encounter-groups__recent-actions__1200x800");
+    steady(&mut shell);
+    shell.click("Undo add Guard");
+    let next = shell.expect_unclipped("Window results");
+    assert!(
+        next.top() > header.bottom(),
+        "the next Undo stays at the foot"
+    );
+    shell.click("Find a creature");
+    assert_eq!(
+        shell.expect_unclipped("Window results").top(),
+        header.top(),
+        "the short result can return"
+    );
+    assert_eq!(shell.group_members().as_ref(), Some(&one));
+    let long = "Scouts from the north gate and the last defenders of the Deep Roads at Stonebridge";
+    shell.replace_in("Group name", long);
+    shell.click("Add Guard");
+    shell.expect_words(&format!("Added “Guard” to {long}."));
+    shell.capture("encounter-groups__long-result__1200x800");
+    steady(&mut shell);
+    shell.click("Undo add Guard");
+    shell.replace_in("Group name", "Ash Pack");
+    assert_eq!(shell.group_members().as_ref(), Some(&one));
     shell.replace_in("Find a creature", "wolf");
     shell.press("enter");
     assert_eq!(shell.group_members().unwrap()[0].1, 2);

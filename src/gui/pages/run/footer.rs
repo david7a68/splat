@@ -84,7 +84,8 @@ pub(super) fn notes(
         .into_iter()
         .enumerate()
         .map(|(at, note)| {
-            let mut message = kit::Message::new(note.tone, note.words);
+            let reason = gpui::SharedString::from(note.words);
+            let mut message = kit::Message::new(note.tone, reason.clone());
             for (n, (words, fix)) in note.choices.into_iter().enumerate() {
                 let id = named(format!("{id}-{at}-{n}"));
                 if fix == Fix::Dismiss {
@@ -92,12 +93,12 @@ pub(super) fn notes(
                     message = message.dismiss(close.on_click(press(fix)));
                     continue;
                 }
-                if let Fix::Replace(file) = &fix {
+                if matches!(fix, Fix::Replace(_)) {
                     // Keep its keyboard target when a failed save adds a message ahead of it.
                     let replace = kit::Button::destructive("run-replace-file", words);
                     message = message.confirm_replace(
                         replace.density(Density::Read),
-                        Some(file.name.clone().into()),
+                        Some(reason.clone()),
                         press(fix),
                     );
                 } else {

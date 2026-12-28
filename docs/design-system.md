@@ -317,7 +317,7 @@ Read the part's doc comment and its callers. See
 | --- | --- | --- |
 | Respond to a key or button | [`on_act`, `clicked` and `on_edit`](../src/gui/kit/mod.rs) update the view and request a frame. `on_window_act` gives the handler the window and context | What changes and, for `on_window_act`, when to request a frame |
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
-| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs). A menu or picker lies over that result | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
+| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) keeps refusals in the pane, labels the earlier result after a failed Undo and sends completed actions to the [window](../src/gui/kit/results.rs). Only a short result can move into the header. A menu or picker lies over that result | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. Use `reason_line` for a reason in a fixed header. The window can show a short result in that space when it is empty. See [The save row](#the-save-row) |
 | Set a yes or no choice | [`Checkbox` and `Switch`](../src/gui/kit/checkbox.rs) wrap the words inside the press target | Supply the label, state and action. Use a switch when the change takes effect at once |
 | Offer choices after a message | [`Message::action`](../src/gui/kit/message.rs) puts safe choices first and starts each new line at the message text, including a quiet button after a framed one | Supply the actions and say which one loses work |
@@ -480,7 +480,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Part | Call | Use |
 | --- | --- | --- |
 | Action handler | `on_act(cx, change)`, `clicked(cx, change)`, `on_edit(cx, change)`, `on_window_act(cx, act)` | Use `on_act` for Enter or Escape, `clicked` for a button and `on_edit` for a value. Each requests a frame. Use `on_window_act` to move focus or handle a key that can do nothing. Its handler calls `cx.notify()` when needed |
-| Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The window shows one timed result in a free header line or over the foot of the page. Lists on the page leave room to scroll clear of the result. Lists in a menu or picker use the full height of their layer. Return refusals to the pane. A failed Undo gives the reason first, then the earlier result. `guarded` checks each Undo. See [Messages and results](#messages-and-results) |
+| Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The window shows one timed result in a free header line or over the foot of the page. Long results and expanded lists stay at the foot on a press in the editor. Lists on the page leave room to scroll clear of the result. Lists in a menu or picker use the full height of their layer. Return refusals to the pane. A failed Undo gives the reason first, then the earlier result. `guarded` checks each Undo. See [Messages and results](#messages-and-results) |
 | Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().steady(bool).on_save(f).on_discard(f).on_cancel(f).reason_line(action)` | The state, Discard or Cancel, and Save. A blank `reason_line` can hold a short result. See [The save row](#the-save-row) |
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | Words that are cut with `…` give their own hint with the whole words, in a `Button`, a `Link` and a drop-down too. Add none by hand, and put no raw words in a `.truncate()` box. When the row has its own hint, one hint shows with both. During a selection that rests on the words, no hint covers it. `text::still_line` cuts with no hint, for an object that the DM is moving. `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows each search term as typed. It also marks each word in a term, because the search finds those words apart: `ferry-man` marks `ferry man` and `ferry` alone. It leaves out a word of one letter and the words of a term with a space. A session row opens at the first word of the search that its title and date do not hold |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
@@ -1217,6 +1217,7 @@ It takes no space from a note, list or grid, and a page never moves when it come
 When the fixed header has a blank `SaveBar::reason_line`, `kit::results` puts a short result there.
 A reason or action takes that space first. A result at the foot stays there while a notice clears.
 After Undo, the next short result can use the header again when the DM clicks outside the message.
+An expanded list or a result too long for that line stays in place on that click.
 The first save of a new encounter shows a creation result. Leaving the editor hides that
 result and keeps **Undo create** in **Recent actions**. Saving an existing encounter
 or a group adds no such action.
@@ -3774,8 +3775,10 @@ shows the reason itself.
 
 **Undo and Redo.** `Undo` names its step, `Undo: 5 damage to Guard 2`, with the whole words on hover. In the
 fight it keeps one place, so that it does not move under the pointer. Its width is 194 to 300 px and changes only with the window, so Redo
-keeps its place too. When words do not fit, the act stays and the name is cut:
-`Undo: 11 damage, Kestrel…`. Only an act that is too long itself is cut, never inside a number. Redo is an icon, and its hint names the step. Ctrl+Z works in the
+keeps its place too. When words do not fit, keep the act, the start of the name and any
+number or letter that tells two creatures apart. Let the Undo icon stand for the word to
+make room for the number, as in `add Restrained, Cind… 8`. Cut the act only when it cannot
+fit, never inside a number. Redo is an icon, and its hint names the step. Ctrl+Z works in the
 fight, also from Amount until the DM types there. Then it edits the field. Ctrl+Shift+Z is Redo. A step for
 several rows counts them (`10 damage for 3 participants`), and one with different acts says `2 changes` when its
 words do not fit. The steps last until the run closes, at most 100.
@@ -3950,7 +3953,9 @@ Lookup or Notes in the panel's place has the head of the card above it (`live::b
 buttons keep their place. The actions follow in one line. Those that fit are buttons, and the rest go in
 `+2 actions`. Ctrl+Shift+D opens Dice there.
 
-**Changes from the encounter.** `Changed` on the row counts the changes. The card lists each with its printed
+**Changes from the encounter.** Count all the changes that Edit shows, including a new name,
+starting conditions and a note. An NPC’s own name and loot are not changes to the creature.
+For a single change, show the bonus or speed when available, else `Changed`. The card lists each with its printed
 value. Add by hand what Splat cannot apply; attack and damage changes are `in Splat’s rolls`. AC, maximum HP and
 the initiative bonus show in the stat block itself.
 
@@ -4142,8 +4147,9 @@ first, and a refused write keeps the roster and the typed words.
   is absent. A member joins with the HP that the session carries. In the fight, a blank total rolls for a new
   member and puts an absent one last. In Setup it stays blank, as for the other players. Setup also names the
   members who have no row, with `Add`, and the encounter list says `5 of 6 party`.
-- **Groups.** Show the groups of this encounter, then tonight's plan, then those the DM found. The search shows a
-  folder when two groups share a name. Each group has a handle to drag to the roster, its side and count,
+- **Groups.** Show the groups of this encounter, then tonight’s plan, then those the DM found.
+  Give the number shown and the total this encounter can find. Point to search for the rest.
+  If all groups belong to other encounters, say so. The search shows a folder when two groups share a name. Each group has a handle to drag to the roster, its side and count,
   the XP it adds and the new rating (`Adds 150 XP · Fight after: XP 450 · Low`), its members, the total and Add.
   When some enemies have no known XP, keep a positive subtotal visible as `Adds at least 150 XP`.
 
@@ -4170,10 +4176,11 @@ after.
 | Changed on disk | `<file> changed on disk. Choose how to keep this fight.` | `Save as a new file` or `Replace the file with this fight`, then `Replace file` |
 | Changed again before confirmation | `<file> changed again. No file was replaced.` | Choose again. Splat keeps the fight open and the outside file intact |
 | Gone | `The run file is gone. Save it again, or close the fight without it.` | `Save it again`, or close |
-| Ordinary save failed | The cause and the folder | Fix the cause. Splat retries while the fight is open. After `Dismiss`, the message returns if the next save fails |
+| Ordinary save failed | The cause, how to fix it and a notice that Splat will try again | Restore write access or fix the other cause. The message stays without `Dismiss` until the save succeeds |
 | Copy or replacement failed after a change on disk | The error stays with the file choices, without `Dismiss` | Fix the cause and choose again. Splat never retries either action on its own. Each replacement needs confirmation |
 
-`Save as a new file` keeps the other file and goes on in the new one. It is a copy with a number (`Copy 2`), and
+The confirmation for `Replace file` repeats the filename and the reason for the choice, even when the menu
+covers the original message. `Save as a new file` keeps the other file and goes on in the new one. It is a copy with a number (`Copy 2`), and
 the list marks the other file `Changed on disk`. Never make a run folder again that went away.
 
 **Pause fight and Close fight** act at once when the fight is saved and nothing waits. Else one dialog says what

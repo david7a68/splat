@@ -1,6 +1,6 @@
 //! Add to fight: one search for creatures and groups, the party that is not here, and the groups.
 use super::{named, on_run, on_run_plain, on_value, run_field};
-use crate::design::memo::Revision;
+use crate::design::{grouped_number, memo::Revision};
 use crate::encounter_run::ad_hoc::{AdHoc, ArrivalFocus};
 use crate::encounter_run::arrivals::{Arrival, FoundArrivals};
 use crate::encounter_run::{Field, FocusTarget, Phase, Run, RunGroup};
@@ -116,6 +116,19 @@ pub(super) fn render(
         _ => None,
     };
     let offer = &run.arrival_offer;
+    let shown: usize = offer
+        .sections()
+        .iter()
+        .map(|(_, groups)| groups.len())
+        .sum();
+    let heading = kit::text::group_label("Encounter groups", 0).when(!offer.is_empty(), |row| {
+        let count = format!(
+            "{} of {} shown",
+            grouped_number(shown),
+            grouped_number(offer.len())
+        );
+        row.child(kit::text(Type::Group, colors().muted, count))
+    });
     let mut column = kit::v_flex()
         .w(block)
         .gap(theme::XS)
@@ -123,7 +136,7 @@ pub(super) fn render(
         .child(creature_form(run, block, focus, window, cx))
         .child(kit::rule())
         .children(party_to_join(run, cx))
-        .child(kit::text::group_label("Encounter groups", offer.len()));
+        .child(heading);
     let Some(groups) = &run.groups else {
         let words = "This campaign’s groups have not loaded yet. If this stays, the Encounters page says why.";
         let words = kit::text(Type::Body, colors().muted, words);
@@ -140,9 +153,11 @@ pub(super) fn render(
         let line = kit::wrapping_row().gap(theme::XS).child(words).child(new);
         return vec![column.child(line).into_any_element()];
     }
-    let help = match offer.sections().is_empty() {
-        true => "Find a group in the search above.",
-        false => "Drag a group to the roster, or use Add.",
+    let help = match shown {
+        0 if offer.is_empty() => "All groups belong to other encounters.",
+        0 => "Find a group in the search above.",
+        _ if shown < offer.len() => "Search above for more. Drag to the roster or use Add.",
+        _ => "Drag a group to the roster, or use Add.",
     };
     column = column.child(kit::help(help));
     for (heading, groups) in offer.sections() {

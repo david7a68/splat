@@ -11,7 +11,6 @@ use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, RenderOnce, Styled,
     Window, div,
 };
-use splat::content::overrides::Row;
 use std::sync::Arc;
 use theme::{Type, TypeFace, colors};
 
@@ -114,19 +113,14 @@ pub(super) fn render(
         .into_any_element()
 }
 
-fn change_rows(p: &Participant) -> Vec<Row> {
-    let changes = p.changes.as_ref();
-    changes.map_or_else(Vec::new, |changes| changes.overrides.rows(&changes.base))
-}
-
 fn changed_speed(p: &Participant) -> Option<String> {
-    let mut rows = change_rows(p).into_iter();
+    let mut rows = p.stat_change_rows().into_iter();
     rows.find(|row| row.label == "Speed").map(|row| row.changed)
 }
 
 /// The DM adds a change of this creature to its rolls or its words.
 pub(super) fn adds_by_hand(p: &Participant) -> bool {
-    change_rows(p).iter().any(|row| row.by_hand)
+    p.stat_change_rows().iter().any(|row| row.by_hand)
 }
 
 /// Whose card and actions stand below, when the panel's title does not name it, and the numbers
@@ -159,15 +153,15 @@ pub(super) fn facts(run: &Run, index: usize) -> impl IntoElement {
 
 pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElement> {
     let color = colors().participant.changed;
-    let origin = view::change_origin(p);
-    let changes = p.changes.as_ref().filter(|_| p.stat_changes());
-    if origin.is_none() && changes.is_none() {
+    let rows = p.stat_change_rows();
+    let origin = view::change_origin(p, &rows);
+    if origin.is_none() && rows.is_empty() {
         return None;
     }
     let mut block = kit::v_flex()
         .gap(theme::XS)
         .children(origin.map(kit::secondary_text));
-    if let Some(changes) = changes {
+    if !rows.is_empty() {
         let from = p.added_from.as_ref().filter(|from| !from.group.is_empty());
         let words = from.map_or_else(
             || "Changed".to_owned(),
@@ -175,12 +169,10 @@ pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElem
         );
         block = block.child(kit::status(&kit::Status::new(icons::CHANGED, words, color)));
         let own = ["Maximum HP", "AC", "Initiative bonus"];
-        let rows = changes.overrides.rows(&changes.base).into_iter();
-        let rows: Vec<Row> = rows
+        for row in rows
+            .iter()
             .filter(|row| !(above_stat_block && own.contains(&row.label)))
-            .filter(|row| !(p.npc_identity() && row.label == "Name"))
-            .collect();
-        for row in &rows {
+        {
             let preview = splat_content_ui::roster::change_preview(row);
             let name = format!("{}: {preview}", row.label);
             let line = kit::flex_row()

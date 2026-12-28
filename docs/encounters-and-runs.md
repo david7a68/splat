@@ -308,7 +308,9 @@ creature that exists only in this run. You can select a participant, then reopen
 When you change creatures, the fields keep your edits. Choose **Reset to defaults**
 to clear those edits and keep the selected creature.
 
-In **Find a creature or a group**, select a group. To make one, type a
+**Encounter groups** shows how many of the available groups are on the page.
+To find another, type its name in **Find a creature or a group**. A group that
+belongs to another encounter stays with it. To make a group, type a
 new name and choose **Make a group with this name**. With no groups yet,
 choose **New group**.
 

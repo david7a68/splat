@@ -760,12 +760,16 @@ impl States {
         if p.npc_identity() {
             last.push(part(format!("as {}", p.definition.name), c.muted));
         }
-        if let Some(changes) = p.changes.as_ref().filter(|_| p.stat_changes()) {
-            let list = changes.overrides.table_bonuses(&changes.base);
-            let words = match list.as_slice() {
-                [] => "Changed".to_owned(),
-                [only] => only.clone(),
-                more => crate::design::count(more.len(), "change", "changes"),
+        let count = p.stat_change_rows().len();
+        if let Some(changes) = p.changes.as_ref().filter(|_| count > 0) {
+            let words = match count {
+                1 => changes
+                    .overrides
+                    .table_bonuses(&changes.base)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| "Changed".to_owned()),
+                _ => crate::design::count(count, "change", "changes"),
             };
             let part = part(words.clone(), c.participant.changed).icon(icons::CHANGED);
             last.push(part.act(words, |run, index| {

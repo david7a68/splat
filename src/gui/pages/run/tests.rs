@@ -1000,7 +1000,9 @@ fn a_changed_run_file_stops_undo_and_keeps_both_versions() {
     let again = serde_json::to_vec_pretty(&again).unwrap();
     outside::write(&file, &again).unwrap();
     shell.press("down");
-    shell.expect_accessible_focus(&format!("Replace file. {name}"));
+    shell.expect_accessible_focus(&format!(
+        "Replace file. {refusal} Choose how to keep this fight."
+    ));
     shell.press("enter");
     shell.expect_focus(REPLACE_FIGHT);
     assert_eq!(fs::read(&file).unwrap(), again);
@@ -1033,6 +1035,58 @@ fn change_run_file(shell: &mut Shell, path: &std::path::Path) -> String {
 }
 
 #[test]
+fn an_ordinary_save_failure_stays_until_the_file_is_writable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut shell = Shell::new("run-save-retry", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    let path = run_path(&mut shell);
+    let folder = path.parent().unwrap();
+    let saved = fs::read(&path).unwrap();
+    let access = fs::metadata(folder).unwrap().permissions();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+    shell.type_in(HERO, "1");
+    shell.press("enter");
+    let failed = shell.poll_until(100, |shell| {
+        shell.read_run(|run| run.save_problem().is_some())
+    });
+    shell.capture("run-save-retry__no-permission__1200x800");
+    const RETRY: &str = "Splat will try to save again.";
+    let dismiss = shell.has_target("Dismiss");
+    let retry = shell.has_text(|words| words.contains(RETRY));
+    let advice = shell.has_text(|words| {
+        words.contains("Give your user account permission to change the file and its folder.")
+    });
+    let still = on_run(&mut shell, |run| {
+        run.fix(crate::encounter_run::notes::Fix::Dismiss);
+        run.save_problem()
+    });
+    fs::set_permissions(folder, access).unwrap();
+    assert!(
+        failed && advice,
+        "name the failed save and how to restore write access"
+    );
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    assert!(
+        !dismiss && retry,
+        "the warning must explain the retry and have no Dismiss"
+    );
+    assert!(
+        still.is_some(),
+        "another notice cannot dismiss a failed save"
+    );
+    assert!(shell.poll_until(100, |shell| !shell.read_run(Run::needs_save)));
+    let written = fs::read(&path).unwrap();
+    assert_ne!(written, saved);
+    assert_eq!(
+        state(&mut shell),
+        serde_json::from_slice::<serde_json::Value>(&written).unwrap()["state"]
+    );
+    assert_eq!(shell.read_run(Run::save_problem), None);
+    assert!(!shell.has_text(|text| text.contains(RETRY)));
+}
+
+#[test]
 fn a_changed_run_file_asks_before_replacing_it() {
     use crate::gui::theme::{HAIRLINE_WIDTH, L};
 
@@ -1054,9 +1108,18 @@ fn a_changed_run_file_asks_before_replacing_it() {
             assert_eq!(replace.left() - copy.right(), L);
             shell.expect_contains("You cannot undo this.");
             shell.expect_focus(Query::menu("Cancel"));
-            shell.expect_unclipped(Query::menu("Replace file"));
+            let replace = shell.expect_unclipped(Query::menu("Replace file"));
             let path = run_path(shell);
-            shell.expect_words(&path.file_name().unwrap().to_string_lossy());
+            let name = path.file_name().unwrap().to_string_lossy();
+            let why = format!("{name} changed on disk. Choose how to keep this fight.");
+            assert!(
+                shell.texts().iter().any(|(words, at)| {
+                    *words == why
+                        && replace.contains(&at.origin)
+                        && replace.contains(&at.bottom_right())
+                }),
+                "the menu needs the whole filename and reason: {why}"
+            );
             shell.read(|root| root.pages.run.roster_scroll.bounds().size)
         },
     );
@@ -2161,10 +2224,14 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     open_saved(&mut shell, RUN);
     shell.click("Add to fight");
     shell.press("escape");
+    shell.expect_words("0 of 4 shown");
+    shell.expect_words("Find a group in the search above.");
     let (first, second) = ("Goblin Wave", "Rival Team");
-    for name in [first, second] {
+    for (name, shown) in [(first, 1), (second, 2)] {
         shell.type_in("Find a creature or a group", name);
         shell.press("enter");
+        shell.expect_words(&format!("{shown} of 4 shown"));
+        shell.expect_contains("Search above for more.");
     }
     assert!(names().iter().any(|name| name.contains("Fight after: ")));
     shell.capture("run-arrivals__01-groups-with-fight-after__1200x800");
@@ -2234,6 +2301,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     }
     let picked = shell.read_run(|run| run.arrival_offer.picks.clone());
     assert_eq!(picked.len(), 1);
+    shell.expect_words("1 of 5 shown");
     let words = shell.read_run(|run| {
         run.typed(&picked[0].to_string(), Field::Total)
             .unwrap()
@@ -2263,6 +2331,31 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     shell.type_text("Ash Pack");
     shell.click("Make a group with this name");
     assert_eq!(open_group(&mut shell).as_deref(), Some("Ash Pack"));
+}
+
+#[test]
+fn arrivals_count_only_the_groups_this_encounter_can_find() {
+    let mut shell = Shell::new("run-arrivals-owner", Seed::Campaign);
+    let id = splat::character::stable_id("visual:group:shrine-reserve");
+    let owner = splat::character::stable_id("visual:encounter:Shrine of Cinders");
+    let fields = format!(
+        "splat_id: {id}\nsplat_kind: encounter_group\nsplat_name: Shrine Reserve\nsplat_encounter_group:\n  side: enemies\n  encounter: {{id: {owner}}}\n  members:\n  - creature: {{key: 'dnd2024:creatures/goblin_warrior'}}\n    count: 2\n"
+    );
+    note(&mut shell, "Encounter Groups/Shrine Reserve.md", &fields);
+    open_saved(&mut shell, RUN);
+    shell.click("Add to fight");
+    shell.press("escape");
+    shell.expect_words("All groups belong to other encounters.");
+    assert!(!shell.shows_text("Find a group in the search above."));
+    shell.capture("run-arrivals-owner__01-other-encounter__1200x800");
+
+    start(&mut shell, SHRINE);
+    shell.click("Add to fight");
+    shell.press("escape");
+    shell.expect_words("1 of 1 shown");
+    shell.expect_words("Drag a group to the roster, or use Add.");
+    shell.expect_unclipped("Initiative total for Shrine Reserve");
+    shell.capture("run-arrivals-owner__02-own-group__1200x800");
 }
 
 /// The name in the group editor on screen.

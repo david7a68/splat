@@ -615,7 +615,7 @@ pub(super) fn alerts(
 fn history(run: &Run, width: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let running = super::is_running(run);
     let label = run.undo_label();
-    let whole = kit::Button::secondary("run-undo", label.clone());
+    let whole = kit::Button::secondary("run-undo", label.clone()).compact();
     let around = kit::undo_button(whole, |_, _| ()).width(window)
         - measure::width(window, Type::Body, &label);
     let shown = measure::fit_step(window, label.clone(), run.undo_short(), width - around);
@@ -626,6 +626,7 @@ fn history(run: &Run, width: Pixels, window: &Window, cx: &mut Context<SplatRoot
         false => kit::Button::secondary,
     };
     let button = make("run-undo", shown)
+        .compact()
         .name(label.clone())
         .density(Density::Read)
         .hint(if running && run.next_action(false).is_some() {
