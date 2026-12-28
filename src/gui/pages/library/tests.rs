@@ -4898,6 +4898,69 @@ fn library_search_follows_world_file_commands() {
         shell.press("escape");
     }
 
+    // An unrelated parse error can stay. The same message with different
+    // words, or a file whose words cannot be read, cannot confirm the choice.
+    let torn = campaign.path.join("Lore/Torn.md");
+    let damaged = b"---\nsplat_id: [\n---\n".as_slice();
+    let changed = b"---\nsplat_id: [\n---\nNew words.\n".as_slice();
+    let unreadable = [0xff, 0xfe].as_slice();
+    let refresh_problem = |shell: &mut Shell| {
+        let generation = shell.index_generation();
+        shell.press("f5");
+        shell.expect_index();
+        loaded(shell);
+        assert_ne!(shell.index_generation(), generation);
+        shell.expect_library_entry("Routes");
+        shell.read_app(|app| {
+            let loaded = app.library.loaded.as_ref().unwrap();
+            let note = &loaded.notes[loaded.file(owner, "Lore/Torn.md").unwrap()];
+            (note.error.clone().unwrap(), note.fault.is_some())
+        })
+    };
+    let old = read(&file);
+    for (initial, later, keep) in [
+        (damaged, damaged, true),
+        (damaged, changed, false),
+        (unreadable, unreadable, false),
+    ] {
+        std::fs::write(&torn, initial).unwrap();
+        let (error, fault) = refresh_problem(&mut shell);
+        assert_eq!(fault, initial == unreadable);
+        let prior = read(&file);
+        shell.click("World");
+        shell.update_app(|app| app.world_page.press_note(odo));
+        shell.click("Text");
+        shell.press("ctrl-end");
+        shell.insert_text(" Near the gate.");
+        shell.press("ctrl-s");
+        shell.click("Search the world");
+        shell.expect_index();
+        library(&mut shell);
+        let saved = read(&file);
+        assert_ne!(saved, prior);
+        assert_eq!(shell.library_text(guide), saved);
+        shell.click(Query::link("Choose crossing"));
+        let before = rows(&mut shell).unwrap();
+        assert_eq!(before.len(), 4);
+        if initial != later {
+            std::fs::write(&torn, later).unwrap();
+        }
+        assert_eq!(refresh_problem(&mut shell), (error, fault));
+        assert_eq!(
+            rows(&mut shell),
+            keep.then_some(before),
+            "F5 must keep the choice only for the same readable Torn.md"
+        );
+        if keep {
+            shell.expect_unclipped("Bram · Campaign");
+            shell.capture("file-updates__choice-with-a-parse-error__1200x800");
+            shell.press("escape");
+        }
+    }
+    std::fs::remove_file(&torn).unwrap();
+    outside::write(&file, &old).unwrap();
+    shell.press("f5");
+
     // A save of the same bytes while the choice is open leaves it where it was.
     shell.click(Query::link("Choose crossing"));
     let before = rows(&mut shell).unwrap();
