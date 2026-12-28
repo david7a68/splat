@@ -1700,9 +1700,20 @@ fn a_session_draft_beside_the_canvas() {
     }
     shell.press("escape escape");
     assert_eq!(read(&mut shell, MARA), edited, "no name changed the note");
+    shell.show_page(crate::Page::Library);
+    assert_eq!(shell.library_text(MARA), edited);
+    shell.show_page(crate::Page::Sessions);
+    shell.click("Card Mara Venn");
     shell.type_in("Change Place", "Fallow Reach");
     shell.press("enter");
     shell.expect_target("Undo change to Place", "the new Place");
+    shell.show_page(crate::Page::Library);
+    assert_eq!(
+        shell.library_text(MARA),
+        home,
+        "Library missed the card’s new place"
+    );
+    shell.show_page(crate::Page::Sessions);
 
     // Neither Undo belongs to another campaign with a canvas of the same name.
     let first = shell.campaign().id;

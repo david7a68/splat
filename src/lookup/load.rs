@@ -223,15 +223,40 @@ fn walk_stamps(modules: &[Module], campaign: Option<&Campaign>) -> HashMap<PathB
     stamps
 }
 
-/// The one plain World note a complete set of watches found. The other
-/// readers use its name and properties. Only Lookup uses the body.
+/// The typed World file that Lookup read and the versions on either side of the edit.
+pub struct WorldEdit {
+    file: EntryFile,
+    before: u64,
+    after: u64,
+}
+
+impl WorldEdit {
+    pub fn file(&self) -> &EntryFile {
+        &self.file
+    }
+
+    pub fn matches(&self, before: &str, after: &str) -> bool {
+        text_hash(before) == self.before && text_hash(after) == self.after
+    }
+}
+
+/// The one campaign World file a complete set of watches found.
 pub(super) struct WatchedNote {
     since: u64,
     at: usize,
-    properties: Option<Arc<world::properties::Cached>>,
 }
 
 impl WatchedNote {
+    fn healthy(index: &ContentIndex, at: usize) -> Option<&Item> {
+        let item = index.items.get(at)?;
+        (item.is_private()
+            && item.in_world()
+            && !item.duplicate_identity
+            && item.property_fault().is_none()
+            && index.files_with_id(item.entry.id) == [at])
+        .then_some(item)
+    }
+
     fn single(index: &ContentIndex, changed: &Changed) -> Option<Self> {
         let Changed::Notes(files) = changed else {
             return None;
@@ -243,30 +268,36 @@ impl WatchedNote {
             return None;
         };
         let at = index.campaign_file(*id, path)?;
-        let item = &index.items[at];
-        (item.is_private() && item.is_world_note() && item.property_fault().is_none()).then(|| {
-            Self {
-                since: index.generation,
-                at,
-                properties: item.properties.clone(),
-            }
+        Self::healthy(index, at)?;
+        Some(Self {
+            since: index.generation,
+            at,
         })
     }
 
-    pub(super) fn only_body(&self, next: &ContentIndex) -> bool {
-        // Only an in-place replacement reports its position at this generation.
-        if next.changed_since(self.since) != Some(&[self.at]) {
-            return false;
+    pub(super) fn accepted(
+        &self,
+        before: &ContentIndex,
+        next: &ContentIndex,
+    ) -> Option<ReaderCheck> {
+        // A save can overtake the check. A full read can include other changes.
+        // A change of type or date can reorder World while keeping this file in place.
+        if before.generation != self.since || next.last_full_read != before.last_full_read {
+            return None;
         }
-        let item = &next.items[self.at];
-        // Cached::read reuses the properties only for identical front matter.
-        item.is_world_note()
-            && item.is_private()
-            && match (&self.properties, &item.properties) {
-                (None, None) => true,
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                _ => false,
-            }
+        let old = &before.items[self.at];
+        let new = Self::healthy(next, self.at)?;
+        if !same_identity(old, new) || !world::same_roster_fields(&old.entry, &new.entry) {
+            return None;
+        }
+        if new.is_world_note() {
+            return Some(ReaderCheck::None);
+        }
+        Some(ReaderCheck::Updated(WorldEdit {
+            file: next.entry_file(self.at)?,
+            before: old.source_text()?,
+            after: new.source_text()?,
+        }))
     }
 }
 
@@ -706,12 +737,12 @@ impl ContentIndex {
                 changed.add(Changed::canvases(campaign.id));
             }
         }
-        let plain = if watched {
+        let note = if watched {
             WatchedNote::single(self, &changed)
         } else {
             None
         };
-        (changed, plain)
+        (changed, note)
     }
 
     pub fn followed(&self, paths: &BTreeSet<String>) -> Result<Self, String> {
@@ -905,7 +936,9 @@ impl ContentIndex {
             }
             return Some(next);
         }
-        next.change = None;
+        // Changed names or links affect the other catalogue readers.
+        // A unique plain note can narrow this to an addition in add_plain.
+        next.change = Some((self.generation, WorldChange::Catalogue));
         next.link_generation = next.generation;
         if files.len() == 1
             && let [at] = moved[..]

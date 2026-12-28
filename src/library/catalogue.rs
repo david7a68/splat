@@ -586,6 +586,7 @@ impl Loaded {
         let note = &self.notes[at];
         let same = |a: &Entry, b: &Entry| (a.id, &a.key, &a.kind) == (b.id, &b.key, &b.kind);
         let moved = !(old.owner == note.owner
+            && old.path == note.path
             && old.name() == note.name()
             && old.section() == note.section()
             && old

@@ -2949,24 +2949,55 @@ fn one_sync_change_checks_only_the_changed_file() {
             assert!(lookup.files_changed);
             // The watcher lost its coverage. Even one apparently safe change is broad.
             lookup.load.disk = Disk::default();
-            let mut check = |text: &str| {
+            let mut check = |text: &str, broad: bool| {
                 put(dir.path(), note, text);
                 lookup.files_changed = false;
                 lookup.check_files();
+                if !broad {
+                    lookup.poll(&ctx, &campaigns);
+                    assert!(lookup.wait_for_load());
+                    assert!(
+                        matches!(lookup.poll(&ctx, &campaigns), ReaderCheck::Drafts),
+                        "check drafts immediately after {text}"
+                    );
+                }
                 settled_index(&mut lookup, &ctx, &campaigns);
-                assert!(lookup.files_changed, "reload the readers after {text}");
+                assert_eq!(
+                    lookup.files_changed, broad,
+                    "reload all readers after {text}"
+                );
             };
-            check("A bay after a full stamp walk.");
+            check("A bay after a full stamp walk.", true);
             put(dir.path(), "Places/Place 2.md", "A heron.");
-            check("Two files changed.");
-            check("---\ntags: [river]\n---\nA property changed.");
-            check("---\naliases: [Pier]\n---\nA new alias.");
-            check("---\naliases: [\n---\nA broken property.");
-            check("The property was repaired.");
+            check("Two files changed.", true);
+            check("---\ntags: [river]\n---\nA property changed.", false);
+            check("---\naliases: [Pier]\n---\nA new alias.", true);
+            check("---\naliases: [\n---\nA broken property.", true);
+            check("The property was repaired.", true);
             let typed = new_world("Place 1", "type: location", "A typed note.");
-            check(&typed);
-            check(&format!("{typed} New words in the Library too."));
-            check(&typed.replace("splat_type: location", "splat_requires: [missing]"));
+            check(&typed, true);
+            check(&format!("{typed} New words in the Library too."), false);
+            let with = |field| {
+                typed.replace(
+                    "splat_type: location",
+                    &format!("splat_type: location\n{field}"),
+                )
+            };
+            check(&with("splat_status: abandoned"), false);
+            check(&with("aliases: [Marsh]"), true);
+            check(&typed, true);
+            check(&typed.replace("Place 1", "Marsh"), true);
+            check(&typed, true);
+            check(&with("splat_stat_block: '[[Marsh Beast]]'"), true);
+            check(&typed, true);
+            check(&with("splat_status: [abandoned]"), true);
+            check(&typed, true);
+            check(&with("splat_when: 3 days ago"), false);
+            check(&typed, false);
+            check(
+                &typed.replace("splat_type: location", "splat_requires: [missing]"),
+                true,
+            );
         }
         assert!(!reload, "a plain note kept its identity");
         files.len()

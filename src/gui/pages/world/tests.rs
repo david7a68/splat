@@ -1783,6 +1783,8 @@ fn world_facts_questions_tick_and_undo() {
         "Tieflings wear one ring on their horns for each kept ancestor.\n\n- [ ] Can a horn ring be sold?\n- [ ] Who chooses the ring?\n- [ ] Draw the ring.\n- [x] A horn ring marks an ancestor.\n",
     );
     shell.reload_index(Some(horn));
+    shell.show_page(Page::Library);
+    shell.show_page(Page::World);
     shell.show_note(horn);
     shell.click("Text");
     shell.press("ctrl-end");
@@ -1804,6 +1806,7 @@ fn world_facts_questions_tick_and_undo() {
     shell.expect_bounds(question, "the question has its tick box");
     let path = shell.campaign().path.join("Lore/Horn Rings.md");
     let open = read_note(&path);
+    assert_eq!(shell.library_text("Lore/Horn Rings.md"), open);
     shell.click(Query::link("Can a horn ring be sold?"));
     shell.settle();
     let campaign = shell.campaign().id;
@@ -1829,6 +1832,11 @@ fn world_facts_questions_tick_and_undo() {
         ),
         "the box ticks that line of its note"
     );
+    assert_eq!(
+        shell.library_text("Lore/Horn Rings.md"),
+        read_note(&path),
+        "Library missed the tick"
+    );
     shell.reload_index(None);
     shell.expect_focus(Query::link("Who chooses the ring?"));
     let ticked = read_note(&path);
@@ -1848,6 +1856,11 @@ fn world_facts_questions_tick_and_undo() {
     shell.click("Recent actions");
     shell.click_starting("Undo tick “Can a horn ring be sold?”");
     expect_disk(&path, &open, "Undo tick");
+    assert_eq!(
+        shell.library_text("Lore/Horn Rings.md"),
+        open,
+        "Library missed Undo tick"
+    );
     // The same for the questions that the note shows above its text.
     shell.reload_index(None);
     shell.show_note(horn);
@@ -1861,6 +1874,8 @@ fn world_facts_questions_tick_and_undo() {
     shell.click_at_count(at, 2);
     let after = read_note(&path);
     assert_eq!(after, ticked, "a double click ticks one line of the note");
+    shell.show_page(Page::Library);
+    assert_eq!(shell.library_text("Lore/Horn Rings.md"), ticked);
 }
 
 #[test]
