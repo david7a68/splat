@@ -26,7 +26,7 @@ const LONG: Limit = Limit {
 const WORD_BYTES: usize = 64;
 const DICTIONARY: usize = 65_536;
 const MEMBERSHIPS: usize = 2_000_000;
-const EXPANSIONS: u64 = 256;
+const ALWAYS_EXPAND: u64 = 256;
 
 #[derive(Clone, Default)]
 pub struct BodyIndex {
@@ -51,6 +51,29 @@ impl BodyIndex {
         }
     }
 
+    // For a broad search, compare the number of word lists with
+    // the text checks they could save. Both paths check skipped
+    // notes. The text index already answers short literals.
+    fn use_lists(&self, forms: &[Form], of: Option<&RoaringBitmap>, lists: u64) -> bool {
+        if lists <= ALWAYS_EXPAND {
+            return true;
+        }
+        // A filter leaves at most one check per form per remaining note.
+        if of.is_some_and(|of| of.len() * forms.len() as u64 <= lists) {
+            return false;
+        }
+        let mut checks = 0;
+        for form in forms.iter().filter(|form| !form.is_plain()) {
+            let mut rows = self.text.possible(form.words());
+            rows -= &self.words.skipped;
+            checks += of.map_or_else(|| rows.len(), |of| rows.intersection_len(of));
+            if checks > lists {
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn holding_phrase(&self, phrase: &str) -> Vec<usize> {
         self.text.holding_phrase(phrase)
     }
@@ -61,9 +84,14 @@ impl Texts for BodyIndex {
         if forms.is_empty() || of.is_some_and(RoaringBitmap::is_empty) {
             return RoaringBitmap::new();
         }
-        let Some(mut found) = self.words.matching(forms) else {
+        let Some(ids) = self
+            .words
+            .expand(forms)
+            .filter(|ids| self.use_lists(forms, of, ids.len()))
+        else {
             return self.text.holding(forms, of);
         };
+        let mut found = self.words.rows(&ids);
         if let Some(of) = of {
             found &= of;
         }
@@ -219,7 +247,7 @@ impl WordLists {
 
     /// An alphanumeric spelling fits within one word. Phrases, punctuation
     /// and values with number boundaries need the original text.
-    fn matching(&self, forms: &[Form]) -> Option<RoaringBitmap> {
+    fn expand(&self, forms: &[Form]) -> Option<RoaringBitmap> {
         let mut ids = RoaringBitmap::new();
         for form in forms {
             let word = form.words();
@@ -239,11 +267,8 @@ impl WordLists {
                     }
                 }
             }
-            if ids.len() > EXPANSIONS {
-                return None;
-            }
         }
-        Some(self.rows(&ids))
+        Some(ids)
     }
 
     fn rows(&self, ids: &RoaringBitmap) -> RoaringBitmap {

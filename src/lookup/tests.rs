@@ -3314,21 +3314,41 @@ fn short_notes_keep_their_word_lists_ahead_of_long_notes() {
             let words = (0..1_000)
                 .map(|n| format!("lanterncrossing{} ", 1_000 * at + n))
                 .collect::<String>();
-            add(&(words + "windward"));
+            add(&(words + "windward riverbank"));
         } else {
             add(&format!("harbor{at} dawnward"));
+            if at < 1_070 {
+                add(&format!("river{}", at % 256));
+            }
         }
     });
-    let visits = |word: &str, rows: std::ops::Range<u32>| {
+    let visits = |form: Form, rows: std::ops::Range<u32>| {
         POSTINGS_READ.set(0);
-        let found = texts.holding(&[Form::Word(word.into())], None);
+        let found = texts.holding(&[form], None);
         assert_eq!(found, rows.collect::<RoaringBitmap>());
         POSTINGS_READ.get()
     };
-    assert_eq!(visits("dawnward", 70..2_070), 1);
-    // After the 2,001 short spellings, 63 long notes fit. Check one
+    assert_eq!(visits(Form::Word("dawnward".into()), 70..2_070), 1);
+    // After the 2,257 short spellings, 63 long notes fit. Check one
     // word list and the seven remaining notes.
-    assert_eq!(visits("windward", 0..70), 1 + 7);
+    assert_eq!(visits(Form::Word("windward".into()), 0..70), 1 + 7);
+
+    // Thousands of different markers in only 70 notes. Checking
+    // those notes costs less than combining 63,000 word lists.
+    assert_eq!(visits(Form::Start("lan".into()), 0..70), 70);
+
+    // The long notes add a 257th spelling to the 256 in the short
+    // notes. Only the seven skipped notes need a text check.
+    for form in [Form::Start("ri".into()), Form::Text("river".into())] {
+        assert_eq!(visits(form.clone(), 0..1_070), 257 + 7);
+
+        // Of the 1,001 notes left by a filter, only one can match.
+        let left = (1_069..2_070).collect();
+        POSTINGS_READ.set(0);
+        let found = texts.holding(&[form], Some(&left));
+        assert_eq!(found, RoaringBitmap::from_iter([1_069]));
+        assert_eq!(POSTINGS_READ.get(), 1);
+    }
 }
 
 #[test]
