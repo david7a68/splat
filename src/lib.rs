@@ -677,15 +677,15 @@ impl Splat {
         }
         self.world_page.follow_files(&mut self.lookup);
         let mut refresh = std::mem::take(&mut self.world_page.reload);
+        // A file command can rewrite links or discover an outside edit
+        // when it refuses. Library and Lookup need the same paths.
+        refresh.add(std::mem::take(&mut self.world_page.files.reload));
         for reader in self.readers() {
             refresh.add(std::mem::take(&mut reader.reload));
         }
         let texts = &self.world_notes;
         refresh.add(texts.poll(std::time::Instant::now()));
-        // The page reports questions and canvas fields. The readers report
-        // changes to fields from World and Lookup. All can edit the same row.
         self.library.follow_world(&self.campaigns, &refresh);
-        refresh.add(std::mem::take(&mut self.world_page.files.reload));
         if texts.timer_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }

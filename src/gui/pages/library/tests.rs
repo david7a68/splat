@@ -4416,6 +4416,8 @@ fn library_search_follows_world_file_commands() {
     let campaign = shell.campaign();
     let owner = crate::library::OwnerKey::Campaign(campaign.id);
     let rook = shell.world_entry("NPCs/Rook Ambry.md", "npc", "");
+    let guide = "NPCs/Odo.md";
+    let odo = shell.flat_note(guide, "splat_type: npc\nsplat_status: alive", "Waits.\n");
     std::fs::rename(
         campaign.path.join("NPCs/Rook Ambry.md"),
         campaign.path.join("NPCs/Rook Vale.md"),
@@ -4456,6 +4458,70 @@ fn library_search_follows_world_file_commands() {
     shell.update_app(|app| app.world_page.press_note(rook));
     shell.click("Rename the file to Rook Ambry.md");
     check(&mut shell, "Rook Ambry", "Rook Vale");
+
+    // A refused command reads the sync edit before the next focus check.
+    let file = campaign.path.join(guide);
+    let original = read(&file);
+    let refuse = |shell: &mut Shell, status: &str, command: &str| {
+        let before = read(&file);
+        let synced = original.replace("alive", status);
+        assert_eq!(shell.library_text(guide), before);
+        assert_ne!(before, synced);
+        shell.click("World");
+        shell.update_app(|app| app.world_page.press_note(odo));
+        outside::write(&file, &synced).unwrap();
+        shell.advance_clock(std::time::Duration::from_secs(6));
+        shell.settle();
+        shell.choose_menu("More actions for Odo", command);
+        if command == "Rename…" {
+            shell.replace_in("New name", "Oswin");
+            shell.press("enter");
+            assert!(!campaign.path.join("NPCs/Oswin.md").exists());
+        }
+        shell.expect_contains("NPCs/Odo.md changed or moved.");
+        if command == "Rename…" {
+            shell.press("escape");
+        }
+        shell.expect_index();
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let entry = &index.items[index.position(odo).unwrap()].entry;
+            assert_eq!(crate::world::status(entry), status);
+        });
+        library(shell);
+        assert_eq!(read(&file), synced);
+        synced
+    };
+    library(&mut shell);
+    let dead = refuse(&mut shell, "dead", "Rename…");
+    assert_eq!(shell.library_text(guide), dead, "closed Library row");
+    shell.focus_window_again();
+    search(&mut shell, "Odo");
+    let row = shell.target_starting("Odo · NPC · ");
+    assert!(row.contains("Dead"), "{row}");
+    shell.capture("file-updates__closed__1200x800");
+
+    // Start each case with the current file in the editor.
+    let open = |shell: &mut Shell| {
+        reload(shell);
+        shell.update_app(|app| app.library.edit_copy(odo, Some(campaign.id)));
+        assert_eq!(shell.library_draft(), read(&file));
+    };
+    open(&mut shell);
+    let missing = refuse(&mut shell, "missing", "Delete note");
+    assert_eq!(shell.library_text(guide), missing, "open Library row");
+    assert_eq!(shell.library_draft(), missing, "clean Library editor");
+
+    open(&mut shell);
+    let draft = missing + "My words.\n";
+    shell.update_app(|app| app.library.edit_draft(&draft));
+    assert!(shell.library_dirty());
+    let alive = refuse(&mut shell, "alive", "Rename…");
+    assert_eq!(shell.library_draft(), draft);
+    shell.read_app(|app| {
+        let disk = app.library.disk.as_ref().and_then(|change| change.text());
+        assert_eq!(disk.map(|text| text.as_ref()), Some(alive.as_str()));
+    });
 }
 
 /// The file moves with the name, the links follow, and Undo gives every file its words back.
