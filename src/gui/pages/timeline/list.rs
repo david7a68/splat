@@ -281,10 +281,18 @@ pub(crate) fn render(
     }
     let row_keys = keys.clone();
     let entity = cx.entity();
-    let draw = move |row: usize, _: &mut gpui::Window, app: &mut gpui::App| {
+    let draw = move |row: usize, window: &mut gpui::Window, app: &mut gpui::App| {
         entity.update(app, |root, cx| {
             let previous = row.checked_sub(1).map(|before| rows[before]);
-            row_element(root, rows[row], previous, (&row_keys, row), &marks, cx)
+            row_element(
+                root,
+                rows[row],
+                previous,
+                (&row_keys, row),
+                &marks,
+                window,
+                cx,
+            )
         })
     };
     let list = keys.measured("timeline-list", "Events", root, &scroll, draw, cx);
@@ -729,8 +737,15 @@ fn session_label(root: &SplatRoot, event: &Event) -> Option<String> {
 const SHORT_CONTEXT: usize = crate::matching::MATCH_LINE_WIDTH / 3;
 
 /// Keep the day and the match together. The context on either side gives way at its far end.
-fn search_line(day: Option<String>, hit: Passage) -> gpui::Div {
+fn search_line(day: Option<String>, hit: Passage, window: &Window) -> gpui::Div {
     let line = |words: &str| kit::text::one_line(Type::Body, colors().text, words.to_owned());
+    // Share spare room equally. A short side gives the other all the room it does not use.
+    let context = |label: gpui::Div, words: &str| {
+        label
+            .flex_1()
+            .min_w_0()
+            .max_w(kit::measure::width(window, Type::Body, words))
+    };
     let before = &hit.words[..hit.found.start];
     let end = if hit.words.len() - hit.found.end <= SHORT_CONTEXT {
         hit.words.len()
@@ -739,15 +754,12 @@ fn search_line(day: Option<String>, hit: Passage) -> gpui::Div {
     };
     let found = &hit.words[hit.found.start..end];
     let after = &hit.words[end..];
+    let lead = kit::text::path_line(Type::Body, colors().text, before.to_owned()).text_right();
     let words = kit::h_flex()
         .min_w_0()
-        .child(
-            kit::text::path_line(Type::Body, colors().text, before.to_owned())
-                .min_w_0()
-                .text_right(),
-        )
+        .child(context(lead, before))
         .child(line(found).flex_none().max_w_full())
-        .children((!after.is_empty()).then(|| line(after).min_w_0()));
+        .children((!after.is_empty()).then(|| context(line(after), after)));
     kit::h_flex()
         .max_w_full()
         .children(day.map(|day| line(&day).flex_none()))
@@ -755,7 +767,7 @@ fn search_line(day: Option<String>, hit: Passage) -> gpui::Div {
 }
 
 /// A search hit takes precedence over the opening line of an event.
-fn preview(root: &SplatRoot, at: usize) -> Option<AnyElement> {
+fn preview(root: &SplatRoot, at: usize, window: &Window) -> Option<AnyElement> {
     let book = &root.app.timeline;
     let event = &book.events()[at];
     let hit = root
@@ -764,14 +776,14 @@ fn preview(root: &SplatRoot, at: usize) -> Option<AnyElement> {
         .passage(book, at)
         .map(|(_, line)| line);
     let links = |line: &str| line.contains("[[") || line.contains("](");
-    let matching = hit.is_some();
+    let matching = hit.as_ref().is_some_and(|hit| !hit.found.is_empty());
     let shown;
     let line = match hit {
         Some(hit) => {
             let day = hit.day.map(|day| format!("Day {day} · "));
             // With a short lead the ordinary label already keeps the match in view.
             if hit.found.start > SHORT_CONTEXT && !links(&hit.words) {
-                return Some(search_line(day, hit).into_any_element());
+                return Some(search_line(day, hit, window).into_any_element());
             }
             shown = day.unwrap_or_default() + &hit.words;
             shown.as_str()
@@ -789,8 +801,7 @@ fn preview(root: &SplatRoot, at: usize) -> Option<AnyElement> {
     if links(line) {
         let key = ElementId::Name(format!("timeline-note-{}", event.id).into());
         let text = match line.char_indices().nth(180) {
-            // A search result already has a limit on each side of the match.
-            // Cutting it here could hide the match after a link.
+            // A day alone needs only the usual preview. A word can match after the link.
             Some((end, _)) if !matching => {
                 let preview = &line[..end];
                 let wiki = preview.rsplit_once("[[");
@@ -826,6 +837,7 @@ fn row_element(
     previous: Option<usize>,
     (keys, row): (&kit::Keys<SplatRoot>, usize),
     marks: &Marks,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> kit::list::Item {
     let c = colors();
@@ -941,7 +953,7 @@ fn row_element(
         .items_start()
         .child(first)
         .children(wrong)
-        .children(preview(root, at))
+        .children(preview(root, at, window))
         .children(marks.links(root, at, cx).into_iter().map(control));
     let key = ElementId::Name(format!("timeline-row-{id}").into());
     let element = kit::Row::new(key, name.join(" · "))
