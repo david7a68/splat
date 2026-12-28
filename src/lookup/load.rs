@@ -438,6 +438,7 @@ impl ContentIndex {
             images: Arc::new(images),
             canvases: Arc::new(Canvases::new(canvases)),
             spelling,
+            broken_paths: Arc::new(BrokenPaths::new(&broken_world)),
             broken_world: Arc::new(broken_world),
             session_names: Arc::new(session_names),
             ..Default::default()
@@ -969,7 +970,12 @@ impl ContentIndex {
             self.connect(Some(before), Some(&pages));
             return Some(self);
         }
-        self.change = Some((before.generation, WorldChange::Added(at)));
+        let sources = pages
+            .iter()
+            .copied()
+            .filter(|&page| page != at && self.items[page].in_world())
+            .collect();
+        self.change = Some((before.generation, WorldChange::Added { at, sources }));
         self.changed_links = Some((before.link_generation, Arc::new(names)));
         if !self.items[at]
             .entry
@@ -1098,7 +1104,7 @@ impl ContentIndex {
                 || !splat::content::is_note_file(std::path::Path::new(path))
                 || splat::character::campaign_package::in_folder(path)
                 || path.split('/').any(|part| part.starts_with('.'))
-                || self.broken_world.iter().any(|(broken, _)| broken == path)
+                || self.broken_paths.position(path).is_some()
                 || self.session_names.contains_key(&stem)
                 || self
                     .named_items(&stem)

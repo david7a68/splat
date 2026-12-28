@@ -1599,7 +1599,7 @@ pub fn entry_path_problem(index: &ContentIndex, relative: &str) -> Option<String
     if let Some(problem) = invalid_entry_path(relative, campaign, folder) {
         return Some(problem);
     }
-    let unread = index.broken_world.iter().any(|(path, _)| path == relative);
+    let unread = index.broken_paths.position(relative).is_some();
     if let Err(why) = index.other_campaigns.check_destination(relative) {
         return Some(why);
     }

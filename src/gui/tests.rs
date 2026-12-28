@@ -195,7 +195,8 @@ fn one_outside_body_edit_keeps_the_catalogues() {
 /// A link creates a plain note while the catalogue readers are warm.
 #[test]
 fn creating_a_plain_link_keeps_the_catalogues() {
-    use crate::content::work::{Reads, reads_in};
+    use crate::content::work::{EntryWork, Reads, entry_work_done, reads_in};
+    use crate::gui::kit::key_list::take_visits;
     use crate::library::OwnerKey;
     use std::fs;
 
@@ -242,7 +243,17 @@ fn creating_a_plain_link_keeps_the_catalogues() {
         shell.press(&"shift-left ".repeat(target.chars().count()));
         shell.press("ctrl-k");
         shell.expect_unclipped("Find a note");
+        let rows = || entry_work_done()[EntryWork::SearchRow as usize];
+        take_visits();
+        let before = rows();
+        let start = std::time::Instant::now();
         let create = reads_in(&root, || shell.press("enter"));
+        shell.settle();
+        let elapsed = start.elapsed();
+        let enter = (rows() - before, take_visits());
+        let before = rows();
+        let drawn = shell.drawn_words();
+        let redraw = (rows() - before, take_visits());
         assert!(campaign.path.join(path).is_file());
         shell.expect_index();
         let id = shell.read_app(|app| {
@@ -250,6 +261,17 @@ fn creating_a_plain_link_keeps_the_catalogues() {
             assert_eq!(index.world_pages().len(), count + 1);
             index.items[index.at_path(path).unwrap()].entry.id
         });
+        assert_eq!(shell.selected_world_note(), Some(host));
+        let row = shell.expect_unclipped(&format!("id:world-note-{}", id.as_u128() as u64));
+        assert!(
+            drawn
+                .iter()
+                .any(|(words, bounds)| words == target && row.contains(&bounds.center())),
+            "the new name is on its own row in Places"
+        );
+        if count == 20_000 {
+            shell.capture("world-link__added__1200x800");
+        }
         for name in [target, "Notes/Oren Vale"] {
             assert!(
                 warning(&mut shell, name)
@@ -258,10 +280,17 @@ fn creating_a_plain_link_keeps_the_catalogues() {
             );
         }
         assert_eq!(warning(&mut shell, "Low Tide"), None);
+        take_visits();
+        let before = rows();
         let save = reads_in(&root, || {
             shell.press("ctrl-s");
             shell.click("Search the world");
         });
+        shell.settle();
+        let saved = (rows() - before, take_visits());
+        eprintln!(
+            "Places at {count}, Enter {elapsed:?}: {enter:?}, next frame {redraw:?}, save {saved:?}"
+        );
         assert!(
             fs::read_to_string(campaign.path.join(source))
                 .unwrap()
@@ -329,12 +358,24 @@ fn creating_a_plain_link_keeps_the_catalogues() {
                 assert!(warning(&mut shell, name).is_some());
             }
         }
-        [create, save, library, campaign_read]
+        (
+            [create, save, library, campaign_read],
+            [enter, redraw, saved],
+        )
     });
+    let work = measured.map(|(_, work)| work);
+    let measured = measured.map(|(reads, _)| reads);
     assert_eq!(
         measured,
         [[Reads::default(); 4]; 2],
         "extra reads after creating a plain note in 128 and 20,000 World notes"
+    );
+    assert!(
+        work.iter()
+            .flatten()
+            .all(|&(rows, visits)| rows <= 128 && (1..=1024).contains(&visits))
+            && work.iter().all(|sample| sample[1].0 == 0),
+        "row selections and list visits for Enter, first redraw and save at 128 and 20,000 notes: {work:?}"
     );
 }
 

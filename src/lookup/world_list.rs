@@ -11,6 +11,50 @@ pub type WorldGroups = BTreeMap<GroupKey, Vec<(usize, usize)>>;
 /// The groups of a World list. Search results can stay in the index.
 pub type WorldList = BTreeMap<GroupKey, WorldRows>;
 
+/// Unreadable files in scan order. A search and a suggested new name use the same paths.
+#[derive(Default)]
+pub struct BrokenPaths {
+    names: matching::NameList,
+    positions: HashMap<String, usize>,
+    files: HashMap<String, usize>,
+}
+
+impl BrokenPaths {
+    pub(super) fn new(rows: &[(String, String)]) -> Self {
+        let names = matching::NameList::new(rows.iter().map(|(path, _)| path.as_str()));
+        let mut positions = HashMap::new();
+        let mut files = HashMap::new();
+        for (at, (path, _)) in rows.iter().enumerate() {
+            positions.entry(path.clone()).or_insert(at);
+            let [name, _] = file_keys(path);
+            files.entry(name).or_insert(at);
+        }
+        Self {
+            names,
+            positions,
+            files,
+        }
+    }
+
+    pub fn position(&self, path: &str) -> Option<usize> {
+        self.positions.get(path).copied()
+    }
+
+    pub fn matching(&self, search: &str) -> matching::Shown {
+        self.names
+            .holding_each(search.to_lowercase().split_whitespace())
+    }
+}
+
+impl ContentIndex {
+    /// The first unreadable file with this name, as in the repair list.
+    pub fn unread_with_file(&self, name: &str) -> Option<&str> {
+        let name = splat::content::links::fold(name);
+        let at = self.broken_paths.files.get(&name)?;
+        Some(&self.broken_world[*at].0)
+    }
+}
+
 type Masks = imbl::OrdMap<GroupKey, Arc<RoaringBitmap>>;
 
 #[derive(Default, Clone)]
@@ -85,20 +129,43 @@ impl Groups {
 
 /// A group from the World list. A search keeps the note numbers in
 /// name order. A tree or a chronology can supply its own order.
+#[derive(Clone)]
 pub struct WorldRows(WorldOrder);
 
+#[derive(Clone)]
 enum WorldOrder {
     Indexed(Ordered),
-    List(Vec<(usize, usize)>),
+    List(Arc<Vec<(usize, usize)>>),
+    /// A plain addition can enter this group without changing the place tree.
+    Unplaced(imbl::Vector<usize>),
 }
 
 impl From<Vec<(usize, usize)>> for WorldRows {
     fn from(rows: Vec<(usize, usize)>) -> Self {
-        Self(WorldOrder::List(rows))
+        Self(WorldOrder::List(Arc::new(rows)))
     }
 }
 
 impl WorldRows {
+    pub fn unplaced(index: &ContentIndex, mut notes: Vec<usize>) -> Self {
+        index.sort_positions(&mut notes);
+        Self(WorldOrder::Unplaced(notes.into_iter().collect()))
+    }
+
+    pub fn is_unplaced(&self) -> bool {
+        matches!(self.0, WorldOrder::Unplaced(_))
+    }
+
+    pub fn insert_unplaced(&mut self, index: &ContentIndex, at: usize) {
+        let WorldOrder::Unplaced(notes) = &mut self.0 else {
+            unreachable!("only the unplaced group can receive a plain note");
+        };
+        let row = notes
+            .binary_search_by(|&old| index.compare_items(old, at))
+            .expect_err("the new note has no earlier position");
+        notes.insert(row, at);
+    }
+
     /// A search can keep the measured rows of a group that still has the same notes
     /// in the same order. A new tree or stage has to supply its rows again.
     pub fn keeps_order(&self, other: &Self) -> bool {
@@ -109,6 +176,7 @@ impl WorldRows {
         match &self.0 {
             WorldOrder::Indexed(rows) => rows.len(),
             WorldOrder::List(rows) => rows.len(),
+            WorldOrder::Unplaced(rows) => rows.len(),
         }
     }
 
@@ -120,13 +188,17 @@ impl WorldRows {
         match &self.0 {
             WorldOrder::Indexed(rows) => Some((rows.get(row)? as usize, 0)),
             WorldOrder::List(rows) => rows.get(row).copied(),
+            WorldOrder::Unplaced(rows) => Some((*rows.get(row)?, 0)),
         }
     }
 
-    pub fn row_of(&self, at: usize) -> Option<usize> {
+    pub fn row_of(&self, index: &ContentIndex, at: usize) -> Option<usize> {
         match &self.0 {
             WorldOrder::Indexed(rows) => rows.row_of(number(at)),
             WorldOrder::List(rows) => rows.iter().position(|&(note, _)| note == at),
+            WorldOrder::Unplaced(rows) => rows
+                .binary_search_by(|&note| index.compare_items(note, at))
+                .ok(),
         }
     }
 
@@ -134,6 +206,7 @@ impl WorldRows {
         match &self.0 {
             WorldOrder::Indexed(rows) => rows.first_in(of),
             WorldOrder::List(rows) => rows.iter().position(|&(note, _)| of.contains(number(note))),
+            WorldOrder::Unplaced(rows) => rows.iter().position(|&note| of.contains(number(note))),
         }
     }
 }
@@ -167,7 +240,8 @@ impl ContentIndex {
             .map(|(key, rows)| {
                 let rows = match rows.0 {
                     WorldOrder::Indexed(rows) => rows.positions().map(|at| (at, 0)).collect(),
-                    WorldOrder::List(rows) => rows,
+                    WorldOrder::List(rows) => Arc::unwrap_or_clone(rows),
+                    WorldOrder::Unplaced(rows) => rows.into_iter().map(|at| (at, 0)).collect(),
                 };
                 (key, rows)
             })

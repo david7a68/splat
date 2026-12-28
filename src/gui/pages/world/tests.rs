@@ -1006,6 +1006,35 @@ fn world_location_folds_keep_the_list_in_place() {
     shell.wait(std::time::Duration::from_millis(150));
     assert_eq!(shell.selected_world_note(), Some(child));
     shell.capture("world-location-folds__keeper__1200x800");
+
+    // The first unplaced note gives the tree a heading. It must not move an open child.
+    let campaign = shell.campaign();
+    let add = |shell: &mut Shell, name: &str| {
+        let path = format!("Notes/{name}.md");
+        let generation = shell.index_generation().unwrap();
+        outside::create(
+            campaign.path.join(&path),
+            format!("A ship docks at {name}.\n"),
+        )
+        .unwrap();
+        shell.update_app(|app| {
+            app.lookup
+                .files_written(crate::lookup::Changed::note(campaign.id, &path))
+        });
+        shell.settle();
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let at = index.at_path(&path).unwrap();
+            assert_eq!(index.added_since(generation), Some(at));
+            index.items[at].entry.id
+        })
+    };
+    let old = shell.expect_unclipped(&keeper).top();
+    let ten = add(&mut shell, "Pier 10");
+    assert_eq!(shell.expect_unclipped(&keeper).top(), old);
+    assert_eq!(shell.selected_world_note(), Some(child));
+    shell.expect_accessible_focus(&keeper);
+
     shell.press("left enter");
     assert_eq!(shell.selected_world_note(), Some(selected));
     shell.expect_no_target("Keyboard row", "Enter goes into the reader");
@@ -1020,6 +1049,36 @@ fn world_location_folds_keep_the_list_in_place() {
         Some(selected),
         "a new search cancels the step"
     );
+
+    shell.replace_in("Search the world", "");
+    scroll(&mut shell, -420.);
+    let fold = "id:world-fold-2-No place";
+    shell.click(fold);
+    let two = add(&mut shell, "Pier 2");
+    scroll(&mut shell, -420.);
+    assert!(!row_shown(&mut shell, "Pier 10"));
+    assert!(!row_shown(&mut shell, "Pier 2"));
+    shell.expect_unclipped(Query::from("No place 2").role(gpui::Role::Button));
+    shell.click(fold);
+    scroll(&mut shell, -420.);
+    let row = |id: Uuid| format!("id:world-note-{}", id.as_u128() as u64);
+    let second = shell.expect_unclipped(&row(two));
+    let tenth = shell.expect_unclipped(&row(ten));
+    assert!(second.top() < tenth.top(), "Pier 2 precedes Pier 10");
+    shell.click_starting("Pier 2 ·");
+    shell.expect_world_note(two, "an inserted row opens its own note");
+    shell.expect_words("A ship docks at Pier 2.");
+    let one = add(&mut shell, "Pier 1");
+    shell.expect_world_note(two, "a new row above the selection keeps its note");
+    scroll(&mut shell, -420.);
+    let first = shell.expect_unclipped(&row(one));
+    let second = shell.expect_unclipped(&row(two));
+    assert!(first.top() < second.top());
+    shell.expect_words("A ship docks at Pier 2.");
+    shell.capture("world-location-folds__unplaced__1200x800");
+    scroll(&mut shell, 420.);
+    shell.expect_unclipped("Expand Town 02");
+    assert!(!row_shown(&mut shell, "Keeper 02"));
 }
 
 /// The groups of the list when it is too narrow for their row.
@@ -3496,6 +3555,84 @@ fn world_broken_note_repair() {
     shell.expect_words("Repair drafts");
     shell.expect_unclipped("Road.md · Unsaved repair");
     shell.capture_layout("world-only-repair");
+
+    // Keep this draft while the list has many files to repair and one readable note.
+    use crate::gui::kit::key_list::take_visits;
+    use splat_content::matching::{NAMES_TESTED, POSTINGS_READ};
+    let visits = || take_visits() + NAMES_TESTED.replace(0) + POSTINGS_READ.replace(0);
+    let mut previous = 0;
+    let costs = [(200, 960., 640.), (2_000, 1200., 800.)].map(|(count, width, height)| {
+        shell.resize(width, height);
+        let path = "Ferry crossing.md";
+        let note = shell.flat_note(path, "splat_type: location", "At the quay.\n");
+        for n in previous..count {
+            let file = campaign.path.join(format!("Harbour/Ferry {n:04}.md"));
+            outside::create(file, "---\nsplat_kind: [\n---\n").unwrap();
+        }
+        previous = count;
+        shell.open_note(note);
+        shell.replace_in("Search the world", "");
+        let heading = format!("Cannot be read {}", crate::design::count(count, "", ""));
+        let first = "Harbour/Ferry 0000.md · ";
+        let mut costs = Vec::new();
+        for (word, status) in [("", "Open"), ("f", "Shut"), ("e", "Locked")] {
+            if !word.is_empty() {
+                visits();
+                shell.insert_text(word);
+                shell.settle();
+                costs.push(visits());
+            }
+            shell.expect_target(&heading, "each unreadable file has a row");
+            let row = shell.target_starting(first);
+            let top = shell.expect_unclipped(&row).top();
+            costs.push(shell.sample_frames(1, visits).1);
+            let generation = shell.index_generation().unwrap();
+            let fields = format!("splat_type: location\nsplat_status: {status}");
+            shell.flat_note(path, &fields, "At the quay.\n");
+            visits();
+            shell.update_app(|app| {
+                app.lookup
+                    .files_written(crate::lookup::Changed::note(campaign.id, path));
+            });
+            shell.settle();
+            costs.push(visits());
+            shell.read_app(|app| {
+                let index = app.lookup.index().unwrap();
+                assert_eq!(
+                    index.changed_since(generation),
+                    Some([index.at_path(path).unwrap()].as_slice())
+                );
+            });
+            assert!(shell.target_starting("Ferry crossing · ").contains(status));
+            assert_eq!(shell.expect_unclipped(&row).top(), top);
+        }
+        assert_eq!(shell.read_app(|app| app.world_page.at.search.clone()), "fe");
+        shell.capture(&format!("world-repair-search__{count}__{width}x{height}"));
+
+        // A partial name and a folder find the same file regardless of case or word order.
+        shell.replace_in("Search the world", "RY 0003 HAR");
+        shell.expect_target("Cannot be read 1", "only one file matches");
+        let here = "Harbour/Ferry 0003.md";
+        let row = shell.target_starting(&format!("{here} · "));
+        shell.expect_unclipped(&row);
+        shell.press("enter");
+        assert!(shell.read_app(|app| app.world_page.repair_open(here)));
+        shell.click("Close note");
+        shell.replace_in("Search the world", "Ferry 0003");
+        shell.expect_no_target("Create “Ferry 0003”…", "this name belongs to a repair");
+        shell.replace_in("Search the world", "Missing");
+        shell.expect_words("Repair drafts");
+        shell.click("Road.md · Unsaved repair");
+        assert!(shell.read_app(|app| app.world_page.repair_open("Road.md")));
+        shell.click("Close note");
+        shell.expect_unclipped("Road.md · Unsaved repair");
+        eprintln!("World repair visits at {count} files: {costs:?}");
+        costs
+    });
+    assert!(
+        costs.iter().flatten().all(|n| (1..=512).contains(n)),
+        "quiet frame, search and save visits at 200 and 2,000 repairs: {costs:?}"
+    );
 }
 
 /// What a picker answers to a typed name.
