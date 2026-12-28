@@ -14,7 +14,7 @@ use splat_session_records::rewards::{Rewards as Found, checked_rewards};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 use uuid::Uuid;
 
-const NOT_READ: &str = "Splat cannot read this fight’s run, so its rewards are not known.";
+const NOT_READ: &str = "Splat cannot read the saved fight, so its rewards are not known.";
 
 /// The note that takes the rewards, and the fight's event.
 type Owner = (Uuid, String);

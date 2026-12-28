@@ -66,11 +66,11 @@ pub(crate) fn resolve_run(
     match found.as_slice() {
         [path] => Ok(path.clone()),
         [] => Err(FindRunFault::File(format!(
-            "Run {id} was not found in {}.",
+            "Splat found no readable file for fight {id} in {}. Put the file back, repair it or restore it from a backup. Then press F5.",
             directory.display()
         ))),
         _ => Err(FindRunFault::File(format!(
-            "Several files use run {id}: {}. {KEEP_ONE_SAVE}",
+            "Several files use fight ID {id}: {}. {KEEP_ONE_SAVE}",
             found
                 .iter()
                 .map(|path| known.display_path(path))
