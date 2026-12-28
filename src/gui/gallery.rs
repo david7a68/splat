@@ -498,7 +498,15 @@ fn controls<V: Host>(
                 },
                 cx,
             )
-            .create_as(|_, words| Ok(format!("{words} copy")))
+            .create_as(|_, words| {
+                use kit::picker::Proposal;
+                // Type “Bridge” to see the reason beside the two Bridge Ambush choices.
+                if words.eq_ignore_ascii_case("Bridge") {
+                    Proposal::Blocked("A group is named Bridge copy. Type another name.".into())
+                } else {
+                    Proposal::Create(format!("{words} copy"))
+                }
+            })
             .stacked()
         },
     );

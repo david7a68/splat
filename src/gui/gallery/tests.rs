@@ -60,7 +60,12 @@ fn gallery_layouts() {
         shell.click("id:g-add-fight-button");
         shell.expect_unclipped("Find a fight to copy");
         shell.capture_layout("gallery-hosted-picker");
-        shell.type_text("Bridge Ambush");
+        shell.type_text("Bridge");
+        shell.expect_contains("A group is named Bridge copy. Type another name.");
+        shell.expect_unclipped("Bridge Ambush · Encounters/North");
+        shell.expect_unclipped("Bridge Ambush · Encounters/South");
+        shell.capture_layout("gallery-hosted-picker-taken");
+        shell.type_text(" Ambush");
         let create = "Create “Bridge Ambush copy” · Encounters/Bridge Ambush copy.md";
         shell.expect_unclipped(create);
         shell.click(create);

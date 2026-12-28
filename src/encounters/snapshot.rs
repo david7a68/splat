@@ -386,10 +386,19 @@ impl Snapshot {
         let own =
             own.filter(|e| e.private && e.owner == campaign.id && e.entry.kind == "encounter");
         let templates: Vec<_> = own.map(|e| snapshot.template(&e.entry, None)).collect();
-        snapshot.encounter_names = NameIndex::new(templates.iter().map(|t| (t.id, &*t.name)));
+        let ready = templates.iter().map(|t| (t.id, &*t.name));
+        let copies = snapshot.claimed_fights().map(|e| (e.id, &*e.name));
+        snapshot.encounter_names = NameIndex::new(ready.chain(copies));
         snapshot.templates = Templates::new(templates);
         snapshot.read_groups(campaign.id);
         Ok(snapshot)
+    }
+
+    /// These files still appear in the plan and hold their names until the DM resolves the copy.
+    pub(super) fn claimed_fights(&self) -> impl Iterator<Item = &Entry> {
+        self.catalogue
+            .claimed(&["encounter"])
+            .map(|copy| &copy.entry)
     }
 
     /// The list row and the preview of an encounter, from its file or from a draft just saved.

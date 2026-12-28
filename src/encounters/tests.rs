@@ -2981,6 +2981,24 @@ fn the_plan_reserves_fight_and_group_names_before_the_next_read() {
         desk.page.add_creature(Roster::Group, scout, true);
         desk.saves();
     }
+    // Sync left two copies with one id. The old path is free, but the name is still taken.
+    let original = "Encounters/Toll House.md";
+    let words = desk.text(original);
+    desk.rename(original, "North.md");
+    desk.write("South.md", &words);
+    desk.read();
+    assert_eq!(desk.page.plan_fights().len(), 2);
+    let made = desk.page.make_named("Toll House");
+    assert_eq!(
+        made.unwrap_err(),
+        "An encounter or a group is named Toll House. Type another name."
+    );
+    desk.read();
+    assert_eq!(desk.page.plan_fights().len(), 2);
+    assert_eq!(desk.page.next_group_name("toll house"), "toll house 4");
+    assert!(!desk.holds(original));
+    assert_eq!(desk.text("North.md"), words);
+    assert_eq!(desk.text("South.md"), words);
     let mut desk = Desk::arena();
     let rivals = desk.group().id;
     desk.page.set_owner(rivals, None);
