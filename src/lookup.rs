@@ -33,6 +33,8 @@ pub mod filters;
 mod load;
 #[path = "lookup/panel_view.rs"]
 pub mod panel_view;
+#[path = "lookup/places.rs"]
+mod places;
 #[path = "lookup/rule_links.rs"]
 mod rule_links;
 #[path = "lookup/search.rs"]
@@ -402,7 +404,7 @@ pub struct ContentIndex {
     residents: imbl::HashMap<Uuid, Vec<usize>>,
     pub(crate) relationships: world::related::Relationships,
     /// The place that each note is in.
-    parents: Arc<HashMap<usize, usize>>,
+    parents: Arc<places::Parents>,
     /// Each file and its stamp before it was read.
     files_seen: imbl::OrdMap<PathBuf, world::Stamp>,
     /// Sorted so a reader or an edit can find one file's warnings.
@@ -1502,7 +1504,7 @@ impl ContentIndex {
     }
 
     pub fn place_of(&self, id: Uuid) -> Option<usize> {
-        self.parents.get(&self.position(id)?).copied()
+        self.parents.of(self.position(id)?)
     }
 
     pub fn place_choices(&self, id: Uuid) -> Vec<usize> {
@@ -1550,35 +1552,29 @@ impl ContentIndex {
         self.named_items(words).nth(1).is_some()
     }
 
-    /// The places from a note back to itself, when each is in the next.
-    fn place_loop(&self, id: Uuid) -> Option<Vec<usize>> {
-        let mut path = vec![self.position(id)?];
-        loop {
-            let next = *self.parents.get(path.last()?)?;
-            if path.contains(&next) {
-                return (next == path[0]).then_some(path);
-            }
-            path.push(next);
-        }
-    }
-
     /// The places that hold this one, the nearest first. In a loop, each of them one time.
     pub(crate) fn places_above(&self, place: usize) -> Vec<usize> {
         let mut above = Vec::new();
-        let mut next = self.parents.get(&place);
-        while let Some(&at) = next.filter(|at| !above.contains(*at)) {
+        let mut seen = HashSet::new();
+        let mut next = self.parents.of(place);
+        while let Some(at) = next.filter(|&at| seen.insert(at)) {
             above.push(at);
-            next = self.parents.get(&at);
+            next = self.parents.of(at);
         }
         above
     }
 
     pub fn in_place_loop(&self, id: Uuid) -> bool {
-        self.place_loop(id).is_some()
+        self.position(id).is_some_and(|at| self.parents.in_loop(at))
     }
 
     pub(crate) fn place_loop_words(&self, id: Uuid) -> Option<String> {
-        let notes = self.place_loop(id)?;
+        let at = self.position(id)?;
+        if !self.parents.in_loop(at) {
+            return None;
+        }
+        let mut notes = self.places_above(at);
+        notes.rotate_right(1);
         let name = |turn: usize| &self.items[notes[turn % notes.len()]].entry.name;
         let parts: Vec<String> = (0..notes.len())
             .map(|turn| format!("{} is in {}", name(turn), name(turn + 1)))
@@ -2084,25 +2080,7 @@ impl ContentIndex {
     }
 
     pub fn location_tree(&self, locations: &[usize]) -> Vec<(usize, usize)> {
-        let present: HashSet<usize> = locations.iter().copied().collect();
-        let mut children = BTreeMap::<Option<usize>, Vec<usize>>::new();
-        for &at in locations {
-            let parent = self.parents.get(&at).copied().filter(|parent| {
-                present.contains(parent) && !self.in_place_loop(self.items[at].entry.id)
-            });
-            children.entry(parent).or_default().push(at);
-        }
-        let mut rows = Vec::with_capacity(locations.len());
-        let mut stack = vec![(None, 0)];
-        while let Some((parent, depth)) = stack.pop() {
-            if let Some(at) = parent {
-                rows.push((at, depth - 1));
-            }
-            if let Some(group) = children.remove(&parent) {
-                stack.extend(group.into_iter().rev().map(|at| (Some(at), depth + 1)));
-            }
-        }
-        rows
+        self.parents.location_tree(locations)
     }
 
     pub fn has_contents(&self, id: Uuid) -> bool {

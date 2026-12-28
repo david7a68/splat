@@ -98,6 +98,34 @@ impl Ordered {
         Arc::ptr_eq(&self.order.0, &other.order.0) && self.found == other.found
     }
 
+    pub fn members(&self) -> &RoaringBitmap {
+        &self.found
+    }
+
+    /// Split siblings in display order, even after a move or addition.
+    pub fn halves(&self) -> [Self; 2] {
+        let mid = self.len() / 2;
+        let left = if self.spans.is_empty() {
+            let mut prefix = self.found.clone();
+            prefix.remove_biggest((self.len() - mid) as u64);
+            prefix
+        } else {
+            let mut prefix = RoaringBitmap::new();
+            for (from, span) in &self.spans {
+                if *from >= mid {
+                    break;
+                }
+                let first = self.found.select(span.start as u32).expect("a span");
+                let last = span.start + span.len().min(mid - from) - 1;
+                let last = self.found.select(last as u32).expect("a span");
+                prefix.insert_range(first..=last);
+            }
+            prefix & &self.found
+        };
+        let right = &self.found - &left;
+        [self.order.select(left), self.order.select(right)]
+    }
+
     pub fn len(&self) -> usize {
         self.found.len() as usize
     }
@@ -122,6 +150,15 @@ impl Ordered {
     /// Read a whole group in display order, without selecting each row from the start.
     pub fn numbers(&self) -> impl Iterator<Item = u32> {
         self.order.runs().flat_map(|run| self.found.range(run))
+    }
+
+    /// Visit all results in one pass. Keep the same row count as a direct read.
+    pub fn all_positions(&self) -> impl Iterator<Item = usize> {
+        self.numbers().map(|at| {
+            #[cfg(any(test, feature = "test-support"))]
+            crate::content::work::entry_work(crate::content::work::EntryWork::SearchRow);
+            at as usize
+        })
     }
 
     pub fn positions(self) -> impl Iterator<Item = usize> {

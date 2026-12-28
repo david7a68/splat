@@ -135,6 +135,7 @@ pub struct WorldRows(WorldOrder);
 #[derive(Clone)]
 enum WorldOrder {
     Indexed(Ordered),
+    Tree(Arc<places::Tree>),
     List(Arc<Vec<(usize, usize)>>),
     /// A plain addition can enter this group without changing the place tree.
     Unplaced(imbl::Vector<usize>),
@@ -169,12 +170,17 @@ impl WorldRows {
     /// A search can keep the measured rows of a group that still has the same notes
     /// in the same order. A new tree or stage has to supply its rows again.
     pub fn keeps_order(&self, other: &Self) -> bool {
-        matches!((&self.0, &other.0), (WorldOrder::Indexed(a), WorldOrder::Indexed(b)) if a.same_rows(b))
+        match (&self.0, &other.0) {
+            (WorldOrder::Indexed(a), WorldOrder::Indexed(b)) => a.same_rows(b),
+            (WorldOrder::Tree(a), WorldOrder::Tree(b)) => a.same_rows(b),
+            _ => false,
+        }
     }
 
     pub fn len(&self) -> usize {
         match &self.0 {
             WorldOrder::Indexed(rows) => rows.len(),
+            WorldOrder::Tree(rows) => rows.len(),
             WorldOrder::List(rows) => rows.len(),
             WorldOrder::Unplaced(rows) => rows.len(),
         }
@@ -184,9 +190,21 @@ impl WorldRows {
         self.len() == 0
     }
 
+    /// A caller reading the whole group should walk a deep tree once
+    /// instead of following the path from its root for every row.
+    pub fn all_rows(&self) -> Box<dyn Iterator<Item = (usize, usize)> + '_> {
+        match &self.0 {
+            WorldOrder::Indexed(rows) => Box::new(rows.all_positions().map(|at| (at, 0))),
+            WorldOrder::Tree(tree) => Box::new(tree.all().into_iter()),
+            WorldOrder::List(rows) => Box::new(rows.iter().copied()),
+            WorldOrder::Unplaced(rows) => Box::new(rows.iter().map(|&at| (at, 0))),
+        }
+    }
+
     pub fn get(&self, row: usize) -> Option<(usize, usize)> {
         match &self.0 {
             WorldOrder::Indexed(rows) => Some((rows.get(row)? as usize, 0)),
+            WorldOrder::Tree(rows) => rows.get(row),
             WorldOrder::List(rows) => rows.get(row).copied(),
             WorldOrder::Unplaced(rows) => Some((*rows.get(row)?, 0)),
         }
@@ -195,6 +213,7 @@ impl WorldRows {
     pub fn row_of(&self, index: &ContentIndex, at: usize) -> Option<usize> {
         match &self.0 {
             WorldOrder::Indexed(rows) => rows.row_of(number(at)),
+            WorldOrder::Tree(rows) => rows.row_of(at),
             WorldOrder::List(rows) => rows.iter().position(|&(note, _)| note == at),
             WorldOrder::Unplaced(rows) => rows
                 .binary_search_by(|&note| index.compare_items(note, at))
@@ -205,6 +224,7 @@ impl WorldRows {
     pub fn first_in(&self, of: &RoaringBitmap) -> Option<usize> {
         match &self.0 {
             WorldOrder::Indexed(rows) => rows.first_in(of),
+            WorldOrder::Tree(rows) => rows.first_in(of),
             WorldOrder::List(rows) => rows.iter().position(|&(note, _)| of.contains(number(note))),
             WorldOrder::Unplaced(rows) => rows.iter().position(|&note| of.contains(number(note))),
         }
@@ -239,7 +259,8 @@ impl ContentIndex {
             .into_iter()
             .map(|(key, rows)| {
                 let rows = match rows.0 {
-                    WorldOrder::Indexed(rows) => rows.positions().map(|at| (at, 0)).collect(),
+                    WorldOrder::Indexed(rows) => rows.all_positions().map(|at| (at, 0)).collect(),
+                    WorldOrder::Tree(tree) => tree.all(),
                     WorldOrder::List(rows) => Arc::unwrap_or_clone(rows),
                     WorldOrder::Unplaced(rows) => rows.into_iter().map(|at| (at, 0)).collect(),
                 };
@@ -266,11 +287,12 @@ impl ContentIndex {
             if found.is_empty() {
                 continue;
             }
-            let tree = key.0 == 1 && !self.parents.is_empty();
             let history = key.0 == 2 && key.1 == HISTORY;
-            let rows = if tree {
-                let places: Vec<_> = self.tables.by_name.select(found).positions().collect();
-                WorldRows::from(self.location_tree(&places))
+            let rows = if key.0 == 1
+                && let Some(tree) =
+                    places::Tree::select(&self.parents, &self.tables.by_name, &found)
+            {
+                WorldRows(WorldOrder::Tree(Arc::new(tree)))
             } else if history {
                 let dates = self.world_order.dates.get_or_init(|| {
                     let mut events: Vec<_> = group.iter().collect();
