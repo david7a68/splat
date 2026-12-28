@@ -5851,6 +5851,46 @@ fn the_words_of_crossing_arrows_choose_their_own_editor() {
             shell.expect_words("Owes");
             assert!(!shell.shows_text("Goes home?"), "hover moved to Owes");
             assert_eq!(read(&mut shell, BOARD), original);
+
+            // Only the two margins overlap on the way to the question mark.
+            let mut margins = doc.clone();
+            margins["nodes"][0]["x"] = json!(140);
+            margins["nodes"][1]["x"] = json!(140);
+            margins["nodes"][1]["y"] = json!(200);
+            margins["nodes"][2]["y"] = json!(80);
+            margins["nodes"][3]["y"] = json!(80);
+            let margins = margins.to_string();
+            write(&mut shell, BOARD, &margins);
+            shell.focus_window_again();
+            let middle = shell.expect_unclipped(short).center();
+            let start = middle - point(px(0.), px(13.));
+            let margin = middle + point(px(10.), px(-10.));
+            let end = middle + point(px(30.), px(-4.));
+            hover(&mut shell, start);
+            for (arrow, words) in [home, owes] {
+                assert!(shell.expect_unclipped(arrow).contains(&margin));
+                assert!(!shell.expect_text(words.into()).contains(&margin));
+            }
+            assert!(shell.expect_text("Goes home?".into()).contains(&end));
+            hover(&mut shell, margin);
+            shell.capture_step(&format!("{host}-canvas__margin-{order}"));
+            assert!(
+                shell.shows_text("Goes home?"),
+                "lost the label in the shared margin"
+            );
+            hover(&mut shell, end);
+            shell.expect_words("Goes home?");
+            shell.click_at(end);
+            shell.expect_focus(short);
+            shell.press("escape");
+            hover(&mut shell, start);
+            hover(&mut shell, margin);
+            shell.button_at(margin, gpui::MouseButton::Right, Default::default());
+            shell.click(Query::menu("Edit label"));
+            shell.press("ctrl-a ctrl-c");
+            shell.expect_clipboard("Goes home?", "the revealed arrow owns the shared margin");
+            shell.press("ctrl-escape shift-escape");
+            assert_eq!(read(&mut shell, BOARD), margins);
             doc["edges"].as_array_mut().unwrap().reverse();
         }
     }

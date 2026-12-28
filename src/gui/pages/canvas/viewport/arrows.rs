@@ -188,8 +188,14 @@ pub(super) struct Line {
     head: bool,
 }
 
+/// Hover and presses use the same revealed label in this frame.
+pub(super) struct Visible {
+    pub(super) lines: Vec<Line>,
+    revealed: Option<usize>,
+}
+
 impl Line {
-    pub(super) fn seen(&self, revision: Revision) -> Seen {
+    fn seen(&self, revision: Revision) -> Seen {
         let index = self.route.edge;
         Seen { revision, index }
     }
@@ -308,7 +314,7 @@ pub(super) fn visible(
     cards: &[Card],
     mouse: P,
     window: &Window,
-) -> (Rc<Vec<Line>>, Option<usize>) {
+) -> Rc<Visible> {
     let tab = root.pages.canvas.tab().unwrap();
     let board = &tab.board;
     let tree = layout
@@ -365,16 +371,16 @@ pub(super) fn visible(
     });
     lines.sort_unstable_by_key(|l| l.route.edge);
     place_labels(&mut lines, board, layout, cards, view);
-    let last = layout
+    let revealed = layout
         .hovered_arrow
         .take()
         .and_then(|edge| lines.binary_search_by_key(&edge, |l| l.route.edge).ok());
-    let mut revealed = None;
-    if view.contains(&mouse)
-        && let Some(i) = under_pointer(&lines, mouse, last)
-    {
-        let line = &mut lines[i];
-        if last == Some(i)
+    let mut arrows = Visible { lines, revealed };
+    let hover = view.contains(&mouse).then(|| arrows.hover(mouse)).flatten();
+    arrows.revealed = None;
+    if let Some(i) = hover {
+        let line = &mut arrows.lines[i];
+        if revealed == Some(i)
             || (line.show && line.label.contains(&mouse))
             || !cards
                 .iter()
@@ -384,11 +390,11 @@ pub(super) fn visible(
             line.show = !line.edge(board).label.is_empty();
             if line.show && !line.route.fits {
                 layout.hovered_arrow.set(Some(line.route.edge));
-                revealed = Some(i);
+                arrows.revealed = Some(i);
             }
         }
     }
-    (Rc::new(lines), revealed)
+    Rc::new(arrows)
 }
 
 fn stroke([a, p, q, b]: [P; 4], offset: P, tint: gpui::Hsla, head: bool, window: &mut Window) {
@@ -609,13 +615,9 @@ pub(super) fn handles(
     dots
 }
 
-pub(super) fn paint(
-    lines: Rc<Vec<Line>>,
-    revealed: Option<usize>,
-    drawing: bool,
-) -> impl IntoElement {
+pub(super) fn paint(arrows: Rc<Visible>, drawing: bool) -> impl IntoElement {
     kit::on_paint(move |bounds, window, _| {
-        for line in lines.iter() {
+        for line in &arrows.lines {
             let [p, q] = line.route.controls;
             let points = &line.route.points;
             stroke(
@@ -626,7 +628,7 @@ pub(super) fn paint(
                 window,
             );
         }
-        let hover = move |mouse| under_pointer(&lines, mouse - bounds.origin, revealed);
+        let hover = move |mouse| arrows.hover(mouse - bounds.origin);
         let was = hover(window.mouse_position());
         window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, _| {
             if phase.capture() && (drawing || hover(event.position) != was) {
@@ -780,57 +782,65 @@ impl Seen {
     }
 }
 
-/// A later target's transparent margin can cover words that are still visible.
-/// Check the painted labels from front to back before using a margin.
-fn label_at(lines: &[Line], at: P, revealed: Option<usize>) -> Option<usize> {
-    let mut margin = None;
-    for (i, line) in lines.iter().enumerate().rev() {
-        if (line.show || revealed == Some(i)) && line.label.contains(&at) {
-            if line.words().contains(&at) {
-                return Some(i);
+impl Visible {
+    /// Painted words win in draw order. Between two transparent margins,
+    /// keep the label the pointer revealed on its way to the words.
+    fn label_at(&self, at: P) -> Option<usize> {
+        let mut margin = None;
+        for (i, line) in self.lines.iter().enumerate().rev() {
+            let revealed = self.revealed == Some(i);
+            if (line.show || revealed) && line.label.contains(&at) {
+                if line.words().contains(&at) {
+                    return Some(i);
+                }
+                if revealed || margin.is_none() {
+                    margin = Some(i);
+                }
             }
-            margin.get_or_insert(i);
         }
+        margin
     }
-    margin
-}
 
-pub(super) fn hit(lines: &[Line], at: P) -> Option<usize> {
-    under_pointer(lines, at, None)
-}
-
-/// Only hover carries a revealed label across the gap. A real target there wins.
-fn under_pointer(lines: &[Line], at: P, revealed: Option<usize>) -> Option<usize> {
-    if let Some(i) = label_at(lines, at, revealed) {
-        return Some(i);
+    fn hit(&self, at: P) -> Option<usize> {
+        if let Some(i) = self.label_at(at) {
+            return Some(i);
+        }
+        self.lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| {
+                let distance = line.route.distance(at);
+                (distance <= 6. || line.curve_target().contains(&at)).then_some((i, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
     }
-    lines
-        .iter()
-        .enumerate()
-        .filter_map(|(i, line)| {
-            let distance = line.route.distance(at);
-            (distance <= 6. || line.curve_target().contains(&at)).then_some((i, distance))
-        })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(i, _)| i)
-        .or_else(|| {
-            revealed.filter(|&i| {
-                let line = &lines[i];
+
+    pub(super) fn pressed(&self, at: P, revision: Revision) -> Option<Seen> {
+        self.hit(at).map(|i| self.lines[i].seen(revision))
+    }
+
+    /// Only hover carries a revealed label across the gap. A real target there wins.
+    fn hover(&self, at: P) -> Option<usize> {
+        self.hit(at).or_else(|| {
+            self.revealed.filter(|&i| {
+                let line = &self.lines[i];
                 let middle = Rect::new(line.route.points[8], Default::default());
                 line.label.union(&middle).contains(&at)
             })
         })
+    }
 }
 
 pub(super) fn target(
     root: &mut SplatRoot,
-    lines: &Rc<Vec<Line>>,
+    arrows: &Rc<Visible>,
     index: usize,
     view: Rect,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<AnyElement>) {
-    let line = &lines[index];
+    let line = &arrows.lines[index];
     let board = page::board(root).unwrap();
     let revision = board.revision();
     let edge = line.edge(board);
@@ -904,7 +914,7 @@ pub(super) fn target(
     let Some(words) = words else {
         return (stop.into_any_element(), None);
     };
-    let lines = lines.clone();
+    let arrows = arrows.clone();
     let click = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
         let action = match event.button {
             MouseButton::Left => Action::press(event),
@@ -912,8 +922,8 @@ pub(super) fn target(
             _ => return,
         };
         let at = root.pages.canvas.viewport().point(event.position);
-        let chosen = label_at(&lines, at, None).unwrap_or(index);
-        lines[chosen].seen(revision).act(root, action, cx);
+        let chosen = arrows.label_at(at).unwrap_or(index);
+        arrows.lines[chosen].seen(revision).act(root, action, cx);
     });
     let label = at()
         .id(named("edge-label", &id))
