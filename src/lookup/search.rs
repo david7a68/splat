@@ -1002,8 +1002,7 @@ impl ContentIndex {
         answer.words(0)
     }
 
-    /// The entries and notes that a search finds, the best first.
-    pub fn search(&self, query: &str) -> Vec<usize> {
+    fn search_answer(&self, query: &str) -> Answer {
         let query = Query::parse(query);
         let asked = Asked::read(&query.text);
         let of = self.passing(&query, &Filter::default(), &asked.facts);
@@ -1012,7 +1011,19 @@ impl ContentIndex {
         let none = answer.typed.is_empty();
         self.shelf
             .look_close(&mut answer, &texts, of.as_ref(), none);
-        self.best(&answer, &self.tables.searched).collect()
+        answer
+    }
+
+    /// The checks keep notes in file order. They need the matches before any ranking.
+    pub(crate) fn search_set(&self, query: &str) -> RoaringBitmap {
+        let answer = self.search_answer(query);
+        (answer.typed | answer.close) & &self.tables.searched
+    }
+
+    /// The entries and notes that a search finds, the best first.
+    pub fn search(&self, query: &str) -> Vec<usize> {
+        self.best(&self.search_answer(query), &self.tables.searched)
+            .collect()
     }
 
     /// The same without the text of rules and creatures.

@@ -3,7 +3,9 @@ use super::{SplatRoot, act};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
-use crate::world::checks::{Checks, Findings, Found, Pages, Requested};
+use crate::world::checks::{
+    Checks, Found, FoundRows, Pages, ProblemRows, Requested, Shared, SharedKeys,
+};
 use crate::world::page::{
     AnswerDraft, PROBLEMS_INTRO, PROBLEMS_TITLE, TASKS_TITLE, Tick, View, WorldPage,
 };
@@ -18,132 +20,207 @@ use uuid::Uuid;
 /// The notes in one line of the things to check.
 const LINKS: usize = 6;
 
-enum Row {
+enum Row<'a> {
     Head(&'static str, &'static str),
-    /// The lines of one note.
-    Found(Arc<Vec<Found>>),
-    Request(Requested),
-    /// More notes with the link of the request above, from this one.
-    Repairs(Requested, usize),
-    /// Some notes, and the words that they share.
-    Notes(Option<String>, Pages),
+    Found(&'a FoundRows, usize),
+    Request(&'a Requested, usize),
+    Notes(Option<&'a str>, &'a Pages, usize),
 }
 
-impl Row {
-    fn lines(&self) -> &[Found] {
+enum Content {
+    Found(FoundRows),
+    Requests(Rc<ProblemRows>),
+    Notes(Pages),
+    Shared(SharedKeys, Shared),
+}
+
+impl Content {
+    fn len(&self) -> usize {
         match self {
-            Self::Found(lines) => lines,
-            _ => &[],
+            Self::Found(rows) => rows.len(),
+            Self::Requests(rows) => rows.request_count(),
+            Self::Notes(pages) => pages.len().div_ceil(LINKS),
+            Self::Shared(names, _) => names.len(),
         }
+    }
+
+    fn row(&self, at: usize) -> Option<Row<'_>> {
+        Some(match self {
+            Self::Found(rows) => Row::Found(rows, rows.page(at)?),
+            Self::Requests(rows) => {
+                let (wanted, part) = rows.request(at)?;
+                Row::Request(wanted, part)
+            }
+            Self::Notes(pages) => Row::Notes(None, pages, at * LINKS),
+            Self::Shared(names, groups) => {
+                let words = names.get(at)?;
+                Row::Notes(Some(words), &groups[words], 0)
+            }
+        })
     }
 }
 
-/// What the list shows: the index, and for questions their state and the search.
-type Key = (u64, Option<(bool, String)>);
+/// Keep section membership in the key. A note can be in two sections.
+struct Section {
+    start: usize,
+    title: &'static str,
+    help: &'static str,
+    content: Content,
+}
+
+struct Rows {
+    index: Arc<ContentIndex>,
+    sections: Vec<Section>,
+    len: usize,
+}
+
+impl Rows {
+    fn new(index: &Arc<ContentIndex>) -> Self {
+        Self {
+            index: index.clone(),
+            sections: Vec::new(),
+            len: 0,
+        }
+    }
+
+    fn add(&mut self, title: &'static str, help: &'static str, content: Content) {
+        let count = content.len();
+        if count > 0 {
+            let start = self.len + usize::from(!title.is_empty());
+            self.len = start + count;
+            self.sections.push(Section {
+                start,
+                title,
+                help,
+                content,
+            });
+        }
+    }
+
+    fn problems(&mut self, rows: Rc<ProblemRows>) {
+        let checks = self.index.world_checks.clone();
+        self.add(
+            "Dates outside events",
+            "A date in words belongs on an event’s note. An event has a date that Splat can put in order.",
+            Content::Found(checks.loose_dates.rows()),
+        );
+        self.add(
+            "Notes to write",
+            "These links have no note. The most requested note comes first.",
+            Content::Requests(rows.clone()),
+        );
+        self.add(
+            "No summary",
+            "Start each of these with one paragraph that says what the subject is. Lists and Lookup show it.",
+            Content::Notes(rows.no_summary.clone()),
+        );
+        self.add(
+            "Nothing points here",
+            "These notes have no links to or from other notes. They have no place or group.",
+            Content::Notes(rows.alone.clone()),
+        );
+        self.add(
+            "One name on two notes",
+            "A link to this name can point to more than one note. Give each note a distinct name.",
+            Content::Shared(rows.shared_names.clone(), checks.shared_names.clone()),
+        );
+        self.add(
+            "Said twice",
+            "The same sentence is on each of these notes. Keep it on the note of its subject.",
+            Content::Shared(rows.repeated.clone(), checks.repeated.clone()),
+        );
+    }
+
+    fn row(&self, at: usize) -> Option<(&'static str, Row<'_>)> {
+        kit::key_list::visit(1);
+        let section = self
+            .sections
+            .iter()
+            .find(|s| at < s.start + s.content.len())?;
+        let row = match at.checked_sub(section.start) {
+            None => Row::Head(section.title, section.help),
+            Some(offset) => section.content.row(offset)?,
+        };
+        Some((section.title, row))
+    }
+
+    fn key(&self, at: usize) -> Option<kit::RowKey> {
+        let (section, row) = self.row(at)?;
+        let key = match row {
+            Row::Head(title, _) => kit::RowKey::of(&title),
+            Row::Found(_, page) => kit::RowKey::of(&self.index.items[page].entry.id),
+            Row::Request((_, name), 0) => kit::RowKey::of(name),
+            Row::Request((_, name), part) => kit::RowKey::of(&(name, part * LINKS)),
+            Row::Notes(Some(words), _, _) => kit::RowKey::of(&words),
+            Row::Notes(None, on, from) => kit::RowKey::of(&self.index.items[on[from]].entry.id),
+        };
+        Some(kit::RowKey::of(&(section, key)))
+    }
+
+    fn moved(&self, old: &Self, at: usize) -> Option<usize> {
+        let (name, row) = old.row(at)?;
+        let section = self.sections.iter().find(|s| s.title == name)?;
+        let page = |place: usize| {
+            let entry = &old.index.items[place].entry;
+            match self.index.files_with_id(entry.id) {
+                [at] => Some(*at),
+                _ => self.index.at_file(entry.id, &entry.path),
+            }
+        };
+        let offset = match (&section.content, row) {
+            (_, Row::Head(..)) => return section.start.checked_sub(1),
+            (Content::Found(rows), Row::Found(_, on)) => rows.row_of(page(on)?)?,
+            (Content::Requests(rows), Row::Request((_, name), part)) => {
+                rows.request_row(name, part)?
+            }
+            (Content::Notes(pages), Row::Notes(None, on, from)) => {
+                let i = pages.binary_search(&page(on[from])?).ok()?;
+                (i % LINKS == 0).then_some(i / LINKS)?
+            }
+            (Content::Shared(names, _), Row::Notes(Some(words), ..)) => names
+                .binary_search_by(|name| name.as_str().cmp(words))
+                .ok()?,
+            _ => return None,
+        };
+        Some(section.start + offset)
+    }
+}
+
+/// The generation, the open or resolved filter, and the number of requests expanded.
+type Key = (u64, Option<(bool, String)>, usize);
 
 pub(super) struct List {
     key: Key,
-    rows: Rc<Vec<Row>>,
+    rows: Rc<Rows>,
     state: ListState,
 }
 
-fn found(rows: &mut Vec<Row>, findings: &Findings) {
-    rows.extend(findings.groups().cloned().map(Row::Found));
-}
-
-/// `whole`: whether the DM asked for all the notes with a link.
-fn problems(checks: &Checks, whole: impl Fn(&str) -> bool) -> Vec<Row> {
-    let mut rows = Vec::new();
-    let mut section = |title, help, add: &dyn Fn(&mut Vec<Row>)| {
-        let start = rows.len();
-        rows.push(Row::Head(title, help));
-        add(&mut rows);
-        if rows.len() == start + 1 {
-            rows.pop();
-        }
-    };
-    section(
-        "Dates outside events",
-        "A date in words belongs on an event’s note. An event has a date that Splat can put in order.",
-        &|rows| found(rows, &checks.loose_dates),
-    );
-    section(
-        "Notes to write",
-        "These links have no note. The most requested note comes first.",
-        &|rows| {
-            for (wanted, sources) in checks.requests() {
-                rows.push(Row::Request(wanted.clone()));
-                if whole(&wanted.1) {
-                    let more = (LINKS..sources.len()).step_by(LINKS);
-                    rows.extend(more.map(|from| Row::Repairs(wanted.clone(), from)));
-                }
-            }
-        },
-    );
-    let notes = |rows: &mut Vec<Row>, notes: &crate::world::checks::Notes| {
-        let notes: Vec<_> = notes.iter().copied().collect();
-        rows.extend(notes.chunks(LINKS).map(|on| Row::Notes(None, on.into())));
-    };
-    section(
-        "No summary",
-        "Start each of these with one paragraph that says what the subject is. Lists and Lookup show it.",
-        &|rows| notes(rows, &checks.no_summary),
-    );
-    section(
-        "Nothing points here",
-        "These notes have no links to or from other notes. They have no place or group.",
-        &|rows| notes(rows, &checks.alone),
-    );
-    let shared = |rows: &mut Vec<Row>, said: &crate::world::checks::Shared| {
-        let said = said.iter();
-        rows.extend(said.map(|(words, on)| Row::Notes(Some(words.clone()), on.clone())));
-    };
-    section(
-        "One name on two notes",
-        "A link to this name can point to more than one note. Give each note a distinct name.",
-        &|rows| shared(rows, &checks.shared_names),
-    );
-    section(
-        "Said twice",
-        "The same sentence is on each of these notes. Keep it on the note of its subject.",
-        &|rows| shared(rows, &checks.repeated),
-    );
-    rows
-}
-
 impl List {
-    fn new(key: Key, checks: &Checks, index: &ContentIndex, whole: impl Fn(&str) -> bool) -> Self {
-        let mut rows = Vec::new();
+    fn new(key: Key, index: &Arc<ContentIndex>, campaign: Uuid, world: &mut super::State) -> Self {
+        let mut rows = Rows::new(index);
         match &key.1 {
-            None => rows = problems(checks, whole),
-            Some((resolved, query)) => {
-                let all = match resolved {
-                    true => &checks.resolved,
-                    false => &checks.questions,
-                };
-                if query.trim().is_empty() {
-                    found(&mut rows, all);
-                } else {
-                    found(&mut rows, &all.matching(index, query));
+            None => {
+                let (owner, order) = world
+                    .problems
+                    .get_or_insert_with(|| (campaign, Rc::default()));
+                if *owner != campaign {
+                    *owner = campaign;
+                    *order = Rc::default();
                 }
+                let whole = |name: &str| world.all_links.contains(&(campaign, name.to_owned()));
+                Rc::make_mut(order).follow(&index.world_checks, LINKS, whole);
+                rows.problems(order.clone());
+            }
+            Some((resolved, query)) => {
+                let found = index.world_checks.matching(index, *resolved, query);
+                rows.add("", "", Content::Found(found));
             }
         }
         Self {
             key,
-            state: ListState::new(rows.len(), gpui::ListAlignment::Top, px(400.0)),
+            state: ListState::new(rows.len, gpui::ListAlignment::Top, px(400.0)),
             rows: Rc::new(rows),
         }
-    }
-}
-
-fn row_key(row: &Row, index: &ContentIndex) -> kit::RowKey {
-    match row {
-        Row::Head(title, _) => kit::RowKey::of(title),
-        Row::Found(lines) => kit::RowKey::of(&index.items[lines[0].page].entry.id),
-        Row::Request((_, name)) => kit::RowKey::of(name),
-        Row::Repairs((_, name), from) => kit::RowKey::of(&(name, from)),
-        Row::Notes(Some(words), _) => kit::RowKey::of(words),
-        Row::Notes(None, on) => kit::RowKey::of(&index.items[on[0]].entry.id),
     }
 }
 
@@ -154,45 +231,48 @@ fn title(words: impl Into<SharedString>) -> gpui::Div {
 pub(super) fn render(
     root: &mut SplatRoot,
     campaign: &Campaign,
-    index: &ContentIndex,
+    index: &Arc<ContentIndex>,
     view: View,
     footer: Vec<AnyElement>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let pane = kit::Pane::new("world-checks").messages(footer);
     let page = &root.app.world_page;
-    let Some(checks) = page.checks().cloned() else {
+    let Some(checks) = page.checks() else {
         return pane.into_any_element();
     };
     let questions = view != View::Problems;
     let asked = questions.then(|| (page.at.resolved, page.at.question_search.clone()));
-    let key = (index.generation(), asked);
+    let world = &mut root.pages.world;
+    let key = (index.generation(), asked, world.all_links.len());
     let place = kit::PlaceKey::new("world-checks", Some(campaign.id)).view(&key.1);
-    let list = root.pages.world.checks.take();
-    let changed = list.as_ref().is_none_or(|list| list.key != key);
-    let all = &root.pages.world.all_links;
-    let whole = |name: &str| all.contains(&(campaign.id, name.to_owned()));
-    let list = list
-        .filter(|_| !changed)
-        .unwrap_or_else(|| List::new(key, &checks, index, whole));
-    let (rows, state) = (list.rows.clone(), list.state.clone());
-    root.pages.world.checks = Some(list);
-    // One note can be in more than one section.
-    let mut section = "";
-    let order = rows.iter().map(|row| {
-        if let Row::Head(title, _) = row {
-            section = title;
+    if world.checks.as_ref().is_none_or(|list| list.key != key) {
+        let list = List::new(key, index, campaign.id, world);
+        let rows = &list.rows;
+        if let Some(old) = &world.checks {
+            root.pages.lists.rebuilt_by(&place, old.rows.len, |at| {
+                let key = old.rows.key(at).expect("an old row");
+                let same = rows.key(at) == Some(key);
+                (
+                    key,
+                    same.then_some(at).or_else(|| rows.moved(&old.rows, at)),
+                )
+            });
         }
-        kit::RowKey::of(&(section, row_key(row, index)))
-    });
-    root.pages.lists.measured(&place, &state, changed, order);
+        world.checks = Some(list);
+    }
+    let list = world.checks.as_ref().expect("the current list");
+    let (rows, state) = (list.rows.clone(), list.state.clone());
+    root.pages
+        .lists
+        .keep(&place, &state, rows.len, |at| rows.key(at));
     let preview = questions && root.pages.world.preview_questions;
     let width = match preview {
         true => theme::READER_MEASURE * 2. + theme::L,
         false => theme::READER_MEASURE,
     };
     let head = match questions {
-        true => questions_head(root, index, &checks, rows.is_empty(), cx),
+        true => questions_head(root, index, checks, rows.len == 0, cx),
         false => kit::v_flex()
             .child(title(PROBLEMS_TITLE))
             .child(kit::secondary_text(PROBLEMS_INTRO)),
@@ -204,29 +284,47 @@ pub(super) fn render(
             let Some((campaign, index)) = super::world(root) else {
                 return div().into_any_element();
             };
-            let row = match rows.get(at) {
+            let shown = rows.row(at).map(|(_, row)| row);
+            let below = match shown {
+                Some(Row::Found(..)) => theme::XL,
+                Some(Row::Notes(Some(_), ..)) => theme::S,
+                _ => theme::XS,
+            };
+            let row = match shown {
                 Some(Row::Head(title, help)) => kit::v_flex()
                     .child(kit::heading(theme::Type::Section, title.to_owned(), false))
-                    .child(kit::secondary_text(*help)),
-                Some(Row::Found(lines)) => {
-                    let before = rows[..at].last().and_then(|row| row.lines().last());
-                    let after = rows.get(at + 1).and_then(|row| row.lines().first());
-                    found_lines(root, &index, lines, questions, (before, after), cx)
+                    .child(kit::secondary_text(help)),
+                Some(Row::Found(found, page)) => {
+                    let lines = found.lines(page).collect::<Vec<_>>();
+                    let near = |at| match rows.row(at)? {
+                        (_, Row::Found(found, page)) => Some(found.lines(page)),
+                        _ => None,
+                    };
+                    let before = at
+                        .checked_sub(1)
+                        .and_then(near)
+                        .and_then(|mut lines| lines.next_back());
+                    let after = near(at + 1).and_then(|mut lines| lines.next());
+                    found_lines(root, &index, &lines, questions, (before, after), cx)
                 }
-                Some(Row::Request(wanted)) => {
+                Some(Row::Request(wanted, 0)) => {
                     let all = &root.pages.world.all_links;
                     let all = all.contains(&(campaign.id, wanted.1.clone()));
                     request(campaign.id, &index, at, (wanted, all), cx)
                 }
-                Some(Row::Repairs(wanted, from)) => {
-                    let links = repairs(campaign.id, &index, at, (wanted, *from), cx);
+                Some(Row::Request(wanted, part)) => {
+                    let links = repairs(campaign.id, &index, at, (wanted, part * LINKS), cx);
                     kit::v_flex().children(links)
                 }
-                Some(Row::Notes(words, on)) => {
-                    let words = words.clone();
+                Some(Row::Notes(words, on, from)) => {
+                    let end = if words.is_some() {
+                        on.len()
+                    } else {
+                        (from + LINKS).min(on.len())
+                    };
                     let words = words.map(|words| kit::body_text(format!("“{words}”")));
-                    let links = on.iter().enumerate().map(|(n, &page)| {
-                        note_link(format!("world-check-page-{at}-{n}"), &index, page, cx)
+                    let links = (from..end).enumerate().map(|(n, pos)| {
+                        note_link(format!("world-check-page-{at}-{n}"), &index, on[pos], cx)
                     });
                     let links: Vec<_> = links.collect();
                     let links = kit::wrapping_row().gap_x(theme::L).children(links);
@@ -234,12 +332,7 @@ pub(super) fn render(
                 }
                 None => div(),
             };
-            let goes_on = matches!(rows.get(at + 1), Some(Row::Repairs(..)));
-            let below = match rows.get(at) {
-                Some(Row::Found(_)) => theme::XL,
-                Some(Row::Notes(Some(_), _)) => theme::S,
-                _ => theme::XS,
-            };
+            let goes_on = matches!(rows.row(at + 1), Some((_, Row::Request(_, part))) if part > 0);
             let row = row.max_w(width).when(!goes_on, |row| row.pb(below));
             div().w_full().pl(theme::S).child(row).into_any_element()
         }),
@@ -365,7 +458,7 @@ fn note_link(
 fn found_lines(
     root: &mut SplatRoot,
     index: &ContentIndex,
-    lines: &[Found],
+    lines: &[&Found],
     questions: bool,
     (before, after): (Option<&Found>, Option<&Found>),
     cx: &mut Context<SplatRoot>,
@@ -400,8 +493,9 @@ fn found_lines(
             let focus = &mut root.pages.world.focus_answer;
             let next = lines
                 .get(at + 1)
+                .copied()
                 .or(after)
-                .or_else(|| lines[..at].last())
+                .or_else(|| lines[..at].last().copied())
                 .or(before);
             let next = next.map(|line| ("world-check-line", slot(line)));
             question_row(
@@ -457,11 +551,17 @@ fn request(
     let hidden = sources.len().saturating_sub(LINKS);
     let more = (hidden > 0 && !all).then(|| {
         let link = (campaign, name.to_owned());
+        let key = wanted.clone();
         let more = kit::Button::quiet(("world-fix-more", row), format!("Show {hidden} more"))
             .name(format!("Show {hidden} more notes with a link to {name}"))
             .on_click(kit::clicked(cx, move |root| {
-                root.pages.world.all_links.insert(link.clone());
-                root.pages.world.checks = None;
+                let world = &mut root.pages.world;
+                world.all_links.insert(link.clone());
+                if let Some((owner, rows)) = &mut world.problems
+                    && *owner == campaign
+                {
+                    Rc::make_mut(rows).expand(&key, LINKS);
+                }
             }));
         kit::button::line([more])
     });
@@ -678,4 +778,9 @@ pub(super) fn question_row(
         }
         None => row.into_any_element(),
     }
+}
+
+#[cfg(test)]
+pub(super) fn row_count(root: &SplatRoot) -> usize {
+    root.pages.world.checks.as_ref().unwrap().state.item_count()
 }

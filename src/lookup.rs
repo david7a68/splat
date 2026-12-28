@@ -1552,23 +1552,58 @@ impl ContentIndex {
     }
 
     fn shared_folder_among(&self, at: usize, named: impl Iterator<Item = usize>) -> Option<&str> {
-        let own = |at: &usize| self.items[*at].is_private() && self.items[*at].in_world();
-        let path = |at: usize| self.items[at].entry.path.as_str();
-        let folder = |at: usize| path(at).rsplit_once('/').map_or("", |(folder, _)| folder);
-        let folders: Vec<&str> = named.filter(own).map(folder).collect();
-        if !own(&at) || folders.len() < 2 {
+        self.shared_path(at, self.folder_ends(named).as_ref())
+    }
+
+    fn parent_folder(&self, at: usize) -> &str {
+        self.items[at]
+            .entry
+            .path
+            .rsplit_once('/')
+            .map_or("", |(folder, _)| folder)
+    }
+
+    fn folder_ends(&self, named: impl Iterator<Item = usize>) -> Option<PathEnds<'_>> {
+        let folders: Vec<_> = named
+            .filter(|&at| self.items[at].is_private() && self.items[at].in_world())
+            .map(|at| self.parent_folder(at))
+            .collect();
+        (folders.len() >= 2).then(|| PathEnds::new(&folders))
+    }
+
+    fn shared_path<'a>(&'a self, at: usize, ends: Option<&PathEnds<'_>>) -> Option<&'a str> {
+        let item = &self.items[at];
+        if !item.is_private() || !item.in_world() {
             return None;
         }
-        Some(PathEnds::new(&folders).own(folder(at)).unwrap_or(path(at)))
+        let path = &item.entry.path;
+        Some(ends?.own(self.parent_folder(at)).unwrap_or(path))
     }
+
     pub(crate) fn plain_properties(&self, path: &str) -> Option<&Arc<world::properties::Cached>> {
         let item = &self.items[self.position(world::note_id(path))?];
         item.properties.as_ref()
     }
 
     pub fn shown_name(&self, at: usize) -> String {
+        self.with_folder(at, self.shared_folder(at))
+    }
+
+    /// While indexing a batch, count shared folder endings once for each title.
+    pub(crate) fn shown_names(&self) -> impl FnMut(usize) -> String + '_ {
+        let mut titles = HashMap::new();
+        move |at| {
+            let lower = &self.items[at].lower;
+            let ends = titles
+                .entry(lower)
+                .or_insert_with(|| self.folder_ends(self.titled(lower)));
+            self.with_folder(at, self.shared_path(at, ends.as_ref()))
+        }
+    }
+
+    fn with_folder(&self, at: usize, folder: Option<&str>) -> String {
         let entry = &self.items[at].entry;
-        match self.shared_folder(at) {
+        match folder {
             Some(folder) => format!("{} ({folder})", entry.name),
             None => self.name_of(&self.items[at]).to_owned(),
         }

@@ -2030,6 +2030,24 @@ fn world_long_lists_layout() {
     }
 }
 
+fn change_check_note(shell: &mut Shell, path: &str, words: &str) {
+    let campaign = shell.campaign();
+    let before = shell.index_generation().unwrap();
+    outside::write(campaign.path.join(path), words).unwrap();
+    shell.update_app(|app| {
+        app.lookup
+            .files_written(crate::lookup::Changed::note(campaign.id, path))
+    });
+    shell.settle();
+    shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        assert_eq!(
+            index.changed_since(before),
+            Some([index.at_path(path).unwrap()].as_slice())
+        );
+    });
+}
+
 #[test]
 fn world_missing_link_repair() {
     let mut shell = world_over("world-link-repair", Seed::Campaign, default_size());
@@ -2111,6 +2129,12 @@ fn world_missing_link_repair() {
     shell.expect_no_target(after, "a missing link shows six of its notes");
     shell.click("Show 74 more notes with a link to Bell Pier");
     shell.expect_unclipped(after);
+    // A second occurrence changes the order key, but the same notes still need repairs.
+    let file = "Crew 01.md";
+    let twice = read_note(shell.campaign().path.join(file)) + "\nReturn to [[Bell Pier]].\n";
+    change_check_note(&mut shell, file, &twice);
+    shell.expect_words("81 lines");
+    shell.expect_unclipped(after);
     let last = "Repair Bell Pier in Crew 80.md";
     shell.expect_no_target(last, "only the notes near the view are drawn");
     let after = shell.expect_bounds(after, "the seventh note").center();
@@ -2122,6 +2146,97 @@ fn world_missing_link_repair() {
     assert!(shown, "the wheel reaches the last note");
     shell.click(last);
     shell.expect_unclipped("Choose existing");
+}
+
+/// Keep a broad filter open across both a tick and a change to another file.
+#[test]
+fn world_checks_read_only_the_questions_on_screen() {
+    use crate::content::work::{EntryWork, entry_work_done};
+    use kit::key_list::take_visits;
+
+    for count in [200, 2_000] {
+        let mut shell = world_over("world-check-cost", Seed::Campaign, default_size());
+        for n in 0..count {
+            let name = if n == 0 { "Coast" } else { "Road" };
+            let body = match n % 5 {
+                0 => format!("- [ ] Visit the coast {n:04}.\n- [ ] Ask the keeper {n:04}."),
+                1 => format!("## Open questions\n\n- Who owns the coast {n:04}?"),
+                2 => format!("- [x] Patrol the coast {n:04}."),
+                3 => format!("The old coast {n:04}.\n\nSee [[Lost {n:04}]]."),
+                _ => format!("- Coast marker {n:04}."),
+            };
+            shell.flat_note(&format!("{name} {n:04}.md"), "splat_type: lore", &body);
+        }
+        shell.reload_index(None);
+        let fifth = count / 5;
+        let path = "Road 0003.md";
+        let file = shell.campaign().path.join(path);
+        let old = read_note(&file);
+        let new = old.replace("old coast", "new coast");
+        assert_ne!(old, new);
+        let write = |s: &mut Shell, words: &str| change_check_note(s, path, words);
+        let measure = |s: &mut Shell, step: &str, run: &dyn Fn(&mut Shell)| {
+            s.settle();
+            let searches = || entry_work_done()[EntryWork::SearchRow as usize];
+            let before = searches();
+            take_visits();
+            run(s);
+            s.settle();
+            let ranked = searches() - before;
+            let visits = take_visits();
+            let rows = s.read(super::checks::row_count);
+            let keys = s.read(|root| root.pages.lists.measured_keys("world-checks"));
+            eprintln!(
+                "World checks {count} {step}, {rows} rows, {keys} keys, {visits} visits, {ranked} ranked results"
+            );
+            assert!(rows >= fifth, "{step} needs a long list");
+            assert!(visits <= 512, "{visits} row visits on {step} at {count}");
+            assert_eq!(keys, 0, "{step} kept all the scroll keys for {count} notes");
+            assert!(ranked <= 64, "{ranked} ranked results on {step} at {count}");
+            rows
+        };
+        shell.click_starting("Things to check · ");
+        shell.expect_unclipped("Repair Lost 0003 in Road 0003.md");
+        let problems = shell.read(super::checks::row_count);
+        let after = measure(&mut shell, "problems edit", &|s| write(s, &new));
+        assert_eq!(after, problems);
+        shell.click_starting("Tasks and questions ·");
+        let rows = measure(&mut shell, "questions edit", &|s| write(s, &old));
+        assert_eq!(rows, 2 * fifth);
+        let rows = measure(&mut shell, "tick", &|s| {
+            s.click("Resolve: Visit the coast 0000.")
+        });
+        assert_eq!(rows, 2 * fifth, "a second task keeps its note");
+        shell.click("Filter tasks and questions");
+        let rows = measure(&mut shell, "search", &|s| s.insert_text("coast"));
+        assert_eq!(rows, 2 * fifth);
+        shell.expect_unclipped("Resolve: Ask the keeper 0000.");
+        shell.expect_unclipped("Resolve: Visit the coast 0005.");
+        shell.expect_no_target(
+            "Resolve: Ask the keeper 0005.",
+            "only the other note's title matches",
+        );
+        let after = measure(&mut shell, "filtered edit", &|s| write(s, &new));
+        assert_eq!(after, rows);
+        let extra = format!("{new}\n- [ ] Map the coast.\n");
+        let after = measure(&mut shell, "first task", &|s| write(s, &extra));
+        assert_eq!(after, rows + 1);
+        shell.expect_unclipped("Resolve: Map the coast.");
+        let after = measure(&mut shell, "last task removed", &|s| write(s, &new));
+        assert_eq!(after, rows);
+        shell.expect_no_target("Resolve: Map the coast.", "that task left the filter");
+        let after = measure(&mut shell, "filtered tick", &|s| {
+            s.click("Resolve: Ask the keeper 0000.")
+        });
+        assert_eq!(after, rows - 1);
+        shell.expect_focus(Query::link("Who owns the coast 0001?"));
+        shell.click_starting("Resolved ");
+        shell.expect_unclipped("Reopen: Ask the keeper 0000.");
+        assert_eq!(shell.read(super::checks::row_count), fifth + 1);
+        if count == 2_000 {
+            shell.capture("world-check-cost__resolved__1200x800");
+        }
+    }
 }
 
 /// A note can be in two lists of Things to check. Each list keeps its own place.
