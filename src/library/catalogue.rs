@@ -617,7 +617,19 @@ impl Loaded {
     }
 
     fn changed(&mut self, at: usize, twins: Vec<usize>, moved: bool) {
-        self.catalogue = None;
+        let note = &self.notes[at];
+        if !moved
+            && matches!(note.owner, Owner::Campaign(_))
+            && note
+                .entry
+                .as_ref()
+                .is_some_and(|entry| entry.kind == "world")
+            && let Some(source) = &mut self.catalogue
+        {
+            source.follow_world(&note.path, &note.text);
+        } else {
+            self.catalogue = None;
+        }
         for twin in twins {
             match self.duplicates(twin).is_empty() {
                 true => self.doubled.remove(&twin),

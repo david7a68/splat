@@ -1069,6 +1069,12 @@ pub struct CatalogueKey {
 }
 
 impl CatalogueKey {
+    fn same_packages_and_campaign(&self, other: &Self) -> bool {
+        self.campaign == other.campaign
+            && self.modules == other.modules
+            && self.folders[..self.modules.len()] == other.folders[..other.modules.len()]
+    }
+
     fn from_folders(
         modules: &[Module],
         campaign: Option<&Campaign>,
@@ -1090,18 +1096,45 @@ impl CatalogueKey {
 pub struct CatalogueSource {
     key: Arc<CatalogueKey>,
     campaign: Option<Arc<content::Folder>>,
+    /// The latest text of each World row replaced since this complete read.
+    world: HashMap<String, content::SharedText>,
 }
 
 impl CatalogueSource {
-    /// Both complete reads saw the same folders, including any folder errors.
-    pub fn same_as(&self, other: &Self) -> bool {
-        self.key == other.key
+    pub(crate) fn follow_world(&mut self, path: &str, text: &content::SharedText) {
+        self.world.insert(path.to_owned(), text.clone());
+    }
+
+    /// A full read must confirm the latest rows, including a file that has gone
+    /// back to its old text, and see no other change to the folders.
+    pub fn confirmed_by(&self, full: &Self) -> bool {
+        if !full.world.is_empty() {
+            return false;
+        }
+        if self.world.is_empty() {
+            return self.key == full.key;
+        }
+        let (Some(before), Some(now)) = (&self.campaign, &full.campaign) else {
+            return false;
+        };
+        self.key.same_packages_and_campaign(&full.key)
+            && self
+                .world
+                .iter()
+                .all(|(path, text)| now.text(path) == Some(text.as_str()))
+            && (before.generation() == now.generation()
+                || now.same_except(
+                    before,
+                    |_, _| false,
+                    |_, after| self.world.contains_key(&after.path),
+                ))
     }
 
     pub(crate) fn packages(modules: &[Module], folders: &[FolderRead]) -> Self {
         Self {
             key: CatalogueKey::from_folders(modules, None, folders),
             campaign: None,
+            world: HashMap::new(),
         }
     }
 }
@@ -1118,16 +1151,16 @@ pub enum CatalogueChange {
 
 impl CatalogueChange {
     fn matches(&self, source: Option<&CatalogueSource>) -> bool {
-        let Some(CatalogueSource { key, campaign }) = source else {
+        // After an in-place replacement, the old key cannot confirm a notice.
+        let Some(CatalogueSource { key, campaign, .. }) = source.filter(|s| s.world.is_empty())
+        else {
             return false;
         };
         match self {
             Self::All(required) => key == required,
             Self::World { from, files } => {
                 let Some(folder) = campaign else { return false };
-                key.campaign == from.campaign
-                    && key.modules == from.modules
-                    && key.folders[..key.modules.len()] == from.folders[..from.modules.len()]
+                key.same_packages_and_campaign(from)
                     && key.folders.iter().all(Result::is_ok)
                     && folder.errors.is_empty()
                     && files.iter().all(|(path, text)| {
@@ -1677,6 +1710,7 @@ impl Catalogue {
         CatalogueSource {
             key: Arc::clone(&self.sources),
             campaign: self.campaign_files.clone(),
+            world: HashMap::new(),
         }
     }
 

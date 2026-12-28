@@ -712,7 +712,7 @@ impl Library {
                 .as_ref()
                 .and_then(|old| old.catalogue.as_ref())
                 .zip(loaded.catalogue.as_ref())
-                .is_some_and(|(before, now)| before.same_as(now))
+                .is_some_and(|(before, now)| before.confirmed_by(now))
         });
         self.set_loaded(Some(loaded));
         let open = open.and_then(|(owner, path)| self.file_at(owner, &path));
