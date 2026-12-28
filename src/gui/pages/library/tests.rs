@@ -5531,11 +5531,32 @@ fn library_navigation() {
     open_row(&mut shell, "Ash Exposure · ");
     assert!(!shell.has_target(north));
     open_row(&mut shell, "Routes · ");
+    // Library has read an edit. The same change is still on its way from Lookup.
+    let folder = package_folder(&mut shell);
+    let routes = folder.join("Routes.md");
+    let first = std::fs::read_to_string(&routes).unwrap() + "\nBy land.\n";
+    std::fs::write(&routes, &first).unwrap();
+    shell.update_app(|app| {
+        app.lookup.hold_reads = true;
+        app.folder_changed(&folder);
+    });
+    assert!(shell.update_app(|app| app.lookup.wait_for_load()));
+    shell.expect_words("By land.");
     ask(&mut shell);
+    assert!(shell.has_target(north) && shell.has_target(south));
+    shell.update_app(|app| app.lookup.hold_reads = false);
+    assert!(
+        shell.has_target(north) && shell.has_target(south),
+        "the same choices stay open"
+    );
     shell.click(south);
     assert!(heading_shown(&mut shell, "Travel"));
     shell.press("alt-left");
     shell.expect_entry_after("Routes", "Back restores the link source");
+    // Lookup alone notices the next change.
+    std::fs::write(&routes, first + "\nBy sea.\n").unwrap();
+    shell.reload_index(None);
+    shell.expect_words("By sea.");
     shell.click(Query::link("Storm at the ford"));
     assert_eq!(
         shell

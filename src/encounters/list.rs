@@ -983,7 +983,7 @@ impl Encounters {
     }
 
     fn read_shown(&mut self, shown: &Shown) -> Result<(Campaign, &Snapshot), String> {
-        let (active, _) = self.read_now()?;
+        let active = self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         snapshot.check_destination(&shown.path)?;
         Ok((active, snapshot))
@@ -1151,7 +1151,7 @@ impl Encounters {
     /// Makes an encounter with only the party and a name, and gives the link to it. The open
     /// editor keeps its work.
     pub fn make_named(&mut self, name: &str) -> Result<String, String> {
-        let (campaign, _) = self.read_now()?;
+        let campaign = self.read_now()?;
         let snapshot = self.snapshot.as_mut().ok_or(STILL_READING)?;
         let taken = |known: &NameIndex| known.taken(name, Uuid::nil());
         if taken(&snapshot.encounter_names) || taken(&snapshot.group_names) {

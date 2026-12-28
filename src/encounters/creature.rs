@@ -378,7 +378,7 @@ impl Encounters {
             snapshot.entry_names.contains(&name.to_lowercase())
                 || active.path.join(format!("{name}.md")).exists()
         });
-        let text = snapshot.catalogue.text_of(id);
+        let text = snapshot.text_of(id);
         let source = CopySource {
             entry: entry.clone(),
             text: text.ok_or("This creature’s text is not available.")?,
@@ -408,7 +408,7 @@ impl Encounters {
     }
 
     fn try_save_creature(&mut self) -> Result<(), String> {
-        let (active, _) = self.read_now()?;
+        let active = self.read_now()?;
         let to = self.copy_target();
         let (Some(form), Some(snapshot)) = (&mut self.open.creature, &self.snapshot) else {
             return Ok(());
@@ -417,7 +417,7 @@ impl Encounters {
             return Err("Choose where to put the copy first.".into());
         }
         if let Some(copy) = &mut form.copy
-            && let now = snapshot.catalogue.text_of(copy.from)
+            && let now = snapshot.text_of(copy.from)
             && now != copy.from_text
         {
             let what = now.as_ref().map_or("is gone", |_| "changed");

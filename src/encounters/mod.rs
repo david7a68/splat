@@ -1,6 +1,6 @@
 //! Campaign encounters and groups: the list, the open drafts, and the fights they start.
 
-use crate::content_workspace::{Catalogue, EntryRef, note_id};
+use crate::content_workspace::{Catalogue, CatalogueKey, EntryRef, note_id};
 use crate::design::memo::{Changed, Kept, Memo, Revised, Revision, kept};
 use crate::design::{self, Acts, Tone, colors, icons};
 use crate::encounter_run::{Carry, FaultKind, RunGroup};
@@ -242,14 +242,11 @@ impl Encounters {
         }
     }
 
-    pub fn refresh_content(&mut self, campaigns: &Campaigns) {
-        let active = campaigns.active_campaign();
-        let same = |own: &Campaign| {
-            active
-                .as_ref()
-                .is_some_and(|active| own.id == active.id && own.path == active.path)
-        };
-        if self.active.as_ref().is_some_and(same) {
+    pub fn refresh_content(&mut self, campaigns: &Campaigns, key: Option<&Arc<CatalogueKey>>) {
+        if let (Some(own), Some(active)) = (&self.active, campaigns.active_campaign())
+            && own.place() == active.place()
+            && key.is_none_or(|key| self.needs_catalogue(key))
+        {
             self.reading.want();
         }
     }

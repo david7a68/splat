@@ -2,7 +2,7 @@
 
 use super::list::{NotesRead, Prints};
 use super::*;
-use crate::content_workspace::CampaignDocument;
+use crate::content_workspace::{CampaignDocument, CampaignRead};
 use crate::difficulty::{
     Difficulty, Member, Scale, Summary, Unknown, character_level, creature_xp,
 };
@@ -67,8 +67,8 @@ impl Creature {
             })
     }
 
-    fn in_run(&self, catalogue: &Catalogue) -> Arc<RunCreature> {
-        let entry = |id| catalogue.entries[&id].entry.clone();
+    fn in_run(&self, snapshot: &Snapshot) -> Arc<RunCreature> {
+        let entry = |id| snapshot.run_source(id);
         Arc::new(RunCreature {
             entry: Arc::new(entry(self.id)),
             npc_stat: self.stat.map(entry),
@@ -225,6 +225,9 @@ impl Participant {
 pub(super) struct Snapshot {
     pub revision: Revision,
     pub catalogue: Arc<Catalogue>,
+    /// World words newer than this private catalogue. The Add to fight draft
+    /// carries the full NPC entry, even though its row needs only the name.
+    world_words: HashMap<Uuid, (Entry, Arc<str>)>,
     /// Names of creatures by id or key, also of creatures that are gone since.
     pub known_names: BTreeMap<String, String>,
     pub claimed_paths: HashSet<String>,
@@ -377,6 +380,7 @@ impl Snapshot {
             run_party: OnceLock::new(),
             scale: Arc::new(scale),
             catalogue: Arc::clone(&catalogue),
+            world_words: HashMap::new(),
         };
         let own = catalogue.entries.values();
         let own =
@@ -562,8 +566,50 @@ impl Snapshot {
         Some(self.npc_names.get(&stat)?.get(name?)?.as_str())
     }
 
+    /// Always compare with the original catalogue. A revert removes any
+    /// newer text, and a rejected read changes nothing in the snapshot.
+    pub(super) fn keep_roster(&mut self, read: &CampaignRead<'_>) -> bool {
+        let mut words = HashMap::new();
+        let same = read.same_for_roster(&self.catalogue, &self.campaign_text, |old, new, text| {
+            if old.kind != "world"
+                || old.id != new.id
+                || old.name != new.name
+                || old.key != new.key
+                || *old.fields != *new.fields
+                || old.copy != new.copy
+                || old.inventory_containers != new.inventory_containers
+                || !crate::world::same_roster_fields(old, new)
+            {
+                return false;
+            }
+            words.insert(new.id, (new.clone(), text));
+            true
+        });
+        if same && self.world_words != words {
+            self.world_words = words;
+            if self.run_creatures.take().is_some() {
+                self.revision = Revised::new(()).revision();
+            }
+        }
+        same
+    }
+
+    fn run_source(&self, id: Uuid) -> Entry {
+        self.world_words.get(&id).map_or_else(
+            || self.catalogue.entries[&id].entry.clone(),
+            |(entry, _)| entry.clone(),
+        )
+    }
+
+    pub(super) fn text_of(&self, id: Uuid) -> Option<String> {
+        self.world_words.get(&id).map_or_else(
+            || self.catalogue.text_of(id),
+            |(_, text)| Some(text.to_string()),
+        )
+    }
+
     pub fn run_entry(&self, id: Uuid, name: Option<&str>) -> Entry {
-        let entry = self.catalogue.entries[&id].entry.clone();
+        let entry = self.run_source(id);
         match self.npc_name(id, name) {
             Some(npc) => crate::world::npc_definition(entry, npc),
             None => entry,
@@ -573,7 +619,7 @@ impl Snapshot {
     /// The path and words of a campaign note, as the last read found them.
     pub fn own_file(&self, id: Uuid) -> Option<(&str, String)> {
         let indexed = self.catalogue.entries.get(&id).filter(|e| e.private)?;
-        Some((&indexed.entry.path, self.catalogue.text_of(id)?))
+        Some((&indexed.entry.path, self.text_of(id)?))
     }
 
     /// Whether a saved encounter or group has this creature in a row.
@@ -600,9 +646,7 @@ impl Snapshot {
             let usable = |c: &&Arc<Creature>| !c.linked && c.unavailable.is_none();
             let usable = self.creatures.iter().filter(usable);
             Arc::new(RunCreatures::new(
-                usable
-                    .map(|creature| creature.in_run(&self.catalogue))
-                    .collect(),
+                usable.map(|creature| creature.in_run(self)).collect(),
             ))
         })
     }
@@ -615,11 +659,7 @@ impl Snapshot {
     pub fn run_party(&self) -> &Arc<Vec<Arc<RunCreature>>> {
         self.run_party.get_or_init(|| {
             let party = self.party();
-            Arc::new(
-                party
-                    .map(|creature| creature.in_run(&self.catalogue))
-                    .collect(),
-            )
+            Arc::new(party.map(|creature| creature.in_run(self)).collect())
         })
     }
 

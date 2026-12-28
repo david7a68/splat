@@ -2576,9 +2576,21 @@ fn a_group_is_edited_and_saved() {
     shell.type_text("cind");
     shell.expect_no_target("Bridge Ambush", "the search filters the encounters");
     shell.press("enter");
+    // The group read lands before Lookup finishes reading the same file.
+    let root = shell.campaign().path;
+    let before = shell.index_generation();
+    shell.update_app(|app| app.lookup.hold_reads = true);
     shell.click("Save group");
     assert_eq!(shell.group_dirty(), Some(false), "saved");
-    let root = shell.campaign().path;
+    assert!(shell.update_app(|app| app.lookup.wait_for_load()));
+    let extra = crate::content::work::reads_in(&root, || {
+        shell.update_app(|app| app.lookup.hold_reads = false);
+    });
+    assert_ne!(before, shell.index_generation());
+    assert_eq!(
+        extra.folders, 0,
+        "the saved group was already read: {extra:?}"
+    );
     let id = |path: &str| {
         let text = std::fs::read_to_string(root.join(path)).unwrap();
         let line = text.lines().find(|line| line.starts_with("splat_id: "));
@@ -2649,16 +2661,43 @@ fn a_new_group_needs_a_creature() {
     shell.replace_in("Group name", "Grey Pack");
     shell.click("Undo add Wolf");
     assert_eq!(shell.group_members(), Some(one));
-    shell.update_app(|app| app.encounters.hold_reads = true);
+    shell.update_app(|app| {
+        app.lookup.hold_reads = true;
+        app.encounters.hold_reads = true;
+    });
     shell.press("ctrl-s");
     assert_eq!(shell.group_dirty(), Some(false), "Ctrl+S saves");
+    // Leave the group read in its queue until Lookup has handed over its answer.
+    shell.update(|root, _, _| {
+        let app = &mut root.app;
+        assert!(app.lookup.wait_for_load());
+        // Other Copy destinations can displace the cached catalogue between replies.
+        let campaigns = &app.campaigns;
+        assert!(campaigns.all().len() >= 3);
+        let others = campaigns
+            .all()
+            .iter()
+            .filter(|c| Some(c.id) != campaigns.active_id());
+        for other in others {
+            crate::content_workspace::Catalogue::load(campaigns.modules(), Some(other)).unwrap();
+        }
+        let finish = root.ctx.hold_next_answer();
+        app.encounters.hold_reads = false;
+        app.encounters.poll(&root.ctx, &app.campaigns);
+        app.encounters.hold_reads = true;
+        assert!(finish());
+        app.lookup.hold_reads = false;
+    });
     shell.press("alt-left");
     assert!(!lists(&mut shell, "Grey Pack"));
     shell.press("enter ctrl-enter");
     assert!(!shell.encounter_editor_open() && !shell.read_app(|app| app.encounters.has_run()));
-    shell.update_and_notify(|root| root.app.encounters.hold_reads = false);
-    shell.settle();
+    let extra = crate::content::work::reads_in(&shell.campaign().path, || {
+        shell.update_and_notify(|root| root.app.encounters.hold_reads = false);
+        shell.settle();
+    });
     assert!(lists(&mut shell, "Grey Pack"));
+    assert_eq!(extra.folders, 0, "the group read was on its way: {extra:?}");
     shell.press("alt-right");
     shell.settle();
     assert_eq!(

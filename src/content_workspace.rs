@@ -20,7 +20,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError, mpsc},
 };
 use uuid::Uuid;
 
@@ -1057,9 +1057,21 @@ pub struct IndexedEntry {
     pub private: bool,
 }
 
+type FolderRead = Result<Arc<content::Folder>, String>;
+
+/// Readers keep the exact inputs to a catalogue, even when another
+/// campaign displaces it from the cache or two readers build it at once.
+#[derive(Default, PartialEq)]
+pub struct CatalogueKey {
+    modules: Vec<Module>,
+    campaign: Option<Campaign>,
+    folders: Vec<Result<u64, String>>,
+}
+
 #[derive(Clone, Default)]
 pub struct Catalogue {
     built: crate::design::memo::Revised<()>,
+    sources: Arc<CatalogueKey>,
     pub modules: Vec<ModuleIndex>,
     package_labels: HashMap<Uuid, String>,
     registered: Vec<Registered>,
@@ -1220,6 +1232,128 @@ impl CampaignDocument {
     /// As `Catalogue::choices`, for an act that reads only the package files.
     pub fn choices(&self, names: &PackageNames) -> Vec<PackageSelection> {
         with_packages(&self.selections, &names.known)
+    }
+}
+
+/// A reader can already be working on the catalogue that Lookup just published.
+/// Check that particular reply before asking for another walk of the folders.
+pub struct CatalogueRead<T> {
+    pub answer: mpsc::Receiver<Result<T, String>>,
+    required: Option<Arc<CatalogueKey>>,
+}
+
+impl<T> CatalogueRead<T> {
+    pub fn new(answer: mpsc::Receiver<Result<T, String>>) -> Self {
+        Self {
+            answer,
+            required: None,
+        }
+    }
+
+    pub fn needed(
+        read: Option<&mut Self>,
+        held: Option<&Arc<CatalogueKey>>,
+        key: &Arc<CatalogueKey>,
+    ) -> bool {
+        let Some(read) = read else {
+            return held != Some(key);
+        };
+        read.required = Some(Arc::clone(key));
+        false
+    }
+
+    pub fn stale(&self, got: Option<&Arc<CatalogueKey>>) -> bool {
+        self.required.is_some() && self.required.as_ref() != got
+    }
+}
+
+/// One fresh disk check, before deciding whether to build a full catalogue.
+pub struct CampaignRead<'a> {
+    modules: &'a [Module],
+    campaign: &'a Campaign,
+    document: CampaignDocument,
+    own: Arc<content::Folder>,
+    packages: Vec<FolderRead>,
+}
+
+impl<'a> CampaignRead<'a> {
+    pub fn new(modules: &'a [Module], campaign: &'a Campaign) -> Result<Self, String> {
+        let own = campaign.read_folder()?;
+        let document = CampaignDocument::from_folder(campaign, &own)?;
+        let packages = modules
+            .iter()
+            .map(|m| content::read_folder(&m.path))
+            .collect();
+        Ok(Self {
+            modules,
+            campaign,
+            document,
+            own,
+            packages,
+        })
+    }
+
+    /// Only the Encounter roster can ignore changes to a plain World note’s body.
+    /// Other readers need the exact generation, including the note’s new links.
+    pub fn same_for_roster(
+        &self,
+        held: &Catalogue,
+        campaign_text: &str,
+        mut accept: impl FnMut(&Entry, &Entry, Arc<str>) -> bool,
+    ) -> bool {
+        let sources = &held.sources;
+        let Some(old) = &held.campaign_files else {
+            return false;
+        };
+        let Some((Ok(own), packages)) = sources.folders.split_last() else {
+            return false;
+        };
+        if self.document.text != campaign_text
+            || sources.campaign.as_ref() != Some(self.campaign)
+            || sources.modules != self.modules
+            || !held.errors.is_empty()
+            || old.generation() != *own
+            || packages.len() != self.packages.len()
+            || !self.packages.iter().zip(packages).all(|(read, old)| {
+                matches!((read, old), (Ok(folder), Ok(id)) if folder.generation() == *id)
+            })
+        {
+            return false;
+        }
+        let sessions = std::cell::LazyCell::new(|| crate::session_notes::folder_of(&self.document));
+        let plain_world = |path: &str, front: Option<&str>| {
+            use crate::world::{self, Role, properties::Properties};
+            let root = &self.campaign.path;
+            let Ok(folder) = sessions.as_ref() else {
+                return false;
+            };
+            let Some((path, _, Role::World)) =
+                world::plain_name(root, folder, &root.join(path), front)
+            else {
+                return false;
+            };
+            !campaign_package::in_folder(&path)
+                && !held.entries.contains_key(&world::note_id(&path))
+                && !matches!(Properties::read(front), Properties::Unread { .. })
+        };
+        self.own.generation() == *own
+            || self.own.same_except(old, plain_world, |before, after| {
+                // If catalogue resolution changed the entry, its raw replacement
+                // cannot stand in for it.
+                held.entries.get(&before.id).is_some_and(|found| {
+                    found.private && found.owner == self.campaign.id && found.entry == *before
+                }) && self
+                    .own
+                    .shared_text(&after.path)
+                    .is_some_and(|text| accept(before, after, text))
+            })
+    }
+
+    pub fn build(mut self) -> Result<(CampaignDocument, Arc<Catalogue>), String> {
+        self.packages.push(Ok(self.own));
+        let catalogue = Catalogue::from_folders(self.modules, Some(self.campaign), self.packages)?;
+        self.document.selections = catalogue.choices(&self.document.selections);
+        Ok((self.document, catalogue))
     }
 }
 
@@ -1457,6 +1591,10 @@ impl Catalogue {
         self.built.revision()
     }
 
+    pub fn source_key(&self) -> &Arc<CatalogueKey> {
+        &self.sources
+    }
+
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Arc<Self>, String> {
         let folders = modules
             .iter()
@@ -1471,42 +1609,43 @@ impl Catalogue {
         modules: &[Module],
         campaign: &Campaign,
     ) -> Result<(CampaignDocument, Arc<Self>), String> {
-        let own = campaign.read_folder()?;
-        let mut document = CampaignDocument::from_folder(campaign, &own)?;
-        let packages = modules.iter().map(|m| content::read_folder(&m.path));
-        let folders = packages.chain([Ok(own)]).collect();
-        let catalogue = Self::from_folders(modules, Some(campaign), folders)?;
-        document.selections = catalogue.choices(&document.selections);
-        Ok((document, catalogue))
+        CampaignRead::new(modules, campaign)?.build()
     }
 
     pub(crate) fn from_folders(
         modules: &[Module],
         campaign: Option<&Campaign>,
-        folders: Vec<Result<Arc<content::Folder>, String>>,
+        folders: Vec<FolderRead>,
     ) -> Result<Arc<Self>, String> {
-        type Key = (Vec<Module>, Option<Campaign>, Vec<Result<u64, String>>);
-        static BUILT: Mutex<Vec<(Key, Arc<Catalogue>)>> = Mutex::new(Vec::new());
+        static BUILT: Mutex<Vec<Arc<Catalogue>>> = Mutex::new(Vec::new());
         let read = folders.iter().map(|folder| match folder {
             Ok(folder) => Ok(folder.generation()),
             Err(error) => Err(error.clone()),
         });
-        let key: Key = (modules.to_vec(), campaign.cloned(), read.collect());
+        let sources = Arc::new(CatalogueKey {
+            modules: modules.to_vec(),
+            campaign: campaign.cloned(),
+            folders: read.collect(),
+        });
         let built = || BUILT.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, catalogue)) = built().iter().find(|(kept, _)| *kept == key) {
+        if let Some(catalogue) = built().iter().find(|c| c.sources == sources) {
             return Ok(Arc::clone(catalogue));
         }
-        let catalogue = Arc::new(Self::build(modules, campaign, &folders)?);
+        let mut catalogue = Self::build(modules, campaign, &folders)?;
+        catalogue.sources = sources;
+        let catalogue = Arc::new(catalogue);
         let mut built = built();
-        built.retain(|(kept, _)| (&kept.0, &kept.1) != (&key.0, &key.1));
+        built.retain(|kept| {
+            kept.sources.modules != modules || kept.sources.campaign.as_ref() != campaign
+        });
         // One that a page holds stays, or its next save reads the whole campaign again.
-        let unheld = |(_, catalogue): &(Key, Arc<Self>)| Arc::strong_count(catalogue) == 1;
+        let unheld = |catalogue: &Arc<Self>| Arc::strong_count(catalogue) == 1;
         while built.len() >= 2
             && let Some(oldest) = built.iter().position(unheld)
         {
             built.remove(oldest);
         }
-        built.push((key, Arc::clone(&catalogue)));
+        built.push(Arc::clone(&catalogue));
         Ok(catalogue)
     }
 

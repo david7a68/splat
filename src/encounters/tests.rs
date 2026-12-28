@@ -45,6 +45,10 @@ fn world_words_and_facts_keep_the_encounter_catalogue() {
     let mut text = format!(
         "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Rook\nsplat_type: npc\nsplat_status: alive\ntags: [coast]\n---\n\nKeeps watch.\n"
     );
+    let mut page = Encounters {
+        active: Some(campaign.clone()),
+        ..Default::default()
+    };
     let mut before = None;
     let mut save = |what: &str, text: String, keep| {
         let basis = Basis::begin(&campaign, &[]);
@@ -52,6 +56,19 @@ fn world_words_and_facts_keep_the_encounter_catalogue() {
             write_note_fixture(dir.path(), "NPCs/Rook.md", before.as_deref(), &text).unwrap();
         assert!(entry.flags.is_empty(), "{what}: {:?}", entry.flags);
         assert_eq!(basis.holds(&campaign, &[]), keep, "{what}");
+        let held = page.snapshot.as_ref().map(|s| s.creatures.clone());
+        let reads = content::work::reads_in(dir.path(), || {
+            page.read_now().unwrap();
+        });
+        let same = matches!(what, "words" | "words with a stat block");
+        let current = page.snapshot.as_ref().unwrap();
+        assert_eq!(reads.catalogues, usize::from(!same), "{what}");
+        assert_eq!(
+            held.is_some_and(|old| Arc::ptr_eq(&old, &current.creatures)),
+            same,
+            "{what}"
+        );
+        assert!(reads.notes > 0, "{what} needs the disk check");
         before = Some(text);
     };
     save("new NPC", text.clone(), false);
@@ -86,6 +103,260 @@ fn world_words_and_facts_keep_the_encounter_catalogue() {
         text = next;
         save(what, text.clone(), keep);
     }
+}
+
+#[test]
+fn plain_words_keep_the_roster_for_save_and_fight() {
+    use splat::content::uses::UseTarget;
+    let mut desk = Desk::arena();
+    let root = desk.dir.path().to_owned();
+    let guide = "Guide.md";
+    let note = |name: &str| format!("---\naliases: [Pilot]\n---\n\nVisit [[{name}]].\n");
+    desk.write(guide, &note("Inn"));
+    desk.read();
+    desk.page.leave();
+    let roster = |desk: &Desk| desk.page.snapshot.as_ref().unwrap().creatures.clone();
+    let held = roster(&desk);
+    desk.write(guide, &note("Quay"));
+    desk.open(ARENA);
+    desk.draft().notes.loaded("Wait for the bell.");
+    let checked = content::work::reads_in(&root, || desk.saves());
+    assert!(checked.notes > 0);
+    assert_eq!(checked.catalogues, 0);
+    assert!(Arc::ptr_eq(&held, &roster(&desk)));
+    assert!(desk.text(ARENA).contains("Wait for the bell."));
+    assert_eq!(desk.text(guide), note("Quay"));
+
+    // The changed encounter still requires a new roster before the next edit.
+    desk.page.read_now().unwrap();
+    assert!(!Arc::ptr_eq(&held, &roster(&desk)));
+    let held = roster(&desk);
+    let before = desk.page.snapshot.as_ref().unwrap().catalogue.clone();
+    desk.write(guide, &note("Castle"));
+    let checked = content::work::reads_in(&root, || desk.page.start(false, &desk.active));
+    assert!(desk.page.has_run());
+    assert!(checked.notes > 0);
+    assert_eq!(checked.catalogues, 0);
+    assert!(Arc::ptr_eq(&held, &roster(&desk)));
+    assert_eq!(desk.text(guide), note("Castle"));
+
+    // A fresh reader must see the new links, even with the roster still open.
+    let current = Catalogue::load(&[], Some(&desk.active)).unwrap();
+    let links = |catalogue: &Catalogue, name: &str| {
+        let folder = catalogue.campaign_files.as_ref().unwrap();
+        folder
+            .users(&UseTarget::Name(name.into()))
+            .any(|path| path == guide)
+    };
+    assert!(links(&before, "quay"));
+    assert!(!links(&current, "quay"));
+    assert!(links(&current, "castle"));
+}
+
+#[test]
+fn an_npcs_words_leave_only_the_roster_unchanged() {
+    use crate::encounter_run::ad_hoc::AdHoc;
+    use crate::library::note_text;
+    let mut desk = Desk::arena();
+    let shelf = tempfile::tempdir().unwrap();
+    let book = note_text("Fen Book", "package", Some("fen_book"));
+    fs::write(shelf.path().join("Package.md"), &book).unwrap();
+    let module = Module {
+        id: note_id(&book).unwrap(),
+        name: "Fen Book".into(),
+        path: shelf.path().into(),
+    };
+    let rook = "Rook.md";
+    let id = Uuid::new_v4();
+    let npc = format!(
+        "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Rook\nsplat_type: npc\nsplat_stat_block: '[[Scout]]'\n---\n\nKeeps watch.\n"
+    );
+    desk.write(rook, &npc);
+    desk.page.refresh_now(&desk.active, &[module]);
+    let roster = |desk: &Desk| desk.page.snapshot.as_ref().unwrap().creatures.clone();
+    let arrival = |desk: &Desk| {
+        let list = desk.page.snapshot.as_ref().unwrap().run_creatures();
+        let draft = AdHoc {
+            picked: list.get(id).cloned(),
+            hp: "12x".into(),
+            ..Default::default()
+        };
+        serde_json::to_vec(&draft).unwrap()
+    };
+    let scout = desk.scout;
+    let check = |saved: &[u8], words: &str| {
+        let draft: AdHoc = serde_json::from_slice(saved).unwrap();
+        let picked = draft.picked.unwrap();
+        assert_eq!(draft.hp, "12x");
+        assert!(picked.entry.body.contains(words));
+        assert_eq!(picked.definition().id, scout);
+    };
+    let held = roster(&desk);
+    let previous = arrival(&desk);
+    let changed = npc.replace("Keeps watch.", "Left town.");
+    desk.write(rook, &changed);
+    desk.draft().notes.loaded("Open the gates.");
+    let checked = content::work::reads_in(shelf.path(), || desk.saves());
+    assert_eq!(checked.notes, 1, "reread the package");
+    assert!(Arc::ptr_eq(&held, &roster(&desk)));
+    assert!(desk.text(ARENA).contains("Open the gates."));
+    assert_eq!(desk.text(rook), changed);
+    let shown = desk.page.snapshot.as_ref().unwrap();
+    assert_eq!(shown.own_file(id).unwrap().1, changed);
+    check(&previous, "Keeps watch.");
+    check(&arrival(&desk), "Left town.");
+
+    // A fresh reader still gets the new words, including while Encounters holds the list.
+    desk.page.read_now().unwrap();
+    let held = roster(&desk);
+    desk.write(rook, &npc);
+    let current = Catalogue::load(&desk.page.modules, Some(&desk.active)).unwrap();
+    assert_eq!(current.text_of(id).as_deref(), Some(npc.as_str()));
+    desk.page.start(false, &desk.active);
+    assert!(desk.page.has_run() && Arc::ptr_eq(&held, &roster(&desk)));
+    let read = Catalogue::load(&desk.page.modules, Some(&desk.active)).unwrap();
+    assert!(Arc::ptr_eq(&current, &read));
+    desk.page.run_reads(Default::default());
+    let run = desk.page.run_mut().unwrap();
+    run.pick_creature(id);
+    run.ad_hoc.hp = "12x".into();
+    check(&serde_json::to_vec(&run.ad_hoc).unwrap(), "Keeps watch.");
+
+    // Back to the original file. A previous choice keeps its own draft.
+    desk.write(rook, &changed);
+    desk.page.read_now().unwrap();
+    assert!(Arc::ptr_eq(&held, &roster(&desk)));
+    let read = Catalogue::load(&desk.page.modules, Some(&desk.active)).unwrap();
+    assert_eq!(read.text_of(id).as_deref(), Some(changed.as_str()));
+    assert_eq!(current.text_of(id).as_deref(), Some(npc.as_str()));
+    desk.page.run_reads(Default::default());
+    let run = desk.page.run_mut().unwrap();
+    check(&serde_json::to_vec(&run.ad_hoc).unwrap(), "Keeps watch.");
+    run.pick_creature(id);
+    check(&serde_json::to_vec(&run.ad_hoc).unwrap(), "Left town.");
+
+    let reload = |desk: &mut Desk, what: &str| {
+        let held = roster(desk);
+        desk.page.read_now().unwrap();
+        assert!(!Arc::ptr_eq(&held, &roster(desk)), "{what}");
+    };
+    desk.write(rook, &npc);
+    let manifest = shelf.path().join("Package.md");
+    fs::write(&manifest, book.clone() + "New rule.\n").unwrap();
+    reload(&mut desk, "package contents");
+    fs::remove_file(&manifest).unwrap();
+    reload(&mut desk, "missing package manifest");
+    fs::write(&manifest, &book).unwrap();
+    reload(&mut desk, "package repair");
+    desk.page.modules[0].name = "Marshes".into();
+    reload(&mut desk, "package settings");
+    desk.page.active.as_mut().unwrap().dndbeyond_campaign_id = Some("1".into());
+    reload(&mut desk, "campaign settings");
+    desk.write(
+        "Campaign.md",
+        &(desk.text("Campaign.md") + "\nA new plan.\n"),
+    );
+    reload(&mut desk, "campaign file");
+    let campaign = desk.text("Campaign.md");
+    desk.write("Campaign.md", "No manifest.");
+    assert!(desk.page.read_now().is_err());
+    desk.write("Campaign.md", &campaign);
+    let requires = npc.replace("splat_name:", "splat_requires: ['[[Scout]]']\nsplat_name:");
+    desk.write(rook, &requires);
+    reload(&mut desk, "requirement");
+    desk.write(rook, &requires.replace("Keeps watch.", "Out fishing."));
+    reload(&mut desk, "requirement resolved by the catalogue");
+    desk.write(rook, &npc);
+    reload(&mut desk, "requirement removed");
+    desk.write("Guide.md", "A plain note.");
+    reload(&mut desk, "new plain name");
+    let held = roster(&desk);
+    desk.write("Guide.md", "Another plain note.");
+    desk.page.read_now().unwrap();
+    assert!(Arc::ptr_eq(&held, &roster(&desk)));
+    desk.rename("Guide.md", "Pilot.md");
+    reload(&mut desk, "plain name");
+    let duplicate = npc.replace(
+        &id.to_string(),
+        &crate::world::note_id("Pilot.md").to_string(),
+    );
+    desk.write("Copy.md", &duplicate);
+    reload(&mut desk, "a typed note with the plain note’s id");
+    desk.write("Pilot.md", "Left town.");
+    reload(&mut desk, "plain words with a duplicate id");
+    desk.remove("Copy.md");
+    reload(&mut desk, "duplicate removed");
+    for (front, check_body) in [
+        ("aliases: [Guide]", false),
+        ("aliases: [Scout]", false),
+        ("tags: [quay]\naliases: [Scout]", false),
+        ("aliases: [", true),
+        ("session_id: 00000000-0000-0000-0000-000000000001", true),
+    ] {
+        let text = format!("---\n{front}\n---\n\nAnother plain note.");
+        desk.write("Pilot.md", &text);
+        reload(&mut desk, front);
+        if check_body {
+            desk.write("Pilot.md", &(text + " More."));
+            reload(&mut desk, front);
+        }
+    }
+    desk.remove("Pilot.md");
+    reload(&mut desk, "removal");
+    desk.rename(rook, "Captain.md");
+    reload(&mut desk, "move");
+    let other = npc.replace(&id.to_string(), &Uuid::new_v4().to_string());
+    desk.write("Captain.md", &other);
+    reload(&mut desk, "identity");
+    let keyed = other.replace("splat_name:", "splat_key: 'harbour:rook'\nsplat_name:");
+    desk.write("Captain.md", &keyed);
+    reload(&mut desk, "resource key");
+    let inventory = format!(
+        "{keyed}\n<!-- splat:inventory -->\n\n| Key | Item | Quantity | Equipment |\n| --- | --- | --- | --- |\n| pack | test:pack | 1 | stored |\n"
+    );
+    assert_eq!(
+        Entry::parse("Captain.md", &inventory)
+            .unwrap()
+            .inventory
+            .len(),
+        1
+    );
+    desk.write("Captain.md", &inventory);
+    reload(&mut desk, "inventory in the body");
+    desk.write("Captain.md", &other);
+    reload(&mut desk, "no inventory");
+    desk.write("Second.md", &other);
+    reload(&mut desk, "duplicate identity");
+    desk.write("Second.md", &other.replace("Keeps watch.", "Out fishing."));
+    reload(&mut desk, "duplicate words");
+    desk.remove("Second.md");
+    reload(&mut desk, "duplicate removed");
+    desk.write(
+        "Captain.md",
+        &other.replace("splat_type: npc", "splat_type: 22"),
+    );
+    reload(&mut desk, "warning");
+    desk.write("Captain.md", "---\nsplat_id: missing\n---\n");
+    reload(&mut desk, "broken note");
+    desk.write("Captain.md", &npc);
+    reload(&mut desk, "repair");
+    desk.write("Captain.md", &changed);
+    desk.write("Guard.md", &(desk.text("Guard.md") + "A new tactic.\n"));
+    reload(&mut desk, "another change beside the prose edit");
+    desk.write("Captain.md", &npc);
+    desk.write(
+        "Encounters/Game.md",
+        &note_text("Old", "campaign", Some("old")),
+    );
+    reload(&mut desk, "another campaign");
+    assert!(
+        desk.page
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .check_destination(ARENA)
+            .is_err()
+    );
 }
 
 impl Desk {

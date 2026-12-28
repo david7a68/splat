@@ -227,30 +227,34 @@ fn renamed(
 
 impl Encounters {
     /// Read the campaign again before a write. Nothing changes when the files are as shown.
-    pub(super) fn read_now(&mut self) -> Result<(Campaign, Arc<Catalogue>), String> {
+    pub(super) fn read_now(&mut self) -> Result<Campaign, String> {
         let campaign = self.active.clone().ok_or("Open a campaign first.")?;
-        let modules = self.modules.clone();
-        let basis = Basis::begin(&campaign, &modules);
-        let (document, catalogue) = Catalogue::load_with_document(&modules, &campaign)?;
-        let same = self.snapshot.as_ref().is_some_and(|snapshot| {
-            snapshot.catalogue.revision() == catalogue.revision()
-                && snapshot.campaign_path == document.path
-                && snapshot.campaign_text == document.text
-        });
-        if !same {
-            let snapshot = Snapshot::of(&campaign, document, Arc::clone(&catalogue))?;
-            self.reading = Default::default();
-            self.install(snapshot, basis);
-        } else if self.reading.busy() {
+        let basis = Basis::begin(&campaign, &self.modules);
+        let read = crate::content_workspace::CampaignRead::new(&self.modules, &campaign)?;
+        if !self.snapshot.as_mut().is_some_and(|s| s.keep_roster(&read)) {
+            let (document, catalogue) = read.build()?;
+            let same = self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.catalogue.revision() == catalogue.revision()
+                    && snapshot.campaign_path == document.path
+                    && snapshot.campaign_text == document.text
+            });
+            if !same {
+                let snapshot = Snapshot::of(&campaign, document, catalogue)?;
+                self.reading = Default::default();
+                self.install(snapshot, basis);
+                return Ok(campaign);
+            }
+        }
+        if self.reading.busy() {
             // The read on its way would show the files from before this write.
             self.reading.want();
         }
-        Ok((campaign, catalogue))
+        Ok(campaign)
     }
 
     /// The group files of an encounter can change hands independently of the encounter.
     pub(super) fn read_for_undo<B, A>(&mut self, act: &FileAct<B, A>) -> Result<Campaign, String> {
-        let (campaign, _) = self.read_now()?;
+        let campaign = self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         for file in act.files() {
             let path = file
@@ -308,7 +312,7 @@ impl Encounters {
     }
 
     fn try_save_draft(&mut self) -> Result<(), Option<String>> {
-        let (campaign, _) = self.read_now()?;
+        let campaign = self.read_now()?;
         let (Some(snapshot), Some(draft)) = (&mut self.snapshot, &mut self.open.draft) else {
             return Err(Some(STILL_READING.into()));
         };
@@ -362,7 +366,7 @@ impl Encounters {
     }
 
     fn try_save_group(&mut self) -> Result<(), Option<String>> {
-        let (campaign, _) = self.read_now()?;
+        let campaign = self.read_now()?;
         let (Some(snapshot), Some(group)) = (&self.snapshot, &mut self.open.group) else {
             return Err(Some(STILL_READING.into()));
         };
