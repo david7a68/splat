@@ -224,16 +224,16 @@ anything by themselves. `campaign_package::apply` carries out the ticked changes
   before a link or a second box before a bullet, as in `[x] [ ] - Guide`.
   Emphasis can surround the whole paste, as in `[x] **x Guide**` or
   `[x] ***- Guide***`. The tick and title can each have their own marks,
-  as in `[x] **[x]** **Guide**`. A word in the middle can have its own
-  emphasis, even before punctuation, as in `[x] Field _Guide_: Book`.
+  even inside another pair, as in `[x] _**[x]** **Guide**_`. A word in the middle
+  can have its own emphasis before punctuation, as in `[x] Field _Guide_: Book`.
   Inline code or unfinished formatting can hide a name.
   A name can include bracketed words, as in `[Homebrew] Monsters` or `Book [II]`.
   A Markdown link can start the name or follow a tag, as in
   `[Homebrew]: [Guide](Guide.md)`. Splat cannot rule out its target, even when
   a space splits the link, a parenthesis is missing or a note follows.
   A matching package name takes priority over a link or formatting marks.
-  Even with a damaged ID, the X in `[x] X Marks the Spot ^bad` stays part
-  of the registered name.
+  The X in `[x] _X_ Marks the Spot` or `[x] X Marks _the_ Spot` stays part
+  of the registered name, even with a damaged ID.
   If a checked name ends in a package ID without its `^`, the review holds a
   return from that package unless the full name matches a real package.
   A link in ordinary list text does not affect the choice.

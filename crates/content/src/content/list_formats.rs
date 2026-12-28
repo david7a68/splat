@@ -1652,15 +1652,20 @@ fn strip_closing<'a>(words: &'a str, marks: &str) -> Option<&'a str> {
 
 /// Keep marks that belong to the title inside a pasted line.
 fn inside_marks(words: &str) -> impl Iterator<Item = &str> {
-    // Try each single pair before combined emphasis. In **_P_** the
-    // registered title _P_ takes priority over a different package P.
-    [2, 1, 3].into_iter().filter_map(move |len| {
+    // Try the outer marks first. In _**[x]** **P**_ the two pairs of
+    // bold marks belong to separate parts of the paste.
+    (1..=3).filter_map(move |len| {
         let (open, body) = words.split_at_checked(len)?;
         if !open.chars().all(|c| MARKS.contains(&c)) {
             return None;
         }
         strip_closing(body, open).map(str::trim)
     })
+}
+
+/// A box and a name can each have marks inside another pair around the paste.
+fn label_layers(name: &str) -> impl Iterator<Item = &str> {
+    std::iter::once(name).chain(inside_marks(name))
 }
 
 /// Even an unfinished pair of marks can hide the name in a hand edit.
@@ -1735,15 +1740,13 @@ fn link_in_prose(label: &str) -> bool {
         && !after.trim_start().starts_with("[[")
 }
 
-/// A literal title can itself contain marks. Before dropping a tick, bullet
-/// or emphasis, try the title as written and inside a single pair of delimiters.
+/// Try literal names first. If the words form a title, keep them together
+/// for the return check, even when the first word looks like a tick.
 fn past_mark<'a>(name: &'a str, rest: Option<&'a str>, known: &impl Fn(&str) -> bool) -> &'a str {
     let Some(rest) = rest else { return name };
-    if known(name) {
-        return name;
-    }
-    inside_marks(name)
+    label_layers(name)
         .find(|inner| known(inner))
+        .or_else(|| title_hint(name, known).map(|_| name))
         .unwrap_or(rest.trim())
 }
 
@@ -1760,17 +1763,12 @@ fn pasted_tick<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a s
         .filter(|rest| rest.starts_with(char::is_whitespace) || rest.starts_with('['))
 }
 
-/// Try separate marks on the tick and title before treating the first and
-/// last marks as a pair around the whole paste.
+/// Look for the tick and the bullet before removing marks from the title.
 fn marked_label<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a str> {
-    let innermost = inside_marks(name).min_by_key(|inner| inner.len());
-    let pasted = past_mark(name, innermost, known);
-    let tick = match pasted_tick(name, known) {
-        None if pasted != name => pasted_tick(pasted, known),
-        tick => tick,
-    };
-    let label = past_mark(pasted, tick, known);
-    let label = past_mark(label, super::written::bullet(label), known);
+    let tick = label_layers(name).find_map(|layer| pasted_tick(layer, known));
+    let label = past_mark(name, tick, known);
+    let bullet = label_layers(label).find_map(super::written::bullet);
+    let label = past_mark(label, bullet, known);
     let plain = past_mark(label, unmarked(label), known);
     (plain != name).then_some(plain)
 }
@@ -1778,7 +1776,8 @@ fn marked_label<'a>(name: &'a str, known: &impl Fn(&str) -> bool) -> Option<&'a 
 /// Emphasis on one word can be the only sign of a damaged choice.
 /// A literal title or a link to a known package still takes priority.
 fn title_hint(name: &str, known: &impl Fn(&str) -> bool) -> Option<String> {
-    if !name.contains(MARKS) || known(name) {
+    // A stray mark beside a link must come off before we read its target.
+    if !name.contains(MARKS) || known(name) || !clear_label(name, known) {
         return None;
     }
     // Keep punctuation after a marked word and underscores inside a word.
@@ -1809,7 +1808,7 @@ fn damaged_task(line: &str, known: impl Fn(&str) -> bool) -> Option<(&str, &str)
     let task = listed.unwrap_or(line).trim();
     let (label, id) = task_name(task);
     let id = id.trim();
-    if let Some((clear, name)) = misplaced_box(task, &known) {
+    if let Some((clear, name)) = label_layers(task).find_map(|layer| misplaced_box(layer, &known)) {
         if clear {
             return None;
         }
