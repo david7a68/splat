@@ -402,7 +402,7 @@ pub(super) type Prints = HashMap<Box<str>, Option<Print>>;
 #[derive(Default)]
 pub(super) struct DraftIndex {
     notes: KeyedNames<Uuid>,
-    pub(super) encounters: KeyedNames<Uuid>,
+    pub(super) owners: plan::OwnerCache,
     titles: HashMap<Uuid, ((bool, String), usize)>,
     twins: HashMap<(bool, String), BTreeMap<usize, Uuid>>,
     pub(super) changed: Revised<()>,
@@ -438,9 +438,6 @@ impl DraftIndex {
                 .insert(number, id);
             self.titles.insert(id, (key, number));
         }
-        if !group {
-            self.encounters.put(id, name);
-        }
         self.changed.revise(|_| Changed::Yes);
     }
 
@@ -458,7 +455,6 @@ impl DraftIndex {
     /// Opening an editor takes it out of search but reserves its draft number.
     pub(super) fn unpark(&mut self, id: Uuid) {
         self.notes.remove(&id);
-        self.encounters.remove(&id);
         self.changed.revise(|_| Changed::Yes);
     }
 }

@@ -198,6 +198,17 @@ impl Desk {
         self.page.open.draft.as_mut().unwrap()
     }
 
+    fn owners(&self, words: &str, unsaved: bool) -> Vec<(Uuid, String)> {
+        let choices = self.page.owner_choices(words, unsaved);
+        (0..choices.len())
+            .map(|at| {
+                let row = choices.get(&self.page, at).unwrap();
+                assert_eq!(choices.position(row.0), Some(at));
+                row
+            })
+            .collect()
+    }
+
     fn group_names(&mut self) -> Vec<String> {
         let groups = self.draft().groups.iter();
         groups.map(|group| group.name.clone()).collect()
@@ -1830,7 +1841,7 @@ fn a_draft_keeps_its_place_in_the_plan() {
     let twins = desk.ledger();
     let [a, b] = [0, 1].map(|at| &twins.rows[at]);
     assert_ne!(a.name, b.name, "two new drafts need different names");
-    let choices = desk.page.owner_choices("New encounter", true);
+    let choices = desk.owners("New encounter", true);
     assert_eq!(choices.len(), 2);
     for row in [a, b] {
         let RowKind::Draft { id, .. } = row.kind else {
@@ -1866,8 +1877,21 @@ fn a_draft_keeps_its_place_in_the_plan() {
     let plan = plan.map(|plan| format!("{plan} · Draft"));
     let new = ["Moor · Draft", "Vale · Draft"].map(str::to_owned);
     assert_eq!(places(&mut desk), [plan, new].concat());
+    let check_owners = |desk: &Desk, filed: &[&str]| {
+        let labels = |unsaved| {
+            desk.owners("", unsaved)
+                .into_iter()
+                .map(|(_, name)| name)
+                .collect::<Vec<_>>()
+        };
+        let waiting = ["Moor · Not saved yet", "Vale · Not saved yet"];
+        assert_eq!(labels(false), filed);
+        assert_eq!(labels(true), [filed, &waiting].concat());
+    };
+    check_owners(&desk, &["Arena", "Bridge"]);
     desk.page.new_from_plan(Some(session));
     desk.draft().name = "Ford".into();
+    check_owners(&desk, &["Arena", "Bridge", "Ford"]);
     let (ford, ford_key) = (desk.draft().id, desk.draft().key.to_string());
     desk.page.add_to_encounter(Some(ford), scout, 1).unwrap();
     desk.page.offer_visit(ford);
@@ -1900,7 +1924,7 @@ fn a_draft_keeps_its_place_in_the_plan() {
         write_note_fixture(desk.dir.path(), &path, None, &copy).unwrap();
     }
     desk.read();
-    let choices = desk.page.owner_choices("Watch Post", true);
+    let choices = desk.owners("Watch Post", true);
     assert_eq!(choices.len(), 2);
     for (id, name) in &choices {
         desk.page
@@ -1909,7 +1933,7 @@ fn a_draft_keeps_its_place_in_the_plan() {
         let result = desk.page.acts.newest_first().next().unwrap();
         assert!(result.words.contains(name), "{}", result.words);
     }
-    assert_eq!(choices, desk.page.owner_choices("Watch Post", true));
+    assert_eq!(choices, desk.owners("Watch Post", true));
     for (id, name) in &choices {
         assert_eq!(desk.ledger().note(*id).unwrap().name, *name);
         assert!(matches!(
@@ -1920,11 +1944,19 @@ fn a_draft_keeps_its_place_in_the_plan() {
     let renamed = choices[0].0;
     assert!(desk.page.resume_draft(renamed));
     desk.draft().name = "River Watch".into();
+    assert_eq!(
+        desk.owners("  wAtCh  ", false),
+        [choices[1].clone(), (renamed, "River Watch".into())]
+    );
     desk.page.back();
     assert_eq!(desk.page.owner_choices("Watch Post", true).len(), 1);
     assert_eq!(
-        desk.page.owner_choices("River Watch", true),
+        desk.owners("River Watch", true),
         [(renamed, "River Watch".into())]
+    );
+    assert_eq!(
+        desk.owners("watch", false),
+        [choices[1].clone(), (renamed, "River Watch".into())]
     );
     let draft = desk.page.waiting[&renamed].draft.as_ref().unwrap();
     desk.remove(&draft.path);
