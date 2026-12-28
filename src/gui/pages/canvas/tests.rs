@@ -4895,7 +4895,8 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
 fn a_link_opens_its_canvas() {
     let mut shell = world("world-canvas-link", 1200., 800.);
     let text = "[[High water.canvas|The flood]]\n\n[[Low water.canvas|the ebb]]\n";
-    let from = shell.flat_note("NPCs/Linker.md", "splat_type: npc", text);
+    let path = "NPCs/Linker.md";
+    let from = shell.flat_note(path, "splat_type: npc", text);
     shell.open_note(from);
     let lost = |shell: &mut Shell| {
         let index = shell.read_app(|app| app.lookup.index()).unwrap();
@@ -4933,6 +4934,43 @@ fn a_link_opens_its_canvas() {
     shell.click_starting("Undo remove");
     shell.settle();
     assert!(!lost(&mut shell), "the canvas is back");
+
+    // A rename changes a link in a typed note that Library has already read.
+    let original = read(&mut shell, path);
+    shell.click("Library");
+    assert_eq!(shell.library_text(path), original);
+    shell.click("World");
+    shell.choose_menu("More actions for High water", "Rename canvas…");
+    shell.replace_in("Canvas name", "Flood tide");
+    shell.press("enter");
+    let check = |shell: &mut Shell, target: &str, expected: &str| {
+        assert_eq!(read(shell, path), expected);
+        shell.expect_index();
+        shell.click("Library");
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let entry = &index.items[index.position(from).unwrap()].entry;
+            assert!(entry.body.contains(target));
+            let issues = app.library.loaded.as_ref().unwrap().issues(Some(&index));
+            assert_eq!(
+                issues.files, 0,
+                "after linking to {target}: {:?}",
+                issues.rows
+            );
+        });
+        assert_eq!(shell.library_text(path), expected);
+    };
+    let renamed = original.replace("High water.canvas", "Flood tide.canvas");
+    check(&mut shell, "Flood tide.canvas", &renamed);
+    shell.click("id:library-search");
+    shell.insert_text("Linker");
+    let row = shell.target_starting("Linker · ");
+    assert!(!row.contains("broken link"), "{row}");
+    shell.capture("file-updates__canvas__1200x800");
+    shell.click("World");
+    write(&mut shell, path, &(renamed + "Wind.\n"));
+    shell.press("ctrl-z");
+    check(&mut shell, "High water.canvas", &(original + "Wind.\n"));
 }
 
 #[test]
