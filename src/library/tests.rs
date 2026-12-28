@@ -524,7 +524,7 @@ fn a_draft_follows_its_file_to_one_place_only() {
     assert_eq!(fs::read_to_string(&old).unwrap(), other);
 
     // Both drafts stay open in turn, so no fresh list replaces the one from the restart.
-    {
+    for (from, to) in [("Grey.md", "Timber.md"), ("Timber.md", "Forest.md")] {
         let mut bench = Bench::new(&["Bear", "Wolf"]);
         let bear = bench.draft("Bear.md", "In the den.");
         let wolf = bench.draft("Wolf.md", "In the woods.");
@@ -534,20 +534,25 @@ fn a_draft_follows_its_file_to_one_place_only() {
         });
         assert_eq!(bench.library.open_file(), Some(bench.file("Grey.md")));
         assert_eq!(bench.library.draft_text(), wolf);
+        if from != "Grey.md" {
+            fs::rename(bench.file("Grey.md"), bench.file(from)).unwrap();
+            bench.watch();
+            assert_eq!(bench.library.open_file(), Some(bench.file(from)));
+        }
         bench.open("Bear.md");
         bench.frame();
         assert_eq!(bench.library.draft_text(), bear);
-        bench.open("Grey.md");
+        bench.open(from);
         bench.frame();
         assert_eq!(bench.library.draft_text(), wolf);
-        fs::rename(bench.file("Grey.md"), bench.file("Timber.md")).unwrap();
+        fs::rename(bench.file(from), bench.file(to)).unwrap();
         let mut expected = bench.files();
         bench.library.save();
         bench.frame();
-        assert_eq!(bench.read("Timber.md"), wolf, "second move after a restart");
-        expected.insert(bench.file("Timber.md"), wolf.into_bytes());
+        assert_eq!(bench.read(to), wolf, "move to {to} after switching drafts");
+        expected.insert(bench.file(to), wolf.into_bytes());
         assert_eq!(bench.files(), expected);
-        assert_eq!(bench.library.open_file(), Some(bench.file("Timber.md")));
+        assert_eq!(bench.library.open_file(), Some(bench.file(to)));
         assert!(!bench.library.dirty());
         bench.open("Bear.md");
         assert_eq!(bench.library.draft_text(), bear);
@@ -956,6 +961,55 @@ fn a_discarded_draft_goes_back_to_its_own_entry() {
     bench.write("Birch.md", bench.read("Birch.md") + "Outside.\n");
     bench.watch();
     assert!(bench.undos().is_empty());
+
+    // Undo can follow a move, but a known copy cannot become the missing file.
+    for seen in [true, false] {
+        let mut bench = Bench::new(&["Ash", "Birch"]);
+        let original = bench
+            .read("Ash.md")
+            .replace("splat_name: Ash", "splat_name: Ash  # keep this");
+        bench.write("Ash.md", &original);
+        bench.watch();
+        let draft = bench.draft("Ash.md", "Only for Ash.");
+        assert!(draft.contains("Ash  # keep this"));
+        bench.library.discard();
+        let birch = bench.draft("Birch.md", "Only for Birch.");
+        bench.library.save();
+        bench.frame();
+        assert_eq!(bench.read("Birch.md"), birch);
+        let id = note_id(&original).unwrap();
+        bench.write("Grove.md", &original);
+        if seen {
+            bench.watch();
+            let files = bench.library.loaded.as_ref().unwrap().files_with_id(id);
+            assert!(files.contains(&bench.at("Ash.md")));
+            assert!(files.contains(&bench.at("Grove.md")));
+        }
+        fs::remove_file(bench.file("Ash.md")).unwrap();
+        bench.watch();
+        let files = bench.library.loaded.as_ref().unwrap().files_with_id(id);
+        assert_eq!(files, [bench.at("Grove.md")]);
+        let mut expected = bench.files();
+        assert_eq!(bench.undo("Undo discard of Ash"), None);
+        assert_eq!(bench.library.draft_text(), draft);
+        assert_eq!(bench.files(), expected, "Undo writes nothing");
+        if seen {
+            assert_eq!(bench.disk(), "missing", "Undo remembers the copy");
+            assert_eq!(bench.library.open_file(), Some(bench.file("Ash.md")));
+            bench.library.save();
+            bench.frame();
+            assert_eq!(bench.files(), expected, "Save must leave Grove alone");
+            bench.library.keep_draft();
+            expected.insert(bench.file("Ash.md"), draft.into_bytes());
+        } else {
+            assert_eq!(bench.library.open_file(), Some(bench.file("Grove.md")));
+            bench.library.save();
+            expected.insert(bench.file("Grove.md"), draft.into_bytes());
+        }
+        bench.frame();
+        assert_eq!(bench.files(), expected);
+        assert!(!bench.library.dirty());
+    }
 }
 
 #[test]

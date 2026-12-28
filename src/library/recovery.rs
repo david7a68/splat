@@ -36,7 +36,7 @@ fn all_words(words: &str, refused: &BTreeMap<String, String>) -> String {
 }
 
 impl Source {
-    fn observe(&mut self, loaded: &Loaded) -> bool {
+    pub(super) fn observe(&mut self, loaded: &Loaded) -> bool {
         let before = self.unique_id;
         self.unique_id = before.and_then(|id| id.checked(loaded, self.file.0));
         self.unique_id != before
@@ -559,9 +559,12 @@ impl Library {
     /// file since then.
     fn over_file(&mut self, source: &mut Source) -> Option<(usize, entry::Disk)> {
         let owner = self.source_owner(source)?;
+        // While one draft stays open, the old list can show two successive
+        // names of a moved file. Only a current list can establish a copy.
+        if let Ok(loaded) = self.current_catalogue(LOADING) {
+            source.observe(loaded);
+        }
         let loaded = self.loaded.as_mut()?;
-        // Check the real files before adding the draft's old path to the list.
-        source.observe(loaded);
         let (key, path) = &source.file;
         let at = loaded.file(*key, path);
         let disk = source.compare(&owner, at.map(|at| &loaded.notes[at]));
