@@ -725,17 +725,20 @@ impl Sessions {
         self.notes_revision
     }
 
+    /// A failed folder read keeps the last scan, but its warnings and choices are stale.
+    fn scan_warnings<'a, T>(&self, rows: &'a [T]) -> &'a [T] {
+        if !rows.is_empty() && self.folder_missing() {
+            return &[];
+        }
+        rows
+    }
+
     pub fn unreadable(&self) -> &[super::folder_read::Unreadable] {
-        self.folder_read.unreadable()
+        self.scan_warnings(self.folder_read.unreadable())
     }
 
     pub fn unlisted_folders(&self) -> &[String] {
-        // An unavailable Session folder leaves the last scan in place.
-        let unlisted = self.folder_read.unlisted();
-        if !unlisted.is_empty() && self.folder_missing() {
-            return &[];
-        }
-        unlisted
+        self.scan_warnings(self.folder_read.unlisted())
     }
 
     pub fn planned(&self) -> &design::memo::Revised<splat_session_records::encounters::PlannedIn> {

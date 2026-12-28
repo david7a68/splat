@@ -338,7 +338,7 @@ impl Sessions {
     pub fn copies(&self) -> Option<SessionCopies> {
         let note = self
             .gv_selected_note()
-            .filter(|note| !note.also.is_empty())?;
+            .filter(|note| !self.scan_warnings(&note.also).is_empty())?;
         Some(SessionCopies {
             campaign: self.campaign_id()?,
             session: note.id,
