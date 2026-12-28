@@ -149,6 +149,12 @@ impl NameList {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shown(Arc<RoaringBitmap>);
 
+impl From<RoaringBitmap> for Shown {
+    fn from(rows: RoaringBitmap) -> Self {
+        Self(Arc::new(rows))
+    }
+}
+
 impl Shown {
     pub fn len(&self) -> usize {
         self.0.len() as usize

@@ -4781,7 +4781,16 @@ fn browse_loot_sources() {
             shell.expect_words("Encounter loot");
             shell.expect_flush("All items for the encounter", "All items…");
             shell.capture_layout("encounter-loot-field");
+            crate::gui::kit::key_list::take_visits();
             shell.click("All items for the encounter");
+            let ids = crate::gui::kit::key_list::take_visits();
+            // A click paints several frames. Each visit belongs to a row
+            // on screen, including the partial rows at the edges.
+            let rows = shell.whole_rows("loot-suggest-item:");
+            assert!(
+                rows > 0 && (rows..=8 * (rows + 4)).contains(&ids),
+                "{ids} keyboard visits for {rows} whole rows on opening the item picker"
+            );
             assert_eq!(
                 shell.expect_unclipped(field),
                 place,
@@ -4808,7 +4817,7 @@ fn browse_loot_sources() {
                     let catalogue = loot_editor::catalogue(&root.ctx).unwrap();
                     let all =
                         Search::default().find(&catalogue, Mode::Items, "", &Default::default());
-                    [20, 1].map(|i| catalogue.sources.items[all.items[i]].clone())
+                    [20, 1].map(|i| all.items.get(&catalogue, i).unwrap().clone())
                 });
                 let add = format!("Add {} to loot", item.name);
                 shell.expect_no_target(&add, "distant items are not drawn");

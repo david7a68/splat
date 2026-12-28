@@ -1,5 +1,6 @@
 use super::{Entry, stat_blocks::title_words};
 use imbl::{OrdMap, Vector};
+use roaring::RoaringBitmap;
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
@@ -799,6 +800,7 @@ pub use crate::matching::Postings;
 pub(crate) struct FactList {
     ids: Vector<u32>,
     flat: OnceLock<Arc<[u32]>>,
+    mask: OnceLock<Arc<RoaringBitmap>>,
 }
 
 impl FactList {
@@ -814,8 +816,16 @@ impl FactList {
         self.flat.get_or_init(|| self.ids.iter().copied().collect())
     }
 
+    pub(crate) fn mask(&self) -> &RoaringBitmap {
+        self.mask.get_or_init(|| {
+            let ids = self.ids.iter().copied().inspect(|_| visited());
+            Arc::new(ids.collect())
+        })
+    }
+
     fn change(&mut self, id: u32, add: bool) {
         self.flat.take();
+        self.mask.take();
         if add && self.ids.back().is_none_or(|&last| id > last) {
             self.ids.push_back(id);
             return;
@@ -852,6 +862,17 @@ impl FactIndex {
         let mut index = Self::default();
         for (id, facts) in creatures {
             index.apply(id, None, Some(facts));
+        }
+        index
+    }
+
+    /// A catalogue that ranks matches in groups needs each fact as a set.
+    /// Build those sets with the catalogue, before the first search.
+    pub fn for_search<'a>(rows: impl IntoIterator<Item = (u32, &'a Facets)>) -> Self {
+        let index = Self::new(rows);
+        let values = index.values.values().flat_map(|group| group.values());
+        for list in values.chain(index.numbers.values()) {
+            list.mask();
         }
         index
     }
@@ -907,11 +928,24 @@ impl FactIndex {
         Postings::new(values.map(|(_, ids)| ids).collect())
     }
 
+    /// A menu accepts any selected value of one fact. Each fact, named
+    /// term and range must hold. With no restrictions every row qualifies.
+    pub fn matching(&self, filter: &Filter, query: &Query) -> Option<RoaringBitmap> {
+        self.filters(filter)
+            .chain(self.terms(query))
+            .map(|group| group.mask())
+            .reduce(|left, right| left & right)
+    }
+
     pub fn filter_candidates(&self, filter: &Filter) -> Option<Postings<'_>> {
+        self.filters(filter).min_by_key(Postings::bound)
+    }
+
+    fn filters<'a>(&'a self, filter: &Filter) -> impl Iterator<Item = Postings<'a>> {
         filter
             .chosen
             .iter()
-            .map(|(facet, chosen)| {
+            .map(move |(facet, chosen)| {
                 let Some(group) = self.values.get(&Some(*facet)) else {
                     return Postings::default();
                 };
@@ -924,14 +958,17 @@ impl FactIndex {
                 Postings::new(lists)
             })
             .chain(self.in_challenge(filter.challenge))
-            .min_by_key(Postings::bound)
     }
 
     pub fn term_candidates(&self, query: &Query) -> Option<Postings<'_>> {
+        self.terms(query).min_by_key(Postings::bound)
+    }
+
+    fn terms<'a>(&'a self, query: &Query) -> impl Iterator<Item = Postings<'a>> {
         query
             .terms
             .iter()
-            .map(|(facet, term)| {
+            .map(move |(facet, term)| {
                 let mut lists = Vec::new();
                 for key in [Some(*facet), None] {
                     if let Some(group) = self.values.get(&key) {
@@ -950,7 +987,6 @@ impl FactIndex {
                 Postings::new(lists)
             })
             .chain(self.in_challenge(query.challenge))
-            .min_by_key(Postings::bound)
     }
 }
 
@@ -1062,6 +1098,55 @@ mod tests {
         filter.challenge = (Some(5.0), Some(10.0));
         assert!(filter.matches(&facets));
         assert_eq!(filter.count(), 3);
+
+        use crate::matching::POSTINGS_READ;
+        use roaring::RoaringBitmap;
+        let examples = [
+            facets,
+            creature("| Habitat | Any |\n| Type | Humanoid (elf) |\n| Challenge | 6 |"),
+            creature("| Habitat | Forest |\n| Type | Beast |\n| Challenge | 11 |"),
+            Facets::from_values([(Facet::Rarity, "Uncommon".into())]),
+        ];
+        let mut rarity = Filter::default();
+        rarity.toggle(Facet::Rarity, "uncommon");
+        let all = Filter::default();
+        let mut work = Vec::new();
+        for count in [128u32, 10_000] {
+            let row = |at: u32| &examples[at as usize % examples.len()];
+            let before = FactIndex::for_search((0..count).map(|at| (at, row(at))));
+            for (menu, words, quarters) in [
+                (&all, "", 4),
+                (&filter, "", 2),
+                (&filter, "type:elf env:desert", 1),
+                (&filter, "cr:7+ env:water", 1),
+                (&all, "cr:6-10 type:beast", 0),
+                (&rarity, "rarity:comm", 1),
+                (&all, "habitat:desert", 1),
+                (&all, "size:huge", 0),
+            ] {
+                let query = Asked::read(words).facts;
+                let passes = |&at: &u32| menu.matches(row(at)) && query.matches_facts(row(at));
+                let expected: RoaringBitmap = (0..count).filter(passes).collect();
+                assert_eq!(expected.len(), u64::from(count / 4) * quarters, "{words}");
+                POSTINGS_READ.set(0);
+                FACT_VISITS.set(0);
+                let matches = before.matching(menu, &query);
+                let found = matches.unwrap_or_else(|| (0..count).collect());
+                assert_eq!(found, expected, "{words} in {count} entries");
+                work.push((POSTINGS_READ.get(), FACT_VISITS.get()));
+            }
+
+            let mut changed = before.clone();
+            changed.apply(0, Some(row(0)), Some(row(2)));
+            let query = Asked::read("env:underdark").facts;
+            let keeps = |index: &FactIndex| index.matching(&all, &query).unwrap().contains(0);
+            assert!(keeps(&before));
+            assert!(!keeps(&changed));
+        }
+        assert!(
+            work.iter().all(|&cost| cost == (0, 0)),
+            "positions and facts read for 128 and 10,000 entries: {work:?}"
+        );
     }
 
     #[test]
