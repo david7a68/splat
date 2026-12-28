@@ -1137,12 +1137,47 @@ impl Shell {
     /// For a workflow step that repeats at several sizes.
     #[track_caller]
     pub(crate) fn capture_step(&mut self, name: &str) {
+        let name = self.step_name(name);
+        self.capture(&name);
+    }
+
+    fn step_name(&mut self, name: &str) -> String {
         let size = self.size();
-        self.capture(&format!(
+        format!(
             "{name}__{}x{}",
             f32::from(size.width),
             f32::from(size.height)
-        ));
+        )
+    }
+
+    /// Check the marker beside the message itself, even if the page has other messages.
+    #[track_caller]
+    pub(crate) fn capture_message(
+        &mut self,
+        name: &str,
+        color: gpui::Hsla,
+        matches: impl Fn(&str) -> bool,
+    ) {
+        self.settle();
+        let name = self.step_name(name);
+        let image = self.capture_pixels(&name);
+        let message = self.text_bounds(matches).unwrap_or_else(|| {
+            panic!(
+                "{name}: no matching message among {:?}",
+                self.visible_words().collect::<Vec<_>>()
+            )
+        });
+        let marker = Bounds::from_corners(
+            point(
+                message.left() - super::theme::MIN_TARGET * 2.,
+                message.top(),
+            ),
+            point(message.left(), message.bottom()),
+        );
+        assert!(
+            self.paints(&image, marker, color),
+            "{name}: the message lacks the expected marker"
+        );
     }
 
     /// Only the row `name` says that it was copied.

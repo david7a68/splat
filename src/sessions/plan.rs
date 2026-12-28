@@ -5,8 +5,8 @@ use super::{
     plan_order::{Item, RowId, item_span},
 };
 use crate::{
-    design::{memo::Revision, resolved::Resolved},
-    encounter_run::{DeletedRun, FightSummary, PlanPlace, RunTarget, SavedRunInfo},
+    design::{Tone, memo::Revision, resolved::Resolved},
+    encounter_run::{DeletedRun, FightSummary, FindRunFault, PlanPlace, RunTarget, SavedRunInfo},
     encounters::{DraftFight, PlanFight},
     lookup::{ContentIndex, card::Destination},
     saved_runs::SavedRuns,
@@ -971,7 +971,7 @@ struct RowsKey {
 }
 
 /// How a played fight ended, or why its run cannot be read.
-pub type FightEnd = Rc<Result<FightSummary, String>>;
+pub type FightEnd = Rc<Result<FightSummary, (Tone, String)>>;
 
 /// The plan's reads: the notes that are not open, and the rows of each note.
 #[derive(Default)]
@@ -1335,22 +1335,29 @@ impl Sessions {
         let read = || {
             use splat_campaign::file_batch::Print;
             use splat_combat::encounter_run as runs;
-            let missing = || "The run folder is not available.".to_owned();
-            let directory = plan.run_directory.as_deref().ok_or_else(missing)?;
-            let campaign = self.campaign_id().ok_or_else(missing)?;
+            let error = |why| (Tone::Error, why);
+            let missing = || error("The run folder is not available.".to_owned());
+            let folder = plan.run_directory.as_deref().zip(self.campaign_id());
+            let (directory, campaign) = folder.ok_or_else(missing)?;
             let path = plan.saved_runs.resolve(directory, run);
-            let path = path.map_err(crate::encounter_run::FindRunFault::message)?;
-            let bytes = runs::read_saved_bytes(&path)?;
+            let path = path.map_err(|fault| match fault {
+                FindRunFault::Folder(folder) => error(folder.message()),
+                FindRunFault::File(why) => (Tone::Warning, why),
+            })?;
+            let bytes = runs::read_saved_bytes(&path).map_err(error)?;
+            let saved = runs::reopen_file(&path, &bytes, campaign).map_err(|why| {
+                let why = why.trim_end_matches('.');
+                error(format!("{why}. Fix the file and reload the saved fights."))
+            })?;
             let seen = plan.saved_runs.at(&path).and_then(|row| row.seen);
             if seen.is_some_and(|seen| Print::of(&bytes) != seen) {
-                let path = path.display();
-                return Err(format!("{path} changed. Reload the saved fights."));
+                let name = splat_content::file_fault::shown(&path);
+                let why = format!("{name} changed. Reload the saved fights.");
+                return Err((Tone::Warning, why));
             }
-            let saved = runs::reopen_file(&path, &bytes, campaign)?;
             Ok(saved.state.summary(saved.id))
         };
-        let summary =
-            Rc::new(read().map_err(|why| format!("This fight’s run cannot be read. {why}")));
+        let summary = Rc::new(read());
         self.reads.fight = Some((run, listing, summary.clone()));
         summary
     }

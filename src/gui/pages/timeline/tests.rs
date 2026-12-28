@@ -2705,6 +2705,63 @@ fn the_result_opens_the_ended_fights_log() {
         assert!(log.bottom() <= rest.top());
         let width = shell.expect_unclipped("Title").size.width;
         shell.capture_step("timeline-log__result");
+        // The save becomes unreadable between listing and opening the log.
+        let ink = crate::gui::theme::colors().result;
+        let refresh = |shell: &mut Shell| {
+            shell.update_app(|app| app.check_files());
+            shell.settle();
+        };
+        let run = fight.run.unwrap();
+        let path = shell.read_app(|app| {
+            app.encounters
+                .saved_files()
+                .unique(run)
+                .unwrap()
+                .path
+                .clone()
+        });
+        let name = path.file_name().unwrap().to_string_lossy();
+        let saved = fs::read(&path).unwrap();
+        let permissions = fs::metadata(&path).unwrap().permissions();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        shell.click("Open the log");
+        let why =
+            format!("no permission to read {name}. Give your user account permission to read it.");
+        shell.capture_message("timeline-log__permission", ink.error, |line| {
+            line.contains(&why)
+        });
+        shell.click("Close the log");
+        fs::set_permissions(&path, permissions).unwrap();
+        fs::write(&path, [saved.as_slice(), b" "].concat()).unwrap();
+        refresh(shell);
+        fs::write(&path, &saved).unwrap();
+        shell.click("Open the log");
+        shell.capture_message("timeline-log__changed", ink.warning, |line| {
+            line.contains("changed. Reload the saved fights.")
+        });
+        shell.click("Close the log");
+        refresh(shell);
+        fs::write(&path, b"{").unwrap();
+        shell.click("Open the log");
+        let why = format!("{name}: Invalid saved run");
+        shell.capture_message("timeline-log__invalid", ink.error, |line| {
+            line.contains(&why) && line.contains("Fix the file and reload the saved fights.")
+        });
+        shell.click("Close the log");
+        // Neither an unreadable file nor two files with this ID identify one log.
+        let history = |shell: &mut Shell| {
+            refresh(shell);
+            shell.expect_words(&format!("Result: {}", fight.result));
+            shell.expect_no_target("Open the log", "no unique save");
+            shell.expect_no_target("Close the log", "no unique save");
+        };
+        history(shell);
+        fs::write(&path, saved).unwrap();
+        let twin = path.with_file_name("Twin.json");
+        fs::copy(&path, &twin).unwrap();
+        history(shell);
+        fs::remove_file(twin).unwrap();
+        refresh(shell);
         shell.click("Open the log");
         shell.expect_words("Ended in round 1. Outcome: Party won.");
         shell.capture_step("timeline-log__entries");

@@ -4920,7 +4920,9 @@ If any part is unclear, count none of it and warn even before the first day.
 A place that names a World note has a link to it; else the field offers similar names. A long
 rest asks if it counts for starting HP in its session. A fight that went on over several sessions names each.
 A fight shows its result under the title. **Open the log** leads to the live fight. For a paused or
-ended fight it shows the saved log here without resuming play.
+ended fight it shows the saved log here without resuming play. If the list has no save or several
+saves for the fight, keep the recorded result and omit the log. Here and in **Session**, show an
+error if Splat cannot read the file. Warn if the file changed and Splat can still read it.
 **Add long rest after this fight** stands on its own line. Notes that mention the event and fields in
 the file that Splat does not know come last.
 
