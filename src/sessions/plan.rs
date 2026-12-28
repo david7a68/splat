@@ -507,7 +507,9 @@ impl Played {
     /// A later row can still match the play. Wait until every link has had its turn.
     pub(super) fn warning(&self) -> Option<String> {
         let (_, name) = self.pending.iter().find(|(id, _)| self.unmatched(id))?;
-        Some(format!("Splat cannot tell which “{name}” line you played."))
+        Some(format!(
+            "You played “{name}”. Continue if you still plan each open fight."
+        ))
     }
 }
 

@@ -182,8 +182,10 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   keeps its place. You can edit directions for a fight that appears once. For repeated
   fights, give each line a unique block ID such as `^dusk` before you start setup.
   If you remove one of two identical lines, the other can stay pending even after play.
-  If Splat cannot tell which line you played, check the fight in **Events**. Remove the
-  completed line from the plan or restore its words before you use **Carry over**.
+  If Splat asks you to check the plan, it could not match a fight you played to a line.
+  Check the open fights in **Events**. Restore the completed line’s original words
+  or remove that line. The warning can stay after you remove it. Continue with
+  **Carry over** if you still plan to play each open fight.
   You can use **Carry over** several times before you resume a paused fight or setup.
   If you wrote the same item once in each plan, **Carry over** can use the line you
   wrote. It keeps separate setups on separate lines. If you continue a fight in another
@@ -213,10 +215,13 @@ plan. Select **Edit** on the row when you want to add its creatures.
 written line of the note, in that order. Until you play a fight or record, select **Carry over** to bring
 forward the recap link, unfinished plan items and open threads. Use `[ ]` for an open task
 and `[x]` or `[X]` for a completed task. **Carry over** reads both bullets and numbers,
-such as `- [ ] Meet the guide` and `1. [x] Buy rope`. Nested directions come
-with their item. Played fights stay behind, even in an open scene. If a direction stays
-with a played fight, the result names the fight. Open **Last time** to copy any words
-you still need. A fight you still have to play comes over even if you ticked it.
+such as `- [ ] Meet the guide` and `1. [x] Buy rope`. A numbered task such as
+`1. [ ] Cross at [[Ford]]` stays open after you play Ford. The link becomes plain
+text so the task does not plan Ford again. Other fights on that line stay linked.
+Nested directions come with their item. If a direction stays with a played fight,
+the result names the fight. If there is nothing to carry, look beside **Last time**.
+Open that session to copy any words you still need. A fight you still have to play
+comes over even if you ticked it.
 A list item such as `Meet [[Hobb]] at the mill`
 comes over with its links. If you put directions under `[[Hobb]]`, the link comes with them.
 To bring a link to a person or place on its own, make it an open task.

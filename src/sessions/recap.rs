@@ -269,7 +269,12 @@ impl Sessions {
     pub fn gv_last_time(&mut self, book: &Book, plan: &Plan<'_>) -> Option<LastTimeView> {
         let session = self.see_last_time(book, plan)?;
         let preparing = self.preparing(session, book);
-        let carry = preparing.then(|| self.carry_offer()).flatten();
+        let (carry, carry_warning) = match preparing.then(|| self.carry_offer()).flatten() {
+            Some(Ok(carry::OfferText::Ready { listed, warning })) => (Some(Ok(listed)), warning),
+            Some(Ok(carry::OfferText::Omitted(why))) => (None, Some(why)),
+            Some(Err(why)) => (Some(Err(why)), None),
+            None => (None, None),
+        };
         let last = self.last_time.as_ref()?.1.as_ref()?;
         let words = last.what_happened.as_deref();
         let first = words.and_then(|words| words.lines().find(|line| !line.trim().is_empty()));
@@ -279,10 +284,8 @@ impl Sessions {
             label: last.label.clone(),
             preview: first.unwrap_or_default().to_owned(),
             full: format!("Last time: {} — {words}", last.label),
-            carry_warning: carry
-                .as_ref()
-                .and_then(|r| r.as_ref().ok()?.warning.clone()),
-            carry: carry.map(|r| r.map(|text| text.listed)),
+            carry_warning,
+            carry,
         })
     }
 

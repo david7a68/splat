@@ -420,6 +420,10 @@ impl SessionFolder {
         self.words.find(words)
     }
 
+    pub(super) fn shared_number(&self, number: u32) -> bool {
+        self.words.shared_number(number)
+    }
+
     #[cfg(test)]
     pub(super) fn search(&self, search: &str) -> Option<HashSet<Uuid>> {
         splat_content::matching::words(search).next()?;

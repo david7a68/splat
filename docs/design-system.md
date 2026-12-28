@@ -4501,8 +4501,10 @@ session's Timeline events with their results, else the first written line. **Car
 - the recap, as the embed `![[<note>#What happened]]`. While **What happened** is empty, it is the processed
   recap under a line that says it was written automatically; the embed replaces it later.
 - unfinished plan items, with their nested directions. An open scene leaves its completed tasks and
-  played fights behind. When a whole direction in that scene stays with a played fight, name the
-  fight in the result. Point to **Last time** so the DM can copy any words still needed.
+  played fights behind. Count directions left with played fights, including top-level directions.
+  Name the fights in the result or by **Last time** when there is nothing to carry.
+  Point to the source session so the DM can copy any words still needed. When its number
+  repeats, include the title. When the title also repeats, include the relative file path.
   If a fight on the same line is still to come, keep the words and remove only the played link’s brackets.
   A pending fight or group can outlive its parent. Its directions follow it.
   A tick on a fight link does not record play. The carried link starts unticked.
@@ -4513,6 +4515,8 @@ session's Timeline events with their results, else the first written line. **Car
 
 For both the plan and open threads, **Carry over** reads `[ ]`, `[x]` and `[X]` after
 a bullet or a numbered list marker such as `1.` or `2)`. Keep the numbering as written.
+On an open numbered task that starts with words, keep the checkbox and turn each
+played fight link into its displayed words. Other fights on that line stay planned.
 
 Where there is room, the parts are named beside the button. When a line of the last plan can name a fight, the
 button waits until Splat has read the campaign's fights, and says why it waits. It is offered for the current
@@ -4891,7 +4895,8 @@ facts, then the state. One row is open at a time. When both parts have rows, a q
   only one is left to play. Another line keeps its roster and **Start fight**.
   When a play no longer matches its line and that encounter still has a free line, name it in
   **Events** and on the DM screen. Ask the DM to check the plan before **Carry over** and
-  in the result. Leave the choice of line to the DM.
+  in the result. A changed line and a removed one can look the same. Say the DM can
+  continue if each open line is still planned. Leave the choice of line to the DM.
   Each **Carry over** keeps **Resume fight** on the matching or newly inserted link. A completed parent,
   a heading or a played fight on the same line can drop out. The other links keep their
   own state. Playing the copied fight takes only its line, even after another carry.
