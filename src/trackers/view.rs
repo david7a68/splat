@@ -34,15 +34,47 @@ pub struct Asking {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Field {
     Current,
+    /// The tile keeps the old amount in its field.
     NewEffect,
+    /// The panel closes the field and shows the new button.
+    Replaced {
+        asks: bool,
+    },
     Gone,
+}
+
+impl Field {
+    pub(super) fn open(self) -> bool {
+        matches!(self, Self::Current | Self::NewEffect)
+    }
+
+    pub(super) fn next_step(self, asked: &Asked, valid: bool) -> &'static str {
+        match self {
+            Self::Current | Self::NewEffect => "",
+            Self::Replaced { asks: false } => {
+                " The action has a new effect. It no longer asks for an amount."
+            }
+            Self::Replaced { asks: true } if valid => {
+                " The action has a new effect. Choose it again to enter an amount."
+            }
+            Self::Replaced { asks: true } => {
+                " The action has a new effect. Choose it again to enter a whole number."
+            }
+            Self::Gone => match (asked, valid) {
+                (Asked::Value(_), true) => " When the tracker returns, enter the value again.",
+                (Asked::Amount(_), true) => " When the action returns, enter the amount again.",
+                (Asked::Value(_), false) => " When the tracker returns, type a whole number.",
+                (Asked::Amount(_), false) => " When the action returns, type a whole number.",
+            },
+        }
+    }
 }
 
 pub(super) enum InputState {
     Editing,
     Releasing,
     Invalid,
-    Refused(String),
+    Refused(Refusal),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,7 +140,7 @@ impl Asking {
     fn warning_for(&self, invalid: &'static str) -> Option<&str> {
         match &self.state {
             InputState::Invalid => Some(invalid),
-            InputState::Refused(why) => Some(why),
+            InputState::Refused(refusal) => Some(refusal.warning()),
             _ => None,
         }
     }
@@ -130,7 +162,8 @@ impl Asking {
         match quick {
             Some(quick) if quick.does == action.does => Field::Current,
             Some(_) if self.from != AskedIn::Trackers => Field::NewEffect,
-            _ => Field::Gone,
+            Some(quick) => Field::Replaced { asks: quick.asks() },
+            None => Field::Gone,
         }
     }
 }
@@ -163,18 +196,41 @@ pub struct TrackerLine {
     pub line: Option<String>,
 }
 
-pub(super) fn not_recorded(name: &str, why: &str, field: Option<Field>) -> String {
-    let retry = match (why, field) {
-        (super::RULES_CHANGED, None) => " Try again if the action is still available.",
-        (super::RULES_CHANGED, Some(Field::Current)) => {
-            " If the field still shows your number, press Enter to try again."
+pub(super) fn not_recorded(name: &str, why: &str) -> String {
+    format!("Nothing was recorded for {name}. {why}")
+}
+
+/// The number can outlive the field. Only the field can offer an Enter retry.
+pub(super) struct Refusal {
+    reason: String,
+    while_open: Option<String>,
+}
+
+impl Refusal {
+    pub(super) fn new(name: &str, why: &str, field: Field) -> Self {
+        let reason = not_recorded(name, why);
+        let while_open = (why == super::RULES_CHANGED && field.open()).then(|| {
+            let next = if field == Field::NewEffect {
+                "The action has a new effect. Escape cancels the old amount."
+            } else {
+                "If the field still shows your number, press Enter to try again."
+            };
+            format!("{reason} {next}")
+        });
+        Self { reason, while_open }
+    }
+
+    pub(super) fn warning(&self) -> &str {
+        self.while_open.as_deref().unwrap_or(&self.reason)
+    }
+
+    pub(super) fn closed(&self, typed: &str, field: Field) -> String {
+        let mut words = format!("You entered “{typed}”. {}", self.reason);
+        if field == Field::Current && self.while_open.is_some() {
+            words.push_str(" Enter the value again.");
         }
-        (super::RULES_CHANGED, Some(Field::NewEffect)) => {
-            " The action has a new effect. Escape cancels the old amount."
-        }
-        _ => "",
-    };
-    format!("Nothing was recorded for {name}. {why}{retry}")
+        words
+    }
 }
 
 /// The identity shared by a tracker row and the results of its actions.

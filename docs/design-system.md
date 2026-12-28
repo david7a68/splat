@@ -2277,7 +2277,9 @@ Say when the field is empty. If the ledger refused the write, tell the DM to fix
 and choose `Try again`. This reads the file. Enter in the restored field retries the write.
 If a house rule or the campaign file takes away the field, keep the number and the reason
 in the result. Say that the DM can enter the value or amount again when the tracker or action
-returns. If the list of house rules is invalid, name the list and its campaign file.
+returns. When the same button in the panel has a new effect, close the old amount field.
+Explain how to enter a fresh amount or say that the button no longer asks for one.
+If the list of house rules is invalid, name the list and its campaign file.
 When the ledger contains invalid UTF-8, ask the DM to save it as UTF-8. Leave the whole file unchanged.
 If a tracker repeats a mark value, name the note, tracker and value. Use the first mark only.
 If a value or day mark repeats a table key, stop that tracker or day mark and ask the DM to keep one entry.
@@ -2333,7 +2335,9 @@ closes the field without a write, even if the spelling changed. An action with a
 Enter. Keep a wrong number or a refused write with its reason until the DM edits or cancels.
 Show the rejected number and the current value with the reason. Update the current value after a press
 or an Undo, even while the rejected number stays in the field. If the field goes away first,
-name the value, tracker and reason in the results. Never retry on close.
+name the value, tracker and reason in the results. After a rule change, offer Enter in a field
+that stays open. If the field closes and the tracker remains, ask for the value again.
+Never retry on close.
 
 When a press on a value or an action in Trackers, or its Undo, changes the notices above the list, the list
 keeps its place under a still pointer. Where the scroll cannot do this, leave blank room above the notices or
@@ -2352,7 +2356,9 @@ the Due list has them. If a rule repair brings one back, restore its link.
 Offer `Add to Timeline`, then `Show event` and `Undo add` while the event is there. The event keeps
 the original result. An act records nothing when the rule note, `Trackers.md` or the campaign day changed since
 the DM saw it, and says so (`Nothing was recorded for <action>.`). After a rule change, suggest a retry
-only if the action is still available. A failed save records nothing and nothing
+only if the action is still available. A refused Undo keeps its button. A refused Redo
+ends that step, so point to the original action. To retry a deletion, use the entry’s
+menu in the history. A failed save records nothing and nothing
 waits: the DM presses again. When a later change needs the act, Undo is refused, and the result offers
 `Review delete…`. If the entry itself changed on disk, explain why Undo stopped and name its history.
 

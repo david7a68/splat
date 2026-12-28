@@ -1386,6 +1386,68 @@ fn quick_actions_amounts_and_values() {
     shell.expect_target("Cistern or Sands", "the action is back");
     assert_eq!(fs::read(&ledger).unwrap(), before);
 
+    // The rule changes before close, or before a Tab that leaves a refused value open.
+    let goal = saved.replace("goal: 120", "goal: 121");
+    press_in_view(&mut shell, field);
+    shell.type_text("+06");
+    fs::write(&note, &goal).unwrap();
+    shell.press("ctrl-t ctrl-t");
+    shell.settle();
+    shell.expect_words("You entered “+06”. Nothing was recorded for Crowd Favor. The house rule note changed. Check it. Enter the value again.");
+    assert_eq!(typed(&mut shell), None);
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    shell.capture_step("trackers__rule-on-close");
+    press_in_view(&mut shell, field);
+    shell.type_text("+07");
+    fs::write(&note, &saved).unwrap();
+    shell.press("tab");
+    shell.settle();
+    shell.expect_words("Nothing was recorded for Crowd Favor. The house rule note changed. Check it. If the field still shows your number, press Enter to try again.");
+    assert_eq!(typed(&mut shell).as_deref(), Some("+07"));
+    shell.capture_step("trackers__rule-value-open");
+    shell.press("ctrl-t ctrl-t");
+    shell.settle();
+    shell.expect_words("You entered “+07”. Nothing was recorded for Crowd Favor. The house rule note changed. Check it. Enter the value again.");
+    assert_eq!(typed(&mut shell), None);
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    shell.capture_step("trackers__rule-value-closed");
+
+    // A button can stay while its old amount field closes. Try Enter first, then a rule refresh first.
+    press_in_view(&mut shell, "Fight minute…");
+    shell.type_text("+03");
+    let minus = saved.replace("add: ask", "add: -ask");
+    fs::write(&note, &minus).unwrap();
+    shell.press("enter");
+    shell.settle();
+    shell.expect_words("You entered “+03”. Nothing was recorded for Fight minute. The house rule note changed. Check it. The action has a new effect. Choose it again to enter an amount.");
+    assert_eq!(typed(&mut shell), None);
+    shell.expect_unclipped("Fight minute…");
+    shell.capture_step("trackers__rule-new-effect");
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    shell.click("Fight minute…");
+    assert_eq!(typed(&mut shell).as_deref(), Some(""));
+    shell.type_text("4x");
+    fs::write(&note, &saved).unwrap();
+    shell.focus_window_again();
+    shell.settle();
+    shell.expect_words("“4x” was not used for Fight minute. The house rule note changed. Check it. The action has a new effect. Choose it again to enter a whole number.");
+    assert_eq!(typed(&mut shell), None);
+    shell.capture_step("trackers__rule-new-effect-invalid");
+    shell.click("Fight minute…");
+    shell.type_text("+05");
+    let fixed = saved.replace("add: ask", "add: 1");
+    fs::write(&note, &fixed).unwrap();
+    shell.focus_window_again();
+    shell.settle();
+    shell.expect_words("“+05” was not used for Fight minute. The house rule note changed. Check it. The action has a new effect. It no longer asks for an amount.");
+    shell.expect_unclipped("Fight minute");
+    assert_eq!(typed(&mut shell), None);
+    shell.capture_step("trackers__rule-fixed-effect");
+    assert_eq!(fs::read_to_string(&note).unwrap(), fixed);
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    fs::write(&note, &saved).unwrap();
+    shell.focus_window_again();
+
     // Losing the definition ends the edit. Reading the ledger cannot help.
     let wrong_list =
         "Winter.md: “splat_in_play” must be a list of house rules. Give each rule a valid “id”.";
@@ -2011,12 +2073,32 @@ fn histories_in_the_readers() {
     }
     assert!(shell.shows_text("This session") && shell.shows_text("Missing session"));
     shell.capture("trackers__07-tracker-history-in-the-reader__1200x800");
+    let rules = shell.campaign().path.join("Tournament.md");
+    let original = fs::read_to_string(&rules).unwrap();
+    let ledger = ledger_file(&mut shell);
+    let before = fs::read(&ledger).unwrap();
+    shell.click("id:tracker-history-c-01de5ea1-more");
+    fs::write(&rules, original.replace("goal: 120", "goal: 121")).unwrap();
+    shell.click("Delete tracker change");
+    shell.settle();
+    shell.expect_words("“Take seal: Keyring +1” was not deleted. The house rule note changed. Check it. If the entry is still in the history, open its menu to try again.");
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    shell.capture_step("trackers__rule-delete");
     shell.click("id:tracker-history-c-01de5ea1-more");
     shell.click("Delete tracker change");
     assert_eq!(value(&mut shell, "seals", Some("Keyring")), 0);
     assert_eq!(value(&mut shell, "seals", Some("Old Guard")), 1);
+    let after = fs::read(&ledger).unwrap();
+    fs::write(&rules, original).unwrap();
+    shell.click("Undo delete Take seal: Keyring +1");
+    shell.settle();
+    shell.expect_contains("The house rule note changed. Check it. Use the Undo button to try again. Earlier result (Undo failed)");
+    shell.expect_unclipped("Undo delete Take seal: Keyring +1");
+    assert_eq!(fs::read(&ledger).unwrap(), after);
+    shell.capture_step("trackers__rule-undo-delete");
     shell.click("Undo delete Take seal: Keyring +1");
     assert_eq!(value(&mut shell, "seals", Some("Keyring")), 1);
+    assert_eq!(fs::read(&ledger).unwrap(), before);
     shell.click("id:lookup-back");
     shell.expect_focus("History of Seals");
     shell.press("enter");
