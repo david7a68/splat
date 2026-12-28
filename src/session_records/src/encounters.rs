@@ -310,10 +310,6 @@ impl PlannedIn {
         !gone.is_empty()
     }
 
-    pub fn clear(&mut self) -> bool {
-        !std::mem::take(self).notes.is_empty()
-    }
-
     fn take_out(&mut self, note: Uuid) {
         let Some(source) = self.notes.remove(&note) else {
             return;

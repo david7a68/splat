@@ -477,10 +477,6 @@ impl SessionFolder {
         &self.planned
     }
 
-    pub fn forget_plans(&mut self) {
-        self.planned.revise(|planned| changed(planned.clear()));
-    }
-
     fn follow_plans(&mut self, folder: &Path) {
         let (notes, rows, files) = (&self.notes, self.words.rows(), &self.files);
         let plans = |note: &Note| files.get(&note.path)?.found.plans.clone();

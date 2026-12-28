@@ -3402,7 +3402,9 @@ or shows the log of an ended fight. Ctrl+Enter starts the chosen Ready encounter
 Shift+F10 opens the row's menu. A blocked Start says why in the row and in the details.
 
 A ready encounter that a plan links says where (`Planned in Sessions 4 and 7`), and the details link each
-session. An encounter with an unfinished fight waits: `This fight is unfinished. Resume it in In progress.`
+session. While Splat cannot list the session folder, hide the plan labels, links and order. Show them
+again on the first successful scan, even when no note changed.
+An encounter with an unfinished fight waits: `This fight is unfinished. Resume it in In progress.`
 `Keep in Ready when played` keeps an encounter in Ready beside its fight, and History offers `Keep in Ready` for
 one that left.
 
