@@ -399,12 +399,11 @@ fn questions_head(
         .child(title(TASKS_TITLE))
         .child(state)
         .child(filter);
-    for (draft, open) in page.lost_answers(index) {
+    for (draft, open, help) in page.lost_answers(index) {
         let owner = format!("Unfinished answer · {}", draft.tick.note_name);
         let id = draft.id;
-        let help = SharedString::from(draft.tick.missing_question(!open.is_empty()));
-        let message = format!("This answer has no matching question. {help}");
-        let mut message = kit::Message::new(kit::Tone::Warning, message).small();
+        let help = SharedString::from(help);
+        let mut message = kit::Message::new(kit::Tone::Warning, help.clone()).small();
         if !draft.tick.answer.is_empty() {
             let copy = SharedString::from(format!("world-answer-copy-{id}"));
             message = message.copy_draft(copy, draft.tick.answer.clone());

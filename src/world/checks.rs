@@ -702,6 +702,16 @@ impl Checks {
     }
 }
 
+/// A duplicate gets a temporary ID from its path. It can match the former
+/// ID of a plain note there, but cannot take that note’s answers.
+pub fn task_page(index: &ContentIndex, note: uuid::Uuid) -> Option<usize> {
+    let &[at] = index.files_with_id(note) else {
+        return None;
+    };
+    let item = &index.items[at];
+    (super::edit::editable_text(item, index) && item.property_fault().is_none()).then_some(at)
+}
+
 pub fn reopening(line: &str) -> bool {
     line.split_once('[')
         .is_some_and(|(_, rest)| rest.starts_with("x]") || rest.starts_with("X]"))

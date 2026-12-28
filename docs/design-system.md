@@ -3205,6 +3205,8 @@ Undo names the change to undo first. Show the position when two answers have the
 If the same question appears under different headings in a note, name the section in the result,
 its Undo and the reason an earlier Undo must wait. A different section has its own order.
 If an action has the same name as an earlier one, number the repeat in its result and Undo.
+When a newer action also fits the short instruction, give the full name of the required Undo,
+including any repeat number. Keep the instruction current while the earlier Undo waits.
 
 Every write needs the line to be as it was read. If it is not, say `This question changed in <note>. Nothing was written.`
 
@@ -3214,7 +3216,9 @@ with a draft changes or disappears, keep the answer editable above the list. Exp
 wait. Offer **Copy my draft** for the text and **Discard**. Offer **Move to another question** only
 for an open question in the same note that has no draft and can take an answer. Name its section
 and its position among free questions with the same words there. Keep the keyboard on the same
-question when another one moves ahead of it. If none is free, ask the DM to add or reopen one.
+question when another one moves ahead of it. If none is free in a readable note, ask the DM to add or
+reopen one. If the note is missing, unreadable or has copies with the same ID, ask the DM to check
+the file. Return the draft to its question when one readable note has the original ID.
 **Save answer**, Enter and Ctrl+S all wait for a matching question.
 
 Undo of a discard restores the answer to its question when the place is free. If a tick or a saved answer

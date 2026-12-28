@@ -314,13 +314,25 @@ impl Tick {
         reopening(&self.task.words)
     }
 
-    pub fn missing_question(&self, can_move: bool) -> String {
+    fn source(&self, index: &ContentIndex) -> Result<usize, String> {
         let note = &self.note_name;
-        if can_move {
+        checks::task_page(index, self.note)
+            .ok_or_else(|| format!("Check the file for {note}. Splat needs one readable copy."))
+    }
+
+    fn write_source(&self, index: &ContentIndex) -> Result<usize, String> {
+        self.source(index)
+            .map_err(|help| format!("{help} Nothing was written."))
+    }
+
+    fn missing_question(&self, can_move: bool) -> String {
+        let note = &self.note_name;
+        let help = if can_move {
             format!("Move this answer to an open question in {note}.")
         } else {
             format!("Add or reopen a question in {note} first.")
-        }
+        };
+        format!("This answer has no matching question. {help}")
     }
 
     fn asks_the_same(&self, other: &Self) -> bool {
@@ -398,8 +410,8 @@ impl Tick {
         place
     }
 
-    fn undo_first(&self, place: &str) -> String {
-        let change = if self.answer.is_empty() {
+    fn undo_subject(&self) -> String {
+        if self.answer.is_empty() {
             let action = if self.reopening() {
                 "reopening"
             } else {
@@ -408,8 +420,7 @@ impl Tick {
             format!("latest {action} of “{}”", self.question)
         } else {
             format!("later answer “{}”", design::short_name(&self.answer, ""))
-        };
-        format!("Undo the {change}{place} first. Nothing was written.")
+        }
     }
 
     /// Two lines can each be the only open question at different times.
@@ -439,6 +450,13 @@ struct TaskUndo {
     saved: Task,
     /// A refused Undo to offer again as soon as its turn comes.
     waiting: Option<design::ResultOrder>,
+}
+
+impl TaskUndo {
+    /// Undo or a new read can put a refused step first again.
+    fn ready(changes: &mut VecDeque<Self>) -> Option<design::ResultOrder> {
+        changes.front_mut()?.waiting.take()
+    }
 }
 
 pub struct AnswerDraft {
@@ -851,12 +869,13 @@ impl WorldPage {
             folders.check_note(&file)?;
             Ok(std::fs::read_to_string(file).map_err(|error| FileFault::read(path, &error)))
         };
+        let mut ready = BTreeSet::new();
         self.ticks.retain(|group, changes| {
             changes.retain(|change| live.contains(&change.object));
             if changes.is_empty() {
                 return false;
             }
-            let Some(at) = index.position(group.note) else {
+            let Some(at) = checks::task_page(index, group.note) else {
                 return true;
             };
             let entry = &index.items[at].entry;
@@ -872,8 +891,28 @@ impl WorldPage {
                 text = before;
                 true
             });
+            ready.extend(TaskUndo::ready(changes));
             !changes.is_empty()
         });
+        // Release in order so Ctrl+Z takes the newest step first.
+        for id in ready {
+            self.acts.try_again(id);
+        }
+        // While the refusal is on screen, a new action can look like the
+        // one it names. Undo can also leave a different step in the way.
+        for changes in self.ticks.values() {
+            let mut reason = None;
+            for id in changes.iter().skip(1).filter_map(|change| change.waiting) {
+                let why = reason.get_or_insert_with(|| {
+                    let required = &changes[0];
+                    match required.tick.write_source(index) {
+                        Ok(_) => self.undo_first(required),
+                        Err(why) => why,
+                    }
+                });
+                self.acts.refuse_again(id, why.as_str());
+            }
+        }
         // The same message on a new read can have a different cause.
         if Arc::ptr_eq(&self.broken_for, &index.broken_paths) {
             return;
@@ -1583,17 +1622,20 @@ impl WorldPage {
 
     /// The question of a line, when the DM can tick or answer it now.
     pub fn question(&self, index: &ContentIndex, found: &Found) -> Option<Tick> {
-        let item = &index.items[found.page];
         let tick = self.tick(index, found)?;
-        let free = self.matching(&tick).is_none();
-        (free && world::edit::editable_text(item, index)).then_some(tick)
+        self.matching(&tick).is_none().then_some(tick)
     }
 
     fn tick(&self, index: &ContentIndex, found: &Found) -> Option<Tick> {
+        let task = &found.open_box.as_ref()?.1;
+        let note = index.items[found.page].entry.id;
+        if checks::task_page(index, note) != Some(found.page) {
+            return None;
+        }
         Some(Tick {
             campaign: self.campaign?,
-            note: index.items[found.page].entry.id,
-            task: found.open_box.as_ref()?.1.clone(),
+            note,
+            task: task.clone(),
             answer: String::new(),
             question: found.words.clone(),
             note_name: index.shown_name(found.page),
@@ -1628,10 +1670,10 @@ impl WorldPage {
     fn move_targets<'a>(
         &'a self,
         index: &'a ContentIndex,
+        at: usize,
         draft: &Tick,
     ) -> Option<impl Iterator<Item = Tick> + 'a> {
-        let questions = |at| index.world_checks.questions.on(at);
-        let on = index.position(draft.note).map_or(&[][..], questions);
+        let on = index.world_checks.questions.on(at);
         let mut found = on.iter().filter_map(|found| self.tick(index, found));
         if found.any(|tick| tick.asks_the_same(draft)) {
             return None;
@@ -1643,11 +1685,20 @@ impl WorldPage {
         )
     }
 
-    /// The answers whose question is not open in its note now, each with the questions there
-    /// that it can go to.
-    pub fn lost_answers<'a>(&'a self, index: &ContentIndex) -> Vec<(&'a AnswerDraft, Vec<Tick>)> {
+    /// Each answer without its question, where it can go and why Save must wait.
+    pub fn lost_answers<'a>(
+        &'a self,
+        index: &ContentIndex,
+    ) -> Vec<(&'a AnswerDraft, Vec<Tick>, String)> {
         let lost = |draft: &'a AnswerDraft| {
-            Some((draft, self.move_targets(index, &draft.tick)?.collect()))
+            let tick = &draft.tick;
+            let at = match tick.source(index) {
+                Ok(at) => at,
+                Err(help) => return Some((draft, Vec::new(), help)),
+            };
+            let open: Vec<_> = self.move_targets(index, at, tick)?.collect();
+            let help = tick.missing_question(!open.is_empty());
+            Some((draft, open, help))
         };
         self.answers.iter().filter_map(lost).collect()
     }
@@ -1687,6 +1738,10 @@ impl WorldPage {
     /// A position counts twins under one heading. Name the heading when the
     /// same question also occurs elsewhere in the note.
     fn question_place(&self, tick: &Tick, saved: Option<&Task>) -> String {
+        tick.place(tick.position(saved), self.name_section(tick))
+    }
+
+    fn name_section(&self, tick: &Tick) -> bool {
         let elsewhere =
             |words: &str, task: &Task| words == tick.question && task.under != tick.task.under;
         let in_note = self.reader.index.as_ref().is_some_and(|index| {
@@ -1706,9 +1761,39 @@ impl WorldPage {
         let same = |old: &Tick| old.note == tick.note && elsewhere(&old.question, &old.task);
         let mut changes = self.ticks.values().flatten();
         let mut discards = self.discarded.iter().filter_map(Weak::upgrade);
-        let other =
-            in_note || changes.any(|old| same(&old.tick)) || discards.any(|old| same(&old.tick));
-        tick.place(tick.position(saved), other)
+        in_note || changes.any(|old| same(&old.tick)) || discards.any(|old| same(&old.tick))
+    }
+
+    /// “Latest” can point to a different action. In that case use the
+    /// exact button name, including the note and any repeat number.
+    fn undo_first(&self, required: &TaskUndo) -> String {
+        let mut later = HashSet::new();
+        for act in self.acts.newest_first() {
+            let Some(label) = &act.undo else { continue };
+            if act.object != required.object {
+                later.insert(&act.object);
+                continue;
+            }
+            let tick = &required.tick;
+            let subject = tick.undo_subject();
+            let position = tick.position(Some(&required.saved));
+            let section = self.name_section(tick);
+            // Only a position or heading in the instruction can rule out a match.
+            let ambiguous = self.ticks.values().flatten().any(|other| {
+                later.contains(&other.object)
+                    && (!section || tick.task.under == other.tick.task.under)
+                    && (position.1 <= 1 || position == other.tick.position(Some(&other.saved)))
+                    && subject == other.tick.undo_subject()
+            });
+            let what = if ambiguous {
+                label.clone()
+            } else {
+                let place = tick.place(position, section);
+                format!("Undo the {subject}{place}")
+            };
+            return format!("{what} first. Nothing was written.");
+        }
+        "The required Undo is no longer available. Nothing was written.".into()
     }
 
     /// A tick can be repeated on the same line, even with no twin.
@@ -1847,19 +1932,11 @@ impl WorldPage {
         if campaign.id != tick.campaign {
             return Err("This tick belongs to another campaign. Nothing was changed.".into());
         }
-        let at = index
-            .position(tick.note)
-            .ok_or("Splat cannot find the note for this question. Reload and try again.")?;
+        let at = tick.write_source(index)?;
         let item = &index.items[at];
-        if !world::edit::editable_text(item, index) {
-            let name = &item.entry.name;
-            return Err(format!(
-                "Check the copies of {name} first. Nothing was written."
-            ));
-        }
         if tick.task.which == Tick::UNASSIGNED {
             let free = self
-                .move_targets(index, tick)
+                .move_targets(index, at, tick)
                 .and_then(|mut targets| targets.next());
             let help = tick.missing_question(free.is_some());
             return Err(format!("{help} Nothing was written."));
@@ -1876,9 +1953,7 @@ impl WorldPage {
                         .newest_first()
                         .find(|act| act.object == object)
                         .map(|act| act.id);
-                    let latest = &self.ticks[&group][0];
-                    let place = self.question_place(&latest.tick, Some(&latest.saved));
-                    return Err(latest.tick.undo_first(&place));
+                    return Err(self.undo_first(&self.ticks[&group][0]));
                 }
                 saved
             }
@@ -1917,7 +1992,7 @@ impl WorldPage {
         let changes = self.ticks.entry(group).or_default();
         if matches!(edit, TaskEdit::Undo(_)) {
             changes.retain(|change| change.object != object);
-            if let Some(id) = changes.front_mut().and_then(|change| change.waiting.take()) {
+            if let Some(id) = TaskUndo::ready(changes) {
                 self.acts.try_again(id);
             }
         } else {
@@ -2470,6 +2545,28 @@ mod tests {
         assert_eq!(design::acts::undo(page, |p| &mut p.acts, id), None);
     }
 
+    fn action(page: &WorldPage, id: design::ResultOrder) -> &design::acts::Act<WorldPage> {
+        page.acts.newest_first().find(|act| act.id == id).unwrap()
+    }
+
+    fn mark(
+        page: &mut WorldPage,
+        campaign: &Campaign,
+        resolved: bool,
+        at: usize,
+    ) -> design::ResultOrder {
+        let index = refresh_questions(page, campaign);
+        let checks = &index.world_checks;
+        let list = if resolved {
+            &checks.resolved
+        } else {
+            &checks.questions
+        };
+        let tick = page.question(&index, list.iter().nth(at).unwrap()).unwrap();
+        assert!(page.decide(tick), "{:?}", page.acts.refusal());
+        page.acts.next(false).unwrap().id
+    }
+
     #[test]
     fn identical_ticks_cannot_reopen_the_other_line() {
         for first in [0, 1] {
@@ -2478,18 +2575,7 @@ mod tests {
             let path = dir.path().join("Docks.md");
             let read = || std::fs::read_to_string(&path).unwrap();
             let mut page = WorldPage::default();
-            let decide = |page: &mut WorldPage, resolved, at| {
-                let index = refresh_questions(page, &campaign);
-                let checks = &index.world_checks;
-                let list = if resolved {
-                    &checks.resolved
-                } else {
-                    &checks.questions
-                };
-                let tick = page.question(&index, list.iter().nth(at).unwrap()).unwrap();
-                assert!(page.decide(tick), "{:?}", page.acts.refusal());
-                page.acts.next(false).unwrap().id
-            };
+            let decide = |page: &mut WorldPage, resolved, at| mark(page, &campaign, resolved, at);
             let either = [
                 note("## The docks\n- [x] Who sent Ira?\n- [ ] Who sent Ira?\n"),
                 note("## The docks\n- [ ] Who sent Ira?\n- [x] Who sent Ira?\n"),
@@ -2513,6 +2599,19 @@ mod tests {
                 "{why}"
             );
             assert_eq!(&read(), other);
+
+            // A newer reopening in the other position does not match the instruction.
+            let pier = dir.path().join("Pier.md");
+            let twins = "- [x] Who sent Ira?\n".repeat(2);
+            std::fs::write(&pier, &twins).unwrap();
+            let rival = 1 - first;
+            let newer = decide(&mut page, true, 1 + rival);
+            refresh_questions(&mut page, &campaign);
+            let label = format!("Undo reopen “Who sent Ira?” ({} of 2) in Pier", rival + 1);
+            assert_eq!(action(&page, newer).undo.as_ref(), Some(&label));
+            assert_eq!(step(&mut page, earlier), Some(why));
+            assert_eq!(step(&mut page, newer), None);
+            assert_eq!(std::fs::read_to_string(&pier).unwrap(), twins);
 
             // The reopened question is now the sole open one, as the other was
             // when it was ticked. The two Undos still have different owners.
@@ -2547,6 +2646,129 @@ mod tests {
     }
 
     #[test]
+    fn a_later_reopening_in_another_note_needs_the_note_name() {
+        let open = "- [ ] Who?\n";
+        let closed = "- [x] Who?\n";
+        let twins = closed.repeat(2);
+        let headings = format!("## East\n{closed}\n## West\n{closed}");
+        for (before, place, outside) in [
+            (closed, "", false),
+            (closed, "", true),
+            (&twins, " (1 of 2)", false),
+            (&headings, " under “East”", false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = docks(&dir);
+            let docks = dir.path().join("Docks.md");
+            let pier = dir.path().join("Pier.md");
+            std::fs::write(&docks, note(open)).unwrap();
+            std::fs::write(&pier, before).unwrap();
+            let mut page = WorldPage::default();
+            let first = mark(&mut page, &campaign, false, 0);
+            let required = mark(&mut page, &campaign, true, 0);
+            let other = mark(&mut page, &campaign, true, 0);
+            refresh_questions(&mut page, &campaign);
+            let newer = format!("Undo reopen “Who?”{place} in Pier");
+            assert_eq!(action(&page, other).undo.as_ref(), Some(&newer));
+            let label = "Undo reopen “Who?” in Docks";
+            assert_eq!(action(&page, required).undo.as_deref(), Some(label));
+            let why = design::acts::undo(&mut page, |p| &mut p.acts, first).unwrap();
+            assert_eq!(why, format!("{label} first. Nothing was written."));
+            assert_eq!(std::fs::read_to_string(&docks).unwrap(), note(open));
+            if outside {
+                std::fs::write(&docks, note(closed)).unwrap();
+                refresh_questions(&mut page, &campaign);
+                assert_eq!(page.acts.applied(required), None);
+            } else {
+                step(&mut page, required);
+            }
+            assert_eq!(std::fs::read_to_string(&docks).unwrap(), note(closed));
+            assert_eq!(page.acts.next(false).unwrap().id, first);
+            step(&mut page, first);
+            assert_eq!(std::fs::read_to_string(&docks).unwrap(), note(open));
+            let after = before.replacen(closed, open, 1);
+            assert_eq!(std::fs::read_to_string(&pier).unwrap(), after);
+            assert_eq!(page.acts.next(false).unwrap().id, other);
+        }
+    }
+
+    #[test]
+    fn a_later_answer_on_another_question_can_have_the_same_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = docks(&dir);
+        let path = dir.path().join("Docks.md");
+        let open = "- [ ] Who?\n* [ ] Who?\n- [ ] Why?\n";
+        std::fs::write(&path, note(open)).unwrap();
+        let read = || std::fs::read_to_string(&path).unwrap();
+        let mut page = WorldPage::default();
+        let first = mark(&mut page, &campaign, false, 1);
+        mark(&mut page, &campaign, true, 0);
+        let answer = |page: &mut WorldPage| {
+            let index = refresh_questions(page, &campaign);
+            let id = draft(page, &index, 0, EARLIER);
+            assert!(page.save_answer(id));
+            page.acts.next(false).unwrap().id
+        };
+        answer(&mut page);
+        let required = answer(&mut page);
+        let short = "Undo the later answer “The ferryman” first. Nothing was written.";
+        let press =
+            |page: &mut WorldPage| design::acts::undo(page, |p| &mut p.acts, first).unwrap();
+        assert_eq!(press(&mut page), short);
+        let other = answer(&mut page);
+        let all = "- [x] Who? The ferryman\n* [x] Who? The ferryman\n- [x] Why? The ferryman\n";
+        let label = "Undo answer “Who?” with “The ferryman” in Docks (2nd time)";
+        let exact = format!("{label} first. Nothing was written.");
+        // A later save, Undo and Redo change what the held instruction must say.
+        refresh_questions(&mut page, &campaign);
+        assert_eq!(action(&page, first).refused.as_ref(), Some(&exact));
+        step(&mut page, other);
+        refresh_questions(&mut page, &campaign);
+        assert_eq!(action(&page, first).refused.as_deref(), Some(short));
+        assert_eq!(page.acts.next(true).unwrap().id, other);
+        step(&mut page, other);
+        refresh_questions(&mut page, &campaign);
+        assert_eq!(action(&page, first).refused.as_ref(), Some(&exact));
+        assert_eq!(action(&page, required).undo.as_deref(), Some(label));
+        assert_eq!(press(&mut page), exact);
+        assert_eq!(read(), note(all));
+        step(&mut page, required);
+        let remaining = all.replace("* [x] Who? The ferryman", "* [ ] Who?");
+        assert_eq!(read(), note(&remaining));
+        let index = refresh_questions(&mut page, &campaign);
+        let row = index.world_checks.questions.iter().next().unwrap();
+        assert_eq!(page.answer_for(&index, row).unwrap().tick.answer, EARLIER);
+        assert_eq!(page.acts.next(true).unwrap().id, required);
+        step(&mut page, required);
+        refresh_questions(&mut page, &campaign);
+        assert_eq!(press(&mut page), exact);
+        assert_eq!(read(), note(all));
+
+        // A missing note takes priority while the earlier action waits.
+        std::fs::remove_file(&path).unwrap();
+        refresh_questions(&mut page, &campaign);
+        let missing =
+            "Check the file for Docks. Splat needs one readable copy. Nothing was written.";
+        assert_eq!(action(&page, first).refused.as_deref(), Some(missing));
+        assert_eq!(press(&mut page), missing);
+        std::fs::write(&path, note(all)).unwrap();
+        refresh_questions(&mut page, &campaign);
+        assert_eq!(action(&page, first).refused.as_ref(), Some(&exact));
+
+        // The DM can dismiss a failed Undo before the next read of the note.
+        let edited = note(&all.replace("* [x] Who? The ferryman", "* [x] Who? Ira"));
+        std::fs::write(&path, &edited).unwrap();
+        let why = design::acts::undo(&mut page, |p| &mut p.acts, required).unwrap();
+        assert_eq!(why, "This question changed in Docks. Nothing was written.");
+        page.acts.dismiss(required);
+        assert_eq!(
+            press(&mut page),
+            "The required Undo is no longer available. Nothing was written."
+        );
+        assert_eq!(read(), edited);
+    }
+
+    #[test]
     fn the_order_of_undos_names_the_full_heading_of_the_question() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = docks(&dir);
@@ -2554,18 +2776,8 @@ mod tests {
         let body = "## East\n### Questions\n- [ ] Who?\n\n## West\n### Questions\n- [ ] Who?\n";
         std::fs::write(&path, note(body)).unwrap();
         let mut page = WorldPage::default();
-        let [first, reopen, latest, other] = [false, true, false, false].map(|resolved| {
-            let index = refresh_questions(&mut page, &campaign);
-            let checks = &index.world_checks;
-            let rows = if resolved {
-                &checks.resolved
-            } else {
-                &checks.questions
-            };
-            let tick = page.question(&index, rows.iter().next().unwrap()).unwrap();
-            assert!(page.decide(tick));
-            page.acts.next(false).unwrap().id
-        });
+        let [first, reopen, latest, other] =
+            [false, true, false, false].map(|resolved| mark(&mut page, &campaign, resolved, 0));
         refresh_questions(&mut page, &campaign);
         let why = design::acts::undo(&mut page, |p| &mut p.acts, first).unwrap();
         assert_eq!(
@@ -3020,7 +3232,7 @@ mod tests {
         let mut page = restart(page, &campaign);
         let index = refresh_questions(&mut page, &campaign);
         let lost = page.lost_answers(&index);
-        let words = lost.iter().map(|(draft, _)| draft.tick.answer.as_str());
+        let words = lost.iter().map(|(draft, ..)| draft.tick.answer.as_str());
         assert_eq!(words.collect::<Vec<_>>(), [EARLIER, "The pilot"]);
         page.move_answer(lost[0].0.id, &to);
         let row = index.world_checks.questions.iter().next().unwrap();
@@ -3184,6 +3396,56 @@ mod tests {
         assert_eq!(lost.len(), 1);
         assert_eq!(lost[0].0.tick.answer, "The ferryman");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), one);
+    }
+
+    #[test]
+    fn an_answer_waits_for_its_own_readable_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = docks(&dir);
+        let path = dir.path().join("Docks.md");
+        std::fs::write(&path, ONE).unwrap();
+        let mut page = WorldPage::default();
+        let index = refresh_questions(&mut page, &campaign);
+        let id = draft(&mut page, &index, 0, EARLIER);
+        let other = dir.path().join("Copy.md");
+        std::fs::write(&other, note(ONE)).unwrap();
+        let broken = format!("---\ntags: [harbour\n---\n{ONE}");
+        for (outside, questions) in [
+            (None, 1),
+            (Some(vec![0xff]), 1),
+            (Some(broken.into_bytes()), 2),
+            // A duplicate at this path takes the old ID of the plain note.
+            (Some(note(ONE).into_bytes()), 0),
+        ] {
+            match &outside {
+                None => std::fs::remove_file(&path).unwrap(),
+                Some(bytes) => std::fs::write(&path, bytes).unwrap(),
+            }
+            let index = refresh_questions(&mut page, &campaign);
+            let lost = page.lost_answers(&index);
+            assert_eq!(lost.len(), 1);
+            assert_eq!(lost[0].0.id, id);
+            assert_eq!(lost[0].0.tick.answer, EARLIER);
+            assert!(lost[0].1.is_empty());
+            let rows = &index.world_checks.questions;
+            assert_eq!(rows.len(), questions);
+            for row in rows.iter() {
+                assert!(page.answer_for(&index, row).is_none());
+            }
+            assert!(!page.save_answer(id));
+            let why = page.acts.refusal().unwrap();
+            assert!(why.contains("Check the file for Docks."), "{why}");
+            assert_eq!(std::fs::read(&path).ok(), outside);
+            assert_eq!(std::fs::read_to_string(&other).unwrap(), note(ONE));
+        }
+        std::fs::write(&path, ONE).unwrap();
+        let index = refresh_questions(&mut page, &campaign);
+        let at = index.position(world::note_id("Docks.md")).unwrap();
+        let row = &index.world_checks.questions.on(at)[0];
+        assert!(page.lost_answers(&index).is_empty());
+        let draft = page.answer_for(&index, row).unwrap();
+        assert_eq!(draft.id, id);
+        assert_eq!(draft.tick.answer, EARLIER);
     }
 
     #[test]
