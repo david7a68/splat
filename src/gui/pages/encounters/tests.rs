@@ -1306,10 +1306,24 @@ fn a_row_is_deleted_renamed_and_planned() {
     shell.expect_words("Renamed “Mill Raid” to “Burned Mill”.");
     let renamed = std::fs::read_to_string(&mill_file).unwrap();
     assert!(renamed.contains("splat_name: Burned Mill"), "{renamed}");
+    // Undo and Redo must also update the clean editor that opened after the rename.
+    shell.click("id:edit:Encounters/Mill Raid.md");
+    assert_eq!(shell.draft_name().as_deref(), Some("Burned Mill"));
+    assert!(!shell.encounter_dirty());
     undo_recent(&mut shell, "Undo rename Burned Mill");
+    shell.settle();
+    reads_done(&mut shell);
     assert_eq!(std::fs::read(&mill_file).unwrap(), mill);
+    assert_eq!(shell.draft_name().as_deref(), Some("Mill Raid"));
+    assert!(!shell.encounter_dirty());
+    shell.capture("encounter-row-acts__03a-undo-in-editor__1200x800");
     shell.press("ctrl-shift-z");
+    shell.settle();
+    reads_done(&mut shell);
     assert_eq!(std::fs::read_to_string(&mill_file).unwrap(), renamed);
+    assert_eq!(shell.draft_name().as_deref(), Some("Burned Mill"));
+    assert!(!shell.encounter_dirty());
+    shell.press("alt-left");
     // A plan that says the visible name keeps the fight and the DM's words after a new name.
     let session = crate::sessions::folder(&campaign)
         .unwrap()

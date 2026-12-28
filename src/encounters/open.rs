@@ -265,7 +265,7 @@ impl Open {
         self.group.iter_mut().chain(owned)
     }
 
-    /// Follow a background read without closing the editor or moving its scroll position.
+    /// Follow a confirmed read without closing the editor or moving its scroll position.
     pub(super) fn refresh(&mut self, snapshot: &Snapshot) -> Result<(), String> {
         let mut result = self
             .draft

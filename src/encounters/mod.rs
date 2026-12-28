@@ -245,10 +245,26 @@ impl Encounters {
     pub fn refresh_content(&mut self, campaigns: &Campaigns, key: Option<&Arc<CatalogueKey>>) {
         if let (Some(own), Some(active)) = (&self.active, campaigns.active_campaign())
             && own.place() == active.place()
-            && key.is_none_or(|key| self.needs_catalogue(key))
         {
-            self.reading.want();
+            if key.is_none_or(|key| self.needs_catalogue(key)) {
+                self.reading.want();
+            } else if !self.reading.busy() {
+                // An earlier file check can have installed this snapshot without
+                // changing the editor. Lookup now confirms the same files.
+                self.refresh_editor();
+            }
         }
+    }
+
+    // Never do this in read_now. Starting a fight must check the roster the DM saw.
+    fn refresh_editor(&mut self) {
+        self.keep_rolls(None);
+        if let Some(snapshot) = &self.snapshot
+            && let Err(error) = self.open.refresh(snapshot)
+        {
+            self.fail(error);
+        }
+        self.take_rolls();
     }
 
     /// Read the campaign again, as `Try again` beside a fault asks.
@@ -297,12 +313,8 @@ impl Encounters {
         self.active = Some(active);
         match read {
             Some((Ok(snapshot), basis)) => {
-                self.keep_rolls(None);
-                if let Err(error) = self.open.refresh(&snapshot) {
-                    self.fail(error);
-                }
                 self.install(snapshot, basis);
-                self.take_rolls();
+                self.refresh_editor();
                 if let Some(active) = self.active.clone().filter(|_| !first) {
                     self.read_run_list(&active, false);
                 }
