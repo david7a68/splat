@@ -2659,6 +2659,24 @@ fn the_library_reader_reaches_the_last_of_a_hundred_thousand_entries() {
         assert_eq!(app.library.found().unwrap().entries(), 1);
     });
 
+    // Enter waits for these words. Only the frames the app asks for can open the entry.
+    shell.press("ctrl-a");
+    let answer = shell.type_before_answer("Rule 000001");
+    shell.hurry(|shell| {
+        shell.press("enter");
+        shell.asked_frames();
+        assert!(shell.read_app(|app| app.library.searching_bodies()));
+        assert_eq!(open_name(shell).as_deref(), Some("Rule 100000"));
+        assert!(answer(shell).0);
+        shell.asked_frames();
+        assert!(!shell.read_app(|app| app.library.searching_bodies()));
+        assert_eq!(ring(shell).as_deref(), Some("Rule 000001"));
+        assert_eq!(open_name(shell).as_deref(), Some("Rule 000001"));
+        assert!(!shell.read_app(|app| app.library.place().unwrap().preview));
+    });
+    shell.expect_focus("id:library-search");
+    shell.capture("library-many__01-enter-after-search__1200x800");
+
     shell.press("ctrl-a");
     let hidden = shell.type_before_answer("zzqq");
     shell.update_unsettled(|root, _, cx| root.show_page(Page::Sessions, cx));
