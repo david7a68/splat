@@ -1548,7 +1548,7 @@ fn a_party_made_by_hand() {
         root.app.party.by_hand.members().is_empty()
     });
     shell.expect_words(
-        "Characters: Characters belongs to another campaign. Check the campaign folder.",
+        "Characters: The path Characters belongs to another campaign. Check Characters/Game.md.",
     );
     shell.capture("party__23-foreign-folder__960x640");
     shell.expect_unclipped("Open folder: Characters");

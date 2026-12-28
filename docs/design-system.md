@@ -2458,7 +2458,8 @@ other notes of Splat is the campaign's own and stays, unless a separate package 
 In that case, Splat names the package and asks for the campaign folder. If a second campaign appears inside an
 open campaign, Splat names its file and keeps its notes out of the open campaign. The other campaign
 keeps its folder even while the open campaign’s own `Campaign.md` is missing. If a new note or copied note
-would go there, Splat names the path and leaves the files alone. Any draft stays open.
+would go there, Splat names the path and the campaign file that owns the folder. It leaves the files
+alone. Any draft stays open.
 With more than one `Campaign.md` that fits, or one in the chosen
 folder that Splat cannot read, Splat names them and changes nothing. For a missing `Campaign.md`, `Write Campaign.md again`
 writes the copy that Splat last read. With no copy, `Write a new Campaign.md` makes one with the default
