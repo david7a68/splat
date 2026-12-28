@@ -1595,7 +1595,7 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
 
 #[test]
 fn a_heading_opens_its_note_there_whatever_the_note_is() {
-    let (_dir, campaign) = campaign_with(&[
+    let (dir, campaign) = campaign_with(&[
         (
             "Sessions/Session 1.md",
             &session(
@@ -1705,6 +1705,42 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
             assert!(
                 matches!(&lookup.here.seen.target, Some(Passage::Section { index, .. }) if *index == row + 1)
             );
+        }
+    }
+
+    // A series of new files arrives in reverse order. A snapshot already
+    // showing their headings must keep the same rows when another arrives.
+    let add = |index: &ContentIndex, n: usize| {
+        let path = format!("Watchtower {n:02}.md");
+        put(
+            dir.path(),
+            &path,
+            "## Sealmark\n\nOne.\n\n## Sealmark\n\nTwo.\n",
+        );
+        let next = index.followed(&[path].into()).unwrap();
+        assert_eq!(
+            next.added_since(index.generation()),
+            Some(index.items.len())
+        );
+        next
+    };
+    let old = (1..=40).rev().fold(index, |index, n| add(&index, n));
+    let files = old.world_files("watchtower");
+    let next = add(&old, 0);
+    assert_eq!(files.len(), 40);
+    assert_eq!(files.get(0), Some(old.at_path("Watchtower 01.md").unwrap()));
+    for (index, start) in [(old, 1), (next, 0)] {
+        let mut lookup = lookup_in(index, &campaign);
+        lookup.set_query("sealmark");
+        for n in start..=40 {
+            let path = format!("Watchtower {n:02}.md");
+            let at = lookup.index.as_ref().unwrap().at_path(&path).unwrap();
+            for slot in [0, 1] {
+                let row = (n - start) * 2 + slot;
+                let (matches, hit) = lookup.hit(row).unwrap();
+                assert_eq!(hit, Hit::Heading(at, slot));
+                assert_eq!(matches.hits.row_of(hit), Some(row));
+            }
         }
     }
 }
@@ -2246,7 +2282,7 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
 #[test]
 fn a_common_place_search_reads_only_the_requested_rows() {
     use crate::content::work::{EntryWork, entry_work_done};
-    use matching::POSTINGS_READ;
+    use matching::{POSTINGS_READ, order::PARTS_READ, shelf::RoaringBitmap};
     let work = [200usize, 2_000].map(|size| {
         let (dir, campaign) = campaign_with(&[]);
         let name = |n: usize| {
@@ -2271,15 +2307,71 @@ fn a_common_place_search_reads_only_the_requested_rows() {
             let title = name(n);
             let text = new_world(&title, &fields, &format!("# {title}\n\nBy the water.\n"));
             put(dir.path(), &format!("Sites/{title}.md"), &text);
+
+            // Dates alternate between the two names, in reverse numeric order.
+            let site = if n.is_multiple_of(2) { "Mire" } else { "Moor" };
+            let beacon = if n.is_multiple_of(50) { " Beacon" } else { "" };
+            let title = format!("{site} Fair {n}{beacon}");
+            let fields = format!("type: event\nwhen: {} days ago", n + 1);
+            let event = world_file(Uuid::from_u128(n as u128 + 1), &title, &fields, "");
+            put(dir.path(), &format!("History/{title}.md"), &event);
         }
         let index = load(&campaign);
         let filter = creature_filter::Filter::default();
+        // History is ordered by date even when its hits are sparse. The first
+        // matching date can be at the far end of the group.
+        let history = (2, HISTORY.to_owned());
+        let check_dates = |rows: &WorldRows, step: usize| {
+            let count = size / step;
+            assert_eq!(rows.len(), count);
+            let spans = rows.span_count();
+            assert!(
+                (1..=32).contains(&spans),
+                "kept {spans} spans for {count} dates"
+            );
+            let at = |n: usize| index.position(Uuid::from_u128(n as u128 + 1)).unwrap();
+            for row in [0, count / 2, count - 1] {
+                let note = at((count - 1 - row) * step);
+                assert_eq!(rows.get(row), Some((note, 0)));
+                assert_eq!(rows.row_of(&index, note), Some(row));
+            }
+            let choice = |n| number(at(n));
+            assert_eq!(
+                rows.first_in(&RoaringBitmap::from_iter([choice(0)])),
+                Some(count - 1)
+            );
+            assert_eq!(
+                rows.first_in(&RoaringBitmap::from_iter([choice(0), choice(step)])),
+                Some(count - 2)
+            );
+            if step > 1 {
+                assert_eq!(rows.first_in(&RoaringBitmap::from_iter([choice(1)])), None);
+                assert_eq!(rows.row_of(&index, at(1)), None);
+            }
+            let place = index.at_path("Sites/Atoll 0.md").unwrap();
+            assert_eq!(
+                rows.first_in(&RoaringBitmap::from_iter([number(place)])),
+                None
+            );
+            assert_eq!(rows.first_in(&RoaringBitmap::new()), None);
+            assert_eq!(rows.row_of(&index, place), None);
+            assert_eq!(rows.get(count), None);
+            let reads = PARTS_READ.get();
+            assert!(
+                reads <= 512,
+                "visited {reads} parts for forward, reverse and first matches in {size} dates"
+            );
+        };
+        let (sparse, _) = index.world_found("mire beacon", &filter);
+        PARTS_READ.set(0);
+        check_dates(&index.world_list(&sparse, false)[&history], 50);
         // Atoll drops out first. The second letter hides East Moor as well.
         [("m", 9), ("mi", 5)].map(|(words, per_island)| {
             let count = size / 10 * per_island;
             let before = entry_work_done();
             POSTINGS_READ.set(0);
             let (found, answer) = index.world_found(words, &filter);
+            PARTS_READ.set(0);
             let groups = index.world_list(&found, false);
             let best = index.world_best(answer.as_ref(), found).unwrap();
             let rows = &groups[&(1, "Locations".to_owned())];
@@ -2307,11 +2399,13 @@ fn a_common_place_search_reads_only_the_requested_rows() {
                 );
             }
             let work = |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
-            (
+            let cost = (
                 work(EntryWork::Rank),
                 work(EntryWork::SearchRow),
                 POSTINGS_READ.get(),
-            )
+            );
+            check_dates(&groups[&history], if words == "mi" { 2 } else { 1 });
+            cost
         })
     });
     assert!(
@@ -2472,7 +2566,7 @@ fn places_groups_and_events_connect_from_both_ends() {
     let loops = [("Ring", "Rung"), ("Rung", "Ring")].map(|(name, other)| {
         new_world(name, &format!("  type: location\n  in: '[[{other}]]'"), "")
     });
-    let (_dir, campaign) = campaign_with(&[
+    let (dir, campaign) = campaign_with(&[
         ("NPCs/Zarel.md", &zarel),
         (
             "NPCs/Rook.md",
@@ -2693,6 +2787,34 @@ fn places_groups_and_events_connect_from_both_ends() {
         lookup.set_query(words);
         assert_eq!(lookup.new_name().as_deref(), name, "{words}");
     }
+
+    // A date shared by several files sorts by title, then file number.
+    // A loose date goes last. An undated note stays out of both lists.
+    for (path, title, date) in [
+        ("Bell", "Alarm", "when: 90 years ago"),
+        ("Horn", "alarm", "when: 90 years ago"),
+        ("Smoke", "Ash", "when: one summer"),
+        ("Tower", "Tower", ""),
+    ] {
+        let text = new_world(title, &format!("type: lore\n{date}"), "[[The Arena]]\n");
+        put(dir.path(), &format!("History/{path}.md"), &text);
+    }
+    let index = load(&campaign);
+    let event = |name| index.at_path(&format!("History/{name}.md")).unwrap();
+    let mut tied = [event("Bell"), event("Horn")];
+    tied.sort();
+    let expected = [
+        event("Massacre"),
+        tied[0],
+        tied[1],
+        event("Revolt"),
+        event("Smoke"),
+    ];
+    let arena = index.at_path("Places/The Arena.md").unwrap();
+    assert_eq!(index.history_of(index.items[arena].entry.id), expected);
+    let groups = index.world_list(&index.tables.world_set, false);
+    let dates = &groups[&(2, HISTORY.to_owned())];
+    assert!(dates.all_rows().map(|(at, _)| at).eq(expected));
 }
 
 #[test]
