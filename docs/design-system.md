@@ -4527,6 +4527,9 @@ For both the plan and open threads, **Carry over** reads `[ ]`, `[x]` and `[X]` 
 a bullet or a numbered list marker such as `1.` or `2)`. Keep the numbering as written.
 On an open numbered task that starts with words, keep the checkbox and turn each
 played fight link into its displayed words. Other fights on that line stay planned.
+Bold marks around a fight link are not opening words. When the task starts with
+a played fight and no fight is pending on the line, count directions after the
+link and under the item. A link alone needs no notice.
 
 Where there is room, the parts are named beside the button. When a line of the last plan can name a fight, the
 button waits until Splat has read the campaign's fights, and says why it waits. It is offered for the current
