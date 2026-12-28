@@ -203,6 +203,15 @@ impl Rows {
 /// The generation, the open or resolved filter, and the number of requests expanded.
 type Key = (u64, Option<(bool, String)>, usize);
 
+/// One order per list. Search words change the view within it.
+fn list_name(key: &Key) -> &'static str {
+    match key.1 {
+        None => "world-checks",
+        Some((false, _)) => "world-questions",
+        Some((true, _)) => "world-resolved",
+    }
+}
+
 pub(super) struct List {
     key: Key,
     rows: Rc<Rows>,
@@ -259,17 +268,11 @@ pub(super) fn render(
     let asked = questions.then(|| (page.at.resolved, page.at.question_search.clone()));
     let world = &mut root.pages.world;
     let key = (index.generation(), asked, world.all_links.len());
-    // Each list needs its own last order and place to follow edits on a return.
-    let name = if questions {
-        "world-questions"
-    } else {
-        "world-checks"
-    };
+    let name = list_name(&key);
     let place = kit::PlaceKey::new(name, Some(campaign.id)).view(&key.1);
-    if let Some(list) = &world.checks
-        && list.key.1.is_some() != questions
-    {
-        std::mem::swap(&mut world.checks, &mut world.other_checks);
+    if let Some(old) = world.checks.take_if(|list| list_name(&list.key) != name) {
+        world.checks = world.other_checks.remove(name);
+        world.other_checks.insert(list_name(&old.key), old);
     }
     if world.checks.as_ref().is_none_or(|list| list.key != key) {
         let list = List::new(key, index, campaign.id, world);
@@ -813,6 +816,19 @@ pub(super) fn row_count(root: &SplatRoot) -> usize {
 }
 
 #[cfg(test)]
+pub(super) fn scroll_to_task(root: &SplatRoot, path: &str) {
+    let list = root.pages.world.checks.as_ref().unwrap();
+    let (_, Row::Found(rows, _)) = list.rows.row(0).unwrap() else {
+        panic!("a task list")
+    };
+    let page = list.rows.index.at_path(path).unwrap();
+    list.state.scroll_to(gpui::ListOffset {
+        item_ix: rows.row_of(page).unwrap(),
+        offset_in_item: px(7.),
+    });
+}
+
+#[cfg(test)]
 pub(super) fn note_group(
     root: &SplatRoot,
     below: usize,
@@ -825,6 +841,8 @@ pub(super) fn note_group(
         for i in from..(from + LINKS).min(on.len()) {
             names.push(list.rows.index.items[on[i]].entry.name.clone());
         }
+    } else if let Row::Found(_, page) = row {
+        names.push(list.rows.index.items[page].entry.name.clone());
     }
     (section, names, top.offset_in_item)
 }
