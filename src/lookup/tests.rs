@@ -3080,12 +3080,17 @@ fn common_session_headings_need_only_the_shown_rows() {
 fn a_common_name_needs_only_the_shown_rows_in_lookup() {
     use crate::content::work::{EntryWork, entry_work_done};
     use crate::matching::POSTINGS_READ;
-    // A long note in twenty. The same search reaches notes and written sessions.
+    // One note in twenty is long. Some Sessions and World notes exceed 18 KiB.
     let detail = (0..512)
         .map(|n| format!("crossing{n} "))
         .collect::<String>();
+    let journal = (0..1_200)
+        .map(|n| format!("rivercrossing{n} "))
+        .collect::<String>();
     let extra = |at: usize| {
-        if at.is_multiple_of(20) {
+        if at.is_multiple_of(100) {
+            journal.as_str()
+        } else if at.is_multiple_of(20) {
             detail.as_str()
         } else {
             ""
@@ -3291,8 +3296,39 @@ fn a_common_name_needs_only_the_shown_rows_in_lookup() {
             .iter()
             .flatten()
             .all(|&(ranks, rows, places)| ranks <= 32 && (1..=32).contains(&rows) && places <= 64),
-        "ranks, rows and visits at 5,000 and 20,000 notes: {costs:?}"
+        "ranks, rows and visits at 5,000 and 20,000 notes with long bodies: {costs:?}"
     );
+}
+
+#[test]
+fn short_notes_keep_their_word_lists_ahead_of_long_notes() {
+    use crate::matching::{
+        BodyIndex, POSTINGS_READ,
+        shelf::{Form, RoaringBitmap, Texts},
+    };
+
+    // The first 70 notes alone would fill the dictionary with 70,000
+    // spellings. The 2,000 short notes must still share one word list.
+    let texts = BodyIndex::new(2_070, |at, add| {
+        if at < 70 {
+            let words = (0..1_000)
+                .map(|n| format!("lanterncrossing{} ", 1_000 * at + n))
+                .collect::<String>();
+            add(&(words + "windward"));
+        } else {
+            add(&format!("harbor{at} dawnward"));
+        }
+    });
+    let visits = |word: &str, rows: std::ops::Range<u32>| {
+        POSTINGS_READ.set(0);
+        let found = texts.holding(&[Form::Word(word.into())], None);
+        assert_eq!(found, rows.collect::<RoaringBitmap>());
+        POSTINGS_READ.get()
+    };
+    assert_eq!(visits("dawnward", 70..2_070), 1);
+    // After the 2,001 short spellings, 63 long notes fit. Check one
+    // word list and the seven remaining notes.
+    assert_eq!(visits("windward", 0..70), 1 + 7);
 }
 
 #[test]
@@ -3311,7 +3347,8 @@ fn edits_across_body_index_limits_keep_every_match_and_the_previous_text() {
     };
     let at_limit = "a".repeat(64);
     let longer_word = "b".repeat(65);
-    let over_bytes = long(12_289).replacen("fog", "new", 1);
+    let longer = long(12_289).replacen("fog", "new", 1);
+    let over_bytes = long(24_577).replacen("fog", "far", 1);
     let mut rows = vec![
         "CAFÉ: an O’Brien — café. River-gate by the river, 12 and 120.".to_owned(),
         "party party. Beacon! Côté, cafe\u{301}, 北海道.".to_owned(),
@@ -3326,7 +3363,11 @@ fn edits_across_body_index_limits_keep_every_match_and_the_previous_text() {
         varied(768),
         varied(769),
         long(12_288),
+        longer.clone(),
+        long(24_576),
         over_bytes.clone(),
+        varied(1_536),
+        varied(1_537),
     ];
     // Many different words can have the same prefix.
     rows.extend((0..300).map(|at| format!("harbor{at}")));
@@ -3352,6 +3393,9 @@ fn edits_across_body_index_limits_keep_every_match_and_the_previous_text() {
             "term256",
             "term767",
             "term768",
+            "term1535",
+            "term1536",
+            "far",
             &at_limit,
             &longer_word,
             "harbor",
@@ -3397,8 +3441,12 @@ fn edits_across_body_index_limits_keep_every_match_and_the_previous_text() {
         (9, long(4096)),
         (10, varied(769)),
         (11, varied(768)),
-        (12, over_bytes),
+        (12, longer),
         (13, long(12_288)),
+        (14, over_bytes),
+        (15, long(24_576)),
+        (16, varied(1_537)),
+        (17, varied(1_536)),
     ] {
         texts.replace(at, |add| add(&text));
         rows[at] = text;
@@ -3416,26 +3464,35 @@ fn edits_across_body_index_limits_keep_every_match_and_the_previous_text() {
                 POSTINGS_READ.set(0);
                 assert_eq!(texts.holding(std::slice::from_ref(&form), of), *expected);
                 let visits = if indexed { 1 } else { expected.len() as usize };
-                assert_eq!(POSTINGS_READ.get(), visits, "{form:?}, indexed {indexed}");
+                assert_eq!(
+                    POSTINGS_READ.get(),
+                    visits,
+                    "{form:?}, indexed {indexed}, {} eligible",
+                    expected.len()
+                );
             }
         }
     };
-    for (within, over) in [
-        (long(4097), long(65_536)),
-        (long(12_288), long(12_289)),
-        (varied(767) + "beacon", varied(768) + "beacon"),
+    for (first, second, both_indexed) in [
+        (long(4097), long(65_536), false),
+        (long(12_288), long(12_289), true),
+        (long(24_576), long(24_577), false),
+        (varied(767) + "beacon", varied(768) + "beacon", true),
+        (varied(1_535) + "beacon", varied(1_536) + "beacon", false),
     ] {
         let mut texts = ContentIndex::default().texts;
         for at in all.iter() {
-            texts.replace(at as usize, |add| add(&within));
+            texts.replace(at as usize, |add| add(&first));
         }
-        for (text, indexed) in [(&over, false), (&within, true)] {
+        let mut was_indexed = true;
+        for (text, indexed) in [(&second, both_indexed), (&first, true)] {
             let old = texts.clone();
             for at in all.iter() {
                 texts.replace(at as usize, |add| add(text));
             }
             check_work(&texts, indexed);
-            check_work(&old, !indexed);
+            check_work(&old, was_indexed);
+            was_indexed = indexed;
         }
     }
 }
