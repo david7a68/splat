@@ -19,7 +19,7 @@ fn tested(count: usize) {
 
 /// Each byte has a column for its offset. Intersect consecutive columns
 /// to find even a long phrase without visiting the names.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Columns(OrdMap<(u8, usize), Arc<RoaringBitmap>>);
 
 impl Columns {

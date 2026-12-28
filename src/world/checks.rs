@@ -1,6 +1,7 @@
 //! What the notes still need: open questions, and facts with no home or two. A check only reads.
 use super::{edit::editable, lines::Task};
 use crate::lookup::{ContentIndex, Item};
+use crate::matching::{Columns, shelf::RoaringBitmap};
 use imbl::{OrdMap, OrdSet};
 use splat::content::{links::RelativePath, written::Written as Read};
 use std::{
@@ -98,6 +99,7 @@ pub struct Found {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Findings {
     pages: OrdMap<usize, Arc<Vec<Found>>>,
+    positions: Arc<RoaringBitmap>,
     count: usize,
 }
 
@@ -112,22 +114,6 @@ impl Findings {
         self.pages.values()
     }
 
-    pub fn matching(&self, index: &ContentIndex, words: &str) -> Self {
-        let mut matches = Self::default();
-        let words = words.trim().to_lowercase();
-        for at in index.search(&words) {
-            let lines = self.on(at);
-            if lines.is_empty() {
-                continue;
-            }
-            let source = index.shown_name(at).to_lowercase().contains(&words);
-            let lines = lines.iter();
-            let lines = lines.filter(|line| source || line.words.to_lowercase().contains(&words));
-            matches.replace(at, &Arc::new(lines.cloned().collect()));
-        }
-        matches
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = &Found> {
         self.groups().flat_map(|lines| lines.iter())
     }
@@ -139,9 +125,30 @@ impl Findings {
         self.count == 0
     }
 
+    fn replace_indexed(&mut self, page: usize, lines: &Arc<Vec<Found>>, columns: &mut Columns) {
+        // No match may run from one task into the next.
+        let key = |lines: &[Found]| {
+            lines
+                .iter()
+                .map(|f| f.words.to_lowercase())
+                .collect::<Vec<_>>()
+                .join("\0")
+        };
+        let old = self.on(page);
+        if old != lines.as_slice() {
+            columns.replace(page, &key(old), &key(lines));
+            self.replace(page, lines);
+        }
+    }
+
     fn replace(&mut self, at: usize, lines: &Arc<Vec<Found>>) {
         if let Some(old) = self.pages.remove(&at) {
             self.count -= old.len();
+            if lines.is_empty() {
+                Arc::make_mut(&mut self.positions).remove(at as u32);
+            }
+        } else if !lines.is_empty() {
+            Arc::make_mut(&mut self.positions).insert(at as u32);
         }
         if !lines.is_empty() {
             self.count += lines.len();
@@ -154,16 +161,19 @@ impl Findings {
 pub struct Checks {
     pub questions: Findings,
     pub resolved: Findings,
+    titles: Columns,
+    open_lines: Columns,
+    resolved_lines: Columns,
     pub loose_dates: Findings,
     pub no_summary: Notes,
     pub alone: Notes,
     pub shared_names: Shared,
     pub repeated: Shared,
-    wanted: OrdMap<Requested, Pages>,
+    wanted: OrdMap<Requested, Arc<Pages>>,
     sources: OrdMap<usize, Arc<Words>>,
     /// Find the displayed request by its lower-case name when one count changes.
     requests: OrdMap<String, Requested>,
-    sentences: Shared,
+    sentences: OrdMap<String, Pages>,
     related: OrdSet<usize>,
     mentions_entry: OrdSet<usize>,
 }
@@ -184,10 +194,205 @@ pub type Requested = (Reverse<usize>, String);
 pub type Notes = OrdSet<usize>;
 /// Source positions in order, shared with the previous index.
 pub type Pages = imbl::Vector<usize>;
-pub type Shared = OrdMap<String, Pages>;
+pub type Shared = OrdMap<String, Arc<Pages>>;
+pub type SharedKeys = imbl::Vector<String>;
+
+/// Sorted keys for the checks window. The sets and maps share unchanged
+/// branches, so a later generation supplies only the edits to these orders.
+#[derive(Clone, Default)]
+pub struct ProblemRows {
+    previous: Arc<Checks>,
+    pub no_summary: Pages,
+    pub alone: Pages,
+    pub shared_names: SharedKeys,
+    pub repeated: SharedKeys,
+    requests: imbl::Vector<Arc<Requested>>,
+}
+
+impl ProblemRows {
+    pub fn follow(&mut self, checks: &Arc<Checks>, links: usize, whole: impl Fn(&str) -> bool) {
+        use imbl::ordmap::DiffItem::{Add, Remove, Update};
+        use imbl::ordset::DiffItem;
+        let old = std::mem::replace(&mut self.previous, checks.clone());
+        for (before, after, rows) in [
+            (&old.no_summary, &checks.no_summary, &mut self.no_summary),
+            (&old.alone, &checks.alone, &mut self.alone),
+        ] {
+            for change in before.diff(after) {
+                match change {
+                    DiffItem::Add(&at) => change_page(rows, at, true),
+                    DiffItem::Remove(&at) => change_page(rows, at, false),
+                }
+            }
+        }
+        for (before, after, rows) in [
+            (
+                &old.shared_names,
+                &checks.shared_names,
+                &mut self.shared_names,
+            ),
+            (&old.repeated, &checks.repeated, &mut self.repeated),
+        ] {
+            for change in before.diff(after) {
+                match change {
+                    Add(key, _) => rows.insert_ord(key.clone()),
+                    Remove(key, _) => {
+                        rows.remove(rows.binary_search(key).expect("the previous group"));
+                    }
+                    Update { .. } => {}
+                }
+            }
+        }
+        for change in old.wanted.diff(&checks.wanted) {
+            let (key, pages) = match change {
+                Remove(key, _) => (key, 0),
+                Add(key, pages)
+                | Update {
+                    new: (key, pages), ..
+                } => (key, pages.len()),
+            };
+            let count = if whole(&key.1) {
+                pages.div_ceil(links)
+            } else {
+                pages.min(1)
+            };
+            self.set(key, count);
+        }
+    }
+
+    /// A request and any rows of additional repairs occupy one run in this order.
+    fn bound(&self, key: &Requested, side: std::cmp::Ordering) -> usize {
+        self.requests
+            .binary_search_by(|row| row.as_ref().cmp(key).then(side))
+            .expect_err("a boundary is between two rows")
+    }
+
+    fn set(&mut self, key: &Requested, count: usize) {
+        use std::cmp::Ordering::{Greater, Less};
+        let start = self.bound(key, Greater);
+        let end = self.bound(key, Less);
+        if end - start == count {
+            return;
+        }
+        // The common case is a single collapsed request.
+        if count == 1 && start == end {
+            self.requests.insert(start, Arc::new(key.clone()));
+            return;
+        }
+        let tail = self.requests.split_off(end);
+        self.requests.truncate(start);
+        // Share complete blocks even when thousands of notes link to one name.
+        let mut block = imbl::vector![Arc::new(key.clone())];
+        let mut left = count;
+        while left > 0 {
+            if left % 2 == 1 {
+                self.requests.append(block.clone());
+            }
+            left /= 2;
+            if left != 0 {
+                block.append(block.clone());
+            }
+        }
+        self.requests.append(tail);
+    }
+
+    pub fn expand(&mut self, key: &Requested, links: usize) {
+        if let Some(pages) = self.previous.wanted.get(key) {
+            self.set(key, pages.len().div_ceil(links));
+        }
+    }
+
+    pub fn request_count(&self) -> usize {
+        self.requests.len()
+    }
+
+    pub fn request(&self, at: usize) -> Option<(&Requested, usize)> {
+        let key = self.requests.get(at)?.as_ref();
+        Some((key, at - self.bound(key, std::cmp::Ordering::Greater)))
+    }
+
+    pub fn request_row(&self, name: &str, part: usize) -> Option<usize> {
+        let key = self.previous.requests.get(&name.to_lowercase())?;
+        let at = self.bound(key, std::cmp::Ordering::Greater) + part;
+        (key.1 == name && self.requests.get(at)?.as_ref() == key).then_some(at)
+    }
+}
+
+/// A selection of pages in their original file order. The lines of a page
+/// are read only when the list asks to draw it or move the keyboard to it.
+pub struct FoundRows {
+    all: Findings,
+    pages: Arc<RoaringBitmap>,
+    named: RoaringBitmap,
+    words: String,
+}
+
+impl FoundRows {
+    pub fn len(&self) -> usize {
+        self.pages.len() as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pages.is_empty()
+    }
+
+    pub fn page(&self, row: usize) -> Option<usize> {
+        Some(self.pages.select(row.try_into().ok()?)? as usize)
+    }
+
+    pub fn row_of(&self, page: usize) -> Option<usize> {
+        let at = u32::try_from(page).ok()?;
+        self.pages
+            .contains(at)
+            .then(|| self.pages.rank(at) as usize - 1)
+    }
+
+    pub fn lines(&self, page: usize) -> impl DoubleEndedIterator<Item = &Found> {
+        let all = self.words.is_empty() || self.named.contains(page as u32);
+        self.all
+            .on(page)
+            .iter()
+            .filter(move |line| all || line.words.to_lowercase().contains(&self.words))
+    }
+}
+
+impl Findings {
+    pub fn rows(&self) -> FoundRows {
+        FoundRows {
+            all: self.clone(),
+            pages: self.positions.clone(),
+            named: RoaringBitmap::new(),
+            words: String::new(),
+        }
+    }
+}
 
 impl Checks {
-    pub fn requests(&self) -> &OrdMap<Requested, Pages> {
+    pub fn matching(&self, index: &ContentIndex, resolved: bool, words: &str) -> FoundRows {
+        let (all, lines) = if resolved {
+            (&self.resolved, &self.resolved_lines)
+        } else {
+            (&self.questions, &self.open_lines)
+        };
+        let words = words.trim().to_lowercase();
+        if words.is_empty() {
+            return all.rows();
+        }
+        let named = self.titles.holding(&words);
+        let mut pages = &named | lines.holding(&words);
+        pages &= all.positions.as_ref();
+        if !pages.is_empty() {
+            pages &= index.search_set(&words);
+        }
+        FoundRows {
+            all: all.clone(),
+            pages: Arc::new(pages),
+            named,
+            words,
+        }
+    }
+
+    pub fn requests(&self) -> &OrdMap<Requested, Arc<Pages>> {
         &self.wanted
     }
 
@@ -215,6 +420,7 @@ fn written(index: &ContentIndex, item: &Item) -> bool {
 
 pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> Checks {
     let mut checks = Checks::default();
+    let mut title = index.shown_names();
     let mut names: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
     for (at, item) in index.items.iter().enumerate() {
         if !item.has_mentions() {
@@ -222,7 +428,9 @@ pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> C
         }
         let same = kept.filter(|(_, pages)| !pages.contains(&at));
         let same = same.and_then(|(before, _)| before.sources.get(&at).cloned());
-        checks.replace_words(at, same.unwrap_or_else(|| Words::read(index, at)));
+        checks.replace_words(at, same.unwrap_or_else(|| Words::read(index, at)), || {
+            title(at)
+        });
         if !editable(item, index) {
             continue;
         }
@@ -253,7 +461,7 @@ pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> C
     checks.shared_names = names
         .into_iter()
         .filter(|(_, pages)| pages.len() > 1)
-        .map(|(name, pages)| (name, pages.into_iter().collect::<Pages>()))
+        .map(|(name, pages)| (name, Arc::new(pages.into_iter().collect::<Pages>())))
         .collect();
     checks
 }
@@ -365,14 +573,30 @@ impl Words {
 }
 
 impl Checks {
-    fn replace_words(&mut self, page: usize, words: Arc<Words>) {
+    fn replace_words(&mut self, page: usize, words: Arc<Words>, title: impl FnOnce() -> String) {
         #[cfg(test)]
         CHECK_VISITS.set(CHECK_VISITS.get() + 1);
-        if self.sources.get(&page) == Some(&words) {
+        let was = self.sources.get(&page).map(Arc::as_ref);
+        if was == Some(words.as_ref()) {
             return;
         }
-        self.questions.replace(page, &words.questions);
-        self.resolved.replace(page, &words.resolved);
+        let had_questions = |w: &Words| !w.questions.is_empty() || !w.resolved.is_empty();
+        let now = had_questions(&words);
+        if was.is_some_and(had_questions) != now {
+            // A title or a shared name change goes through run. An in-place edit
+            // can add the first task or remove the last without changing the title.
+            let name = title().to_lowercase();
+            let (old, new) = if now {
+                ("", name.as_str())
+            } else {
+                (name.as_str(), "")
+            };
+            self.titles.replace(page, old, new);
+        }
+        self.questions
+            .replace_indexed(page, &words.questions, &mut self.open_lines);
+        self.resolved
+            .replace_indexed(page, &words.resolved, &mut self.resolved_lines);
         self.loose_dates.replace(page, &words.loose_dates);
         self.no_summary.remove(&page);
         self.no_summary.extend(words.no_summary.then_some(page));
@@ -399,7 +623,8 @@ impl Checks {
                     self.repeated.remove(sentence);
                 }
                 _ => {
-                    self.repeated.insert(sentence.clone(), pages.clone());
+                    self.repeated
+                        .insert(sentence.clone(), Arc::new(pages.clone()));
                 }
             }
         }
@@ -416,7 +641,13 @@ impl Checks {
         let (total, mut pages) = match self.requests.remove(key) {
             Some(previous) => {
                 let (Reverse(total), _) = previous;
-                (total, self.wanted.remove(&previous).unwrap_or_default())
+                (
+                    total,
+                    self.wanted
+                        .remove(&previous)
+                        .map(Arc::unwrap_or_clone)
+                        .unwrap_or_default(),
+                )
             }
             None => (0, Pages::new()),
         };
@@ -430,7 +661,7 @@ impl Checks {
             let spelling = &self.sources[first].requests[key].0;
             let wanted = (Reverse(count), spelling.clone());
             self.requests.insert(key.to_owned(), wanted.clone());
-            self.wanted.insert(wanted, pages);
+            self.wanted.insert(wanted, Arc::new(pages));
         }
     }
 
@@ -455,7 +686,7 @@ impl Checks {
         targets: &[usize],
         outgoing: &[usize],
     ) {
-        self.replace_words(at, Words::read(index, at));
+        self.replace_words(at, Words::read(index, at), || index.shown_name(at));
         if outgoing
             .iter()
             .any(|&target| editable(&index.items[target], index))
