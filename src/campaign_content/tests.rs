@@ -145,6 +145,116 @@ fn an_act_is_in_the_file_at_once_and_its_undo_needs_its_own_words() {
     assert_eq!(read(), mine.replace("- [ ] My ", "- [x] My "));
 }
 
+#[test]
+fn a_common_package_search_reads_only_the_requested_rows() {
+    use crate::content_workspace::IndexedEntry;
+    use splat_content::matching::{NAMES_TESTED, POSTINGS_READ};
+    let costs = [25_000, 100_000].map(|size: usize| {
+        let owner = Uuid::new_v4();
+        let mut catalogue = Catalogue::default();
+        let note = |kind, namespace| {
+            let text = crate::library::note_text("Ember", kind, namespace);
+            splat::content::Entry::parse("Ember.md", &text).unwrap()
+        };
+        let mut add = |entry: splat::content::Entry| {
+            catalogue.entries.insert(
+                entry.id,
+                IndexedEntry {
+                    owner,
+                    entry,
+                    private: false,
+                },
+            );
+        };
+        let mut manifest = note("package", Some("ember"));
+        manifest.id = owner;
+        add(manifest);
+        let examples = [note("rule", None), note("item", None)];
+        // Reverse ID order and give the first two entries the same name apart from case.
+        let id = |at| Uuid::from_u128((size - at) as u128);
+        for at in 0..size {
+            let mut entry = examples[at % 2].clone();
+            entry.id = id(at);
+            entry.name = match at {
+                0 => "EMBER road 000000".into(),
+                1 => "Ember road 000000".into(),
+                _ => format!("Ember road {at:06}"),
+            };
+            entry.path = format!("{at}.md");
+            add(entry);
+        }
+        catalogue.modules.push(ModuleIndex {
+            id: owner,
+            name: "Ember".into(),
+            entries: (0..size).rev().map(id).collect(),
+            private: false,
+        });
+        let active = Campaign::local(Uuid::new_v4(), "Test", "");
+        let mut file = CampaignDocument::new(&active).unwrap();
+        file.selections = vec![PackageSelection::all(None, owner)];
+        let mut page = CampaignContent {
+            module: Some(owner),
+            snapshot: Some(Snapshot::new(file, Arc::new(catalogue))),
+            ..Default::default()
+        };
+        let costs = [
+            ("e", Section::All),
+            ("em", Section::All),
+            ("Ember ro", Section::All),
+            ("Ember ro", Section::Rules),
+        ]
+        .map(|(words, kind)| {
+            page.search = words.into();
+            page.kind = kind;
+            POSTINGS_READ.set(0);
+            NAMES_TESTED.set(0);
+            let start = Instant::now();
+            let found = page.found();
+            let count = if kind == Section::All { size } else { size / 2 };
+            assert_eq!((found.ids.len(), found.chosen), (count, count));
+            assert_eq!(
+                found.kinds,
+                [(Section::Items, size / 2), (Section::Rules, size / 2)]
+            );
+            for row in (0..8).chain(count - 8..count) {
+                let at = if kind == Section::Rules {
+                    row * 2
+                } else if row < 2 {
+                    1 - row
+                } else {
+                    row
+                };
+                assert_eq!(found.ids.get(row), Some(&id(at)));
+            }
+            let cost = (POSTINGS_READ.get(), NAMES_TESTED.get());
+            eprintln!(
+                "Package {size} {words} {kind:?} {cost:?} in {:?}",
+                start.elapsed()
+            );
+            cost
+        });
+        page.kind = Section::Spells;
+        let empty = page.found();
+        assert!(empty.ids.is_empty());
+        assert_eq!(
+            empty.kinds,
+            [
+                (Section::Spells, 0),
+                (Section::Items, size / 2),
+                (Section::Rules, size / 2)
+            ]
+        );
+        costs
+    });
+    assert!(
+        costs
+            .iter()
+            .flatten()
+            .all(|&(places, names)| places == 16 && names == 0),
+        "places and names for sixteen package rows at both sizes: {costs:?}"
+    );
+}
+
 /// A long list costs a fixed number of closures, and no name of a user for each pair of entries.
 #[test]
 fn a_clear_of_a_long_list_reads_what_the_campaign_needs_once() {
@@ -210,6 +320,36 @@ fn a_clear_of_a_long_list_reads_what_the_campaign_needs_once() {
     assert_eq!((names, ticked, refusal), (ROWS, ROWS + 1, Some(stays)));
     // One closure before the write, and one of the choice as written.
     assert_eq!(clear(""), ((2, 0), 0, None));
+
+    // One tick changes the direct and required lists. Bulk choices include off-screen
+    // matches and leave the hidden twin alone.
+    content.search = "Twins".into();
+    let twins = content.found();
+    assert_eq!(twins.ids.len(), 2);
+    let twin = twins.ids[0];
+    content.toggle_entry(many.id, twin, true);
+    assert_eq!(content.found().chosen, 1);
+    assert_eq!(twins.chosen, 0);
+    content.module = None;
+    content.search = "Share".into();
+    let needed = content.found();
+    assert_eq!((needed.ids.len(), needed.chosen), (1, 0));
+    assert_eq!(needed.ids[0], shared);
+    content.module = Some(many.id);
+    content.search = "Row ".into();
+    let rows = content.found();
+    assert_eq!((rows.ids.len(), rows.chosen), (ROWS - 2, 0));
+    for on in [true, false] {
+        content.choose_found(many.id, on);
+        assert_eq!(content.found().chosen, if on { ROWS - 2 } else { 0 });
+        assert_eq!(content.entry_row(rows.ids[ROWS - 3]).unwrap().checked, on);
+        assert!(content.entry_row(twin).unwrap().checked);
+        assert!(!content.entry_row(twins.ids[1]).unwrap().checked);
+    }
+    content.toggle_entry(many.id, twin, false);
+    content.module = None;
+    content.search.clear();
+    assert!(content.found().ids.is_empty());
 }
 
 /// The label that the DM adds outside is in the file after the next act, whatever came before.
