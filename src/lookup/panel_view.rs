@@ -236,7 +236,7 @@ enum Disk {
 /// Work left for readers of the other catalogues after a file check.
 pub enum ReaderCheck {
     None,
-    Catalogue(Arc<CatalogueKey>),
+    Catalogue(CatalogueChange),
     Drafts,
     Added(Entry),
     Updated(WorldEdit),
@@ -674,12 +674,15 @@ impl Lookup {
             && old.campaign.as_ref().map(Campaign::place)
                 == index.campaign.as_ref().map(Campaign::place)
         {
-            let change = index.change_since(old.generation);
-            self.files_changed |= matches!(change, Some(WorldChange::Catalogue));
-            if old.catalogue != index.catalogue
+            if let Some(WorldChange::Catalogue(change)) = index.change_since(old.generation) {
+                match change {
+                    Some(change) => check = ReaderCheck::Catalogue(change.clone()),
+                    None => self.files_changed = true,
+                }
+            } else if old.catalogue != index.catalogue
                 && let Some(key) = &index.catalogue
             {
-                check = ReaderCheck::Catalogue(Arc::clone(key));
+                check = ReaderCheck::Catalogue(CatalogueChange::All(Arc::clone(key)));
             }
         }
         if index.last_full_read == index.generation {

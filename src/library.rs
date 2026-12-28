@@ -15,7 +15,7 @@ mod recovery;
 mod tests;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{CatalogueKey, CatalogueRead, Made},
+    content_workspace::{CatalogueChange, CatalogueRead, Made},
     design::{
         self, Acts,
         memo::{Kept, Revision, kept},
@@ -529,14 +529,14 @@ impl Library {
         self.pending.is_some()
     }
 
-    pub fn needs_catalogue(&mut self, key: &Arc<CatalogueKey>) -> bool {
+    pub fn needs_catalogue(&mut self, change: &CatalogueChange) -> bool {
         let current = self
             .loaded
             .as_ref()
             .and_then(|loaded| loaded.catalogue.as_ref());
         self.dirty()
             || self.load_error.is_some()
-            || CatalogueRead::needed(self.pending.as_mut(), current, key)
+            || CatalogueRead::needed(self.pending.as_mut(), current, change)
     }
 
     /// A parked draft compares its saved words with the Library's copy when it opens.
@@ -560,7 +560,7 @@ impl Library {
     pub fn reload(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.load_error = None;
         self.stale = false;
-        self.load_key = Some(load_key(campaigns));
+        self.load_key = Some(LoadKey::new(campaigns));
         let modules = campaigns.modules().to_vec();
         let campaign = campaigns.active_campaign();
         let index = ctx.get(splat_content_ui::requests::LINK_INDEX);
@@ -589,11 +589,13 @@ impl Library {
         if self.ctx.is_none() {
             self.ctx = Some(ctx.clone());
         }
-        let key = load_key(campaigns);
-        let changed = self.load_key.as_ref().is_some_and(|known| *known != key);
-        self.follow_campaign(key.0);
+        let changed = self
+            .load_key
+            .as_ref()
+            .is_some_and(|known| !known.matches(campaigns));
+        self.follow_campaign(campaigns.active_id());
         // A draft of a package that is gone waits in the file of drafts until the package is back.
-        self.left_drafts.retain(|_, left| left.stays(&key));
+        self.left_drafts.retain(|_, left| left.stays(campaigns));
         if let Some(read) = &self.pending {
             match read.answer.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {}

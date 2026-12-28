@@ -1586,6 +1586,57 @@ fn stale_campaign_entry() -> (Bench, &'static str, PathBuf) {
 }
 
 #[test]
+fn a_library_reply_belongs_to_the_folder_it_read() {
+    let observed = [false, true].map(|package| {
+        let mut bench = Bench::new(&[]);
+        let path = "Oath.md";
+        let folder = if package {
+            &bench.module.path
+        } else {
+            &bench.campaign.path
+        }
+        .clone();
+        let text = rule("Oath");
+        fs::write(folder.join(path), &text).unwrap();
+        bench.library.choose_scope(Scope::All);
+        bench.watch();
+        bench.open(path);
+        bench.frame();
+        assert_eq!(bench.library.open_file(), Some(folder.join(path)));
+        assert_eq!(bench.library.draft_text(), text);
+        bench.library.reload(&bench.ctx, &bench.campaigns);
+        bench.library.wait_for_load();
+        let moved = bench.dir.path().join("Moved");
+        fs::rename(folder, &moved).unwrap();
+        let changed = text + "\nAt the new location.\n";
+        fs::write(moved.join(path), &changed).unwrap();
+        if package {
+            let mut copy = bench.module.clone();
+            copy.path = moved.clone();
+            bench
+                .campaigns
+                .restore_module(copy, Some(&bench.module))
+                .unwrap();
+        } else {
+            bench
+                .campaigns
+                .follow_folder(bench.campaign.id, &moved)
+                .unwrap();
+        }
+        bench.frame();
+        (
+            bench.library.open_file() == Some(moved.join(path)),
+            bench.library.draft_text() == changed,
+        )
+    });
+    assert_eq!(
+        observed,
+        [(true, true); 2],
+        "campaign and package path and words"
+    );
+}
+
+#[test]
 fn a_campaign_entry_stays_put_when_its_folder_changes_campaign() {
     let (mut bench, path, _) = stale_campaign_entry();
     let before = bench.files();

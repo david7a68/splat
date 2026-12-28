@@ -1640,12 +1640,12 @@ impl Splat {
         // World file also has a Library row to follow when Lookup finishes.
         let reload = std::mem::take(&mut self.lookup.files_changed);
         let catalogue = match &check {
-            lookup::ReaderCheck::Catalogue(key) if !reload => Some(key),
+            lookup::ReaderCheck::Catalogue(change) if !reload => Some(change),
             _ => None,
         };
         if reload
             || check_drafts && self.library.needs_file_check()
-            || catalogue.is_some_and(|key| self.library.needs_catalogue(key))
+            || catalogue.is_some_and(|change| self.library.needs_catalogue(change))
         {
             let modules = self.campaigns.modules().iter();
             for root in modules.map(|module| &*module.path).chain(root) {
@@ -1658,7 +1658,7 @@ impl Splat {
         }
         if reload
             || check_drafts && self.campaign_content.needs_file_check()
-            || catalogue.is_some_and(|key| self.campaign_content.needs_catalogue(key))
+            || catalogue.is_some_and(|change| self.campaign_content.needs_catalogue(change))
         {
             self.campaign_content.refresh_destination();
         }

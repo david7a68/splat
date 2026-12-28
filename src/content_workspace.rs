@@ -1068,6 +1068,73 @@ pub struct CatalogueKey {
     folders: Vec<Result<u64, String>>,
 }
 
+impl CatalogueKey {
+    fn from_folders(
+        modules: &[Module],
+        campaign: Option<&Campaign>,
+        folders: &[FolderRead],
+    ) -> Arc<Self> {
+        let read = folders.iter().map(|folder| match folder {
+            Ok(folder) => Ok(folder.generation()),
+            Err(error) => Err(error.clone()),
+        });
+        Arc::new(Self {
+            modules: modules.to_vec(),
+            campaign: campaign.cloned(),
+            folders: read.collect(),
+        })
+    }
+}
+
+/// A complete read can also answer a later check of just a few World files.
+pub struct CatalogueSource {
+    key: Arc<CatalogueKey>,
+    campaign: Option<Arc<content::Folder>>,
+}
+
+impl CatalogueSource {
+    pub(crate) fn packages(modules: &[Module], folders: &[FolderRead]) -> Self {
+        Self {
+            key: CatalogueKey::from_folders(modules, None, folders),
+            campaign: None,
+        }
+    }
+}
+
+/// Lookup either read all folders or followed just these typed campaign notes.
+#[derive(Clone)]
+pub enum CatalogueChange {
+    All(Arc<CatalogueKey>),
+    World {
+        from: Arc<CatalogueKey>,
+        files: Arc<[(String, Option<u64>)]>,
+    },
+}
+
+impl CatalogueChange {
+    fn matches(&self, source: Option<&CatalogueSource>) -> bool {
+        let Some(CatalogueSource { key, campaign }) = source else {
+            return false;
+        };
+        match self {
+            Self::All(required) => key == required,
+            Self::World { from, files } => {
+                let Some(folder) = campaign else { return false };
+                key.campaign == from.campaign
+                    && key.modules == from.modules
+                    && key.folders[..key.modules.len()] == from.folders[..from.modules.len()]
+                    && key.folders.iter().all(Result::is_ok)
+                    && folder.errors.is_empty()
+                    && files.iter().all(|(path, text)| {
+                        !folder.other_campaigns.contains(path)
+                            && !folder.is_plain_note(path)
+                            && folder.text(path).map(crate::lookup::text_hash) == *text
+                    })
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Catalogue {
     built: crate::design::memo::Revised<()>,
@@ -1239,7 +1306,7 @@ impl CampaignDocument {
 /// Check that particular reply before asking for another walk of the folders.
 pub struct CatalogueRead<T> {
     pub answer: mpsc::Receiver<Result<T, String>>,
-    required: Option<Arc<CatalogueKey>>,
+    required: Option<CatalogueChange>,
 }
 
 impl<T> CatalogueRead<T> {
@@ -1252,18 +1319,24 @@ impl<T> CatalogueRead<T> {
 
     pub fn needed(
         read: Option<&mut Self>,
-        held: Option<&Arc<CatalogueKey>>,
-        key: &Arc<CatalogueKey>,
+        held: Option<&CatalogueSource>,
+        change: &CatalogueChange,
     ) -> bool {
         let Some(read) = read else {
-            return held != Some(key);
+            return !change.matches(held);
         };
-        read.required = Some(Arc::clone(key));
+        // Only a full read can replace the evidence of an earlier change.
+        if read.required.is_some() && matches!(change, CatalogueChange::World { .. }) {
+            return true;
+        }
+        read.required = Some(change.clone());
         false
     }
 
-    pub fn stale(&self, got: Option<&Arc<CatalogueKey>>) -> bool {
-        self.required.is_some() && self.required.as_ref() != got
+    pub fn stale(&self, got: Option<&CatalogueSource>) -> bool {
+        self.required
+            .as_ref()
+            .is_some_and(|change| !change.matches(got))
     }
 }
 
@@ -1595,6 +1668,13 @@ impl Catalogue {
         &self.sources
     }
 
+    pub fn source(&self) -> CatalogueSource {
+        CatalogueSource {
+            key: Arc::clone(&self.sources),
+            campaign: self.campaign_files.clone(),
+        }
+    }
+
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Arc<Self>, String> {
         let folders = modules
             .iter()
@@ -1618,15 +1698,7 @@ impl Catalogue {
         folders: Vec<FolderRead>,
     ) -> Result<Arc<Self>, String> {
         static BUILT: Mutex<Vec<Arc<Catalogue>>> = Mutex::new(Vec::new());
-        let read = folders.iter().map(|folder| match folder {
-            Ok(folder) => Ok(folder.generation()),
-            Err(error) => Err(error.clone()),
-        });
-        let sources = Arc::new(CatalogueKey {
-            modules: modules.to_vec(),
-            campaign: campaign.cloned(),
-            folders: read.collect(),
-        });
+        let sources = CatalogueKey::from_folders(modules, campaign, &folders);
         let built = || BUILT.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(catalogue) = built().iter().find(|c| c.sources == sources) {
             return Ok(Arc::clone(catalogue));

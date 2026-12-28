@@ -569,7 +569,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
             let document = CampaignDocument::from_folder(campaign, &folder)?;
             folders.push(Ok(folder));
             let catalogue = Catalogue::from_folders(modules, Some(campaign), folders)?;
-            key = Some(Arc::clone(catalogue.source_key()));
+            key = Some(catalogue.source());
             let closure = catalogue.closure(&document.selections, campaign.id);
             whole = document.whole_packages(&catalogue);
             Ok(closure)
@@ -589,11 +589,13 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
             }
             Err(error) => load_errors.push(format!("{}: {error}", campaign.name)),
         }
+    } else {
+        key = Some(CatalogueSource::packages(modules, &folders));
     }
     notes.sort_by_cached_key(|note| natural_key(note.name()));
     let packages = modules.iter().cloned().map(Owner::Package);
     let mut all = Loaded {
-        catalogue: key,
+        catalogue: key.filter(|_| load_errors.is_empty()),
         owners: packages
             .chain(campaign.cloned().map(Owner::Campaign))
             .collect(),
@@ -612,11 +614,34 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
 }
 
 /// What a load was made of. Another key needs another load.
-pub type LoadKey = (Option<Uuid>, Vec<Uuid>);
+pub struct LoadKey {
+    campaign: OpenAt,
+    packages: Vec<(Uuid, PathBuf)>,
+}
 
-pub fn load_key(campaigns: &Campaigns) -> LoadKey {
-    let packages = campaigns.modules().iter().map(|module| module.id);
-    (campaigns.active_id(), packages.collect())
+impl LoadKey {
+    pub fn new(campaigns: &Campaigns) -> Self {
+        let packages = campaigns.modules().iter().map(|m| (m.id, m.path.clone()));
+        Self {
+            campaign: campaigns.open_at(),
+            packages: packages.collect(),
+        }
+    }
+
+    pub fn campaign(&self) -> Option<Uuid> {
+        self.campaign.as_ref().map(|(id, _)| *id)
+    }
+
+    pub fn matches(&self, campaigns: &Campaigns) -> bool {
+        let active = campaigns.active_id().and_then(|id| campaigns.campaign(id));
+        let own = self
+            .campaign
+            .as_ref()
+            .map(|(id, path)| (*id, path.as_path()));
+        let packages = self.packages.iter().map(|(id, path)| (*id, path));
+        own == active.map(Campaign::place)
+            && packages.eq(campaigns.modules().iter().map(|m| (m.id, &m.path)))
+    }
 }
 
 pub struct CatalogueSubtitle {
