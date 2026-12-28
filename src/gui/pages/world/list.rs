@@ -235,9 +235,51 @@ impl Results {
                 .rows
                 .partition_point(|(at, _)| now.positions.get(at) == was.positions.get(at));
         }
+        self.splice(state, old, start);
+    }
+
+    fn splice(&self, state: &ListState, old: &Self, start: usize) {
         let removed = old.count.saturating_sub(self.count);
         let added = self.count.saturating_sub(old.count);
         state.splice(start..start + removed, added);
+    }
+
+    /// A saved field can move a note in or out of the filter. Compare groups
+    /// and look up just that note before keeping the rows on either side.
+    fn single_edit(&self, old: &Self, at: usize) -> Option<(usize, Option<usize>)> {
+        let (more, less) = if self.count >= old.count {
+            (self, old)
+        } else {
+            (old, self)
+        };
+        let mut rest = less.sections.iter().zip(less.groups.values()).peekable();
+        let mut change = None;
+        for (section, rows) in more.sections.iter().zip(more.groups.values()) {
+            let before = rest.next_if(|(other, _)| section.key == other.key);
+            let here = match before {
+                Some((other, _)) if section.heading != other.heading => return None,
+                Some((_, other)) if rows.keeps_order(other) => continue,
+                Some((_, _)) if matches!(section.rows, SectionRows::Folded) => {
+                    (section.start, Some(section.start))
+                }
+                Some((_, other)) => {
+                    let row = rows.extra_row(Some(other), at)?;
+                    let start = section.start + usize::from(section.heading) + row;
+                    (start, section.heading.then_some(section.start))
+                }
+                // The only note carries its heading with it. The first remaining
+                // heading changes its top padding if it becomes or stops being first.
+                None => {
+                    rows.extra_row(None, at)?;
+                    let next = self.count - less.count;
+                    (section.start, (section.start == 0).then_some(next))
+                }
+            };
+            if change.replace(here).is_some() {
+                return None;
+            }
+        }
+        change.filter(|_| rest.next().is_none())
     }
 
     /// Drawing, key navigation and measurement ask for the same rows.
@@ -418,7 +460,7 @@ impl Rows {
     fn remeasure(&self, state: &ListState, index: &ContentIndex, changed: &[usize]) {
         for &at in changed {
             if let Some(row) = self.row_of(&index.items[at].entry.id.to_string()) {
-                state.splice(row..row + 1, 1);
+                state.remeasure_items(row..row + 1);
             }
         }
     }
@@ -709,6 +751,16 @@ fn follow(root: &mut SplatRoot, index: &Arc<ContentIndex>, key: Key) {
         && Arc::ptr_eq(&old.groups, &new.groups)
     {
         new.fold(&cache.state, old);
+    } else if same_view
+        && page.folds == folds
+        && let Some([at]) = index.changed_since(generation)
+        && let (Notes::Groups(old), Notes::Groups(new)) = (&cache.rows.notes, &made.notes)
+        && let Some((start, heading)) = new.single_edit(old, *at)
+    {
+        new.splice(&cache.state, old, start);
+        if let Some(heading) = heading {
+            cache.state.remeasure_items(heading..heading + 1);
+        }
     } else {
         cache.state.splice(0..cache.rows.len(), made.len());
     }

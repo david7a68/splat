@@ -248,7 +248,12 @@ impl Ordered {
 impl Ordered {
     /// The same run order and the same note numbers give exactly the same rows.
     pub fn same_rows(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.order.0, &other.order.0) && self.found == other.found
+        self.same_order(other) && self.found == other.found
+    }
+
+    /// The same order also preserves the relative order of any subset.
+    pub fn same_order(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.order.0, &other.order.0)
     }
 
     pub fn members(&self) -> &RoaringBitmap {

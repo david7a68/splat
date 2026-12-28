@@ -534,6 +534,26 @@ fn tab_leaves_a_long_list() {
             let name = row();
             assert!(name.contains(status), "{name} should show {status}");
             assert_eq!(shell.expect_bounds(&name, "the updated row").top(), top);
+            // A changed status can add a second line without moving the note in its group.
+            if search.is_empty() && size == 200 {
+                let compact = shell.expect_unclipped(&name);
+                let status = "Waiting for the rest of the caravan at the eastern gate";
+                shell.flat_note(
+                    path,
+                    &format!("splat_type: cargo\nsplat_status: {status}"),
+                    "Salt, stacked high.\n",
+                );
+                shell.update_app(|app| {
+                    app.lookup
+                        .files_written(crate::lookup::Changed::note(campaign, path))
+                });
+                shell.settle();
+                let name = row();
+                assert!(name.contains(status));
+                let taller = shell.expect_unclipped(&name);
+                assert_eq!(taller.top(), compact.top());
+                assert!(taller.size.height > compact.size.height);
+            }
             eprintln!("World {size} {search:?} after a save: {cost:?}");
             if size == 2_000 {
                 let view = if search.is_empty() { "list" } else { "results" };
@@ -1049,9 +1069,110 @@ impl Shell {
     }
 }
 
+fn visit_world_list(shell: &mut Shell, list: &gpui::ListState, back: gpui::ListOffset) {
+    let view = list.viewport_bounds();
+    // Visit every row so the bar has both ends, then return to the middle.
+    for _ in 0..20 {
+        shell.turn_wheel(view.center(), -350.);
+        if list.is_scrolled_to_end() == Some(true) {
+            break;
+        }
+    }
+    assert_eq!(list.is_scrolled_to_end(), Some(true));
+    list.scroll_to(back);
+    shell.settle();
+}
+
+fn drag_world_list_to_top(shell: &mut Shell, list: &gpui::ListState) -> gpui::ListOffset {
+    use crate::gui::theme::SCROLL_BAR_WIDTH;
+    let view = list.viewport_bounds();
+    let x = view.right() - SCROLL_BAR_WIDTH / 2.;
+    let to = gpui::point(x, view.top() - px(1.));
+    shell.hold_and_move(gpui::point(x, view.center().y), to);
+    assert!(list.is_scrollbar_dragging());
+    shell.release(to);
+    shell.settle();
+    list.logical_scroll_top()
+}
+
+#[test]
+fn a_world_status_change_and_undo_keep_the_scroll_bar_of_a_filtered_list() {
+    use splat::content::creature_filter::{Facet, Filter};
+    for (case, group) in [("middle", 60..120), ("last-in-folder", 90..91)] {
+        let mut shell = world_over("world-status-scroll", Seed::Campaign, default_size());
+        let path = |i| {
+            let folder = if i < group.start {
+                "Coast"
+            } else if i < group.end {
+                "Middle"
+            } else {
+                "South"
+            };
+            format!("{folder}/Keeper {i:03}.md")
+        };
+        for i in 0..180 {
+            shell.flat_note(
+                &path(i),
+                "splat_type: npc\nsplat_status: alive",
+                "On watch.",
+            );
+        }
+        shell.open_note(splat::character::stable_id(&path(0)));
+        group_by(&mut shell, "Folders");
+        let mut alive = Filter::default();
+        alive.toggle(Facet::WorldStatus, "Alive");
+        shell.update_app(|app| app.world_page.set_filter(alive));
+        shell.settle();
+        let list = shell.read(|root| root.pages.world.list.scroll());
+        let middle = gpui::ListOffset {
+            item_ix: 82,
+            offset_in_item: px(5.),
+        };
+        visit_world_list(&mut shell, &list, middle);
+        let id = splat::character::stable_id(&path(90));
+        let file = shell.campaign().path.join(path(90));
+        let saved = read_note(&file);
+        let row = format!("id:world-note-{}", id.as_u128() as u64);
+        shell.expect_unclipped(&row);
+        shell.click(&row);
+        shell.expect_world_note(id, "selected in the middle");
+        let height = |row| list.bounds_for_item(row).unwrap().size.height;
+        // Keeper 090 comes after two headings. The second can go away too.
+        let removed = height(92) + if group.len() == 1 { height(91) } else { px(0.) };
+        let length = || list.max_offset_for_scrollbar().y;
+        let before = length();
+        for undo in [false, true] {
+            let (step, expected) = if undo {
+                list.scroll_to(middle);
+                shell.settle();
+                shell.press("ctrl-z");
+                shell.settle();
+                assert_eq!(read_note(&file), saved);
+                shell.expect_unclipped(&row);
+                ("undo", before)
+            } else {
+                shell.choose_menu("Change Status", "Dead");
+                shell.settle();
+                assert!(read_note(&file).contains("dead"));
+                shell.expect_unclipped("Show in list");
+                ("dead", before - removed)
+            };
+            shell.expect_world_note(id, step);
+            let at = list.logical_scroll_top();
+            let measured = length();
+            shell.capture(&format!("world-status-scroll__{case}-{step}__1200x800"));
+            let top = drag_world_list_to_top(&mut shell, &list);
+            assert_eq!(top.item_ix, 0, "{case} after {step}, drag to the top");
+            assert_eq!(top.offset_in_item, px(0.));
+            assert_eq!(at, middle, "{case} after {step}, same top note");
+            assert_eq!(measured, expected, "{case} after {step}, only changed rows");
+        }
+    }
+}
+
 #[test]
 fn a_world_fold_keeps_the_scroll_bar_of_a_long_list() {
-    use crate::gui::theme::{Density, SCROLL_BAR_WIDTH};
+    use crate::gui::theme::Density;
 
     let mut shell = Shell::with_size("world-fold-scroll", Seed::Campaign, default_size());
     for i in 0..100 {
@@ -1086,17 +1207,7 @@ fn a_world_fold_keeps_the_scroll_bar_of_a_long_list() {
         }
         shell.settle();
         let list = shell.read(|root| root.pages.world.list.scroll());
-        let view = list.viewport_bounds();
-        // Visit every row so the bar has both ends, then return to the middle.
-        for _ in 0..20 {
-            shell.turn_wheel(view.center(), -350.);
-            if list.is_scrolled_to_end() == Some(true) {
-                break;
-            }
-        }
-        assert_eq!(list.is_scrolled_to_end(), Some(true));
-        list.scroll_to(halfway);
-        shell.settle();
+        visit_world_list(&mut shell, &list, halfway);
         let at = shell.expect_unclipped(close).center();
         let length = || list.max_offset_for_scrollbar().y;
         let before = length();
@@ -1110,13 +1221,7 @@ fn a_world_fold_keeps_the_scroll_bar_of_a_long_list() {
         assert_eq!(shell.expect_unclipped(close).center(), at);
         let change = length() - before;
         shell.capture(&format!("world-fold-scroll__{case}__1200x800"));
-        let x = view.right() - SCROLL_BAR_WIDTH / 2.;
-        let to = gpui::point(x, view.top() - px(1.));
-        shell.hold_and_move(gpui::point(x, view.center().y), to);
-        assert!(list.is_scrollbar_dragging());
-        shell.release(to);
-        shell.settle();
-        (hidden, change, list.logical_scroll_top())
+        (hidden, change, drag_world_list_to_top(&mut shell, &list))
     });
     for (hidden, change, top) in visits {
         assert_eq!(top.item_ix, 0, "drag to the top after a fold {visits:?}");
