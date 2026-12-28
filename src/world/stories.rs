@@ -1,5 +1,6 @@
 //! Storylines are World entries. Only an explicit reminder calls for attention in a scene.
 use super::{ContentIndex, Go, Item, WorldType, each_link, lines, sessions, world_type};
+use crate::matching::shelf::RoaringBitmap;
 use crate::note_draft::headings::{block_id_start, headings};
 use crate::note_editor::comments::Commented;
 use imbl::{OrdMap, OrdSet};
@@ -175,6 +176,8 @@ enum Destination {
 pub struct Stories {
     by_target: OrdMap<usize, OrdSet<Cue>>,
     by_story: OrdMap<usize, Arc<Vec<Destination>>>,
+    /// The keys of by_target, for a search to intersect with its matches.
+    reminded: Arc<RoaringBitmap>,
 }
 
 impl Stories {
@@ -187,6 +190,7 @@ impl Stories {
                     set.remove(&(at, i));
                     if set.is_empty() {
                         self.by_target.remove(target);
+                        Arc::make_mut(&mut self.reminded).remove(*target as u32);
                     }
                 }
             }
@@ -199,7 +203,11 @@ impl Stories {
         for (i, reminder) in item.reminders.iter().enumerate() {
             destinations.push(match index.follow(&reminder.target, item) {
                 Go::Item(target, _) => {
-                    self.by_target.entry(target).or_default().insert((at, i));
+                    let cues = self.by_target.entry(target).or_default();
+                    if cues.is_empty() {
+                        Arc::make_mut(&mut self.reminded).insert(target as u32);
+                    }
+                    cues.insert((at, i));
                     Destination::Note(target)
                 }
                 Go::Many(..) => Destination::Warning(format!(
@@ -227,7 +235,11 @@ impl Stories {
     }
 
     pub fn places(&self) -> impl Iterator<Item = usize> + '_ {
-        self.by_target.keys().copied()
+        self.reminded.iter().map(|at| at as usize)
+    }
+
+    pub(crate) fn reminded(&self) -> &RoaringBitmap {
+        &self.reminded
     }
 
     pub fn targets(&self, story: usize) -> impl Iterator<Item = usize> + '_ {

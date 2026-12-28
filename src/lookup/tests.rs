@@ -2560,8 +2560,14 @@ fn places_groups_and_events_connect_from_both_ends() {
         names(&index, index.members(id("Guild")).to_vec()),
         ["Zarel"]
     );
-    assert_eq!(names(&index, index.contents(city, true)).len(), 2);
-    assert_eq!(names(&index, index.contents(city, false)), ["The Arena"]);
+    let contents = |nested| {
+        index
+            .contents(city, nested)
+            .into_iter()
+            .map(|at| at as usize)
+    };
+    assert_eq!(names(&index, contents(true)).len(), 2);
+    assert_eq!(names(&index, contents(false)), ["The Arena"]);
     let groups = index.groups_of(&index.items[at("Zarel")].entry);
     let expected = [
         ("Guild".to_owned(), Some(at("Guild"))),

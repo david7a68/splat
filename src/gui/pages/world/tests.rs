@@ -7275,6 +7275,7 @@ fn world_continuity() {
     shell.click("Show only this place");
     assert!(row_shown(&mut shell, "Ira") && !row_shown(&mut shell, "Esen"));
     shell.expect_no_target("Clear world search", "a place shows all its notes");
+    shell.capture("world-within__direct__1200x800");
     shell.show_note(pilot);
     shell.expect_bounds("Show in list", "the apprentice is in a nested place");
     shell.click("Show in list");
@@ -7287,6 +7288,7 @@ fn world_continuity() {
     );
     shell.click("Include nested places");
     assert!(row_shown(&mut shell, "Esen"));
+    shell.capture("world-within__nested__1200x800");
     shell.click("Show all places");
     shell.show_note(hall);
     for (words, why) in [
@@ -7486,6 +7488,10 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
             _ => (court, seal),
         };
         assert!(own < others && others < other, "the notes of {list} first");
+        shell.capture(&format!(
+            "world-story-search__{}__1200x800",
+            list.to_lowercase()
+        ));
         shell.click("Clear world search");
     }
     shell.click("Journal");
