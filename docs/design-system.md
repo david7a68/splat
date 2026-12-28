@@ -2482,6 +2482,8 @@ folder that Splat cannot read, Splat names them and changes nothing. For a missi
 writes the copy that Splat last read. With no copy, `Write a new Campaign.md` makes one with the default
 packages. Both have Undo. When the campaign file is damaged, offer `Try again`. If Splat can identify
 one file and read its text, offer `Repair <file> in Library` with its actual path, even after a rename.
+The known campaign ID takes priority. Without it, offer repair only for one visible file at the
+root of the campaign folder with `splat_kind: campaign`.
 Library checks again before opening it. If it no longer matches, ask the DM to check Packages again.
 If Splat cannot identify a campaign in a subfolder, keep that folder’s notes separate.
 If the open campaign has no other manifest, name the file and ask the DM to check `splat_id`.

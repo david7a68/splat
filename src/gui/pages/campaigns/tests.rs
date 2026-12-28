@@ -316,6 +316,40 @@ fn repair_renamed_campaign(mut shell: Shell, valid: &str) {
         shell.expect_campaign_content();
         assert!(shell.read_app(|app| app.campaign_content.ready()));
     }
+
+    // Campaign.md was an item. Even a reader kept across a restart has no
+    // earlier campaign ID for that path. The backup is in another campaign.
+    let file = unrelated;
+    fs::rename(renamed, &file).unwrap();
+    let valid = fs::read_to_string(&file).unwrap();
+    let damaged = valid.replacen(&shell.campaign().id.to_string(), "broken", 1);
+    let reopen = |shell: Shell| {
+        fs::write(&file, &damaged).unwrap();
+        let mut shell = shell.reopen("campaign-admin");
+        shell.click("Campaign");
+        shell.expect_campaign_content();
+        let folder = shell.campaign().read_folder().unwrap();
+        assert!(folder.other_campaigns.unidentified("Campaign.md"));
+        shell.expect_contains("Campaign.md: splat_id is damaged");
+        shell.expect_unclipped("Repair Campaign.md in Library");
+        shell
+    };
+    let mut shell = reopen(shell);
+    shell.capture_step("campaign-admin__08-root-id");
+    fs::write(&file, "A different note.").unwrap();
+    shell.click("id:content-repair");
+    crate::gui::pages::library::tests::loaded(&mut shell);
+    shell.expect_contains("Splat cannot confirm that Campaign.md is the campaign file.");
+    assert_eq!(shell.read_app(|app| app.library.open_file()), None);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "A different note.");
+    shell.capture_step("campaign-admin__08b-root-replaced");
+
+    let mut shell = reopen(shell);
+    shell.click("Repair Campaign.md in Library");
+    crate::gui::pages::library::tests::loaded(&mut shell);
+    assert_eq!(shell.read_app(|app| app.library.open_file()), Some(file));
+    assert_eq!(shell.library_draft(), damaged);
+    shell.capture_step("campaign-admin__09-root-id-source");
 }
 
 #[test]
