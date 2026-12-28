@@ -1,4 +1,5 @@
 use crate::content::creature_filter::FactList;
+use roaring::{MultiOps, RoaringBitmap};
 use std::borrow::Cow;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -46,6 +47,13 @@ impl<'a> Postings<'a> {
         match &self.0 {
             Lists::Source(list) => list.len(),
             Lists::Facts(lists) => lists.iter().map(|list| list.ids().len()).sum(),
+        }
+    }
+
+    pub(crate) fn mask(&self) -> RoaringBitmap {
+        match &self.0 {
+            Lists::Source(_) => self.read().iter().copied().collect(),
+            Lists::Facts(lists) => lists.iter().map(|list| list.mask()).union(),
         }
     }
 
