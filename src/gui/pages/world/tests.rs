@@ -1262,6 +1262,50 @@ fn a_world_fold_keeps_the_scroll_bar_of_a_long_list() {
 }
 
 #[test]
+fn opening_a_question_in_two_closed_places_keeps_the_scroll_bar() {
+    let mut shell = Shell::with_size("world-question-scroll", Seed::Campaign, default_size());
+    for i in 0..200 {
+        shell.world_entry(&format!("Region {i:03}.md"), "location", "");
+    }
+    shell.world_entry("Town.md", "location", "  in: '[[Region 090]]'\n");
+    let keeper = shell.flat_note(
+        "Keeper.md",
+        "splat_type: npc\nsplat_in: '[[Town]]'",
+        "- [ ] Who guards the bridge?\n",
+    );
+    shell.show_page(Page::World);
+    shell.reload_index(None);
+    shell.settle();
+    let list = shell.read(|root| root.pages.world.list.scroll());
+    let middle = gpui::ListOffset {
+        item_ix: 82,
+        offset_in_item: px(5.),
+    };
+    visit_world_list(&mut shell, &list, middle);
+    let length = || list.max_offset_for_scrollbar().y;
+    let before = length();
+    let row = format!("id:world-note-{}", keeper.as_u128() as u64);
+    shell.expect_unclipped(&row);
+    shell.click("Collapse Town");
+    assert_eq!(list.item_count(), 201);
+    shell.click("Collapse Region 090");
+    assert_eq!(list.item_count(), 200);
+    shell.click_starting("Tasks and questions ·");
+    shell.click(Query::link("Who guards the bridge?"));
+    shell.settle();
+    shell.expect_world_note(keeper, "open the question in its note");
+    assert!(shell.read_app(|app| app.world_page.tree_shown()));
+    shell.expect_unclipped(&row);
+    assert_eq!(list.item_count(), 202);
+    let after = length();
+    shell.capture("world-question-scroll__revealed__1200x800");
+    let top = drag_world_list_to_top(&mut shell, &list);
+    assert_eq!(top.item_ix, 0, "drag to the top after opening both places");
+    assert_eq!(top.offset_in_item, px(0.));
+    assert_eq!(after, before, "keep the heights of the other places");
+}
+
+#[test]
 fn world_location_folds_keep_the_list_in_place() {
     let mut shell = Shell::with_size("world-location-folds", Seed::Campaign, default_size());
     for i in 0..20 {
@@ -2255,6 +2299,116 @@ fn things_to_check_keep_the_place_in_the_second_list() {
         let by = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-rows)));
         shell.scroll(pane, by, Default::default());
     };
+    let regroup = |shell: &mut Shell, section: &str, label: &str| {
+        use super::checks::note_group;
+        use kit::key_list::take_visits;
+
+        let top = |s: &mut Shell| s.read(|root| note_group(root, 0));
+        let middle = shell.poll_until(60, |s| {
+            down(s, 47.);
+            let (title, notes, within) = top(s);
+            title == section
+                && within > px(0.)
+                && notes.len() == 6
+                && notes[0].as_str() >= "Loner 048"
+                && notes[0].as_str() < "Loner 096"
+        });
+        assert!(middle, "scroll partway into {section}");
+        let old = top(shell);
+        let kept = |s: &mut Shell| {
+            let (title, notes, within) = top(s);
+            assert_eq!(title, section);
+            assert!(
+                notes.contains(&old.1[3]),
+                "{section} lost {:?} in {notes:?}",
+                old.1[3]
+            );
+            assert_eq!(within, old.2, "same height in {section}");
+        };
+        let replacement = if section == "No summary" {
+            "A short note."
+        } else {
+            "- See [[Loner 240]]."
+        };
+        let path = "Loners/Loner 001.md";
+        let original = read_note(shell.campaign().path.join(path));
+        let fixed = original.replace("- One line.", replacement);
+        assert_ne!(fixed, original);
+        for words in [&fixed, &original, &fixed, &original] {
+            take_visits();
+            change_check_note(shell, path, words);
+            let visits = take_visits();
+            eprintln!("{section} after a change above the view, {visits} visits");
+            kept(shell);
+            let notes = top(shell).1;
+            if words == &fixed {
+                assert_eq!(
+                    notes.get(..5),
+                    Some(&old.1[1..]),
+                    "five notes stay together"
+                );
+            } else {
+                assert_eq!(notes, old.1, "the old group returns");
+            }
+            assert!(
+                (1..=384).contains(&visits),
+                "{visits} visits for one change"
+            );
+        }
+        assert_eq!(top(shell), old, "no drift after restoring the note");
+
+        // Fix the first note of the row in Splat, then undo the edit in its text.
+        let path = format!("Loners/{}.md", old.1[0]);
+        let id = splat::character::stable_id(&path);
+        let file = shell.campaign().path.join(&path);
+        let original = read_note(&file);
+        let open = |s: &mut Shell| {
+            s.show_note(id);
+            s.click("Text");
+        };
+        open(shell);
+        shell.press("ctrl-a");
+        shell.insert_text(replacement);
+        shell.press("ctrl-s");
+        shell.click_starting("Things to check · ");
+        kept(shell);
+        assert!(!top(shell).1.contains(&old.1[0]));
+        shell.capture_step(&format!("world-check-groups__{label}"));
+        open(shell);
+        shell.press("ctrl-z ctrl-s");
+        shell.click_starting("Things to check · ");
+        assert_eq!(read_note(&file), original, "Undo restored the note");
+        assert_eq!(top(shell), old, "Undo restored the row");
+
+        // A sync can take the whole row out at once and regroup the one below.
+        let next = shell.read(|root| note_group(root, 1)).1;
+        let folder = shell.campaign().path.join("Loners");
+        let files = old
+            .1
+            .iter()
+            .map(String::as_str)
+            .chain(["Loner 001"])
+            .map(|name| {
+                let path = folder.join(format!("{name}.md"));
+                let text = read_note(&path);
+                outside::write(&path, text.replace("- One line.", replacement)).unwrap();
+                (path, text)
+            })
+            .collect::<Vec<_>>();
+        shell.reload_index(None);
+        let (title, notes, within) = top(shell);
+        assert_eq!(title, section);
+        assert!(
+            notes.contains(&next[3]),
+            "the following row takes its place"
+        );
+        assert_eq!(within, px(0.), "a new row starts at its top");
+        for (path, text) in files {
+            outside::write(path, text).unwrap();
+        }
+        shell.reload_index(None);
+        shell.settle();
+    };
     let head = |shell: &mut Shell| shell.text_bounds(|text| text == "Nothing points here");
     let second = shell.poll_until(80, |shell| {
         down(shell, 200.);
@@ -2285,6 +2439,13 @@ fn things_to_check_keep_the_place_in_the_second_list() {
         head(&mut shell).is_some(),
         "the view is still in the second list"
     );
+    regroup(&mut shell, "Nothing points here", "unlinked");
+    let first = shell.poll_until(80, |s| {
+        down(s, -200.);
+        s.shows_text("No summary")
+    });
+    assert!(first, "the first list comes back into view");
+    regroup(&mut shell, "No summary", "summary");
 }
 
 #[test]

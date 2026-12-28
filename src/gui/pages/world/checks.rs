@@ -174,8 +174,21 @@ impl Rows {
                 rows.request_row(name, part)?
             }
             (Content::Notes(pages), Row::Notes(None, on, from)) => {
-                let i = pages.binary_search(&page(on[from])?).ok()?;
-                (i % LINKS == 0).then_some(i / LINKS)?
+                // Follow the row with the most notes in common. A tie goes to
+                // the earlier surviving note. Following the first alone can
+                // move the view a row on every edit and Undo.
+                let mut groups = std::collections::HashMap::new();
+                let mut best = None;
+                for n in from..(from + LINKS).min(on.len()) {
+                    let Some(i) = page(on[n]).and_then(|p| pages.binary_search(&p).ok()) else {
+                        continue;
+                    };
+                    let row = i / LINKS;
+                    let kept = groups.entry(row).or_insert((0, std::cmp::Reverse(n)));
+                    kept.0 += 1;
+                    best = best.max(Some((*kept, row)));
+                }
+                best?.1
             }
             (Content::Shared(names, _), Row::Notes(Some(words), ..)) => names
                 .binary_search_by(|name| name.as_str().cmp(words))
@@ -250,13 +263,12 @@ pub(super) fn render(
         let list = List::new(key, index, campaign.id, world);
         let rows = &list.rows;
         if let Some(old) = &world.checks {
-            root.pages.lists.rebuilt_by(&place, old.rows.len, |at| {
+            root.pages.lists.regrouped_by(&place, old.rows.len, |at| {
                 let key = old.rows.key(at).expect("an old row");
-                let same = rows.key(at) == Some(key);
-                (
-                    key,
-                    same.then_some(at).or_else(|| rows.moved(&old.rows, at)),
-                )
+                let to = rows
+                    .moved(&old.rows, at)
+                    .map(|i| (rows.key(i).expect("a surviving row"), i));
+                (key, to)
             });
         }
         world.checks = Some(list);
@@ -783,4 +795,21 @@ pub(super) fn question_row(
 #[cfg(test)]
 pub(super) fn row_count(root: &SplatRoot) -> usize {
     root.pages.world.checks.as_ref().unwrap().state.item_count()
+}
+
+#[cfg(test)]
+pub(super) fn note_group(
+    root: &SplatRoot,
+    below: usize,
+) -> (&'static str, Vec<String>, gpui::Pixels) {
+    let list = root.pages.world.checks.as_ref().unwrap();
+    let top = list.state.logical_scroll_top();
+    let (section, row) = list.rows.row(top.item_ix + below).unwrap();
+    let mut names = Vec::new();
+    if let Row::Notes(None, on, from) = row {
+        for i in from..(from + LINKS).min(on.len()) {
+            names.push(list.rows.index.items[on[i]].entry.name.clone());
+        }
+    }
+    (section, names, top.offset_in_item)
 }

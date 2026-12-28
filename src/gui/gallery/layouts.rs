@@ -49,6 +49,8 @@ impl Samples {
     pub(super) fn show(&mut self, matches: Vec<usize>) {
         let ids = matches.iter().map(|at| Some(at.to_string().into()));
         let index = kit::RowIndex::new(ids);
+        // Each row here keeps one Session id. For several notes per row,
+        // regrouped_by also takes the key of the row that now holds them.
         self.places
             .rebuilt_by(&self.place(), self.matches.len(), |row| {
                 let at = self.matches[row];

@@ -194,6 +194,19 @@ pub struct Left {
     closed_places: Arc<BTreeSet<Uuid>>,
 }
 
+/// The UI state shares the closed sets. Copy one only when a fold changes.
+fn set_open<T: Clone + Ord>(closed: &mut Arc<BTreeSet<T>>, key: &T, open: bool) -> bool {
+    if closed.contains(key) != open {
+        return false;
+    }
+    let closed = Arc::make_mut(closed);
+    if open {
+        closed.remove(key)
+    } else {
+        closed.insert(key.clone())
+    }
+}
+
 /// How the DM left the list of one campaign.
 #[derive(Default)]
 struct ListView {
@@ -592,7 +605,7 @@ pub struct WorldPage {
     pub at: Place,
     pub asks: Vec<Ask>,
     pub reload: Changed,
-    /// Counts the changes of folds, so that the list knows when to lay out its rows again.
+    /// Each fold changes one run of rows, even when it opens several nested places.
     pub folds: u64,
     /// The note whose show took a filter away.
     pub widened: Option<String>,
@@ -2162,6 +2175,9 @@ impl WorldPage {
             self.at.filter = self.at.filter.widened_to(facets);
             self.widened = Some(index.items[position].entry.name.clone());
         }
+        if !self.at.search.trim().is_empty() {
+            return Some(id);
+        }
         let tree = self.tree_shown();
         let key = match self.at.layout {
             Layout::Storylines => world::stories::group(&index.items[position]),
@@ -2171,15 +2187,20 @@ impl WorldPage {
             _ if tree => heading(UNPLACED),
             _ => index.world_group_key(position),
         };
-        self.set_folded(&key, true);
-        if tree && !self.list_view().left.closed_places.is_empty() {
-            let mut child = id;
-            while !index.in_place_loop(child)
-                && let Some(parent) = index.place_of(child)
-            {
-                child = index.items[parent].entry.id;
-                self.set_place_open(child, true);
-            }
+        // All the rows revealed here belong to the outermost closed place or group.
+        let left = &mut self.list_view().left;
+        let mut changed = set_open(&mut left.folded, &key, true);
+        let mut child = id;
+        while tree
+            && !left.closed_places.is_empty()
+            && !index.in_place_loop(child)
+            && let Some(parent) = index.place_of(child)
+        {
+            child = index.items[parent].entry.id;
+            changed |= set_open(&mut left.closed_places, &child, true);
+        }
+        if changed {
+            self.folds += 1;
         }
         Some(id)
     }
@@ -2190,16 +2211,9 @@ impl WorldPage {
     }
 
     pub fn set_folded(&mut self, key: &GroupKey, open: bool) {
-        if self.at.search.trim().is_empty() {
-            let folded = &mut self.list_view().left.folded;
-            if folded.contains(key) != open {
-                return;
-            }
-            let folded = Arc::make_mut(folded);
-            match open {
-                true => folded.remove(key),
-                false => folded.insert(key.clone()),
-            };
+        if self.at.search.trim().is_empty()
+            && set_open(&mut self.list_view().left.folded, key, open)
+        {
             self.folds += 1;
         }
     }
@@ -2210,16 +2224,9 @@ impl WorldPage {
     }
 
     pub fn set_place_open(&mut self, id: Uuid, open: bool) {
-        let closed = &mut self.list_view().left.closed_places;
-        if closed.contains(&id) != open {
-            return;
+        if set_open(&mut self.list_view().left.closed_places, &id, open) {
+            self.folds += 1;
         }
-        let closed = Arc::make_mut(closed);
-        match open {
-            true => closed.remove(&id),
-            false => closed.insert(id),
-        };
-        self.folds += 1;
     }
 
     /// Whether the list shows the places as a tree.
