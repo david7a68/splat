@@ -124,6 +124,11 @@ impl SavedRuns {
         self.by_id.get(&id).is_some_and(|files| files.len() > 1)
     }
 
+    pub fn duplicate_reason(&self, id: Uuid) -> Option<&'static str> {
+        self.duplicate_on_disk(id)
+            .then_some(crate::encounter_run::KEEP_ONE_SAVE)
+    }
+
     pub fn duplicate_prefix(&self, id: Uuid, path: &Path) -> Option<String> {
         if !self.duplicate_on_disk(id) {
             return None;

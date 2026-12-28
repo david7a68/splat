@@ -217,20 +217,77 @@ impl Encounters {
         self.reveal = Some(Reveal::Run(path.to_owned(), EncounterSection::Ready));
     }
 
+    pub fn open_duplicate_reason(&self) -> Option<&'static str> {
+        let run = self.run()?;
+        let reason = self.saved_files().duplicate_reason(run.id())?;
+        let active = self.active.as_ref()?;
+        let folder = run.path_in(active.id)?.parent()?;
+        (self.run_directory(active).as_deref() == Some(folder)).then_some(reason)
+    }
+
+    /// The results header already names a copy in the list. Other refusals go under the results.
+    pub fn allow_open_continue(&mut self, active: &Campaign) -> bool {
+        let problem = self.check_open_continue(active);
+        let allowed = problem.is_none();
+        let named = self.open_duplicate_reason().is_some();
+        if let Some(run) = self.run_mut() {
+            run.continue_refusal = problem.filter(|_| !named);
+        }
+        allowed
+    }
+
+    /// The open fight can have newer saves than its row. Its ID must still name just its own file.
+    fn check_open_continue(&mut self, active: &Campaign) -> Option<(Tone, String)> {
+        let run = self.run()?;
+        let id = run.id();
+        let Some(path) = run.path_in(active.id).map(Path::to_owned) else {
+            return Some((
+                Tone::Warning,
+                "Open the campaign that holds this fight.".into(),
+            ));
+        };
+        let folder = path.parent()?;
+        let mut own;
+        let files = if self.run_directory(active).as_deref() == Some(folder) {
+            self.read_runs_again(active);
+            &self.snapshot.as_ref()?.runs
+        } else {
+            // A restored fight can precede the first read or outlive a failed one.
+            own = snapshot::Runs::default();
+            let folder = Ok(folder.to_owned());
+            own.read(active, folder, Again::Changes { written: false });
+            &own
+        };
+        if let Some(why) = files.unread.as_ref().or(files.missing.as_ref()) {
+            return Some((Tone::Error, why.message()));
+        }
+        if let Some(why) = files.rows.duplicate_reason(id) {
+            return Some((Tone::Warning, why.into()));
+        }
+        if let Some(bad) = files.unread_files.get(&path).filter(|file| !file.foreign) {
+            let why = bad.detail.trim_end_matches('.');
+            return Some((Tone::Error, format!("{why}. Fix the file and try again.")));
+        }
+        if files.rows.at(&path).is_some_and(|row| row.id == Some(id)) {
+            return None;
+        }
+        let name = splat_content::file_fault::shown(&path);
+        let why = format!("{name} no longer holds this fight. Put the original file back.");
+        Some((Tone::Warning, why))
+    }
+
     /// Open an ended fight and ask to take its end away.
-    pub fn continue_saved_run(&mut self, path: &Path, active: &Campaign) {
-        let here = self
-            .run
-            .as_ref()
-            .is_some_and(|run| run.path() == Some(path));
-        if !here {
+    pub(super) fn continue_saved_run(&mut self, target: &RunTarget, active: &Campaign) {
+        if !self.is_open(target) {
             if self.has_run() {
                 return self.fail(BLOCKED_BY_RUN);
             }
-            match Run::open(path, active.id) {
+            match Run::open(&target.path, active.id) {
                 Ok(run) => self.install_run(run, RunEntry::Open),
                 Err(error) => return self.fail(error),
             }
+        } else if let Some((_, why)) = self.check_open_continue(active) {
+            return self.fail(why);
         } else {
             self.go_to_run = Some(RunEntry::Return);
         }
@@ -345,6 +402,9 @@ impl Encounters {
     pub(super) fn note_run_folder(&mut self) {
         let campaign = self.active.as_ref().map(|campaign| campaign.id);
         if let Some(snapshot) = &mut self.snapshot {
+            if let Some(run) = &mut self.run {
+                run.continue_refusal = None;
+            }
             let runs = &mut snapshot.runs;
             if campaign.is_some()
                 && self.runs_known == campaign

@@ -115,21 +115,23 @@ fn top(
     let title = run.state_words(false);
     let about = [run.state().phase.outcome_words(), run.rewards().xp_words()].join(" · ");
     let line = kit::text::one_line(Type::Small, colors().muted, about);
-    let go_on = !run.undo_continues() && run.continue_blocked.is_none();
+    let duplicate = root.app.encounters.open_duplicate_reason();
+    let blocked = duplicate.or(run.continue_blocked);
+    let go_on = !run.undo_continues() && blocked.is_none();
     let go_on = go_on.then(|| {
         kit::Button::secondary("run-continue-fight", "Continue fight")
             .icon(icons::RUN)
             .density(Density::Glance)
             .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
                 crate::gui::pages::sessions::fight::launch(root, None, |root, _| {
-                    root.app.continue_run()
+                    root.app.continue_open_run()
                 })
             }))
     });
     let close = super::footer::close_button(run, cx).density(Density::Glance);
     let acts = kit::h_flex().gap(theme::S).children(go_on).child(close);
     // Why an act is missing or waits.
-    let blocked = run.continue_blocked.filter(|_| !run.undo_continues());
+    let blocked = blocked.filter(|_| !run.undo_continues());
     let why = [blocked, run.close_block()].into_iter().flatten();
     header::at_rest(root, run, (title, line, acts), width, window, cx)
         .children(why.map(kit::secondary_text))

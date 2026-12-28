@@ -349,6 +349,8 @@ pub struct Run {
     pub copy_label: Option<String>,
     pub account_status: Option<crate::design::Status<'static>>,
     pub continue_blocked: Option<&'static str>,
+    /// The last refused Continue on this fight, until a new step, file check or dismissal.
+    pub(crate) continue_refusal: Option<(crate::design::Tone, String)>,
     pub content: Option<Arc<crate::lookup::ContentIndex>>,
     pub sheet: Option<Arc<splat::character::EntitySnapshot>>,
     pub sheet_for: Option<usize>,

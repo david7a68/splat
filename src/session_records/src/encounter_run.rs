@@ -211,7 +211,7 @@ impl SavedRunInfo {
 impl RunTarget {
     /// A known conflict can stop the action before a press. Verify the file again on disk.
     pub fn duplicate_reason(&self, runs: &SavedRuns) -> Option<&'static str> {
-        runs.duplicate_on_disk(self.id?).then_some(KEEP_ONE_SAVE)
+        runs.duplicate_reason(self.id?)
     }
 
     pub fn matches(&self, path: &Path, run: Uuid, bytes: &[u8]) -> bool {
