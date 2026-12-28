@@ -1078,7 +1078,6 @@ pub(crate) enum SectionAct {
 
 /// Why the DM screen shows no section. A problem of the file needs the Session page.
 pub(crate) enum LiveIssue {
-    NoSession,
     Note(&'static str),
     /// The section went, or its name is repeated. The note has others.
     Lost(Rc<Outline>),
@@ -1087,7 +1086,6 @@ pub(crate) enum LiveIssue {
 impl LiveIssue {
     pub(crate) fn words(&self) -> &'static str {
         match self {
-            Self::NoSession => NO_SESSION,
             Self::Note(words) => words,
             Self::Lost(_) => {
                 "The last section is missing or its name is repeated. Choose a section."
@@ -1100,7 +1098,9 @@ impl LiveIssue {
 fn live_at(root: &mut SplatRoot) -> Result<(Rc<Outline>, usize), LiveIssue> {
     let sessions = &mut root.app.sessions;
     let on = sessions.on_screen();
-    let id = on.session().ok_or(LiveIssue::NoSession)?;
+    let Some(id) = on.session() else {
+        return Err(LiveIssue::Note(no_session(root)));
+    };
     let open = sessions.gv_selected() == Some(id);
     let Some(note) = sessions.gv_shown_snapshot(id) else {
         return Err(LiveIssue::Note(match sessions.gv_note_of(id) {
@@ -1225,7 +1225,7 @@ pub(crate) fn play_bar(
 ) -> AnyElement {
     let compact = page < WIDE_BAR;
     let Some(id) = on.session() else {
-        let words = kit::text::one_line(Type::Strong, colors().text, NO_SESSION);
+        let words = kit::text::one_line(Type::Strong, colors().text, no_session(root));
         let actions = resume_part(root, on, cx).into_iter();
         let actions = actions
             .chain([new_session(root, cx).into_any_element()])
@@ -1299,7 +1299,11 @@ pub(crate) fn play_bar(
     play_line(bar.child(at_end(actions)), blocked, cx)
 }
 
-pub(crate) const NO_SESSION: &str = "No session yet";
+pub(crate) fn no_session(root: &SplatRoot) -> &'static str {
+    let sessions = &root.app.sessions;
+    sessions.folder_read_warning().unwrap_or("No session yet")
+}
+
 pub(crate) const NO_NOTE: &str = "The session note is missing";
 
 fn at_end(actions: Vec<AnyElement>) -> gpui::Div {

@@ -434,7 +434,7 @@ pub(super) fn set_session(root: &mut SplatRoot, id: &str, session: Option<uuid::
 fn session_field(root: &SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let (id, own) = (event.id.as_str(), event.session);
     if own.is_none() && root.app.timeline_page.session_choices.is_empty() {
-        let none = kit::secondary_text("No sessions yet");
+        let none = kit::secondary_text(super::no_sessions(root));
         return kit::field("Session", None, None, none);
     }
     let owner = id.to_owned();

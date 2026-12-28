@@ -713,11 +713,19 @@ impl Sessions {
 
     /// The folder of the sessions is not there, or Splat cannot list it.
     pub fn folder_word(&self) -> Option<&'static str> {
-        let cannot_read = matches!(self.folder_error, Some(FolderFault::CannotRead(_)));
-        self.folder_missing().then_some(match cannot_read {
-            true => "Session folder not readable",
-            false => "Session folder not found",
-        })
+        self.folder_missing().then(|| self.folder_warning())
+    }
+
+    /// Describe the scan that supplied the choices without checking the folder in each tile.
+    pub fn folder_read_warning(&self) -> Option<&'static str> {
+        self.folder_read_failed().then(|| self.folder_warning())
+    }
+
+    fn folder_warning(&self) -> &'static str {
+        match self.folder_error {
+            Some(FolderFault::CannotRead(_)) => "Session folder not readable",
+            _ => "Session folder not found",
+        }
     }
 
     pub fn gv_notes(&self) -> &[Note] {

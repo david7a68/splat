@@ -62,7 +62,7 @@ pub(super) fn view(room: &mut Room) -> View {
                     Some(list.draw(room, menu))
                 }
                 LiveIssue::Note(planner::NO_NOTE) => None,
-                LiveIssue::NoSession | LiveIssue::Note(_) => section::open_session(room),
+                LiveIssue::Note(_) => section::open_session(room),
             };
             return View::empty(issue.words(), way);
         }

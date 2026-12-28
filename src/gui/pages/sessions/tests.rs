@@ -7596,6 +7596,36 @@ fn a_campaign_with_an_unreadable_folder_has_no_other_campaigns_sessions() {
     let outside = tempfile::tempdir().unwrap();
     let evenings = outside.path().join("Evenings");
     let folder = crate::sessions::save_folder(&other, evenings.to_str().unwrap()).unwrap();
+
+    // An unassigned event has its own session field, even with no destinations.
+    shell.click_through(&[
+        "Settings",
+        &format!("Open {}", other.name),
+        "Timeline",
+        "Start Day 1",
+    ]);
+    let day = timeline_events(&mut shell)[0].id.clone();
+    let row = format!("id:timeline-row-{day}");
+    let form = format!("timeline-event-{day}-form");
+    let current = "screen-tile-table-current-scene-box";
+    // The sidebar has the same warning. Check the line with New session on each page.
+    let beside_new = |shell: &mut Shell, words: &str| {
+        let new = shell.expect_unclipped("New session");
+        let line = new.top()..new.bottom();
+        shell
+            .texts()
+            .iter()
+            .any(|(text, at)| text == words && line.contains(&at.center().y))
+    };
+    shell.expect_words("No sessions yet");
+    assert!(beside_new(&mut shell, "No sessions yet"));
+    shell.expect_text(Query::under(form.clone(), "No sessions yet"));
+    shell.capture_step("session-owner__timeline-empty");
+    shell.click("DM screen");
+    shell.expect_words("No session yet");
+    shell.expect_text(Query::under(current, "No session yet."));
+    shell.capture_step("session-owner__screen-empty");
+    shell.click_through(&["Settings", &format!("Open {}", first.name)]);
     let harbor = crate::sessions::create_note(
         &folder,
         &crate::sessions::NewNote {
@@ -7625,8 +7655,15 @@ fn a_campaign_with_an_unreadable_folder_has_no_other_campaigns_sessions() {
     assert!(shell.read_app(|app| app.sessions.note_choices().is_empty()));
     shell.capture_step("session-owner__folder");
     shell.focus_window_again();
-    shell.click("Timeline");
-    shell.expect_words("No sessions yet");
+    let warning = "Session folder not readable";
+    shell.click_through(&["Timeline", &row]);
+    assert!(
+        beside_new(&mut shell, warning),
+        "the destination of new events"
+    );
+    shell.expect_text(Query::under(form, warning));
+    assert!(!shell.shows_text("No sessions yet"));
+    shell.expect_no_target("Session of this event", "no choices for the event");
     shell.expect_no_target(
         "Session for new events",
         "no destination from the last campaign",
@@ -7634,8 +7671,22 @@ fn a_campaign_with_an_unreadable_folder_has_no_other_campaigns_sessions() {
     assert!(shell.read_app(|app| app.timeline.session_links.is_empty()));
     assert_eq!(shell.read_app(|app| app.sessions.current()), None);
     shell.capture_step("session-owner__timeline");
+    shell.press("ctrl-j");
+    let reason = format!("{warning}.");
+    shell.expect_words(&reason);
+    assert!(!shell.shows_text("No session yet."));
+    shell.expect_unclipped("id:notes-panel-new");
+    shell.capture_step("session-owner__notes");
+    shell.press("ctrl-j");
     shell.click("DM screen");
-    shell.expect_words("No session yet");
+    assert!(beside_new(&mut shell, warning), "the play bar");
+    shell.expect_text(Query::under(current, &reason));
+    shell.expect_text(Query::under("screen-tile-table-what-happened-box", &reason));
+    shell.expect_text(Query::under(
+        "screen-tile-table-fights-and-groups-box",
+        &reason,
+    ));
+    assert!(!shell.has_text(|words| words.starts_with("No session yet")));
     shell.expect_no_target(
         "Play session",
         "the last campaign’s session cannot start here",
@@ -7654,6 +7705,11 @@ fn a_campaign_with_an_unreadable_folder_has_no_other_campaigns_sessions() {
     if shell.has_target("Try again") {
         shell.click("Try again");
     }
+    shell.click(&row);
+    shell.expect_unclipped("Session for new events");
+    shell.expect_unclipped("Session of this event");
+    assert!(!shell.shows_text(warning));
+    assert_eq!(timeline_events(&mut shell)[0].session, None);
     assert!(shell.read_app(|app| app.timeline.unreadable().is_none()));
     assert_eq!(
         shell.update_app(|app| app.sessions.timeline_destination()),
@@ -7661,6 +7717,12 @@ fn a_campaign_with_an_unreadable_folder_has_no_other_campaigns_sessions() {
     );
     shell.expect_words("Session 2");
     shell.capture_step("session-owner__timeline-restored");
+    shell.click("DM screen");
+    shell.expect_unclipped("Play session");
+    shell.expect_words("Session 2: Harbor");
+    shell.expect_text(Query::under(current, "Quay"));
+    assert!(!shell.has_text(|words| words.starts_with(warning)));
+    shell.capture_step("session-owner__screen-restored");
     shell.click("Session");
     assert_eq!(shell.selected_session(), Some(harbor.id));
     shell.expect_in_note("## Quay", "the restored folder opens its own note");

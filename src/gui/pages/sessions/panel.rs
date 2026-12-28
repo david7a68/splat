@@ -47,13 +47,15 @@ pub(crate) fn render(
             let choose = root.campaign_first("notes-panel-campaign", cx);
             message.action(choose).into_any_element()
         }
-        NotesPanel::NoSession => kit::Message::new(kit::Tone::Info, "No session yet.")
-            .action(
-                kit::Button::primary("notes-panel-new", "New session")
-                    .opens_form()
-                    .on_click(kit::clicked(cx, super::planner::start_new_session)),
-            )
-            .into_any_element(),
+        NotesPanel::NoSession => {
+            let words = format!("{}.", super::planner::no_session(root));
+            let new = kit::Button::primary("notes-panel-new", "New session")
+                .opens_form()
+                .on_click(kit::clicked(cx, super::planner::start_new_session));
+            kit::Message::new(kit::Tone::Info, words)
+                .action(new)
+                .into_any_element()
+        }
         NotesPanel::Waits => {
             let offer = super::planner::resume_message(root, cx);
             kit::v_flex().children(offer).into_any_element()

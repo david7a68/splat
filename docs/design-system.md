@@ -5009,6 +5009,9 @@ While the file waits for a choice or a repair, each way to add an event says so 
 **Record fight** only writes the event; fights are planned in Sessions. **Add to** names the session that takes
 new events. A session filter sets this destination until the filter clears. A choice in **Add to** lasts until
 the DM leaves Timeline. Play stays in its own session.
+When there are no choices, **Add to** and the **Session** field of an unassigned event say
+`No sessions yet`. If Splat cannot list the folder, both show the sidebar’s folder warning
+until the next good read.
 
 To insert an event, point at the spine between two rows, use **Add event after…** in the row menu or press
 Ctrl+Enter. Keep the plus to the left of the icons. Draw a line to the end of the longer row. A drag of 4 px
@@ -5129,6 +5132,7 @@ and Alt+Left goes back. When the panel closes, the keyboard goes back to the fie
 Its title line has the note's name, date and **Close**. The save state, **Sections** and **Markdown** stand at its
 foot. When no session is current, the panel offers **Resume session**
 after a restart during play, else it says how to choose one.
+When there is no session to show, use the same words as the play bar beside **New session**.
 While a form on the Session page has unsaved fields, the panel waits and says why.
 
 ## The DM screen
@@ -5146,6 +5150,8 @@ one session that every tile reads:
 | Not in play: the session whose play waits after a restart, else the one of today, else the newest | The same acts, with `Last played` or the session's word and date, then **Play session**, or **End play** and **Resume session**, and a `⋯` menu | Read its note. Enter in a section and a press on a task say why they do not write |
 | No session | `No session yet`, a paused fight, **New session** | The session tiles say `No session yet`. The others work. A new campaign shows [the first steps](#the-first-steps) in place of the grid |
 
+- If Splat cannot list the session folder, the bar and session tiles show the sidebar’s folder
+  warning in place of `No session yet`. Keep the same actions.
 - `⋯` has **New session…**. While the play of one session waits, it also has **Play “…” instead** for the session
   of today or the newest.
 - The bar is one line in each state, so the name of the session gives way and shows whole on hover.
@@ -5452,7 +5458,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   Links and dice still work. A change to a task has Undo. Undo and Redo check that its line still has the same words.
   An empty section says
   `Nothing under “Tower” yet.`
-- With no session, show `No session yet` and `Open Session`. Say when the note is missing.
+- With no session, show the same words as the play bar and `Open Session`. Say when the note is missing.
 
 ### Section tile
 

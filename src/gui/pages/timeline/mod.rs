@@ -788,11 +788,16 @@ fn session_name(root: &SplatRoot, id: Option<uuid::Uuid>) -> String {
 
 const DESTINATION_WIDTH: Pixels = px(crate::design::tokens::READER_MEASURE / 4.0);
 
+fn no_sessions(root: &SplatRoot) -> &'static str {
+    let sessions = &root.app.sessions;
+    sessions.folder_read_warning().unwrap_or("No sessions yet")
+}
+
 /// The session of new events, with the way back to the one that plays.
 fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     if root.app.timeline_page.session_choices.is_empty() {
         let new = pickers::new_session("timeline-create-session", root, cx);
-        let none = kit::secondary_text("No sessions yet");
+        let none = kit::secondary_text(no_sessions(root));
         return kit::h_flex()
             .gap(S)
             .child(none)
@@ -838,7 +843,8 @@ fn destination_width(root: &mut SplatRoot, window: &Window) -> Pixels {
     use crate::gui::theme::Type;
     use kit::measure::width;
     if root.app.timeline_page.session_choices.is_empty() {
-        return width(window, Type::Body, "No sessions yet  New session…") + S * 2.;
+        let words = format!("{}  New session…", no_sessions(root));
+        return width(window, Type::Body, &words) + S * 2.;
     }
     let current = destination_id(root, None);
     let to = width(window, Type::Small, "Add to") + S;
