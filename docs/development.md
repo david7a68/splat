@@ -448,6 +448,7 @@ window to clear the samples. You can leave Splat running.
   Below **Find “key”**, check that the Level table has no roll button. The image warning
   names `Keep.png` and says how to try again.
   Open **Fight**. Type a name. **Fight for Session 3** stays above the search.
+  Press Escape to clear the name. Press Escape again to close the picker and return to **Fight**.
   Open **Add fight**. Type `Bridge` to see why **Create** is missing above the two matches.
   Finish typing `Bridge Ambush` to see **Create “Bridge Ambush copy”** and its file.
   Open **Change next fight**. Tab to the list and press Up twice. Down goes from the last fight to

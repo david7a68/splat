@@ -109,6 +109,18 @@ fn finding(shell: &mut Shell) -> String {
     shell.read(|root| root.pages.canvas.finding().to_owned())
 }
 
+fn dismiss_note_filter(shell: &mut Shell, words: &str) {
+    let filter = "Filter notes on canvas";
+    shell.press("tab tab");
+    shell.expect_focus(filter);
+    shell.press("enter");
+    shell.expect_focus(Query::menu("In place"));
+    shell.press("escape");
+    assert_eq!(finding(shell), words, "Escape in Filter keeps the search");
+    assert!(!shell.read_window(crate::gui::kit::menu::any_open));
+    shell.expect_focus(filter);
+}
+
 fn hover(shell: &mut Shell, at: gpui::Point<gpui::Pixels>) {
     shell.pointer_batch(vec![pointer::hover(at)]);
     shell.wait(SECOND);
@@ -1772,6 +1784,11 @@ fn a_card_whose_file_moved_is_reconnected() {
         "Mara Fell",
         "the id gives a suggestion"
     );
+    shell.expect_focus("Find a World note");
+    dismiss_note_filter(&mut shell, "Mara Fell");
+    shell.capture_step("world-canvas__reconnect-after-filter");
+    shell.press("shift-tab shift-tab");
+    shell.expect_focus("Find a World note");
     assert_eq!(read(&mut shell, BOARD), original);
     shell.press("enter");
     assert_eq!(
@@ -4513,6 +4530,11 @@ fn a_note_joins_a_canvas_from_world_and_by_filter() {
     shell.press("down enter ctrl-n");
     let filter = "type:npc in:\"Old quay\" mentions:Nell vote";
     assert_eq!(finding(&mut shell), filter, "the filter stays");
+    dismiss_note_filter(&mut shell, filter);
+    shell.capture_step("world-canvas__add-after-filter");
+    shell.press("escape");
+    assert_eq!(finding(&mut shell), "", "Escape on the Filter button");
+    shell.expect_focus("Find or create a note");
     shell.click_through(&["Cancel", "Add note"]);
     shell.insert_text("Mara Venn");
     shell.click("Create by type");

@@ -434,6 +434,7 @@ fn controls<V: Host>(
     .on_select(kit::on_edit(cx, |root, kind: &&str| {
         root.gallery_mut().kind = Some(*kind)
     }));
+    // Type a fight name. This search is inside the picker, so Escape clears it before closing.
     let fights = kit::Picker::new("g-picker", "Fight", Fights, cx)
         .chosen(
             gallery

@@ -629,7 +629,14 @@ pub(crate) fn stop_composing_escape(event: &gpui::KeyDownEvent, window: &mut Win
 
 /// Escape first ends composition, then clears a search, then leaves the picker or panel.
 pub(crate) fn keeps_escape(window: &Window) -> bool {
-    composing(window) || in_context("FilledSearch", window)
+    // Only a search inside the open layer can take Escape before that layer closes.
+    composing(window)
+        || window
+            .context_stack()
+            .iter()
+            .rev()
+            .take_while(|context| !context.contains(super::menu::LAYER))
+            .any(|context| context.contains("FilledSearch"))
 }
 
 /// A field or its enclosing form handles Escape.
