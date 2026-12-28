@@ -7625,6 +7625,21 @@ fn a_campaign_with_an_unreadable_folder_has_no_other_campaigns_sessions() {
     shell.expect_words("No session yet");
     shell.expect_text(Query::under(current, "No session yet."));
     shell.capture_step("session-owner__screen-empty");
+    // The directory opens, but its only note cannot be read as text.
+    let bad = folder.join("Harbor.md");
+    fs::write(&bad, [0xff, 0xfe, b'\n']).unwrap();
+    shell.refresh_sessions();
+    let partial = "Session list incomplete";
+    shell.expect_text(Query::under(current, "Session list incomplete."));
+    assert!(beside_new(&mut shell, partial));
+    shell.capture_step("session-owner__screen-incomplete");
+    shell.click_through(&["Timeline", &row]);
+    assert!(beside_new(&mut shell, partial));
+    shell.expect_text(Query::under(form.clone(), partial));
+    shell.capture_step("session-owner__timeline-incomplete");
+    fs::remove_file(bad).unwrap();
+    shell.refresh_sessions();
+    assert!(beside_new(&mut shell, "No sessions yet"));
     shell.click_through(&["Settings", &format!("Open {}", first.name)]);
     let harbor = crate::sessions::create_note(
         &folder,
