@@ -3,7 +3,8 @@
 use crate::{
     design::{self, Acts, icons},
     lookup::{
-        Changed, ContentIndex, GeneratedCard, IndexRead, Lookup, WorldGroups, WorldList, WorldRows,
+        BrokenPaths, Changed, ContentIndex, GeneratedCard, IndexRead, Lookup, WorldGroups,
+        WorldList, WorldRows,
     },
     matching::shelf::{Answer, RoaringBitmap},
     npc_generator::{OpenCard, Reroll},
@@ -36,6 +37,7 @@ pub const PROBLEMS_INTRO: &str = "These lists show notes with a date outside an 
 pub use crate::lookup::GroupKey;
 
 const PLACES: &str = "Places";
+const UNPLACED: &str = "No place";
 /// What a search finds outside the stories or the reminders that the list groups.
 const OTHERS: &str = "Other notes";
 
@@ -43,7 +45,7 @@ const OTHERS: &str = "Other notes";
 fn heading(words: &str) -> GroupKey {
     let order = match words {
         PLACES => 1,
-        "No place" => 2,
+        UNPLACED => 2,
         OTHERS => u8::MAX,
         _ => 4,
     };
@@ -130,7 +132,7 @@ impl Place {
     /// `None`: the note is gone, or Splat can read the file of the repair now.
     pub fn title(&self, index: &ContentIndex) -> Option<String> {
         if let Some(path) = &self.repair {
-            let broken = index.broken_world.iter().any(|(broken, _)| broken == path);
+            let broken = index.broken_paths.position(path).is_some();
             return broken.then(|| path.clone());
         }
         let note = match self.note {
@@ -565,9 +567,10 @@ pub struct WorldPage {
     /// The changes to equal tasks must be undone newest first.
     ticks: HashMap<TaskGroup, VecDeque<TaskUndo>>,
     checks: Option<(u64, Arc<Checks>)>,
-    broken_for: Arc<Vec<(String, String)>>,
+    broken_for: Arc<BrokenPaths>,
     /// Each note that cannot be read: its path, the cause and the whole words.
-    broken: Vec<(String, String, String)>,
+    broken: Arc<[(String, String, String)]>,
+    draft_rows: std::cell::OnceCell<design::memo::Revised<Vec<String>>>,
     groups: Option<GroupsKept>,
     lists: HashMap<Uuid, ListView>,
     first_visit: FirstVisit,
@@ -654,6 +657,7 @@ impl WorldPage {
                 .any(|open| open.path == path && open.dirty())
             {
                 self.repairs.retain(|open| open.path != path);
+                self.draft_changed(&path);
                 self.repairs.push(Repair::from_draft(path, words));
             }
         }
@@ -692,6 +696,7 @@ impl WorldPage {
         self.widened = None;
         self.form = None;
         self.repairs.clear();
+        self.draft_rows.take();
         self.card = None;
         self.open = Open::Note;
         self.answers.clear();
@@ -813,10 +818,11 @@ impl WorldPage {
             !changes.is_empty()
         });
         // The same message on a new read can have a different cause.
-        if Arc::ptr_eq(&self.broken_for, &index.broken_world) {
+        if Arc::ptr_eq(&self.broken_for, &index.broken_paths) {
             return;
         }
-        self.broken_for = index.broken_world.clone();
+        self.draft_rows.take();
+        self.broken_for = index.broken_paths.clone();
         self.broken = index
             .broken_world
             .iter()
@@ -903,9 +909,8 @@ impl WorldPage {
     pub fn leave_pane(&mut self) {
         self.reader.focus_text = None;
         self.answers.retain(|draft| !draft.tick.answer.is_empty());
-        self.repairs.retain(Repair::dirty);
+        self.close_repair();
         self.form.take_if(|form| !form.touched());
-        self.open = Open::Note;
         self.acts.take_refusal();
         self.files.acts.take_refusal();
     }
@@ -1359,6 +1364,7 @@ impl WorldPage {
         self.open_view(View::Reader);
         self.repairs.extend(read);
         self.open = Open::Repair(path.to_owned());
+        self.draft_changed(path);
         // The file can hold the words of the draft now. It is no draft then, and stays open.
         if let Some(repair) = self.open_repair_mut() {
             repair.follow_disk(campaign);
@@ -1367,9 +1373,10 @@ impl WorldPage {
     }
 
     pub fn open_repair(&self) -> Option<&Repair> {
-        self.repairs
-            .iter()
-            .find(|repair| self.repair_open(&repair.path))
+        let Open::Repair(path) = &self.open else {
+            return None;
+        };
+        self.repairs.iter().find(|repair| repair.path == *path)
     }
 
     pub fn repair_open(&self, path: &str) -> bool {
@@ -1385,7 +1392,9 @@ impl WorldPage {
 
     /// Closes the editor. Unsaved words stay as a draft.
     pub fn close_repair(&mut self) {
-        self.open = Open::Note;
+        if let Open::Repair(path) = std::mem::take(&mut self.open) {
+            self.draft_changed(&path);
+        }
         self.repairs.retain(Repair::dirty);
     }
 
@@ -1439,6 +1448,7 @@ impl WorldPage {
                 let open = page.repairs.iter_mut().find(|repair| repair.path == path);
                 let repair = open.ok_or("Open the note first.")?;
                 repair.set_text(&draft);
+                page.draft_changed(&path);
                 Ok(())
             },
         );
@@ -1453,24 +1463,58 @@ impl WorldPage {
         dirty.map(|repair| repair.path.as_str())
     }
 
-    /// The unreadable notes that match the search: path, cause and the whole words.
-    pub fn broken_rows(&self) -> impl Iterator<Item = &(String, String, String)> {
-        let search = self.at.search.to_lowercase();
-        let found = move |path: &str| {
-            let path = path.to_lowercase();
-            search.split_whitespace().all(|word| path.contains(word))
-        };
-        self.broken.iter().filter(move |(path, ..)| found(path))
+    pub fn broken_rows(&self) -> BrokenRows {
+        BrokenRows {
+            paths: self.broken_for.clone(),
+            files: self.broken.clone(),
+            shown: self.broken_for.matching(&self.at.search),
+        }
     }
 
-    /// The repairs whose note can be read now, or is gone.
-    pub fn draft_repairs(&self) -> Vec<String> {
-        let broken = |path: &str| self.broken.iter().any(|(broken, ..)| broken == path);
-        let waits = |path: &&str| !self.repair_open(path) && !broken(path);
-        self.dirty_repairs()
-            .filter(waits)
-            .map(str::to_owned)
-            .collect()
+    /// An unreadable file already has a row. Opening or closing it leaves the list in place.
+    fn draft_changed(&mut self, path: &str) {
+        if self.broken_for.position(path).is_none() {
+            self.draft_rows.take();
+        }
+    }
+
+    /// Only a hidden draft of a readable or missing file needs its own row.
+    /// Edits in the open repair cannot change this list.
+    pub fn draft_repairs(&self) -> &design::memo::Revised<Vec<String>> {
+        self.draft_rows.get_or_init(|| {
+            let paths = self
+                .dirty_repairs()
+                .filter(|path| !self.repair_open(path) && self.broken_for.position(path).is_none())
+                .map(str::to_owned)
+                .collect();
+            design::memo::Revised::new(paths)
+        })
+    }
+}
+
+/// An unreadable file keeps its place and explanation from the same scan.
+#[derive(Clone, Default)]
+pub struct BrokenRows {
+    paths: Arc<BrokenPaths>,
+    files: Arc<[(String, String, String)]>,
+    shown: crate::matching::Shown,
+}
+
+impl BrokenRows {
+    pub fn len(&self) -> usize {
+        self.shown.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.shown.is_empty()
+    }
+
+    pub fn get(&self, row: usize) -> Option<&(String, String, String)> {
+        self.files.get(self.shown.at(row)?)
+    }
+
+    pub fn row_of(&self, path: &str) -> Option<usize> {
+        self.shown.row_of(self.paths.position(path)?)
     }
 }
 
@@ -1891,16 +1935,24 @@ impl WorldPage {
                 kept.generation = generation;
                 return kept.groups.clone();
             }
+            if plain
+                && layout == Layout::Places
+                && let Some(at) = index.added_since(kept.generation)
+            {
+                Arc::make_mut(&mut kept.groups)
+                    .entry(heading(UNPLACED))
+                    .or_insert_with(|| WorldRows::unplaced(index, Vec::new()))
+                    .insert_unplaced(index, at);
+                kept.generation = generation;
+                return kept.groups.clone();
+            }
         }
         let (groups, answer, shown) = groups_of(layout, index, &search, filter);
         let groups = Arc::new(groups);
         let can_name_note = world::files::valid_note_name(&search)
             && filter.is_empty()
             && !index.has_file_named(&search)
-            && !self
-                .broken
-                .iter()
-                .any(|(path, ..)| crate::lookup::file_keys(path)[0] == search)
+            && index.unread_with_file(&search).is_none()
             && !crate::lookup::filters::Query::parse(&search).filtered()
             && !index.world_named(&shown, &search);
         let best = if search.is_empty() {
@@ -2048,7 +2100,7 @@ impl WorldPage {
             Layout::Within(_) => heading(PLACES),
             Layout::Folders => index.world_folder(position),
             _ if tree && on_tree(index, position) => heading(PLACES),
-            _ if tree => heading("No place"),
+            _ if tree => heading(UNPLACED),
             _ => index.world_group_key(position),
         };
         self.set_folded(&key, true);
@@ -2288,17 +2340,17 @@ fn groups_of(
             return (groups, answer, shown);
         }
         Layout::Places if plain => {
-            let (mut tree, mut unplaced): (Vec<_>, Vec<_>) =
+            let (mut tree, unplaced): (Vec<_>, Vec<_>) =
                 found().partition(|&at| on_tree(index, at));
+            let mut groups = WorldList::new();
             if !unplaced.is_empty() {
-                index.sort_positions(&mut unplaced);
-                let rows = unplaced.into_iter().map(|at| (at, 0)).collect();
-                groups.insert(heading("No place"), rows);
+                groups.insert(heading(UNPLACED), WorldRows::unplaced(index, unplaced));
             }
             if !tree.is_empty() {
                 index.sort_positions(&mut tree);
-                groups.insert(heading(PLACES), index.location_tree(&tree));
+                groups.insert(heading(PLACES), WorldRows::from(index.location_tree(&tree)));
             }
+            return (groups, answer, shown);
         }
         Layout::Folders | Layout::Places | Layout::Types => {
             return (
@@ -3359,15 +3411,14 @@ mod tests {
             std::fs::write(&file, text).unwrap();
             index = index.checked().unwrap();
             page.refresh(&index, &campaign);
-            let found = page.broken_rows().find(|(path, ..)| path == "Pier.md");
+            let rows = page.broken_rows();
+            let shown = || (0..rows.len()).map(|row| rows.get(row).unwrap());
+            let found = shown().find(|(path, ..)| path == "Pier.md");
             assert_eq!(found.is_some(), cause.is_some(), "{text}");
             if let Some(cause) = cause {
                 assert!(found.unwrap().1.contains(cause), "{text}");
             }
-            assert!(
-                page.broken_rows()
-                    .any(|(path, why, _)| path == "Bell.md" && why == "Not a text file")
-            );
+            assert!(shown().any(|(path, why, _)| path == "Bell.md" && why == "Not a text file"));
             assert_eq!(
                 page.open_repair().unwrap().draft.as_str(),
                 "My unfinished repair."

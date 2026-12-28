@@ -43,7 +43,7 @@ mod watch;
 mod world_list;
 pub use panel_view::*;
 pub use search::{EntryRows, ExactChoice};
-pub use world_list::{GroupKey, WorldGroups, WorldList, WorldRows};
+pub use world_list::{BrokenPaths, GroupKey, WorldGroups, WorldList, WorldRows};
 
 fn number(at: usize) -> u32 {
     u32::try_from(at).expect("fewer than 2^32 notes")
@@ -360,7 +360,7 @@ impl EntryFile {
 #[derive(Clone)]
 enum WorldChange {
     Replaced(Vec<usize>),
-    Added(usize),
+    Added { at: usize, sources: Arc<[usize]> },
 }
 
 #[derive(Clone, Default)]
@@ -410,6 +410,7 @@ pub struct ContentIndex {
     pub world_lists: Arc<WorldLists>,
     pub(crate) template_hints: crate::note_template::Hints,
     pub broken_world: Arc<Vec<(String, String)>>,
+    pub broken_paths: Arc<BrokenPaths>,
     pub duplicate_world: Arc<BTreeMap<String, Arc<[DuplicateCopy]>>>,
     pub(crate) session_names: Arc<HashMap<String, String>>,
     /// The names and the facts of each item.
@@ -1791,14 +1792,19 @@ impl ContentIndex {
     pub fn changed_since(&self, generation: u64) -> Option<&[usize]> {
         match self.change_since(generation)? {
             WorldChange::Replaced(notes) => Some(notes),
-            WorldChange::Added(_) => None,
+            WorldChange::Added { .. } => None,
         }
     }
 
     /// One new plain World file. Old positions remain valid, but ranks and links can change.
     pub fn added_since(&self, generation: u64) -> Option<usize> {
+        self.added_with_sources(generation).map(|(at, _)| at)
+    }
+
+    /// A new note and the old World rows whose warnings or story links can change.
+    pub fn added_with_sources(&self, generation: u64) -> Option<(usize, &[usize])> {
         match self.change_since(generation)? {
-            WorldChange::Added(at) => Some(*at),
+            WorldChange::Added { at, sources } => Some((*at, sources)),
             WorldChange::Replaced(_) => None,
         }
     }

@@ -267,7 +267,7 @@ impl Found {
         match self {
             Self::Places(found) => index.world_lists.in_filter.position(found, &key),
             Self::Types(found) => index.filter_types().position(found, &key),
-            Self::Mentions(rows) => rows.row_of(key),
+            Self::Mentions(rows) => rows.row_of(index, key),
         }
     }
 
