@@ -610,11 +610,15 @@ impl Library {
                         .and_then(|loaded| loaded.catalogue.as_ref());
                     self.stale |= read.stale(key);
                     self.pending = None;
+                    let current = !changed && !self.stale;
+                    if current && let Ok(loaded) = &answer {
+                        self.observe_drafts(loaded);
+                    }
                     match answer {
-                        answer if self.looking().is_some() && !changed && !self.stale => {
+                        answer if current && self.looking().is_some() => {
                             self.follow_file(&answer.unwrap_or_default());
                         }
-                        _ if changed || self.stale || self.dirty() => self.stale = true,
+                        _ if !current || self.dirty() => self.stale = true,
                         Ok(loaded) => self.accept(loaded, campaigns),
                         Err(error) => self.load_error = Some(error),
                     }
@@ -650,12 +654,6 @@ impl Library {
     }
 
     fn accept(&mut self, loaded: Loaded, campaigns: &mut Campaigns) {
-        for left in self.left_drafts.values_mut() {
-            left.observe(&loaded);
-        }
-        for source in self.discarded_drafts.iter().filter_map(Weak::upgrade) {
-            source.borrow_mut().observe(&loaded);
-        }
         for module in campaigns.modules().to_vec() {
             if let Some(name) = loaded.package_name(module.id)
                 && name != module.name
