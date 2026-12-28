@@ -26,6 +26,7 @@ pub struct Asking {
     pub asked: Asked,
     pub typed: String,
     pub(super) original: Option<i64>,
+    pub(super) status: Field,
     pub(super) state: InputState,
     pub(super) from: AskedIn,
 }
@@ -158,7 +159,18 @@ impl Asking {
         })
     }
 
+    /// An open field can outlive a refusal, or have no refusal yet.
+    pub fn key(&self) -> &'static str {
+        match self.status {
+            Field::NewEffect => "Esc",
+            _ => "Enter",
+        }
+    }
+
     pub fn warning(&self) -> Option<&str> {
+        if self.status == Field::NewEffect {
+            return self.warning_for(self.status.advice().trim_start());
+        }
         self.warning_for("Type a whole number. Enter applies it. Escape cancels.")
     }
 
@@ -187,7 +199,12 @@ impl Asking {
         }
     }
 
-    pub(super) fn field(&self, rules: &Rules) -> Field {
+    pub(super) fn refresh(&mut self, rules: &Rules) -> Field {
+        self.status = self.field(rules);
+        self.status
+    }
+
+    fn field(&self, rules: &Rules) -> Field {
         let field = match self.asked.owner(rules) {
             Some(note) if note == self.note => Field::Current,
             Some(_) => Field::Moved,

@@ -88,13 +88,17 @@ pub(super) fn view(room: &mut Room) -> View {
     let window = &*room.window;
     let values = lines.iter().map(|line| line.value_width(window));
     let value = values.fold(px(0.), Pixels::max);
+    let asking = room.root.app.trackers.asking(&from);
+    let slot = |action: &QuickAction| {
+        let ask = asking.filter(|ask| ask.asked.at_button(&action.reference));
+        (ask, ask.is_some() || action.asks)
+    };
     let fits = |line: &Line| {
         let actions = line.actions.iter();
-        let actions = actions.map(|action| quick::width(room, action) + S);
+        let actions = actions.map(|action| quick::width(room, action, slot(action).1) + S);
         NAME_LEAST + actions.sum::<Pixels>() + L + value <= room.content_width() - XS
     };
     let beside = lines.iter().all(fits);
-    let asking = room.root.app.trackers.asking(&from);
     // Enter in an amount field returns the keyboard to the tile. Until the next input,
     // the result identifies the row whose buttons must stay clear.
     let submitted = if !room.arranging && tile.is_focused(room.window) {
@@ -110,8 +114,8 @@ pub(super) fn view(room: &mut Room) -> View {
         let mut actions = Vec::new();
         for action in line.actions.iter().filter(|_| !room.arranging) {
             let chosen = &action.reference;
-            let words = quick::words(action);
-            let asked = asking.filter(|ask| ask.asked.at_button(chosen));
+            let (asked, asks) = slot(action);
+            let words = quick::words(action, asks);
             if let Some(ask) = asked {
                 actions.push(quick::amount(room, chosen, ask, &words, focus));
                 continue;

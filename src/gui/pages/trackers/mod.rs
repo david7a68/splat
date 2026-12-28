@@ -125,9 +125,18 @@ pub(crate) fn quick_button(button: kit::Button, width: Option<Pixels>) -> AnyEle
     }
 }
 
-fn number_slot(window: &Window, field: kit::TextField, width: Pixels, focus: bool) -> gpui::Div {
+fn number_slot(
+    window: &Window,
+    field: kit::TextField,
+    width: Pixels,
+    ask: &Asking,
+    focus: bool,
+) -> gpui::Div {
     let field = if width >= measure::amount_width(window) {
-        field.trailing(kit::secondary_text("Enter"))
+        let hint = kit::secondary_text(ask.key())
+            .w(measure::key_width(window))
+            .text_right();
+        field.trailing(hint)
     } else {
         field
     };
@@ -148,7 +157,7 @@ pub(crate) fn amount_in_place(
     words: &str,
     field: kit::TextField,
     width: Pixels,
-    problem: Option<&str>,
+    ask: &Asking,
     focus: bool,
 ) -> AnyElement {
     let room = width - S - crate::gui::theme::MIN_TARGET;
@@ -164,9 +173,9 @@ pub(crate) fn amount_in_place(
                 .gap(S)
                 .h(Density::Read.control())
                 .child(name.flex_1().min_w_0())
-                .child(number_slot(window, field, field_width, focus)),
+                .child(number_slot(window, field, field_width, ask, focus)),
         )
-        .children(problem.map(|why| warning(why.to_owned())))
+        .children(ask.warning().map(|why| warning(why.to_owned())))
         .into_any_element()
 }
 
@@ -1164,7 +1173,7 @@ impl View<'_> {
                 warning(words).detail(kit::secondary_text(why.to_owned()))
             });
             return (
-                number_slot(window, field, width, self.focus_field).into_any_element(),
+                number_slot(window, field, width, ask, self.focus_field).into_any_element(),
                 width,
                 problem,
             );
@@ -1230,14 +1239,7 @@ impl View<'_> {
                 let width = width.unwrap_or_default();
                 widest = widest.max(width);
                 let words = &reference.label;
-                return amount_in_place(
-                    window,
-                    words,
-                    field,
-                    width,
-                    ask.warning(),
-                    self.focus_field,
-                );
+                return amount_in_place(window, words, field, width, ask, self.focus_field);
             }
             let focus = self.state.stop(&id, window, cx);
             focused |= focus.is_focused(window);

@@ -62,31 +62,34 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
         .contains_focused(room.window, room.cx);
     let room = &*room;
     let root = &*room.root;
-    let slots = shown.iter().map(|chosen| (chosen, resolve(root, chosen)));
-    let words = |chosen: &ActionRef, action: Option<&QuickAction>| {
-        let words = chosen.button_words(action.is_some_and(|action| action.asks));
+    let trackers = &root.app.trackers;
+    let asking = trackers.asking(&from);
+    let slots = shown.iter().map(|chosen| {
+        let asked = asking.filter(|ask| matches!(&ask.asked, Asked::Amount(of) if of == chosen));
+        let action = resolve(root, chosen);
+        let mut words = chosen.button_words(asked.is_some() || action.is_some_and(|a| a.asks));
         let twin =
             |other: &ActionRef| other.tracker != chosen.tracker && other.label == chosen.label;
-        match action.filter(|_| shown.iter().any(twin)) {
-            Some(action) => format!("{} · {words}", action.tracker),
-            None => words,
+        // A different effect makes this choice unavailable. Its tracker can still name it.
+        if shown.iter().any(twin)
+            && let Some(line) = trackers
+                .actions_of(&chosen.tracker, chosen.line.as_deref())
+                .next()
+        {
+            words = format!("{} · {words}", line.tracker);
         }
-    };
+        (chosen, action, asked, words)
+    });
     if room.arranging {
-        let labels = slots.map(|(chosen, action)| {
-            kit::text::one_line(Type::Body, colors().text, words(chosen, action))
-        });
+        let labels =
+            slots.map(|(_, _, _, words)| kit::text::one_line(Type::Body, colors().text, words));
         let labels = kit::wrapping_row().gap(S).w_full().children(labels);
         return View::body(Body::Content(labels.into_any_element()));
     }
-    let asking = root.app.trackers.asking(&from);
-    let paused = root.app.trackers.asking.is_some();
+    let paused = trackers.asking.is_some();
     let mut wrong = Vec::new();
     let mut buttons: Vec<AnyElement> = Vec::new();
-    for (n, (chosen, action)) in slots.enumerate() {
-        let words = words(chosen, action);
-        let asked = asking.as_ref();
-        let asked = asked.filter(|ask| matches!(&ask.asked, Asked::Amount(of) if of == chosen));
+    for (n, (chosen, action, asked, words)) in slots.enumerate() {
         if let Some(ask) = asked {
             buttons.push(amount(room, chosen, ask, &words, focus));
             continue;
@@ -95,7 +98,10 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
             wrong.push(format!("“{words}” is not in play."));
             let words = format!("{words} (not in play)");
             let words = kit::text(Type::Body, colors().muted, words);
-            let line = kit::h_flex().min_h(Density::Read.control()).child(words);
+            let line = kit::h_flex()
+                .max_w(room.content_width())
+                .min_h(Density::Read.control())
+                .child(words.min_w_0());
             buttons.push(line.into_any_element());
             continue;
         };
@@ -162,12 +168,12 @@ pub(super) fn amount(
         }));
     let width = measure::amount_slot(window, words).min(room.content_width());
     let label = words.strip_suffix('…').unwrap_or(words);
-    trackers::amount_in_place(window, label, field, width, ask.warning(), focus)
+    trackers::amount_in_place(window, label, field, width, ask, focus)
 }
 
-pub(super) fn words(action: &QuickAction) -> String {
+pub(super) fn words(action: &QuickAction, asks: bool) -> String {
     let label = &action.reference.label;
-    label.clone() + if action.asks { "…" } else { "" }
+    label.clone() + if asks { "…" } else { "" }
 }
 
 fn plain(room: &Room, action: &QuickAction, words: String) -> kit::Button {
@@ -177,9 +183,9 @@ fn plain(room: &Room, action: &QuickAction, words: String) -> kit::Button {
 }
 
 /// The room that an action takes in a line.
-pub(super) fn width(room: &Room, action: &QuickAction) -> Pixels {
-    let words = words(action);
-    match action.asks {
+pub(super) fn width(room: &Room, action: &QuickAction, asks: bool) -> Pixels {
+    let words = words(action, asks);
+    match asks {
         true => measure::amount_slot(room.window, &words),
         false => plain(room, action, words).width(room.window),
     }

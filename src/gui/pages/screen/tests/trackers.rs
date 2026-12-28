@@ -12,6 +12,7 @@ const RACE_ACTIONS: &str = r#"[
 const ENTER: &str = "id:screen-table-5:quick-view-quick-race_clock--Enter room";
 const CISTERN: &str = "id:screen-table-5:quick-view-quick-race_clock--Cistern or Sands";
 const SEAL: &str = "id:screen-table-5:quick-view-quick-seals-Party-Take seal";
+const UNAVAILABLE: &str = "Elapsed race time · Fight minute (not in play)";
 
 fn tiles_file() -> String {
     format!(
@@ -201,6 +202,18 @@ fn subtract_minutes(words: &str) -> String {
     )
 }
 
+#[track_caller]
+fn amount_field(shell: &mut Shell, tile: &str, name: &str, key: &str) -> Bounds<Pixels> {
+    shell.settle();
+    let field = shell.expect_unclipped(in_table(tile, name).role(gpui::Role::TextInput));
+    let words = words_in_box(shell, field);
+    let keys = words
+        .lines()
+        .filter(|word| matches!(*word, "Enter" | "Esc"));
+    assert_eq!(keys.collect::<Vec<_>>(), [key], "{name}: {words}");
+    field
+}
+
 /// An amount goes only to the action and the session it was typed for.
 #[test]
 fn an_amount_is_refused_when_its_action_or_session_changed() {
@@ -228,12 +241,19 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
         shell.read_app(|app| app.trackers.acts.newest_first().next().unwrap().id)
     };
     let id = result(&mut shell);
-    for (rule, advice, step) in [
-        (&minus, NEW_EFFECT, "effect-changed"),
-        (&words, RETRY, "effect-restored"),
+    let field = amount_field(&mut shell, "quick", "Fight minute", "Enter");
+    let after = shell.expect_unclipped(SEAL);
+    for (rule, advice, key, step) in [
+        (&minus, NEW_EFFECT, "Esc", "effect-changed"),
+        (&words, RETRY, "Enter", "effect-restored"),
     ] {
         changed(&mut shell, rule);
         shell.expect_words(advice);
+        assert_eq!(
+            amount_field(&mut shell, "quick", "Fight minute", key),
+            field
+        );
+        assert_eq!(shell.expect_unclipped(SEAL), after);
         assert_eq!(result(&mut shell), id);
         assert_eq!(typed(&mut shell).as_deref(), Some("5"));
         assert_eq!(fs::read(&ledger).ok(), before);
@@ -260,6 +280,7 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     shell.synced_change_of("Tournament.md", minus.as_bytes(), move |root| {
         format!("{:?}", root.app.trackers.rules.trackers) != rules
     });
+    amount_field(&mut shell, "quick", "Fight minute", "Esc");
     shell.press("enter");
     assert_eq!(
         (clock(&mut shell), typed(&mut shell).as_deref()),
@@ -289,12 +310,21 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     shell.press("enter");
     shell.expect_words(NEW_EFFECT);
     shell.click("Dismiss this message");
+    amount_field(&mut shell, "quick", "Fight minute", "Esc");
     changed(&mut shell, &words);
+    amount_field(&mut shell, "quick", "Fight minute", "Enter");
     assert_eq!(typed(&mut shell).as_deref(), Some("+06"));
     assert!(shell.read_app(|app| app.trackers.acts.refusal().is_none()));
     assert_eq!(fs::read(&ledger).ok(), before);
     shell.click(in_table("quick", "Fight minute").role(gpui::Role::TextInput));
+    // This time Enter is the first to see the different effect.
+    fs::write(&file, &minus).unwrap();
+    shell.press("enter");
+    amount_field(&mut shell, "quick", "Fight minute", "Esc");
+    shell.expect_words(NEW_EFFECT);
+    assert_eq!(fs::read(&ledger).ok(), before);
     shell.press("escape");
+    changed(&mut shell, &words);
     // A sync can remove the action before Enter checks the note.
     let gone = words.replace(">     - label: Fight minute\n>       add: ask\n", "");
     ask(&mut shell, "+07");
@@ -381,15 +411,40 @@ fn an_action_that_is_not_in_play_keeps_its_slot() {
     shell.press("1");
     assert_eq!(clock(&mut shell), 10, "1 is still Enter room");
     // One label in two trackers: the buttons name their trackers.
-    changed(
-        &mut shell,
-        &words.replace("label: Crowd loves it", "label: Fight minute"),
-    );
+    let twins = words.replace("label: Crowd loves it", "label: Fight minute");
+    changed(&mut shell, &twins);
     let enter = r#""tracker": "race_clock", "label": "Enter room", "does": { "add": 10 }"#;
     let favor = r#""tracker": "favor", "label": "Fight minute", "does": { "add": 1 }"#;
     write_screen(&mut shell, &tiles_file().replace(enter, favor));
     shell.expect_unclipped(in_table("quick", "Crowd Favor · Fight minute"));
     shell.expect_unclipped(in_table("quick", "Elapsed race time · Fight minute…"));
+    shell.press("alt-1 3");
+    shell.type_text("+05");
+    let label = "Elapsed race time · Fight minute";
+    let field = amount_field(&mut shell, "quick", label, "Enter");
+    changed(&mut shell, &subtract_minutes(&twins));
+    assert_eq!(amount_field(&mut shell, "quick", label, "Esc"), field);
+    shell.expect_unclipped(in_table("quick", "Crowd Favor · Fight minute"));
+    shell.capture_step("screen-quick-missing__same-label");
+    shell.type_text("x");
+    shell.press("enter");
+    shell.expect_words("The action has a new effect. Escape cancels the old amount.");
+    assert_eq!(typed(&mut shell).as_deref(), Some("+05x"));
+    shell.capture_step("screen-quick-missing__invalid-amount");
+    shell.press("escape");
+    shell.expect_tile_text("quick", UNAVAILABLE, "the same slot");
+    let narrow = tile_box(&mut shell, "narrow");
+    let down = gpui::ScrollDelta::Lines(gpui::point(0., -100.));
+    shell.scroll(narrow.center(), down, Modifiers::default());
+    assert!(
+        shell
+            .expect_text(in_table("narrow", UNAVAILABLE))
+            .size
+            .height
+            > Type::Body.line_px()
+    );
+    shell.capture_step("screen-quick-missing__same-label-closed");
+    assert_eq!(clock(&mut shell), 10);
 }
 
 /// The form of a Quick actions tab: order, nine at most, a draft, and an outside change.
@@ -761,6 +816,7 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     shell.press("enter");
     shell.settle();
     shell.expect_words(NEW_EFFECT);
+    amount_field(&mut shell, "wide", "Fight minute", "Esc");
     shell.capture_step("screen-trackers-tile__changed-effect");
     assert_eq!(typed(&mut shell).as_deref(), Some("+03"));
     shell.press("escape");
@@ -791,6 +847,7 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     shell.expect_words(NEW_EFFECT);
     changed(&mut shell, &minus);
     shell.expect_words(RETRY);
+    amount_field(&mut shell, "wide", "Fight minute", "Enter");
     assert_eq!(typed(&mut shell).as_deref(), Some("+03"));
     assert_eq!(fs::read(&ledger).unwrap(), before);
     shell.capture_step("screen-trackers-tile__effect-restored");
@@ -801,6 +858,74 @@ fn the_trackers_tile_shows_each_value_and_acts() {
     assert_eq!(shell.read_app(|app| app.trackers.ledger.clone()), recorded);
     unreadable_ledger(&mut shell, ["all", "wide"]);
     shell.capture_step("screen-trackers-tile__unreadable-ledger");
+}
+
+#[test]
+fn a_fixed_change_does_not_move_an_open_amount() {
+    let sizes = crate::gui::harness::layouts("screen-fixed-amount", Seed::Campaign, |shell| {
+        show_race(shell);
+        let twins = r#"[
+            { "tracker": "race_clock", "label": "Fight minute", "does": { "add": "ask" } },
+            { "tracker": "favor", "label": "Fight minute", "does": { "add": 1 } } ]"#;
+        let layout = format!(
+            r#"{{ "version": 2, "grids": [ {{ "id": "table", "name": "Table", "tiles": [
+            {{ "id": "quick", "col": 0, "row": 0, "cols": 5, "rows": 4, "tabs": [{{ "id": "view", "kind": "quick-actions", "actions": {RACE_ACTIONS} }}] }},
+            {{ "id": "twins", "col": 0, "row": 4, "cols": 2, "rows": 4, "tabs": [{{ "id": "view", "kind": "quick-actions", "actions": {twins} }}] }},
+            {{ "id": "all", "col": 5, "row": 0, "cols": 7, "rows": 12, "tabs": [{{ "id": "view", "kind": "trackers" }}] }}
+            ] }} ] }}"#
+        );
+        write_screen(shell, &layout);
+        let original = fs::read_to_string(note(shell))
+            .unwrap()
+            .replace("label: Crowd loves it", "label: Fight minute");
+        changed(shell, &original);
+        let fixed = original.replace(
+            "Fight minute\n>       add: ask",
+            "Fight minute\n>       add: 3",
+        );
+        [("quick", SEAL), ("all", "Collect soul")].map(|(tile, next)| {
+            click_in(shell, tile, "Fight minute…");
+            shell.type_text("-00005");
+            let field = amount_field(shell, tile, "Fight minute", "Enter");
+            let caret = || {
+                crate::gui::kit::probe::caret()
+                    .expect("the amount has the keyboard")
+                    .0
+            };
+            let cursor = caret();
+            assert!(field.contains(&cursor.center()));
+            let after = shell.expect_unclipped(in_table(tile, next));
+            changed(shell, &fixed);
+            shell.expect_focus(in_table(tile, "Fight minute").role(gpui::Role::TextInput));
+            assert_eq!(amount_field(shell, tile, "Fight minute", "Esc"), field);
+            assert_eq!(caret(), cursor);
+            assert_eq!(shell.expect_unclipped(in_table(tile, next)), after);
+            assert_eq!(typed(shell).as_deref(), Some("-00005"));
+            shell.capture_layout(&format!("screen-fixed-amount-{tile}"));
+            shell.expect_tile_text(
+                "twins",
+                UNAVAILABLE,
+                "the other tile names the unavailable action",
+            );
+            let first = shell.expect_unclipped(in_table(tile, "Enter room"));
+            let visible = shell.whole_rows("screen-table-3:all-view-quick-");
+            changed(shell, &original);
+            assert_eq!(amount_field(shell, tile, "Fight minute", "Enter"), field);
+            assert_eq!(caret(), cursor);
+            shell.press("escape");
+            assert_eq!(clock(shell), 0);
+            (after.bottom() - first.top(), visible)
+        })
+    });
+    for slot in 0..2 {
+        let span = sizes.map(|tiles| tiles[slot].0);
+        assert!(span.narrow > span.desktop, "{span:?}");
+        assert!(span.desktop >= span.full_4k, "{span:?}");
+        let visible = sizes.map(|tiles| tiles[slot].1);
+        assert!(visible.minimum < visible.narrow, "{visible:?}");
+        assert!(visible.compact < visible.desktop, "{visible:?}");
+        assert_eq!(visible.desktop, visible.tall);
+    }
 }
 
 /// A ledger that cannot be read stops each tile and names the repair.
