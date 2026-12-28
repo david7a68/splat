@@ -51,14 +51,18 @@ pub(super) fn excerpt_source(
 
 /// References alone are neither a recap nor an instruction in the plan.
 pub(super) fn has_prose(line: &str) -> bool {
+    outside_links(line, |words| !words.trim().is_empty())
+}
+
+pub(super) fn outside_links(line: &str, has: impl Fn(&str) -> bool) -> bool {
     let mut start = 0;
     for (link, _) in splat::content::uses::link_spans(line, "[[") {
-        if !line[start..link.start].trim().is_empty() {
+        if has(&line[start..link.start]) {
             return true;
         }
         start = link.end;
     }
-    !line[start..].trim().is_empty()
+    has(&line[start..])
 }
 
 fn prose<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {

@@ -218,8 +218,11 @@ and `[x]` or `[X]` for a completed task. **Carry over** reads both bullets and n
 such as `- [ ] Meet the guide` and `1. [x] Buy rope`. A numbered task such as
 `1. [ ] Cross at [[Ford]]` stays open after you play Ford. The link becomes plain
 text so the task does not plan Ford again. Other fights on that line stay linked.
-Nested directions come with their item. If a direction stays with a played fight,
-the result names the fight. If there is nothing to carry, look beside **Last time**.
+Nested directions come with their item. A task that starts with the fight, such as
+`1. [ ] [[Ford]], then question the captain`, stays behind after you play Ford
+unless another fight on that line is still to come.
+The result counts directions after the fight link and under it, and names the fight.
+If there is nothing to carry, look beside **Last time**.
 Open that session to copy any words you still need. A fight you still have to play
 comes over even if you ticked it.
 A list item such as `Meet [[Hobb]] at the mill`

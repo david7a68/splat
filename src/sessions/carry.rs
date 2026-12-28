@@ -188,6 +188,13 @@ struct Omitted {
 }
 
 impl Omitted {
+    /// Count every direction, but add its parent's names only on the first one.
+    fn direction(&mut self, fights: &mut Vec<String>) {
+        self.directions += 1;
+        self.names
+            .extend(fights.drain(..).map(|name| format!("“{name}”")));
+    }
+
     fn notice(self, name: &str, previous: bool) -> Option<String> {
         let what = match self.directions {
             0 => return None,
@@ -348,7 +355,6 @@ fn to_come(
     unread: Option<&str>,
 ) -> (Vec<Unit>, Option<String>, Omitted) {
     let mut waits = None;
-    let mut omitted = Omitted::default();
     let mut entries = plan::fight_entries(found, targets).into_iter().peekable();
     let mut items = Items::default();
     for (at, line) in found.body().lines().enumerate() {
@@ -397,7 +403,7 @@ fn to_come(
             let open = match (&task, finished.first()) {
                 (Some((false, mark)), Some((link, _))) => {
                     trimmed.starts_with(|c: char| c.is_ascii_digit())
-                        && !line[mark.end..link.start].trim().is_empty()
+                        && has_words(&line[mark.end..link.start])
                 }
                 _ => false,
             };
@@ -413,16 +419,15 @@ fn to_come(
                 }
                 Part::Open(words, waiting)
             } else {
-                if task.is_none() && !finished.is_empty() && direction_with_words(line) {
-                    omitted.directions += 1;
-                    omitted
-                        .names
-                        .extend(finished.into_iter().map(|(_, name)| format!("“{name}”")));
+                // This line plans at least one fight and all its fights were played.
+                let mut fights = finished.into_iter().map(|(_, name)| name).collect();
+                if !matches!(task, Some((true, _))) && direction_with_words(line) {
+                    items.omitted.direction(&mut fights);
                 }
-                Part::Done
+                Part::Left(LeftBehind::Played(fights))
             }
         } else if unread.is_none() && matches!(task, Some((true, _))) {
-            Part::Done
+            Part::Left(LeftBehind::CompletedTask)
         } else if unread.is_some() || task.is_some() {
             Part::Open(line.to_owned(), Vec::new())
         } else {
@@ -430,22 +435,31 @@ fn to_come(
         };
         items.line(line, part);
     }
-    (items.lines, waits.map(str::to_owned), omitted)
+    (items.lines, waits.map(str::to_owned), items.omitted)
 }
 
-/// The list marker, travel mark and block ID are not directions to the DM.
+fn has_words(text: &str) -> bool {
+    text.contains(char::is_alphanumeric)
+}
+
+/// Ignore links, Markdown punctuation, travel marks and block IDs.
 fn direction_with_words(line: &str) -> bool {
     let words = line.trim();
     let words = item_words(words).unwrap_or(words);
     let (words, _) = crate::timeline::checks::marked(words);
     let words = words.trim_end();
     let id = crate::sessions::block_id(words).unwrap_or_default();
-    has_prose(words.strip_suffix(id).unwrap_or(words))
+    super::recap::outside_links(words.strip_suffix(id).unwrap_or(words), has_words)
+}
+
+enum LeftBehind {
+    CompletedTask,
+    Played(Vec<String>),
 }
 
 enum Part {
     Open(String, Vec<Waiting>),
-    Done,
+    Left(LeftBehind),
     Reference,
     Direction,
     Detail,
@@ -473,12 +487,13 @@ impl Part {
 struct Parent {
     indent: usize,
     cut: usize,
-    kept: bool,
+    left: Option<LeftBehind>,
 }
 
 #[derive(Default)]
 struct Items {
     lines: Vec<Unit>,
+    omitted: Omitted,
     // A reference at the start of an item waits for a direction that survives play.
     reference: Option<Unit>,
     parents: Vec<Parent>,
@@ -486,7 +501,7 @@ struct Items {
 }
 
 impl Items {
-    fn line(&mut self, line: &str, part: Part) {
+    fn line(&mut self, line: &str, mut part: Part) {
         let words = line.trim_start_matches([' ', '\t']);
         if words.is_empty() {
             self.gap.push('\n');
@@ -498,9 +513,9 @@ impl Items {
             self.reference = None;
         }
         while self.parents.pop_if(|item| item.indent >= indent).is_some() {}
-        let parent = self.parents.last();
-        let cut = parent.map_or(indent, |p| {
-            if p.kept {
+        let parent = self.parents.last_mut();
+        let cut = parent.as_ref().map_or(indent, |p| {
+            if p.left.is_none() {
                 p.cut
             } else {
                 p.cut + indent - p.indent
@@ -509,16 +524,17 @@ impl Items {
         let kept = match &part {
             Part::Open(words, _) => Some(words.as_str()),
             Part::Reference => Some(line),
-            Part::Done => None,
-            Part::Direction | Part::Detail => parent.filter(|p| p.kept).map(|_| line),
+            Part::Left(_) => None,
+            Part::Direction | Part::Detail => parent.and_then(|p| {
+                if matches!(part, Part::Direction)
+                    && let Some(LeftBehind::Played(fights)) = &mut p.left
+                    && direction_with_words(line)
+                {
+                    self.omitted.direction(fights);
+                }
+                p.left.is_none().then_some(line)
+            }),
         };
-        if !matches!(part, Part::Direction | Part::Detail) {
-            self.parents.push(Parent {
-                indent,
-                cut,
-                kept: kept.is_some(),
-            });
-        }
         if let Some(line) = kept {
             if matches!(part, Part::Open(..) | Part::Direction)
                 && let Some(reference) = self.reference.take()
@@ -539,14 +555,20 @@ impl Items {
             };
             let start = unit.words.len();
             unit.words.push_str(&line[cut..]);
-            if let Part::Open(_, mut waiting) = part {
-                for row in &mut waiting {
+            if let Part::Open(_, waiting) = &mut part {
+                for row in waiting.iter_mut() {
                     row.line = start;
                 }
-                unit.runs.extend(waiting);
+                unit.runs.append(waiting);
             }
         }
         self.gap.clear();
+        let left = match part {
+            Part::Open(..) | Part::Reference => None,
+            Part::Left(why) => Some(why),
+            Part::Direction | Part::Detail => return,
+        };
+        self.parents.push(Parent { indent, cut, left });
     }
 }
 
@@ -1990,6 +2012,30 @@ mod tests {
         carry_over(&mut page, &book);
         assert_eq!(read(), before, "a notice alone cannot write carry markers");
 
+        // The played fight keeps its own directions. A pending child takes its directions along.
+        let left = concat!(
+            "1. [ ] [[Bridge Ambush|the bridge]], then question the captain\n",
+            "  The guards surrender.\n",
+            "  - [[Shrine of Cinders]]\n    At dawn.\n",
+            "  - Ask for the key."
+        );
+        let old_plan = plan_from(left);
+        fs::write(&last.path, &old_plan).unwrap();
+        let mut page = open_page();
+        assert_eq!(offer(&mut page, &book), Some(Ok("1 plan line".into())));
+        carry_over(&mut page, &book);
+        assert_eq!(
+            section_text(body_of(&read()), PLAN).unwrap(),
+            "- [[Ashfall]]\n- [[Shrine of Cinders]]\n  At dawn."
+        );
+        assert!(says(
+            &page,
+            "3 directions with “the bridge” stayed in Session 1."
+        ));
+        assert_eq!(undo(&mut page, label), None);
+        assert_eq!(read(), before);
+        assert_eq!(fs::read_to_string(&last.path).unwrap(), old_plan);
+
         // Two directions, one within a scene. Another Session 1 has a different title.
         let other = note(dir.path(), 1, "The Wind", "");
         let old = format!("{old}- [ ] Ask Wren\n  If she runs, [[Ford Ambush]].\n");
@@ -2276,25 +2322,26 @@ mod tests {
         let id = Uuid::from_u128(72);
         let group = RunGroup::empty(id, "Groups/Ash Pack.md".into(), "Ash Pack".into());
         let targets = super::super::plan::targets(&fights, &[Arc::new(group)]);
-        let pending = |plan: &str, played: usize| {
+        let carry_plan = |plan: &str, played: usize| {
             let played = (played > 0).then_some((fights[1].id, played));
             let plan = format!("## Plan for tonight\n\n{plan}\n");
             let mut plays = plan::Played::default();
             plays.counts.extend(played);
-            let lines = to_come(
+            let (lines, _, omitted) = to_come(
                 &headings(&plan),
                 &targets,
                 &mut plays,
                 &Paused::default(),
                 None,
-            )
-            .0;
-            lines
+            );
+            let pending = lines
                 .into_iter()
                 .map(|line| line.words)
                 .collect::<Vec<_>>()
-                .join("\n")
+                .join("\n");
+            (pending, omitted.notice("Session 1", true))
         };
+        let pending = |plan: &str, played| carry_plan(plan, played).0;
         let ford = "- [[Ford Ambush]]";
         let done = format!("- [x] Cross the ford\n  {ford}");
         let open = format!("- [ ] Cross the ford\n  {ford}");
@@ -2353,6 +2400,27 @@ mod tests {
         );
         assert_eq!(pending("1. [ ] [[Ford Ambush]]", 1), "");
         assert_eq!(pending("1. [x] Cross at [[Ford Ambush]]", 1), "");
+        let notice = "The direction with “Ford Ambush” stayed in Session 1. Open Last time to copy any words you need.";
+        let after = "1. [ ] [[Ford Ambush]], then question the captain";
+        let below = "- [[Ford Ambush]]\n  The guards surrender";
+        assert_eq!(carry_plan(after, 1), (String::new(), Some(notice.into())));
+        assert_eq!(carry_plan(below, 1), (String::new(), Some(notice.into())));
+        assert_eq!(
+            carry_plan("1. [ ] **Cross** at [[Ford Ambush]]", 1),
+            ("1. [ ] **Cross** at Ford Ambush".into(), None)
+        );
+        for line in [
+            "1. [ ] **[[Ford Ambush]]**",
+            "1. [ ] [[Ford Ambush]] ^dusk",
+            "- [[Ford Ambush]]\n  [[Wren]]",
+            "1. [x] Cross at [[Ford Ambush]]",
+            "- [x] Meet Wren\n  The guards surrender",
+        ] {
+            assert_eq!(carry_plan(line, 1), (String::new(), None), "{line}");
+        }
+        for line in [after, below] {
+            assert_eq!(carry_plan(line, 0), (line.to_owned(), None), "{line}");
+        }
         let visit = "- Buy rope\n- Meet [[Hobb]] at the mill\n  - he wants the ledger";
         assert_eq!(pending(visit, 0), visit);
         let calls = "1) [[NPCs/Hobb|The miller]] visits [[Wren]]\n   * bring the key";
