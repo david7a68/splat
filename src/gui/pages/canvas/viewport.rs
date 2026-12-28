@@ -523,7 +523,7 @@ impl Grip {
 fn grips(
     root: &SplatRoot,
     layout: &geometry::Layout,
-    lines: &Rc<Vec<arrows::Line>>,
+    arrows: &Rc<arrows::Visible>,
     cx: &Context<SplatRoot>,
 ) -> Option<[Div; 3]> {
     let id = super::selected(root)?;
@@ -568,14 +568,13 @@ fn grips(
     ];
     let title = super::title(root, id);
     Some(parts.map(|(axes, at, cursor, name)| {
-        let lines = lines.clone();
+        let arrows = arrows.clone();
         let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
             let state = root.pages.canvas.viewport();
             // An arrow that leaves the card keeps its own target.
             if axes != (true, true)
-                && let Some(line) = arrows::hit(&lines, state.point(event.position))
+                && let Some(arrow) = arrows.pressed(state.point(event.position), revision)
             {
-                let arrow = lines[line].seen(revision);
                 return arrow.act(root, arrows::Action::press(event), cx);
             }
             state.hand.set(Some(Hand::Resize(Grip {
@@ -1744,7 +1743,7 @@ fn background(
     window: &Window,
     hand: Rc<Cell<Option<Hand>>>,
     layout: Rc<geometry::Layout>,
-    lines: Rc<Vec<arrows::Line>>,
+    arrows: Rc<arrows::Visible>,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let revision = layout.revision;
@@ -1752,7 +1751,7 @@ fn background(
         if !matches!(root.pages.canvas.mode, Mode::Browse) {
             return None;
         }
-        arrows::hit(&lines, root.pages.canvas.viewport().point(at)).map(|i| lines[i].seen(revision))
+        arrows.pressed(root.pages.canvas.viewport().point(at), revision)
     };
     let menu = kit::menu::is_open(&ADD_MENU.into(), window, cx).then(|| {
         let here = root.pages.canvas.tab().unwrap().view.menu_at;
@@ -2050,7 +2049,7 @@ pub(super) fn render(
         .as_ref()
         .and_then(|(drag, to)| Slide::new(root, drag, *to));
     let cards = Rc::new(layout.visible(board, view, front, slide));
-    let (lines, revealed) = arrows::visible(
+    let visible = arrows::visible(
         root,
         &layout,
         view,
@@ -2086,7 +2085,7 @@ pub(super) fn render(
                 .bg(colors().accent.alpha(0.1)),
         )
     });
-    let (bar, below) = match arrows::bar(root, &lines, &cards, &layout, view, window, cx) {
+    let (bar, below) = match arrows::bar(root, &visible.lines, &cards, &layout, view, window, cx) {
         Some(arrows::Bar::Floating(bar, rect)) => (Some((bar, rect)), None),
         Some(arrows::Bar::Below(bar)) => (None, Some(bar)),
         None => (None, None),
@@ -2096,16 +2095,16 @@ pub(super) fn render(
         &layout,
         &cards,
         bar.as_ref().map(|(_, r)| *r),
-        &lines,
+        &visible.lines,
         window,
         cx,
     );
     let mut labels = Vec::new();
     let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
     if matches!(root.pages.canvas.mode, Mode::Browse) {
-        for (index, line) in lines.iter().enumerate() {
+        for (index, line) in visible.lines.iter().enumerate() {
             let from = line.edge(super::board(root).unwrap()).from.clone();
-            let (stop, label) = arrows::target(root, &lines, index, view, window, cx);
+            let (stop, label) = arrows::target(root, &visible, index, view, window, cx);
             targets.entry(from).or_default().push(stop);
             labels.extend(label);
         }
@@ -2117,7 +2116,7 @@ pub(super) fn render(
     if room.width == Pixels::ZERO {
         state.reveal = request.clone();
     }
-    let mut arrows = Some(arrows::paint(lines.clone(), revealed, source.is_some()));
+    let mut arrows = Some(arrows::paint(visible.clone(), source.is_some()));
     let start = "Type or double-click to add text, or choose Add note.";
     let selection = match hand.get() {
         Some(Hand::Box(start)) => Some(state.box_at(start, window.mouse_position())),
@@ -2149,7 +2148,7 @@ pub(super) fn render(
             window,
             hand,
             layout.clone(),
-            lines.clone(),
+            visible.clone(),
             cx,
         ))
         .children(empty.then(|| {
@@ -2173,7 +2172,7 @@ pub(super) fn render(
                 .children(targets.remove(&card.id).into_iter().flatten());
         }
     }
-    let (edges, corner) = match grips(root, &layout, &lines, cx) {
+    let (edges, corner) = match grips(root, &layout, &visible, cx) {
         Some([right, bottom, corner]) => (Some([right, bottom]), Some(corner)),
         None => (None, None),
     };
