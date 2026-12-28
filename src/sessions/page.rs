@@ -4171,6 +4171,21 @@ mod tests {
         assert_eq!(blocked.folder_word(), None);
         assert_eq!(fs::read_to_string(&file).unwrap(), valid);
 
+        // A later failure to remember paths does not invalidate the notes just read.
+        let second = note_in(&default, 3, "Cliffs", "");
+        let mode = default.metadata().unwrap().permissions();
+        fs::set_permissions(&default, fs::Permissions::from_mode(0o555)).unwrap();
+        blocked.refresh();
+        fs::set_permissions(&default, mode).unwrap();
+        assert!(matches!(
+            blocked.folder_error,
+            Some(FolderFault::NotSaved(_))
+        ));
+        assert_eq!(blocked.folder_read_warning(), None);
+        assert_eq!(blocked.folder_word(), None);
+        assert_eq!(blocked.gv_note_of(second.id), Some(&second));
+        assert_eq!(blocked.gv_selected_note(), Some(&here));
+
         // A file at the default path stops setup. The next check can still follow
         // a correction to the setting, or retry after the file moves away.
         if default.is_dir() {
