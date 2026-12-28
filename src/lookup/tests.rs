@@ -2479,6 +2479,8 @@ fn places_groups_and_events_connect_from_both_ends() {
 
 #[test]
 fn common_session_headings_need_only_the_shown_rows() {
+    use crate::content::work::{EntryWork, entry_work_done};
+
     let costs = [150, 1_500].map(|size| {
         let root = std::path::Path::new("Campaign");
         let folder = root.join("Sessions");
@@ -2507,8 +2509,14 @@ fn common_session_headings_need_only_the_shown_rows() {
         lookup.set_written(notes);
         lookup.take_index(index);
         lookup.set_query("dragon");
-        ["wha", "what", "sess"].map(|words| {
+        let queries = [
+            "wha", "what", "what h", "what ha", "what hap", "what happ", "what happe",
+            "what happen", "what happene", "what happened", "what happened?", "what hapened",
+            "next time", "sess",
+        ];
+        queries.map(|words| {
             OUTLINES_READ.set(0);
+            let before = entry_work_done()[EntryWork::Rank as usize];
             if words == "what" {
                 let mut changed = lookup.written_at(1).unwrap().clone();
                 changed.text = format!("{body}We left.").into();
@@ -2518,21 +2526,38 @@ fn common_session_headings_need_only_the_shown_rows() {
             let found = lookup.matches().unwrap();
             let title = words == "sess";
             assert_eq!(found.hits.len(), if title { size } else { 2 * size });
-            for at in [0, size / 2, size - 1] {
+            let (heading, name) = if words == "next time" {
+                (2, "Next time")
+            } else {
+                (1, "What happened")
+            };
+            let check = |row, hit| {
+                assert_eq!(found.hit(row), Some(hit), "{words}, row {row}");
+                assert_eq!(found.hits.row_of(hit), Some(row), "{words}, row {row}");
+            };
+            for at in 0..size {
                 if !title {
-                    assert_eq!(found.hit(at), Some(Hit::Heading(at, 1)));
+                    check(at, Hit::Heading(at, heading));
                 }
-                let row = if title { at } else { size + at };
-                assert_eq!(found.hit(row), Some(Hit::Written(at)));
+                check(if title { at } else { size + at }, Hit::Written(at));
             }
             let reads = OUTLINES_READ.get();
-            eprintln!("{size} sessions, {words} read {reads} outlines");
-            reads
+            let ranks = entry_work_done()[EntryWork::Rank as usize] - before;
+            eprintln!("{size} sessions, {words} read {reads} outlines and ranked {ranks} rows");
+            if !title {
+                let open = lookup.reading_file().unwrap();
+                assert_eq!(open.path, "Sessions/Session 1 - Landing.md", "{words}");
+                assert_eq!(open.heading.as_deref(), Some(name), "{words}");
+            }
+            (reads, ranks)
         })
     });
     assert!(
-        costs.iter().flatten().all(|&read| read <= RESULTS_LISTED),
-        "outlines read at 150 and 1,500 sessions: {costs:?}"
+        costs
+            .iter()
+            .flatten()
+            .all(|&(read, ranks)| read <= RESULTS_LISTED && ranks == 0),
+        "outlines read and individual ranks at 150 and 1,500 sessions: {costs:?}"
     );
 }
 

@@ -194,10 +194,13 @@ fn take_group(
     }
 }
 
-/// One or two ordinary words, with no numbers, quotes, punctuation or
-/// omitted words. Each other spelling is another form of the same phrase.
+/// One or two ordinary words remain after dropping small words and
+/// a final question mark. Both phrases still count when ranking names.
 fn plain_words(parts: &[Had], phrases: &[String]) -> bool {
-    let [phrase] = phrases else { return false };
+    let ([phrase] | [_, phrase]) = phrases else {
+        return false;
+    };
+    let phrase = phrase.strip_suffix('?').unwrap_or(phrase);
     matches!(parts, [_] | [_, _])
         && parts
             .iter()
@@ -521,23 +524,32 @@ impl Answer {
         left: &mut RoaringBitmap,
         ranks: &mut BTreeMap<Rank, RoaringBitmap>,
     ) {
-        if left.is_empty() {
-            return;
+        // Even a partial match of the full phrase beats the exact
+        // shorter phrase. Other forms stay with their own phrase.
+        for (at, phrase) in self.phrases.iter().enumerate() {
+            if left.is_empty() {
+                return;
+            }
+            let tier = 4 * at as u8;
+            let [exact, prefix, whole, inside] = names.ranks(phrase);
+            let other = self
+                .other_forms
+                .iter()
+                .filter_map(|(n, form)| (*n == at).then_some(form));
+            take_group(ranks, left, Rank::typed(tier), exact);
+            let alternate = other.clone().map(|form| names.exact(form)).union();
+            take_group(ranks, left, Rank::typed(tier + 1), prefix | alternate);
+            let forms = other.map(|form| names.word(form, true)).union();
+            take_group(
+                ranks,
+                left,
+                Rank::typed(tier + 2),
+                whole | forms | (&inside & flat),
+            );
+            take_group(ranks, left, Rank::typed(tier + 3), inside);
         }
-        let [exact, prefix, whole, inside] = names.ranks(&self.phrases[0]);
-        let other = self.other_forms.iter().map(|(_, form)| form);
-        take_group(ranks, left, Rank::typed(0), exact);
-        let alternate = other.clone().map(|form| names.exact(form)).union();
-        take_group(ranks, left, Rank::typed(1), prefix | alternate);
-        let forms = other.map(|form| names.word(form, true)).union();
-        take_group(
-            ranks,
-            left,
-            Rank::typed(2),
-            whole | forms | (&inside & flat),
-        );
-        take_group(ranks, left, Rank::typed(3), inside);
-        if self.parts.len() == 2 {
+        // A plain single word is already covered by the literal and its forms.
+        if !matches!(self.parts.as_slice(), [part] if self.phrases.last() == part.words.first()) {
             self.group_words(names, false, left, ranks);
         }
     }
@@ -758,6 +770,8 @@ mod tests {
 
     #[test]
     fn groups_keep_the_same_matches_and_ranks_as_reading_each_name() {
+        use crate::content::work::entry_work_done;
+
         let names = [
             "magic",
             "magic m",
@@ -817,6 +831,21 @@ mod tests {
             "mirror\tmagik",
             "magik [condition] m",
             "magic [mirror]",
+            "what happened",
+            "what happened?",
+            "happened",
+            "somewhat happened",
+            "happened\twhat happened yesterday",
+            "letter\nwhat happened",
+            "the wolves",
+            "the wolf",
+            "wolves",
+            "wolf",
+            "wolf\tthe wolves",
+            "winter of the wolf",
+            "the dire wolf",
+            "the magic mirror",
+            "magic of the mirror",
         ];
         let count = names.len() * 40;
         let line = |at: usize| names[at % names.len()];
@@ -865,6 +894,20 @@ mod tests {
                 "café m",
                 "marché café",
                 "wolff dire",
+                "what h",
+                "what happened",
+                "what happened?",
+                "what did the wolves say",
+                "what are the wolves?",
+                "wolves?",
+                "the wolves",
+                "the dire wolves",
+                "wolf and wolf",
+                "the magic m",
+                "the magic mirror",
+                "magic of the mirror",
+                "what is the mirror of magic?",
+                "where is the café",
             ];
             let suggested = [
                 "magci",
@@ -885,6 +928,10 @@ mod tests {
                 "wolf wlof",
                 "cafe m",
                 "café magci",
+                "what hapened",
+                "the magci m",
+                "where is the rivre gate?",
+                "the diee wolves",
             ];
             for query in as_typed.into_iter().chain(suggested) {
                 let typed = Asked::read(query);
@@ -940,11 +987,17 @@ mod tests {
                     read.lines.name_contains(query, &found),
                     "{query}"
                 );
+                let before = entry_work_done()[EntryWork::Rank as usize];
                 assert_eq!(indexed.ranks(&actual, found, &flat), ranks, "{query}");
                 assert_eq!(
                     headings.ranks(&actual, |at| name(at).to_owned()),
                     titles,
                     "{query}"
+                );
+                assert_eq!(
+                    entry_work_done()[EntryWork::Rank as usize] - before,
+                    0,
+                    "individual ranks for {query}"
                 );
             }
         }
