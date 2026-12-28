@@ -36,7 +36,7 @@ fn all_words(words: &str, refused: &BTreeMap<String, String>) -> String {
 }
 
 impl Source {
-    pub(super) fn observe(&mut self, loaded: &Loaded) -> bool {
+    fn observe(&mut self, loaded: &Loaded) -> bool {
         let before = self.unique_id;
         self.unique_id = before.and_then(|id| id.checked(loaded, self.file.0));
         self.unique_id != before
@@ -110,7 +110,7 @@ pub(super) struct Left {
 
 impl Left {
     /// A later deletion cannot turn a known copy into this draft's destination.
-    pub(super) fn observe(&mut self, loaded: &Loaded) {
+    fn observe(&mut self, loaded: &Loaded) {
         if self.source.observe(loaded) {
             self.written = false;
         }
@@ -215,6 +215,30 @@ impl WaitingSource {
 }
 
 impl Library {
+    /// A search for one draft can see a copy of another, even when the
+    /// editor keeps the old list on screen.
+    pub(super) fn observe_drafts(&mut self, loaded: &Loaded) {
+        for left in self.left_drafts.values_mut() {
+            left.observe(loaded);
+        }
+        for source in self.discarded_drafts.iter().filter_map(Weak::upgrade) {
+            source.borrow_mut().observe(loaded);
+        }
+        // Typing can overtake a load. A copy beside the open file counts.
+        // With no file at its path, follow_file must first resolve the move.
+        if self.dirty()
+            && let Some(note) = self.open_note()
+            && loaded.file(note.owner.key(), &note.path).is_some()
+            && let Some(id) = self.move_id()
+        {
+            let checked = id.checked(loaded, note.owner.key());
+            if checked != Some(id) {
+                self.draft_origin = entry::DraftOrigin::Checked(checked);
+                self.checkpoint = None;
+            }
+        }
+    }
+
     pub fn waiting_sources(drafts: &Drafts) -> impl Iterator<Item = WaitingSource> + '_ {
         pending_sources(drafts).map(|(slot, saved)| WaitingSource {
             slot,
@@ -550,7 +574,7 @@ impl Library {
         self.source = true;
         self.parsed.take();
         self.start_draft(source.words);
-        self.draft_origin = entry::DraftOrigin::Restored(source.unique_id);
+        self.draft_origin = entry::DraftOrigin::Checked(source.unique_id);
         self.set_disk(disk);
         self.fields.refused = source.refused;
     }

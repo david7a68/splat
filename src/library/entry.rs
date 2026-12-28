@@ -27,12 +27,19 @@ pub enum Then {
     SaveAgain,
 }
 
-/// A restored draft keeps its earlier restrictions even if a copy disappears.
+/// The editor keeps the identity it checked even if a copy disappears.
 #[derive(Default)]
 pub(super) enum DraftOrigin {
     #[default]
     Catalogue,
-    Restored(Option<MoveId>),
+    Checked(Option<MoveId>),
+}
+
+fn draft_id(note: &Note) -> Option<Uuid> {
+    note.entry
+        .as_ref()
+        .map(|entry| entry.id)
+        .or_else(|| note_id(&note.text))
 }
 
 /// Each campaign or package may have its own copy of a rule.
@@ -628,25 +635,19 @@ impl Library {
         }
     }
 
-    /// A restored draft can be listed beside its moved file. Use the identity
-    /// from before the move until the editor takes a new baseline.
+    /// The list can still show an earlier name of a file that moved.
     pub(super) fn move_id(&self) -> Option<MoveId> {
-        if let DraftOrigin::Restored(id) = self.draft_origin {
+        if let DraftOrigin::Checked(id) = self.draft_origin {
             return id;
         }
         let (loaded, at) = (self.loaded.as_ref()?, self.open?);
         let note = &loaded.notes[at];
-        let id = note
-            .entry
-            .as_ref()
-            .map(|entry| entry.id)
-            .or_else(|| note_id(&note.text))?;
-        MoveId::Unique(id).checked(loaded, note.owner.key())
+        MoveId::Unique(draft_id(note)?).checked(loaded, note.owner.key())
     }
 
     fn can_follow(&self, note: &Note) -> bool {
         // A file with no ID can return at its path.
-        self.move_id().is_some() || note.entry.is_none() && note_id(&note.text).is_none()
+        self.move_id().is_some() || draft_id(note).is_none()
     }
 
     /// The new load says where the file of the draft is now.
@@ -1096,9 +1097,13 @@ impl Library {
             .map(|before| (before.name.clone(), entry.name.clone()));
         let (id, package) = (old.owner.package_id(), entry.kind == "package");
         let text = self.draft.as_str().to_owned();
+        // A repair can give the file a new ID. An ordinary save keeps the last
+        // checked identity while the next list is still on its way.
+        if draft_id(old) != Some(entry.id) {
+            self.draft_origin = DraftOrigin::Catalogue;
+        }
         let check = self.rebase(at, Note::from_entry(entry, text, old.owner.clone()));
         self.fields.saved(self.draft.shared());
-        self.draft_origin = DraftOrigin::Catalogue;
         // A load that began before this write does not have it.
         self.stale |= self.pending.is_some();
         if package && let (Some(id), Some(note)) = (id, self.note(at)) {

@@ -523,8 +523,7 @@ fn a_draft_follows_its_file_to_one_place_only() {
     assert_eq!(fs::read_to_string(&moved).unwrap(), draft);
     assert_eq!(fs::read_to_string(&old).unwrap(), other);
 
-    // Both drafts stay open in turn, so no fresh list replaces the one from the restart.
-    for (from, to) in [("Grey.md", "Timber.md"), ("Timber.md", "Forest.md")] {
+    let renamed_at_restart = || {
         let mut bench = Bench::new(&["Bear", "Wolf"]);
         let bear = bench.draft("Bear.md", "In the den.");
         let wolf = bench.draft("Wolf.md", "In the woods.");
@@ -534,6 +533,11 @@ fn a_draft_follows_its_file_to_one_place_only() {
         });
         assert_eq!(bench.library.open_file(), Some(bench.file("Grey.md")));
         assert_eq!(bench.library.draft_text(), wolf);
+        (bench, bear, wolf)
+    };
+    // Both drafts stay open in turn, so no fresh list replaces the one from the restart.
+    for (from, to) in [("Grey.md", "Timber.md"), ("Timber.md", "Forest.md")] {
+        let (mut bench, bear, wolf) = renamed_at_restart();
         if from != "Grey.md" {
             fs::rename(bench.file("Grey.md"), bench.file(from)).unwrap();
             bench.watch();
@@ -553,6 +557,59 @@ fn a_draft_follows_its_file_to_one_place_only() {
         expected.insert(bench.file(to), wolf.into_bytes());
         assert_eq!(bench.files(), expected);
         assert_eq!(bench.library.open_file(), Some(bench.file(to)));
+        assert!(!bench.library.dirty());
+        bench.open("Bear.md");
+        assert_eq!(bench.library.draft_text(), bear);
+    }
+
+    // Type after Save, before Library can replace the list from the restart.
+    // Only a real second file at Grey can stop the draft following Timber.
+    for copy in [false, true] {
+        let (mut bench, bear, wolf) = renamed_at_restart();
+        let grey = bench.file("Grey.md");
+        let timber = bench.file("Timber.md");
+        let forest = bench.file("Forest.md");
+        fs::rename(&grey, &timber).unwrap();
+        bench.watch();
+        bench.library.save();
+        assert_eq!(bench.read("Timber.md"), wolf);
+        if copy {
+            fs::copy(&timber, &grey).unwrap();
+        }
+        let ready = bench.ctx.hold_next_answer();
+        bench.library.begin(&bench.ctx, &mut bench.campaigns, None);
+        assert!(bench.library.loading());
+        let more = format!("{wolf}\nNear the river.\n");
+        bench.library.edit_draft(&more);
+        assert!(ready());
+        bench.frame();
+        assert_eq!(bench.library.draft_text(), more);
+        if copy {
+            fs::remove_file(&timber).unwrap();
+        } else {
+            fs::rename(&timber, &forest).unwrap();
+        }
+        let mut expected = bench.files();
+        bench.library.save();
+        bench.frame();
+        if copy {
+            assert_eq!(bench.disk(), "missing", "Grey really was a copy");
+            assert_eq!(bench.files(), expected, "Grey must keep its own words");
+        } else {
+            assert_eq!(bench.disk(), "none", "Timber moved again after Save");
+        }
+        if bench.disk() == "missing" {
+            bench.library.keep_draft();
+            bench.frame();
+        }
+        let place = if copy { timber } else { forest };
+        expected.insert(place.clone(), more.into_bytes());
+        assert_eq!(
+            bench.files(),
+            expected,
+            "one destination after Save, copy = {copy}"
+        );
+        assert_eq!(bench.library.open_file(), Some(place));
         assert!(!bench.library.dirty());
         bench.open("Bear.md");
         assert_eq!(bench.library.draft_text(), bear);
@@ -1009,6 +1066,69 @@ fn a_discarded_draft_goes_back_to_its_own_entry() {
         bench.frame();
         assert_eq!(bench.files(), expected);
         assert!(!bench.library.dirty());
+    }
+
+    // A scan finds the moved Birch while both Ash and its copy are present.
+    // The next list that the DM sees has only Grove.
+    for discard in [true, false] {
+        let mut bench = Bench::new(&["Ash", "Birch"]);
+        let ash = bench.file("Ash.md");
+        let grove = bench.file("Grove.md");
+        let original = bench.read("Ash.md") + "\nLeave at dawn.\n";
+        bench.write("Ash.md", &original);
+        bench.watch();
+        bench.open("Ash.md");
+        bench.library.set_source(true);
+        let words = original.replace("Leave at dawn.", "Leave at dusk.");
+        bench.library.edit_draft(&words);
+        if discard {
+            bench.library.discard();
+        }
+        let birch = bench.draft("Birch.md", "Only for Birch.");
+        let mut drafts = Drafts::new(Some(bench.campaign.id));
+        bench.library.recover(&mut drafts, &bench.campaigns);
+        fs::copy(&ash, &grove).unwrap();
+        if !discard {
+            bench.write("Bad.md", NOT_TEXT);
+        }
+        fs::rename(bench.file("Birch.md"), bench.file("Willow.md")).unwrap();
+        bench.watch();
+        assert_eq!(bench.library.open_file(), Some(bench.file("Willow.md")));
+        assert_eq!(bench.library.draft_text(), birch);
+        assert_eq!(bench.read("Grove.md"), original);
+        fs::remove_file(&ash).unwrap();
+        bench.library.save();
+        bench.frame();
+        assert_eq!(bench.read("Willow.md"), birch);
+        let mut files = bench.files();
+        if discard {
+            assert_eq!(bench.undo("Undo discard of Ash"), None);
+        } else {
+            restart(&mut bench, &mut drafts, |_| {});
+            let left = bench.library.left_drafts().next().unwrap().0.clone();
+            bench.library.open_left(&left);
+            bench.frame();
+        }
+        assert_eq!(bench.library.draft_text(), words);
+        assert_eq!(bench.files(), files, "opening Ash writes nothing");
+        assert_eq!(
+            bench.disk(),
+            "missing",
+            "the scan saw both files, discard = {discard}"
+        );
+        assert_eq!(bench.library.open_file(), Some(ash.clone()));
+        bench.library.save();
+        bench.frame();
+        assert_eq!(
+            bench.read("Grove.md").lines().last(),
+            Some("Leave at dawn."),
+            "Save must leave the last copy of this sentence in Grove"
+        );
+        assert!(!ash.exists(), "only Save my draft again may recreate Ash");
+        bench.library.keep_draft();
+        bench.frame();
+        files.insert(ash, words.into_bytes());
+        assert_eq!(bench.files(), files, "restore only Ash");
     }
 }
 
