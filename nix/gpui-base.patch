@@ -288,7 +288,7 @@
  homepage = "https://gpui-kit.com"
  documentation = "https://docs.rs/gpui-base"
 -version = "0.13.0"
-+version = "0.13.0+splat.2"
++version = "0.13.0+splat.6"
  publish = true
  edition.workspace = true
 --- a/crates/assets/build.rs
@@ -386,3 +386,312 @@
 +version = "0.13.0+splat.1"
  publish = true
  edition.workspace = true
+--- a/crates/base/src/input/editor/display_map/text_wrapper.rs
++++ b/crates/base/src/input/editor/display_map/text_wrapper.rs
+@@ -544,6 +544,8 @@
+     width_measurements: Rc<std::cell::RefCell<WidthMeasurements>>,
+     /// Bumped whenever the lines are wrapped again.
+     version: usize,
++    #[cfg(feature = "layout-counts")]
++    pub(crate) rewrapped_lines: usize,
+     /// Whether the font measures printable ASCII by lookup; `None` until first needed.
+     monospace: Option<Option<Rc<MonospaceWidths>>>,
+     scratch: WrapScratch,
+@@ -569,6 +571,8 @@
+             font_spans: Rc::from([]),
+             width_measurements: Rc::default(),
+             version: 0,
++            #[cfg(feature = "layout-counts")]
++            rewrapped_lines: 0,
+             monospace: None,
+             scratch: WrapScratch::default(),
+             char_widths: CharWidths::default(),
+@@ -1270,6 +1274,10 @@
+                     continue;
+                 }
+             }
++            #[cfg(feature = "layout-counts")]
++            {
++                self.rewrapped_lines += 1;
++            }
+             let mut wrapped_lines = SmallVec::<[Range<usize>; 1]>::new();
+             let mut prev_boundary_ix = 0;
+             let mut indent_chars = 0;
+--- a/crates/base/src/input/editor/display_map/display_map.rs
++++ b/crates/base/src/input/editor/display_map/display_map.rs
+@@ -616,6 +616,12 @@
+         self.wrap_map.wrap_row_count()
+     }
+
++    /// Total logical lines wrapped by this input, excluding reused lines.
++    #[cfg(feature = "layout-counts")]
++    pub fn rewrapped_lines(&self) -> usize {
++        self.wrap_map.wrapper().rewrapped_lines
++    }
++
+     /// Get the buffer line count (logical lines)
+     #[inline]
+     pub fn buffer_line_count(&self) -> usize {
+--- a/crates/base/Cargo.toml
++++ b/crates/base/Cargo.toml
+@@ -25,6 +25,7 @@
+ harness = false
+
+ [features]
++layout-counts = []
+ default = ["gpui-pre"]
+ # The default engine, Zed's GPUI through the `gpui-pre` crates. Turn default
+ # features off and enable `gpui-fast` instead to build without it.
+--- a/crates/base/src/input/base/state.rs
++++ b/crates/base/src/input/base/state.rs
+@@ -1410,12 +1410,22 @@
+         cx: &mut Context<Self>,
+     ) {
+         let content = value.into();
++        self.reset_value(cx, |this, cx| {
++            this.replace_text(content.text().clone(), window, cx);
++            this.install_tokens(content);
++        });
++    }
++
++    fn reset_value(
++        &mut self,
++        cx: &mut Context<Self>,
++        write: impl FnOnce(&mut Self, &mut Context<Self>),
++    ) {
+         self.inline_tokens = None;
+         self.undo_manager.set_ignoring(true);
+         self.emit_events = false;
+-        self.replace_text(content.text().clone(), window, cx);
++        write(self, cx);
+         self.ime_original_text = None;
+-        self.install_tokens(content);
+         self.undo_manager.set_ignoring(false);
+         self.emit_events = true;
+
+@@ -15125,6 +15135,23 @@
+
+ /// Methods that only ordinary multi-line text offers.
+ impl InputBaseState<crate::input::TextareaMode> {
++    /// As `set_value` for plain text, but only replace a UTF-8 byte range.
++    /// Keep the wrapping of unchanged lines. The caller restores its own selection.
++    pub fn set_value_in(
++        &mut self,
++        range: Range<usize>,
++        text: &str,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        self.reset_value(cx, |this, cx| {
++            let range = this.range_to_utf16(&range);
++            this.with_edits_allowed(|this| {
++                this.replace_text_in_range_silent(Some(range), text, window, cx);
++            });
++        });
++    }
++
+     /// Create a multi-line text state.
+     ///
+     /// Being multi-line is carried by the mode, not by the layout, so the
+--- a/crates/base/src/input/base/element.rs
++++ b/crates/base/src/input/base/element.rs
+@@ -253,6 +253,13 @@
+ }
+
+ impl<M: InputModeKind> InputBaseState<M> {
++    fn scrolls_with_page(&self) -> bool {
++        self.mode.is_auto_grow()
++            && self.mode.max_rows() == usize::MAX
++            && !self.masked
++            && !self.tokens_visible()
++    }
++
+     /// Give soft wrap the ranges that decorations draw in another family, weight or style than the
+     /// font, so that a bold run wraps where it is drawn instead of running past the edge.
+     /// Worked out again only when the text or the decorations changed.
+@@ -1942,14 +1949,14 @@
+     /// Returns
+     ///
+     /// - visible_range: The visible range is based on unwrapped lines (Zero based).
+-    /// - visible_buffer_lines: Indices of non-hidden buffer lines within the visible range.
++    /// - visible_buffer_lines: Non-hidden lines to shape, including the caret on a scrolling page.
+     /// - visible_top: The top position of the first visible line in the scroll viewport.
+     /// - visible_display_rows: The display rows in the viewport.
+     fn calculate_visible_range(
+         &self,
+         state: &InputBaseState<M>,
+         line_height: Pixels,
+-        input_height: Pixels,
++        clip: Range<Pixels>,
+         scroll_top_f64: f64,
+     ) -> (Range<usize>, Vec<usize>, usize, Pixels, Range<usize>) {
+         // Add extra rows to avoid showing empty space when scroll to bottom.
+@@ -1966,8 +1973,9 @@
+
+         // Display rows are uniformly `line_height` tall, so the visible window maps
+         // directly to a display-row range in `f64` without losing precision past 2^24 px.
+-        let viewport_top = (-scroll_top_f64).max(0.0);
+-        let viewport_bottom = viewport_top + f64::from(f32::from(input_height));
++        let edge = |y: Pixels| (-scroll_top_f64).max(0.0) + f64::from(f32::from(y));
++        let viewport_top = edge(clip.start);
++        let viewport_bottom = edge(clip.end);
+         let line_height_f64 = f64::from(f32::from(line_height));
+         let first_display =
+             ((viewport_top / line_height_f64).floor() as usize).min(display_count - 1);
+@@ -1977,8 +1985,18 @@
+         let start_line = state.display_map.display_row_to_buffer_line(first_display);
+         let end_line = state.display_map.display_row_to_buffer_line(last_display);
+
+-        // Viewport-local y of the top of the first visible buffer line, above
+-        // the spacers standing above it.
++        let visible_range = start_line..(end_line + 1 + extra_rows).min(buffer_line_count);
++        // The page scrolls independently of the caret. Up and Down still need the
++        // caret and its two neighbours after the wheel has taken them out of view.
++        let caret = if state.scrolls_with_page() {
++            let at = state.text.offset_to_point(state.cursor()).row;
++            at.saturating_sub(1)..(at + 2).min(buffer_line_count)
++        } else {
++            start_line..start_line
++        };
++
++        // Viewport-local y of the first line, above the spacers standing above it.
++        let start_line = start_line.min(caret.start);
+         let anchor_display_row = match state
+             .display_map
+             .buffer_line_to_display_row_range(start_line)
+@@ -1992,11 +2010,11 @@
+         let visible_top =
+             px(((anchor_display_row as f64) * line_height_f64 + scroll_top_f64) as f32);
+
+-        let visible_range = start_line..(end_line + 1 + extra_rows).min(buffer_line_count);
+-
+-        // Collect non-hidden buffer lines within the visible range
+-        let mut visible_buffer_lines = Vec::with_capacity(visible_range.len());
+-        for ix in visible_range.clone() {
++        let rows = (caret.start..caret.end.min(visible_range.start))
++            .chain(visible_range.clone())
++            .chain(caret.start.max(visible_range.end)..caret.end);
++        let mut visible_buffer_lines = Vec::with_capacity(rows.size_hint().0);
++        for ix in rows {
+             if state.display_map.visible_wrap_row_count_for_buffer_line(ix) > 0 {
+                 visible_buffer_lines.push(ix);
+             }
+@@ -2900,7 +2918,7 @@
+             .deferred_scroll_y_f64
+             .unwrap_or_else(|| state.effective_scroll_y_f64());
+         let (visible, _, _, _, _) =
+-            self.calculate_visible_range(state, line_height, viewport, scroll_y);
++            self.calculate_visible_range(state, line_height, px(0.)..viewport, scroll_y);
+         let start = state.text.line_start_offset(visible.start);
+         let end = state.text.line_end_offset(visible.end.saturating_sub(1));
+         let spans = state.token_spans();
+@@ -3360,7 +3378,16 @@
+             state.editor_style.muted_foreground
+         };
+
++        let caret = state.scrolls_with_page().then(|| {
++            state.display_map
++                .offset_to_display_row(state.cursor(), state.cursor_line_end_affinity)
++        });
+         for (vi, &buffer_line) in last_layout.visible_buffer_lines.iter().enumerate() {
++            if caret.is_some() {
++                // Decorations on a page span the gap in its laid-out lines.
++                run_offset = last_layout.visible_line_byte_offsets[vi]
++                    - last_layout.visible_range_offset.start;
++            }
+             // Shape only the visible window of a long monospace line. Lines carrying inlay
+             // hints take the regular path, which places the hints between fragments.
+             let has_inlays = !inlays.is_empty() && {
+@@ -3440,9 +3467,10 @@
+             let line_start = display_text.line_start_offset(buffer_line);
+
+             for (row, range) in line_item.wrapped_lines.iter().enumerate() {
+-                let near_viewport = row == 0
+-                    || first_display_row
+-                        .is_none_or(|first| shaped_display_rows.contains(&(first + row)));
++                let near_viewport = row == 0 || first_display_row.is_none_or(|first| {
++                    shaped_display_rows.contains(&(first + row))
++                        || caret.is_some_and(|at| at.abs_diff(first + row) <= 1)
++                });
+                 if !near_viewport {
+                     wrapped_lines.push(InputLine::unshaped(range.len()));
+                     continue;
+@@ -4179,6 +4207,16 @@
+             self.resolve_vertical_scroll_f64(bounds.size, line_height, window, cx);
+         let state = self.state.read(cx);
+
++        // An unbounded text area occupies its whole document. The enclosing
++        // page clips it, so use that page's height to choose which lines to shape.
++        let page = state.scrolls_with_page();
++        let clip = if page {
++            let mask = window.content_mask().bounds;
++            let y = |y: Pixels| (y - bounds.top()).clamp(px(0.), bounds.size.height);
++            y(mask.top() - line_height)..y(mask.bottom())
++        } else {
++            px(0.)..bounds.size.height
++        };
+         let (
+             visible_range,
+             visible_buffer_lines,
+@@ -4188,10 +4226,20 @@
+         ) = self.calculate_visible_range(
+             &state,
+             line_height,
+-            bounds.size.height,
++            clip,
+             resolved_scroll_y_f64,
+         );
+-        let spacer_rows = if state.display_map.spacer_row_count() > 0 {
++        let spacer_rows = if page && visible_buffer_lines.len() > visible_range.len() {
++            // One spacer stands for all the rows skipped between caret and page.
++            let mut spacers = vec![(0, 0); visible_buffer_lines.len()];
++            for (ix, pair) in visible_buffer_lines.windows(2).enumerate() {
++                if pair[1] > pair[0] + 1 {
++                    let row = |line| state.display_map.buffer_line_to_display_row(line);
++                    spacers[ix].1 = row(pair[1]) - row(pair[0] + 1);
++                }
++            }
++            spacers
++        } else if state.display_map.spacer_row_count() > 0 {
+             visible_buffer_lines
+                 .iter()
+                 .map(|&line| state.display_map.spacer_rows_beside(line))
+@@ -4209,10 +4257,14 @@
+                     .collect(),
+                 _ => Vec::new(),
+             };
+-        let visible_start_offset = state.text.line_start_offset(visible_range.start);
+-        let visible_end_offset = state
+-            .text
+-            .line_end_offset(visible_range.end.saturating_sub(1));
++        let mut first = visible_range.start;
++        let mut last = visible_range.end.saturating_sub(1);
++        if page {
++            first = visible_buffer_lines.first().copied().unwrap_or(first);
++            last = visible_buffer_lines.last().copied().unwrap_or(last);
++        }
++        let visible_start_offset = state.text.line_start_offset(first);
++        let visible_end_offset = state.text.line_end_offset(last);
+
+         let highlight_styles = self.highlight_lines(
+             &visible_buffer_lines,
+@@ -4273,8 +4325,9 @@
+             content_width: bounds.size.width,
+         };
+
++        let run_start = if page { visible_start_offset } else { 0 };
+         let run = TextRun {
+-            len: display_text.len(),
++            len: display_text.len() - run_start,
+             font: style.font(),
+             color: text_color,
+             background_color: None,
+@@ -4320,7 +4373,7 @@
+         } else {
+             split_run_for_ime_underline(
+                 run,
+-                0..display_text.len(),
++                run_start..display_text.len(),
+                 ime_marked_range,
+                 marked_run.underline,
+             )

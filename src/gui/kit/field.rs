@@ -1294,6 +1294,13 @@ pub(super) struct AreaLines {
 }
 
 impl AreaLines {
+    /// The wrap map knows the row even when the page has not drawn it yet.
+    pub fn top(input: &TextareaState, at: usize) -> Option<gpui::Pixels> {
+        let map = input.display_map();
+        let row = map.offset_to_display_row(at.min(map.text().len()), false);
+        Some(input.input_bounds().top() + input.line_height()? * row as f32)
+    }
+
     pub fn visible(
         input: &TextareaState,
         clip: gpui::Bounds<gpui::Pixels>,
@@ -1327,7 +1334,12 @@ impl AreaLines {
         range: &Range<usize>,
         mut mark: impl FnMut(gpui::Bounds<gpui::Pixels>),
     ) {
-        let Some(mut part) = input.range_to_bounds(range) else {
+        // A passage can run across the view with one or both ends off screen.
+        let range = range.start.max(self.shown.start)..range.end.min(self.shown.end);
+        if range.is_empty() {
+            return;
+        }
+        let Some(mut part) = input.range_to_bounds(&range) else {
             return;
         };
         let end = part.bottom_right();

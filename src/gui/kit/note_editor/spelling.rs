@@ -79,10 +79,7 @@ impl NoteState {
         };
         let missing = colors().result.warning;
         for range in &self.missing {
-            let shown = range.start.max(lines.shown.start)..range.end.min(lines.shown.end);
-            if !shown.is_empty() {
-                lines.each(input, &shown, |part| dots(part, missing, window));
-            }
+            lines.each(input, range, |part| dots(part, missing, window));
         }
         // The word at the caret is not finished while the DM types it.
         let caret = model.typing().then(|| view.selection.head.get());

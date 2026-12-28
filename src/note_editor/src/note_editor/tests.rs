@@ -1076,6 +1076,25 @@ fn the_seat_widens_and_settles() {
     assert!(model.widen(Toward::Start) && open(&model) == "Two.\n- [ ] Feed");
     model.settle();
     assert_eq!(open(&model), "Feed");
+    // The last empty line continues ordinary prose only, within this view of the note.
+    for (body, expected) in [
+        ("One.\nTwo.\n", "One.\nTwo.\n"),
+        ("One.\n\n", "\n"),
+        ("# One\n", ""),
+        ("- One\n", ""),
+        ("- One\n\n  Two.\n", ""),
+        ("> Two.\n", ""),
+        ("~~~\nTwo.\n~~~\n", ""),
+        ("A|B\n---|---\na|b\n", ""),
+    ] {
+        let mut model = NoteModel::new(body);
+        model.set_selection(model.caret(body.len()));
+        assert_eq!(open(&model), expected, "{body:?}");
+    }
+    let body = "Above.\n";
+    let mut model = NoteModel::new(body).with_part(PartRule::ToTheEnd(str::len));
+    model.set_selection(model.caret(body.len()));
+    assert_eq!(open(&model), "");
 }
 
 /// The title lines that the page shows in its own head are only in Source.

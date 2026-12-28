@@ -2342,7 +2342,7 @@ dependencies = [
 
 [[package]]
 name = "gpui-base"
-version = "0.13.0+splat.2"
+version = "0.13.0+splat.6"
 dependencies = [
  "aho-corasick",
  "anyhow",

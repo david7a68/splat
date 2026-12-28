@@ -44,12 +44,9 @@ impl Input {
             return;
         };
         for (range, color) in &self.grounds {
-            let shown = range.start.max(lines.shown.start)..range.end.min(lines.shown.end);
-            if !shown.is_empty() {
-                lines.each(input, &shown, |part| {
-                    window.paint_quad(word_ground(part, *color));
-                });
-            }
+            lines.each(input, range, |part| {
+                window.paint_quad(word_ground(part, *color));
+            });
         }
     }
 
@@ -82,9 +79,7 @@ impl Input {
         if self.cell.is_some() || !self.range.contains(&at) {
             return None;
         }
-        let here = self.local(at);
-        let bounds = self.editor.read(cx).range_to_bounds(&(here..here))?;
-        Some(bounds.top())
+        AreaLines::top(self.editor.read(cx), self.local(at))
     }
 
     pub(crate) fn tint(
