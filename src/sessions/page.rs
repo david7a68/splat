@@ -25,7 +25,7 @@ use splat_content_ui::note_draft::BackupRevision;
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Joining, Snapshot};
 use splat_content_ui::requests::{Ask, LINK_INDEX};
 pub use splat_content_ui::session_notes::FolderFault;
-use splat_session_records::encounters::PlannedGroups;
+use splat_session_records::encounters::{PlannedGroups, PlannedIn};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
@@ -211,6 +211,7 @@ pub struct Sessions {
     pub(super) folder_saved: bool,
     folder_files: Option<Result<StorageCount, String>>,
     folder_read: super::folder_read::SessionFolder,
+    no_plans: design::memo::Revised<PlannedIn>,
     notes: design::memo::Revised<Vec<Note>>,
     notes_revision: u64,
     ids: design::memo::Memo<design::memo::Revision, Arc<HashMap<Uuid, usize>>>,
@@ -407,7 +408,7 @@ impl Sessions {
             self.last_scan = Some(now);
             self.scan_folder();
             if let (Some(campaign), Some(folder)) = (&self.campaign, &self.folder)
-                && matches!(self.folder_error, None | Some(FolderFault::NotSaved(_)))
+                && !self.folder_read_failed()
                 && let Some(index) = ctx.get(LINK_INDEX)
                 && let Some(templates) = &self.templates
             {
@@ -560,9 +561,7 @@ impl Sessions {
                 false => FolderFault::Missing(folder),
             });
             // Only this campaign and folder can keep their last rows through a failed read.
-            if same {
-                self.folder_read.forget_plans();
-            } else {
+            if !same {
                 self.forget_folder_read();
             }
             return;
@@ -703,10 +702,13 @@ impl Sessions {
         self.follow_own_write();
     }
 
-    pub fn folder_missing(&self) -> bool {
+    fn folder_read_failed(&self) -> bool {
         use FolderFault::{CannotRead, Missing};
         matches!(self.folder_error, Some(Missing(_) | CannotRead(_)))
-            || self.folder.as_ref().is_some_and(|folder| !folder.is_dir())
+    }
+
+    pub fn folder_missing(&self) -> bool {
+        self.folder_read_failed() || self.folder.as_ref().is_some_and(|folder| !folder.is_dir())
     }
 
     /// The folder of the sessions is not there, or Splat cannot list it.
@@ -746,8 +748,13 @@ impl Sessions {
         self.scan_warnings(self.folder_read.unlisted())
     }
 
-    pub fn planned(&self) -> &design::memo::Revised<splat_session_records::encounters::PlannedIn> {
-        self.folder_read.planned()
+    /// Hide the last scan's plans on failure. An unchanged folder keeps that scan on retry.
+    pub fn planned(&self) -> &design::memo::Revised<PlannedIn> {
+        if self.folder_read_failed() {
+            &self.no_plans
+        } else {
+            self.folder_read.planned()
+        }
     }
 
     pub fn gv_note_of(&mut self, id: Uuid) -> Option<&Note> {

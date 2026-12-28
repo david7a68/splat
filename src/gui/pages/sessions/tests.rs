@@ -4810,7 +4810,7 @@ fn a_folder_read_error_never_substitutes_default_templates() {
     assert_eq!(std::fs::read_to_string(file).unwrap(), source);
 }
 
-fn folder_mode(folder: &std::path::Path, mode: u32) {
+pub(crate) fn folder_mode(folder: &std::path::Path, mode: u32) {
     let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
     std::fs::set_permissions(folder, mode).unwrap();
 }

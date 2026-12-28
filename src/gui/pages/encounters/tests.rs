@@ -1216,6 +1216,8 @@ fn a_file_with_another_fight_keeps_its_own_state() {
 /// The acts of a row: what takes the place of a deleted one, its name and its plan.
 #[test]
 fn a_row_is_deleted_renamed_and_planned() {
+    use crate::gui::pages::sessions::tests::folder_mode;
+
     let mut shell = Shell::new("encounter-row-acts", Seed::Plain);
     let campaign = shell.campaign();
     let note = |name: &str| format!("Encounters/{name}.md");
@@ -1354,6 +1356,29 @@ fn a_row_is_deleted_renamed_and_planned() {
         row.unwrap().sessions.contains("Session 8")
     };
     assert!(planned(&mut shell, "Burned Mill"));
+
+    // One missed folder listing hides the plan until the next good scan.
+    let folder = session.parent().unwrap();
+    let before = std::fs::read(&session).unwrap();
+    shell.capture_step("encounter-row-acts__plan-before");
+    folder_mode(folder, 0o300);
+    shell.focus_window_again();
+    shell.capture_step("encounter-row-acts__plan-denied");
+    folder_mode(folder, 0o700);
+    assert!(shell.read_app(|app| app.sessions.folder_missing()));
+    assert!(!planned(&mut shell, "Burned Mill"));
+    shell.expect_no_target("Session 8", "a stale plan has no link");
+    shell.focus_window_again();
+    shell.capture_step("encounter-row-acts__plan-restored");
+    assert!(shell.read_app(|app| app.sessions.folder_fault().is_none()));
+    assert!(planned(&mut shell, "Burned Mill"));
+    shell.expect_contains("Next session");
+    shell.expect_unclipped("Session 8");
+    shell.press("f5");
+    shell.capture_step("encounter-row-acts__plan-retry");
+    assert!(planned(&mut shell, "Burned Mill"));
+    assert_eq!(std::fs::read(&session).unwrap(), before);
+
     // Four more plans say the old name, one in each form of a link. The last link leads elsewhere.
     let id = splat_content::content::file_id(&renamed).whole().unwrap();
     let more = [
