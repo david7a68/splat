@@ -2,9 +2,9 @@
 use crate::{
     campaigns::Campaigns,
     content_workspace::{
-        CampaignDocument, Catalogue, CatalogueChange, CatalogueRead, ChoiceWrite, Closure,
-        Dependencies, EntryRef, ModuleIndex, PackageSelection, Selection, choice_changed,
-        folder_faults,
+        CampaignDocument, CampaignRead, CampaignReadError, Catalogue, CatalogueChange,
+        CatalogueRead, ChoiceWrite, Closure, Dependencies, EntryRef, ModuleIndex, PackageSelection,
+        Selection, choice_changed, folder_faults,
     },
     design::{self, HasUndo, ResultOrder, count, reader::human_label},
     library::presentation::Section,
@@ -165,8 +165,8 @@ pub fn load_snapshot(
     campaign: &Campaign,
     modules: &[Module],
     unregistered: &[Module],
-) -> Result<Snapshot, String> {
-    let (file, catalogue) = Catalogue::load_with_document(modules, campaign)?;
+) -> Result<Snapshot, CampaignReadError> {
+    let (file, catalogue) = CampaignRead::new(modules, campaign)?.build()?;
     let mut snapshot = Snapshot::new(file, catalogue);
     for choice in &snapshot.file.selections {
         let known = modules.iter().chain(unregistered);
@@ -572,11 +572,11 @@ pub struct CampaignContent {
     pub choices_written: bool,
     pasts: HashMap<String, Past>,
     active: Option<Campaign>,
-    pending: Option<CatalogueRead<Snapshot>>,
+    pending: Option<CatalogueRead<Snapshot, CampaignReadError>>,
     snapshot: Option<Snapshot>,
     /// The registered packages of the last reading. Every page can change them.
     modules: Vec<Module>,
-    error: Option<String>,
+    error: Option<CampaignReadError>,
     refresh_pending: bool,
     undo_apply: Option<(ResultOrder, Applied)>,
     editor: Editor,
@@ -630,7 +630,10 @@ impl CampaignContent {
         };
         let loaded = match pending.answer.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return,
-            loaded => loaded.unwrap_or_else(|_| Err("Loading stopped. Try again.".into())),
+            Err(mpsc::TryRecvError::Disconnected) => Err(CampaignReadError::Unreadable(
+                "Loading stopped. Try again.".into(),
+            )),
+            Ok(result) => result,
         };
         let source = loaded.as_ref().ok().map(|s| s.catalogue.source());
         if pending.stale(source.as_ref()) {
@@ -664,8 +667,8 @@ impl CampaignContent {
         self.snapshot.is_some()
     }
 
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+    pub fn error(&self) -> Option<&CampaignReadError> {
+        self.error.as_ref()
     }
 
     pub fn refresh_destination(&mut self) {

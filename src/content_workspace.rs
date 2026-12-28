@@ -1332,13 +1332,13 @@ impl CampaignDocument {
 
 /// A reader can already be working on the catalogue that Lookup just published.
 /// Check that particular reply before asking for another walk of the folders.
-pub struct CatalogueRead<T> {
-    pub answer: mpsc::Receiver<Result<T, String>>,
+pub struct CatalogueRead<T, E = String> {
+    pub answer: mpsc::Receiver<Result<T, E>>,
     required: Option<CatalogueChange>,
 }
 
-impl<T> CatalogueRead<T> {
-    pub fn new(answer: mpsc::Receiver<Result<T, String>>) -> Self {
+impl<T, E> CatalogueRead<T, E> {
+    pub fn new(answer: mpsc::Receiver<Result<T, E>>) -> Self {
         Self {
             answer,
             required: None,
@@ -1378,9 +1378,9 @@ pub struct CampaignRead<'a> {
 }
 
 impl<'a> CampaignRead<'a> {
-    pub fn new(modules: &'a [Module], campaign: &'a Campaign) -> Result<Self, String> {
+    pub fn new(modules: &'a [Module], campaign: &'a Campaign) -> Result<Self, CampaignReadError> {
         let own = campaign.read_folder()?;
-        let document = CampaignDocument::from_folder(campaign, &own)?;
+        let document = CampaignDocument::read_in(campaign, &own)?;
         let packages = modules
             .iter()
             .map(|m| content::read_folder(&m.path))
@@ -2470,10 +2470,14 @@ pub struct CampaignDocument {
     pub selections: Vec<PackageSelection>,
 }
 
-pub(crate) enum CampaignReadError {
+#[derive(Debug)]
+pub enum CampaignReadError {
     Absent,
+    /// A plain note or another entry occupies the default path.
+    Occupied,
     Replaced(String),
     Unreadable(String),
+    Repair(content::Diagnostic),
 }
 
 impl From<String> for CampaignReadError {
@@ -2482,15 +2486,33 @@ impl From<String> for CampaignReadError {
     }
 }
 
+impl From<CampaignReadError> for String {
+    fn from(error: CampaignReadError) -> Self {
+        error.message().to_owned()
+    }
+}
+
 impl CampaignReadError {
     const MISSING: &str =
         "Campaign.md is missing. Write Campaign.md again, or restore it from a backup.";
 
-    pub(crate) fn message(&self) -> &str {
+    pub fn message(&self) -> &str {
         match self {
-            Self::Absent => Self::MISSING,
+            Self::Absent | Self::Occupied => Self::MISSING,
             Self::Replaced(why) | Self::Unreadable(why) => why,
+            Self::Repair(error) => &error.message,
         }
+    }
+
+    pub fn repair(&self) -> Option<&content::Diagnostic> {
+        match self {
+            Self::Repair(error) => Some(error),
+            _ => None,
+        }
+    }
+
+    pub fn missing(&self) -> bool {
+        matches!(self, Self::Absent | Self::Occupied)
     }
 }
 
@@ -2688,7 +2710,7 @@ impl CampaignDocument {
         campaign: &Campaign,
         folder: &content::Folder,
     ) -> Result<Self, String> {
-        Self::read_in(campaign, folder).map_err(|why| why.message().to_owned())
+        Self::read_in(campaign, folder).map_err(Into::into)
     }
 
     /// A folder of ordinary notes can have no campaign settings. A failed read is different.
@@ -2696,10 +2718,17 @@ impl CampaignDocument {
         campaign: &Campaign,
         folder: &content::Folder,
     ) -> Result<Self, CampaignReadError> {
-        let Some(manifest) = campaign_manifest_in(folder, Some(campaign.id))? else {
+        let fault = |message| match folder.campaign_to_repair(campaign.id) {
+            Some(path) => CampaignReadError::Repair(content::Diagnostic {
+                path: path.into(),
+                message,
+            }),
+            None => CampaignReadError::Unreadable(message),
+        };
+        let Some(manifest) = campaign_manifest_in(folder, Some(campaign.id)).map_err(fault)? else {
             // Sync can leave the campaign file empty. That is not an unset preference.
             if folder.is_plain_note("Campaign.md") || folder.note("Campaign.md").is_some() {
-                return Err(CampaignReadError::MISSING.to_owned().into());
+                return Err(CampaignReadError::Occupied);
             }
             return Err(CampaignReadError::Absent);
         };
@@ -2713,7 +2742,7 @@ impl CampaignDocument {
                 manifest.id,
             )));
         }
-        Self::read(campaign, &manifest.path).map_err(Into::into)
+        Self::read(campaign, &manifest.path).map_err(fault)
     }
 
     /// Read the file again, and no other file of the folder.

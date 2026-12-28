@@ -164,6 +164,7 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     shell.expect_campaign_content();
     shell.expect_contains("Admin/Campaign.md");
     shell.expect_unclipped("Try again");
+    shell.expect_no_target("id:content-repair", "this file has no campaign ID");
     fs::write(&admin, original).unwrap();
     shell.click("Try again");
     shell.expect_campaign_content();
@@ -187,12 +188,17 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     shell.expect_contains("Quiet Harbor.md");
     assert!(!shell.shows_text("Campaign.md missing"));
     shell.expect_no_target("Choose the new folder…", "the file needs repair");
-    shell.click_through(&["Campaign", "Link and folder"]);
+    shell.click("Campaign");
+    shell.click("Packages");
+    shell.expect_campaign_content();
+    shell.expect_unclipped("Repair Quiet Harbor.md in Library");
+    shell.capture_step("campaign-admin__04b-renamed-repair");
+    shell.click("Link and folder");
     shell.capture_step("campaign-admin__05-renamed-link");
     shell.expect_contains("Quiet Harbor.md");
     assert!(!shell.shows_text("Campaign.md missing"));
     shell.expect_no_target("Choose the new folder…", "the file needs repair");
-    fs::write(&renamed, valid).unwrap();
+    fs::write(&renamed, &valid).unwrap();
     shell.focus_window_again();
     shell.expect_words("Folder available");
     shell.click("id:nav-settings");
@@ -214,6 +220,102 @@ fn a_damaged_campaign_id_in_a_subfolder_is_not_a_missing_file() {
     assert_eq!(retained, None, "the campaign error after Try again");
     assert!(!shell.has_text(|words| words.contains("Quiet Harbor.md")));
     assert!(shell.read_app(|app| app.sessions.note_folder().is_some()));
+
+    repair_renamed_campaign(shell, &valid);
+}
+
+fn repair_renamed_campaign(mut shell: Shell, valid: &str) {
+    use std::fs;
+
+    let root = shell.campaign().path;
+    let renamed = root.join("Quiet Harbor.md");
+    let unrelated = root.join("Campaign.md");
+    let item = crate::library::note_text("A lantern", "item", None);
+    fs::write(&unrelated, &item).unwrap();
+    shell.click("Packages");
+
+    let copy = root.join("Copy.md");
+    fs::write(&copy, valid).unwrap();
+    let no_repair = |shell: &mut Shell, reason: &str| {
+        shell.focus_window_again();
+        shell.expect_campaign_content();
+        shell.expect_contains(reason);
+        shell.expect_no_target("id:content-repair", reason);
+        shell.expect_unclipped("Try again");
+    };
+    no_repair(&mut shell, "two copies of one campaign");
+    fs::remove_file(&copy).unwrap();
+    fs::write(&renamed, [0xff, 0xfe]).unwrap();
+    no_repair(&mut shell, "not UTF-8 text");
+
+    // A backup inside a different campaign cannot supply the missing original.
+    fs::remove_file(&renamed).unwrap();
+    fs::create_dir_all(root.join("Archive/Backup")).unwrap();
+    let other = valid.replace(
+        &shell.campaign().id.to_string(),
+        &crate::hermetic::new_uuid().to_string(),
+    );
+    fs::write(root.join("Archive/Game.md"), other).unwrap();
+    fs::write(root.join("Archive/Backup/Copy.md"), valid).unwrap();
+    fs::write(root.join("Broken.md"), "---\nsplat_id: [\n---\n").unwrap();
+    no_repair(&mut shell, "Broken.md");
+    fs::remove_file(root.join("Broken.md")).unwrap();
+
+    // A sync can reuse the path while the repair button is on screen.
+    fs::write(&renamed, valid.replace("splat_schema:", "splat_schema: [")).unwrap();
+    shell.focus_window_again();
+    shell.expect_campaign_content();
+    shell.expect_unclipped("Repair Quiet Harbor.md in Library");
+    let replacement = crate::library::note_text("A compass", "item", None);
+    fs::write(&renamed, &replacement).unwrap();
+    shell.click("id:content-repair");
+    crate::gui::pages::library::tests::loaded(&mut shell);
+    shell.expect_contains("Splat cannot confirm that Quiet Harbor.md is the campaign file.");
+    shell.capture_step("campaign-admin__06b-replaced-file");
+    assert_eq!(shell.read_app(|app| app.library.open_file()), None);
+    assert_eq!(fs::read_to_string(&renamed).unwrap(), replacement);
+    shell.click("Campaign");
+
+    // Both parser errors and a setting that fails after parsing need the same repair.
+    for (name, field, wrong) in [
+        ("yaml", "splat_schema:", "["),
+        ("type", "splat_namespace:", "[]"),
+        ("settings", "splat_dndbeyond_campaign_id:", "bad"),
+    ] {
+        let damaged = valid.replace(field, &format!("{field} {wrong} #"));
+        fs::write(&renamed, &damaged).unwrap();
+        shell.focus_window_again();
+        shell.expect_campaign_content();
+        shell.expect_no_target("Repair Campaign.md in Library", "Campaign.md is an item");
+        shell.expect_unclipped("Repair Quiet Harbor.md in Library");
+        shell.click("id:content-repair");
+        crate::gui::pages::library::tests::loaded(&mut shell);
+        shell.expect_unclipped("1 file needs fixing");
+        assert_eq!(
+            shell.read_app(|app| app.library.open_file()),
+            Some(renamed.clone())
+        );
+        assert_eq!(shell.library_draft(), damaged);
+        shell.capture_step(&format!("campaign-admin__07-{name}-source"));
+        shell.update_and_notify(|root| root.app.library.edit_draft(valid));
+        let outside = format!("{damaged}\nThe keep is empty.\n");
+        fs::write(&renamed, &outside).unwrap();
+        shell.press("ctrl-s");
+        assert_eq!(fs::read_to_string(&renamed).unwrap(), outside);
+        assert_eq!(shell.library_draft(), valid);
+        shell.expect_unclipped("Use disk version");
+        shell.click("Use disk version");
+        assert_eq!(shell.library_draft(), outside);
+        let repaired = format!("{valid}\nThe keep is empty.\n");
+        shell.update_and_notify(|root| root.app.library.edit_draft(&repaired));
+        shell.press("ctrl-s");
+        assert_eq!(fs::read_to_string(&renamed).unwrap(), repaired);
+        assert_eq!(fs::read_to_string(&unrelated).unwrap(), item);
+        shell.click("Campaign");
+        shell.focus_window_again();
+        shell.expect_campaign_content();
+        assert!(shell.read_app(|app| app.campaign_content.ready()));
+    }
 }
 
 #[test]
@@ -2109,7 +2211,8 @@ fn list_formats_campaign() {
     fs::write(&path, &after).unwrap();
     shell.focus_window_again();
     shell.expect_campaign_content();
-    fs::write(&path, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
+    let damaged = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
+    fs::write(&path, damaged).unwrap();
     shell.focus_window_again();
     shell.expect_campaign_content();
     shell.expect_contains("Campaign.md: Line 3 opens a list with [ that never closes.");
@@ -2117,6 +2220,11 @@ fn list_formats_campaign() {
     shell.capture("campaign-content__21-broken-manifest__1200x800");
     shell.click("Repair Campaign.md in Library");
     crate::gui::pages::library::tests::loaded(shell);
+    assert_eq!(
+        shell.read_app(|app| app.library.open_file()),
+        Some(path.clone())
+    );
+    assert_eq!(shell.library_draft(), damaged);
     shell.expect_contains("Line 3 opens a list with [ that never closes. Add ] at its end.");
     fs::write(&path, &after).unwrap();
     shell.click("Campaign");

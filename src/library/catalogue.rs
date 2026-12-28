@@ -517,6 +517,8 @@ pub struct Loaded {
     pub chosen: Option<HashSet<Uuid>>,
     pub whole: crate::content_workspace::WholePackages,
     pub spells: spells::SpellCache,
+    /// A failed campaign read that already has a row and an editable source.
+    campaign_repair: Option<FileId>,
     load_errors: Vec<String>,
     by: HashMap<(What, String), Vec<usize>>,
     /// The notes that share an id or key with another.
@@ -661,6 +663,15 @@ impl Loaded {
     pub fn file(&self, owner: OwnerKey, path: &str) -> Option<usize> {
         let mut files = self.at(What::Path, path).iter().copied();
         files.find(|&at| self.notes[at].owner.key() == owner)
+    }
+
+    /// Sync can replace a damaged campaign file while Packages still offers to repair it.
+    pub fn campaign_to_repair(&self, file: &FileId) -> Option<usize> {
+        let (owner, path) = self
+            .campaign_repair
+            .as_ref()
+            .filter(|current| *current == file)?;
+        self.file(*owner, path)
     }
 
     pub fn entries_with_id(&self, id: Uuid) -> &[usize] {

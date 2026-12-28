@@ -165,6 +165,7 @@ impl Loaded {
             && !self.has_problem(at)
             && !self.doubled.contains(&at)
             && self.load_errors.is_empty()
+            && self.campaign_repair.is_none()
             && same_item_except_rarity(a, b)
         {
             Recheck::Neither

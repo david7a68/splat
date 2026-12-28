@@ -53,8 +53,9 @@ pub(crate) fn render(
     let mut faults = kit::v_flex();
     if matches!(active.path.try_exists(), Ok(false)) {
         faults = faults.child(missing_folder(root, &active, cx));
-    } else if let Some(words) = root.app.campaign_content.error() {
-        let missing = words.contains("Campaign.md is missing");
+    } else if let Some(error) = root.app.campaign_content.error() {
+        let words = error.message();
+        let missing = error.missing();
         let tone = if missing { Tone::Warning } else { Tone::Error };
         let mut message = Message::new(tone, words.to_owned());
         if missing {
@@ -74,11 +75,14 @@ pub(crate) fn render(
                 .action(choose_folder(root, &active, cx))
                 .action(button.on_click(write));
         } else {
-            let file = active.path.join("Campaign.md");
-            if file.is_file() {
-                let file = crate::requests::LibraryRepair::file(file);
-                let repair = Button::secondary("content-repair", "Repair Campaign.md in Library");
-                let open = kit::clicked(cx, move |root| root.app.repair(file.clone()));
+            if let Some(fault) = error.repair() {
+                let (id, path) = (active.id, fault.path.clone());
+                let repair =
+                    Button::secondary("content-repair", format!("Repair {path} in Library"));
+                let open = cx.listener(move |root, _, _, cx| {
+                    root.app.library.repair_campaign(id, path.clone());
+                    root.show_page(crate::Page::Library, cx);
+                });
                 message = message.action(repair.on_click(open));
             }
             if !ready {
