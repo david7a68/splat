@@ -1016,6 +1016,9 @@ impl Library {
         let Some(loaded) = &mut self.loaded else {
             return Recheck::LibraryAndCampaign;
         };
+        if self.link_choices.is_some() && loaded.notes[at].text != note.text {
+            self.link_choices = None;
+        }
         let check = loaded.set(at, note);
         self.stale |= check == Recheck::LibraryAndCampaign;
         check

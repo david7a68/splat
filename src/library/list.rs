@@ -154,6 +154,13 @@ pub struct LinkChoices {
     pub rows: Vec<(String, Reading)>,
 }
 
+/// Lookup may sort the same matches on a full read. Compare every copy,
+/// including repeated paths and IDs, without moving the rows on screen.
+fn by_file(mut files: Vec<NoteFile>) -> Vec<NoteFile> {
+    files.sort_unstable_by(|a, b| (a.id(), a.path()).cmp(&(b.id(), b.path())));
+    files
+}
+
 pub struct EntryRow {
     pub at: usize,
     pub name: String,
@@ -734,7 +741,7 @@ impl Library {
         self.link_choices = Some(LinkChoices {
             generation,
             words,
-            files,
+            files: by_file(files),
             heading,
             rows: rows.collect(),
             source,
@@ -759,7 +766,7 @@ impl Library {
             else {
                 return;
             };
-            if files != choices.files || heading != choices.heading {
+            if by_file(files) != choices.files || heading != choices.heading {
                 return;
             }
             choices.generation = index.generation();

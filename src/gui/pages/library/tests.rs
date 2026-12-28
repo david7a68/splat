@@ -4798,9 +4798,151 @@ fn library_search_follows_world_file_commands() {
     shell.capture("file-updates__choices-after-undo__1200x800");
     shell.press("escape");
 
-    // A refused command reads the sync edit before the next focus check.
+    // With no more changes, F5 can finish in either order. The reader stays on Routes.
+    let rows = |shell: &mut Shell| {
+        shell.read_app(|app| app.library.link_choices.as_ref().map(|c| c.rows.clone()))
+    };
+    let reread = |shell: &mut Shell, lookup_first: bool| {
+        let old = shell.index_generation();
+        if lookup_first {
+            // Library takes its reply only when it is visible.
+            shell.show_page(Page::Settings);
+        } else {
+            shell.update_app(|app| app.lookup.hold_reads = true);
+        }
+        shell.press("f5");
+        if lookup_first {
+            shell.expect_index();
+            assert_ne!(shell.index_generation(), old);
+            assert!(
+                rows(shell).is_some(),
+                "Library has not taken the new index yet"
+            );
+            shell.show_page(Page::Library);
+        } else {
+            loaded(shell);
+            assert!(shell.update_app(|app| app.lookup.wait_for_load()));
+            assert_eq!(shell.index_generation(), old);
+            assert!(rows(shell).is_some(), "Library finished before Lookup");
+            shell.update_app(|app| app.lookup.hold_reads = false);
+        }
+        shell.settle();
+        shell.expect_index();
+        loaded(shell);
+        assert_ne!(shell.index_generation(), old);
+        shell.expect_library_entry("Routes");
+    };
+    let matches = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let to = app.library.note_destination("Crossing", &index);
+            let crate::lookup::card::Destination::Several { files, .. } = to else {
+                panic!("the rules have the same name");
+            };
+            files
+        })
+    };
     let file = campaign.path.join(guide);
     let original = read(&file);
+    for (lookup_first, path, name) in [
+        (false, "NPCs/Crossing.md", "Ada"),
+        (true, "Lore/Crossing.md", "Bram"),
+    ] {
+        // The first save changes the body. The second one saves the same words again.
+        let saved = format!("{original}\nAt the ford.\n");
+        let old = shell.index_generation();
+        outside::write(&file, &saved).unwrap();
+        shell.focus_window_again();
+        assert_eq!(shell.library_text(guide), saved);
+        assert_ne!(shell.index_generation(), old);
+        shell.click(Query::link("Choose crossing"));
+        let before = rows(&mut shell).unwrap();
+        assert_eq!(before.len(), if lookup_first { 3 } else { 2 });
+        reread(&mut shell, lookup_first);
+        assert_eq!(
+            rows(&mut shell).as_ref(),
+            Some(&before),
+            "one updated World row, Lookup first = {lookup_first}"
+        );
+        shell.press("escape");
+
+        // The new file also matches by file name. Lookup appends it on the change,
+        // then sorts by title on F5. Keep the rows in the order the DM saw.
+        let id = shell.flat_note(path, "splat_type: npc", "At the crossing.\n");
+        let added = campaign.path.join(path);
+        outside::write(&added, read(&added).replace("Crossing", name)).unwrap();
+        shell.focus_window_again();
+        assert_eq!(shell.library_text(path), read(&added));
+        let order = matches(&mut shell);
+        assert_eq!(order.last().unwrap().id(), id);
+        shell.click(Query::link("Choose crossing"));
+        let before = rows(&mut shell).unwrap();
+        assert_eq!(before.len(), order.len());
+        assert_eq!(before.last().unwrap().1.id, id);
+        reread(&mut shell, lookup_first);
+        let mut sorted = matches(&mut shell);
+        assert_ne!(sorted, order, "the full read reordered the matches");
+        sorted.sort_by_key(|file| file.id());
+        let mut previous = order;
+        previous.sort_by_key(|file| file.id());
+        assert_eq!(sorted, previous);
+        assert_eq!(
+            rows(&mut shell).as_ref(),
+            Some(&before),
+            "same files in a new order, Lookup first = {lookup_first}"
+        );
+        if lookup_first {
+            shell.capture("file-updates__order-after-refresh__1200x800");
+            shell.expect_unclipped("Bram · Campaign");
+        }
+        shell.press("escape");
+    }
+
+    // A save of the same bytes while the choice is open leaves it where it was.
+    shell.click(Query::link("Choose crossing"));
+    let before = rows(&mut shell).unwrap();
+    let latest = read(&file);
+    outside::write(&file, &latest).unwrap();
+    shell.focus_window_again();
+    assert_eq!(rows(&mut shell).as_ref(), Some(&before), "same bytes");
+    let changed = format!("{latest}\nAnother boat arrives.\n");
+    outside::write(&file, &changed).unwrap();
+    shell.focus_window_again();
+    assert_eq!(shell.library_text(guide), changed);
+    assert!(rows(&mut shell).is_none(), "new words after the choice");
+
+    // Reloading the version before the edit must not confirm the choice on the new words.
+    shell.click(Query::link("Choose crossing"));
+    assert!(rows(&mut shell).is_some(), "choice on the latest World row");
+    outside::write(&file, &latest).unwrap();
+    reload(&mut shell);
+    assert_eq!(shell.library_text(guide), latest);
+    assert!(
+        rows(&mut shell).is_none(),
+        "World row reverted before the full read"
+    );
+
+    // The World file agrees but another note has changed since the press.
+    outside::write(&file, &original).unwrap();
+    shell.focus_window_again();
+    assert_eq!(shell.library_text(guide), original);
+    shell.click(Query::link("Choose crossing"));
+    assert!(
+        rows(&mut shell).is_some(),
+        "choice on the restored World row"
+    );
+    let unrelated = campaign.path.join(restored);
+    let more = format!("{}\nAt the landing.\n", read(&unrelated));
+    outside::write(&unrelated, &more).unwrap();
+    reload(&mut shell);
+    assert_eq!(shell.library_text(restored), more);
+    assert!(
+        rows(&mut shell).is_none(),
+        "another file changed after the press"
+    );
+    shell.focus_window_again();
+
+    // A refused command reads the sync edit before the next focus check.
     let refuse = |shell: &mut Shell, status: &str, command: &str| {
         let before = read(&file);
         let synced = original.replace("alive", status);
