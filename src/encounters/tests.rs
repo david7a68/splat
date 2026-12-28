@@ -4274,7 +4274,7 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     ] {
         desk.page.search = words.to_owned();
         let found = desk.page.results(Roster::Encounter, &Filter::default());
-        let row = &found.rows[0];
+        let row = &found.rows.get(0).unwrap();
         assert_eq!(
             (row.name.as_str(), found.adds(row)),
             (name, count),
@@ -4324,6 +4324,27 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         ["Zorvath Whelp", "Zorvath Shade"]
     );
     assert_eq!(found("zorvath", (Some(20.), Some(20.))), ["Zorvath King"]);
+    desk.page.sort = ResultSort::Recent;
+    let previous = desk.page.results(Roster::Encounter, &Filter::default());
+    desk.page.recent = vec![
+        previous.rows.get(2).unwrap().id,
+        previous.rows.get(0).unwrap().id,
+    ];
+    let names = |desk: &mut Desk| {
+        let found = desk.page.results(Roster::Encounter, &Filter::default());
+        found
+            .rows
+            .iter()
+            .map(|row| row.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(&mut desk),
+        ["Zorvath Shade", "Zorvath Whelp", "Zorvath King"]
+    );
+    desk.page.sort = ResultSort::Cr;
+    assert_eq!(names(&mut desk), all);
+    desk.page.sort = ResultSort::Name;
 
     // The roster asks for repairs with each new index, even when no note has a copy.
     let ctx = StateContext::new();
@@ -4349,6 +4370,108 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     assert_eq!(
         files.collect::<BTreeSet<_>>(),
         ["Scout.md", "Twin.md"].into()
+    );
+}
+
+impl Snapshot {
+    /// Numbered variants keep the range of names and facts in the books.
+    fn more_book_creatures(&mut self, extra: usize) -> usize {
+        let mut creatures = self.creatures.to_vec();
+        let books: Vec<_> = self
+            .creatures
+            .iter()
+            .filter(|c| c.origin == crate::lookup::Origin::Book)
+            .collect();
+        for n in 0..extra {
+            let mut creature = (**books[n % books.len()]).clone();
+            creature.name = format!("{} {}", creature.name, n / books.len() + 1);
+            creature.lower = creature.name.to_lowercase();
+            creature.id = Uuid::from_u128(n as u128 + 1);
+            creatures.push(Arc::new(creature));
+        }
+        creatures.sort_by(|a, b| {
+            a.lower
+                .cmp(&b.lower)
+                .then(a.origin.cmp(&b.origin))
+                .then(a.id.cmp(&b.id))
+        });
+        self.creatures = search::CreatureIndex::new(creatures);
+        self.creatures.len()
+    }
+}
+
+#[test]
+fn the_creature_finder_reads_only_the_rows_on_screen() {
+    use crate::content::work::{EntryWork, entry_work_done};
+    use crate::matching::POSTINGS_READ;
+    let costs = [2_500, 20_000].map(|extra| {
+        let mut desk = Desk::new();
+        let page = &mut desk.page;
+        page.new_encounter();
+        let total = page.snapshot.as_mut().unwrap().more_book_creatures(extra);
+        let filter = Filter::default();
+        page.search = "dragon".into();
+        assert!(!page.results(Roster::Encounter, &filter).rows.is_empty());
+        let mut costs = Vec::new();
+        for mode in ["name", "CR", "Recent", "group", "replacement"] {
+            let roster = if mode == "group" {
+                page.new_group();
+                Roster::Group
+            } else {
+                Roster::Encounter
+            };
+            page.sort = match mode {
+                "CR" => ResultSort::Cr,
+                "Recent" => ResultSort::Recent,
+                _ => ResultSort::Name,
+            };
+            for words in ["g", "go", "c", "cr", "type:dragon"] {
+                page.search = words.into();
+                POSTINGS_READ.set(0);
+                let before = entry_work_done();
+                let started = std::time::Instant::now();
+                let count = if mode == "replacement" {
+                    let (rows, start, count) = page.replacement_rows(words, 0, 8);
+                    assert_eq!((start, rows.len()), (0, 8));
+                    let (tail, start, full) = page.replacement_rows(words, count - 8, 8);
+                    assert_eq!((start, tail.len(), full), (count - 8, 8, count));
+                    assert_ne!(rows[0].id, tail[0].id);
+                    count
+                } else {
+                    let found = page.results(roster, &filter);
+                    let count = found.rows.len();
+                    for row in (0..8).chain(count - 8..count) {
+                        let creature = found.rows.get(row).unwrap();
+                        assert!(!creature.name.is_empty());
+                    }
+                    count
+                };
+                assert!(count > 32, "{mode} {words} should give a long list");
+                if words == "cr" {
+                    assert_eq!(count, total);
+                }
+                let elapsed = started.elapsed();
+                let work =
+                    |kind: EntryWork| entry_work_done()[kind as usize] - before[kind as usize];
+                let cost = (
+                    work(EntryWork::Rank),
+                    work(EntryWork::SearchRow),
+                    POSTINGS_READ.get(),
+                );
+                eprintln!(
+                    "Finder {total} {mode} {words}: {count} matches, {cost:?} in {elapsed:?}"
+                );
+                costs.push(cost);
+            }
+        }
+        costs
+    });
+    assert!(
+        costs
+            .iter()
+            .flatten()
+            .all(|&(ranks, rows, visits)| ranks <= 32 && (1..=32).contains(&rows) && visits <= 64),
+        "creature ranks, rows and visits with 2,500 and 20,000 extra book creatures: {costs:?}"
     );
 }
 

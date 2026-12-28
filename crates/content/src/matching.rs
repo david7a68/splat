@@ -7,7 +7,7 @@ mod names;
 mod postings;
 pub mod shelf;
 #[cfg(any(test, feature = "test-support"))]
-pub use index::DOCUMENTS_TOKENISED;
+pub use index::{DOCUMENTS_TOKENISED, LINE_LOOKUPS};
 pub use index::{LiteralIndex, SearchIndex};
 pub use labels::Labels;
 pub use names::{KeyedNames, NameList, Shown};

@@ -42,7 +42,6 @@ pub(super) struct State {
     pub(super) keys: kit::KeyList,
     /// The search or its list has the keyboard, so Enter adds the marked creature.
     listens: bool,
-    index: kit::KeptIndex,
     /// Only a deliberate press replaces results in a narrow column.
     reading: Option<(Reading, gpui::FocusHandle)>,
     groups: Option<(GroupKey, Rc<FoundGroups>)>,
@@ -330,7 +329,7 @@ fn result_keys(roster: Roster, count: usize) -> kit::Keys<SplatRoot> {
             let found = found(root, roster);
             let row = found.rows.get(at);
             if let Some(row) = row.filter(|row| !row.in_roster && row.unavailable.is_none()) {
-                let (count, key) = (found.adds(row), result_id(row));
+                let (count, key) = (found.adds(&row), result_id(&row));
                 let page = &mut root.app.encounters;
                 page.add_creatures(roster, row.id, count, false);
                 // `Recent` moves the row up, and the list follows the keyboard.
@@ -360,11 +359,23 @@ fn result_id(row: &ResultRow) -> SharedString {
     format!("{}:{}", row.id, row.party).into()
 }
 
-fn index(root: &mut SplatRoot, roster: Roster) -> Rc<kit::RowIndex> {
-    let found = found(root, roster);
-    let id = |row: &ResultRow| Some(result_id(row));
-    let index = &mut root.pages.encounters.finder.index;
-    index.of(&found, |found| found.rows.iter().map(id).collect())
+struct CreatureIds(Arc<Found>);
+
+impl kit::RowIds for CreatureIds {
+    fn id(&self, row: usize) -> Option<SharedString> {
+        kit::key_list::visit(1);
+        Some(result_id(&self.0.rows.get(row)?))
+    }
+
+    fn row_of(&self, id: &str) -> Option<usize> {
+        kit::key_list::visit(1);
+        let (id, party) = id.split_once(':')?;
+        self.0.rows.row_of(id.parse().ok()?, party.parse().ok()?)
+    }
+}
+
+fn index(root: &mut SplatRoot, roster: Roster) -> Rc<CreatureIds> {
+    Rc::new(CreatureIds(found(root, roster)))
 }
 
 fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
@@ -374,7 +385,7 @@ fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowComma
     let Some(row) = at.and_then(|at| found.rows.get(at)) else {
         return Vec::new();
     };
-    let (id, count) = (row.id, found.adds(row));
+    let (id, count) = (row.id, found.adds(&row));
     let add = move |separate: bool| {
         move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
             let page = &mut root.app.encounters;
@@ -453,8 +464,8 @@ fn results(
         Some(result(
             root,
             roster,
-            row,
-            (active, rows.unavailable, rows.adds(row)),
+            &row,
+            (active, rows.unavailable, rows.adds(&row)),
             window,
             cx,
         ))
@@ -728,7 +739,7 @@ pub(super) fn reader(
                 Some(Reading::Result(key)) => index(root, roster).row_of(&key),
                 _ => result_keys(roster, found.rows.len()).active(root),
             };
-            let row = at.and_then(|at| found.rows.get(at)).cloned();
+            let row = at.and_then(|at| found.rows.get(at));
             let adds = row.as_ref().map_or(1, |row| found.adds(row));
             (row.as_ref().map(|row| row.stat_id()), row, adds)
         }
