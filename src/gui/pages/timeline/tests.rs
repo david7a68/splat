@@ -1099,6 +1099,55 @@ fn a_search_reads_days_and_shows_the_line_that_it_found() {
     }
 }
 
+/// A short hint fits even when Outline and Lookup leave it two lines.
+#[test]
+fn an_empty_event_note_shows_only_the_scroll_it_needs() {
+    let views = crate::gui::harness::layouts("empty-event", Seed::Campaign, |shell| {
+        new_session_on_page(shell, "The crossing");
+        crate::gui::pages::sessions::tests::plan_travel_on_new_day(shell);
+        let id = events(shell)[1].id.clone();
+        shell.click("Travel");
+        shell.choose_menu("Left panel view", "Outline");
+        shell.press("ctrl-k");
+        shell.expect_unclipped("Resize Lookup column");
+        shell.scroll_into_view(NOTES);
+        shell.settle();
+        let field = shell.expect_unclipped(NOTES);
+        let scroll =
+            shell.read_root_window(|root, _, cx| root.pages.timeline.notes.editor().scroll(cx));
+        let (_, hint) = shell
+            .unique_text(|text, at| {
+                text == crate::gui::kit::note_editor::EMPTY_HINT && field.contains(&at.center())
+            })
+            .expect("the event note shows its hint");
+        let page = shell.expect_unclipped("Note text");
+        assert!(hint.size.height <= scroll.bounds().size.height, "{hint:?}");
+        assert_eq!(scroll.max_offset().y, px(0.), "the whole hint fits");
+        shell.capture_layout("empty-event-note");
+
+        // Pressing below the hint still starts a note. The last line and the first are reachable.
+        shell.click_at(gpui::point(field.center().x, field.bottom() - px(6.)));
+        let words = "Meet at dusk.\nCross the ford.\nLight a torch.\nCall the ferry.";
+        shell.insert_text(words);
+        shell.press("ctrl-end");
+        assert_eq!(event(shell, &id).notes, words);
+        assert!(
+            scroll.offset().y < px(0.),
+            "the last line is below the fold"
+        );
+        shell.capture_layout("event-note-end");
+        shell.press("ctrl-home");
+        assert_eq!(scroll.offset().y, px(0.));
+        (field.size.width, hint.size.height, page.size.height)
+    });
+    assert!(views.narrow.0 < views.desktop.0, "{views:?}");
+    assert!(views.compact.1 > views.desktop.1, "{views:?}");
+    assert!(
+        views.minimum.2 < views.narrow.2 && views.desktop.2 < views.tall.2,
+        "{views:?}"
+    );
+}
+
 #[test]
 fn event_notes_link_to_events_and_make_notes() {
     let mut shell = Shell::small("timeline-small", Seed::Campaign);

@@ -783,6 +783,8 @@ impl RenderOnce for NoteEditor {
         let view = scroll.bounds().size.height;
         let room = match (in_page, scrolls) {
             (true, _) => px(0.),
+            // The column fills the view for clicks. Only the hint can need a scroll.
+            (_, true) if empty && above.is_none() => px(0.),
             (_, true) => room.max(line),
             _ => line,
         };

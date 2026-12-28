@@ -1640,6 +1640,31 @@ fn the_caret_stays_in_view() {
         assert!((line..line + 24).contains(&now), "{key}: {now} for {line}");
         assert!(in_view(&mut bench));
     }
+    // Even an editor that fills its pane can be only two lines high.
+    let mut hint = Bench::new("note-view-hint");
+    hint.size.set((320., 52.));
+    hint.update_and_notify(|_| {});
+    let scroll = hint.inspect(|cx| hint.note.scroll(cx));
+    hint.shell.expect_words(super::EMPTY_HINT);
+    assert_eq!(scroll.max_offset().y, px(0.), "the hint fits in the pane");
+    hint.size.set((112., 52.));
+    hint.update_and_notify(|_| {});
+    assert!(
+        scroll.max_offset().y > px(0.),
+        "the hint wraps below the edge"
+    );
+    hint.turn_wheel(scroll.bounds().center(), -200.);
+    let shown = hint.text_bounds(|text| text == super::EMPTY_HINT).unwrap();
+    assert!(
+        shown.bottom() <= scroll.bounds().bottom() + px(1.),
+        "{shown:?}"
+    );
+    hint.click("Next control");
+    hint.press("shift-tab");
+    hint.type_text("Dawn");
+    hint.expect("Dawn‸");
+    assert!(in_view(&mut hint));
+
     // A page that gets lower keeps the whole field in view, with the free room below the caret.
     let mut field = Bench::new("note-view-field");
     field.rows.set(Some(10));

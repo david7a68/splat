@@ -451,6 +451,12 @@ window to clear the samples. You can leave Splat running.
   Press End, then Home. Session 96 and then Session 1 come fully into view.
   Scroll down, search for a session, then clear the search. The list returns to its saved position.
 
+The gallery uses the plain text editor. For the note editor with campaign links, run
+`devenv shell -- gui-test an_empty_event_note_shows_only_the_scroll_it_needs`.
+Compare the six `empty-event-note` captures with `event-note-end`. The hint wraps without a scroll
+bar. A longer note scrolls to its last line. To try it, expand Travel in a Session with Outline
+and Lookup open. Click below the hint in **Notes**. Type four lines and use Ctrl+Home and Ctrl+End.
+
 The gallery tests run with `devenv shell -- gui-test gui::gallery -- gui::tests::the_kit_parts_work`.
 
 ### Test a layout
