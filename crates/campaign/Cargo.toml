@@ -9,6 +9,7 @@ test-support = []
 
 [dependencies]
 base64 = "0.22"
+imbl = "7.0.2"
 # The local time of the records in the Trash.
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 pulldown-cmark = "0.13.6"

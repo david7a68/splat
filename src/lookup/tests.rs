@@ -504,6 +504,82 @@ fn one_world_edit_visits_only_its_facts_with_the_old_index_open() {
     );
 }
 
+const GEMS: &str = "<!-- splat:rolls key=gems dice=1d2 -->\n\n| d2 | Gem |\n|---|---|\n| 1 | Ruby |\n| 2 | Opal |\n";
+const STONE: &str = "Items/Sunstone.md";
+
+fn sunstone_text(id: Uuid, rarity: &str) -> String {
+    let fields = format!(
+        "splat_id: {id}\nsplat_kind: item\nsplat_name: Sunstone\nsplat_item: {{category: wondrous_item, rarity: {rarity}}}\n"
+    );
+    splat::content::formats::fixture(STONE, &fields, "").unwrap()
+}
+
+#[test]
+fn a_marked_table_edit_reuses_the_items_and_unrelated_notes() {
+    use splat_campaign::roll_table::TABLE_BODIES;
+    let counts = || (LOOT_CANDIDATES.replace(0), TABLE_BODIES.replace(0));
+    let work = [128, 20_000].map(|count| {
+        let (dir, campaign) = campaign_with(&[]);
+        let path = "Lore/Gem prices.md";
+        let id = Uuid::new_v4();
+        let save = |body: &str| {
+            put(
+                dir.path(),
+                path,
+                &world_file(id, "Gem prices", "type: lore", body),
+            );
+        };
+        save(GEMS);
+        for n in 1..count {
+            let text = GEMS.replace("gems", &format!("gem{n}"));
+            put(dir.path(), &format!("Notes/Price {n}.md"), &text);
+        }
+        put(dir.path(), STONE, &sunstone_text(Uuid::new_v4(), "rare"));
+        let mut index = load(&campaign);
+        counts();
+        let original = index.loot_sources();
+        let cold = counts();
+        assert_eq!(cold, (index.items.len(), count + 1));
+        assert_eq!(original.tables.len(), count);
+        assert!(original.items.iter().any(|i| i.name == "Sunstone"));
+        let prose = format!("{GEMS}\nKeep the gems in a box.\n");
+        let edit = prose.replace("Opal", "Amber");
+        let work = [(&prose, "Opal"), (&edit, "Amber")].map(|(text, word)| {
+            save(text);
+            index = index.followed(&[path.to_owned()].into()).unwrap();
+            let followed = counts();
+            let sources = index.loot_sources();
+            let request = counts();
+            assert_eq!(sources.table("gems").unwrap().linked_words(2), Some(word));
+            assert_eq!(
+                original.table("gems").unwrap().linked_words(2),
+                Some("Opal")
+            );
+            (
+                followed,
+                request,
+                original.items.as_ptr() == sources.items.as_ptr(),
+            )
+        });
+        assert!(
+            index.loot_sources() == load(&campaign).loot_sources(),
+            "all {count} tables"
+        );
+        eprintln!(
+            "{count} marked notes, candidates and bodies at load {cold:?}, \
+             then follow, request and shared items for prose and cell {work:?}"
+        );
+        work
+    });
+    for (follow, request, shared) in work.into_iter().flatten() {
+        assert_eq!(request, (0, 0), "one table edit must not rescan loot");
+        assert!(
+            shared && follow.0 == 0 && follow.1 <= 2,
+            "one changed file: {follow:?}"
+        );
+    }
+}
+
 #[test]
 fn a_followed_change_gives_the_index_that_a_load_gives() {
     use splat::content::work::folders_walked;
@@ -541,15 +617,10 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             .find(|item| item.name == "Sunstone")
             .unwrap()
     }
-    let stone = "Items/Sunstone.md";
+    let stone = STONE;
     let id = Uuid::new_v4();
-    let sunstone = |rarity: &str| {
-        let fields = format!(
-            "splat_id: {id}\nsplat_kind: item\nsplat_name: Sunstone\nsplat_item: {{category: wondrous_item, rarity: {rarity}}}\n"
-        );
-        splat::content::formats::fixture(stone, &fields, "").unwrap()
-    };
-    let good = "<!-- splat:rolls key=gems dice=1d2 -->\n\n| d2 | Gem |\n|---|---|\n| 1 | Ruby |\n| 2 | Opal |\n";
+    let sunstone = |rarity: &str| sunstone_text(id, rarity);
+    let good = GEMS;
     let bad = good.replace("| 2 | Opal |\n", "");
     let storm = "  type: event\n  when: 5 years ago\n  in: '[[Drowned Road]]'";
     let (dir, campaign) = campaign_with(&[
@@ -648,9 +719,24 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         ("a loose date", raids, raid("  when: long ago")),
         ("a tag", port, harbour(many, docks)),
         ("a table", port, harbour(one, good)),
-        ("a duplicate", old, mill(&bad)),
+        ("a duplicate", old, mill(&format!("{bad}\n{good}"))),
+        (
+            "a hidden edit",
+            port,
+            harbour(one, &good.replace("Opal", "Amber")),
+        ),
         ("the first table goes", old, mill("Barrels.\n")),
         ("the last table goes", port, harbour(one, docks)),
+        ("two tables", port, harbour(one, good)),
+        ("two tables", old, mill(&good.replace("gems", "coins"))),
+        ("swap keys", old, mill(&good.replace("Opal", "Quartz"))),
+        (
+            "swap keys",
+            port,
+            harbour(one, &good.replace("gems", "coins")),
+        ),
+        ("both go", port, harbour(one, docks)),
+        ("both go", old, mill("Barrels.\n")),
         ("an item", stone, sunstone("uncommon")),
         ("an item alias", at, rook("Rook", "aliases: [Sunstone]")),
         ("the alias goes", at, rook("Rook", found)),
@@ -763,6 +849,12 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     ];
     let words = "rook|mill|pier|quay|harbour|smugglers|docks|crossing|in:\"Old Mill\"|mentions:Ferry|type:npc|found|wolf|barrels|port|zyrrith|vesna|ash|nobody|zurra|mentions:\"Nobody Here\"";
     let words: Vec<_> = words.split('|').collect();
+    let cold = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+    put(dir.path(), port, &harbour(one, good));
+    let with_table = cold.followed(&[port.to_owned()].into()).unwrap();
+    assert!(with_table.loot_sources().table("gems").is_some());
+    assert!(cold.loot_sources().table("gems").is_none());
+    put(dir.path(), port, &harbour(one, docks));
     let mut index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
     // Changing a package field cannot select that note for this campaign.
     index.link_words();
@@ -862,6 +954,24 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         };
         assert_eq!(order(&next), order(&fresh), "{what}: order of all names");
         let sources = next.loot_sources();
+        if matches!(
+            what,
+            "a table"
+                | "a duplicate"
+                | "a hidden edit"
+                | "the first table goes"
+                | "the last table goes"
+                | "two tables"
+                | "swap keys"
+                | "both go"
+                | "a plain table"
+        ) {
+            assert_eq!(
+                sources.items.as_ptr(),
+                loot.items.as_ptr(),
+                "{what}: keep the item choices"
+            );
+        }
         let added = next.added_since(index.generation());
         match what {
             "a new note"
@@ -913,8 +1023,10 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             "a table" | "the first table goes" => {
                 assert_eq!(sources.table("gems").unwrap().path, port);
                 assert!(sources.roll("gems").is_ok());
+                let word = if what == "a table" { "Opal" } else { "Amber" };
+                assert_eq!(sources.table("gems").unwrap().linked_words(2), Some(word));
             }
-            "a duplicate" => {
+            "a duplicate" | "a hidden edit" => {
                 assert_eq!(sources.table("gems").unwrap().path, old);
                 assert!(sources.roll("gems").is_err());
             }
@@ -925,7 +1037,13 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
                 let place = next.at_path("Notes/Drowned Road.md").unwrap();
                 assert_eq!(next.place_of(next.items[at].entry.id), Some(place));
             }
-            "the last table goes" => assert!(sources.table("gems").is_none()),
+            "the last table goes" | "both go" => assert!(sources.table("gems").is_none()),
+            "swap keys" => {
+                assert_eq!(sources.tables[0].key, "coins");
+                assert_eq!(sources.tables[0].path, port);
+                assert_eq!(sources.tables[1].linked_words(2), Some("Quartz"));
+                assert_eq!(loot.table("gems").unwrap().linked_words(2), Some("Opal"));
+            }
             "an item" => assert_ne!(sunstone_in(&sources).facts, sunstone_in(&loot).facts),
             "an item alias" | "the alias goes" => {
                 assert_ne!(sunstone_in(&sources).link, sunstone_in(&loot).link)

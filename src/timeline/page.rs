@@ -665,7 +665,7 @@ impl TimelinePage {
             notes.plan_check(book, id, chosen, self.plan_names.files())
         } else {
             let sources = self.tables.clone();
-            let tables = sources.as_ref().map_or(&[][..], |sources| &sources.tables);
+            let tables = splat_campaign::loot::Tables::of(sources.as_deref());
             checks::apply(book, id, &act, tables).map(drop)
         };
         if let Err(words) = done {
@@ -969,7 +969,13 @@ mod tests {
         let mut book = open();
         find(&book, "day 3 stirs", &[2]);
         let check = book.events()[2].checks[3].clone();
-        checks::apply(&mut book, &road, &checks::Act::Clear(check), &[]).unwrap();
+        checks::apply(
+            &mut book,
+            &road,
+            &checks::Act::Clear(check),
+            &Default::default(),
+        )
+        .unwrap();
         find(&book, "day 3 stirs", &[]);
         let undo = book.acts.of(&road).unwrap().id;
         book.edit_event(&camp, |event| event.title = "Camp".into());

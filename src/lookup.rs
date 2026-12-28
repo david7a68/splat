@@ -216,6 +216,7 @@ pub struct Mention {
 
 #[cfg(test)]
 thread_local! {
+    static LOOT_CANDIDATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static TABLE_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static MENTIONS_VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1381,6 +1382,8 @@ impl ContentIndex {
             .get_or_init(|| {
                 let items = (0..self.items.len())
                     .filter(|&at| {
+                        #[cfg(test)]
+                        LOOT_CANDIDATES.set(LOOT_CANDIDATES.get() + 1);
                         let item = &self.items[at];
                         item.entry.kind == "item" && self.usable_in_play(item)
                     })
@@ -1402,8 +1405,8 @@ impl ContentIndex {
                     })
                     .collect();
                 Arc::new(splat_campaign::loot::Sources {
-                    tables: splat_campaign::loot::Sources::tables_from(self.bodies_of(|_| true)),
-                    items,
+                    tables: splat_campaign::loot::Tables::in_campaign(self.bodies_of(|_| true)),
+                    items: Arc::new(items),
                 })
             })
             .clone()

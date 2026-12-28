@@ -203,10 +203,17 @@ thread_local! {
     static TABLE_KEY_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static TABLE_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn tables_in<'a>(notes: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<Table> {
     let mut seen = std::collections::HashSet::new();
     let mut tables = Vec::new();
     for (path, body) in notes {
+        #[cfg(any(test, feature = "test-support"))]
+        TABLE_BODIES.set(TABLE_BODIES.get() + 1);
         for found in marked_tables(body) {
             let Ok(Marker { key, dice, per }) = found.marker else {
                 continue;

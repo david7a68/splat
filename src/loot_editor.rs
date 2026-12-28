@@ -4,7 +4,7 @@ use crate::roll_table::Table;
 use crate::state_context::{Slot, StateContext};
 use splat::content::links::Inside;
 use splat::content::loot::{Loot, MAX_ROLLS};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 pub use splat_campaign::loot::{Item, Sources};
 
@@ -42,8 +42,13 @@ pub const NO_SEPARATOR: &str =
 pub struct Catalogue {
     generation: u64,
     pub sources: Arc<Sources>,
-    pub choices: Choices,
+    items: Arc<Items>,
     tables: NameList,
+}
+
+struct Items {
+    generation: u64,
+    choices: Choices,
     /// The same position means the same item in both maps, the search
     /// index and every result group, even when two titles are identical.
     by_name: HashMap<String, Option<usize>>,
@@ -53,26 +58,21 @@ pub struct Catalogue {
 }
 
 pub fn catalogue(ctx: &StateContext) -> Option<Arc<Catalogue>> {
-    const INDEX: Slot<(u64, Weak<Sources>, Arc<Catalogue>)> = Slot::new("loot_catalogue");
+    const INDEX: Slot<Arc<Catalogue>> = Slot::new("loot_catalogue");
     let content = ctx.get(crate::requests::LINK_INDEX)?;
-    let generation = content.generation();
+    let sources = content.loot_sources();
     let cached = ctx.get(INDEX);
-    if let Some((seen, _, index)) = &cached
-        && *seen == generation
+    if let Some(index) = &cached
+        && Arc::ptr_eq(&index.sources, &sources)
     {
         return Some(index.clone());
     }
-    // Saving an encounter refreshes the campaign. Keep the search and the marked
-    // item when the files that supply loot still give the same choices.
-    let sources = content.loot_sources();
-    // A reload may give equal choices in a new allocation. Remember the latest one
-    // so its next edit need not compare every item again.
-    let read = Arc::downgrade(&sources);
-    let index = cached
-        .filter(|(_, previous, index)| previous.ptr_eq(&read) || index.sources == sources)
-        .map(|(_, _, index)| index)
-        .unwrap_or_else(|| Arc::new(Catalogue::new(sources, generation)));
-    ctx.set(INDEX, (generation, read, index.clone()));
+    let index = Arc::new(Catalogue::new(
+        sources,
+        content.generation(),
+        cached.as_deref(),
+    ));
+    ctx.set(INDEX, index.clone());
     Some(index)
 }
 
@@ -92,9 +92,8 @@ fn without_price(name: &str) -> Option<&str> {
     .then_some(title)
 }
 
-impl Catalogue {
-    fn new(sources: Arc<Sources>, generation: u64) -> Self {
-        let items = &sources.items;
+impl Items {
+    fn new(items: &[Item], generation: u64) -> Self {
         let mut order: Vec<_> = (0..items.len()).collect();
         order.sort_by_key(|&i| &items[i].lower);
         let mut by_name = HashMap::new();
@@ -120,7 +119,6 @@ impl Catalogue {
         }
         Self {
             generation,
-            tables: NameList::new(sources.tables.iter().map(|t| t.key.as_str())),
             by_name,
             by_link,
             shelf: Shelf {
@@ -140,8 +138,35 @@ impl Catalogue {
             },
             choices: choices(items.iter().map(|item| &item.facts)),
             order,
-            sources,
         }
+    }
+}
+
+impl Catalogue {
+    fn new(sources: Arc<Sources>, generation: u64, before: Option<&Self>) -> Self {
+        // A table edit shares the items. A reload after saving an encounter may
+        // give the very same choices in a new allocation. Keep the keyboard mark.
+        let items = before
+            .filter(|old| {
+                Arc::ptr_eq(&old.sources.items, &sources.items)
+                    || old.sources.items == sources.items
+            })
+            .map(|old| old.items.clone())
+            .unwrap_or_else(|| Arc::new(Items::new(&sources.items, generation)));
+        let tables = before
+            .filter(|old| old.sources.tables.shares_keys(&sources.tables))
+            .map(|old| old.tables.clone())
+            .unwrap_or_else(|| NameList::new(sources.tables.keys()));
+        Self {
+            generation,
+            sources,
+            items,
+            tables,
+        }
+    }
+
+    pub fn choices(&self) -> &Choices {
+        &self.items.choices
     }
 
     pub fn item(&self, line: &str) -> Option<&Item> {
@@ -152,26 +177,30 @@ impl Catalogue {
         } else {
             line
         };
-        let slot = self.by_link.get(line).copied().or_else(|| {
+        let slot = self.items.by_link.get(line).copied().or_else(|| {
             if shown(line).is_some() {
                 return None;
             }
-            *self.by_name.get(&folded(line))?
+            *self.items.by_name.get(&folded(line))?
         })?;
         self.at(slot)
     }
 
     fn at(&self, slot: usize) -> Option<&Item> {
-        self.order.get(slot).map(|&at| &self.sources.items[at])
+        self.items
+            .order
+            .get(slot)
+            .map(|&at| &self.sources.items[at])
     }
 
     fn find_items(&self, typed: &str, filter: &Filter) -> Arc<ItemRows> {
         let asked = Asked::read(typed);
-        let of = self.shelf.facts.matching(filter, &asked.facts);
+        let of = self.items.shelf.facts.matching(filter, &asked.facts);
         let groups = if asked.has_words() {
             // The item picker does not offer spelling corrections.
-            let answer = self.shelf.look(asked, &(), of.as_ref());
-            self.shelf
+            let answer = self.items.shelf.look(asked, &(), of.as_ref());
+            self.items
+                .shelf
                 .ranks(&answer, answer.typed.clone(), &RoaringBitmap::new())
                 .into_values()
                 .map(Shown::from)
@@ -179,7 +208,7 @@ impl Catalogue {
         } else {
             vec![Shown::from(of.unwrap_or_else(|| {
                 let mut all = RoaringBitmap::new();
-                all.insert_range(0..self.order.len() as u32);
+                all.insert_range(0..self.items.order.len() as u32);
                 all
             }))]
         };
@@ -216,7 +245,7 @@ impl ItemRows {
     }
 
     pub fn row_of(&self, catalog: &Catalogue, link: &str) -> Option<usize> {
-        let slot = *catalog.by_link.get(link)?;
+        let slot = *catalog.items.by_link.get(link)?;
         let mut before = 0;
         for group in &self.0 {
             if let Some(row) = group.row_of(slot) {
@@ -255,9 +284,14 @@ pub struct Matches {
 
 impl Search {
     pub fn find(&self, catalog: &Catalogue, mode: Mode, typed: &str, filter: &Filter) -> Matches {
+        let generation = if mode == Mode::Items {
+            catalog.items.generation
+        } else {
+            catalog.generation
+        };
         let mut last = self.0.borrow_mut();
         if let Some(found) = &*last
-            && found.generation == catalog.generation
+            && found.generation == generation
             && found.mode == mode
             && found.typed == typed
             && &found.filter == filter
@@ -266,7 +300,7 @@ impl Search {
         }
         let roll = (mode == Mode::Quick).then(|| roll_input(typed)).flatten();
         let found = Matches {
-            generation: catalog.generation,
+            generation,
             mode,
             typed: typed.to_owned(),
             filter: filter.clone(),
@@ -435,7 +469,7 @@ mod tests {
 
     fn sources() -> Sources {
         Sources {
-            tables: vec![
+            tables: [
                 Table {
                     key: "gems".into(),
                     dice: "1d4".into(),
@@ -456,8 +490,10 @@ mod tests {
                     rows: Vec::new(),
                     markup: Vec::new(),
                 },
-            ],
-            items: vec![Item {
+            ]
+            .into_iter()
+            .collect(),
+            items: Arc::new(vec![Item {
                 name: "Potion of Healing".into(),
                 lower: "potion of healing".into(),
                 link: "[[Potion of Healing]]".into(),
@@ -467,7 +503,7 @@ mod tests {
                     splat_content::content::creature_filter::Facet::Rarity,
                     "Common".into(),
                 )]),
-            }],
+            }]),
         }
     }
 
@@ -479,8 +515,8 @@ mod tests {
         let mut other = source.items[0].clone();
         other.link = "[[elsewhere|Potion of Healing]]".into();
         other.facts = Default::default();
-        source.items.push(other);
-        let catalog = Catalogue::new(Arc::new(source), 1);
+        Arc::make_mut(&mut source.items).push(other);
+        let catalog = Catalogue::new(Arc::new(source), 1, None);
         let mut filter = Filter::default();
         let hits = search.find(&catalog, Mode::Quick, "po", &filter);
         assert!(hits.tables.unwrap().is_empty());
@@ -503,9 +539,9 @@ mod tests {
             item.name = name.into();
             item.lower = name.to_lowercase();
             item.link = format!("[[Book {i}|{name}]]");
-            sample.items.push(item);
+            Arc::make_mut(&mut sample.items).push(item);
         }
-        let check = Catalogue::new(Arc::new(sample), 2);
+        let check = Catalogue::new(Arc::new(sample), 2, None);
         let items = &check.sources.items;
         let direct = Shelf {
             lines: SearchIndex::new(items.len(), |at, add| {
@@ -598,17 +634,74 @@ mod tests {
     }
 
     #[test]
+    fn a_table_edit_keeps_the_item_search() {
+        use crate::lookup::ContentIndex;
+        use crate::persistence::Campaign;
+        use splat_campaign::file_batch::outside;
+        use splat_content::content::creature_filter::FACT_NOTES;
+        use splat_content::matching::NAMES_TESTED;
+
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(uuid::Uuid::new_v4(), "Table", dir.path());
+        let path = "Notes/Gem prices.md";
+        let good = "<!-- splat:rolls key=gems dice=1d2 -->\n\n| d2 | Gem |\n|---|---|\n| 1 | Ruby |\n| 2 | Opal |\n";
+        outside::create(dir.path().join(path), good).unwrap();
+        let fields = format!(
+            "splat_id: {}\nsplat_kind: item\nsplat_name: Sunstone\nsplat_item: {{category: wondrous_item, rarity: rare}}\n",
+            uuid::Uuid::new_v4()
+        );
+        let stone = "Items/Sunstone.md";
+        let text = splat::content::formats::fixture(stone, &fields, "").unwrap();
+        outside::create(dir.path().join(stone), text).unwrap();
+        let ctx = StateContext::new();
+        let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
+        ctx.set(crate::requests::LINK_INDEX, index.clone());
+        let before = catalogue(&ctx).unwrap();
+        let search = Search::default();
+        let find = |catalog: &Catalogue| {
+            search
+                .find(catalog, Mode::Items, "Sunstone", &Filter::default())
+                .items
+        };
+        let rows = find(&before);
+        assert_eq!(rows.get(&before, 0).unwrap().name, "Sunstone");
+        outside::create(dir.path().join(path), good.replace("Opal", "Amber")).unwrap();
+        let after = index.followed(&[path.to_owned()].into()).unwrap();
+        ctx.set(crate::requests::LINK_INDEX, Arc::new(after));
+        let start = FACT_NOTES.get();
+        let names = NAMES_TESTED.get();
+        let now = catalogue(&ctx).unwrap();
+        let indexed = FACT_NOTES.get() - start;
+        assert_eq!(
+            now.sources.table("gems").unwrap().linked_words(2),
+            Some("Amber")
+        );
+        assert_eq!(
+            before.sources.table("gems").unwrap().linked_words(2),
+            Some("Opal")
+        );
+        eprintln!(
+            "item rows indexed on a table edit: {indexed} of {}",
+            now.sources.items.len()
+        );
+        assert_eq!(indexed, 0, "a roll table cannot change item facts");
+        assert_eq!(NAMES_TESTED.get(), names, "the table key stayed the same");
+        assert!(Arc::ptr_eq(&rows, &find(&now)));
+    }
+
+    #[test]
     fn a_page_of_loot_reads_only_its_own_items() {
         use crate::content::work::{EntryWork, entry_work_done};
         use crate::matching::POSTINGS_READ;
-        use splat_content::content::creature_filter::{FACT_VISITS, Facet};
+        use splat_content::content::creature_filter::{FACT_NOTES, FACT_VISITS, Facet};
         let mut rarity = Filter::default();
         rarity.toggle(Facet::Rarity, "Common");
         let search = Search::default();
         let mut work = Vec::new();
+        let mut rebuilt = Vec::new();
         for size in [25_000, 100_000] {
             let mut source = sources();
-            let potion = source.items.pop().unwrap();
+            let potion = Arc::make_mut(&mut source.items).pop().unwrap();
             for place in (0..size).rev() {
                 // Equal titles use source order. Different files keep different keys.
                 let mut item = potion.clone();
@@ -618,9 +711,9 @@ mod tests {
                 if place % 2 == 0 {
                     item.facts = Default::default();
                 }
-                source.items.push(item);
+                Arc::make_mut(&mut source.items).push(item);
             }
-            let catalog = Catalogue::new(Arc::new(source), size as u64);
+            let catalog = Catalogue::new(Arc::new(source), size as u64, None);
             for (mode, words, count) in [
                 (Mode::Quick, "p", size),
                 (Mode::Quick, "po", size),
@@ -657,7 +750,24 @@ mod tests {
                     FACT_VISITS.get(),
                 ));
             }
+            let tables = search.find(&catalog, Mode::Tables, "gems", &rarity);
+            assert_eq!(tables.tables.unwrap().len(), 1);
+            let mut changed = (*catalog.sources).clone();
+            changed.tables = Default::default();
+            let start = FACT_NOTES.get();
+            let after = Catalogue::new(Arc::new(changed), size as u64 + 1, Some(&catalog));
+            rebuilt.push(FACT_NOTES.get() - start);
+            let tables = search.find(&after, Mode::Tables, "gems", &rarity);
+            assert!(tables.tables.unwrap().is_empty());
+            assert_eq!(
+                after.item(&catalog.sources.items[0].link),
+                Some(&catalog.sources.items[0])
+            );
         }
+        eprintln!(
+            "item rows indexed after removing the tables at 25,000 and 100,000 items: {rebuilt:?}"
+        );
+        assert_eq!(rebuilt, [0, 0]);
         assert!(
             work.iter().all(|&(ranks, rows, visits, facts)| ranks <= 32
                 && rows <= 4
@@ -671,10 +781,10 @@ mod tests {
     fn each_picker_searches_only_its_own_sources() {
         let search = Search::default();
         let mut source = sources();
-        let silk = &mut source.items[0];
+        let silk = &mut Arc::make_mut(&mut source.items)[0];
         silk.name = "Roll of silk".into();
         silk.lower = silk.name.to_lowercase();
-        let catalog = Catalogue::new(Arc::new(source), 1);
+        let catalog = Catalogue::new(Arc::new(source), 1, None);
         let filter = Filter::default();
         let hits = search.find(&catalog, Mode::Quick, "Roll of silk", &filter);
         assert!(
@@ -710,13 +820,13 @@ mod tests {
         let bad = good.replace("| 2 | Opal |\n", "");
         let sources = Sources {
             tables: Sources::tables_from([("A.md", good), ("B.md", bad.as_str())]),
-            items: Vec::new(),
+            items: Default::default(),
         };
         let roll = sources.roll("gems").unwrap();
         assert_eq!((roll.dice.as_str(), roll.rows.len()), ("1d2", 2));
         let sources = Sources {
             tables: Sources::tables_from([("B.md", bad.as_str()), ("A.md", good)]),
-            items: Vec::new(),
+            items: Default::default(),
         };
         assert!(sources.roll("gems").unwrap_err().starts_with("B.md: "));
         assert!(sources.roll("coins").unwrap_err().contains("key “coins”."));
