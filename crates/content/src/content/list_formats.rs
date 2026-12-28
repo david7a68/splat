@@ -1677,7 +1677,10 @@ fn unmarked(words: &str) -> Option<&str> {
 /// A known name can touch a box or a stray character, even with formatting.
 fn name_follows(tail: &str, known: &impl Fn(&str) -> bool) -> bool {
     let (name, _) = task_name(tail);
-    tail.starts_with(char::is_whitespace) || known(name) || unmarked(name).is_some_and(known)
+    tail.starts_with(char::is_whitespace)
+        || known(name)
+        || unmarked(name).is_some_and(known)
+        || title_hint(name, known).is_some()
 }
 
 /// A box can follow a list mark, a Markdown escape or a stray character,

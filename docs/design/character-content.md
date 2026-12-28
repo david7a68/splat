@@ -226,6 +226,8 @@ anything by themselves. `campaign_package::apply` carries out the ticked changes
   `[x] ***- Guide***`. The tick and title can each have their own marks,
   even inside another pair, as in `[x] _**[x]** **Guide**_`. A word in the middle
   can have its own emphasis before punctuation, as in `[x] Field _Guide_: Book`.
+  A checked box can touch the title, as in `**[x]**Field _Guide_`.
+  A clear box stays clear in `[ ]X Marks _the_ Spot`, even with a package ID.
   Inline code or unfinished formatting can hide a name.
   A name can include bracketed words, as in `[Homebrew] Monsters` or `Book [II]`.
   A Markdown link can start the name or follow a tag, as in
