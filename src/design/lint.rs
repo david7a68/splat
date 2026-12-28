@@ -158,6 +158,18 @@ const RULES: &[Rule] = &[
         good: &["fn f() { barred(div(), &id, &handle, Axis::Vertical); }"],
     },
     Rule {
+        name: "measured-reveal",
+        within: GUI,
+        except: &["src/gui/kit/virtual_list.rs"],
+        find: Any(&[". scroll_to_reveal_item (", ":: scroll_to_reveal_item ("]),
+        fix: "Use `kit::virtual_list::reveal` to cross rows without a known height",
+        bad: &[
+            "fn f() { list.scroll_to_reveal_item(at); }",
+            "fn f() { ListState::scroll_to_reveal_item(&list, at); }",
+        ],
+        good: &["fn f() { kit::virtual_list::reveal(&list, at); }"],
+    },
+    Rule {
         name: "visibility-by-intersection",
         within: GUI,
         except: &[],

@@ -91,6 +91,38 @@ fn stay_under_pointer(
     }
 }
 
+/// Bring a row into view. GPUI counts unmeasured rows as zero pixels, even
+/// above a measured row. To put a row at the bottom it needs known heights
+/// for one screen above it, or back to the first row in view.
+pub fn reveal(list: &ListState, row: usize) {
+    let top = list.logical_scroll_top().item_ix;
+    let view = list.viewport_bounds();
+    let measured = list.bounds_for_item(row).filter(|target| {
+        // GPUI can report the end only when it knows all the heights.
+        if list.is_scrolled_to_end().is_some() {
+            return true;
+        }
+        let first = target.bottom() - view.size.height;
+        for before in (top..row).rev() {
+            let Some(line) = list.bounds_for_item(before) else {
+                return false;
+            };
+            if line.top() < first {
+                break;
+            }
+        }
+        true
+    });
+    match measured {
+        Some(bounds) if bounds.top() >= view.top() && bounds.bottom() <= view.bottom() => {}
+        None if row > top => list.scroll_to(gpui::ListOffset {
+            item_ix: row,
+            offset_in_item: Pixels::ZERO,
+        }),
+        _ => list.scroll_to_reveal_item(row),
+    }
+}
+
 pub fn measured_column(
     id: impl Into<ElementId>,
     state: &ListState,

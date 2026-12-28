@@ -17,7 +17,7 @@ use gpui::{
     ParentElement, Pixels, SharedString, Styled, WeakEntity, Window, div, prelude::*, px,
 };
 use splat::content::creature_filter::Filter;
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 const SEARCH: &str = "world-search";
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 enum Flat {
     Nothing(&'static str),
     /// The search found nothing. The part for it stands over the list, with what makes a note.
@@ -78,14 +78,20 @@ impl Flat {
 
 type Shown = (Flat, Option<SharedString>);
 
-/// Both a search and the Places view can read a note by its row. Only
-/// the tree needs to remember which descendants are hidden by a fold.
+/// Every view reads notes by row. Only the Places tree must also remember
+/// which descendants are hidden by a fold.
 struct Results {
     index: Arc<ContentIndex>,
     groups: Arc<WorldList>,
     sections: Vec<Section>,
     count: usize,
     suggestion: Option<usize>,
+    known: Rc<KnownRows>,
+}
+
+/// An edit that keeps the same order and IDs can reuse the rows already read.
+#[derive(Default)]
+struct KnownRows {
     shown: RefCell<HashMap<usize, Shown>>,
     positions: RefCell<HashMap<Uuid, Option<usize>>>,
 }
@@ -99,9 +105,9 @@ struct Section {
 
 enum SectionRows {
     Search,
+    Open,
     Folded,
     Tree(Rc<OpenTree>),
-    Unplaced,
 }
 
 /// The tree, without its optional heading or the separate list of unplaced notes.
@@ -140,12 +146,12 @@ impl Results {
         let mut suggestion = None;
         for (key, notes) in groups.iter() {
             let heading = page.has_heading(&groups, key);
-            let rows = if !page.tree_shown() {
+            let rows = if !page.at.search.trim().is_empty() {
                 SectionRows::Search
             } else if heading && page.folded(key) {
                 SectionRows::Folded
-            } else if notes.is_unplaced() {
-                SectionRows::Unplaced
+            } else if !page.tree_shown() || notes.is_unplaced() {
+                SectionRows::Open
             } else {
                 let previous = kept.and_then(|old| match &old.sections.first()?.rows {
                     SectionRows::Tree(tree) => Some(tree.clone()),
@@ -180,8 +186,7 @@ impl Results {
             sections,
             count,
             suggestion,
-            shown: Default::default(),
-            positions: Default::default(),
+            known: Default::default(),
         }
     }
 
@@ -203,9 +208,41 @@ impl Results {
         }
     }
 
+    /// One fold inserts or removes one run of rows. Keep the heights on both
+    /// sides, so the scroll bar can still reach the rows the DM has visited.
+    fn fold(&self, state: &ListState, old: &Self) {
+        if self.count == old.count {
+            return;
+        }
+        // Only the sections after the fold have moved.
+        let (mut group, mut end) = (0, self.sections.len());
+        while group + 1 < end {
+            let mid = usize::midpoint(group, end);
+            if self.sections[mid].start == old.sections[mid].start {
+                group = mid;
+            } else {
+                end = mid;
+            }
+        }
+        let section = &self.sections[group];
+        let mut start = section.start + usize::from(section.heading);
+        // Within a tree, the first child that appeared or went away
+        // ends the run of notes still in their old positions.
+        if let (SectionRows::Tree(now), SectionRows::Tree(was)) =
+            (&section.rows, &old.sections[group].rows)
+        {
+            start += now
+                .rows
+                .partition_point(|(at, _)| now.positions.get(at) == was.positions.get(at));
+        }
+        let removed = old.count.saturating_sub(self.count);
+        let added = self.count.saturating_sub(old.count);
+        state.splice(start..start + removed, added);
+    }
+
     /// Drawing, key navigation and measurement ask for the same rows.
     fn get(&self, row: usize) -> Option<Shown> {
-        let mut shown = self.shown.borrow_mut();
+        let mut shown = self.known.shown.borrow_mut();
         if let Some(row) = shown.get(&row) {
             return Some(row.clone());
         }
@@ -245,19 +282,24 @@ impl Results {
     }
 
     fn row_of(&self, id: Uuid) -> Option<usize> {
-        *self.positions.borrow_mut().entry(id).or_insert_with(|| {
-            let files = self.index.files_with_id(id);
-            self.sections.iter().find_map(|section| {
-                let notes = self.groups.get(&section.key)?;
-                let position = |&at: &usize| match &section.rows {
-                    SectionRows::Tree(tree) => tree.positions.get(&at).copied(),
-                    SectionRows::Folded => None,
-                    _ => notes.row_of(&self.index, at),
-                };
-                let row = files.iter().filter_map(position).min()?;
-                Some(section.start + usize::from(section.heading) + row)
+        *self
+            .known
+            .positions
+            .borrow_mut()
+            .entry(id)
+            .or_insert_with(|| {
+                let files = self.index.files_with_id(id);
+                self.sections.iter().find_map(|section| {
+                    let notes = self.groups.get(&section.key)?;
+                    let position = |&at: &usize| match &section.rows {
+                        SectionRows::Tree(tree) => tree.positions.get(&at).copied(),
+                        SectionRows::Folded => None,
+                        _ => notes.row_of(&self.index, at),
+                    };
+                    let row = files.iter().filter_map(position).min()?;
+                    Some(section.start + usize::from(section.heading) + row)
+                })
             })
-        })
     }
 }
 
@@ -314,26 +356,30 @@ impl Repairs {
     }
 }
 
+#[derive(Default)]
+enum Notes {
+    #[default]
+    None,
+    Message(Flat),
+    Groups(Results),
+}
+
 /// The rows on the page, and the lines of a search result that a row or a press asked for.
 #[derive(Default)]
 struct Rows {
-    results: Option<Results>,
-    /// The notes without a search, or the message when none match.
-    fixed: Vec<Flat>,
+    notes: Notes,
     repairs: Repairs,
-    ids: Rc<kit::RowIndex>,
-    headings: OnceCell<HashMap<kit::RowKey, usize>>,
     answer: Option<Rc<Answer>>,
     excerpts: RefCell<HashMap<Uuid, Excerpt>>,
 }
 
 impl Rows {
-    fn offset(&self) -> usize {
-        self.results.as_ref().map_or(0, |r| r.count)
-    }
-
     fn before_repairs(&self) -> usize {
-        self.offset() + self.fixed.len()
+        match &self.notes {
+            Notes::None => 0,
+            Notes::Message(_) => 1,
+            Notes::Groups(results) => results.count,
+        }
     }
 
     /// The list keeps its top by object, including headings that the keyboard skips.
@@ -358,7 +404,7 @@ impl Rows {
             }
         }
         if let Flat::Heading { key, .. } = row
-            && let Some(results) = &self.results
+            && let Notes::Groups(results) = &self.notes
             && let Ok(at) = results
                 .sections
                 .binary_search_by(|section| section.key.cmp(key))
@@ -366,16 +412,7 @@ impl Rows {
         {
             return Some(results.sections[at].start);
         }
-        let headings = self.headings.get_or_init(|| {
-            kit::key_list::visit(self.fixed.len());
-            self.fixed
-                .iter()
-                .enumerate()
-                .filter(|(_, row)| !matches!(row, Flat::Note { .. } | Flat::File { .. }))
-                .map(|(at, row)| (row.key(), self.offset() + at))
-                .collect()
-        });
-        headings.get(&row.key()).copied()
+        matches!(&self.notes, Notes::Message(message) if message.key() == row.key()).then_some(0)
     }
 
     fn remeasure(&self, state: &ListState, index: &ContentIndex, changed: &[usize]) {
@@ -394,16 +431,17 @@ impl Rows {
         if let Some(at) = row.checked_sub(self.before_repairs()) {
             return self.repairs.get(at);
         }
-        match row.checked_sub(self.offset()) {
-            Some(at) => self.fixed.get(at).cloned(),
-            None => Some(self.results.as_ref()?.get(row)?.0),
+        match &self.notes {
+            Notes::Groups(results) => Some(results.get(row)?.0),
+            Notes::Message(message) => Some(message.clone()),
+            Notes::None => None,
         }
     }
 
     /// With no notes, a repair is still a result. Two exact names
     /// leave the choice to the DM.
     fn suggested(&self) -> (Option<usize>, bool) {
-        if let Some(results) = &self.results {
+        if let Notes::Groups(results) = &self.notes {
             let first = usize::from(results.sections[0].heading);
             let reveal = results.suggestion.is_some_and(|at| at > first);
             return (results.suggestion, reveal);
@@ -447,9 +485,9 @@ impl kit::RowIds for Rows {
         if let Some(at) = row.checked_sub(self.before_repairs()) {
             return self.repairs.get(at)?.id();
         }
-        match row.checked_sub(self.offset()) {
-            Some(at) => self.ids.id(at),
-            None => self.results.as_ref()?.get(row)?.1,
+        match &self.notes {
+            Notes::Groups(results) => results.get(row)?.1,
+            _ => None,
         }
     }
 
@@ -457,13 +495,11 @@ impl kit::RowIds for Rows {
         if let Some(path) = id.strip_prefix("file:") {
             return Some(self.before_repairs() + self.repairs.row_of(path)?);
         }
-        if let Some(results) = &self.results
-            && let Ok(id) = id.parse::<Uuid>()
-        {
-            kit::key_list::visit(1);
-            return results.row_of(id);
-        }
-        Some(self.offset() + self.ids.row_of(id)?)
+        let Notes::Groups(results) = &self.notes else {
+            return None;
+        };
+        kit::key_list::visit(1);
+        results.row_of(id.parse().ok()?)
     }
 }
 
@@ -473,7 +509,6 @@ struct Key {
     details: bool,
     search: String,
     filter: Filter,
-    folds: u64,
     /// Every scan can change which files still need a separate draft row.
     drafts: crate::design::memo::Revision,
 }
@@ -481,6 +516,7 @@ struct Key {
 pub(super) struct ListCache {
     key: Option<Key>,
     generation: u64,
+    folds: u64,
     groups: Arc<WorldList>,
     rows: Rc<Rows>,
     state: ListState,
@@ -488,6 +524,11 @@ pub(super) struct ListCache {
 }
 
 impl ListCache {
+    #[cfg(test)]
+    pub(super) fn scroll(&self) -> ListState {
+        self.state.clone()
+    }
+
     /// A saved field or a new unplaced note leaves the other measured rows in order.
     /// Use the current search answer for excerpts and keep the same folds and repairs.
     fn keep_rows(
@@ -498,13 +539,15 @@ impl ListCache {
         added: Option<usize>,
         edited: &[usize],
     ) {
-        if let Some(old) = &self.rows.results {
-            let results = Results::new(index, groups, page, Some(old));
+        if let Notes::Groups(old) = &self.rows.notes {
+            let mut results = Results::new(index, groups, page, Some(old));
             if let Some(at) = added {
                 results.added(&self.state, old, at);
+            } else {
+                results.known = old.known.clone();
             }
             self.rows = Rc::new(Rows {
-                results: Some(results),
+                notes: Notes::Groups(results),
                 repairs: self.rows.repairs.clone(),
                 answer: page.answer(),
                 ..Default::default()
@@ -515,11 +558,7 @@ impl ListCache {
 
     /// The list shows no note and no file, and says why.
     pub(super) fn is_empty(&self) -> bool {
-        self.rows.results.is_none()
-            && matches!(
-                self.rows.fixed.first(),
-                Some(Flat::Nothing(_) | Flat::NoMatches)
-            )
+        matches!(self.rows.notes, Notes::Message(_))
     }
 
     pub(super) fn copied_title(&self, id: Uuid) -> bool {
@@ -532,6 +571,7 @@ impl Default for ListCache {
         Self {
             key: None,
             generation: 0,
+            folds: 0,
             groups: Arc::default(),
             rows: Rc::default(),
             state: ListState::new(0, ListAlignment::Top, px(400.0)),
@@ -589,25 +629,16 @@ fn rows(
     groups: Arc<WorldList>,
     repairs: Repairs,
 ) -> Rows {
-    let mut rows = Vec::new();
     let searching = !key.search.trim().is_empty();
-    if (searching || page.tree_shown()) && !groups.is_empty() {
-        return Rows {
-            results: Some(Results::new(index, groups, page, None)),
-            repairs,
-            answer: page.answer(),
-            ..Default::default()
-        };
-    }
-    let stories = key.layout.by_stage();
     // A file that cannot be read is an answer too.
     let file = searching && !repairs.unread.is_empty();
-    if groups.is_empty()
-        && !file
-        && (repairs.len() == 0 || searching || !key.filter.is_empty() || stories)
+    let notes = if !groups.is_empty() {
+        Notes::Groups(Results::new(index, groups, page, None))
+    } else if !file
+        && (repairs.len() == 0 || searching || !key.filter.is_empty() || key.layout.by_stage())
     {
         let next = filters::next_step(&key.search, Some(index)).filter(|_| searching);
-        rows.push(match next {
+        Notes::Message(match next {
             Some(words) => Flat::Nothing(words),
             None if searching => Flat::NoMatches,
             None if !key.filter.is_empty() => {
@@ -621,30 +652,12 @@ fn rows(
                 Layout::Within(_) => "No notes in this place.",
                 _ => "No world notes yet.",
             }),
-        });
-    }
-    for (at, (group, notes)) in groups.iter().enumerate() {
-        let heading = page.has_heading(&groups, group);
-        let open = !heading || !page.folded(group);
-        if heading {
-            rows.push(Flat::Heading {
-                key: group.clone(),
-                count: notes.len(),
-                first: at == 0,
-                open: Some(open),
-            });
-        }
-        if !open {
-            continue;
-        }
-        for (at, depth) in notes.all_rows() {
-            let id = index.items[at].entry.id;
-            kit::key_list::visit(1);
-            rows.push(Flat::Note { id, depth });
-        }
-    }
+        })
+    } else {
+        Notes::None
+    };
     Rows {
-        fixed: rows,
+        notes,
         repairs,
         answer: page.answer(),
         ..Default::default()
@@ -667,9 +680,11 @@ fn follow(root: &mut SplatRoot, index: &Arc<ContentIndex>, key: Key) {
     let groups = page.groups(index);
     let cache = &mut root.pages.world.list;
     let generation = std::mem::replace(&mut cache.generation, index.generation());
+    let folds = std::mem::replace(&mut cache.folds, page.folds);
     let previous = std::mem::replace(&mut cache.groups, groups.clone());
     cache.keys.forget_copy();
-    if cache.key.as_ref() == Some(&key) {
+    let same_view = cache.key.as_ref() == Some(&key);
+    if same_view && folds == page.folds {
         if let Some(edited) = index.changed_since(generation)
             && same_groups(&groups, &previous)
         {
@@ -679,48 +694,23 @@ fn follow(root: &mut SplatRoot, index: &Arc<ContentIndex>, key: Key) {
         // An unplaced note leaves the tree alone. A warning or a story
         // link in a row that names it can still change the row's height.
         if page.tree_shown()
-            && cache.rows.results.is_some()
+            && matches!(cache.rows.notes, Notes::Groups(_))
             && let Some((at, sources)) = index.added_with_sources(generation)
         {
             cache.keep_rows(page, index, groups, Some(at), sources);
             return;
         }
     }
-    let mut made = rows(page, index, &key, groups, repairs(page, cache, &key));
-    let old = &cache.rows;
-    let indexed = made.results.is_some() || old.results.is_some();
-    // The words of the search and the details give each row another height.
-    let rebuild = indexed
-        || cache.key.as_ref().is_none_or(|old| {
-            old.search != key.search || old.details != key.details || old.drafts != key.drafts
-        });
-    let (top, end) = if rebuild {
-        (0, 0)
+    let made = rows(page, index, &key, groups, repairs(page, cache, &key));
+    if same_view
+        && generation == index.generation()
+        && page.folds == folds + 1
+        && let (Notes::Groups(old), Notes::Groups(new)) = (&cache.rows.notes, &made.notes)
+        && Arc::ptr_eq(&old.groups, &new.groups)
+    {
+        new.fold(&cache.state, old);
     } else {
-        let same = |(a, b): &(&Flat, &Flat)| a == b;
-        let top = old.fixed.iter().zip(&made.fixed).take_while(same).count();
-        let ends = old.fixed[top..]
-            .iter()
-            .rev()
-            .zip(made.fixed[top..].iter().rev());
-        (top, ends.take_while(same).count() + old.repairs.len())
-    };
-    cache
-        .state
-        .splice(top..old.len() - end, made.len() - top - end);
-    made.ids = if !indexed && top == old.fixed.len() && top == made.fixed.len() {
-        old.ids.clone()
-    } else {
-        Rc::new(kit::RowIndex::new(made.fixed.iter().map(Flat::id)))
-    };
-    if !rebuild && generation != index.generation() {
-        if let Some(changed) = index.changed_since(generation)
-            && key.search.trim().is_empty()
-        {
-            made.remeasure(&cache.state, index, changed);
-        } else {
-            cache.state.splice(0..made.len(), made.len());
-        }
+        cache.state.splice(0..cache.rows.len(), made.len());
     }
     cache.rows = Rc::new(made);
     cache.key = Some(key);
@@ -746,14 +736,14 @@ pub(super) fn render(
         details: page.details(),
         search: search.clone(),
         filter: filter.clone(),
-        folds: page.folds,
         drafts: page.draft_repairs().revision(),
     };
     let place = kit::PlaceKey::new("world-list", root.app.campaigns.active_id())
         .view(&(layout, search.as_str()));
     let list = &root.pages.world.list;
     let kept = list.key.as_ref();
-    let changed = list.generation != index.generation() || kept != Some(&key);
+    let changed =
+        list.generation != index.generation() || list.folds != page.folds || kept != Some(&key);
     let query_changed = kept
         .is_none_or(|kept| kept.search != search || kept.layout != layout || kept.filter != filter);
     let searching = !search.trim().is_empty();
@@ -780,7 +770,7 @@ pub(super) fn render(
     }
     if let Some(at) = reveal.and_then(|id| rows.row_of(&id.to_string())) {
         keys(count).track_active(root, at);
-        state.scroll_to_reveal_item(at);
+        kit::virtual_list::reveal(&state, at);
     } else if searching && (query_changed || changed && root.pages.world.list.keys.suggested()) {
         if query_changed {
             state.scroll_to(gpui::ListOffset {
@@ -851,7 +841,7 @@ pub(super) fn render(
     let (tools, fits) = tools(root, beside, window, cx);
     let group_tools = group_tools(root, index, cx);
     let filter_bar = filter_bar.beside(tools).keeps_room(fits);
-    let none = rows.results.is_none() && matches!(rows.fixed.first(), Some(Flat::NoMatches));
+    let none = matches!(rows.notes, Notes::Message(Flat::NoMatches));
     let none = none.then(|| kit::NoMatches::new(SEARCH, "notes", &search));
     let field = kit::TextField::new(SEARCH, search)
         .search()

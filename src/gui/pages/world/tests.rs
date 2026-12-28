@@ -254,6 +254,139 @@ fn ctrl_z_in_a_note_takes_the_act_before_its_first_edit() {
 }
 
 #[test]
+fn a_world_filter_keeps_the_reader_when_a_note_leaves_the_list() {
+    use crate::content::work::{EntryWork, entry_work_done};
+    use crate::gui::kit::key_list::take_visits;
+    use splat::content::creature_filter::{Facet, Filter};
+
+    let work = [200, 2_000].map(|size| {
+        let mut shell = world_over("world-filtered", Seed::Campaign, default_size());
+        let path = |at| format!("NPCs/Keeper {at}.md");
+        let id = |at| splat::character::stable_id(&path(at));
+        let broken = "NPCs/Broken.md";
+        outside::create(
+            shell.campaign().path.join(broken),
+            "---\nsplat_kind: [\n---\n",
+        )
+        .unwrap();
+        for at in 0..size {
+            shell.flat_note(
+                &path(at),
+                "splat_type: npc\nsplat_status: alive\ntags: [coast]",
+                "On watch.",
+            );
+        }
+        shell.open_note(id(0));
+        shell.settle();
+        let mut alive = Filter::default();
+        alive.toggle(Facet::WorldStatus, "Alive");
+        let measure = |shell: &mut Shell, act: &dyn Fn(&mut Shell)| {
+            let reads = || entry_work_done()[EntryWork::SearchRow as usize];
+            let before = reads();
+            take_visits();
+            act(shell);
+            shell.settle();
+            (reads() - before, take_visits())
+        };
+        let apply = measure(&mut shell, &|s| {
+            s.update_app(|app| app.world_page.set_filter(alive.clone()))
+        });
+        let snapshot = |s: &mut Shell| {
+            s.update_app(|app| {
+                assert!(app.world_page.at.search.is_empty());
+                assert_eq!(app.world_page.at.filter, alive);
+                let index = app.lookup.index().unwrap();
+                let groups = app.world_page.groups(&index);
+                assert_eq!(groups.len(), 1);
+                (index, groups)
+            })
+        };
+        let (before, old) = snapshot(&mut shell);
+        let keeper = before.position(id(0)).unwrap();
+        assert!(row_shown(&mut shell, "Keeper 0"));
+        let edit = measure(&mut shell, &|s| s.choose_menu("Change Status", "Dead"));
+        let (after, new) = snapshot(&mut shell);
+        let npcs = (0, "NPCs".to_owned());
+        assert_eq!(new[&npcs].len(), size - 1);
+        assert_eq!(new[&npcs].row_of(&after, keeper), None);
+        assert_eq!(old[&npcs].len(), size);
+        assert_eq!(old[&npcs].get(0), Some((keeper, 0)));
+        assert_eq!(old[&npcs].row_of(&before, keeper), Some(0));
+        shell.expect_world_note(id(0), "leaving the results keeps the note open");
+        shell.expect_unclipped("Show in list");
+        assert!(!row_shown(&mut shell, "Keeper 0"));
+        // Applying the filter can keep the first note at the top, just below its heading.
+        let row = shell.target_starting("Keeper 1 · ");
+        let top = shell.expect_unclipped(&row);
+        shell.turn_wheel(top.center(), 200.);
+        let heading = format!("NPCs {}", size - 1);
+        let button = || Query::from(&heading).role(gpui::Role::Button);
+        shell.expect_unclipped(button());
+        if size == 2_000 {
+            shell.capture("world-filtered__outside__1200x800");
+        }
+        let fold = measure(&mut shell, &|s| {
+            s.click(button());
+            assert!(!row_shown(s, "Keeper 1"));
+            let file = s.target_starting("NPCs/Broken.md · ");
+            s.expect_unclipped(&file);
+            s.press("right");
+        });
+        assert!(row_shown(&mut shell, "Keeper 1"));
+        shell.expect_world_note(id(0), "folding and reopening keep the reader");
+        shell.click(&row);
+        shell.expect_world_note(id(1), "the first remaining note opens");
+        let first = shell.expect_unclipped(&row);
+        let kept = measure(&mut shell, &|s| {
+            s.click("Change Tags");
+            s.press("ctrl-a");
+            s.insert_text("coast; bridge");
+            s.press("enter");
+        });
+        let (tagged, still) = snapshot(&mut shell);
+        assert_eq!(shell.expect_unclipped(&row).top(), first.top());
+        assert_eq!(still[&npcs].len(), size - 1);
+        assert_eq!(
+            still[&npcs].get(0),
+            Some((tagged.position(id(1)).unwrap(), 0))
+        );
+        assert!(read_note(shell.campaign().path.join(path(1))).contains("bridge"));
+        shell.click(&row);
+        let end = measure(&mut shell, &|s| {
+            s.press("end");
+        });
+        let file = probe::unique_name(|name| name.starts_with("NPCs/Broken.md · "));
+        if let Some(file) = &file {
+            shell.expect_unclipped(file);
+        }
+        if size == 2_000 {
+            shell.capture("world-filtered__end__1200x800");
+        }
+        let last = measure(&mut shell, &|s| s.press("up enter"));
+        let at_last = shell.selected_world_note() == Some(id(size - 1));
+        let home = measure(&mut shell, &|s| {
+            s.update(|root, window, cx| root.pages.world.list.keys.focus(window, cx));
+            s.press("home enter");
+        });
+        let at_first = shell.selected_world_note() == Some(id(1));
+        let costs = [apply, edit, fold, kept, end, last, home];
+        let keys = (file.is_some(), at_last, at_first);
+        eprintln!("World filter {size} apply, status, fold, tag, End, Up and Home {costs:?}, keys {keys:?}");
+        (costs, keys)
+    });
+    assert!(
+        work.iter()
+            .flat_map(|(costs, _)| costs)
+            .all(|&(rows, ids)| rows <= 128 && ids <= 1_024),
+        "rows and IDs for apply, status, fold, tag, End, Up and Home at 200 and 2,000 notes {work:?}"
+    );
+    assert!(
+        work.iter().all(|&(_, keys)| keys == (true, true, true)),
+        "End shows the file, Up opens the last result and Home opens the first {work:?}"
+    );
+}
+
+#[test]
 fn tab_leaves_a_long_list() {
     let mut shell = world("world-long-list", default_size());
     for at in 0..200 {
@@ -913,6 +1046,107 @@ impl Shell {
         assert!(self.read_app(|app| app.lookup.error.is_none()));
         expect_disk(file, &saved, "the saved text survives a reload");
         expect_disk(&manifest, own, "the restored campaign stays intact");
+    }
+}
+
+#[test]
+fn a_world_fold_keeps_the_scroll_bar_of_a_long_list() {
+    use crate::gui::theme::{Density, SCROLL_BAR_WIDTH};
+
+    let mut shell = Shell::with_size("world-fold-scroll", Seed::Campaign, default_size());
+    for i in 0..100 {
+        let town = format!("Town {i:02}");
+        let folder = match i {
+            0..50 => "Coast",
+            50..86 => "South",
+            _ => "Vale",
+        };
+        shell.world_entry(
+            &format!("{folder}/Keeper {i:02}.md"),
+            "npc",
+            &format!("  in: '[[{town}]]'\n"),
+        );
+        let folder = if i == 50 { "Middle" } else { folder };
+        shell.world_entry(&format!("{folder}/{town}.md"), "location", "");
+    }
+    shell.show_page(Page::World);
+    shell.reload_index(None);
+    let middle = "id:world-fold-3-Middle";
+    let halfway = gpui::ListOffset {
+        item_ix: 90,
+        offset_in_item: px(5.),
+    };
+    let visits = [
+        ("places", "Collapse Town 50", "Expand Town 50"),
+        ("folders", middle, middle),
+    ]
+    .map(|(case, close, open)| {
+        if close == middle {
+            group_by(&mut shell, "Folders");
+        }
+        shell.settle();
+        let list = shell.read(|root| root.pages.world.list.scroll());
+        let view = list.viewport_bounds();
+        // Visit every row so the bar has both ends, then return to the middle.
+        for _ in 0..20 {
+            shell.turn_wheel(view.center(), -350.);
+            if list.is_scrolled_to_end() == Some(true) {
+                break;
+            }
+        }
+        assert_eq!(list.is_scrolled_to_end(), Some(true));
+        list.scroll_to(halfway);
+        shell.settle();
+        let at = shell.expect_unclipped(close).center();
+        let length = || list.max_offset_for_scrollbar().y;
+        let before = length();
+        let count = list.item_count();
+        shell.click_at(at);
+        assert_eq!(list.item_count(), count - 1);
+        assert_eq!(shell.expect_unclipped(open).center(), at);
+        let hidden = before - length();
+        shell.click_at(at);
+        assert_eq!(list.item_count(), count);
+        assert_eq!(shell.expect_unclipped(close).center(), at);
+        let change = length() - before;
+        shell.capture(&format!("world-fold-scroll__{case}__1200x800"));
+        let x = view.right() - SCROLL_BAR_WIDTH / 2.;
+        let to = gpui::point(x, view.top() - px(1.));
+        shell.hold_and_move(gpui::point(x, view.center().y), to);
+        assert!(list.is_scrollbar_dragging());
+        shell.release(to);
+        shell.settle();
+        (hidden, change, list.logical_scroll_top())
+    });
+    for (hidden, change, top) in visits {
+        assert_eq!(top.item_ix, 0, "drag to the top after a fold {visits:?}");
+        assert_eq!(top.offset_in_item, px(0.));
+        assert_eq!(hidden, Density::Read.row());
+        assert_eq!(change, px(0.));
+    }
+
+    // Vale's 28 notes fill the old window, but not the taller one. End
+    // needs rows from the reopened folder to fill the rest of the screen.
+    shell
+        .read(|root| root.pages.world.list.scroll())
+        .scroll_to(halfway);
+    shell.settle();
+    let south = "id:world-fold-3-South";
+    shell.click(south);
+    shell.click(south);
+    shell.resize(1200., 1080.);
+    shell.update(|root, window, cx| root.pages.world.list.keys.focus(window, cx));
+    shell.press("home");
+    for (key, name) in [
+        ("pagedown", "Keeper 10"),
+        ("end", "Town 99"),
+        ("home", "Keeper 00"),
+    ] {
+        shell.press(key);
+        shell.wait(std::time::Duration::from_millis(150));
+        let id = note_id(&mut shell, name);
+        shell.expect_world_note(id, key);
+        shell.expect_unclipped(&format!("id:world-note-{}", id.as_u128() as u64));
     }
 }
 

@@ -298,7 +298,7 @@ pub(crate) fn render(
             match shows_whole(&scroll, row) {
                 Some(true) => {}
                 Some(false) => {
-                    scroll.scroll_to_reveal_item(row);
+                    kit::virtual_list::reveal(&scroll, row);
                     kit::refresh_next_frame(window);
                 }
                 None => {
