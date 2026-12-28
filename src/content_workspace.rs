@@ -4910,6 +4910,9 @@ mod tests {
             .unwrap();
             [crate::library::local_module(folder).unwrap()]
         };
+        let books = rename("X Marks the Spot");
+        choose(&format!("- [ ]X Marks _the_ Spot ^{package}"));
+        assert_eq!(review(&routes(&books)).as_ref(), Some(&back));
         let line = head.lines().count() + 3;
         for (title, task) in [
             ("X Marks the Spot", "- [x] X Marks the Spot ^bad"),
@@ -4918,6 +4921,9 @@ mod tests {
             ("X Marks the Spot", "- **[x]** _X_ Marks the Spot"),
             ("_Q_", "- [x] **- [x] _Q_**"),
             ("Field Guide", "- [x] **x Field _Guide_**"),
+            ("Field Guide", "- **[x]**Field _Guide_"),
+            ("Field Guide", "- [x] [x]Field _Guide_"),
+            ("Field Guide", "- **[x]**_Field_ Guide"),
             ("Field Guide Book", "- [x] Field _Guide_ Book"),
             ("Field Guide: Book", "- [x] Field _Guide_: Book"),
         ] {
